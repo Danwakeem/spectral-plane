@@ -215,3 +215,8 @@ for t in experiments/T-0004/tests/*.test.sh; do /bin/bash "$t" | tail -n 1; done
 - Score fixtures now use harness-format run_ids and toolchain strings (helper only; expectations unchanged in meaning).
 - **All suites rerun:** schema 430/430, score 23/23, parse-events 9/9, matrix 7/7, audit 2/2. The real `results.jsonl` passes the schema (`INCOMPLETE`, no matrix rows yet).
 - **Operational note:** every scored run needs a valid slot. `matrix.sh` always passes one; manual runs must use `--slot pilot-vN`.
+
+## Final verification: pass-with-notes (follow-ups, not implemented)
+
+1. `experiments/T-0004/README.md` (manual-run example) still uses `--slot pilot`, which the revision 7 schema rejects (exit 4). Change it to `--slot pilot-vN` before anyone follows it.
+2. `score.sh` validates the seven toolchain fields the harness emits but compares every key in `toolchains`. An extra, unformatted key present in every row passes validation. Either compare only the declared keys, or reject unknown keys. `run.sh` emits no such key today.
