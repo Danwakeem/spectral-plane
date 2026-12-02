@@ -1,7 +1,7 @@
 ---
 id: T-0009
 title: Publish the project README and approved Prism Orbit banner
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: none
