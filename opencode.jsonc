@@ -7,19 +7,30 @@
   // Anything AP-025 reserves for the founder (spending, provisioning, publishing, repo administration) is denied:
   // the agent is blocked, reports the need in its result, and the executive escalates it as a founder decision.
   "permissions": [
-    // Delivery (FDN-001, AP-024): agents own their PRs. Push task branches, open/update PRs,
-    // read CI, and merge once CI is green and verification passes. main changes only via PR.
-    { "action": "shell", "resource": "git push *", "effect": "allow" },
-    { "action": "shell", "resource": "git push", "effect": "deny" },
-    { "action": "shell", "resource": "git push * main", "effect": "deny" },
-    { "action": "shell", "resource": "git push * main *", "effect": "deny" },
-    { "action": "shell", "resource": "git push *:main*", "effect": "deny" },
-    { "action": "shell", "resource": "git push *--force*", "effect": "deny" },
-    { "action": "shell", "resource": "git push -f*", "effect": "deny" },
-    { "action": "shell", "resource": "git push * -f*", "effect": "deny" },
-    { "action": "shell", "resource": "gh pr *", "effect": "allow" },
-    { "action": "shell", "resource": "gh run *", "effect": "allow" },
-    { "action": "shell", "resource": "gh pr merge * --admin*", "effect": "deny" },
+    // Delivery (FDN-001, AP-024) and identity (FDN-007): agents act on GitHub only as spectral-plane-agents[bot],
+    // through scripts/agent-git and scripts/agent-gh. Raw git network and commit-creating commands and raw gh
+    // would use the founder's identity, so they are denied. main changes only via PR (GitHub enforces it for the bot).
+    { "action": "shell", "resource": "git push*", "effect": "deny" },
+    { "action": "shell", "resource": "git commit*", "effect": "deny" },
+    { "action": "shell", "resource": "git merge*", "effect": "deny" },
+    { "action": "shell", "resource": "git rebase*", "effect": "deny" },
+    { "action": "shell", "resource": "git cherry-pick*", "effect": "deny" },
+    { "action": "shell", "resource": "git revert*", "effect": "deny" },
+    { "action": "shell", "resource": "git tag*", "effect": "deny" },
+    { "action": "shell", "resource": "gh *", "effect": "deny" },
+    { "action": "shell", "resource": "*scripts/agent-git *", "effect": "allow" },
+    { "action": "shell", "resource": "*scripts/agent-gh *", "effect": "allow" },
+    { "action": "shell", "resource": "*scripts/agent-gh *--admin*", "effect": "deny" },
+    { "action": "shell", "resource": "*scripts/agent-git push* main", "effect": "deny" },
+    { "action": "shell", "resource": "*scripts/agent-git push* main *", "effect": "deny" },
+    { "action": "shell", "resource": "*scripts/agent-git push*:main*", "effect": "deny" },
+    // Running the token minter directly would put a live token into the agent's context; only the wrappers call it.
+    { "action": "shell", "resource": "*gh-agent-token*", "effect": "deny" },
+    // The App key and token cache: never readable by agents (the wrappers read them internally).
+    { "action": "shell", "resource": "*.config/spectral-plane*", "effect": "deny" },
+    { "action": "shell", "resource": "*github-app.pem*", "effect": "deny" },
+    { "action": "read", "resource": "~/.config/spectral-plane/*", "effect": "deny" },
+    { "action": "edit", "resource": "~/.config/spectral-plane/*", "effect": "deny" },
     // Catastrophic deletes (best-effort text matching, not a sandbox). Other local cleanup is allowed.
     { "action": "shell", "resource": "rm -rf /", "effect": "deny" },
     { "action": "shell", "resource": "rm -rf ~", "effect": "deny" },
@@ -37,12 +48,8 @@
     { "action": "shell", "resource": "cdk *", "effect": "deny" },
     { "action": "shell", "resource": "sst *", "effect": "deny" },
     { "action": "shell", "resource": "npm publish*", "effect": "deny" },
-    { "action": "shell", "resource": "gh repo *", "effect": "deny" },
-    { "action": "shell", "resource": "gh release *", "effect": "deny" },
-    { "action": "shell", "resource": "gh secret *", "effect": "deny" },
-    { "action": "shell", "resource": "gh api *", "effect": "deny" },
-    // FDN-005: founder authorized the executive to manage branch protection on main (rulesets only).
-    { "action": "shell", "resource": "gh api * repos/Danwakeem/spectral-plane/rulesets*", "effect": "allow" },
+    // Repository administration (branch protection, settings, secrets, releases) is the founder's alone (FDN-005, FDN-007):
+    // raw gh is denied above, and the bot has no administration permission.
     { "action": "cloudflare-api_*", "resource": "*", "effect": "deny" },
     { "action": "aws-mcp_*", "resource": "*", "effect": "deny" },
     { "action": "posthog_*", "resource": "*", "effect": "deny" },

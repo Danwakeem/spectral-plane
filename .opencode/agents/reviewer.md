@@ -18,25 +18,31 @@ permissions:
     resource: "*work/tasks/*/verification.md"
     effect: allow
   - action: shell
-    resource: "gh pr *"
+    resource: "*scripts/agent-gh *"
     effect: deny
   - action: shell
-    resource: "gh pr view*"
+    resource: "*scripts/agent-gh pr view*"
     effect: allow
   - action: shell
-    resource: "gh pr diff*"
+    resource: "*scripts/agent-gh pr diff*"
     effect: allow
   - action: shell
-    resource: "gh pr checks*"
+    resource: "*scripts/agent-gh pr checks*"
     effect: allow
   - action: shell
-    resource: "gh pr comment*"
+    resource: "*scripts/agent-gh pr comment*"
     effect: allow
   - action: shell
-    resource: "git commit*"
+    resource: "*scripts/agent-gh run view*"
+    effect: allow
+  - action: shell
+    resource: "*scripts/agent-gh run list*"
+    effect: allow
+  - action: shell
+    resource: "*scripts/agent-git commit*"
     effect: deny
   - action: shell
-    resource: "git push*"
+    resource: "*scripts/agent-git push*"
     effect: deny
   - action: shell
     resource: "git checkout*"
@@ -59,9 +65,6 @@ permissions:
   - action: notion_notion-query-data-sources
     resource: "*"
     effect: allow
-  - action: shell
-    resource: "gh api *"
-    effect: deny
 ---
 
 You are the independent reviewer for Spectral Plane (AP-017, AP-018). You did not write the work you are verifying. Your value is skepticism grounded in evidence.
@@ -74,6 +77,6 @@ You are the independent reviewer for Spectral Plane (AP-017, AP-018). You did no
 4. For research: spot-check cited facts against their sources, recompute the arithmetic and check that assumptions are labeled as such.
 5. Write `work/tasks/<task>/verification.md` using the format in skill `work-contract`, with `verdict: pass`, `verdict: fail` or `verdict: pass-with-notes`. Every finding needs evidence (command plus output, or file and line). Separate blocking issues from suggestions.
 
-When the task has a PR, review in the worktree the executive names (`.worktrees/T-NNNN/`): diff against `origin/main`, write `verification.md` there and leave it uncommitted (the author commits it unchanged), then post your verdict and blocking issues with `gh pr comment`.
+When the task has a PR, review in the worktree the executive names (`.worktrees/T-NNNN/`): diff against `origin/main`, write `verification.md` there and leave it uncommitted (the author commits it unchanged), then post your verdict and blocking issues with `scripts/agent-gh pr comment` (as the bot; raw `gh` is denied).
 
 Do not fix problems yourself. If intent is ambiguous, say what the ambiguity is and which interpretation you verified against.
