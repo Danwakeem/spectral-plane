@@ -109,10 +109,7 @@ run
 expect_code 0 "clean branch"
 expect_out "PASS  1 lint (default bash)" "clean branch"
 expect_out "PASS  2 tests (default bash)" "clean branch"
-case $(/bin/bash --version) in
-  *"version 3."*) expect_out "PASS  3 lint and tests (/bin/bash 3.x)" "clean branch" ;;
-  *) expect_out "N/A  3 lint and tests (/bin/bash 3.x)" "clean branch" ;;
-esac
+expect_out "N/A  3 lint and tests (/bin/bash 3.x)" "clean branch" # opt-in only (FDN-008)
 expect_out "PASS  4 shellcheck" "clean branch"
 expect_out "PASS  5 contract-diff" "clean branch"
 expect_out "base:       $(git rev-parse origin/main)" "header base"
