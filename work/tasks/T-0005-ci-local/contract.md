@@ -1,7 +1,7 @@
 ---
 id: T-0005
 title: Add scripts/ci-local so CI runs identically on GitHub and locally, with an outage fallback for merges
-status: in-progress
+status: in-review
 objective: INIT-001
 assignee: worker
 reviewer: reviewer
