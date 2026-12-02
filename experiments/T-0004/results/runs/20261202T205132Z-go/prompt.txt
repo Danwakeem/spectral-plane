@@ -1,0 +1,1 @@
+Implement the specification in TASK.md in the current directory. Finish when its "You are done when" condition holds, then reply with a short summary.

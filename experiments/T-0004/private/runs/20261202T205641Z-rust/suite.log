@@ -1,0 +1,74 @@
+ok 1 - GET /healthz returns 200 {status: ok}
+ok 2 - POST /artifacts: 201, id, version 1, timestamps, ETag "v1"
+ok 3 - JSON content type
+ok 4 - title is trimmed
+ok 5 - HTML round-trips byte-for-byte
+ok 6 - missing title: 400 invalid_request
+ok 7 - blank title: 400 invalid_request
+ok 8 - 200 ASCII code points accepted
+ok 9 - 201 ASCII code points: 400
+ok 10 - 200 astral code points (800 bytes, 400 UTF-16 units) accepted
+ok 11 - 201 astral code points: 400
+ok 12 - 200 two-byte code points with surrounding spaces accepted and trimmed
+ok 13 - empty html: 400
+ok 14 - non-string html: 400
+ok 15 - malformed JSON: 400
+ok 16 - html of exactly 1,048,576 bytes accepted intact
+ok 17 - 1,048,577 bytes: 413 too_large
+ok 18 - 524,289 two-byte characters (over in bytes): 413
+ok 19 - unknown id: 404 not_found
+ok 20 - unknown route: 404 not_found
+ok 21 - versions/abc: 400
+ok 22 - versions/0: 400
+ok 23 - versions/99: 404
+ok 24 - PUT with body expected_version: 200 v2, title kept, ETag "v2"
+ok 25 - PUT with If-Match: 200 v3, trimmed new title
+ok 26 - stale If-Match: 412 precondition_failed with current_version 3
+ok 27 - stale expected_version: 409 version_conflict with current_version 3
+ok 28 - neither If-Match nor expected_version: 428 precondition_required
+ok 29 - If-Match and expected_version disagree: 400
+ok 30 - malformed If-Match: 400
+ok 31 - GET with matching If-None-Match: 304, ETag, empty body
+ok 32 - GET with stale If-None-Match: 200 v3
+ok 33 - GET versions/1 with If-None-Match "v1": 304
+ok 34 - history is immutable: versions/1 unchanged
+ok 35 - PUT unknown id: 404
+ok 36 - PUT unknown id with invalid body: 400 (validation first)
+ok 37 - PUT oversized html: 413
+ok 38 - PUT string expected_version: 400
+ok 39 - rejected updates create no versions
+ok 40 - default page: versions 1..20 and a next_cursor
+ok 41 - following cursors yields 1..45 exactly once in 3 pages, then next_cursor null
+ok 42 - limit=100 returns all 45 with next_cursor null
+ok 43 - limit 0, 101 and abc: 400
+ok 44 - garbage cursor: 400
+ok 45 - cursor from another artifact: 400
+ok 46 - versions of unknown id: 404
+ok 47 - a cursor stays valid after new versions: next page is 11..20
+ok 48 - 20 racing PUTs (expected_version 1): one 200, nineteen 409, final v2
+ok 49 - 10 racing PUTs (If-Match v2): one 200, nine 412, final v3
+ok 50 - 30 concurrent publishes: 30 distinct ids
+ok 51 - 5 writers x 4 read-modify-write updates: versions 1..21 contiguous
+ok 52 - after SIGKILL and restart: all 10 acknowledged updates survive (v11)
+ok 53 - after restart: byte-exact HTML and trimmed title survive
+ok 54 - after restart: version history 1..21 survives
+ok 55 - after restart: old versions and created_at survive
+ok 56 - after restart: updates continue at v12
+ok 57 - after restart: new ids do not collide with existing ones
+ok 58 - MCP initialize: protocolVersion exactly 2025-06-18, tools capability, serverInfo
+ok 59 - MCP tools/list: the four tools with object inputSchema
+ok 60 - MCP reads data written over HTTP (v12)
+ok 61 - MCP get_artifact with a version
+ok 62 - MCP publish_artifact: structuredContent, text content with the same JSON, isError false
+ok 63 - MCP update_artifact: v2
+ok 64 - MCP stale update: isError version_conflict with current_version 2
+ok 65 - MCP list_versions pages with limit and cursor
+ok 66 - MCP unknown id: isError not_found
+ok 67 - MCP validation (201 code-point title): isError invalid_request
+ok 68 - MCP unknown tool: JSON-RPC error -32602
+ok 69 - MCP unknown method: JSON-RPC error -32601
+ok 70 - MCP stdout holds only JSON-RPC responses, one per request (none for the notification)
+ok 71 - MCP server exits within 5 s when stdin closes
+ok 72 - MCP unsupported protocol version: negotiated to 2025-06-18 or rejected with an error
+ok 73 - HTTP reads data written over MCP (v2)
+{"passed":73,"total":73,"failed":[]}

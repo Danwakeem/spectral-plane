@@ -1,0 +1,102 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling itoa v1.0.19
+   Compiling libc v0.2.191
+   Compiling pin-project-lite v0.2.19
+   Compiling serde_core v1.0.229
+   Compiling futures-core v0.3.34
+   Compiling bytes v1.12.2
+   Compiling rustversion v1.0.23
+   Compiling httparse v1.10.1
+   Compiling once_cell v1.21.4
+   Compiling tracing-core v0.1.36
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.16
+   Compiling zmij v1.0.23
+   Compiling http v1.6.0
+   Compiling log v0.4.35
+   Compiling tower-service v0.3.3
+   Compiling serde v1.0.229
+   Compiling tracing v0.1.44
+   Compiling constant_time_eq v0.6.2
+   Compiling cc v1.12.0
+   Compiling socket2 v0.6.5
+   Compiling syn v3.0.10
+   Compiling mio v1.2.5
+   Compiling atomic-waker v1.1.2
+   Compiling http-body v1.1.0
+   Compiling slab v0.4.12
+   Compiling futures-task v0.3.34
+   Compiling serde_json v1.0.154
+   Compiling percent-encoding v2.3.2
+   Compiling tower-layer v0.3.3
+   Compiling sync_wrapper v1.0.2
+   Compiling smallvec v1.16.6
+   Compiling httpdate v1.0.3
+   Compiling form_urlencoded v1.2.3
+   Compiling futures-util v0.3.34
+   Compiling http-body-util v0.1.5
+   Compiling memchr v2.8.3
+   Compiling mime v0.3.18
+   Compiling getrandom v0.4.3
+   Compiling cfg-if v1.0.5
+   Compiling ryu v1.0.23
+   Compiling axum-core v0.5.6
+   Compiling arrayvec v0.7.9
+   Compiling serde_path_to_error v0.1.20
+   Compiling matchit v0.8.4
+   Compiling blake3 v1.8.9
+   Compiling humantime v2.4.0
+   Compiling tokio-macros v2.7.2
+   Compiling serde_derive v1.0.229
+   Compiling tokio v1.54.1
+   Compiling serde_urlencoded v0.7.1
+   Compiling hyper v1.13.0
+   Compiling tower v0.5.3
+   Compiling hyper-util v0.1.21
+   Compiling axum v0.8.9
+   Compiling artifacts v0.1.0 (/private/var/folders/4z/5t66k9t95_j1x_1rgstfhwnh0000gn/T/t0004-rust-build.oYLXq6)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.19s
+     Running unittests src/lib.rs (target/debug/build/artifacts/3a7b4db8e34345fc/out/artifacts-3a7b4db8e34345fc)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/build/artifacts/98bf65951030ae10/out/artifacts-98bf65951030ae10)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/adapters.rs (target/debug/build/artifacts/f0eeafa97672564d/out/adapters-f0eeafa97672564d)
+
+running 4 tests
+test http_update_preconditions ... ok
+test http_parallel_updates_and_sigkill_durability ... ok
+test mcp_protocol_and_sharing_data_with_http ... ok
+test http_routes_etags_and_errors ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+
+     Running tests/core.rs (target/debug/build/artifacts/b8cf2478b6a5481c/out/core-b8cf2478b6a5481c)
+
+running 8 tests
+test version_and_limit_ranges ... ok
+test title_is_trimmed_and_counted_in_code_points ... ok
+test html_limit_is_in_bytes_and_content_is_unchanged ... ok
+test unknown_and_hostile_ids_are_not_found ... ok
+test publish_update_get_and_conflicts ... ok
+test data_survives_reopen_and_interrupted_writes ... ok
+test exactly_one_concurrent_update_wins ... ok
+test pagination_and_cursors ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+   Doc-tests artifacts
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

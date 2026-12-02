@@ -1,0 +1,18 @@
+✔ HTTP routes, ETags and error mapping (269.983625ms)
+✔ parallel HTTP updates, and acknowledged writes survive SIGKILL (277.309791ms)
+✔ MCP protocol and tools, sharing data with HTTP (386.619ms)
+✔ publish, get, update and keep history (9.458333ms)
+✔ title and html validation (4.318667ms)
+✔ html is stored byte for byte (2.307208ms)
+✔ version, expected_version and id errors, with precedence (2.527125ms)
+✔ pagination and cursors (48.309166ms)
+✔ exactly one of many concurrent updates wins (48.976916ms)
+✔ data survives reopening, and leftovers of a torn write are discarded (6.420959ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 10
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1068.215458

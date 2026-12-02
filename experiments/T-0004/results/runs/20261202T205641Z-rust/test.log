@@ -1,0 +1,101 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling libc v0.2.191
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling pin-project-lite v0.2.19
+   Compiling itoa v1.0.19
+   Compiling futures-core v0.3.34
+   Compiling bytes v1.12.2
+   Compiling typenum v1.20.1
+   Compiling httparse v1.10.1
+   Compiling serde_core v1.0.229
+   Compiling tower-service v0.3.3
+   Compiling cmov v0.5.4
+   Compiling autocfg v1.5.1
+   Compiling ctutils v0.4.8
+   Compiling http v1.6.0
+   Compiling atomic-waker v1.1.2
+   Compiling num-traits v0.2.19
+   Compiling slab v0.4.12
+   Compiling futures-task v0.3.34
+   Compiling hybrid-array v0.4.15
+   Compiling tower-layer v0.3.3
+   Compiling sync_wrapper v1.0.2
+   Compiling const-oid v0.10.3
+   Compiling syn v3.0.10
+   Compiling smallvec v1.16.6
+   Compiling httpdate v1.0.3
+   Compiling http-body v1.1.0
+   Compiling socket2 v0.6.5
+   Compiling mio v1.2.5
+   Compiling zmij v1.0.23
+   Compiling http-body-util v0.1.5
+   Compiling crypto-common v0.2.2
+   Compiling block-buffer v0.12.1
+   Compiling futures-util v0.3.34
+   Compiling serde_json v1.0.154
+   Compiling serde v1.0.229
+   Compiling mime v0.3.18
+   Compiling core-foundation-sys v0.8.7
+   Compiling getrandom v0.4.3
+   Compiling cfg-if v1.0.5
+   Compiling percent-encoding v2.3.2
+   Compiling memchr v2.8.3
+   Compiling digest v0.11.3
+   Compiling axum-core v0.5.6
+   Compiling iana-time-zone v0.1.65
+   Compiling cpufeatures v0.3.1
+   Compiling matchit v0.8.4
+   Compiling sha2 v0.11.3
+   Compiling hmac v0.13.0
+   Compiling form_urlencoded v1.2.3
+   Compiling chrono v0.4.45
+   Compiling tokio-macros v2.7.2
+   Compiling serde_derive v1.0.229
+   Compiling tokio v1.54.1
+   Compiling hyper v1.13.0
+   Compiling tower v0.5.3
+   Compiling hyper-util v0.1.21
+   Compiling axum v0.8.9
+   Compiling artifacts v0.1.0 (/private/var/folders/4z/5t66k9t95_j1x_1rgstfhwnh0000gn/T/t0004-rust-build.VzCgfc)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.64s
+     Running unittests src/lib.rs (target/debug/build/artifacts/f86420c4bc8c0ff4/out/artifacts-f86420c4bc8c0ff4)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/build/artifacts/237bf0e70ff97157/out/artifacts-237bf0e70ff97157)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/adapters.rs (target/debug/build/artifacts/bfbdfa5ccf8a0311/out/adapters-bfbdfa5ccf8a0311)
+
+running 4 tests
+test parallel_http_updates ... ok
+test mcp_protocol ... ok
+test writes_survive_sigkill_and_are_shared_between_adapters ... ok
+test http_contract ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.51s
+
+     Running tests/core.rs (target/debug/build/artifacts/7cd57fc2edd4ff82/out/core-7cd57fc2edd4ff82)
+
+running 6 tests
+test validation_limits ... ok
+test conflicts_and_unknown_ids ... ok
+test data_survives_reopening_and_leftover_temp_files ... ok
+test publish_update_get ... ok
+test concurrent_updates_have_one_winner_per_version ... ok
+test pagination_and_cursors ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+   Doc-tests artifacts
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

@@ -1,0 +1,19 @@
+✔ HTTP routes, status codes and ETags (369.524959ms)
+✔ HTTP: parallel updates, SIGKILL durability, and sharing data with MCP (487.055666ms)
+✔ MCP protocol (147.742792ms)
+✔ publish, update and read back versions (8.872833ms)
+✔ title and html limits (4.172583ms)
+✔ argument validation precedes lookup (1.732042ms)
+✔ not found, including traversal and case aliases (2.364542ms)
+✔ conflicts report the current version (2.999208ms)
+✔ exactly one of many concurrent updates wins each round (40.66375ms)
+✔ pagination and cursors (25.702458ms)
+✔ data survives reopening, and stray temporaries are harmless (4.608375ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1164.088042

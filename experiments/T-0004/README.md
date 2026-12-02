@@ -16,7 +16,7 @@ Protocol, isolation evidence, pre-registered decision rule and cost projection:
 | `tests/` | Fixture tests: `score.test.sh`, `parse-events.test.sh`, `matrix.test.sh` (no agent, no quota) |
 | `control.sh` | Start, stop (SIGKILL), restart and MCP launch for the suite |
 | `parse-events.sh` | Token, step and tool summary of an `opencode run --format json` stream |
-| `private/` | **Gitignored, unpublished** 73-check suite, reference fixture and mutants, validator, per-run suite and server logs. Locked (`chmod 000`) during runs. Commit after the matrix. |
+| `private/` | 73-check suite, reference fixture and mutants, validator, per-run suite and server logs. Locked (`chmod 000`) during runs. Kept out of git until the matrix completed; **published by T-0006** (force-added past the `experiments/*/private/` ignore rule), so it must be replaced before any future scored benchmark. |
 | `v1/` | Revision 1 spec, public 37-check suite and pilot (public sample, not used for scoring) |
 | `results/` | `results.jsonl`, `measure-only.jsonl`, `runs/RUN_ID/` evidence, `probe/` |
 
