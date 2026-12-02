@@ -1,0 +1,65 @@
+---
+task: T-0003
+author: worker
+---
+
+## Summary
+Added a CI workflow, the `work-check contract-diff BASE_REF` guard, the three T-0001 review-note fixes and shellcheck fixes. PR: https://github.com/Danwakeem/spectral-plane/pull/4
+
+Files changed:
+- `.github/workflows/work-check.yml` (new)
+- `scripts/work-check`
+- `scripts/work-check.test.sh`
+- `work/README.md` (tooling and CI docs; the "Before CI exists" green rule now says every CI check must pass)
+- `work/tasks/T-0003-ci-work-check/` (`result.md`, status line)
+
+## Acceptance criteria
+1. **Workflow passes on both runners: met for push runs.** Run 46931233624 on `13f4745`:
+   ```text
+   ubuntu: GNU bash 5.3.9; 3 task(s) ok; 155 checks passed, 0 failed; shellcheck 0.11.0 clean
+   macos:  GNU bash 3.2.57; 3 task(s) ok; 155 checks passed, 0 failed (default bash and /bin/bash)
+   ```
+2. **Broken contract fails `lint`: met.** The `rejects` fixtures (rules 1-6, plus the new tilde-fence and BOM cases) build broken contracts in `mktemp -d` and assert exit 1 with file and message. The workflow runs `lint` as a step, so exit 1 fails the job.
+3. **Shellcheck clean: met.** `shellcheck scripts/*` passes on Ubuntu. The first run found SC2034, SC1007 and SC1010, which are fixed in code. SC1003 and SC2016 in the test suite are intentional literals, suppressed inline with reasons.
+4. **Review notes have fail-before tests: met.** Tilde fences, BOM and DIR-is-a-file errors, and "checks passed" wording. With the new tests run against the old script (and the old summary wording):
+   ```text
+   FAIL: rule 6 heading only inside tilde fence: exit 0, want 1
+   FAIL: BOM: output lacks '...: starts with a UTF-8 byte order mark (BOM); save it without one'
+   FAIL: lint DIR is a file: output lacks 'not a directory: ...'
+   FAIL: board DIR is a file: output lacks 'not a directory: ...'
+   FAIL: summary must count checks, not tests
+   ...
+   work-check tests (bash 3.2.57(1)-release): 126 passed, 29 failed
+   ```
+   The other failures are the `contract-diff` tests, as the command did not exist.
+5. **`contract-diff` fixtures and CI step: fixtures met; see Limitations for the CI step.** Temporary git repos cover status-only (pass), criteria edit (fail, file:line), new contract (pass) and deleted contract (fail). They also cover uncommitted edits, a `status:` line added in the body, a removed last line, renamed directory, symlink replacement, two violations and usage errors. The workflow step runs `contract-diff HEAD^1` on `pull_request` events, where `HEAD^1` of the checked-out merge commit is the PR base.
+6. **PR passes all checks and is merged by the worker: pending** verification and merge.
+
+## How to verify
+```bash
+bash scripts/work-check.test.sh
+/bin/bash scripts/work-check.test.sh
+scripts/work-check lint
+scripts/work-check contract-diff "$(git merge-base origin/main HEAD)"
+gh pr checks 4
+gh run list --branch t-0003-ci-work-check   # expect push AND pull_request events
+```
+Local output:
+```text
+work-check tests (bash 3.2.57(1)-release): 155 checks passed, 0 failed
+work-check tests (bash 5.3.20(1)-release): 155 checks passed, 0 failed
+work-check: 3 task(s) ok
+work-check: 3 contract(s) unchanged since dd53778be1b2d1ced478220cda064b9d74d3cb36 apart from status
+```
+
+## Limitations and follow-ups
+- **No `pull_request` run had appeared for PR #4 up to commit `13f4745`**, only `push` runs, so the guard step had not yet executed in CI. The cause is unknown. It must be seen running before merge.
+- The guard runs the PR's own copy of the workflow and script, so a PR can weaken it. Reviewers must inspect changes to either. Without required checks (founder approval needed), a red check does not technically block a merge.
+- The first macOS job failed after 15 minutes because no hosted runner acquired it (GitHub capacity). The next run passed.
+- Shellcheck was not run locally (not installed). CI uses the runner's version, which is not pinned.
+- `actions/checkout` is pinned to the major tag `v7`, not a commit SHA.
+- Cost: the repository is public (`gh repo view`) and only standard hosted runners are used.
+
+## Proposals
+- Any edit to an existing contract fails the guard, including an executive's scope change with a `## Changes` note, which the work-contract skill allows. The executive should decide how such changes are delivered.
+- A `gh api` call was denied by the harness permission rules during CI diagnosis; `gh run view` was sufficient once the run finished.
