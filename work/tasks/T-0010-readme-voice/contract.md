@@ -1,7 +1,7 @@
 ---
 id: T-0010
 title: Use first person in the project README
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: none
