@@ -45,13 +45,14 @@ The founder delegated delivery to agents: the assignee owns its PR from opening 
 Rules:
 - In a PR, assignees may change only the `status:` line of an existing `contract.md`. Scope changes go back to the executive.
 - Never use `--admin`, force-push, or merge a PR with failing or pending checks.
-- Before CI exists (T-0003), "green" means the task's own test commands pass in the worktree and `scripts/work-check lint` passes.
+- "Green" means every CI check on the PR passes (see CI below), in addition to the task's own test commands.
 
 ## Tooling
 
 ```bash
 scripts/work-check lint [DIR]    # validate task records
 scripts/work-check board [DIR]   # list tasks by status: id, status, assignee, title
+scripts/work-check contract-diff BASE_REF   # guard existing contracts against edits
 scripts/work-check --help
 bash scripts/work-check.test.sh  # test the tool itself (also run with /bin/bash)
 ```
@@ -69,4 +70,12 @@ It also requires `result.md` for `in-review` and `done` tasks, and a `verificati
 
 Frontmatter support is limited to single-line `key: value` pairs (lists inline as `[A, B]`, optional trailing `# comment`).
 
-Exit codes: 0 ok, 1 lint violations, 2 usage error (including no command or a missing `DIR`). `board` does not validate; run `lint` for that.
+`contract-diff` compares every `work/tasks/*/contract.md` that exists at `BASE_REF` with the working tree of the current repository. It fails, naming `file:line`, if one differs in anything but its frontmatter `status:` line, or was deleted, renamed or replaced by a symlink. New contracts are allowed. Locally, use `git merge-base origin/main HEAD` as `BASE_REF` so that later changes on `main` are not reported.
+
+Exit codes: 0 ok, 1 lint or contract-diff violations, 2 usage error (including no command, a missing `DIR` or an unknown `BASE_REF`). `board` does not validate; run `lint` for that.
+
+The test suite's final count is a number of checks (assertions), not of test cases.
+
+## CI
+
+`.github/workflows/work-check.yml` runs on every push and pull request, on `ubuntu-latest` and `macos-latest`: `lint` and the test suite (also under `/bin/bash` on macOS). Ubuntu also runs shellcheck over `scripts/`. Pull requests also run `contract-diff` against the PR base.

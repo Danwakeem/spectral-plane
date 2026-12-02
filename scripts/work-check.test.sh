@@ -11,6 +11,8 @@ trap 'exit 1' HUP INT TERM
 passed=0
 failed=0
 
+summary() { echo "work-check tests (bash $BASH_VERSION): $passed checks passed, $failed failed"; }
+
 ok() { passed=$((passed + 1)); }
 not_ok() {
   failed=$((failed + 1))
@@ -190,6 +192,38 @@ edit T-0001-a 's/^## Scope$/```\
 ```/'
 rejects "rule 6 heading only inside code fence" T-0001-a/contract.md "missing heading '## Scope'"
 
+new_case
+task T-0001-a T-0001 ready reviewer
+edit T-0001-a 's/^## Scope$/~~~markdown\
+## Scope\
+~~~/'
+rejects "rule 6 heading only inside tilde fence" T-0001-a/contract.md "missing heading '## Scope'"
+
+# A fence is closed only by its own kind, so the '```' line here is content.
+new_case
+task T-0001-a T-0001 ready reviewer
+edit T-0001-a 's/^## Scope$/~~~\
+```\
+## Scope\
+~~~/'
+rejects "rule 6 backticks inside tilde fence" T-0001-a/contract.md "missing heading '## Scope'"
+
+new_case
+task T-0001-a T-0001 ready reviewer
+edit T-0001-a 's/^## Scope$/~~~\
+example\
+~~~\
+## Scope/'
+run lint "$D"
+expect_code 0 "heading after a closed tilde fence"
+
+# --- UTF-8 byte order mark ---
+new_case
+task T-0001-a T-0001 ready reviewer
+{ printf '\357\273\277'; cat "$D/T-0001-a/contract.md"; } >"$D/bom.tmp"
+mv "$D/bom.tmp" "$D/T-0001-a/contract.md"
+rejects "BOM" T-0001-a/contract.md "starts with a UTF-8 byte order mark (BOM); save it without one"
+
 # --- rule 7: result.md ---
 for s in in-review done; do
   new_case
@@ -270,7 +304,16 @@ for cmd in lint board; do
   expect_out "no such directory" "$cmd missing DIR"
   run "$cmd" "$TMP" extra
   expect_code 2 "$cmd extra argument"
+  : >"$TMP/file"
+  run "$cmd" "$TMP/file"
+  expect_code 2 "$cmd DIR is a file"
+  expect_out "not a directory: '$TMP/file'" "$cmd DIR is a file"
 done
+
+case $(summary) in
+  *"checks passed"*) ok ;;
+  *) not_ok "summary must count checks, not tests" ;;
+esac
 
 # --- default DIR comes from the git repository root ---
 export GIT_CEILING_DIRECTORIES="$TMP"
@@ -295,5 +338,117 @@ expect_code 2 "outside a git repository"
 expect_out "not inside a git repository" "outside a git repository"
 cd "$TMP" || exit 1
 
-echo "work-check tests (bash $BASH_VERSION): $passed passed, $failed failed"
+# --- contract-diff ---
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
+export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
+
+contract=work/tasks/T-0001-a/contract.md
+
+# diff_case: fresh repo (cwd) whose tag 'base' holds one contract.
+diff_case() {
+  new_case
+  repo=$D
+  git init -q "$repo"
+  cd "$repo" || exit 1
+  D=$repo/work/tasks
+  task T-0001-a T-0001 in-progress reviewer
+  edit T-0001-a 's/^## Acceptance criteria$/## Acceptance criteria\
+1. The tool works./'
+  commit
+  git tag base
+}
+commit() { git add -A && git commit -qm change; }
+line_of() { awk -v want="$1" '$0 == want { print NR; exit }' "$contract"; }
+# diff_fails LABEL MESSAGE: contract-diff against 'base' exits 1 with MESSAGE.
+diff_fails() {
+  run contract-diff base
+  expect_code 1 "$1"
+  expect_out "$2" "$1"
+}
+
+diff_case
+run contract-diff base
+expect_code 0 "unchanged contract"
+edit T-0001-a 's/^status:.*/status: done/'
+commit
+run contract-diff base
+expect_code 0 "status-only change"
+expect_out "1 contract(s) unchanged" "status-only change"
+mkdir sub && cd sub || exit 1
+run contract-diff base
+expect_code 0 "from a subdirectory"
+
+diff_case
+edit T-0001-a 's/^status:.*/status: done/'
+edit T-0001-a 's/^1\. The tool works\./1. The tool mostly works./'
+commit
+diff_fails "criteria edit" "$contract:$(line_of '1. The tool mostly works.'): changed"
+
+diff_case
+edit T-0001-a 's/^1\. The tool works\./1. Anything goes./'
+diff_fails "uncommitted edit" "$contract:$(line_of '1. Anything goes.'): changed"
+
+diff_case
+echo "status: waived" >>"$contract"
+commit
+diff_fails "status: line added in the body" "$contract:$(line_of 'status: waived'): changed"
+
+diff_case
+edit T-0001-a '$d'
+commit
+diff_fails "last line removed" "$contract:$(($(awk 'END { print NR }' "$contract") + 1)): changed"
+
+diff_case
+D=$repo/work/tasks
+task T-0002-b T-0002 ready reviewer
+commit
+run contract-diff base
+expect_code 0 "new contract"
+
+diff_case
+git rm -qr work/tasks/T-0001-a
+commit
+diff_fails "deleted contract" "$contract:1: deleted"
+
+diff_case
+git mv work/tasks/T-0001-a work/tasks/T-0001-renamed
+commit
+diff_fails "renamed task directory" "$contract:1: deleted"
+
+diff_case
+cp "$contract" copy.md
+rm "$contract"
+ln -s ../../../copy.md "$contract"
+commit
+diff_fails "contract replaced by symlink" "$contract:1: replaced by a symlink"
+
+diff_case
+edit T-0001-a 's/^title:.*/title: Other/'
+D=$repo/work/tasks
+task T-0002-b T-0002 ready reviewer
+commit
+git tag -f base >/dev/null
+edit T-0001-a 's/^objective:.*/objective: INIT-999/'
+edit T-0002-b 's/^objective:.*/objective: INIT-999/'
+run contract-diff base
+expect_code 1 "two changed contracts"
+expect_out "$contract:5: changed" "two changed contracts"
+expect_out "work/tasks/T-0002-b/contract.md:5: changed" "two changed contracts"
+
+run contract-diff no-such-ref
+expect_code 2 "unknown BASE_REF"
+expect_out "not a commit: 'no-such-ref'" "unknown BASE_REF"
+run contract-diff
+expect_code 2 "contract-diff without BASE_REF"
+run contract-diff base extra
+expect_code 2 "contract-diff extra argument"
+cd "$TMP" || exit 1
+new_case
+cd "$D" || exit 1
+run contract-diff base
+expect_code 2 "contract-diff outside a git repository"
+cd "$TMP" || exit 1
+
+summary
 [ "$failed" -eq 0 ]
