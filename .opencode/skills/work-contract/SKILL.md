@@ -47,6 +47,12 @@ aps: [AP-017, AP-007]
 ## Dependencies
 - <tasks, decisions or access required; "none" if none>
 
+## Threat model (optional; required for verification-heavy work)
+<what failure modes are in scope, e.g. harness bugs or agent cheating, and what is explicitly out of scope>
+
+## Reviewer definition of done (optional)
+<what the reviewer must establish to pass; which findings block and which are suggestions>
+
 ## Budget / stopping condition
 <step budget, time box, or the point at which to stop and report>
 
@@ -90,5 +96,7 @@ verdict: pass            # pass | pass-with-notes | fail
 ## Blocking issues
 ## Suggestions
 ```
+
+Review rounds (LES-004, LES-005): from round 3, the executive narrows review scope to open findings; a second instance of the same defect class gets a class-level fix with generated tests.
 
 A task may move to `done` only when `verification.md` has `verdict: pass` or `pass-with-notes`, or when the contract says `reviewer: none`.
