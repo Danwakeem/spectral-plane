@@ -18,7 +18,7 @@ We'll try this first with our own project plan and decision viewer. Shared state
 
 ## Building the project is part of the experiment
 
-Can a founder describe what they want and let agents turn it into reviewed software without giving up control of the important decisions? Here, agents plan, implement, and verify bounded tasks. The founder owns product direction, foundational technology choices, and spending. The [task records](work/tasks/) show what was asked for, what shipped, and how it was checked.
+Can I describe what I want and have agents build and review it? I decide what we’re building, which core technologies we use, and what we’re willing to spend. The agents plan, build, and check the work. The [task records](work/tasks/) show what was asked for, what shipped, and how it was checked.
 
 ## Explore the repo
 
