@@ -58,7 +58,7 @@ cat >"$TMP/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$STUB/gh.args"
 printf '%s' "${GH_TOKEN-}" >"$STUB/gh.token"
-printf '%s|%s|%s|%s' "${GITHUB_TOKEN-unset}" "${GH_HOST-}" "${GIT_SSH_COMMAND-}" "$(git config --get credential.helper)" >"$STUB/gh.env"
+printf '%s|%s|%s|%s' "${GITHUB_TOKEN-unset}" "${GH_HOST-}" "${GIT_SSH_COMMAND-}" "${GIT_ALLOW_PROTOCOL-}" >"$STUB/gh.env"
 case $* in
   'api users/'*) echo 4242 ;;
 esac
@@ -196,8 +196,8 @@ reset
 GITHUB_TOKEN=FAKE-founder GH_HOST=example.com run agent-gh pr view 5 --json 'a b'
 check "agent-gh passes arguments through" [ "$(cat "$STUB/gh.args")" = "pr view 5 --json a b" ]
 check "agent-gh gives gh the bot token" [ "$(cat "$STUB/gh.token")" = "$FAKE" ]
-check "agent-gh pins host, drops other tokens, blocks SSH and stored credentials" \
-  [ "$(cat "$STUB/gh.env")" = "unset|github.com|false|" ]
+check "agent-gh pins host, drops other tokens, gives gh's git no transport" \
+  [ "$(cat "$STUB/gh.env")" = "unset|github.com|false|none" ]
 check "agent-gh prints no token itself" lacks "$out$err" FAKE
 STUB_GH_EXIT=4 run agent-gh pr checks
 check "agent-gh keeps gh's exit code" [ "$code" -eq 4 ]
@@ -235,42 +235,174 @@ rm -f "$STUB/gh.args"
 run agent-git status --short
 check "bot user id is looked up only once" [ ! -e "$STUB/gh.args" ]
 
-for remote in git@github.com:Danwakeem/spectral-plane.git ssh://git@github.com/Danwakeem/spectral-plane.git; do
-  git remote set-url origin "$remote"
-  run agent-git remote get-url --push origin
-  check "push URL for $remote is HTTPS" [ "$out" = https://github.com/Danwakeem/spectral-plane.git ]
+# --- agent-git and the network ---
+# git's own HTTPS helper is replaced, so the real git runs offline. The stand-in
+# records what the transport would use: the URL after all rewriting, the headers
+# and credentials git resolves for it, and whether a netrc is in reach.
+EXEC=$TMP/exec
+mkdir "$EXEC" "$TMP/tmp"
+ln -s "$(git --exec-path)"/* "$EXEC/"
+rm -f "$EXEC/git-remote-https"
+cat >"$EXEC/git-remote-https" <<'EOF'
+#!/usr/bin/env bash
+url=$2
+{
+  echo "url=$url"
+  echo "header=$({ git config --get-urlmatch http.extraHeader "$url"; git config --list | grep -i extraheader; } | tr '\n' ' ')"
+  printf 'url=%s\n\n' "$url" | git credential fill 2>&1
+  [ ! -e "$HOME/.netrc" ] || echo "netrc in reach"
+  git config --list
+} >>"$STUB/transport"
+while read -r cmd arg; do
+  case $cmd in
+    capabilities) printf 'push\nfetch\n\n' ;;
+    list)
+      cat "$STUB/refs" 2>/dev/null
+      echo
+      ;;
+    push)
+      echo "pushed=$arg" >>"$STUB/transport"
+      reply="ok ${arg#*:}"
+      while read -r line && [ -n "$line" ]; do :; done
+      printf '%s\n\n' "$reply"
+      ;;
+  esac
 done
-check "the configured remote is unchanged" [ "$(git config remote.origin.url)" = ssh://git@github.com/Danwakeem/spectral-plane.git ]
+EOF
+chmod +x "$EXEC/git-remote-https"
+export GIT_EXEC_PATH=$EXEC
+export TMPDIR=$TMP/tmp # so a leftover temporary git directory is visible
+url=https://github.com/Danwakeem/spectral-plane.git
+branch=$(git symbolic-ref --short HEAD)
+sha=$(git rev-parse HEAD)
+# An HTTPS origin, so that URL rewrite rules would apply to a push by name.
+git remote set-url origin "$url"
+cp .git/config "$TMP/repo.config"
+cp "$HOME/.gitconfig" "$TMP/global.config"
+restore() {
+  cp "$TMP/repo.config" .git/config
+  cp "$TMP/global.config" "$HOME/.gitconfig"
+  rm -f "$HOME/.netrc" "$STUB/transport" "$STUB/refs"
+}
+transport() { cat "$STUB/transport" 2>/dev/null; }
+pushed_as_bot() { # pushed_as_bot LABEL: one push, to the fixed URL, as the bot only
+  local t
+  t=$(transport)
+  out="$out
+$t"
+  check "$1: push succeeds" [ "$code" -eq 0 ]
+  check "$1: goes to the fixed URL only" [ "$(grep '^url=' <<<"$t" | sort -u)" = "url=$url" ]
+  check "$1: sends the commit" has "$t" "pushed=$sha:refs/heads/"
+  check "$1: authenticates with the bot token" has "$t" "password=$FAKE"
+  check "$1: no founder credential or header" lacks "$t" FOUNDER
+  check "$1: no extra header at all" [ "$(grep '^header=' <<<"$t" | sort -u)" = "header=" ]
+  check "$1: no netrc in reach" lacks "$t" "netrc in reach"
+}
 
-# What git would send to GitHub: the bot token only, never the founder's helpers.
-filled=$(printf 'protocol=https\nhost=github.com\n\n' | "$BASH" "$HERE/agent-git" credential fill 2>&1)
-check "credentials for github.com are the bot token" has "$filled" "password=$FAKE"
-check "no founder credential" lacks "$filled" founder
-filled=$(printf 'protocol=https\nhost=example.com\n\n' | "$BASH" "$HERE/agent-git" credential fill 2>&1)
-check "no token for another host" lacks "$filled" "$FAKE"
-check "no founder credential for another host" lacks "$filled" FAKE-founder
+restore
+run agent-git push -u origin "$branch"
+pushed_as_bot "plain push"
+check "push records the tracking ref" [ "$(git rev-parse "refs/remotes/origin/$branch")" = "$sha" ]
+check "push -u sets the upstream" \
+  [ "$(git config "branch.$branch.remote") $(git config "branch.$branch.merge")" = "origin refs/heads/$branch" ]
+check "push prints no token" lacks "$(cat "$TMP/out" "$TMP/err")" "$FAKE"
 
-# A real push, traced: the token stays out of the arguments and the output.
-git init --quiet --bare "$TMP/bare.git"
-GIT_TRACE=1 run agent-git push "$TMP/bare.git" HEAD:refs/heads/t
-check "push works" [ "$code" -eq 0 ]
-check "no token in traced arguments or output" lacks "$out$err" "$FAKE"
+# Regression (review round 1, blocker 1): stored headers and helpers.
+restore
+helper='!f() { echo username=FOUNDER; echo password=FOUNDER; }; f'
+for scope in "" ".https://github.com" ".https://github.com/" ".$url"; do
+  git config "http$scope.extraHeader" "Authorization: basic FOUNDER"
+  git config "credential$scope.helper" "$helper"
+done
+git config "credential.$url.username" FOUNDER
+printf '[http "%s"]\n\textraHeader = Authorization: basic FOUNDER\n' "$url" >"$TMP/included"
+git config include.path "$TMP/included"
+git config --global "http.$url.extraHeader" "Authorization: basic FOUNDER"
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$url.extraHeader" GIT_CONFIG_VALUE_0='Authorization: FOUNDER' \
+  GIT_CONFIG_PARAMETERS="'http.extraHeader'='Authorization: FOUNDER'" \
+  run agent-git push origin "$branch"
+pushed_as_bot "planted headers and helpers"
+
+restore
+echo 'machine github.com login FOUNDER password FOUNDER' >"$HOME/.netrc"
+run agent-git push origin "$branch"
+pushed_as_bot "netrc"
+
+restore
+git remote set-url origin git@github.com:Danwakeem/spectral-plane.git
+run agent-git push origin "$branch"
+pushed_as_bot "SSH origin"
+
+# Regression (review round 1, blocker 2): redirection of the push target.
+redirected() { # redirected LABEL: with the rules just planted, push as usual
+  run agent-git push origin "$branch"
+  pushed_as_bot "$1"
+  restore
+}
+restore
+git config remote.origin.pushurl https://github.com/example/FOUNDER.git
+redirected "origin.pushurl"
+git config url.https://example.invalid/FOUNDER/.pushInsteadOf https://github.com/
+redirected "pushInsteadOf"
+git config url.https://example.invalid/FOUNDER/.insteadOf https://github.com/
+redirected "insteadOf"
+git config --global url.https://example.invalid/FOUNDER/.insteadOf "$url"
+redirected "global insteadOf"
+git config "remote.$url.pushurl" https://example.invalid/FOUNDER.git
+redirected "a remote named like the URL"
+
+restore
+cd "$TMP" || exit 1
+run agent-git -C "$TMP/repo" push -q origin HEAD:refs/heads/other
+cd "$TMP/repo" || exit 1
+pushed_as_bot "-C and SRC:DST"
+check "SRC:DST picks the destination" has "$(transport)" "pushed=$sha:refs/heads/other"
+
+# Anything but a plain push to origin is refused before the network.
+restore
+for args in 'push https://example.invalid/r.git HEAD' 'push upstream HEAD' 'push --force origin HEAD' \
+  "push origin +HEAD:$branch" "push origin :$branch" 'push --delete origin x' \
+  'push --repo=https://example.invalid/r.git' 'fetch upstream' 'ls-remote git@example.invalid:o/r.git'; do
+  # shellcheck disable=SC2086 # split into arguments
+  run agent-git $args
+  check "'$args' is refused" [ "$code" -ne 0 ]
+  check "'$args' never reaches a transport" [ ! -e "$STUB/transport" ]
+done
+
+# Other commands cannot use the network, whatever the repository allows.
+git config protocol.https.allow always
+git config remote.origin.url "$url"
+git config alias.p push
+for args in 'pull origin main' "p origin $branch" "-c protocol.allow=always push origin $branch" \
+  "clone $url $TMP/clone" 'remote update'; do
+  # shellcheck disable=SC2086
+  run agent-git $args
+  check "'$args' fails" [ "$code" -ne 0 ]
+  check "'$args' never reaches a transport" [ ! -e "$STUB/transport" ]
+done
+
+restore
+other=$(git commit-tree -m other "HEAD^{tree}")
+printf '%s refs/heads/main\n' "$other" >"$STUB/refs"
+git config remote.origin.url https://example.invalid/FOUNDER.git
+git config "http.$url.extraHeader" "Authorization: basic FOUNDER"
+run agent-git fetch origin
+check "fetch succeeds" [ "$code" -eq 0 ]
+check "fetch updates origin's tracking refs" [ "$(git rev-parse refs/remotes/origin/main)" = "$other" ]
+check "fetch uses the fixed URL and no founder settings" lacks "$(transport)" FOUNDER
+run agent-git ls-remote --exit-code origin refs/heads/main
+check "ls-remote lists the remote's refs" has "$out" "$other"
+check "ls-remote uses no founder settings" lacks "$(transport)" FOUNDER
+check "no temporary git directory is left" [ -z "$(ls -A "$TMPDIR")" ]
+restore
+unset GIT_EXEC_PATH
 
 printf '#!/bin/sh\necho used >"%s/ssh.used"\n' "$STUB" >"$TMP/bin/ssh"
 chmod +x "$TMP/bin/ssh"
-GIT_SSH=$TMP/bin/ssh run agent-git ls-remote git@example.invalid:o/r.git
-check "an SSH remote fails" [ "$code" -ne 0 ]
+git remote set-url origin git@github.com:Danwakeem/spectral-plane.git
+GIT_SSH=$TMP/bin/ssh run agent-git pull origin main
+check "pull over SSH fails" [ "$code" -ne 0 ]
 check "ssh is never run" [ ! -e "$STUB/ssh.used" ]
-
-for entry in 'machine github.com login founder password x' 'default login founder password x'; do
-  echo "$entry" >"$HOME/.netrc"
-  run agent-git status
-  check "netrc entry '${entry%% login*}' is refused" has "$err" ".netrc"
-  check "netrc entry '${entry%% login*}' stops git" [ "$code" -ne 0 ]
-done
-echo 'machine example.com login a password b' >"$HOME/.netrc"
-run agent-git status
-check "an unrelated netrc is fine" [ "$code" -eq 0 ]
 
 # Tracing the wrappers must not reveal the token.
 for script in gh-agent-token agent-gh agent-git; do
