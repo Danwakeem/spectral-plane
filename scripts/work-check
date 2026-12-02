@@ -245,6 +245,7 @@ first_difference() {
 ends_in_newline() { tail -c 1 "$1" | wc -l | tr -d ' '; }
 
 # has_nul FILE: true if FILE contains a NUL byte, which awk may not compare.
+# shellcheck disable=SC2094 # false positive: tr and cmp both only read FILE
 has_nul() { ! tr -d '\000' <"$1" | cmp -s - "$1"; }
 
 # contract_diff BASE_REF: compare contracts at BASE_REF with the working tree.
@@ -272,7 +273,7 @@ contract_diff() {
     elif [ ! -f "$repo/$path" ]; then
       violation "$path:1" "deleted or renamed; existing contracts must stay in place"
     elif has_nul "$repo/$path"; then
-      violation "$path:1" "contains a NUL byte; contracts must be plain text"
+      violation "$path" "contains a NUL byte; contracts must be plain text"
     else
       git -C "$repo" cat-file blob "$base:$path" >"$tmp/blob" || die "cannot read $base:$path"
       mask_status <"$tmp/blob" >"$tmp/old"

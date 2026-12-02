@@ -86,3 +86,16 @@ work-check tests (bash 3.2.57(1)-release): 168 checks passed, 0 failed
 work-check tests (bash 5.3.20(1)-release): 168 checks passed, 0 failed
 ```
 Not yet verified in CI (GitHub Actions outage), including shellcheck on this change. A passing `pull_request` run is still required before merge.
+
+## Revision 3
+Fixes only the two blockers in `verification-r2.md`.
+
+- SC2094 on `has_nul` is a false positive (`tr` and `cmp` only read the file); suppressed inline with that justification.
+- The NUL diagnostic now names the file without a line number; both NUL fixtures assert this.
+- `work/README.md` still says `contract-diff` names `file:line`; NUL rejection is an exception, left unchanged under the executive's scope limit.
+
+```text
+work-check tests (bash 3.2.57(1)-release): 168 checks passed, 0 failed
+work-check tests (bash 5.3.20(1)-release): 168 checks passed, 0 failed
+```
+Shellcheck was not run locally. A clean shellcheck and a passing `pull_request` run are still required before merge.

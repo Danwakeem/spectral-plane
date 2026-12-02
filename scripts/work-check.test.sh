@@ -426,11 +426,11 @@ diff_fails "trailing whitespace on a non-status line" "$contract:$line: changed"
 
 diff_case
 { cat "$contract"; printf 'a\0b\n'; } >nul && mv nul "$contract"
-diff_fails "NUL byte added" "$contract:1: contains a NUL byte"
+diff_fails "NUL byte added" "$contract: contains a NUL byte"
 
 diff_case
 awk '$0 == "1. The tool works." { printf "%s%chidden\n", $0, 0; next } { print }' "$contract" >nul && mv nul "$contract"
-diff_fails "text hidden after a NUL byte" "$contract:1: contains a NUL byte"
+diff_fails "text hidden after a NUL byte" "$contract: contains a NUL byte"
 
 diff_case
 D=$repo/work/tasks
