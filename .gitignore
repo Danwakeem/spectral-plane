@@ -1,0 +1,2 @@
+# Per-task git worktrees used by agents (see work/README.md)
+.worktrees/
