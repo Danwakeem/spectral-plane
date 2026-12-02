@@ -10,6 +10,7 @@ Spectral Plane is a personal software platform for durable, agent-agnostic AI ar
 | AP records (canonical) | Notion data source `collection://42a10473-5d7f-8182-83c7-000b2ac3bd0d` — see skill `spectral-context` |
 | Executive log (initiatives, decisions, proposals, lessons) | Notion: https://app.notion.com/p/42a104735d7f814d8080cedd540aae46 (data source `collection://42a10473-5d7f-8180-bddb-000bfa18e423`) |
 | Org bootstrap, harness findings, prioritized plan | Notion: https://app.notion.com/p/42a104735d7f814eb035fde7d8b0e8ba |
+| **Executive handoff (current state; start new executive sessions with `/resume`)** | Notion: https://app.notion.com/p/42a104735d7f814f8785f08d489e35b4 |
 | Task contracts, results, verification evidence | `work/tasks/` in this repo — see `work/README.md` and skill `work-contract` |
 | Research reports | `docs/research/` |
 | Implementation guidance | `AGENTS.md` files and docs next to the code |
@@ -29,6 +30,7 @@ Reference principles by AP ID (e.g. "per AP-017"). Your task contract quotes the
 - Prefer deterministic scripts over repeated reasoning for anything that will recur (AP-017).
 - Tests must exercise meaningful behavior; no trivial or coverage-only tests (AP-017).
 - Keep `README.md` and docs accurate when behavior changes.
+- Scratch files: create them only under `$TMPDIR/spectral-plane/<task-id>/` (for example `mkdir -p "$TMPDIR/spectral-plane/T-0007" && mktemp -d "$TMPDIR/spectral-plane/T-0007/fix.XXXXXX"`), never as bare `mktemp -d`. Clean up with `chmod -R u+rwx` before `rm -rf`. The executive removes a task's scratch root at close-out (LES-006).
 
 ## Repository tooling
 

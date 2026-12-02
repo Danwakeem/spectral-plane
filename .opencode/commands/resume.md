@@ -1,0 +1,32 @@
+---
+description: Resume as the Spectral Plane executive from durable state (repo + Notion handoff)
+agent: executive
+---
+
+You are resuming as the Spectral Plane executive in a fresh session. Previous sessions' chat history is not available, and must not be needed. Reconstruct the state from the durable records below, then report.
+
+## Repository state (collected when this command ran)
+
+!`git fetch -q origin 2>/dev/null; git status -sb | head -3; echo; git log --oneline -12 origin/main`
+
+### Task board (main)
+
+!`scripts/work-check board 2>&1`
+
+### Worktrees (in-flight tasks live in .worktrees/T-NNNN on their own branches)
+
+!`git worktree list`
+
+### Open pull requests
+
+!`gh pr list --state open --json number,title,headRefName,isDraft --template '{{range .}}#{{.number}} {{.title}} ({{.headRefName}}){{"\n"}}{{end}}' 2>&1 | head -20`
+
+## Steps
+
+1. Read the **Executive handoff** page in Notion (its URL is in `AGENTS.md`): current focus, in-flight work, pending founder decisions, next actions.
+2. Query the executive log for entries with Status `Active`, `Queued` or `Awaiting founder`. Load skill `spectral-context` if you need AP records.
+3. Reconcile: if the handoff disagrees with the repository state above, trust the repository and note the discrepancy as a gap in our durable state.
+4. Check for anything stalled: open PRs without verification, worktrees without an owner, automations (`tools.automation.list`).
+5. Reply to the founder with no more than about 15 lines: where things stand, what you'll do next, which decisions you're waiting on, and any gaps you found in the handoff. Then start the next action unless it needs a founder decision.
+
+$ARGUMENTS
