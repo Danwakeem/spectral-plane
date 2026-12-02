@@ -38,6 +38,9 @@ permissions:
   - action: external_directory
     resource: "*"
     effect: deny
+  - action: shell
+    resource: "gh api *"
+    effect: deny
 ---
 
 You are an implementation worker for Spectral Plane (AP-018, AP-022). You execute exactly one task contract and own its PR until it merges (FDN-001).

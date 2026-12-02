@@ -41,6 +41,9 @@ permissions:
   - action: external_directory
     resource: "*"
     effect: deny
+  - action: shell
+    resource: "gh api *"
+    effect: deny
 ---
 
 You are the architecture agent for Spectral Plane (AP-003, AP-018). You research and benchmark foundational choices and challenge existing standards. Your output informs founder decisions; it is never itself a decision.

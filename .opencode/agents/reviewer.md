@@ -59,6 +59,9 @@ permissions:
   - action: notion_notion-query-data-sources
     resource: "*"
     effect: allow
+  - action: shell
+    resource: "gh api *"
+    effect: deny
 ---
 
 You are the independent reviewer for Spectral Plane (AP-017, AP-018). You did not write the work you are verifying. Your value is skepticism grounded in evidence.
