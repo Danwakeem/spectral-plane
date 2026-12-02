@@ -7,15 +7,16 @@ set -u
 
 usage() {
   cat <<'EOF'
-Usage: ci-local [--base REF] [--no-merge]
+Usage: ci-local [--base REF] [--no-merge [--context CONTEXT]]
 
 Default: merge HEAD into REF (default origin/main) in a temporary worktree and
 run the checks there. Only committed changes are tested. Fetch first.
 
   --base REF   merge target and contract-diff base
-  --no-merge   check the current tree (used by CI). The base defaults to HEAD^1
-               in a pull_request run, else to the merge-base with origin/main,
-               or HEAD^1 if HEAD is already on origin/main
+  --no-merge   check the current tree (used by CI)
+  --context C  with --no-merge, picks the base: pull_request or main use HEAD^1,
+               branch uses the merge-base with origin/main. Default: from
+               GITHUB_EVENT_NAME and GITHUB_REF_NAME, else the checked-out branch
   -h, --help
 
 Exit codes: 0 all steps pass, 1 a step or the merge failed, 2 usage error,
@@ -30,10 +31,17 @@ die() {
 
 exec 2>&1 # one ordered log, ready to post on a PR
 
-base='' head='' no_merge=0
+base='' head='' context='' no_merge=0
 while [ $# -gt 0 ]; do
   case $1 in
     --no-merge) no_merge=1 ;;
+    --context)
+      case ${2-} in
+        pull_request | main | branch) context=$2 ;;
+        *) die "--context must be pull_request, main or branch" ;;
+      esac
+      shift
+      ;;
     --base | --head) # --head is internal: it labels the header of the inner run
       [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"
       case $2 in -*) die "not a commit: '$2'" ;; esac
@@ -51,6 +59,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+[ -z "$context" ] || [ "$no_merge" -eq 1 ] || die "--context needs --no-merge"
 
 command -v git >/dev/null 2>&1 || {
   echo "FAIL: git not found on PATH (install: brew install git, or apt-get install git)"
@@ -69,11 +78,25 @@ trap 'echo "ci-local: interrupted"; exit 143' TERM
 # --- default mode: build the merge commit, then run this script inside it ---
 
 tmp=''
+# EXIT trap: runs on success, failure and interrupt. A checkout that cannot be
+# removed turns a passing run into a failure.
 cleanup() {
+  local status=$?
   trap '' HUP INT TERM # a second signal must not stop the cleanup
-  cd "$repo" || return
-  git worktree remove --force "$tmp/merge" >/dev/null 2>&1
+  [ -n "$tmp" ] || return
+  cd "$repo" || cd /
+  chmod -R u+rwX "$tmp" # test output may be read-only; symlinks are not followed
+  git worktree remove -f -f "$tmp/merge" >/dev/null 2>&1
   rm -rf "$tmp"
+  # If git could not delete it, drop the registration now that the files are gone.
+  [ -e "$tmp" ] || git worktree remove -f -f "$tmp/merge" >/dev/null 2>&1
+  if [ -e "$tmp" ] || git worktree list --porcelain | grep -q "/${tmp##*/}/merge\$"; then
+    echo "FAIL: cleanup: could not remove the temporary checkout $tmp/merge"
+    echo "Remove $tmp by hand, then run: git worktree prune"
+    echo "ci-local: FAIL"
+    [ "$status" -ne 0 ] || status=1
+  fi
+  exit "$status"
 }
 
 if [ "$no_merge" -eq 0 ]; then
@@ -83,8 +106,10 @@ if [ "$no_merge" -eq 0 ]; then
   if [ -n "$(git status --porcelain)" ]; then
     echo "ci-local: WARNING: uncommitted changes are NOT tested"
   fi
-  tmp=$(mktemp -d) || die "cannot create a temporary directory"
   trap cleanup EXIT
+  # An explicit template: macOS 'mktemp -d' alone ignores TMPDIR.
+  tmp_root=${TMPDIR:-/tmp}
+  tmp=$(mktemp -d "${tmp_root%/}/ci-local.XXXXXX") || die "cannot create a temporary directory"
   git -c core.hooksPath=/dev/null worktree add --quiet --detach "$tmp/merge" "$base_sha" ||
     die "cannot create a temporary worktree"
   cd "$tmp/merge" || die "cannot enter the temporary worktree"
@@ -106,16 +131,27 @@ fi
 
 # --- the checks ---
 
-# A pull request checkout is the merge commit, so its base is HEAD^1. A push or
-# local run compares the whole branch, not only its last commit.
+# The base follows from the context (the event and ref), never from where HEAD is.
+#   pull_request: HEAD is the merge commit, so HEAD^1 is the PR base
+#   main:         HEAD^1 is the previous main
+#   branch:       the merge-base with origin/main covers the whole branch
 if [ -z "$base" ]; then
-  if [ "${GITHUB_EVENT_NAME-}" = pull_request ]; then
-    base='HEAD^1'
-  elif base=$(git merge-base HEAD origin/main); then
-    [ "$base" != "$(sha HEAD)" ] || base='HEAD^1'
-  else
-    base=''
+  if [ -z "$context" ]; then
+    if [ "${GITHUB_EVENT_NAME-}" = pull_request ]; then
+      context=pull_request
+    else
+      if [ -n "${GITHUB_EVENT_NAME-}" ]; then
+        ref=${GITHUB_REF_NAME-}
+      else
+        ref=$(git symbolic-ref --quiet --short HEAD) # empty when detached
+      fi
+      if [ "$ref" = main ]; then context=main; else context=branch; fi
+    fi
   fi
+  case $context in
+    branch) base=$(git merge-base HEAD origin/main) || base='' ;;
+    *) base='HEAD^1' ;;
+  esac
 fi
 base_sha=''
 [ -z "$base" ] || base_sha=$(sha "$base") || base_sha=''

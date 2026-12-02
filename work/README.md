@@ -66,7 +66,7 @@ scripts/work-check board [DIR]   # list tasks by status: id, status, assignee, t
 scripts/work-check contract-diff BASE_REF   # guard existing contracts against edits
 scripts/work-check --help
 bash scripts/work-check.test.sh  # test the tool itself (also run with /bin/bash)
-scripts/ci-local [--base REF] [--no-merge]   # run every CI check
+scripts/ci-local [--base REF] [--no-merge [--context CONTEXT]]   # run every CI check
 ```
 
 `DIR` defaults to `work/tasks` at the repository root.
@@ -96,6 +96,6 @@ The test suite's final count is a number of checks (assertions), not of test cas
 2. Every `scripts/*.test.sh` under the default bash.
 3. Lint and tests under `/bin/bash` when it is bash 3.x (macOS); otherwise reported as N/A.
 4. `shellcheck scripts/*` (a missing shellcheck is a failure).
-5. `work-check contract-diff` against the base. With `--no-merge`: `HEAD^1` in a `pull_request` run; otherwise the merge-base with `origin/main`, or `HEAD^1` when `HEAD` is already on `origin/main` (CI checks out full history for this).
+5. `work-check contract-diff` against the base. With `--no-merge` the base follows the context: `HEAD^1` for `pull_request` and for `main` (the previous `main`); the merge-base with `origin/main` for any other branch (CI checks out full history for this). The context comes from `GITHUB_EVENT_NAME` and `GITHUB_REF_NAME`, else the checked-out branch; `--context pull_request|main|branch` overrides it.
 
-Without `--no-merge`, it merges `HEAD` into `--base` (default `origin/main`) in a temporary worktree and runs the same steps there. It tests committed changes only and does not fetch.
+Without `--no-merge`, it merges `HEAD` into `--base` (default `origin/main`) in a temporary worktree and runs the same steps there. It tests committed changes only and does not fetch. The temporary checkout is removed on success, failure and interrupt; if it cannot be removed, the run fails.

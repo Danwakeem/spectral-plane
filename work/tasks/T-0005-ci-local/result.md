@@ -95,6 +95,28 @@ The run under `bash` gave the same summary and exit 0.
 - Local runs are not Linux; shellcheck versions can differ between machines and runners (the header shows the version).
 - Reviewer definition of done says "criteria 1–5"; AC7 was added later.
 
+## Revision 2
+
+Fixes both blockers in `verification-r1.md`. Where this differs from the text above, this section applies.
+
+1. **Checkout leak.** The EXIT trap now makes the temporary tree writable (`chmod -R u+rwX`) before removing it. If the directory or its registration survives, it prints `FAIL: cleanup: could not remove ...` and a passing run exits 1 (a failed or interrupted run keeps its nonzero code). Fixtures: read-only and mode-000 output on a passing, failing and interrupted run, each asserting that the actual checkout path is gone; and a refusing `rm` shim for the cleanup failure.
+2. **Push base.** The base now follows the event and ref, not `HEAD`: `pull_request` and `main` use `HEAD^1`, any other branch uses the merge-base with `origin/main`. New `--context pull_request|main|branch` for local `--no-merge` runs; without it, the context comes from `GITHUB_EVENT_NAME`/`GITHUB_REF_NAME`, else the checked-out branch (detached means `branch`). Fixtures: branch at main's tip (CI and local), push on `main`, and the flag.
+3. **Suggestion taken.** `mktemp` now uses an explicit `ci-local.XXXXXX` template under `TMPDIR`, so the suite's leftover check works on macOS.
+
+With the new fixtures and the old script, `bash scripts/ci-local.test.sh` gave `84 checks passed, 11 failed`, including:
+
+```text
+FAIL: branch push at main's tip: exit 1, want 0
+FAIL: read-only output: checkout left on disk
+FAIL: read-only output, failing run: checkout left on disk
+FAIL: read-only output, interrupted: checkout left on disk
+FAIL: cleanup failure: exit 0, want 1
+```
+
+After the fix: `95 checks passed, 0 failed` under bash 3.2.57 and 5.3.20. The full `ci-local` log for the pushed head is on PR #12.
+
+That pre-fix run used the old script, so it probably left a few fixture checkouts (`tmp.*/merge`) in the macOS system temp directory. I did not remove them.
+
 ## Proposals
 
 - Contract title, objective and non-goals still describe the pre-amendment fallback ("merge without waiting", required checks as a non-goal). The executive may want to tidy them.

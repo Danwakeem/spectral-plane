@@ -3,11 +3,11 @@
 # under test runs with the same bash as this suite.
 set -u
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
-unset GITHUB_EVENT_NAME # set when this suite itself runs in Actions
+unset GITHUB_EVENT_NAME GITHUB_REF_NAME # set when this suite runs in Actions
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 TMP=$(mktemp -d) || exit 1
-trap 'rm -rf "$TMP"' EXIT
+trap 'chmod -R u+rwx "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
 trap 'exit 1' HUP INT TERM
 mkdir "$TMP/work"
 export TMPDIR="$TMP/work" # so leftover temporary directories are visible
@@ -187,7 +187,7 @@ expect_clean "merge conflict"
 
 # A PATH holding the needed tools but no shellcheck.
 mkdir "$TMP/bin"
-for tool in awk bash cat cmp dd git mktemp rm sed sort tail tr wc; do
+for tool in awk bash cat chmod cmp dd git grep mktemp rm sed sort tail tr wc; do
   ln -s "$(command -v "$tool")" "$TMP/bin/$tool"
 done
 new_repo
@@ -252,6 +252,121 @@ run --no-merge
 expect_code 1 "no origin/main"
 expect_out "FAIL  5 contract-diff" "no origin/main"
 expect_out "fetch-depth: 0" "no origin/main hint"
+
+# A push is judged by its ref, not by where HEAD happens to be: a branch pushed
+# at main's tip has changed nothing, even if main's last commit edited a contract.
+new_repo
+git checkout --quiet main
+echo "extra scope" >>work/tasks/T-0001-a/contract.md
+commit scope-on-main
+git update-ref refs/remotes/origin/main HEAD
+git checkout --quiet -b mirror-of-main
+GITHUB_EVENT_NAME=push
+GITHUB_REF_NAME=mirror-of-main
+export GITHUB_EVENT_NAME GITHUB_REF_NAME
+run --no-merge
+expect_code 0 "branch push at main's tip"
+expect_out "base:       $(git rev-parse HEAD)" "branch push at main's tip: merge-base"
+GITHUB_REF_NAME=main
+run --no-merge
+expect_code 1 "push on main"
+expect_out "base:       $(git rev-parse 'HEAD^1')" "push on main: HEAD^1"
+unset GITHUB_EVENT_NAME GITHUB_REF_NAME
+run --no-merge
+expect_code 0 "local branch at main's tip"
+run --no-merge --context main
+expect_code 1 "--context main"
+expect_out "FAIL  5 contract-diff" "--context main"
+git checkout --quiet main
+run --no-merge --context branch
+expect_code 0 "--context branch"
+run --no-merge --context bogus
+expect_code 2 "unknown context"
+run --context main
+expect_code 2 "--context without --no-merge"
+
+# --- cleanup of the temporary checkout ---
+# readonly_suite [COMMAND]: a suite that leaves read-only and unreadable output,
+# records where it ran, then runs COMMAND.
+readonly_suite() {
+  rm -f "$TMP/where"
+  cat >scripts/work-check.test.sh <<EOF
+#!/usr/bin/env bash
+trap 'exit 1' INT
+d=\$(mktemp -d ./out.XXXXXX) || exit 1
+mkdir -p "\$d/readonly" "\$d/locked/inner"
+: >"\$d/readonly/file"
+: >"\$d/locked/inner/file"
+chmod a-w "\$d/readonly/file" "\$d/readonly"
+chmod 000 "\$d/locked"
+pwd >"$TMP/where"
+${1-}
+EOF
+  commit readonly
+}
+# expect_removed LABEL: the checkout the suite ran in no longer exists on disk.
+expect_removed() {
+  if [ -s "$TMP/where" ] && [ ! -e "$(cat "$TMP/where")" ]; then ok; else not_ok "$1: checkout left on disk"; fi
+  expect_clean "$1"
+}
+
+new_repo
+readonly_suite
+run
+expect_code 0 "read-only output"
+expect_removed "read-only output"
+
+new_repo
+readonly_suite "exit 1"
+run
+expect_code 1 "read-only output, failing run"
+expect_removed "read-only output, failing run"
+
+new_repo
+readonly_suite "sleep 20"
+before=$(git rev-parse HEAD)
+set -m
+"$BASH" scripts/ci-local >"$TMP/interrupt.log" 2>&1 &
+pid=$!
+set +m
+i=0
+while [ ! -s "$TMP/where" ] && [ "$i" -lt 60 ]; do
+  sleep 1
+  i=$((i + 1))
+done
+kill -INT "-$pid"
+wait "$pid"
+code=$?
+out=$(cat "$TMP/interrupt.log")
+expect_code 130 "read-only output, interrupted"
+expect_removed "read-only output, interrupted"
+
+# If the checkout cannot be removed, a passing run must not report success.
+new_repo
+readonly_suite
+mkdir "$TMP/badrm"
+cat >"$TMP/badrm/rm" <<EOF
+#!/usr/bin/env bash
+# Refuses to remove the directory holding the checkout.
+for a in "\$@"; do
+  if [ -s "$TMP/where" ] && [ "\$a" -ef "\$(dirname "\$(cat "$TMP/where")")" ]; then
+    echo "rm: \$a: refused" >&2
+    exit 1
+  fi
+done
+exec $(command -v rm) "\$@"
+EOF
+chmod +x "$TMP/badrm/rm"
+before=$(git rev-parse HEAD)
+out=$(PATH=$TMP/badrm:$PATH "$BASH" scripts/ci-local 2>&1)
+code=$?
+expect_code 1 "cleanup failure"
+expect_out "FAIL: cleanup: could not remove" "cleanup failure"
+if [ -s "$TMP/where" ]; then
+  left=$(dirname "$(cat "$TMP/where")")
+  chmod -R u+rwx "$left" 2>/dev/null
+  rm -rf "$left"
+fi
 
 # --- usage ---
 run --base no-such-ref
