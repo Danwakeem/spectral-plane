@@ -1,7 +1,7 @@
 ---
 id: T-0008
 title: Make agents act on GitHub as the spectral-plane-agents App instead of the founder
-status: in-progress
+status: in-review
 objective: INIT-001
 assignee: worker
 reviewer: reviewer

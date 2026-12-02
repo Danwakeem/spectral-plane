@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Live, optional checks of the agent identity against GitHub (network and the
 # App's credentials needed; not part of CI). Prints HTTP statuses, never tokens.
-# Changes nothing: every write attempt sends an empty body.
+# Changes nothing: the ruleset update sends an empty object, and the ref creation
+# points at a commit that cannot exist.
 #
 # Usage: scripts/agent-identity.live-check OTHER-OWNER/REPO
 #   OTHER-OWNER/REPO: another repository of the founder, to show the token cannot
@@ -23,11 +24,11 @@ other=repos/$1
 "$here/gh-agent-token" >/dev/null || exit 1
 failed=0
 
-# probe LABEL WANTED-STATUS-PATTERN METHOD PATH
+# probe LABEL WANTED-STATUS-PATTERN METHOD PATH [JSON-BODY]
 probe() {
-  local status body=()
-  [ "$3" = GET ] || body=(--input -)
-  status=$(echo '{}' | "$here/agent-gh" api --include --method "$3" "$4" "${body[@]}" 2>/dev/null |
+  local status input=()
+  [ "$3" = GET ] || input=(--input -)
+  status=$(printf '%s' "${5-}" | "$here/agent-gh" api --include --method "$3" "$4" "${input[@]}" 2>/dev/null |
     awk 'NR == 1 { print $2 }')
   # shellcheck disable=SC2254 # $2 is a pattern
   case $status in
@@ -55,10 +56,13 @@ else
 fi
 
 probe "read the main ruleset (allowed or denied)" '[24]0[034]' GET "$ruleset"
-probe "update the main ruleset is rejected" '40[34]' PUT "$ruleset"
-# 422: allowed to write, and the empty body is then refused. Control for the next one.
-probe "write access to this repository (control)" 422 POST "$repo/git/refs"
-probe "write access to the other repository is rejected" '40[34]' POST "$other/git/refs"
+probe "update the main ruleset is rejected" '40[34]' PUT "$ruleset" '{}'
+# The body must be well formed: GitHub validates it before checking permission,
+# so an empty one gets 422 even where the token has no access. Here 422 means
+# "allowed to write, but that commit does not exist" (the control).
+ref='{"ref":"refs/heads/live-check-probe","sha":"0000000000000000000000000000000000000000"}'
+probe "write access to this repository (control)" 422 POST "$repo/git/refs" "$ref"
+probe "write access to the other repository is rejected" '40[34]' POST "$other/git/refs" "$ref"
 probe "read the other repository (200 only if it is public)" '[24]0[034]' GET "$other"
 
 exit "$failed"
