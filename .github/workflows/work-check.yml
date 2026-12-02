@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest] # standard hosted runners only (AP-025)
+        os: [ubuntu-latest] # Linux only (FDN-008); keep the matrix so the required check name stays "work-check (ubuntu-latest)"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -20,10 +20,6 @@ jobs:
         with:
           fetch-depth: 0 # push runs need the merge-base with origin/main
           persist-credentials: false
-
-      - name: Install shellcheck (macOS)
-        if: runner.os == 'macOS'
-        run: command -v shellcheck || brew install shellcheck
 
       # All checks live in the script, so CI and local runs cannot drift.
       - name: Checks

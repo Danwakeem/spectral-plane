@@ -34,4 +34,4 @@ Reference principles by AP ID (e.g. "per AP-017"). Your task contract quotes the
 
 ## Repository tooling
 
-- `scripts/` holds repository tooling. Until a language is selected (AP-012 benchmark pending), repository tooling is portable Bash that runs on macOS stock bash 3.2 and Linux bash 5, using only POSIX utilities plus `git`. This is a temporary convention, not a language decision.
+- `scripts/` holds repository tooling. Until a language is selected (AP-012 benchmark pending), repository tooling is Bash targeting Linux (bash 5, as on the CI runners; FDN-008), using only POSIX utilities plus `git`. It should also work with Homebrew bash on macOS; stock macOS bash 3.2 is not a target. This is a temporary convention, not a language decision.

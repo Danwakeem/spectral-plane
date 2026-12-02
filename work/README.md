@@ -44,7 +44,7 @@ The founder delegated delivery to agents: the assignee owns its PR from opening 
 
 ### Outage procedure
 
-(FDN-005, amended 2026-12-02.) `main` requires the checks `work-check (ubuntu-latest)` and `work-check (macos-latest)`. Push-triggered runs on the PR head satisfy them, so a broken `pull_request` trigger alone doesn't block a merge.
+(FDN-005, amended 2026-12-02.) `main` requires the check `work-check (ubuntu-latest)` (Linux only since FDN-008). Push-triggered runs on the PR head satisfy it, so a broken `pull_request` trigger alone doesn't block a merge.
 
 If no passing required checks appear for the PR head within 15 minutes, or githubstatus.com reports Actions as not operational:
 
@@ -90,11 +90,11 @@ The test suite's final count is a number of checks (assertions), not of test cas
 
 ## CI
 
-`scripts/ci-local` is the single definition of the checks. `.github/workflows/work-check.yml` runs `scripts/ci-local --no-merge` on every push and pull request, on `ubuntu-latest` and `macos-latest`. The check names `work-check (ubuntu-latest)` and `work-check (macos-latest)` are required on `main`: renaming the job or matrix blocks every merge. Steps:
+`scripts/ci-local` is the single definition of the checks. `.github/workflows/work-check.yml` runs `scripts/ci-local --no-merge` on every push and pull request, on `ubuntu-latest` only (FDN-008). The check name `work-check (ubuntu-latest)` is required on `main`: renaming the job or matrix blocks every merge. Steps:
 
 1. `work-check lint` under the default bash.
 2. Every `scripts/*.test.sh` under the default bash.
-3. Lint and tests under `/bin/bash` when it is bash 3.x (macOS); otherwise reported as N/A.
+3. Lint and tests under `/bin/bash` 3.x: opt-in with `CI_LOCAL_BASH32=1` (macOS only), otherwise reported as N/A.
 4. `shellcheck scripts/*` (a missing shellcheck is a failure).
 5. `work-check contract-diff` against the base. With `--no-merge` the base follows the context: `HEAD^1` for `pull_request` and for `main` (the previous `main`); the merge-base with `origin/main` for any other branch (CI checks out full history for this). The context comes from `GITHUB_EVENT_NAME` and `GITHUB_REF_NAME`, else the checked-out branch; `--context pull_request|main|branch` overrides it.
 
