@@ -1,0 +1,43 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // The executive agent is the default entry point for founder requests.
+  "default_agent": "executive",
+  // Organization-wide guardrails (AP-025): financial and destructive-change boundaries.
+  // Last matching rule wins; agent rules in .opencode/agents/*.md are appended after these.
+  "permissions": [
+    // Publishing: the repository is public. Pushing is outward-facing until CI/CD foundations exist (AP-024).
+    { "action": "shell", "resource": "git push *", "effect": "ask" },
+    { "action": "shell", "resource": "git push *--force*", "effect": "deny" },
+    { "action": "shell", "resource": "git push -f*", "effect": "deny" },
+    { "action": "shell", "resource": "git push * -f*", "effect": "deny" },
+    // Destructive local operations.
+    { "action": "shell", "resource": "git reset --hard*", "effect": "ask" },
+    { "action": "shell", "resource": "git clean *", "effect": "ask" },
+    { "action": "shell", "resource": "git branch -D *", "effect": "ask" },
+    { "action": "shell", "resource": "rm -rf *", "effect": "ask" },
+    { "action": "shell", "resource": "rm -fr *", "effect": "ask" },
+    // Cloud, provisioning, publishing and repository-administration CLIs may incur cost or be irreversible.
+    { "action": "shell", "resource": "aws *", "effect": "ask" },
+    { "action": "shell", "resource": "wrangler *", "effect": "ask" },
+    { "action": "shell", "resource": "npx wrangler *", "effect": "ask" },
+    { "action": "shell", "resource": "terraform *", "effect": "ask" },
+    { "action": "shell", "resource": "tofu *", "effect": "ask" },
+    { "action": "shell", "resource": "pulumi *", "effect": "ask" },
+    { "action": "shell", "resource": "cdk *", "effect": "ask" },
+    { "action": "shell", "resource": "sst *", "effect": "ask" },
+    { "action": "shell", "resource": "npm publish*", "effect": "ask" },
+    { "action": "shell", "resource": "gh repo *", "effect": "ask" },
+    { "action": "shell", "resource": "gh release *", "effect": "ask" },
+    { "action": "shell", "resource": "gh secret *", "effect": "ask" },
+    { "action": "shell", "resource": "gh api *", "effect": "ask" },
+    { "action": "shell", "resource": "sudo *", "effect": "deny" },
+    // Account-bound MCP servers can provision, read production data or change billing.
+    { "action": "cloudflare-api_*", "resource": "*", "effect": "ask" },
+    { "action": "aws-mcp_*", "resource": "*", "effect": "ask" },
+    { "action": "posthog_*", "resource": "*", "effect": "ask" },
+    // Secrets.
+    { "action": "read", "resource": "*.env", "effect": "deny" },
+    { "action": "read", "resource": "*.env.*", "effect": "deny" },
+    { "action": "read", "resource": "*.env.example", "effect": "allow" }
+  ]
+}
