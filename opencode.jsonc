@@ -25,9 +25,13 @@
     { "action": "shell", "resource": "*scripts/agent-git push* main *", "effect": "deny" },
     { "action": "shell", "resource": "*scripts/agent-git push*:main*", "effect": "deny" },
     // Running the token minter directly would put a live token into the agent's context; only the wrappers call it.
-    { "action": "shell", "resource": "*gh-agent-token*", "effect": "deny" },
+    // These match executing it, not merely mentioning its name (e.g. grep for it). Inspect it with the read/grep tools.
+    { "action": "shell", "resource": "*scripts/gh-agent-token", "effect": "deny" },
+    { "action": "shell", "resource": "*scripts/gh-agent-token *", "effect": "deny" },
+    { "action": "shell", "resource": "bash *gh-agent-token*", "effect": "deny" },
+    { "action": "shell", "resource": "sh *gh-agent-token*", "effect": "deny" },
     // The App key and token cache: never readable by agents (the wrappers read them internally).
-    { "action": "shell", "resource": "*.config/spectral-plane*", "effect": "deny" },
+    { "action": "shell", "resource": "*.config/spectral-plane/*", "effect": "deny" },
     { "action": "shell", "resource": "*github-app.pem*", "effect": "deny" },
     { "action": "read", "resource": "~/.config/spectral-plane/*", "effect": "deny" },
     { "action": "edit", "resource": "~/.config/spectral-plane/*", "effect": "deny" },
