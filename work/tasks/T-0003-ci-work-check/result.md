@@ -14,7 +14,7 @@ Files changed:
 - `work/tasks/T-0003-ci-work-check/` (`result.md`, status line)
 
 ## Acceptance criteria
-1. **Workflow passes on both runners: met for push runs.** Run 46931233624 on `13f4745`:
+1. **Workflow passes on both runners: met for push runs.** Runs 46931233624 (`13f4745`) and 46931381847 (`3de73af`):
    ```text
    ubuntu: GNU bash 5.3.9; 3 task(s) ok; 155 checks passed, 0 failed; shellcheck 0.11.0 clean
    macos:  GNU bash 3.2.57; 3 task(s) ok; 155 checks passed, 0 failed (default bash and /bin/bash)
@@ -53,9 +53,9 @@ work-check: 3 contract(s) unchanged since dd53778be1b2d1ced478220cda064b9d74d3cb
 ```
 
 ## Limitations and follow-ups
-- **No `pull_request` run had appeared for PR #4 up to commit `13f4745`**, only `push` runs, so the guard step had not yet executed in CI. The cause is unknown. It must be seen running before merge.
+- **The contract guard has not yet run in CI.** PR #4 got only `push` runs: none for `pull_request` on open, on two later pushes or on close and reopen (checked up to `3de73af`). githubstatus.com reports an Actions major outage and degraded webhooks from 2026-12-02 16:26 UTC, the likely but unproven cause. `gh pr checks` can therefore look green without the guard. Do not merge until a `pull_request` run has passed on both runners.
 - The guard runs the PR's own copy of the workflow and script, so a PR can weaken it. Reviewers must inspect changes to either. Without required checks (founder approval needed), a red check does not technically block a merge.
-- The first macOS job failed after 15 minutes because no hosted runner acquired it (GitHub capacity). The next run passed.
+- The first macOS job failed after 15 minutes because no hosted runner acquired it (see the outage above). Later runs passed.
 - Shellcheck was not run locally (not installed). CI uses the runner's version, which is not pinned.
 - `actions/checkout` is pinned to the major tag `v7`, not a commit SHA.
 - Cost: the repository is public (`gh repo view`) and only standard hosted runners are used.
