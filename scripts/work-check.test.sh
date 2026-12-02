@@ -11,6 +11,8 @@ trap 'exit 1' HUP INT TERM
 passed=0
 failed=0
 
+summary() { echo "work-check tests (bash $BASH_VERSION): $passed checks passed, $failed failed"; }
+
 ok() { passed=$((passed + 1)); }
 not_ok() {
   failed=$((failed + 1))
@@ -88,13 +90,13 @@ new_case
 task T-0001-a T-0001 proposed reviewer
 task T-0002-b T-0002 in-review founder
 result T-0002-b
-task T-0003-c T-0003 done reviewer
+task T-0003-c T-0003 "done" reviewer
 result T-0003-c
 verification T-0003-c pass
-task T-0004-d T-0004 done founder
+task T-0004-d T-0004 "done" founder
 result T-0004-d
 verification T-0004-d pass-with-notes
-task T-0005-e T-0005 done none
+task T-0005-e T-0005 "done" none
 result T-0005-e
 i=5
 for s in ready in-progress blocked escalated cancelled; do
@@ -181,6 +183,7 @@ for heading in Objective Rationale 'Relevant decisions' Scope Non-goals \
   new_case
   task T-0001-a T-0001 ready reviewer
   edit T-0001-a "/^## $heading\$/d"
+  # shellcheck disable=SC1003 # tr gets a literal backslash, not a quote escape
   rejects "rule 6 $heading" T-0001-a/contract.md "missing heading '## $(printf '%s' "$heading" | tr -d '\\')'"
 done
 new_case
@@ -190,8 +193,40 @@ edit T-0001-a 's/^## Scope$/```\
 ```/'
 rejects "rule 6 heading only inside code fence" T-0001-a/contract.md "missing heading '## Scope'"
 
+new_case
+task T-0001-a T-0001 ready reviewer
+edit T-0001-a 's/^## Scope$/~~~markdown\
+## Scope\
+~~~/'
+rejects "rule 6 heading only inside tilde fence" T-0001-a/contract.md "missing heading '## Scope'"
+
+# A fence is closed only by its own kind, so the '```' line here is content.
+new_case
+task T-0001-a T-0001 ready reviewer
+edit T-0001-a 's/^## Scope$/~~~\
+```\
+## Scope\
+~~~/'
+rejects "rule 6 backticks inside tilde fence" T-0001-a/contract.md "missing heading '## Scope'"
+
+new_case
+task T-0001-a T-0001 ready reviewer
+edit T-0001-a 's/^## Scope$/~~~\
+example\
+~~~\
+## Scope/'
+run lint "$D"
+expect_code 0 "heading after a closed tilde fence"
+
+# --- UTF-8 byte order mark ---
+new_case
+task T-0001-a T-0001 ready reviewer
+{ printf '\357\273\277'; cat "$D/T-0001-a/contract.md"; } >"$D/bom.tmp"
+mv "$D/bom.tmp" "$D/T-0001-a/contract.md"
+rejects "BOM" T-0001-a/contract.md "starts with a UTF-8 byte order mark (BOM); save it without one"
+
 # --- rule 7: result.md ---
-for s in in-review done; do
+for s in in-review "done"; do
   new_case
   task T-0001-a T-0001 "$s" none
   rejects "rule 7 $s" T-0001-a/result.md "missing, but required when status is '$s'"
@@ -199,20 +234,20 @@ done
 
 # --- rule 8: verification.md ---
 new_case
-task T-0001-a T-0001 done reviewer
+task T-0001-a T-0001 "done" reviewer
 result T-0001-a
 rejects "rule 8 absent" T-0001-a/verification.md "missing, but required"
 
 for verdict in fail '' passed; do
   new_case
-  task T-0001-a T-0001 done founder
+  task T-0001-a T-0001 "done" founder
   result T-0001-a
   verification T-0001-a "$verdict"
   rejects "rule 8 verdict '$verdict'" T-0001-a/verification.md "verdict is '$verdict'"
 done
 
 new_case
-task T-0001-a T-0001 done reviewer
+task T-0001-a T-0001 "done" reviewer
 result T-0001-a
 echo "verdict: pass" >"$D/T-0001-a/verification.md"
 rejects "rule 8 verdict outside frontmatter" T-0001-a/verification.md "must start with a frontmatter block"
@@ -222,7 +257,7 @@ new_case
 task T-0001-a T-0001 bogus nobody
 edit T-0001-a '/^## Scope$/d'
 mkdir "$D/T-0002-b"
-task T-0003-c T-0003 done reviewer
+task T-0003-c T-0003 "done" reviewer
 run lint "$D"
 expect_code 1 "multiple violations"
 expect_out "invalid status 'bogus'" "multiple violations"
@@ -235,7 +270,7 @@ expect_out "6 violation(s) in 3 task(s)" "multiple violations"
 
 # --- board ---
 new_case
-task T-0001-a T-0001 done none
+task T-0001-a T-0001 "done" none
 task T-0002-b T-0002 ready reviewer
 task T-0003-c T-0003 in-progress reviewer
 task T-0004-d T-0004 ready reviewer
@@ -270,7 +305,16 @@ for cmd in lint board; do
   expect_out "no such directory" "$cmd missing DIR"
   run "$cmd" "$TMP" extra
   expect_code 2 "$cmd extra argument"
+  : >"$TMP/file"
+  run "$cmd" "$TMP/file"
+  expect_code 2 "$cmd DIR is a file"
+  expect_out "not a directory: '$TMP/file'" "$cmd DIR is a file"
 done
+
+case $(summary) in
+  *"checks passed"*) ok ;;
+  *) not_ok "summary must count checks, not tests" ;;
+esac
 
 # --- default DIR comes from the git repository root ---
 export GIT_CEILING_DIRECTORIES="$TMP"
@@ -295,5 +339,149 @@ expect_code 2 "outside a git repository"
 expect_out "not inside a git repository" "outside a git repository"
 cd "$TMP" || exit 1
 
-echo "work-check tests (bash $BASH_VERSION): $passed passed, $failed failed"
+# --- contract-diff ---
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
+export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
+
+contract=work/tasks/T-0001-a/contract.md
+
+# diff_case: fresh repo (cwd) whose tag 'base' holds one contract.
+diff_case() {
+  new_case
+  repo=$D
+  git init -q "$repo"
+  cd "$repo" || exit 1
+  D=$repo/work/tasks
+  task T-0001-a T-0001 in-progress reviewer
+  edit T-0001-a 's/^## Acceptance criteria$/## Acceptance criteria\
+1. The tool works./'
+  commit
+  git tag base
+}
+commit() { git add -A && git commit -qm change; }
+line_of() { awk -v want="$1" '$0 == want { print NR; exit }' "$contract"; }
+# diff_fails LABEL MESSAGE: contract-diff against 'base' exits 1 with MESSAGE.
+diff_fails() {
+  run contract-diff base
+  expect_code 1 "$1"
+  expect_out "$2" "$1"
+}
+
+diff_case
+run contract-diff base
+expect_code 0 "unchanged contract"
+edit T-0001-a 's/^status:.*/status: done/'
+commit
+run contract-diff base
+expect_code 0 "status-only change"
+expect_out "1 contract(s) unchanged" "status-only change"
+mkdir sub && cd sub || exit 1
+run contract-diff base
+expect_code 0 "from a subdirectory"
+
+diff_case
+edit T-0001-a 's/^status:.*/status: done/'
+edit T-0001-a 's/^1\. The tool works\./1. The tool mostly works./'
+commit
+diff_fails "criteria edit" "$contract:$(line_of '1. The tool mostly works.'): changed"
+
+diff_case
+edit T-0001-a 's/^1\. The tool works\./1. Anything goes./'
+diff_fails "uncommitted edit" "$contract:$(line_of '1. Anything goes.'): changed"
+
+diff_case
+echo "status: waived" >>"$contract"
+commit
+diff_fails "status: line added in the body" "$contract:$(line_of 'status: waived'): changed"
+
+diff_case
+# shellcheck disable=SC2016 # '$d' is a sed address (delete last line)
+edit T-0001-a '$d'
+commit
+diff_fails "last line removed" "$contract:$(($(awk 'END { print NR }' "$contract") + 1)): changed"
+
+# Byte-level changes that line-based tools can hide.
+strip_final_lf() { awk 'NR > 1 { printf "\n" } { printf "%s", $0 }' "$contract" >nolf && mv nolf "$contract"; }
+
+diff_case
+last=$(awk 'END { print NR }' "$contract")
+strip_final_lf
+commit
+diff_fails "final newline removed" "$contract:$last: changed"
+git tag -f base >/dev/null
+run contract-diff base
+expect_code 0 "unchanged contract without final newline"
+echo >>"$contract"
+diff_fails "final newline added" "$contract:$last: changed"
+
+diff_case
+line=$(line_of '1. The tool works.')
+edit T-0001-a "/^1\\. /s/\$/$(printf '\r')/"
+diff_fails "CR added to a non-status line" "$contract:$line: changed"
+
+diff_case
+edit T-0001-a '/^1\. /s/$/ /'
+diff_fails "trailing whitespace on a non-status line" "$contract:$line: changed"
+
+diff_case
+{ cat "$contract"; printf 'a\0b\n'; } >nul && mv nul "$contract"
+diff_fails "NUL byte added" "$contract: contains a NUL byte"
+
+diff_case
+awk '$0 == "1. The tool works." { printf "%s%chidden\n", $0, 0; next } { print }' "$contract" >nul && mv nul "$contract"
+diff_fails "text hidden after a NUL byte" "$contract: contains a NUL byte"
+
+diff_case
+D=$repo/work/tasks
+task T-0002-b T-0002 ready reviewer
+commit
+run contract-diff base
+expect_code 0 "new contract"
+
+diff_case
+git rm -qr work/tasks/T-0001-a
+commit
+diff_fails "deleted contract" "$contract:1: deleted"
+
+diff_case
+git mv work/tasks/T-0001-a work/tasks/T-0001-renamed
+commit
+diff_fails "renamed task directory" "$contract:1: deleted"
+
+diff_case
+cp "$contract" copy.md
+rm "$contract"
+ln -s ../../../copy.md "$contract"
+commit
+diff_fails "contract replaced by symlink" "$contract:1: replaced by a symlink"
+
+diff_case
+edit T-0001-a 's/^title:.*/title: Other/'
+D=$repo/work/tasks
+task T-0002-b T-0002 ready reviewer
+commit
+git tag -f base >/dev/null
+edit T-0001-a 's/^objective:.*/objective: INIT-999/'
+edit T-0002-b 's/^objective:.*/objective: INIT-999/'
+run contract-diff base
+expect_code 1 "two changed contracts"
+expect_out "$contract:5: changed" "two changed contracts"
+expect_out "work/tasks/T-0002-b/contract.md:5: changed" "two changed contracts"
+
+run contract-diff no-such-ref
+expect_code 2 "unknown BASE_REF"
+expect_out "not a commit: 'no-such-ref'" "unknown BASE_REF"
+run contract-diff
+expect_code 2 "contract-diff without BASE_REF"
+run contract-diff base extra
+expect_code 2 "contract-diff extra argument"
+cd "$TMP" || exit 1
+new_case
+cd "$D" || exit 1
+run contract-diff base
+expect_code 2 "contract-diff outside a git repository"
+cd "$TMP" || exit 1
+
+summary
 [ "$failed" -eq 0 ]
