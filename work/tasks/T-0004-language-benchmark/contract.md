@@ -1,7 +1,7 @@
 ---
 id: T-0004
 title: Design and pilot an agent-effectiveness benchmark for backend language selection
-status: in-progress
+status: in-review
 objective: INIT-002
 assignee: architect
 reviewer: reviewer

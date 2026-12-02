@@ -98,20 +98,29 @@ expect "fingerprint change: INCOMPLETE" "$T/13.jsonl" '.outcome == "INCOMPLETE" 
 { full typescript 0 0 0; full go 100 100 100; full rust 100 100 100; } >"$T/14.jsonl"
 expect "zero metrics handled (floored at 1)" "$T/14.jsonl" '.outcome == "RECOMMEND" and .language == "typescript"'
 
-# 15. Revision 4: a missing runtime metric (dist_kib null for every Rust run) must not crash, must
-#     give Rust the worst normalized value on that metric, and must be flagged.
+# 15. Revision 5: a metric missing in every run of a language -> invalid comparison.
 { full typescript 300 300 100; full go 300 300 100
   for b in 1 2 3; do row "b$b.rust" true 73 false 100 100 100 100 100 null; done; } >"$T/15.jsonl"
-expect "missing metric: no crash, flagged, never helps (rust dist gets the worst value)" "$T/15.jsonl" \
-  '.outcome != null and ([.missing_metrics[] | select(.language == "rust" and .metric == "dist_kib")] | length) == 1
-   and ([.scores[] | select(.language == "rust") | .metrics_normalized.dist][0] == ([.scores[] | .metrics_normalized.dist] | min))'
-# 16. Partially missing: one Rust run lacks startup_ms; the median of the rest uses the worse value.
-{ full typescript 100 100 100; full go 900 900 900
-  row b1.rust true 73 false 100 100 100 null 100 100; row b2.rust true 73 false 100 100 100 10 100 100
-  row b3.rust true 73 false 100 100 100 50 100 100; } >"$T/16.jsonl"
-expect "partially missing metric: flagged, median of present values taken as the worse one" "$T/16.jsonl" \
-  '([.missing_metrics[] | select(.language == "rust" and .metric == "startup_ms" and .missing_runs == 1)] | length) == 1
-   and ([.scores[] | select(.language == "rust") | .metrics_raw.start][0] == 50)'
+expect "metric missing in all runs: invalid comparison naming metric, language and run" "$T/15.jsonl" \
+  '.outcome == "INVALID_COMPARISON" and .reason == "invalid comparison: missing dist_kib for rust run b1.rust"'
+# 16. Reviewer case (verification-r4): complete data is INCONCLUSIVE; dropping two TS sizes must
+#     never turn it into RECOMMEND.
+tsrow() { row "b$1.typescript" true 73 false 110 110 100 100 100 "$2"; }  # TS 110 vs Go 100 tokens/time, as in the round-3 case
+{ tsrow 1 1; tsrow 2 10000; tsrow 3 20000; full go 100 100 100; full rust 100 100 100 40; } >"$T/16c.jsonl"
+expect "reviewer control (complete data): INCONCLUSIVE" "$T/16c.jsonl" '.outcome == "INCONCLUSIVE"'
+{ tsrow 1 1; tsrow 2 null; tsrow 3 null; full go 100 100 100; full rust 100 100 100 40; } >"$T/16m.jsonl"
+expect "reviewer case (two sizes missing): invalid comparison, never RECOMMEND" "$T/16m.jsonl" \
+  '.outcome == "INVALID_COMPARISON" and (.reason | startswith("invalid comparison: missing dist_kib for typescript"))'
+# 16b. Reviewer variance case: one missing observation with an unchanged median.
+{ tsrow 1 1; tsrow 2 1; tsrow 3 1000000; full go 100 100 100; full rust 100 100 100 40; } >"$T/16v.jsonl"
+expect "reviewer variance control (complete data): INCONCLUSIVE on variance" "$T/16v.jsonl" '.outcome == "INCONCLUSIVE" and (.reason | test("variance"))'
+{ tsrow 1 1; tsrow 2 1; tsrow 3 null; full go 100 100 100; full rust 100 100 100 40; } >"$T/16w.jsonl"
+expect "reviewer variance case (one size missing): invalid comparison" "$T/16w.jsonl" \
+  '.outcome == "INVALID_COMPARISON" and .reason == "invalid comparison: missing dist_kib for typescript run b3.typescript"'
+# 16c. A run that never started is not required to have runtime metrics.
+{ full typescript 300 300 100; full go 100 100 100; row b1.rust true 0 true 100 100 null null null null
+  row b2.rust true 73 false 300 300 100 100 100 100; row b3.rust true 73 false 300 300 100 100 100 100; } >"$T/16n.jsonl"
+expect "unstarted run without runtime metrics is not a gap" "$T/16n.jsonl" '.outcome == "RECOMMEND" and .language == "go"'
 # 17-19. Revision 4: mixed model or toolchain across counted runs -> invalid comparison, no recommendation.
 { full typescript 300 300 100; full go 100 100 100; full rust 300 300 100 | head -n 2
   TC_MODEL=claude-agent/opus row b3.rust true 73 false 300 300 100 100 100 100; } >"$T/17.jsonl"

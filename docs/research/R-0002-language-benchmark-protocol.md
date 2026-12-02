@@ -297,7 +297,7 @@ measured here. A follow-up could port the winner's core to Workers and record th
 
 Approved by the executive (gate and weights, revision 2.1; fixed design, revision 3). It is
 implemented exactly by `experiments/T-0004/score.sh`, which reads only `results/results.jsonl`.
-Its fixture tests are in `tests/score.test.sh` (19 cases). Changing the rule after results are
+Its fixture tests are in `tests/score.test.sh` (23 cases). Changing the rule after results are
 seen invalidates the recommendation.
 
 **Which rows count.** Only rows whose `slot` is `b1`–`b3` for `go`, `rust` or `typescript`
@@ -308,7 +308,8 @@ valid or recorded invalid. An invalid first attempt with no second leaves the sl
 **INCOMPLETE** (exit 3, no decision) if any slot is pending, or if the counted rows carry more
 than one configuration fingerprint.
 
-**INVALID_COMPARISON** (exit 4, no decision; revision 4) if the counted valid runs do not share
+**INVALID_COMPARISON** (exit 4, no decision; revisions 4–5) if a valid run lacks a metric the
+rule uses (below), or if the counted valid runs do not share
 one model and one toolchain set, as recorded at run start: `model` (ID including any
 `#variant`), and every `toolchains` field (`go`, `rustc`, `cargo`, `node`, `npm`, `opencode`,
 `os`). The output reason is `invalid comparison: <what differs>`. The matrix must be re-run
@@ -326,12 +327,15 @@ results are published with the suite after the matrix.
 value). Efficiency metrics use runs that started. Every value is floored at 1 to avoid division
 by zero, and each metric is normalized as best/value among qualifying languages.
 
-**Missing metrics (revision 4).** A runtime metric can be `null` (for example, no `dist/`
-directory). The median uses the runs where it is present; with an even count it takes the upper,
-worse middle value. If a language has the metric in no run, its normalized value on that metric
-is the **worst** normalized value of any other language on that metric (1.0 if no language has
-it). Missing data therefore never helps a language. Every gap is listed in the output under
-`missing_metrics` (language, metric, missing runs), and the report must show it.
+**Missing metrics (revision 5, executive decision).** Every metric the rule uses must be present
+in every valid run: the token fields, `wall_ms`, `suite_passed` and `suite_total`, and, for
+every valid run that started, `cold_build_ms`, `startup_ms`, `idle_rss_kib` and `dist_kib`. If
+any is missing, the outcome is **INVALID_COMPARISON**
+(`invalid comparison: missing <metric> for <language> run <id>`), and no recommendation is
+made. This is the same treatment as mixed controls. The scorer never substitutes or drops a
+missing value. Fixing measurement belongs in the harness, followed by re-running the affected
+slot. (Revision 4's worst-value substitution is removed: it let partial gaps escape the variance
+check, as verification-r4 showed.)
 
 | Weight | Component | Metric |
 | --- | --- | --- |

@@ -3,7 +3,8 @@
 # Usage: score.sh [RESULTS.jsonl]   (default experiments/T-0004/results/results.jsonl)
 # Output: one JSON object; .outcome is RECOMMEND, INCONCLUSIVE, INCOMPLETE or INVALID_COMPARISON
 # (counted valid runs differ in model ID/variant or any recorded toolchain version, including
-# opencode; .reason is "invalid comparison: <reason>"). Missing runtime metrics: see norm below.
+# opencode), or any valid run lacks a metric the rule uses ("invalid comparison: missing <metric>
+# for <language> run <id>"). The scorer never substitutes missing values.
 # Exit 0 for RECOMMEND/INCONCLUSIVE, 3 INCOMPLETE, 4 INVALID_COMPARISON, 2 usage errors.
 #
 # Fixed design: slots b1, b2, b3 for each of go, rust, typescript (9 slots). For each slot only
@@ -19,9 +20,7 @@ OUT=$(jq -cR 'fromjson? | objects' "$IN" | jq -s '
   def langs: ["go", "rust", "typescript"];
   def deploy: {typescript: 1.0, rust: 0.7, go: 0.3};
   def W: {tokens: 0.35, time: 0.25, eff: 0.15, deploy: 0.25};
-  # Median of the non-null values; for an even count the upper (worse) middle value, so missing
-  # runs can never improve a language. N=3 with nothing missing: the middle value.
-  def median: map(select(. != null)) | sort | if length == 0 then null else .[length / 2 | floor] end;
+  def median: sort | if length == 0 then null else .[length / 2 | floor] end;  # N=3: the middle value
   def fl: if . == null then null elif . < 1 then 1 else . end;                     # floor at 1 (no divide by 0)
   def qtok($c): .tokens.input + .tokens.output + .tokens.reasoning + .tokens.cache_write + $c * .tokens.cache_read;
 
@@ -48,6 +47,17 @@ OUT=$(jq -cR 'fromjson? | objects' "$IN" | jq -s '
         elif ($tdiff | length) > 0 then
           {outcome: "INVALID_COMPARISON", reason: ("invalid comparison: toolchain differs across counted runs (" + ([ $tdiff[] | "\(.key): \(.values | map(tostring) | join(" vs "))" ] | join("; ")) + ")")}
         else
+      # Revision 5: every metric the rule uses must be present in every valid run (efficiency
+      # metrics in every valid run that started). Otherwise no decision: fix the measurement.
+      [ $vr[] | . as $r
+        | ( ["tokens.input", "tokens.output", "tokens.reasoning", "tokens.cache_read", "tokens.cache_write",
+             "wall_ms", "suite_passed", "suite_total"]
+            + (if $r.started then ["cold_build_ms", "startup_ms", "idle_rss_kib", "dist_kib"] else [] end) )[] as $k
+        | select($r | getpath($k | split(".")) == null)
+        | "missing \($k) for \($r.language) run \($r.run_id // $r.slot)" ] as $gaps
+      | if ($gaps | length) > 0 then
+          {outcome: "INVALID_COMPARISON", reason: "invalid comparison: \($gaps[0])", missing: $gaps}
+        else
       # ---- per-language aggregates ----
       [ langs[] as $l
         | [ $st[] | select(.slot | endswith(".\($l)")) | select(.state == "valid") | .row ] as $v
@@ -62,18 +72,13 @@ OUT=$(jq -cR 'fromjson? | objects' "$IN" | jq -s '
             runs: $v, up: $up } ] as $agg
       | [ $agg[] | select(.qualified) ] as $q
       # score($c, $wd, $mode): mode "median" for everyone, or {lead, runner} variance case
-      | def pk(pick): map(select(. != null)) | if length == 0 then null else pick end | fl;
+      | def pk(pick): pick | fl;
         def metrics($x; $c; pick):
           { tokens: ($x.runs | map(qtok($c)) | pk(pick)), time: ($x.runs | map(.wall_ms) | pk(pick)),
             build: ($x.up | map(.cold_build_ms) | pk(pick)), start: ($x.up | map(.startup_ms) | pk(pick)),
             rss: ($x.up | map(.idle_rss_kib) | pk(pick)), dist: ($x.up | map(.dist_kib) | pk(pick)) };
-        # Normalized best/value. A missing value gets the worst normalized value any other language
-        # has on that metric (1 if no language has it), so missing data can never help.
-        def norm($m; $k):
-          ([ $m[] | .[$k] | select(. != null) ] | min) as $best
-          | [ $m[] | if .[$k] == null then null else $best / .[$k] end ] as $raw
-          | ([ $raw[] | select(. != null) ] | if length == 0 then 1 else min end) as $worst
-          | [ $raw[] | if . == null then $worst else . end ];
+        # Normalized best/value among qualifying languages (all inputs present: checked above).
+        def norm($m; $k): ([ $m[] | .[$k] ] | min) as $best | [ $m[] | $best / .[$k] ];
         def scores($c; $wd; $worst; $best):
           [ $q[] | . as $x
             | metrics($x; $c; if $x.language == $worst then max elif $x.language == $best then min else median end)
@@ -92,12 +97,8 @@ OUT=$(jq -cR 'fromjson? | objects' "$IN" | jq -s '
         def leader_strict($s): ($s | length) < 2 or ($s[0].score > $s[1].score);
       ( scores(0.1; W.deploy; ""; "") ) as $main
       | ($agg | map(del(.runs, .up))) as $summary
-      | [ $q[] as $x | ["wall_ms", "cold_build_ms", "startup_ms", "idle_rss_kib", "dist_kib"][] as $k
-          | (if $k == "wall_ms" then $x.runs else $x.up end) as $rs
-          | ([ $rs[] | select(.[$k] == null) ] | length) as $miss
-          | select($miss > 0) | {language: $x.language, metric: $k, missing_runs: $miss, of_runs: ($rs | length)} ] as $missing
-      | if ($q | length) == 0 then {outcome: "INCONCLUSIVE", reason: "no language passes the gates", languages: $summary, missing_metrics: $missing}
-        elif ($q | length) == 1 then {outcome: "RECOMMEND", language: $q[0].language, reason: "only qualifying language", languages: $summary, missing_metrics: $missing}
+      | if ($q | length) == 0 then {outcome: "INCONCLUSIVE", reason: "no language passes the gates", languages: $summary}
+        elif ($q | length) == 1 then {outcome: "RECOMMEND", language: $q[0].language, reason: "only qualifying language", languages: $summary}
         else
           ($main[0].language) as $lead | ($main[1].language) as $run
           | ($main[0].score - $main[1].score) as $margin
@@ -107,11 +108,12 @@ OUT=$(jq -cR 'fromjson? | objects' "$IN" | jq -s '
           | ([ $sens[] | leader_strict(.) and .[0].language == $lead ] | all) as $sens_ok
           | { scores: $main, margin: $margin, variance_check: {passed: $var_ok, scores: $var},
               sensitivity_check: {passed: $sens_ok, leaders: [ $sens[] | {leader: .[0].language, tie: (leader_strict(.) | not)} ]},
-              languages: $summary, missing_metrics: $missing }
+              languages: $summary }
           | if $margin < 0.05 then {outcome: "INCONCLUSIVE", reason: "margin below 0.05"} + .
             elif ($var_ok | not) then {outcome: "INCONCLUSIVE", reason: "lead within run-to-run variance"} + .
             elif ($sens_ok | not) then {outcome: "INCONCLUSIVE", reason: "leader changes or ties under the sensitivity check"} + .
             else {outcome: "RECOMMEND", language: $lead, reason: "highest score, robust to variance and sensitivity"} + . end
+        end
         end
         end
     end')

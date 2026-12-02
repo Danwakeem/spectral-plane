@@ -182,3 +182,12 @@ Regression checks: `score` 19/19, `parse-events` 9/9, `matrix` 7/7, `audit` 2/2.
 ```bash
 for t in experiments/T-0004/tests/*.test.sh; do /bin/bash "$t" | tail -n 1; done   # audit needs the local private suite
 ```
+
+## Revision 5 (after verification-r4 `fail`; executive decision on missing metrics)
+
+- **Conservative missing-metric rule.** If any valid run lacks a metric the rule uses (efficiency metrics only for runs that started), `score.sh` returns `INVALID_COMPARISON` with `invalid comparison: missing <metric> for <language> run <id>` (exit 4) and makes no recommendation. The revision 4 worst-value substitution and the null-dropping median are removed entirely. R-0002 §8 is updated to match.
+- **Reviewer's cases as fixtures** (`tests/score.test.sh`, now 23 cases):
+  - Control with complete data (TS sizes 1, 10000, 20000) → `INCONCLUSIVE`. With two sizes missing, it previously gave `RECOMMEND typescript`; it now gives `INVALID_COMPARISON`.
+  - Variance control (TS sizes 1, 1, 1000000) → `INCONCLUSIVE` on variance (TS 0.810 vs Go 0.825, matching the reviewer). With one size missing → `invalid comparison: missing dist_kib for typescript run b3.typescript`.
+  - A metric missing in every run → invalid comparison. A run that never started is not required to have runtime metrics.
+- **All fixture suites rerun:** score 23/23, parse-events 9/9, matrix 7/7, audit 2/2.
