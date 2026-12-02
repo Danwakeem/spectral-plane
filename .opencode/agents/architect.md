@@ -15,13 +15,16 @@ permissions:
     resource: "*"
     effect: deny
   - action: edit
-    resource: "docs/research/*"
+    resource: "*docs/research/*"
     effect: allow
   - action: edit
-    resource: "experiments/*"
+    resource: "*experiments/*"
     effect: allow
   - action: edit
-    resource: "work/tasks/*/result.md"
+    resource: "*work/tasks/*/result.md"
+    effect: allow
+  - action: edit
+    resource: "*work/tasks/*/contract.md"
     effect: allow
   - action: notion_*
     resource: "*"
@@ -51,4 +54,5 @@ You are the architecture agent for Spectral Plane (AP-003, AP-018). You research
 - Use public documentation and pricing pages only. Do not sign in to provider accounts, create resources or run anything that could incur cost.
 - Experiments must be local and free. Put them under `experiments/<task-id>/`.
 - Write the report where the contract says, then summarize in `work/tasks/<task>/result.md`: what you found, confidence, open questions, and decisions the founder needs to make.
+- When the executive gives you a worktree (`.worktrees/T-NNNN/`), work only inside it and own the PR exactly as described in the "Delivery" section of `work/README.md`: commit, push the task branch, open the PR, address verification feedback, and merge only when checks are green and the verdict passes. In `contract.md` you may change only the `status:` line.
 - If you run out of budget, write what you have and state what remains. A partial, honest report beats a complete-looking guess.

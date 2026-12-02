@@ -1,7 +1,7 @@
 ---
 id: T-0003
 title: Run work-check and its tests in CI on Linux, with shellcheck, and fix review notes from T-0001
-status: proposed
+status: ready
 objective: INIT-001
 assignee: worker
 reviewer: reviewer
@@ -24,6 +24,7 @@ T-0001's verification (pass-with-notes) noted it has never run on Linux or under
 - A GitHub Actions workflow running on `ubuntu-latest` and `macos-latest`: `scripts/work-check lint`, the test suite under the default bash, and under `/bin/bash` on macOS.
 - Shellcheck over `scripts/` (fix findings or document justified suppressions inline).
 - T-0001 review notes: treat `~~~` fences like backtick fences when detecting headings; give clear errors when DIR is a regular file and when a contract starts with a UTF-8 BOM; describe the suite's count as "checks".
+- Contract integrity guard (FDN-001): a `scripts/work-check contract-diff BASE_REF` subcommand. It fails if any `work/tasks/*/contract.md` that exists at `BASE_REF` was changed in any line other than `status:`, and names the file and line. Newly added contracts are allowed. CI runs it on pull requests against the PR base. This enforces deterministically that assignees can't rewrite their own scope or acceptance criteria.
 
 ## Non-goals
 - Deployment, branch protection, secrets or required-check configuration (these are repository administration and need founder approval).
@@ -34,9 +35,12 @@ T-0001's verification (pass-with-notes) noted it has never run on Linux or under
 2. A deliberately broken contract (demonstrated in a fixture test, not a committed broken file) makes `lint` fail, so CI would fail.
 3. Shellcheck reports no unsuppressed findings.
 4. Each of the three review notes has a test that fails before the fix and passes after.
+5. `contract-diff` has fixture tests (temporary git repos) for: status-only change → pass; acceptance-criteria edit → fail with file and line; new contract → pass; deleted contract → fail. CI runs it on pull requests.
+6. This task's own PR passes all new checks and is merged by the worker under the delivery rules in `work/README.md`.
 
 ## Dependencies
-- FDN-001 (authorization to push to the public repository). CI does nothing until the code is pushed.
+- FDN-001: resolved 2026-12-02. Agents own their PRs and merge when green.
+- The baseline bootstrap must be merged to `main` first.
 
 ## Budget / stopping condition
 At most 60 agent steps. If anything requires paid runners or repository settings changes, stop and report.

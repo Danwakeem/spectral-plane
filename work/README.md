@@ -31,6 +31,22 @@ proposed → ready → in-progress → in-review → done
 
 The `status` field in `contract.md` frontmatter is the source of truth.
 
+## Delivery: one task, one branch, one PR (FDN-001)
+
+The founder delegated delivery to agents: the assignee owns its PR from opening to merge, responds to review and CI feedback, and merges when everything is green. Nobody pushes to `main`.
+
+1. **Executive** creates the task branch and worktree, then commits the contract with `status: in-progress`:
+   `git fetch origin && git worktree add .worktrees/T-NNNN -b t-nnnn-slug origin/main`
+2. **Assignee** (worker or architect) works only inside `.worktrees/T-NNNN/`. It commits with the task ID in the message, writes `result.md`, sets `status: in-review`, pushes (`git push -u origin t-nnnn-slug`) and opens a PR (`gh pr create`). The PR body links the contract and summarizes the result.
+3. **Reviewer** verifies in the same worktree and writes `verification.md` there without committing. It also posts a summary with `gh pr comment`.
+4. **Assignee** handles feedback. On `fail` or a failed CI run (`gh pr checks`, `gh run view --log-failed`) it fixes, commits, pushes and asks for re-verification. After `pass` or `pass-with-notes`, it commits `verification.md` unchanged, sets `status: done`, and pushes.
+5. **Assignee merges** when CI is green and the verdict passes: `gh pr merge --squash --delete-branch`. It then reports to the executive, who removes the worktree (`git worktree remove .worktrees/T-NNNN`) and updates the executive log.
+
+Rules:
+- In a PR, assignees may change only the `status:` line of an existing `contract.md`. Scope changes go back to the executive.
+- Never use `--admin`, force-push, or merge a PR with failing or pending checks.
+- Before CI exists (T-0003), "green" means the task's own test commands pass in the worktree and `scripts/work-check lint` passes.
+
 ## Tooling
 
 ```bash

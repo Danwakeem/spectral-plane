@@ -5,8 +5,13 @@
   // Organization-wide guardrails (AP-025): financial and destructive-change boundaries.
   // Last matching rule wins; agent rules in .opencode/agents/*.md are appended after these.
   "permissions": [
-    // Publishing: the repository is public. Pushing is outward-facing until CI/CD foundations exist (AP-024).
-    { "action": "shell", "resource": "git push *", "effect": "ask" },
+    // Delivery (FDN-001, AP-024): agents own their PRs. Push task branches, open/update PRs,
+    // read CI, and merge once CI is green and verification passes. main changes only via PR.
+    { "action": "shell", "resource": "git push *", "effect": "allow" },
+    { "action": "shell", "resource": "git push", "effect": "deny" },
+    { "action": "shell", "resource": "git push * main", "effect": "deny" },
+    { "action": "shell", "resource": "git push * main *", "effect": "deny" },
+    { "action": "shell", "resource": "git push *:main*", "effect": "deny" },
     { "action": "shell", "resource": "git push *--force*", "effect": "deny" },
     { "action": "shell", "resource": "git push -f*", "effect": "deny" },
     { "action": "shell", "resource": "git push * -f*", "effect": "deny" },
@@ -26,6 +31,9 @@
     { "action": "shell", "resource": "cdk *", "effect": "ask" },
     { "action": "shell", "resource": "sst *", "effect": "ask" },
     { "action": "shell", "resource": "npm publish*", "effect": "ask" },
+    { "action": "shell", "resource": "gh pr *", "effect": "allow" },
+    { "action": "shell", "resource": "gh run *", "effect": "allow" },
+    { "action": "shell", "resource": "gh pr merge * --admin*", "effect": "deny" },
     { "action": "shell", "resource": "gh repo *", "effect": "ask" },
     { "action": "shell", "resource": "gh release *", "effect": "ask" },
     { "action": "shell", "resource": "gh secret *", "effect": "ask" },
