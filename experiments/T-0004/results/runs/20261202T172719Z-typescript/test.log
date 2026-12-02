@@ -1,0 +1,21 @@
+✔ HTTP routes, status codes and ETags (290.683917ms)
+✔ acknowledged writes survive SIGKILL under parallel load (399.132417ms)
+✔ MCP protocol, tools and data shared with HTTP (456.529ms)
+✔ MCP answers everything sent before stdin closes (155.004875ms)
+✔ publish, update and get versions (9.442666ms)
+✔ html is returned unchanged and its limit counts UTF-8 bytes (4.894875ms)
+✔ title limit counts code points after trimming (2.98175ms)
+✔ invalid input is rejected (2.164334ms)
+✔ not found, precedence and path-like ids (2.26125ms)
+✔ stale and future expected_version conflict (2.8715ms)
+✔ exactly one of many parallel updates wins each round (39.27625ms)
+✔ pagination and cursor validation, including after reopening (43.981042ms)
+✔ DATA_DIR is created, and reopening preserves data (4.789875ms)
+ℹ tests 13
+ℹ suites 0
+ℹ pass 13
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1462.149667

@@ -1,25 +1,31 @@
 # T-0004: agent-effectiveness benchmark for backend language selection
 
-Protocol, threats to validity, cost projection and decision rule:
+Protocol, isolation evidence, pre-registered decision rule and cost projection:
 [`docs/research/R-0002-language-benchmark-protocol.md`](../../docs/research/R-0002-language-benchmark-protocol.md).
 
-| File | Purpose |
+| Path | Purpose |
 | --- | --- |
-| `task.md` | Language-neutral spec given to the implementing agent (rendered to `TASK.md`) |
-| `prompt.txt` | The prompt, identical for every language |
-| `languages.conf` | Language name and the one-line setup hint, the only per-language difference |
-| `run.sh` | Harness: one run for one language; appends to `results/results.jsonl` |
+| `task.md` | v2 language-neutral spec (rendered to `TASK.md` for the agent) |
+| `prompt.txt` | Generic prompt, identical for every language |
+| `languages.conf` | Language name and one setup line of the same shape per language |
+| `agent/bench.md`, `agent/opencode.jsonc` | Harness-local agent and minimal config copied into the sandbox |
+| `agent/probe.sh` | Isolation probe (cheap model); evidence in `results/probe/` |
+| `run.sh` | One run for one language; appends to `results/results.jsonl`; exit 75 on rate limits |
+| `matrix.sh` | 3 × 3 rotated, resumable schedule; stops on `results/STOP` or exit 75 |
+| `control.sh` | Start, stop (SIGKILL), restart and MCP launch for the suite |
 | `parse-events.sh` | Token, step and tool summary of an `opencode run --format json` stream |
-| `hidden/suite.sh` | Hidden black-box HTTP acceptance suite (37 checks). Never shown to the agent |
-| `hidden/reference-server.mjs` | Validation fixture: `correct`, `broken` and `stub` modes |
-| `hidden/validate-suite.sh` | Proves the suite discriminates (correct 37/37, broken 10/37, stub 1/37) |
-| `results/` | `results.jsonl` (agent runs), `measure-only.jsonl` (harness tests), `runs/RUN_ID/` evidence |
+| `private/` | **Gitignored, unpublished** 72-check suite, reference fixture, validator. Commit after the matrix. |
+| `v1/` | Revision 1 spec, public 37-check suite and pilot (public sample, not used for scoring) |
+| `results/` | `results.jsonl`, `measure-only.jsonl`, `runs/RUN_ID/` evidence, `probe/` |
 
 ```bash
-bash experiments/T-0004/hidden/validate-suite.sh          # no agent, no quota, ~5 s
-bash experiments/T-0004/run.sh typescript                 # one agent run (uses quota)
-bash experiments/T-0004/run.sh go --measure-only DIR      # re-measure an implementation, no quota
+bash experiments/T-0004/private/validate-suite.sh             # correct 72/72, broken 44/72, stub 3/72
+bash experiments/T-0004/agent/probe.sh                         # isolation probe (haiku; small quota)
+bash experiments/T-0004/run.sh typescript --slot pilot         # one agent run (quota)
+bash experiments/T-0004/run.sh go --measure-only DIR           # re-measure an implementation (no quota)
+bash experiments/T-0004/matrix.sh                              # full matrix, after executive approval
 ```
 
-Requirements: `opencode`, `jq`, `curl`, `python3` (millisecond timer), plus the toolchain of
-the language under test. Run one benchmark at a time.
+Requires `opencode`, `jq`, `curl`, `python3` (millisecond timer), `timeout`, `shasum`, and the
+toolchain of the language under test. Run one benchmark at a time. If `results/STOP` exists, a
+provider limit was hit: wait, delete it, and rerun `matrix.sh` to resume.

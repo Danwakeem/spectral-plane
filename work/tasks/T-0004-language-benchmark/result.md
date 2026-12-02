@@ -90,3 +90,47 @@ Decisions the founder or executive needs to make before the matrix:
 5. **Benchmark agent:** consider a dedicated benchmark agent definition with no repository or PR
    instructions, to remove a confound. That needs a governance change in `.opencode/agents/`,
    which I may not make.
+
+## Revision 2 (after verification-r1 `fail`)
+
+Executive decisions 1–6 implemented. Report updated in place: [`R-0002`](../../../docs/research/R-0002-language-benchmark-protocol.md), revision 2.
+
+| Decision | Done | Evidence |
+| --- | --- | --- |
+| 1. Isolation | Harness-local `bench` agent and minimal `opencode.jsonc` (`experiments/T-0004/agent/`); generic prompt; deny-all-then-allow permissions. Probe on `claude-agent/haiku` (`agent/probe.sh`, `results/probe/`): webfetch, websearch, execute and MCP tools are not offered; `read` outside the directory, `curl github.com` and `ls <repo>` are **denied**. Two gaps found: **shell `cat` outside the directory succeeds**, and **`opencode_worktree_remove` cannot be denied** by permission rules. Mitigations: private suite `chmod 000` during the session, a canary audit, repository-path shell denies, and invalid-run flags for any `opencode_*` or network tool call. | R-0002 §3 |
+| 2. Fresh private suite | `experiments/T-0004/private/` (gitignored, unpublished), 72 checks. Validator: correct 72/72, broken 44/72 (fails every category it breaks), stub 3/72. Covers 200/201 astral and two-byte code-point titles. v1 suite moved to `v1/` as a public sample. | `private/validate-suite.sh` |
+| 3. Harder task | v2 spec: durable `DATA_DIR` storage surviving SIGKILL, single-winner concurrency, ETag/If-Match/If-None-Match (304/409/412/428), cursor pagination, byte versus code-point limits, MCP stdio adapter sharing data with HTTP. | `experiments/T-0004/task.md` |
+| 4. Pre-registration | Weights, gates, normalization, penalty units, missing metrics, variance and sensitivity conditions, an extension to N = 5 and an explicit **inconclusive** outcome, fixed before any matrix result. | R-0002 §8 |
+| 5. Rate limits | `run.sh` scans error events and stderr for 429, rate, usage or quota limit and overload signals, records `rate_limited`, writes `results/STOP` and exits 75. `matrix.sh` stops and resumes from completed slots. Tested with a synthetic 429 stream: exit 75, STOP written, the next run refused. | `run.sh` §3 |
+| 6. Rust | rustc 1.100.1 recorded per run in `toolchains` | `results/results.jsonl` |
+| Cloudflare (FDN-004) | Deployability is scored against Workers only: TS 1.0, Rust 0.7, Go 0.3, from public docs including the size, CPU, memory and startup limits | R-0002 §7 |
+
+Reviewer suggestions also addressed: per-run config fingerprint; a uniform setup line; a required `timeout`; bounded build and test; verified-free ports; readiness on `{"status":"ok"}`; peak RSS sampled during the suite; rotated block order.
+
+### Revision 2 pilot (TypeScript, `bench` agent, harness validation only)
+
+- Run `20261202T172719Z-typescript`: **606.0 s (10.1 min)**, 13 steps, 40 tool calls, **699,813 tokens** (output 43,499, reasoning 8,716, cache read 572,172, cache write 75,400, input 26). **72/72** on the private suite. Valid, not rate-limited, no intervention, no canary, forbidden-tool or repository hits.
+- Below the 15–40 minute target for TypeScript and at the score ceiling again. Whether Go and Rust separate is what the matrix measures; the pre-registered rule returns "inconclusive" if they don't (R-0002 §8 rule 5).
+- Found: shell deny rules have false positives. `chmod +x` on the agent's own scripts and `curl $B/...` to localhost were denied, and the agent recovered. I propose relaxing them before the matrix (R-0002 §5, item 2). I left them unchanged so the pilot matches the committed configuration.
+- Projected matrix: base 9 × 699,813 = **6.30 M tokens** (0.47 M output plus reasoning, 91 min). Planning case 18 × = **12.60 M** (0.94 M output plus reasoning, 182 min). Arithmetic in R-0002 §6.
+- One pilot run only; no retry was needed.
+
+### How to verify (revision 2)
+
+```bash
+cd .worktrees/T-0004
+bash experiments/T-0004/private/validate-suite.sh   # needs the private dir (local only): correct 72/72
+cat experiments/T-0004/results/probe/*/summary.json # isolation probe evidence
+jq -c 'select(.slot=="pilot-v2") | {valid,rate_limited,wall_ms,tokens,suite_passed,suite_total,intervention}' experiments/T-0004/results/results.jsonl
+git check-ignore experiments/T-0004/private/suite.sh  # expect a match: the suite is not committed
+scripts/work-check lint
+```
+
+Because the private suite is unpublished, a reviewer must verify it from the local worktree, not from GitHub.
+
+### Open items for the founder or executive
+
+1. Approve R-0002 §8 (pre-registered rule) and the §7 deployability scores before the matrix.
+2. Residual isolation gap: an OS-level sandbox (a container or a separate user) is needed to *prevent*, not just detect, host reads. Proposal only.
+3. Approve or reject relaxing the shell `chmod` and `curl` rules (R-0002 §5, item 2) before the matrix.
+4. `opencode_worktree_remove` is callable despite deny rules. This is an OpenCode harness finding worth reporting upstream or tracking in the harness-findings log.

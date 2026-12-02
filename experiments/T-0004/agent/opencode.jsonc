@@ -1,0 +1,8 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // T-0004 benchmark sandbox config. Copied into the agent's temporary directory by run.sh.
+  // All tool policy lives in .opencode/agents/bench.md. This file deliberately holds no
+  // permissions or delivery rules from the Spectral Plane repository.
+  "default_agent": "bench",
+  "share": "disabled"
+}
