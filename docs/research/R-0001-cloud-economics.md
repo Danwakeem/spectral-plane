@@ -210,7 +210,7 @@ Daily usage = monthly figure / 30, checked against the Free daily limits [S1][S4
 - Idle on Free: fits; total $0.00
 - Small request-cap view budget (other traffic steady): 9,520 views/day
 
-Idle fits on Free at **$0**. Small and Growing are costed on Workers Paid only. The capacity figure above is for orientation, not a fit claim: it assumes Small's API, state and job traffic stays steady, and only views vary. A Small deployment on Free would also need: at most 10 D1 databases (so no per-workspace sharding for 50 workspaces), jobs within 10 ms CPU per invocation, Queues within 10k ops/day (Small's modeled 72k one-chunk messages = 7,200/day; 65 KB messages double that), and no Workflows (3,000 steps/day). Daily peaks are not modeled.
+Idle fits on Free at **$0**. Small and Growing are costed on Workers Paid only. The capacity figure above is for orientation, not a fit claim: it assumes Small's API, state and job traffic stays steady, and only views vary. A Small deployment on Free would also need: at most 10 D1 databases (so no per-workspace sharding for 50 workspaces), jobs within 10 ms CPU per invocation, Queues within 10k ops/day (Small's modeled 72k one-chunk messages = 7,200/day; 65 KB messages double that), and Workflows within 3,000 steps/day. Daily peaks are not modeled. The priced W7 baseline is Cron → Queues → Workers; Workflows step and storage costs are not modeled.
 
 ### 4.6 Sensitivity at the Growing tier (USD/month)
 

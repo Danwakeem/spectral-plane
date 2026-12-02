@@ -1,7 +1,7 @@
 ---
 id: T-0002
 title: Research cloud economics and workload placement for the MVP primitives
-status: in-review
+status: done
 objective: INIT-002
 assignee: architect
 reviewer: reviewer
