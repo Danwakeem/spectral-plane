@@ -11,7 +11,7 @@ Files:
 
 - `scripts/gh-agent-token`: signs a JWT with `openssl`, gets an installation token restricted to `spectral-plane`, refuses one that GitHub reports as wider, caches it 0600.
 - `scripts/agent-gh`: `gh` with that token. Pins `github.com`; the `git` that `gh` starts gets no SSH and no stored credential.
-- `scripts/agent-git`: bot author and committer, HTTPS (SSH remotes rewritten, SSH disabled), inline credential helper, no commit signing with the founder's key.
+- `scripts/agent-git`: bot author and committer, isolated HTTPS transport (see Revision 2), inline credential helper, no commit signing with the founder's key.
 - `scripts/agent-identity.test.sh`: offline tests.
 - `scripts/agent-identity.live-check`: optional live checks.
 - `work/README.md`: Delivery uses the wrappers; new "Agent identity" section.
@@ -19,6 +19,26 @@ Files:
 Outside the repo: `bot_user_id` was added to `~/.config/spectral-plane/github-app.json`, and `github-token-cache.json` was created there (both 0600).
 
 **History change:** the executive's start commit was unpushed and founder-authored. I re-authored it as the bot (`agent-git commit --amend --reset-author`) before the first push, so that AC1 can hold for every PR commit. `de303a3` became `14b4817`; the tree (`304e2ea`) and message are unchanged.
+
+## Revision 2 (after `verification-r1.md`: fail)
+
+This section supersedes round 1 statements about `agent-git`'s transport.
+
+Both blockers had one cause: network commands read configuration that the wrapper did not control. Overriding keys one by one cannot cover it, so:
+
+- `push`, `fetch` and `ls-remote` run in a throwaway bare git directory that shares only the object database. System, global and repository config, `GIT_*` overrides and `HOME` (so `~/.netrc`) are all excluded. Transport is HTTPS only.
+- The URL is hard-coded to `https://github.com/Danwakeem/spectral-plane.git`. `origin` is only accepted as a word; no remote is used. Forced pushes, deletions, other targets and unknown options are refused.
+- Every other command runs with `GIT_ALLOW_PROTOCOL=none`, so `pull`, `clone`, aliases and similar cannot reach a remote.
+- `agent-gh` had the same defect in the `git` that `gh` starts (inherited headers survived), so that `git` now gets no transport either.
+- The `~/.netrc` refusal is gone: the isolated directory cannot see the file.
+
+Behavior changes: no `pull` or `clone` through the wrapper; repository hooks do not run on push, and proxy or CA settings kept in git config are ignored; `README.md` now merges with `--repo`.
+
+Regression tests replace git's HTTPS helper with a stand-in, so real git runs offline and the stand-in records the URL, headers and credentials in effect. They plant headers and helpers at every URL scope (also through `include`, global config and environment), netrc, `pushurl`, `insteadOf` and `pushInsteadOf`.
+
+- Before the fix (round 1 `agent-git`, new suite): 142 passed, 61 failed, including `planted headers and helpers: no extra header at all`, `origin.pushurl: goes to the fixed URL only` and `insteadOf: goes to the fixed URL only`. Not every one of the 61 is a security failure: some assert the new push form and argument refusals.
+- After: 203 passed, 0 failed; `scripts/ci-local` passes.
+- Live, with a bogus `Authorization` header injected through `GIT_CONFIG_*`: plain `git ls-remote` failed (exit 128); `agent-git push` of `26866a9` succeeded. `live-check` passes 7 of 7.
 
 ## Acceptance criteria
 
@@ -99,7 +119,7 @@ PASS  5 contract-diff
 ci-local: PASS
 ```
 
-The suite uses a scratch `HOME`, a generated key and stand-ins for `curl` and `gh`. It covers JWT claims and signature, cache expiry (including a DST time zone), rejection of a wider token, missing credentials, bot authorship over a founder git config, the HTTPS rewrite, the credential helper, blocked SSH, `~/.netrc`, and token-free output under `bash -x` and `GIT_TRACE=1`.
+The suite uses a scratch `HOME`, a generated key and stand-ins for `curl` and `gh`. It covers JWT claims and signature, cache expiry (including a DST time zone), rejection of a wider token, missing credentials, bot authorship over a founder git config, the isolated transport (see Revision 2), blocked SSH, and token-free output under `bash -x` and `GIT_TRACE=1`.
 
 **5. No secrets: met as far as I checked.** I never read or printed the key, and no command printed a real token. The test fixtures use `FAKE-` strings. The reviewer's grep will match the patterns quoted in `contract.md` itself.
 
@@ -123,7 +143,7 @@ HOME=$d scripts/agent-gh pr view 15; HOME=$d scripts/agent-git status
 - `scripts/gh-agent-token` prints the token by design, and `agent-gh` passes every argument through, so `agent-gh auth token` prints it too.
 - The token is limited to this repository but has all the App's permissions.
 - The token is in the environment of `gh`, `git` and their children, including git hooks.
-- `agent-git` guards against accidents, not intent: later `-c` options on its command line can override its settings (SSH stays disabled through the environment).
+- `agent-git` guards against accidents, not intent: an agent can still run plain `git`, or change the environment (for example `PATH` or `GIT_EXEC_PATH`).
 - `agent-git commit --amend` keeps the original author unless `--reset-author` is given.
 - Verified by hand on macOS with bash 5.3; Linux coverage is the CI run of the offline suite.
 
