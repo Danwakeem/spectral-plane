@@ -2,8 +2,10 @@
   "$schema": "https://opencode.ai/config.json",
   // The executive agent is the default entry point for founder requests.
   "default_agent": "executive",
-  // Organization-wide guardrails (AP-025): financial and destructive-change boundaries.
-  // Last matching rule wins; agent rules in .opencode/agents/*.md are appended after these.
+  // Organization-wide guardrails. Last matching rule wins; agent rules in .opencode/agents/*.md are appended after these.
+  // DEC-005: no "ask" rules, so agents run without interrupting the founder. Routine, reversible work is allowed.
+  // Anything AP-025 reserves for the founder (spending, provisioning, publishing, repo administration) is denied:
+  // the agent is blocked, reports the need in its result, and the executive escalates it as a founder decision.
   "permissions": [
     // Delivery (FDN-001, AP-024): agents own their PRs. Push task branches, open/update PRs,
     // read CI, and merge once CI is green and verification passes. main changes only via PR.
@@ -15,35 +17,34 @@
     { "action": "shell", "resource": "git push *--force*", "effect": "deny" },
     { "action": "shell", "resource": "git push -f*", "effect": "deny" },
     { "action": "shell", "resource": "git push * -f*", "effect": "deny" },
-    // Destructive local operations.
-    { "action": "shell", "resource": "git reset --hard*", "effect": "ask" },
-    { "action": "shell", "resource": "git clean *", "effect": "ask" },
-    { "action": "shell", "resource": "git branch -D *", "effect": "ask" },
-    { "action": "shell", "resource": "rm -rf *", "effect": "ask" },
-    { "action": "shell", "resource": "rm -fr *", "effect": "ask" },
-    // Cloud, provisioning, publishing and repository-administration CLIs may incur cost or be irreversible.
-    { "action": "shell", "resource": "aws *", "effect": "ask" },
-    { "action": "shell", "resource": "wrangler *", "effect": "ask" },
-    { "action": "shell", "resource": "npx wrangler *", "effect": "ask" },
-    { "action": "shell", "resource": "terraform *", "effect": "ask" },
-    { "action": "shell", "resource": "tofu *", "effect": "ask" },
-    { "action": "shell", "resource": "pulumi *", "effect": "ask" },
-    { "action": "shell", "resource": "cdk *", "effect": "ask" },
-    { "action": "shell", "resource": "sst *", "effect": "ask" },
-    { "action": "shell", "resource": "npm publish*", "effect": "ask" },
     { "action": "shell", "resource": "gh pr *", "effect": "allow" },
     { "action": "shell", "resource": "gh run *", "effect": "allow" },
     { "action": "shell", "resource": "gh pr merge * --admin*", "effect": "deny" },
-    { "action": "shell", "resource": "gh repo *", "effect": "ask" },
-    { "action": "shell", "resource": "gh release *", "effect": "ask" },
-    { "action": "shell", "resource": "gh secret *", "effect": "ask" },
-    { "action": "shell", "resource": "gh api *", "effect": "ask" },
+    // Catastrophic deletes (best-effort text matching, not a sandbox). Other local cleanup is allowed.
+    { "action": "shell", "resource": "rm -rf /", "effect": "deny" },
+    { "action": "shell", "resource": "rm -rf ~", "effect": "deny" },
+    { "action": "shell", "resource": "rm -rf ~/", "effect": "deny" },
+    { "action": "shell", "resource": "rm -rf $HOME", "effect": "deny" },
+    { "action": "shell", "resource": "rm -rf $HOME/", "effect": "deny" },
     { "action": "shell", "resource": "sudo *", "effect": "deny" },
-    // Account-bound MCP servers can provision, read production data or change billing.
-    { "action": "cloudflare-api_*", "resource": "*", "effect": "ask" },
-    { "action": "aws-mcp_*", "resource": "*", "effect": "ask" },
-    { "action": "posthog_*", "resource": "*", "effect": "ask" },
-    // Secrets.
+    // AP-025: spending, cloud provisioning, publishing and repository administration are founder decisions.
+    { "action": "shell", "resource": "aws *", "effect": "deny" },
+    { "action": "shell", "resource": "wrangler *", "effect": "deny" },
+    { "action": "shell", "resource": "npx wrangler *", "effect": "deny" },
+    { "action": "shell", "resource": "terraform *", "effect": "deny" },
+    { "action": "shell", "resource": "tofu *", "effect": "deny" },
+    { "action": "shell", "resource": "pulumi *", "effect": "deny" },
+    { "action": "shell", "resource": "cdk *", "effect": "deny" },
+    { "action": "shell", "resource": "sst *", "effect": "deny" },
+    { "action": "shell", "resource": "npm publish*", "effect": "deny" },
+    { "action": "shell", "resource": "gh repo *", "effect": "deny" },
+    { "action": "shell", "resource": "gh release *", "effect": "deny" },
+    { "action": "shell", "resource": "gh secret *", "effect": "deny" },
+    { "action": "shell", "resource": "gh api *", "effect": "deny" },
+    { "action": "cloudflare-api_*", "resource": "*", "effect": "deny" },
+    { "action": "aws-mcp_*", "resource": "*", "effect": "deny" },
+    { "action": "posthog_*", "resource": "*", "effect": "deny" },
+    // Secrets (denied, so never prompts).
     { "action": "read", "resource": "*.env", "effect": "deny" },
     { "action": "read", "resource": "*.env.*", "effect": "deny" },
     { "action": "read", "resource": "*.env.example", "effect": "allow" }
