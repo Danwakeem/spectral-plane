@@ -35,12 +35,19 @@ The `status` field in `contract.md` frontmatter is the source of truth.
 
 The founder delegated delivery to agents: the assignee owns its PR from opening to merge, responds to review and CI feedback, and merges when everything is green. Nobody pushes to `main`.
 
+Agents act on GitHub as `spectral-plane-agents[bot]` (FDN-007), never as the founder:
+
+- `scripts/agent-git` instead of `git` for every commit and push (and fetch): the bot authors and commits. Only `push [-u] origin BRANCH`, `fetch origin` and `ls-remote origin` reach GitHub; `pull`, `clone` and other network commands fail (use `fetch`, then `merge`).
+- `scripts/agent-gh` instead of `gh` for every call.
+
+Both fail rather than fall back to another identity. The founder's own `git` and `gh` setup is unchanged. See [Agent identity](#agent-identity).
+
 1. **Executive** creates the task branch and worktree, then commits the contract with `status: in-progress`:
-   `git fetch origin && git worktree add .worktrees/T-NNNN -b t-nnnn-slug origin/main`
-2. **Assignee** (worker or architect) works only inside `.worktrees/T-NNNN/`. It commits with the task ID in the message, writes `result.md`, sets `status: in-review`, pushes (`git push -u origin t-nnnn-slug`) and opens a PR (`gh pr create`). The PR body links the contract and summarizes the result.
-3. **Reviewer** verifies in the same worktree and writes `verification.md` there without committing. It also posts a summary with `gh pr comment`.
-4. **Assignee** handles feedback. On `fail` or a failed CI run (`gh pr checks`, `gh run view --log-failed`) it fixes, commits, pushes and asks for re-verification. After `pass` or `pass-with-notes`, it commits `verification.md` unchanged, sets `status: done`, and pushes.
-5. **Assignee merges** when CI is green and the verdict passes: `gh pr merge --squash --delete-branch`. It then reports to the executive, who removes the worktree (`git worktree remove .worktrees/T-NNNN`) and updates the executive log.
+   `scripts/agent-git fetch origin && git worktree add .worktrees/T-NNNN -b t-nnnn-slug origin/main`, committing with `scripts/agent-git commit`
+2. **Assignee** (worker or architect) works only inside `.worktrees/T-NNNN/`. It commits with the task ID in the message, writes `result.md`, sets `status: in-review`, pushes (`scripts/agent-git push -u origin t-nnnn-slug`) and opens a PR (`scripts/agent-gh pr create`). The PR body links the contract and summarizes the result.
+3. **Reviewer** verifies in the same worktree and writes `verification.md` there without committing. It also posts a summary with `scripts/agent-gh pr comment`.
+4. **Assignee** handles feedback. On `fail` or a failed CI run (`scripts/agent-gh pr checks`, `scripts/agent-gh run view --log-failed`) it fixes, commits, pushes and asks for re-verification. After `pass` or `pass-with-notes`, it commits `verification.md` unchanged, sets `status: done`, and pushes.
+5. **Assignee merges** when CI is green and the verdict passes: `scripts/agent-gh pr merge N --squash --delete-branch --repo Danwakeem/spectral-plane` (`--repo` makes `gh` skip local git). It then reports to the executive, who removes the worktree (`git worktree remove .worktrees/T-NNNN`) and updates the executive log.
 
 ### Outage procedure
 
@@ -48,7 +55,7 @@ The founder delegated delivery to agents: the assignee owns its PR from opening 
 
 If no passing required checks appear for the PR head within 15 minutes, or githubstatus.com reports Actions as not operational:
 
-1. The assignee runs `git fetch origin && scripts/ci-local`, posts the full output as a PR comment (`gh pr comment`), and reports to the executive. The `head:` line must match the PR head.
+1. The assignee runs `scripts/agent-git fetch origin && scripts/ci-local`, posts the full output as a PR comment (`scripts/agent-gh pr comment`), and reports to the executive. The `head:` line must match the PR head.
 2. The executive logs the outage and asks the founder to merge with the repository-admin bypass.
 
 Agents never use `--admin`. Never treat a local pass as overriding a failed GitHub run for the same head.
@@ -57,6 +64,15 @@ Rules:
 - In a PR, assignees may change only the `status:` line of an existing `contract.md`. Scope changes go back to the executive.
 - Never use `--admin`, force-push, or merge a PR with failing or pending checks (if runs never appear, see Outage procedure).
 - "Green" means every CI check on the PR passes (see CI below), including both required checks, in addition to the task's own test commands. Push and `pull_request` runs both include `contract-diff`.
+
+## Agent identity
+
+The GitHub App `spectral-plane-agents` is installed on this repository only. Its credentials are `~/.config/spectral-plane/github-app.json` and `github-app.pem` (owner-only; never print, copy or commit the key or a token).
+
+- `scripts/gh-agent-token` prints an installation token restricted to this repository and caches it (0600) in the same directory until 5 minutes before it expires. The wrappers call it; agents don't need to.
+- `scripts/agent-git` also caches the bot's user id in `github-app.json`. `push`, `fetch` and `ls-remote` run in a throwaway git directory with no repository, user or system configuration, against `https://github.com/Danwakeem/spectral-plane.git`, so stored headers, helpers, `~/.netrc`, remotes and URL rewrites don't apply (nor do repository hooks or proxy settings kept in git config). Forced and deleting pushes are refused. `commit --amend` keeps the original author unless you add `--reset-author`.
+- Needs `openssl`, `curl`, `jq`, `git` and `gh`.
+- `bash scripts/agent-identity.test.sh` tests them offline (also part of `ci-local`). `scripts/agent-identity.live-check OWNER/OTHER-REPO` checks GitHub's side by hand.
 
 ## Tooling
 
