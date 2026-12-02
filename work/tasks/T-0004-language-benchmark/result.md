@@ -166,3 +166,19 @@ git ls-files experiments/T-0004 | grep -E 'suite\.log|server\.log|private/'     
 ```
 
 Open: none for the executive before the matrix, other than scheduling it (R-0002 §10).
+
+## Revision 4 (after verification-r3 `fail`; three narrow fixes only)
+
+Each fix has a fixture test that failed before the change and passes after it.
+
+| Issue | Fix | Test: before → after |
+| --- | --- | --- |
+| 1. Canary audit misses MCP output | The suite appends every MCP session's stdout and stderr to `$STATE_DIR/mcp-output.log` (at each new session and at cleanup). `run.sh` audits it together with the build, test, server, control and suite logs, and keeps it in `private/runs/`. | `tests/audit.test.sh` (new; `--measure-only`, no quota). The fixture prints the canary, stored reversed so it is not in the build tree, on MCP stderr or stdout. **Before:** 0/2 (`valid: true`, 73/73 and 72/72). **After:** 2/2 (`canary_in_scoring_output`). |
+| 2. score.sh crashes on a missing metric | Medians use present values (even counts take the worse middle). A metric missing in every run gets the worst normalized value any other language has (1.0 if none), so missing data never helps. Gaps are listed in `missing_metrics`. Pre-registered in R-0002 §8. | `tests/score.test.sh` fixtures 15–16. **Before:** both failed (`jq: null (null) and number cannot be divided`). **After:** pass. |
+| 3. Mixed model or toolchains still recommend | New outcome `INVALID_COMPARISON` (exit 4) when counted valid runs differ in `model` or any `toolchains` field (go, rustc, cargo, node, npm, opencode, os). The reason is `invalid comparison: <what differs>`. Pre-registered in R-0002 §8. | Fixtures 17–19 (model, node, opencode version). **Before:** all three returned `RECOMMEND go`. **After:** `INVALID_COMPARISON`, for example `invalid comparison: model differs across counted runs (claude-agent/opus, claude-agent/sonnet)`. |
+
+Regression checks: `score` 19/19, `parse-events` 9/9, `matrix` 7/7, `audit` 2/2. `private/validate-suite.sh`: correct 73/73, broken 45, stub 3, badversion 71, echoversion 72. A clean `--measure-only` reference run stays valid (73/73, no flags). The suite change lives in the private suite (local only). Nothing else changed.
+
+```bash
+for t in experiments/T-0004/tests/*.test.sh; do /bin/bash "$t" | tail -n 1; done   # audit needs the local private suite
+```

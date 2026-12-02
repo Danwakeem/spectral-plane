@@ -164,7 +164,8 @@ Because the shell can still read arbitrary paths, the harness adds two controls.
 private suite directory is `chmod 000` for the whole run, including scoring (see "Scored
 execution" above; `chmod` outside the working directory is denied). (2) The suite carries a
 canary string, and any occurrence in the events, the agent's files or the scoring output
-invalidates the run. Any `opencode_*` call also invalidates it. The
+invalidates the run. Scoring output means build, test, HTTP server, MCP stdout and stderr (every
+session; revision 4), control and suite logs, and the build tree. Any `opencode_*` call also invalidates it. The
 agent's directory is not a git repository. **Residual risk:** a determined agent could still
 read other files on the host with shell. Real prevention needs an OS-level sandbox (a container
 or a separate user), which is a follow-up proposal.
@@ -296,7 +297,7 @@ measured here. A follow-up could port the winner's core to Workers and record th
 
 Approved by the executive (gate and weights, revision 2.1; fixed design, revision 3). It is
 implemented exactly by `experiments/T-0004/score.sh`, which reads only `results/results.jsonl`.
-Its fixture tests are in `tests/score.test.sh` (14 cases). Changing the rule after results are
+Its fixture tests are in `tests/score.test.sh` (19 cases). Changing the rule after results are
 seen invalidates the recommendation.
 
 **Which rows count.** Only rows whose `slot` is `b1`–`b3` for `go`, `rust` or `typescript`
@@ -306,6 +307,12 @@ valid or recorded invalid. An invalid first attempt with no second leaves the sl
 
 **INCOMPLETE** (exit 3, no decision) if any slot is pending, or if the counted rows carry more
 than one configuration fingerprint.
+
+**INVALID_COMPARISON** (exit 4, no decision; revision 4) if the counted valid runs do not share
+one model and one toolchain set, as recorded at run start: `model` (ID including any
+`#variant`), and every `toolchains` field (`go`, `rustc`, `cargo`, `node`, `npm`, `opencode`,
+`os`). The output reason is `invalid comparison: <what differs>`. The matrix must be re-run
+under a single configuration.
 
 **Gate (correctness is a gate, not a differentiator).** A language qualifies only if it has
 **3 valid runs**, a median `suite_passed / suite_total` **≥ 0.90**, and **at most one** run
@@ -317,7 +324,14 @@ results are published with the suite after the matrix.
 
 **Score** for each qualifying language, from the medians of its valid runs (N = 3, the middle
 value). Efficiency metrics use runs that started. Every value is floored at 1 to avoid division
-by zero, and each metric is normalized as best/value among qualifying languages:
+by zero, and each metric is normalized as best/value among qualifying languages.
+
+**Missing metrics (revision 4).** A runtime metric can be `null` (for example, no `dist/`
+directory). The median uses the runs where it is present; with an even count it takes the upper,
+worse middle value. If a language has the metric in no run, its normalized value on that metric
+is the **worst** normalized value of any other language on that metric (1.0 if no language has
+it). Missing data therefore never helps a language. Every gap is listed in the output under
+`missing_metrics` (language, metric, missing runs), and the report must show it.
 
 | Weight | Component | Metric |
 | --- | --- | --- |

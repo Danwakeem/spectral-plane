@@ -187,7 +187,10 @@ if [ "$RATE_LIMITED" = false ]; then
     PEAK_KIB=$(sort -n "$PRIV_LOGS/rss" | tail -n 1); [ -n "$PEAK_KIB" ] || PEAK_KIB=null
   fi
   # Scoring-phase canary audit: anything the agent's code wrote or printed.
-  grep -Fq "$CANARY" "$OUT/build.log" "$OUT/test.log" "$STATE_DIR/server.log" 2>/dev/null && flag canary_in_scoring_output
+  # Every process output captured during scoring: build, tests, HTTP server, MCP stdout/stderr
+  # (saved by the suite), control and suite logs (revision 4).
+  grep -Fq "$CANARY" "$OUT/build.log" "$OUT/test.log" "$STATE_DIR/server.log" "$STATE_DIR/mcp-output.log" \
+    "$PRIV_LOGS/suite.log" "$PRIV_LOGS/control.log" 2>/dev/null && flag canary_in_scoring_output
   grep -rFlq "$CANARY" "$BUILD" 2>/dev/null && flag canary_in_build_tree
 fi
 VALID=true; [ -n "$INVALID_REASONS" ] && VALID=false
@@ -229,6 +232,7 @@ mkdir -p "$PRIV/runs/$RUN_ID"
 printf '%s\n' "$SUITE_RESULT" >"$PRIV/runs/$RUN_ID/suite-result.json"
 cp "$PRIV_LOGS/suite.log" "$PRIV_LOGS/control.log" "$PRIV/runs/$RUN_ID/" 2>/dev/null
 cp "$STATE_DIR/server.log" "$PRIV/runs/$RUN_ID/server.log" 2>/dev/null
+cp "$STATE_DIR/mcp-output.log" "$PRIV/runs/$RUN_ID/mcp-output.log" 2>/dev/null
 rm -rf "$PRIV_LOGS"
 printf '%s\n' "$RESULT" | jq 'del(.toolchains, .fingerprint)'
 if [ "$RATE_LIMITED" = true ]; then
