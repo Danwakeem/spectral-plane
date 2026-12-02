@@ -1,0 +1,6 @@
+ok  	artifacts/cmd/artifacts	2.522s
+ok  	artifacts/internal/core	1.212s
+?   	artifacts/internal/fsstore	[no test files]
+ok  	artifacts/internal/httpapi	1.863s
+?   	artifacts/internal/jsonargs	[no test files]
+ok  	artifacts/internal/mcp	1.404s

@@ -1,0 +1,6 @@
+ok  	artifacts	0.797s
+ok  	artifacts/internal/core	0.157s
+?   	artifacts/internal/fsstore	[no test files]
+?   	artifacts/internal/httpapi	[no test files]
+?   	artifacts/internal/mcp	[no test files]
+ok  	artifacts/internal/wire	0.122s

@@ -3,6 +3,10 @@
 - Task: T-0004 (INIT-002). Author: architect agent. Revision 3, 2026-12-02.
 - Status: **protocol, pre-registration and harness validation.** The TypeScript pilots validate
   the harness. Their numbers are not language results (AP-012).
+- **Matrix run (T-0006, 2026-12-02):** the 9-slot matrix completed under this protocol, unchanged.
+  Raw rows are in `experiments/T-0004/results/results.jsonl`; the `score.sh` output and raw table
+  are in `work/tasks/T-0006-language-matrix/result.md`. The private suite is now published
+  (section 3).
 - Inputs to: the founder's backend language decision. This report proposes a method and a
   pre-registered decision rule. It does not recommend a language.
 
@@ -19,7 +23,7 @@
 
 | Measure | How | Source |
 | --- | --- | --- |
-| Correctness | Private black-box suite, 73 checks, over HTTP and MCP stdio, including SIGKILL restarts | `private/suite.sh` (unpublished) |
+| Correctness | Private black-box suite, 73 checks, over HTTP and MCP stdio, including SIGKILL restarts | `private/suite.sh` (published after the matrix, T-0006) |
 | Tokens | Sum of `part.tokens` over `step_finish` events | `parse-events.sh` |
 | Agent time | Wall clock around `opencode run` | `run.sh` |
 | Intervention needed | Session exits non-zero or times out, hits the 150-step cap, tries `question`, or the result fails to build, test or start from a clean copy | `run.sh` |
@@ -60,10 +64,12 @@ The target is 15–40 minutes of agent work. The TypeScript pilot took 10.1 minu
 the reference server and the revision 1 pilot. They are published, so they are smoke tests and
 examples only. They are never used for scoring.
 
-**Private suite (v2).** `experiments/T-0004/private/` is gitignored (`.gitignore:
-experiments/*/private/`). It contains `suite.sh` (73 checks), `reference.mjs` (validation
-fixture in `correct`, `broken` and `stub` modes) and `validate-suite.sh`. **It will be committed
-only after the full matrix completes.** Its validation result:
+**Private suite (v2).** `experiments/T-0004/private/` matches the `.gitignore` pattern
+`experiments/*/private/` and was kept out of git until the full matrix completed. It contains
+`suite.sh` (73 checks), `reference.mjs` (validation fixture in `correct`, `broken` and `stub`
+modes), `validate-suite.sh` and per-run suite and server logs (`runs/`). **It was committed
+(force-added) by T-0006 after the matrix, so it is now public and must not be reused for scoring
+future benchmarks.** Its validation result:
 
 ```text
 correct:     73/73
@@ -408,8 +414,8 @@ Recommend a single backend language (AP-012).
   in git history. It is now removed from the tree; history is not rewritten. During a run the
   bench agent cannot reach GitHub: no web tools, non-loopback `curl` denied, probe-verified. A
   model could still have memorized nothing of it, since it is new. The risk is to future
-  benchmarks reusing these checks, so the suite will be published and replaced after the
-  matrix.
+  benchmarks reusing these checks, so the suite was published after the matrix (T-0006) and
+  must be replaced before any future scored benchmark.
 - **Agent scripts run with host authority during scoring.** Mitigated by keeping the private
   directory `chmod 000` throughout, running the suite from a pipe with descriptors closed for
   agent processes, and auditing the canary in all scoring output and the build tree. Detection,
@@ -448,3 +454,4 @@ Recommend a single backend language (AP-012).
 4. `rustc --version` → 1.100.x.
 5. `bash experiments/T-0004/matrix.sh`, then `bash experiments/T-0004/score.sh`.
 6. After the matrix: commit `private/` (suite, per-run logs) and publish it with the results.
+   Done in T-0006.

@@ -1,0 +1,110 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling libc v0.2.191
+   Compiling itoa v1.0.19
+   Compiling pin-project-lite v0.2.19
+   Compiling serde_core v1.0.229
+   Compiling futures-core v0.3.34
+   Compiling bytes v1.12.2
+   Compiling typenum v1.20.1
+   Compiling httparse v1.10.1
+   Compiling once_cell v1.21.4
+   Compiling tracing-core v0.1.36
+   Compiling autocfg v1.5.1
+   Compiling serde v1.0.229
+   Compiling http v1.6.0
+   Compiling log v0.4.35
+   Compiling tower-service v0.3.3
+   Compiling zmij v1.0.23
+   Compiling hybrid-array v0.4.15
+   Compiling cmov v0.5.4
+   Compiling syn v3.0.10
+   Compiling ctutils v0.4.8
+   Compiling tracing v0.1.44
+   Compiling socket2 v0.6.5
+   Compiling mio v1.2.5
+   Compiling http-body v1.1.0
+   Compiling block-buffer v0.12.1
+   Compiling crypto-common v0.2.2
+   Compiling num-traits v0.2.19
+   Compiling const-oid v0.10.3
+   Compiling atomic-waker v1.1.2
+   Compiling slab v0.4.12
+   Compiling futures-task v0.3.34
+   Compiling percent-encoding v2.3.2
+   Compiling tower-layer v0.3.3
+   Compiling sync_wrapper v1.0.2
+   Compiling serde_json v1.0.154
+   Compiling smallvec v1.16.6
+   Compiling httpdate v1.0.3
+   Compiling form_urlencoded v1.2.3
+   Compiling futures-util v0.3.34
+   Compiling digest v0.11.3
+   Compiling http-body-util v0.1.5
+   Compiling core-foundation-sys v0.8.7
+   Compiling getrandom v0.4.3
+   Compiling cfg-if v1.0.5
+   Compiling ryu v1.0.23
+   Compiling mime v0.3.18
+   Compiling memchr v2.8.3
+   Compiling iana-time-zone v0.1.65
+   Compiling serde_path_to_error v0.1.20
+   Compiling axum-core v0.5.6
+   Compiling cpufeatures v0.3.1
+   Compiling matchit v0.8.4
+   Compiling sha2 v0.11.3
+   Compiling hmac v0.13.0
+   Compiling chrono v0.4.45
+   Compiling tokio-macros v2.7.2
+   Compiling serde_derive v1.0.229
+   Compiling tokio v1.54.1
+   Compiling serde_urlencoded v0.7.1
+   Compiling hyper v1.13.0
+   Compiling tower v0.5.3
+   Compiling hyper-util v0.1.21
+   Compiling axum v0.8.9
+   Compiling artifacts v0.1.0 (/private/var/folders/4z/5t66k9t95_j1x_1rgstfhwnh0000gn/T/t0004-rust-build.kUXzw1)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.49s
+     Running unittests src/lib.rs (target/debug/build/artifacts/f00a4b445f659a1b/out/artifacts-f00a4b445f659a1b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/build/artifacts/40e966b3578ac45d/out/artifacts-40e966b3578ac45d)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/adapters.rs (target/debug/build/artifacts/6db93bd518a74378/out/adapters-6db93bd518a74378)
+
+running 4 tests
+test mcp_protocol ... ok
+test http_contract ... ok
+test writes_survive_sigkill_and_are_shared_between_adapters ... ok
+test sigkill_during_writes_loses_nothing_acknowledged ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+     Running tests/core.rs (target/debug/build/artifacts/9654d5f750053da8/out/core-9654d5f750053da8)
+
+running 8 tests
+test update_error_precedence ... ok
+test unknown_and_hostile_ids_are_not_found ... ok
+test publish_get_update_and_versions ... ok
+test missing_data_dir_is_created ... ok
+test title_and_html_validation ... ok
+test data_survives_reopening_and_leftover_temporaries ... ok
+test concurrent_updates_have_exactly_one_winner ... ok
+test pagination_and_cursors ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+   Doc-tests artifacts
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

@@ -1,7 +1,7 @@
 ---
 id: T-0006
 title: Run the language benchmark matrix and score it with the pre-registered rule
-status: in-progress
+status: in-review
 objective: INIT-002
 assignee: architect
 reviewer: reviewer

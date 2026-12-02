@@ -1,0 +1,44 @@
+
+added 4 packages in 296ms
+▶ publish and get
+  ✔ creates version 1 with a trimmed title and unchanged html (2.7055ms)
+  ✔ title limit counts code points (1.384875ms)
+  ✔ html limit counts UTF-8 bytes (2.406ms)
+  ✔ unknown ids and versions are not_found, including path-like and re-cased ids (0.812084ms)
+✔ publish and get (9.810125ms)
+▶ update
+  ✔ appends versions, keeps or replaces the title, preserves history (3.477333ms)
+  ✔ reports conflicts with the current version (0.7465ms)
+  ✔ validation comes before existence checks (0.142292ms)
+  ✔ exactly one of many parallel updates wins each round (36.073042ms)
+✔ update (40.71925ms)
+▶ list_versions
+  ✔ pages oldest first with a default limit of 20 (21.428292ms)
+  ✔ rejects bad limits and cursors that were not issued for the artifact (2.801583ms)
+✔ list_versions (24.396792ms)
+▶ durability
+  ✔ data and cursors survive reopening; staging leftovers are ignored (2.357333ms)
+  ✔ creates a missing data directory (1.230833ms)
+✔ durability (3.689583ms)
+listening on 127.0.0.1:52831
+▶ HTTP
+  ✔ publish, get, conditional get (11.104583ms)
+  ✔ update preconditions and error precedence (8.35425ms)
+  ✔ routing, query and body validation (21.673084ms)
+  ✔ parallel updates: exactly one succeeds (8.084542ms)
+listening on 127.0.0.1:52831
+  ✔ acknowledged writes survive SIGKILL during load (329.475666ms)
+✔ HTTP (555.846375ms)
+▶ MCP
+  ✔ protocol handshake and errors (128.163625ms)
+listening on 127.0.0.1:52831
+  ✔ tools share data with HTTP in both directions (392.841708ms)
+✔ MCP (521.209292ms)
+ℹ tests 19
+ℹ suites 6
+ℹ pass 19
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1251.4005
