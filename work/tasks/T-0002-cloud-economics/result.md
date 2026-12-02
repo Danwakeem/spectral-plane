@@ -1,19 +1,19 @@
 ---
 task: T-0002
 author: architect
-revision: 2
+revision: 3
 ---
 
 ## Summary
 
-The report is in `docs/research/R-0001-cloud-economics.md` (revision 2). The deterministic cost model is in `experiments/T-0002/cost_model.py`.
+The report is in `docs/research/R-0001-cloud-economics.md` (revision 3). The deterministic cost model is in `experiments/T-0002/cost_model.py`.
 
 - **Cost by tier (USD/month; AWS uses its cheapest published option per tier):**
 
   | Tier | Cloudflare | AWS |
   |---|---|---|
-  | Idle | $5.00 | $0.50 |
-  | Small | $5.15 | $1.38 |
+  | Idle | $0 on Workers Free; $5.00 on Paid | $0.50 |
+  | Small | $5.15 on Paid (≈$0 on Free only if jobs ≤10 ms CPU; 1.4x headroom) | $1.38 |
   | Growing | $190.65 | $438.06 |
 
   Across all AWS options I modeled, the AWS Growing range is $438–663.
@@ -30,7 +30,7 @@ The report is in `docs/research/R-0001-cloud-economics.md` (revision 2). The det
   - Queues, Cron and Workflows for jobs
   - OpenTelemetry export for observability
 
-  Defer W6. The reasoning now puts less weight on cost and more on operational surface, on Durable Objects' fit for living state, and on the fact that AWS's cheapest compute path at scale (Web Functions) forces Node.js.
+  Defer W6. The reasoning now puts less weight on cost and more on operational surface, on Durable Objects' fit for living state, and on the fact that AWS's cheapest compute path at scale (Web Functions) is production-supported only for Node.js today (24/26 GA; Python 3.15 in preview).
 - **Strongest counter-argument:**
   - AWS is cheaper at Idle and Small, and only about $250/month more at Growing.
   - Flat-rate plans cap AWS's CDN bill.
@@ -52,7 +52,7 @@ The report is in `docs/research/R-0001-cloud-economics.md` (revision 2). The det
 3. **Placement per workload per provider, with risks.** R-0001 §5, plus the auth paragraph.
 4. **Isolation assessed per provider.** R-0001 §6.
 5. **Facts, assumptions and recommendations separated; open questions listed.** §3.1 is facts; §3.2 assumptions; §1, §5 and §7 recommendations; §9 lists eight founder questions.
-6. **Word count.** 1,479 words outside tables.
+6. **Word count.** 1,834 words outside tables (revision 3).
 
 ## How to verify
 
@@ -92,6 +92,18 @@ I checked each blocking issue against the source myself.
   - Spotted myself: fixed CloudFront data-transfer tiering ($0.080 after 10 TB) and the 10%-log-sampling figures.
 - **Effect on the recommendation:** the direction is unchanged, but the reasoning has changed. Cost is now a moderate argument (2.3x at Growing; AWS cheaper at Idle and Small), not the main one. §1 and §7 were rewritten to match.
 
+## Revision 3 (2026-12-02, after verification r2 verdict "fail")
+
+- **Blocker: Web Functions runtimes. Agree; fixed.** I fetched the AWS runtime table [S19] (https://docs.aws.amazon.com/lambda/latest/dg/web-functions-runtimes.html): `nodejs24.x` and `nodejs26.x` Supported, `python3.15` Preview ("should not be used for production workloads"). The revision 2 claim "Node.js 24 only" described the launch, not the current state. Corrected in R-0001 §3.1, §5 (W1 risk), §7 (limits, the reason for the recommendation) and §9 Q8, and in the model's option label. The narrower finding remains: Node.js is the only production-supported Web Functions language today. Event Functions (any runtime) cost $453 vs $438 at Growing, so the language constraint is worth about $15/month. The revision 2 Limitations entry about [S15] is superseded by [S19].
+- **Founder question: Workers Free plan. Added R-0001 §4.5 and a `cf_free_fit` check in the model.** Limits verified on [S1] and [S18] (Workers limits page, dated 2026-11-25):
+  - Idle fits with large headroom: **$0/month**.
+  - Small is ≈ **$0** only if every background job uses ≤10 ms CPU (A10 assumes 20 ms, which blocks it). Even then, average-day headroom is only 1.4x on the account-wide 100k Worker requests/day and on 10k Queues ops/day. Exceeding the request cap returns Error 1027 to every Worker, including the control plane, until 00:00 UTC.
+  - Growing does not fit.
+  - What forces Paid: the daily request cap, the 10 ms CPU cap, and Queues ops; the bill itself is not the reason. Recommendation: Free for development and Idle; Paid before real viewers.
+  - The headline table keeps Paid (A13), and §1 states both figures.
+- Also: §4.5/§4.6 numbering, a "plain HTTP server" wording fix, and the counter-argument now says AWS is cheaper at Small (and at Idle only if Cloudflare is on Paid).
+- **Not addressed (non-blocking r2 suggestions):** CSP edge-event pricing, the >50 TB CloudFront tier, and the scale-to-zero wording. None changes a selected option or total.
+
 ## Limitations and follow-ups
 
 - **No third provider costed** (R-0001 §2).
@@ -113,7 +125,6 @@ I checked each blocking issue against the source myself.
   - support plans
   - engineering time (AP-004)
 - **Possible follow-up:** a local-only `wrangler dev` spike to validate the Durable Objects duplicate-safe list pattern and the hostname-based artifact router.
-- **Process:** I could not set the contract status to `in-review` (edit permission denied). The executive should update it.
 
 ## Proposals
 
@@ -126,6 +137,7 @@ Decisions the founder may need to make (R-0001 §9):
 5. IdP.
 6. W6 roadmap.
 7. Hard spending cap.
-8. If AWS: whether Node.js-only Web Functions are acceptable before the AP-012 benchmark.
+8. If AWS: whether Web Functions' runtimes (Node.js GA, Python preview) should constrain the AP-012 benchmark, or Event Functions (any runtime, about $15/month more at Growing) are preferred.
+9. Whether to start Cloudflare on Workers Free ($0, hard daily caps) or Paid ($5).
 
 No AP or governance changes are proposed. Python is used only in a throwaway experiment, so it is not a language choice.

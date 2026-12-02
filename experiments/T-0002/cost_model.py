@@ -107,7 +107,7 @@ CDN_METERS = ("cf_https_req", "cf_gb", "cf_fn")
 COMPUTE_OPTIONS = {
     "APIGW+EventFn": "API Gateway HTTP API + Lambda Event Functions",
     "FnURL+EventFn": "Lambda Function URLs (direct, no CloudFront) + Event Functions",
-    "WebFn": "Lambda Web Functions (Node.js only)",
+    "WebFn": "Lambda Web Functions (GA runtimes: Node.js 24/26; Python 3.15 preview)",
 }
 
 
@@ -234,6 +234,46 @@ def aws_variants(t, kb_per_view=KB_PER_VIEW):
     return out
 
 
+# Cloudflare Workers Free plan daily limits [S1][S18] (V). Usage is averaged as
+# monthly/30, so "headroom" is the multiple of an average day the limit allows.
+CF_FREE_DAILY = {
+    "workers_req": 100_000,      # account-wide; Error 1027 when exceeded
+    "do_req": 100_000,
+    "do_gbs": 13_000,
+    "do_rows_read": 5_000_000,
+    "do_rows_written": 100_000,
+    "d1_rows_read": 5_000_000,
+    "d1_rows_written": 100_000,
+    "queues_ops": 10_000,
+    "obs_ingest_gb": 0.5,
+}
+CF_FREE_CPU_MS = 10              # per invocation (Paid: up to 5 min)
+CPU_MS_PER_INVOCATION = {"API call": 5, "state op": 2, "static request": 1, "job": 20}  # A10
+R2_FREE = {"r2_gb": 10, "r2_class_a": 1_000_000, "r2_class_b": 10_000_000}  # monthly, billed on any plan
+
+
+def cf_free_fit(t):
+    """Return (rows, blockers) for running tier t on Workers Free."""
+    totals = price(CF, CF_FIXED, usage(t)[0])["totals"]
+    rows, blockers = [], []
+    for m, lim in CF_FREE_DAILY.items():
+        day = totals.get(m, 0) / 30
+        head = lim / day if day else float("inf")
+        rows.append((f"{m} per day", day, lim, head))
+        if head < 1:
+            blockers.append(f"{m} {day:,.0f}/day > {lim:,}/day")
+    for m, lim in R2_FREE.items():
+        q = totals.get(m, 0)
+        rows.append((f"{m} per month", q, lim, lim / q if q else float("inf")))
+        if q > lim:
+            blockers.append(f"{m} above R2 free tier")
+    used = {"API call": t["P"], "state op": t["W"], "static request": t["V"], "job": t["J"]}
+    for k, ms in CPU_MS_PER_INVOCATION.items():
+        if used[k] and ms > CF_FREE_CPU_MS:
+            blockers.append(f"{k} assumed {ms} ms CPU > {CF_FREE_CPU_MS} ms Free cap")
+    return rows, blockers
+
+
 def best(variants):
     return min(variants.items(), key=lambda kv: total(kv[1]))
 
@@ -262,6 +302,20 @@ def main():
     print("| **Total** | " + " | ".join(row) + " |")
     print("\nAWS option chosen per tier: " + "; ".join(
         f"{t}: {res[t]['aws_key'][0]}, CDN {res[t]['AWS']['cdn']}" for t in TIERS))
+
+    print("\n## Cloudflare Workers Free plan fit (A13 alternative)\n")
+    print("| Limit | " + " | ".join(f"{t} avg/day or month | {t} headroom" for t in TIERS) + " | Free limit |")
+    print("|---|" + "---:|" * (2 * len(TIERS) + 1))
+    fits = {t: cf_free_fit(TIERS[t]) for t in TIERS}
+    for i, (name, _, lim, _) in enumerate(fits["Idle"][0]):
+        cells = []
+        for t in TIERS:
+            _, q, _, h = fits[t][0][i]
+            cells += [f"{q:,.2f}" if q < 100 else f"{q:,.0f}", "n/a" if h == float("inf") else f"{h:,.1f}x"]
+        print(f"| {name} | " + " | ".join(cells) + f" | {lim:,} |")
+    for t in TIERS:
+        b = fits[t][1]
+        print(f"\n- {t} on Free: " + ("fits; total $0.00" if not b else "blocked by " + "; ".join(b)))
 
     print("\n## AWS totals by option (USD/month)\n")
     print("| Compute (W1+W5) | CDN (W2) | " + " | ".join(TIERS) + " |")

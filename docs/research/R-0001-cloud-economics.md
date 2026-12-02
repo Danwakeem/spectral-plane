@@ -4,7 +4,7 @@ task: T-0002
 title: Cloud economics and workload placement for the MVP primitives
 author: architect
 date: 2026-12-02
-revision: 2 (after T-0002 verification, 2026-12-02)
+revision: 3 (after T-0002 verifications r1 and r2, 2026-12-02)
 status: research (informs a founder decision; is not a decision)
 aps: [AP-010, AP-004, AP-001, AP-002, AP-008, AP-014, AP-005, AP-025]
 ---
@@ -14,9 +14,9 @@ aps: [AP-010, AP-004, AP-001, AP-002, AP-008, AP-014, AP-005, AP-025]
 ## 1. Bottom line
 
 - **Below about 1M views/month, cost does not decide anything.**
-  - Idle: Cloudflare $5.00/month, AWS $0.50/month.
-  - Small: Cloudflare $5.15/month, AWS $1.38/month.
-  - AWS is slightly cheaper at both tiers, mainly because Cloudflare has a $5 plan minimum and AWS's CloudFront flat-rate Free plan costs $0.
+  - Idle: Cloudflare **$0 on the Workers Free plan** ($5.00 on Workers Paid), AWS $0.50/month.
+  - Small: Cloudflare $5.15/month on Paid (about $0 on Free if background jobs stay under 10 ms CPU, with only 1.4x daily headroom; §4.5), AWS $1.38/month.
+  - The $5 is Cloudflare's Workers Paid minimum, not usage. Idle fits the Free plan with large headroom. What forces Paid is the Free plan's hard limits: 100,000 Worker requests/day per account (exceeding it returns Error 1027 for the rest of the UTC day), 10 ms CPU per invocation, and 10,000 Queues operations/day. Paid is recommended once real viewers arrive.
 - **At the Growing tier:** Cloudflare ≈ **$191/month**; AWS ≈ **$438/month** when each workload uses AWS's cheapest published option. The AWS range across the options I modeled is $438–663. AWS costs about 2.3x Cloudflare, roughly $250/month more.
 - **Per-view cost of static serving:**
   - Cloudflare: about **$1.96 per million views**, whatever the page size.
@@ -25,7 +25,8 @@ aps: [AP-010, AP-004, AP-001, AP-002, AP-008, AP-014, AP-005, AP-025]
 - **At 10x Growing traffic (100M views/month):** Cloudflare $367 vs AWS $1,337 (3.6x). AWS's figure assumes the flat-rate Premium plan, which caps CDN cost at $1,000.
 - **Recommendation (unchanged, not a decision):** Cloudflare as the primary platform for workloads W1–W5 and W7. Defer W6 (server-side execution of untrusted code). When W6 is needed, compare isolation strength first: AWS Lambda MicroVMs or tenant isolation mode against Cloudflare Dynamic Workers or Containers.
 - **What changed in revision 2:** the cost argument is weaker than in revision 1 (2.3x rather than 3.4x). The recommendation now rests as much on lower operational surface and Durable Objects' fit for living state (§5, §7) as on cost. Confidence: medium.
-- **Strongest counter-argument:** AWS isolates untrusted server-side code with Firecracker, has a mature relational option, is cheaper at the Idle and Small tiers, and the founder already knows it (§7).
+- **What changed in revision 3:** the AWS language constraint is narrower than stated (Web Functions: Node.js 24/26 GA, Python 3.15 preview), and Cloudflare Idle can be $0 on the Workers Free plan. Neither changes the recommendation.
+- **Strongest counter-argument:** AWS isolates untrusted server-side code with Firecracker, has a mature relational option, is cheaper at Small (and at Idle unless Cloudflare runs on Free), and the founder already knows it (§7).
 
 ## 2. Scope, method and third provider
 
@@ -42,6 +43,7 @@ For AWS, the model prices three compute options for W1+W5 and two CDN modes for 
 | Provider | Item | Price / allowance | Source |
 |---|---|---|---|
 | CF | Workers Paid plan | $5/month minimum per account; no egress or bandwidth charges | [S1] |
+| CF | Workers Free plan | $0. Daily limits: 100k Worker requests/account (Error 1027 beyond; route can fail open or closed), 10 ms CPU per invocation, 50 subrequests, 5 Cron Triggers, 100 Workers. DO: 100k requests, 13,000 GB-s, 5M rows read, 100k rows written per day; 5 GB; SQLite backend only. D1: 5M rows read, 100k written per day; 5 GB; 10 databases. Queues: 10k ops/day, 24 h retention. Workers Logs: 200k events/day, 3-day retention (observability 0.5 GB/day). R2's free tier (10 GB, 1M Class A, 10M Class B per month) applies on either plan | [S1][S18] |
 | CF | Workers requests / CPU | 10M included, then $0.30/M; 30M CPU-ms included, then $0.02/M; no charge for duration (wall-clock) | [S1] |
 | CF | Static assets on Workers | "Requests to static assets are free and unlimited" | [S1][S2] |
 | CF | Workers cache hits | Billed at the per-request rate; CPU billed only on a cache miss | [S1] |
@@ -56,7 +58,7 @@ For AWS, the model prices three compute options for W1+W5 and two CDN modes for 
 | CF | Cloudflare for SaaS | 100 hostnames included, then $0.10 each; 50k max outside Enterprise | [S7] |
 | CF | Universal SSL | Covers the apex and **first-level** subdomains only | [S8] |
 | AWS | Lambda Event Functions | $0.20/M requests; $0.0000133334/GB-s (arm), billed on wall-clock duration; free tier 1M requests and 400k GB-s | [S9] |
-| AWS | Lambda Web Functions | $0.30/M requests; **active CPU** $0.0000276944/vCPU-s; memory $0.0000036667/GB-s for each environment's lifetime; up to 128 concurrent requests per environment; launched 2026-10-12 in 5 regions; **Node.js 24 on arm64 only** | [S9][S15] |
+| AWS | Lambda Web Functions | $0.30/M requests; **active CPU** $0.0000276944/vCPU-s; memory $0.0000036667/GB-s for each environment's lifetime; up to 128 concurrent requests per environment; launched 2026-10-12 (Node.js 24, arm64, 5 regions at launch). **Current runtimes: Node.js 24 and Node.js 26 supported; Python 3.15 in public preview** (no SLA, "should not be used for production") | [S9][S15][S19] |
 | AWS | Lambda tenant isolation / MicroVMs | Tenant isolation: $0.000167 per environment created, per GB. MicroVMs: $0.0000276944/vCPU-s, $0.0000036667/GB-s | [S9] |
 | AWS | API Gateway HTTP API | $1.00/M (first 300M); 12-month free tier only | [S10][S11] |
 | AWS | CloudFront pay-as-you-go | Always free: 1 TB, 10M requests, 2M Functions invocations. US data transfer $0.085/GB for the next 9 TB, $0.080/GB for the next 40 TB. HTTPS requests $0.0100 per 10k. Functions $0.10/M | [S12] |
@@ -85,7 +87,7 @@ For AWS, the model prices three compute options for W1+W5 and two CDN modes for 
 | A10 | Compute shape | CF: 5 / 2 / 1 / 20 ms CPU per API call / state op / static request / job. AWS Event Functions: 512 MB, 100 / 50 / 500 ms wall time per API call / state op / job. AWS Web Functions: the same CPU as CF (5 / 2 ms) |
 | A11 | AWS internet egress for API responses | 100 GB free, then $0.09/GB (not re-verified) |
 | A12 | Route 53 | 2 zones × $0.50 (not re-verified). A flat-rate plan covers one of them |
-| A13 | Free-tier treatment | AWS 12-month and credit free tiers ignored; CF on Workers Paid ($5) at all tiers |
+| A13 | Free-tier treatment | AWS 12-month and credit free tiers ignored. CF headline tables use Workers Paid ($5) at all tiers; §4.5 tests the Workers Free plan as an alternative for Idle and Small |
 | A14 | Data sizes | Metadata and state each = 1% of stored GB |
 | A15 | SaaS Manager tiers | >200 tenants billed as $20 + $0.10 × (n − 200) (reviewer confirmed against AWS example 4) |
 | A16 | Web Functions environments present all month | Idle 0 (assumes scale-to-zero; not verified), Small 1, Growing 4; 0.5 GB each; no Web Functions free tier assumed |
@@ -188,7 +190,34 @@ Spot checks:
 - `wf_mem_gbs` = 4 envs × 0.5 GB × 2,592,000 s = 5.184M GB-s × $0.0000036667 = $19.01.
 - `cw_ingest_gb` = (157 − 5) GB × $0.25 = $38.05.
 
-### 4.5 Sensitivity at the Growing tier (USD/month)
+### 4.5 Cloudflare Workers Free plan fit
+
+Daily usage is the monthly figure / 30; headroom = Free limit / average day. Not modeled: daily peaks, which on Free hit a hard cap rather than a bill.
+
+| Limit | Idle avg/day or month | Idle headroom | Small avg/day or month | Small headroom | Growing avg/day or month | Growing headroom | Free limit |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| workers_req per day | 70.00 | 1,428.6x | 69,067 | 1.4x | 6,906,667 | 0.0x | 100,000 |
+| do_req per day | 20.00 | 5,000.0x | 40,000 | 2.5x | 4,000,000 | 0.0x | 100,000 |
+| do_gbs per day | 0.12 | 104,000.0x | 250 | 52.0x | 25,000 | 0.5x | 13,000 |
+| do_rows_read per day | 83.33 | 60,000.0x | 166,667 | 30.0x | 16,666,667 | 0.3x | 5,000,000 |
+| do_rows_written per day | 6.67 | 15,000.0x | 13,333 | 7.5x | 1,333,333 | 0.1x | 100,000 |
+| d1_rows_read per day | 168 | 29,761.9x | 51,333 | 97.4x | 5,133,333 | 1.0x | 5,000,000 |
+| d1_rows_written per day | 16.67 | 6,000.0x | 5,000 | 20.0x | 500,000 | 0.2x | 100,000 |
+| queues_ops per day | 0.00 | n/a | 7,200 | 1.4x | 720,000 | 0.0x | 10,000 |
+| obs_ingest_gb per day | 0.00 | 9,375.0x | 0.05 | 9.5x | 5.24 | 0.1x | 0.5 |
+| r2_gb per month | 0.05 | 200.0x | 5.00 | 2.0x | 500 | 0.0x | 10 |
+| r2_class_a per month | 100 | 10,000.0x | 10,000 | 100.0x | 1,000,000 | 1.0x | 1,000,000 |
+| r2_class_b per month | 100 | 100,000.0x | 100,000 | 100.0x | 10,000,000 | 1.0x | 10,000,000 |
+
+- Idle on Free: fits; total $0.00
+
+- Small on Free: blocked by job assumed 20 ms CPU > 10 ms Free cap
+
+- Growing on Free: blocked by workers_req 6,906,667/day > 100,000/day; do_req 4,000,000/day > 100,000/day; do_gbs 25,000/day > 13,000/day; do_rows_read 16,666,667/day > 5,000,000/day; do_rows_written 1,333,333/day > 100,000/day; d1_rows_read 5,133,333/day > 5,000,000/day; d1_rows_written 500,000/day > 100,000/day; queues_ops 720,000/day > 10,000/day; obs_ingest_gb 5/day > 0.5/day; r2_gb above R2 free tier; job assumed 20 ms CPU > 10 ms Free cap
+
+Reading: Idle fits on Free at **$0** with large headroom. Small fits only if every job uses ≤10 ms CPU (A10 assumes 20 ms). It then costs **$0** (DO requests stay under 100k/day, so the $0.15 Paid overage disappears), but has only 1.4x average headroom on Worker requests and Queues ops. One busy day (about 20k views/day, given 5 requests per view plus API traffic) exhausts the account-wide cap and stops the control plane too. Growing does not fit. Recommendation: Free for development and Idle; switch to Paid before inviting real viewers.
+
+### 4.6 Sensitivity at the Growing tier (USD/month)
 
 | Scenario | CF total | AWS best total | AWS option | AWS / CF |
 |---|---:|---:|---|---:|
@@ -204,7 +233,7 @@ Flat-rate plans cap AWS's CDN exposure. The cost is a plan step, with "traffic d
 
 | Workload | Cloudflare placement | AWS placement | Risks / notes |
 |---|---|---|---|
-| W1 Control plane (HTTP + MCP) | Workers; auth via an OIDC IdP (AP-005) | Small tiers: Lambda Event Functions with direct Function URLs. At scale: Lambda Web Functions (active-CPU billing; Node.js only) | Event Functions bill wall-clock time, which penalizes I/O-bound MCP calls. Web Functions avoid that but **force Node.js**, which pre-empts the AP-012 language benchmark. API Gateway adds about $150/month at Growing for features (throttling, authorizers) that may not be needed |
+| W1 Control plane (HTTP + MCP) | Workers; auth via an OIDC IdP (AP-005) | Small tiers: Lambda Event Functions with direct Function URLs. At scale: Lambda Web Functions (active-CPU billing; Node.js 24/26 GA, Python 3.15 preview) | Event Functions bill wall-clock time, which penalizes I/O-bound MCP calls. Web Functions avoid that, but today their only production-supported language is Node.js (Python 3.15 is preview). That constrains the AP-012 language benchmark unless Python reaches GA or Event Functions are accepted. API Gateway adds about $150/month at Growing for features (throttling, authorizers) that may not be needed |
 | W2 Static artifact serving | One artifact-router Worker on `*.<usercontent-domain>`; host → R2 prefix; sets CSP and sandbox headers | One standard CloudFront distribution, wildcard alternate domain + ACM certificate; a CloudFront Function maps host → S3 prefix and sets CSP (Functions are included in every flat-rate tier; custom response-header *policies* need Business+). Free flat-rate plan up to 1M requests / 100 GB; pay-as-you-go at Growing; Premium above about 125M requests. Customer custom domains need a **separate pay-as-you-go multi-tenant distribution** with SaaS Manager | CF: Worker request billed even on cache hits; do not use Workers for Platforms with one script per artifact ($1,980/month at Growing). AWS: flat-rate plan eligibility rules (A18, no Free Tier accounts) |
 | W3 Source, assets, snapshots | R2 | S3 Standard (flat-rate S3 credits offset storage) | S3-API compatible on both: the most portable layer |
 | W4 Metadata and permissions | D1. The per-database size cap (about 10 GB) is not re-verified; shard by workspace | DynamoDB on-demand, or Aurora DSQL if SQL is required | SQL with low ops (D1) vs no size cap (DynamoDB) |
@@ -241,13 +270,13 @@ Assessment: for arbitrary server-side code, Firecracker is the stronger boundary
 |---|---|---|
 | Ops effort (AP-004) | One runtime, global by default, no VPC/IAM/regions to design | More services to wire together; each is mature |
 | CLI / API / MCP | `wrangler`; a single REST API; official MCP servers | AWS CLI (incl. `aws lambda-web deploy`), CDK/SAM; official AWS MCP server; the largest body of agent training data |
-| Local emulation | `wrangler dev` on the open-source workerd runtime, with local D1/R2/DO/Queues | SAM local, LocalStack, the AWS emulator; CloudFront and IAM are hard to emulate. Web Functions run locally as a plain Node.js server |
+| Local emulation | `wrangler dev` on the open-source workerd runtime, with local D1/R2/DO/Queues | SAM local, LocalStack, the AWS emulator; CloudFront and IAM are hard to emulate. Web Functions run locally as a plain HTTP server |
 | Ephemeral environments | Preview URLs per version; cheap namespaces | Per-stack environments; CloudFront changes take minutes; Web Function revisions support weighted traffic |
 | Deploy speed | Seconds | Lambda and Web Functions: seconds. CloudFormation/CDK: minutes |
-| Limits | Worker CPU caps, D1 size, single-thread throughput per DO, 50k custom hostnames | Web Functions: Node.js only, 5 regions; Lambda concurrency quotas |
+| Limits | Worker CPU caps, D1 size, single-thread throughput per DO, 50k custom hostnames | Web Functions: Node.js 24/26 GA, Python 3.15 preview; Lambda concurrency quotas |
 | Spend controls (AP-025) | Workers spending limit can block invocations | Budgets and alarms. Flat-rate plans give a capped CDN bill |
 
-**Strongest counter-argument (pro-AWS).** AWS is cheaper at the Idle and Small tiers. At Growing, the difference is about $250/month. Flat-rate plans now cap AWS's CDN exposure, so the bandwidth risk is a plan step, not an open-ended meter. AWS also offers:
+**Strongest counter-argument (pro-AWS).** AWS is cheaper at the Small tier, and at Idle unless Cloudflare runs on its Free plan. At Growing, the difference is about $250/month. Flat-rate plans now cap AWS's CDN exposure, so the bandwidth risk is a plan step, not an open-ended meter. AWS also offers:
 
 - Firecracker isolation for W6
 - Postgres-class databases
@@ -260,7 +289,7 @@ Assessment: for arbitrary server-side code, Firecracker is the stronger boundary
 - Its per-view cost does not depend on page size.
 - Fewer services means less operational surface (AP-004).
 - Durable Objects fit living state directly; on AWS, the same behavior is assembled from DynamoDB plus a separate real-time layer.
-- Its cheapest compute path does not force a language. On AWS, the cheapest path at scale requires Node.js.
+- Its cheapest compute path does not narrow the language choice as much. On AWS, the cheapest path at scale (Web Functions) is production-supported only for Node.js today; Python 3.15 is in public preview, and Event Functions support many languages at a higher Growing cost ($453 vs $438).
 
 A hybrid (Cloudflare for W1–W5 and W7, AWS for W6) remains open.
 
@@ -279,7 +308,8 @@ A hybrid (Cloudflare for W1–W5 and W7, AWS for W6) remains open.
 5. **IdP choice (AP-005):** cost is platform-independent; Cognito is usable from either platform.
 6. **Is W6 on the roadmap?** If it is near-term, isolation strength matters more than cost.
 7. **Spending caps:** may a hard spending limit block traffic?
-8. **Language:** if AWS is chosen, is it acceptable that Web Functions (the cheapest AWS compute path at scale) require Node.js before the AP-012 benchmark?
+8. **Language:** if AWS is chosen, should the AP-012 benchmark treat Web Functions' runtimes (Node.js GA, Python preview) as a constraint, or accept Event Functions (any Lambda runtime, about $15/month more at Growing)?
+9. **Cloudflare plan:** start on Workers Free ($0, hard daily caps) for development and Idle, or on Paid ($5) from day one?
 
 ## 10. Sources (all retrieved 2026-12-02)
 
@@ -300,3 +330,5 @@ A hybrid (Cloudflare for W1–W5 and W7, AWS for W6) remains open.
 - [S15] AWS News Blog "Announcing AWS Lambda Web Functions" (2026-10-12), read through a verbatim mirror at https://luciansystems.com/announcing-aws-lambda-web-functions/ (it links https://aws.amazon.com/lambda/lambda-web-functions/)
 - [S16] https://aws.amazon.com/cloudwatch/pricing/ (5 GB free tier; IA ingest example)
 - [S17] https://aws.amazon.com/cognito/pricing/
+- [S18] https://developers.cloudflare.com/workers/platform/limits/ (Workers Free limits, Error 1027 behavior; page dated 2026-11-25)
+- [S19] https://docs.aws.amazon.com/lambda/latest/dg/web-functions-runtimes.html (Web Functions runtime table)
