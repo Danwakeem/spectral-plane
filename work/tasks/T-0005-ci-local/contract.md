@@ -36,7 +36,9 @@ The founder asked not to stall on GitHub Actions outages (2026-12-02), which hap
   - A required tool that is missing (shellcheck, git) is a **FAIL** with an install hint, never a silent skip.
   - A merge conflict exits non-zero with a clear message naming the conflicting files.
 - `.github/workflows/work-check.yml`: replace the inline steps with `scripts/ci-local --no-merge` (keep both runners). Install shellcheck on the macOS runner if it's needed, or mark step 4 not applicable there only if the summary states it explicitly.
-- `work/README.md` → Delivery: add the outage fallback. If no `pull_request` run appears for the PR head within 15 minutes, or githubstatus.com reports Actions as not operational, the merging agent runs `scripts/ci-local`, posts the full output as a PR comment, and may merge once it passes and the independent verdict passes. Never merge on a local run if a GitHub run for the same head has failed.
+- `work/README.md` → Delivery: add the outage procedure (FDN-005, amended 2026-12-02). `main` requires the checks `work-check (ubuntu-latest)` and `work-check (macos-latest)`. Push-triggered runs on the PR head satisfy them, so a broken `pull_request` trigger alone doesn't block a merge. If no passing required checks appear for the PR head within 15 minutes, or githubstatus.com reports Actions as not operational: the assignee runs `scripts/ci-local`, posts the full output as a PR comment, and reports to the executive. The executive logs the outage and asks the founder to merge with the repository-admin bypass. Agents never use `--admin`. Never treat a local pass as overriding a failed GitHub run for the same head.
+- **Check names are now a contract:** the workflow must keep producing exactly `work-check (ubuntu-latest)` and `work-check (macos-latest)` (job id `work-check`, matrix `os`). Renaming them would block every merge.
+- **Push-triggered runs must include the contract guard:** in push context (no PR merge commit), `--no-merge` compares against the merge-base with `origin/main` (fetch enough history, e.g. `fetch-depth: 0`). In `pull_request` context it uses `HEAD^1` as now. On `main` itself, the guard compares against `HEAD^1`.
 - A behavioural test suite for ci-local using temporary git repos.
 
 ## Non-goals
@@ -49,8 +51,9 @@ The founder asked not to stall on GitHub Actions outages (2026-12-02), which hap
 2. Fixture tests show a non-zero exit and a FAIL line naming the step for each of: a lint violation; a failing test; a shellcheck finding; a contract edit beyond `status:`; a merge conflict (with the file named); and shellcheck missing from PATH.
 3. An interrupted run (SIGINT during a step) removes its temporary worktree.
 4. The GitHub workflow calls `scripts/ci-local --no-merge` and no longer duplicates the steps inline.
-5. The fallback rule is documented in `work/README.md` exactly as scoped above.
-6. This PR is delivered under the delivery rules. If GitHub Actions doesn't run, merge it using its own `scripts/ci-local` output (dogfood).
+5. The outage procedure is documented in `work/README.md` exactly as scoped above.
+7. Check names are unchanged, and a push-triggered run on a branch runs contract-diff against the merge-base with `origin/main` and fails on a non-status contract edit (shown by a fixture test; ideally also observed in an Actions push run).
+6. This PR is delivered under the delivery rules and passes the required checks. If Actions is down, follow the outage procedure (dogfood).
 
 ## Threat model
 - **In scope:** drift between local and GitHub checks; a false green from a silently skipped step or missing tool; leftover worktrees or a dirty main checkout; running against the wrong base.
@@ -66,4 +69,4 @@ None. T-0003 is merged.
 At most 80 agent steps.
 
 ## Changes
-None.
+- 2026-12-02 (executive): the founder made CI checks required, with a repository-admin bypass on PRs only. The fallback became an outage procedure in which the founder merges via the bypass. Added: stable check names; the contract guard in push-triggered runs (AC7).

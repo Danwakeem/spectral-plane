@@ -42,10 +42,21 @@ The founder delegated delivery to agents: the assignee owns its PR from opening 
 4. **Assignee** handles feedback. On `fail` or a failed CI run (`gh pr checks`, `gh run view --log-failed`) it fixes, commits, pushes and asks for re-verification. After `pass` or `pass-with-notes`, it commits `verification.md` unchanged, sets `status: done`, and pushes.
 5. **Assignee merges** when CI is green and the verdict passes: `gh pr merge --squash --delete-branch`. It then reports to the executive, who removes the worktree (`git worktree remove .worktrees/T-NNNN`) and updates the executive log.
 
+### Outage procedure
+
+(FDN-005, amended 2026-12-02.) `main` requires the checks `work-check (ubuntu-latest)` and `work-check (macos-latest)`. Push-triggered runs on the PR head satisfy them, so a broken `pull_request` trigger alone doesn't block a merge.
+
+If no passing required checks appear for the PR head within 15 minutes, or githubstatus.com reports Actions as not operational:
+
+1. The assignee runs `git fetch origin && scripts/ci-local`, posts the full output as a PR comment (`gh pr comment`), and reports to the executive. The `head:` line must match the PR head.
+2. The executive logs the outage and asks the founder to merge with the repository-admin bypass.
+
+Agents never use `--admin`. Never treat a local pass as overriding a failed GitHub run for the same head.
+
 Rules:
 - In a PR, assignees may change only the `status:` line of an existing `contract.md`. Scope changes go back to the executive.
-- Never use `--admin`, force-push, or merge a PR with failing or pending checks.
-- "Green" means every CI check on the PR passes (see CI below), in addition to the task's own test commands. Both jobs must have passed on a `pull_request` run: `gh pr checks` can look green with only `push` runs, which skip `contract-diff`. Confirm with `gh run list --branch <branch> --event pull_request`.
+- Never use `--admin`, force-push, or merge a PR with failing or pending checks (if runs never appear, see Outage procedure).
+- "Green" means every CI check on the PR passes (see CI below), including both required checks, in addition to the task's own test commands. Push and `pull_request` runs both include `contract-diff`.
 
 ## Tooling
 
@@ -55,6 +66,7 @@ scripts/work-check board [DIR]   # list tasks by status: id, status, assignee, t
 scripts/work-check contract-diff BASE_REF   # guard existing contracts against edits
 scripts/work-check --help
 bash scripts/work-check.test.sh  # test the tool itself (also run with /bin/bash)
+scripts/ci-local [--base REF] [--no-merge]   # run every CI check
 ```
 
 `DIR` defaults to `work/tasks` at the repository root.
@@ -78,4 +90,12 @@ The test suite's final count is a number of checks (assertions), not of test cas
 
 ## CI
 
-`.github/workflows/work-check.yml` runs on every push and pull request, on `ubuntu-latest` and `macos-latest`: `lint` and the test suite (also under `/bin/bash` on macOS). Ubuntu also runs shellcheck over `scripts/`. Pull requests also run `contract-diff` against the PR base.
+`scripts/ci-local` is the single definition of the checks. `.github/workflows/work-check.yml` runs `scripts/ci-local --no-merge` on every push and pull request, on `ubuntu-latest` and `macos-latest`. The check names `work-check (ubuntu-latest)` and `work-check (macos-latest)` are required on `main`: renaming the job or matrix blocks every merge. Steps:
+
+1. `work-check lint` under the default bash.
+2. Every `scripts/*.test.sh` under the default bash.
+3. Lint and tests under `/bin/bash` when it is bash 3.x (macOS); otherwise reported as N/A.
+4. `shellcheck scripts/*` (a missing shellcheck is a failure).
+5. `work-check contract-diff` against the base. With `--no-merge`: `HEAD^1` in a `pull_request` run; otherwise the merge-base with `origin/main`, or `HEAD^1` when `HEAD` is already on `origin/main` (CI checks out full history for this).
+
+Without `--no-merge`, it merges `HEAD` into `--base` (default `origin/main`) in a temporary worktree and runs the same steps there. It tests committed changes only and does not fetch.
