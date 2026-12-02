@@ -1,2 +1,5 @@
 # Per-task git worktrees used by agents (see work/README.md)
 .worktrees/
+
+# T-0004: hidden benchmark suites stay unpublished until the matrix completes
+experiments/*/private/
