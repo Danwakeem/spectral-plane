@@ -198,3 +198,20 @@ for t in experiments/T-0004/tests/*.test.sh; do /bin/bash "$t" | tail -n 1; done
 - **Generated test** `tests/schema.test.sh`: **307/307**. It uses two valid baselines (A → RECOMMEND go, including a pilot row; B → INCONCLUSIVE, the reviewer's gate case). Every one of 29 required fields is deleted, nulled, type-corrupted and (for numbers) made negative on three target rows. It adds truncated and non-object lines and well-typed out-of-range values. Every variant gives INVALID_COMPARISON.
 - **Reviewer's case** (intervention flag deleted on a gating Rust run): the previous `score.sh` gave `RECOMMEND rust`; it now gives `invalid comparison: intervention.needed missing in run b1.rust-fixture`.
 - **All suites rerun:** schema 307/307, score 23/23 (fixture rows now carry `run_id`; three message expectations updated to the new format), parse-events 9/9, matrix 7/7, audit 2/2. The real `results.jsonl` passes the schema (`INCOMPLETE`, no matrix rows yet).
+
+## Revision 7 (after verification-r6 `fail`; final revision: formats for every string field)
+
+- **Anchored formats** in the `score.sh` schema for every string field it reads:
+  - `run_id`: the harness format. Its language suffix must equal `language`, and it must be unique.
+  - `slot`: matrix `bN.<lang>` matching `language`, or `pilot-vN`.
+  - `language`: enum.
+  - `model`: `provider/model[#variant]`.
+  - Fingerprint keys and 16-hex values.
+  - Each toolchain string (`go`, `rustc`, `cargo`, `node`, `npm`, `opencode`, `os`).
+
+  Any failure gives `invalid comparison: <field> has invalid format (<value>) in run <id>`. The regexes are in R-0002 §8. A malformed slot is now rejected, never silently excluded.
+- **Generated test extended** (`tests/schema.test.sh`): **430/430**. Every string field also gets a wrong pattern, an injected separator and an empty string. The test adds 10 malformed slots, including the reviewer's `b3..go`, plus a run_id/language mismatch, a duplicate run_id, an empty model variant and a bad fingerprint key. Every variant gives INVALID_COMPARISON.
+- **Reviewer's case** `b3..go`: the previous `score.sh` silently excluded the row (`INCOMPLETE`, pending `b3.go`, so a resume would count a different run). It now gives `invalid comparison: slot has invalid format (b3..go) in run …`.
+- Score fixtures now use harness-format run_ids and toolchain strings (helper only; expectations unchanged in meaning).
+- **All suites rerun:** schema 430/430, score 23/23, parse-events 9/9, matrix 7/7, audit 2/2. The real `results.jsonl` passes the schema (`INCOMPLETE`, no matrix rows yet).
+- **Operational note:** every scored run needs a valid slot. `matrix.sh` always passes one; manual runs must use `--slot pilot-vN`.

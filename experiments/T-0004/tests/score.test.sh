@@ -8,15 +8,18 @@ trap 'rm -rf "$T"' EXIT
 PASS=0 FAIL=0
 # row SLOT VALID SUITE_PASSED INTERVENTION TOKENS WALL BUILD START RSS DIST [RATE_LIMITED] [FP]
 row() {
-  jq -nc --arg slot "$1" --argjson valid "$2" --argjson sp "$3" --argjson iv "$4" --argjson tok "$5" \
+  RUNSEQ=$(( $(cat "$T/.runseq" 2>/dev/null || echo 0) + 1 )); echo "$RUNSEQ" >"$T/.runseq"
+  local lang=${1#*.}; case "$1" in pilot*) lang=typescript ;; esac
+  local fpv=aaaaaaaaaaaaaaaa; [ "${12:-same}" = same ] || fpv=bbbbbbbbbbbbbbbb
+  jq -nc --arg rid "$(printf '20261202T%06dZ-%s' "$RUNSEQ" "$lang")" --arg fpv "$fpv" --arg lang "$lang" --arg slot "$1" --argjson valid "$2" --argjson sp "$3" --argjson iv "$4" --argjson tok "$5" \
     --argjson wall "$6" --argjson b "$7" --argjson s "$8" --argjson r "$9" --argjson d "${10}" \
     --argjson rl "${11:-false}" --arg fp "${12:-same}" --arg model "${TC_MODEL:-claude-agent/sonnet}" \
     --arg node "${TC_NODE:-v26.14.0}" --arg oc "${TC_OPENCODE:-opencode v2.4.3}" \
-    '{run_id:($slot + "-fixture"), slot:$slot, language:($slot | split(".")[1] // "typescript"), spec_version:"v2", valid:$valid, rate_limited:$rl,
+    '{run_id:$rid, slot:$slot, language:$lang, spec_version:"v2", valid:$valid, rate_limited:$rl,
       suite_passed:$sp, suite_total:73, intervention:{needed:$iv}, started:($b != null),
       tokens:{input:0, output:$tok, reasoning:0, cache_write:0, cache_read:0}, wall_ms:$wall,
-      cold_build_ms:$b, startup_ms:$s, idle_rss_kib:$r, dist_kib:$d, fingerprint:{all:$fp}, model:$model,
-      toolchains:{go:"go1.27.4", rustc:"rustc 1.100.1", cargo:"cargo 1.100.1", node:$node, npm:"11.21.3", opencode:$oc, os:"Darwin arm64"}}'
+      cold_build_ms:$b, startup_ms:$s, idle_rss_kib:$r, dist_kib:$d, fingerprint:{all:$fpv}, model:$model,
+      toolchains:{go:"go version go1.27.4 darwin/arm64", rustc:"rustc 1.100.1 (20ddd0171 2026-11-25)", cargo:"cargo 1.100.1 (3acc79c0c 2026-11-05)", node:$node, npm:"11.21.3", opencode:$oc, os:"Darwin arm64"}}'
 }
 # full LANG TOKENS WALL EFF [SUITE]: three valid runs with identical numbers (EFF used for all four efficiency metrics)
 full() { for b in 1 2 3; do row "b$b.$1" true "${5:-73}" false "$2" "$3" "$4" "$4" "$4" "$4"; done; }
@@ -102,7 +105,7 @@ expect "zero metrics handled (floored at 1)" "$T/14.jsonl" '.outcome == "RECOMME
 { full typescript 300 300 100; full go 300 300 100
   for b in 1 2 3; do row "b$b.rust" true 73 false 100 100 100 100 100 null; done; } >"$T/15.jsonl"
 expect "metric missing in all runs: invalid comparison naming metric, language and run" "$T/15.jsonl" \
-  '.outcome == "INVALID_COMPARISON" and .reason == "invalid comparison: dist_kib missing in run b1.rust-fixture"'
+  '.outcome == "INVALID_COMPARISON" and (.reason | test("^invalid comparison: dist_kib missing in run [0-9]{8}T[0-9]{6}Z-rust$"))'
 # 16. Reviewer case (verification-r4): complete data is INCONCLUSIVE; dropping two TS sizes must
 #     never turn it into RECOMMEND.
 tsrow() { row "b$1.typescript" true 73 false 110 110 100 100 100 "$2"; }  # TS 110 vs Go 100 tokens/time, as in the round-3 case
@@ -110,13 +113,13 @@ tsrow() { row "b$1.typescript" true 73 false 110 110 100 100 100 "$2"; }  # TS 1
 expect "reviewer control (complete data): INCONCLUSIVE" "$T/16c.jsonl" '.outcome == "INCONCLUSIVE"'
 { tsrow 1 1; tsrow 2 null; tsrow 3 null; full go 100 100 100; full rust 100 100 100 40; } >"$T/16m.jsonl"
 expect "reviewer case (two sizes missing): invalid comparison, never RECOMMEND" "$T/16m.jsonl" \
-  '.outcome == "INVALID_COMPARISON" and .reason == "invalid comparison: dist_kib missing in run b2.typescript-fixture"'
+  '.outcome == "INVALID_COMPARISON" and (.reason | test("^invalid comparison: dist_kib missing in run [0-9]{8}T[0-9]{6}Z-typescript$"))'
 # 16b. Reviewer variance case: one missing observation with an unchanged median.
 { tsrow 1 1; tsrow 2 1; tsrow 3 1000000; full go 100 100 100; full rust 100 100 100 40; } >"$T/16v.jsonl"
 expect "reviewer variance control (complete data): INCONCLUSIVE on variance" "$T/16v.jsonl" '.outcome == "INCONCLUSIVE" and (.reason | test("variance"))'
 { tsrow 1 1; tsrow 2 1; tsrow 3 null; full go 100 100 100; full rust 100 100 100 40; } >"$T/16w.jsonl"
 expect "reviewer variance case (one size missing): invalid comparison" "$T/16w.jsonl" \
-  '.outcome == "INVALID_COMPARISON" and .reason == "invalid comparison: dist_kib missing in run b3.typescript-fixture"'
+  '.outcome == "INVALID_COMPARISON" and (.reason | test("^invalid comparison: dist_kib missing in run [0-9]{8}T[0-9]{6}Z-typescript$"))'
 # 16c. A run that never started is not required to have runtime metrics.
 { full typescript 300 300 100; full go 100 100 100; row b1.rust true 0 true 100 100 null null null null
   row b2.rust true 73 false 300 300 100 100 100 100; row b3.rust true 73 false 300 300 100 100 100 100; } >"$T/16n.jsonl"

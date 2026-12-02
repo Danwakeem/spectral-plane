@@ -308,21 +308,27 @@ or any missing or malformed required field, yields **INVALID_COMPARISON**
 
 | Field | Type and range |
 | --- | --- |
-| `run_id`, `language`, `model` | non-empty string; `language` ∈ {go, rust, typescript} |
-| `slot` | string; a matrix slot `bN.<lang>` must match `language` |
+| `run_id` | `^[0-9]{8}T[0-9]{6}Z-(go\|rust\|typescript)$`; its language suffix must equal `language`; unique across the file |
+| `slot` | `^(b[1-3]\.(go\|rust\|typescript)\|pilot-v[0-9]+)$`; a matrix slot must match `language`. Any other value, including `b3..go` or an empty slot, is rejected, never silently excluded. Non-matrix runs must use `--slot pilot-vN`. |
+| `language` | `^(go\|rust\|typescript)$` |
+| `model` | `^[a-z0-9][a-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*(#[A-Za-z0-9][A-Za-z0-9._-]*)?$` (provider/model, optional `#variant`) |
 | `valid`, `rate_limited`, `started`, `intervention.needed` | boolean |
 | `suite_passed`, `suite_total` | non-negative integer; `suite_total` ≥ 1; `suite_passed` ≤ `suite_total` |
 | `tokens.input`, `.output`, `.reasoning`, `.cache_read`, `.cache_write`, `wall_ms` | number ≥ 0 |
-| `fingerprint`, `toolchains` | non-empty object; `toolchains.go`, `.rustc`, `.cargo`, `.node`, `.npm`, `.opencode`, `.os` are strings |
+| `fingerprint` | non-empty object; keys `^[a-z]+$`; values `^[0-9a-f]{16}$` |
+| `toolchains` | `go` `^go version go<maj>.<min>[.<patch>] <os>/<arch>$`; `rustc`/`cargo` `^<tool> X.Y.Z[ (<hash> YYYY-MM-DD)]$`; `node` `^vX.Y.Z$`; `npm` `^X.Y.Z$`; `opencode` `^opencode vX.Y.Z$`; `os` `^(Darwin\|Linux) (arm64\|aarch64\|x86_64)$` (exact regexes in `score.sh`) |
 | `cold_build_ms`, `startup_ms`, `idle_rss_kib`, `dist_kib` | number ≥ 0 when `started` is true |
 
 **Threat model for the results file.** `results.jsonl` is produced by our harness. Missing or
 malformed fields (harness bugs, truncated writes) are in scope and always block a decision.
 Deliberate, well-formed tampering with the results file is **out of scope**: a record that
-passes the schema is trusted. `tests/schema.test.sh` generates 307 variants from two valid
-baselines. It deletes each required field, nulls it, corrupts its type and makes numbers
-negative, and adds truncated or non-object lines and well-typed out-of-range values. Every
-variant yields INVALID_COMPARISON.
+passes the schema is trusted. Every string field the validator or scorer reads has an anchored
+format (revision 7). `tests/schema.test.sh` generates 430 variants from two valid baselines. It
+deletes each required field, nulls it, corrupts its type and makes numbers negative. It gives
+every string field a wrong pattern, an injected separator (for example `b3..go`, `go1..27.4`,
+`a//b`) and an empty string. It adds malformed slots, a run_id/language mismatch, a duplicate
+run_id, truncated or non-object lines and well-typed out-of-range values. Every variant yields
+INVALID_COMPARISON.
 
 **Which rows count.** Only rows whose `slot` is `b1`–`b3` for `go`, `rust` or `typescript`
 (pilot and measure-only rows are ignored), and only rows with `rate_limited: false`. Per slot,

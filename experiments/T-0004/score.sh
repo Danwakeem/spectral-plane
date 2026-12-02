@@ -32,21 +32,45 @@ SCHEMA_ERR=$(jq -rR --slurp '
       elif $kind == "count" and (int($v) | not) then "\($f) is not a non-negative integer"
       elif $kind == "object" and (($v | type) != "object" or ($v | length) == 0) then "\($f) is not a non-empty object"
       else empty end;
+  # Revision 7: every string field read has an anchored format.
+  def fmt($r; $path; $re):
+    ($r | try getpath($path) catch null) as $v | ($path | join(".")) as $f
+    | if $v == null then "\($f) missing"
+      elif ($v | type) != "string" then "\($f) is not a string"
+      elif $v == "" then "\($f) is empty"
+      elif ($v | test($re) | not) then "\($f) has invalid format (\($v | .[0:60]))"
+      else empty end;
+  def RE: {
+    run_id: "^[0-9]{8}T[0-9]{6}Z-(go|rust|typescript)$",
+    slot: "^(b[1-3]\\.(go|rust|typescript)|pilot-v[0-9]+)$",
+    language: "^(go|rust|typescript)$",
+    model: "^[a-z0-9][a-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*(#[A-Za-z0-9][A-Za-z0-9._-]*)?$",
+    fingerprint: "^[0-9a-f]{16}$",
+    go: "^go version go[0-9]+\\.[0-9]+(\\.[0-9]+)? [a-z0-9]+/[a-z0-9_]+$",
+    rustc: "^rustc [0-9]+\\.[0-9]+\\.[0-9]+( \\([0-9a-f]+ [0-9]{4}-[0-9]{2}-[0-9]{2}\\))?$",
+    cargo: "^cargo [0-9]+\\.[0-9]+\\.[0-9]+( \\([0-9a-f]+ [0-9]{4}-[0-9]{2}-[0-9]{2}\\))?$",
+    node: "^v[0-9]+\\.[0-9]+\\.[0-9]+$",
+    npm: "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+    opencode: "^opencode v[0-9]+\\.[0-9]+\\.[0-9]+$",
+    os: "^(Darwin|Linux) (arm64|aarch64|x86_64)$" };
   split("\n") | to_entries | map(select(.value | test("\\S")))
   | [ .[] | .key as $ln
       | (.value | try fromjson catch null) as $r
       | if ($r | type) != "object" then "line \($ln + 1) is not a JSON object"
         else
           (if ($r.run_id | type) == "string" and $r.run_id != "" then $r.run_id else "at line \($ln + 1)" end) as $id
-          | ( chk($r; ["run_id"]; "nonempty"), chk($r; ["slot"]; "string"), chk($r; ["language"]; "nonempty"),
-              chk($r; ["model"]; "nonempty"), chk($r; ["valid"]; "boolean"), chk($r; ["rate_limited"]; "boolean"),
+          | ( fmt($r; ["run_id"]; RE.run_id), fmt($r; ["slot"]; RE.slot), fmt($r; ["language"]; RE.language),
+              fmt($r; ["model"]; RE.model), chk($r; ["valid"]; "boolean"), chk($r; ["rate_limited"]; "boolean"),
               chk($r; ["started"]; "boolean"), chk($r; ["intervention", "needed"]; "boolean"),
               chk($r; ["suite_passed"]; "count"), chk($r; ["suite_total"]; "count"),
               chk($r; ["tokens", "input"]; "number"), chk($r; ["tokens", "output"]; "number"),
               chk($r; ["tokens", "reasoning"]; "number"), chk($r; ["tokens", "cache_read"]; "number"),
               chk($r; ["tokens", "cache_write"]; "number"), chk($r; ["wall_ms"]; "number"),
               chk($r; ["fingerprint"]; "object"), chk($r; ["toolchains"]; "object"),
-              ( ["go", "rustc", "cargo", "node", "npm", "opencode", "os"][] as $t | chk($r; ["toolchains", $t]; "string") ),
+              ( ["go", "rustc", "cargo", "node", "npm", "opencode", "os"][] as $t | fmt($r; ["toolchains", $t]; RE[$t]) ),
+              ( if ($r.fingerprint | type) == "object" then ($r.fingerprint | keys[]) as $k
+                  | (if ($k | test("^[a-z]+$") | not) then "fingerprint key has invalid format (\($k))" else fmt($r; ["fingerprint", $k]; RE.fingerprint) end)
+                else empty end ),
               ( if ($r.started | type) == "boolean" and $r.started then
                   ( ["cold_build_ms", "startup_ms", "idle_rss_kib", "dist_kib"][] as $k | chk($r; [$k]; "number") )
                 else empty end ),
@@ -55,9 +79,13 @@ SCHEMA_ERR=$(jq -rR --slurp '
               ( if ($r.suite_passed | type) == "number" and ($r.suite_total | type) == "number" and $r.suite_passed > $r.suite_total
                 then "suite_passed out of range (\($r.suite_passed) > suite_total)" else empty end ),
               ( if ($r.slot | type) == "string" and ($r.slot | test("^b[123]\\.")) and ($r.language | type) == "string"
-                   and ($r.slot | endswith("." + $r.language) | not) then "slot does not match language (\($r.slot))" else empty end )
+                   and ($r.slot | endswith("." + $r.language) | not) then "slot does not match language (\($r.slot))" else empty end ),
+              ( if ($r.run_id | type) == "string" and ($r.language | type) == "string"
+                   and ($r.run_id | endswith("Z-" + $r.language) | not) then "run_id does not match language (\($r.run_id))" else empty end )
             ) | "\(.) in run \($id)"
-        end ] | first // empty' "$IN")
+        end ]
+  + ( [ .[] | (.value | try fromjson catch null) | objects | .run_id | strings ] | group_by(.) | map(select(length > 1) | "run_id duplicated in run \(.[0])") )
+  | first // empty' "$IN")
 if [ -n "$SCHEMA_ERR" ]; then
   jq -n --arg r "invalid comparison: $SCHEMA_ERR" '{outcome: "INVALID_COMPARISON", reason: $r}'
   echo "invalid comparison: $SCHEMA_ERR" >&2

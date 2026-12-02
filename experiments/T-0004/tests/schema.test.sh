@@ -19,6 +19,10 @@ tokens.input tokens.output tokens.reasoning tokens.cache_read tokens.cache_write
 toolchains toolchains.go toolchains.rustc toolchains.cargo toolchains.node toolchains.npm
 toolchains.opencode toolchains.os cold_build_ms startup_ms idle_rss_kib dist_kib"
 
+# Every string field the validator or scorer reads (revision 7: each has an anchored format).
+STRFIELDS="run_id slot language model fingerprint.all toolchains.go toolchains.rustc toolchains.cargo
+toolchains.node toolchains.npm toolchains.opencode toolchains.os"
+
 # Baseline A: RECOMMEND go (plus a pilot row, which must also be well formed).
 { row pilot-v2 true 73 false 1 1 1 1 1 1; full typescript 300 300 100; full go 100 100 100; full rust 300 300 100; } >"$T/A.jsonl"
 # Baseline B (reviewer r5 class): TS and Go tie on performance -> INCONCLUSIVE; Rust performs best
@@ -40,6 +44,14 @@ variant() {
       elif $kind == "delete" then delpaths([$p])
       elif $kind == "null" then setpath($p; null)
       elif $kind == "negative" then setpath($p; -1)
+      elif $kind == "empty" then setpath($p; "")
+      elif $kind == "wrongpat" then setpath($p; "not a valid value!")
+      elif $kind == "inject" then (getpath($p)) as $v
+        | setpath($p; if ($v | test("\\.")) then ($v | sub("\\."; ".."))
+                      elif ($v | test("/")) then ($v | sub("/"; "//"))
+                      elif ($v | test("-")) then ($v | sub("-"; "--"))
+                      elif ($v | test(" ")) then ($v | sub(" "; "  "))
+                      else $v + "/x" end)
       else (getpath($p)) as $v
         | setpath($p; if ($v | type) == "number" then "x" elif ($v | type) == "boolean" then "true"
                       elif ($v | type) == "string" then 7 else "x" end)
@@ -59,6 +71,10 @@ for spec in A:b2.typescript A:pilot-v2 B:b1.rust; do
     for kind in delete null corrupt; do variant "$base" "$slot" "$f" "$kind"; check "$base $slot $f $kind"; done
     case $f in tokens.*|wall_ms|suite_passed|suite_total|*_ms|*_kib) variant "$base" "$slot" "$f" negative; check "$base $slot $f negative" ;; esac
   done
+  # Revision 7: every string field also gets format corruptions.
+  for f in $STRFIELDS; do
+    for kind in wrongpat inject empty; do variant "$base" "$slot" "$f" "$kind"; check "$base $slot $f $kind"; done
+  done
 done
 # Non-object and truncated lines.
 { cat "$T/A.jsonl"; printf '{"run_id":"b9","slot":"b1.go","valid":tr\n'; } >"$T/v.jsonl"; check "truncated line"
@@ -69,6 +85,19 @@ jq -c 'if .slot == "b1.go" then .suite_total = 0 | .suite_passed = 0 else . end'
 jq -c 'if .slot == "b1.go" then .suite_passed = 72.5 else . end' "$T/A.jsonl" >"$T/v.jsonl"; check "suite_passed fractional"
 jq -c 'if .slot == "b1.go" then .language = "python" else . end' "$T/A.jsonl" >"$T/v.jsonl"; check "unknown language"
 jq -c 'if .slot == "b1.go" then .language = "rust" else . end' "$T/A.jsonl" >"$T/v.jsonl"; check "slot/language mismatch"
+# Reviewer r6 case: malformed slot b3..go (and similar) must be rejected, not silently excluded.
+for bad in 'b3..go' 'b3.go.' 'b3.go ' 'b4.go' 'B3.go' 'b3-go' 'pilot' 'pilot-v' 'b3.go/x' '.b3.go'; do
+  jq -c --arg bad "$bad" 'if .slot == "b3.go" then .slot = $bad else . end' "$T/A.jsonl" >"$T/v.jsonl"; check "slot $bad"
+done
+jq -c 'if .slot == "b3.go" then .slot = "b3..go" else . end' "$T/A.jsonl" >"$T/v.jsonl"
+o=$(outcome "$T/v.jsonl")
+case "$o" in INVALID_COMPARISON\|*) PASS=$((PASS + 1)); echo "ok - reviewer r6 case (slot b3..go) -> $o" ;;
+  *) FAIL=$((FAIL + 1)); echo "not ok - reviewer r6 case -> $o" ;; esac
+# Consistency and identity.
+jq -c 'if .slot == "b1.go" then .run_id = (.run_id | sub("-go$"; "-rust")) else . end' "$T/A.jsonl" >"$T/v.jsonl"; check "run_id language differs from language"
+jq -c --slurp -c '(.[2].run_id) as $id | .[3].run_id = $id | .[]' "$T/A.jsonl" >"$T/v.jsonl"; check "duplicate run_id"
+jq -c 'if .slot == "b1.go" then .model = "claude-agent/sonnet#" else . end' "$T/A.jsonl" >"$T/v.jsonl"; check "model with empty variant"
+jq -c 'if .slot == "b1.go" then .fingerprint = {"Bad Key": "aaaaaaaaaaaaaaaa"} else . end' "$T/A.jsonl" >"$T/v.jsonl"; check "fingerprint key format"
 # The reviewer's exact class: delete the intervention flag where it decides the gate.
 variant B b1.rust intervention.needed delete
 o=$(outcome "$T/v.jsonl")
