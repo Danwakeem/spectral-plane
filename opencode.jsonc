@@ -41,6 +41,8 @@
     { "action": "shell", "resource": "gh release *", "effect": "deny" },
     { "action": "shell", "resource": "gh secret *", "effect": "deny" },
     { "action": "shell", "resource": "gh api *", "effect": "deny" },
+    // FDN-005: founder authorized the executive to manage branch protection on main (rulesets only).
+    { "action": "shell", "resource": "gh api * repos/Danwakeem/spectral-plane/rulesets*", "effect": "allow" },
     { "action": "cloudflare-api_*", "resource": "*", "effect": "deny" },
     { "action": "aws-mcp_*", "resource": "*", "effect": "deny" },
     { "action": "posthog_*", "resource": "*", "effect": "deny" },
