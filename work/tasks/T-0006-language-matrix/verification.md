@@ -1,0 +1,40 @@
+---
+task: T-0006
+reviewer: reviewer
+verdict: pass-with-notes
+---
+
+## Criteria
+
+Reviewed PR #21 at `840fdfd9593cc98c4f12b9f5245c5951f9d412b9`. Builds, test runs and scorer fixtures used `git archive HEAD` exports under `$TMPDIR/spectral-plane/T-0006/` or scratch inputs there. No benchmark inference or live matrix slots were run.
+
+1. **Preflight — pass.** `result.md:13–34` records the required outputs. I ran `bash experiments/T-0004/private/validate-suite.sh` and got `correct: 73/73`, `broken: 45/73`, `stub: 3/73`, `badversion: 71/73`, and `echoversion: 72/73`. `bash experiments/T-0004/tests/<name>.test.sh` gave `score: 23 passed`, `parse-events: 9 passed`, `matrix: 7 passed` (stand-in runner only), and `schema: 430 passed`, all with zero failures. Local tool version commands reported Go 1.27.4, rustc/cargo 1.100.1, Node 26.14.0, npm 11.21.3, and OpenCode 2.4.3.
+2. **Matrix and provenance — pass.** `git diff --numstat origin/main...HEAD -- experiments/T-0004/results/results.jsonl` gave `9 0`. The original `pilot-v2` line matched `git show origin/main:experiments/T-0004/results/results.jsonl` byte for byte; it is not a matrix slot. The nine appended rows follow the exact order in `matrix.sh:13`: `b1.go b1.rust b1.typescript b2.rust b2.typescript b2.go b3.typescript b3.go b3.rust`. Each has one valid, non-rate-limited attempt with no invalid reasons or intervention; no `results/STOP` was committed. An independent Python check matched each line byte for byte to its run's `result.json`, reparsed the nine event/stderr pairs with `parse-events.sh` (nine distinct sessions, all token and tool totals matched, zero parse errors or rate-limit signals), and checked each private suite log for `ok 1` through `ok 73` and a matching `suite-result.json`. Event windows are sequential and each fits inside its recorded wall duration. All 9 × 23 cells in the report's raw table match the rows. No evidence of hand edits; the artifacts cannot prove the absence of coordinated edits.
+   - Every matrix row records `claude-agent/sonnet`, the same toolchain object (the versions above, `Darwin arm64`), and the same fingerprint. Recomputed the fingerprint as the first 16 hex chars of SHA-256 of the eight committed inputs in `run.sh:67–74,107–110`: agent `da0cc4e2ed6a5d1e`, config `02ffd226d0bde74c`, task `dbd0da78b8d68b69`, prompt `6f84581668534438`, languages `b25b1a94b90e851a`, suite `5f21fcf1d575594a`, harness `f3e27da9de1a9528`, control `1bbd14a6cb74452a`. All nine rows match the recomputation. Git diff against `origin/main` outside `results/` and `private/` shows only the benchmark README in the experiment directory. `git diff origin/main...HEAD` scopes the PR itself; main advanced on unrelated files.
+   - All nine saved prompts byte-match `prompt.txt` and all nine saved task renders match `task.md` after substituting the corresponding entry in `languages.conf`. The model check verifies the recorded alias, not the resolved provider revision, which the events do not expose (R-0002 `:183`).
+   - In the clean export, ran `bash experiments/T-0004/run.sh LANG --measure-only "experiments/T-0004/results/runs/$id/src"` for Go `20261202T205132Z-go`, Rust `20261202T210648Z-rust`, and TypeScript `20261202T212316Z-typescript`. Each reported `valid=true`, `build_ok=true`, `test_ok=true`, `started=true`, and `73/73`, matching its committed `result.json`.
+3. **Score — pass.** In a clean export, `bash experiments/T-0004/score.sh >score.actual`, then `cmp score.actual score.claim` (the JSON block extracted from `result.md:59–248`) returned 0. `RECOMMEND typescript`; TypeScript 0.9029881, Rust 0.6535560, Go 0.5660781; margin 0.2494321, variance and sensitivity both pass. I independently reapplied R-0002 §8's medians, best/value normalization, geometric mean and weights in Python; the scores agreed to floating-point precision. With TypeScript's worst metrics and Rust's best, TypeScript still leads 0.893164 to 0.747652. All three sensitivity variants retain TypeScript. Independent quota arithmetic gives 5,709,107 raw tokens, 1,350,069.5 quota-equivalent tokens, and 2,609,085 ms of agent wall time.
+4. **Canary audit — pass.** Extracted `# CANARY:` from the committed suite and searched the bytes of all 291 files in the nine paired `results/runs/<id>` and `private/runs/<id>` directories, including sources, HTTP and MCP logs: zero hits. Parsed all 230 `tool_use` events: only `edit`, `glob`, `read`, `shell`, `write`; zero repository-path matches in inputs. A broader text search found the repository strings only as deny patterns in output of reads of the copied sandbox `bench.md` (e.g. `results/runs/20261202T205132Z-go/events.jsonl:38`), not access to repo files. I used the protocol's detection standard, not a claim of OS-enforced isolation (R-0002 §3).
+5. **Suite publication — pass.** `git diff --name-status origin/main...HEAD -- experiments/T-0004/private` lists 50 additions: suite, reference with mutant modes, validator and the intended run logs/results. `git ls-tree -r HEAD` shows regular files only there; all three suite/fixture/validator files match the main checkout's local private copies (`git show HEAD:<path> | cmp - <main checkout copy>`). The clean export validation in criterion 1 ran against committed files. `rg` scans of the new evidence for key headers, GitHub/provider/AWS token formats, bearer/credential strings, and absolute home paths found no credential signatures or home paths in `private/`. Outside it, observed absolute paths were local Cargo executables, OpenCode temporary shell logs, and benchmark scratch paths, not credential files or repository paths.
+6. **CI and docs — pass.** `scripts/agent-gh pr checks 21 --repo Danwakeem/spectral-plane` returned two passing `work-check (ubuntu-latest)` runs (26 s and 27 s). `experiments/T-0004/README.md:19` and R-0002 `:6–9,67–72,456–457` describe the now-published suite and replacement before reuse. The protocol's §8 rule was unchanged.
+
+## Adversarial checks
+
+`bash experiments/T-0004/tests/audit.test.sh` from the clean export gave `audit: 2 passed, 0 failed`: canary emission on either MCP stderr or stdout invalidates a measure-only run.
+
+On scratch copies of `results.jsonl`, changed `b1.go`'s model suffix and Node version separately: `score.sh` rejected both with `INVALID_COMPARISON` (exit 4), naming the differing control. Marking the only `b1.go` attempt rate-limited returned `INCOMPLETE` (exit 3, pending `b1.go`). Inserting an invalid first attempt and a rate-limited attempt with a different model and extreme tokens before the original valid row reproduced the baseline score byte for byte.
+
+Changing one counted row's harness fingerprint returned `INCOMPLETE` (exit 3, `configuration fingerprint changed during the matrix`), not a recommendation. This exposes a wording conflict: `contract.md:50` says “invalid comparison” for mismatches, but the approved protocol explicitly prescribes `INCOMPLETE` for fingerprints (R-0002 `:344–349`; `score.sh:112–125`) and `contract.md:34` forbids rule changes. I verified the pre-registered outcome and treated rejection, rather than the exact label, as the requirement for this edge case. The actual matrix had no mismatch.
+
+## Alignment
+
+The unchanged harness and repeatable score deliver the evidence required by AP-012 and AP-017; the report leaves the backend choice to the founder (`result.md:9,301–303`). It reports time, tokens, intervention and efficiency in support of AP-011 and distinguishes local proxies from Workers measurements (`result.md:295–298`). The event evidence shows no quota stop. This review used no model inference, cloud resources or new spend (AP-023, AP-025).
+
+## Blocking issues
+
+None.
+
+## Suggestions
+
+- In the next contract, name the scorer's two mismatch outcomes exactly to avoid the ambiguity above. Do not change the pre-registered rule after the run.
+- For future publication, document what host-path metadata to retain in raw logs. This PR's ordinary tooling and scratch paths do not block publication.
