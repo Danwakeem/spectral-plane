@@ -1,0 +1,38 @@
+ok 1 - GET /healthz returns 200 {status: ok}
+ok 2 - POST /artifacts returns 201 with id, version 1 and timestamps
+ok 3 - responses use Content-Type application/json
+ok 4 - publish stores the trimmed title
+ok 5 - GET /artifacts/{id} returns the HTML byte-for-byte
+ok 6 - publish without title is 400 invalid_request
+ok 7 - publish with whitespace-only title is 400 invalid_request
+ok 8 - publish with a 201-character title is 400 invalid_request
+ok 9 - publish with a 200-character title is accepted
+ok 10 - publish with empty html is 400 invalid_request
+ok 11 - publish with non-string html is 400 invalid_request
+ok 12 - publish with malformed JSON is 400 invalid_request
+ok 13 - html of exactly 1,048,576 bytes is accepted and returned intact
+ok 14 - html of 1,048,577 bytes is 413 too_large
+ok 15 - the size limit counts UTF-8 bytes, not characters (413)
+ok 16 - GET unknown id is 404 not_found
+ok 17 - GET versions of unknown id is 404 not_found
+ok 18 - unknown route is 404 not_found
+ok 19 - PUT with the current version returns 200 version 2 and keeps the title
+ok 20 - created_at stays the same across versions
+ok 21 - PUT with a title changes the (trimmed) title
+ok 22 - GET returns the latest version
+ok 23 - GET versions/1 still returns the original content (history is immutable)
+ok 24 - GET versions lists 1,2,3 ascending without html
+ok 25 - GET a version that does not exist is 404 not_found
+ok 26 - GET versions/abc is 400 invalid_request
+ok 27 - GET versions/0 is 400 invalid_request
+ok 28 - PUT with a stale expected_version is 409 version_conflict with current_version
+ok 29 - PUT to an unknown id is 404 not_found
+ok 30 - PUT validation (400) takes precedence over not-found
+ok 31 - PUT without expected_version is 400 invalid_request
+ok 32 - PUT with a string expected_version is 400 invalid_request
+ok 33 - PUT with oversized html is 413 too_large
+ok 34 - rejected updates do not create versions
+ok 35 - 10 concurrent PUTs on the same version: exactly one 200, nine 409, final version 2
+ok 36 - 20 concurrent publishes return 20 distinct ids
+ok 37 - 5 concurrent writers with retry: 20 updates, versions 1..21 contiguous
+{"passed":37,"total":37,"failed":[]}

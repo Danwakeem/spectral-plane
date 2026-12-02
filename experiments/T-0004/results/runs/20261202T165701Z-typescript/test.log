@@ -1,0 +1,28 @@
+▶ publish and read
+  ✔ creates version 1 with a trimmed title and unchanged html (1.80125ms)
+  ✔ reports unknown artifacts and versions (0.357375ms)
+✔ publish and read (2.708417ms)
+▶ validation
+  ✔ rejects bad titles (0.169834ms)
+  ✔ counts title length in code points after trimming (0.074166ms)
+  ✔ limits html by UTF-8 bytes (0.686959ms)
+  ✔ validates updates before checking existence or version (0.35125ms)
+✔ validation (1.426167ms)
+▶ update
+  ✔ appends versions, keeps or replaces the title, and never changes history (0.256083ms)
+  ✔ rejects stale and future expected versions with the current version (0.111583ms)
+  ✔ lets exactly one of many concurrent updates win (0.199167ms)
+✔ update (0.68675ms)
+▶ HTTP adapter
+  ✔ serves the artifact lifecycle (18.468792ms)
+  ✔ maps errors to status codes and bodies (16.78ms)
+  ✔ lets exactly one concurrent PUT win (11.600416ms)
+✔ HTTP adapter (47.39325ms)
+ℹ tests 12
+ℹ suites 4
+ℹ pass 12
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 190.186375
