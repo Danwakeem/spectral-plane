@@ -1,19 +1,19 @@
 ---
 task: T-0002
 author: architect
-revision: 3
+revision: 4
 ---
 
 ## Summary
 
-The report is in `docs/research/R-0001-cloud-economics.md` (revision 3). The deterministic cost model is in `experiments/T-0002/cost_model.py`.
+The report is in `docs/research/R-0001-cloud-economics.md` (revision 4). The deterministic cost model is in `experiments/T-0002/cost_model.py`.
 
 - **Cost by tier (USD/month; AWS uses its cheapest published option per tier):**
 
   | Tier | Cloudflare | AWS |
   |---|---|---|
   | Idle | $0 on Workers Free; $5.00 on Paid | $0.50 |
-  | Small | $5.15 on Paid (≈$0 on Free only if jobs ≤10 ms CPU; 1.4x headroom) | $1.38 |
+  | Small | $5.15 (Workers Paid) | $1.38 |
   | Growing | $190.65 | $438.06 |
 
   Across all AWS options I modeled, the AWS Growing range is $438–663.
@@ -32,7 +32,7 @@ The report is in `docs/research/R-0001-cloud-economics.md` (revision 3). The det
 
   Defer W6. The reasoning now puts less weight on cost and more on operational surface, on Durable Objects' fit for living state, and on the fact that AWS's cheapest compute path at scale (Web Functions) is production-supported only for Node.js today (24/26 GA; Python 3.15 in preview).
 - **Strongest counter-argument:**
-  - AWS is cheaper at Idle and Small, and only about $250/month more at Growing.
+  - AWS is cheaper at Idle against Cloudflare Paid ($0.50 vs $5.00; Cloudflare Free is $0) and at Small ($1.38 vs $5.15), and only about $250/month more at Growing.
   - Flat-rate plans cap AWS's CDN bill.
   - Firecracker isolation for W6, Postgres-class databases, and the founder's familiarity.
 - **Confidence:**
@@ -51,8 +51,8 @@ The report is in `docs/research/R-0001-cloud-economics.md` (revision 3). The det
    - Every table row in the report appears verbatim in the script output (checked with a line-by-line `grep -qxF` loop).
 3. **Placement per workload per provider, with risks.** R-0001 §5, plus the auth paragraph.
 4. **Isolation assessed per provider.** R-0001 §6.
-5. **Facts, assumptions and recommendations separated; open questions listed.** §3.1 is facts; §3.2 assumptions; §1, §5 and §7 recommendations; §9 lists eight founder questions.
-6. **Word count.** 1,834 words outside tables (revision 3).
+5. **Facts, assumptions and recommendations separated; open questions listed.** §3.1 is facts; §3.2 assumptions; §1, §5 and §7 recommendations; §9 lists nine founder questions.
+6. **Word count.** 1,844 words outside tables (revision 4).
 
 ## How to verify
 
@@ -91,6 +91,24 @@ I checked each blocking issue against the source myself.
   - Confidence on the per-view gap lowered to Medium.
   - Spotted myself: fixed CloudFront data-transfer tiering ($0.080 after 10 TB) and the 10%-log-sampling figures.
 - **Effect on the recommendation:** the direction is unchanged, but the reasoning has changed. Cost is now a moderate argument (2.3x at Growing; AWS cheaper at Idle and Small), not the main one. §1 and §7 were rewritten to match.
+
+## Revision 4 (2026-12-02, after verification r3 verdict "fail"; executive direction: simplify)
+
+Revision 3's Workers Free claims for Small (the "≈$0 if jobs ≤10 ms" figure, 1.4x headroom and "about 20k views/day") are **withdrawn**. The revision 3 note below is kept as history only.
+
+- **Workers Free scope reduced to what is verified.** R-0001 §4.5 and the model (`cf_free_idle_check`) now check only Idle against the Free daily limits. Idle fits at **$0**. Small and Growing are costed on Workers Paid only.
+- **Error 1027 stated as the source describes it** [S18]: after 100,000 requests in a UTC day, fail-closed routes return a 1027 error page and fail-open routes bypass the Worker. Either way, the Worker does not run until 00:00 UTC.
+- **Capacity figure corrected:** the model computes 9,520 views/day at the request cap, with Small's other traffic steady. It is listed alongside the other limits that would also bind Small on Free:
+  - D1: 10 databases and 500 MB each, verified on the D1 limits page [S20]. Per-workspace sharding for 50 workspaces would not fit.
+  - 10 ms CPU per job invocation.
+  - Queues: 10k ops/day, counted per 64 KB chunk.
+  - Workflows: 3,000 steps/day.
+- **Logs limits:** I removed the pre-2026-12-01 Workers Logs figures (200k events/day, 3 days). Current Free Observability is 0.5 GB/day with 7-day retention [S4].
+- **When AWS is cheaper now matches the tables everywhere** (R-0001 §1, §7; result Summary):
+  - Idle: AWS $0.50 vs Cloudflare Paid $5.00. Cloudflare Free ($0) is cheaper than AWS.
+  - Small: AWS $1.38 vs Cloudflare Paid $5.15.
+  - Growing: Cloudflare is cheaper.
+- **Unchanged:** the Paid totals ($5.00 / $5.15 / $190.65 vs $0.50 / $1.38 / $438.06), the AWS runtime fix and the recommendation.
 
 ## Revision 3 (2026-12-02, after verification r2 verdict "fail")
 
