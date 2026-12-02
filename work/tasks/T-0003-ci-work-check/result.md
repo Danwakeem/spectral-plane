@@ -63,3 +63,26 @@ work-check: 3 contract(s) unchanged since dd53778be1b2d1ced478220cda064b9d74d3cb
 ## Proposals
 - Any edit to an existing contract fails the guard, including an executive's scope change with a `## Changes` note, which the work-contract skill allows. The executive should decide how such changes are delivered.
 - A `gh api` call was denied by the harness permission rules during CI diagnosis; `gh run view` was sufficient once the run finished.
+
+## Revision 2
+Fixes the blocker in `verification-r1.md`. Counts and local output above describe revision 1.
+
+- `contract-diff` now fails when a final newline is removed or added (awk had hidden the difference).
+- A related bypass found while fixing: text hidden after a NUL byte also passed. Contracts containing NUL bytes are now rejected.
+- CR and trailing-whitespace changes on non-status lines were already detected; they now have fixtures.
+- Reviewer suggestion applied: `work/README.md` says "green" requires a passing `pull_request` run. The two design limits go to T-0005 (executive decision).
+
+Regression checks against the unfixed script (bash 3.2 and 5.3 alike):
+```text
+FAIL: final newline removed: exit 0, want 1
+FAIL: final newline added: exit 0, want 1
+FAIL: NUL byte added: output lacks '...:1: contains a NUL byte'
+FAIL: text hidden after a NUL byte: exit 0, want 1
+work-check tests: 161 checks passed, 7 failed
+```
+After the fix:
+```text
+work-check tests (bash 3.2.57(1)-release): 168 checks passed, 0 failed
+work-check tests (bash 5.3.20(1)-release): 168 checks passed, 0 failed
+```
+Not yet verified in CI (GitHub Actions outage), including shellcheck on this change. A passing `pull_request` run is still required before merge.

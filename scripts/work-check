@@ -241,6 +241,12 @@ first_difference() {
     END { if (!found && (getline line <new) > 0) print n + 1 }' <"$1"
 }
 
+# ends_in_newline FILE: print 1 if the last byte of FILE is a newline, else 0.
+ends_in_newline() { tail -c 1 "$1" | wc -l | tr -d ' '; }
+
+# has_nul FILE: true if FILE contains a NUL byte, which awk may not compare.
+has_nul() { ! tr -d '\000' <"$1" | cmp -s - "$1"; }
+
 # contract_diff BASE_REF: compare contracts at BASE_REF with the working tree.
 contract_diff() {
   local base=$1 repo tmp path line count=0
@@ -265,11 +271,17 @@ contract_diff() {
       violation "$path:1" "replaced by a symlink; restore the regular file from $base"
     elif [ ! -f "$repo/$path" ]; then
       violation "$path:1" "deleted or renamed; existing contracts must stay in place"
+    elif has_nul "$repo/$path"; then
+      violation "$path:1" "contains a NUL byte; contracts must be plain text"
     else
       git -C "$repo" cat-file blob "$base:$path" >"$tmp/blob" || die "cannot read $base:$path"
       mask_status <"$tmp/blob" >"$tmp/old"
       mask_status <"$repo/$path" >"$tmp/new" || die "cannot read $path"
       line=$(first_difference "$tmp/old" "$tmp/new") || die "cannot compare $path"
+      # awk ignores a missing final newline, so compare that separately.
+      if [ -z "$line" ] && [ "$(ends_in_newline "$tmp/blob")" != "$(ends_in_newline "$repo/$path")" ]; then
+        line=$(awk 'END { print NR }' "$tmp/new")
+      fi
       if [ -n "$line" ]; then
         violation "$path:$line" "changed; only the 'status:' line may differ from $base (ask the executive for scope changes)"
       fi

@@ -45,7 +45,7 @@ The founder delegated delivery to agents: the assignee owns its PR from opening 
 Rules:
 - In a PR, assignees may change only the `status:` line of an existing `contract.md`. Scope changes go back to the executive.
 - Never use `--admin`, force-push, or merge a PR with failing or pending checks.
-- "Green" means every CI check on the PR passes (see CI below), in addition to the task's own test commands.
+- "Green" means every CI check on the PR passes (see CI below), in addition to the task's own test commands. Both jobs must have passed on a `pull_request` run: `gh pr checks` can look green with only `push` runs, which skip `contract-diff`. Confirm with `gh run list --branch <branch> --event pull_request`.
 
 ## Tooling
 

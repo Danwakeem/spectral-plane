@@ -401,6 +401,37 @@ edit T-0001-a '$d'
 commit
 diff_fails "last line removed" "$contract:$(($(awk 'END { print NR }' "$contract") + 1)): changed"
 
+# Byte-level changes that line-based tools can hide.
+strip_final_lf() { awk 'NR > 1 { printf "\n" } { printf "%s", $0 }' "$contract" >nolf && mv nolf "$contract"; }
+
+diff_case
+last=$(awk 'END { print NR }' "$contract")
+strip_final_lf
+commit
+diff_fails "final newline removed" "$contract:$last: changed"
+git tag -f base >/dev/null
+run contract-diff base
+expect_code 0 "unchanged contract without final newline"
+echo >>"$contract"
+diff_fails "final newline added" "$contract:$last: changed"
+
+diff_case
+line=$(line_of '1. The tool works.')
+edit T-0001-a "/^1\\. /s/\$/$(printf '\r')/"
+diff_fails "CR added to a non-status line" "$contract:$line: changed"
+
+diff_case
+edit T-0001-a '/^1\. /s/$/ /'
+diff_fails "trailing whitespace on a non-status line" "$contract:$line: changed"
+
+diff_case
+{ cat "$contract"; printf 'a\0b\n'; } >nul && mv nul "$contract"
+diff_fails "NUL byte added" "$contract:1: contains a NUL byte"
+
+diff_case
+awk '$0 == "1. The tool works." { printf "%s%chidden\n", $0, 0; next } { print }' "$contract" >nul && mv nul "$contract"
+diff_fails "text hidden after a NUL byte" "$contract:1: contains a NUL byte"
+
 diff_case
 D=$repo/work/tasks
 task T-0002-b T-0002 ready reviewer
