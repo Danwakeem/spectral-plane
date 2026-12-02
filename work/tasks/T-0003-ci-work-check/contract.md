@@ -1,7 +1,7 @@
 ---
 id: T-0003
 title: Run work-check and its tests in CI on Linux, with shellcheck, and fix review notes from T-0001
-status: in-review
+status: in-progress
 objective: INIT-001
 assignee: worker
 reviewer: reviewer
