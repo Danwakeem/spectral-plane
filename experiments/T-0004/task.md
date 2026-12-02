@@ -127,6 +127,8 @@ storage as the HTTP adapter. Nothing but protocol messages may be written to std
 stderr. The server exits when stdin closes.
 
 - `initialize` returns `protocolVersion`, `capabilities` with `tools`, and `serverInfo`.
+  Negotiate the version as the MCP specification requires: the only supported version is
+  `2025-06-18`.
 - `tools/list` returns four tools, `publish_artifact`, `get_artifact`, `update_artifact` and
   `list_versions`, each with a JSON Schema `inputSchema` (type `object`) using the field names
   in section 3 (`id`, `version`, `title`, `html`, `expected_version`, `limit`, `cursor`).

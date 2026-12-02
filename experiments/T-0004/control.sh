@@ -5,10 +5,19 @@
 set -u
 : "${IMPL_DIR:?}" "${DATA_DIR:?}" "${PORT:?}" "${STATE_DIR:?}"
 mkdir -p "$STATE_DIR" "$DATA_DIR"
+# Agent-authored scripts must not inherit the harness's descriptors above stderr (the suite is
+# run from a pipe, so an inherited descriptor could expose the remaining suite text).
+close_fds() {
+  local fd
+  for fd in $(ls /dev/fd 2>/dev/null); do
+    [ "$fd" -gt 2 ] 2>/dev/null && eval "exec $fd<&-" 2>/dev/null
+  done
+  return 0
+}
 tree_pids() { echo "$1"; for c in $(pgrep -P "$1" 2>/dev/null); do tree_pids "$c"; done; }
 start() {
   if curl -s -o /dev/null -m 1 "http://127.0.0.1:$PORT/healthz"; then echo "port $PORT already in use" >&2; return 1; fi
-  (cd "$IMPL_DIR" && PORT=$PORT DATA_DIR=$DATA_DIR exec bash start.sh) >>"$STATE_DIR/server.log" 2>&1 &
+  (close_fds; cd "$IMPL_DIR" && PORT=$PORT DATA_DIR=$DATA_DIR exec bash start.sh) >>"$STATE_DIR/server.log" 2>&1 &
   echo $! >"$STATE_DIR/server.pid"
   i=0
   while [ $i -lt 300 ]; do # up to 30 s
@@ -28,7 +37,7 @@ case ${1:-} in
   start) start ;;
   stop) stop ;;
   restart) stop; start ;;
-  mcp) cd "$IMPL_DIR" && DATA_DIR=$DATA_DIR exec bash mcp.sh ;;
+  mcp) close_fds; cd "$IMPL_DIR" && DATA_DIR=$DATA_DIR exec bash mcp.sh ;;
   url) echo "http://127.0.0.1:$PORT" ;;
   pid) cat "$STATE_DIR/server.pid" ;;
   *) echo "usage: control.sh start|stop|restart|mcp|url|pid" >&2; exit 2 ;;

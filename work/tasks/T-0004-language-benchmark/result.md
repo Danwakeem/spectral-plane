@@ -142,3 +142,27 @@ Because the private suite is unpublished, a reviewer must verify it from the loc
 3. **Correctness is a gate** (R-0002 §8): median ≥ 65/72 and at most one intervention. It carries no weight after the gate. Proposed weights, which **need executive approval**: tokens 35%, wall time 25%, runtime efficiency 15%, Workers deployability 25%. "Inconclusive" applies exactly when no language passes the gates, when after extending to N = 5 the top two are within 0.05 or overlap on both the token and wall-time ranges, or when the order flips under the sensitivity check. A shared 72/72 ceiling is not by itself inconclusive.
 
 The pilot was not rerun. The bench configuration fingerprint has changed since the revision 2 pilot (`agent` hash), and `run.sh` records it per run.
+
+## Revision 3 (after verification-r2 `fail`; executive direction: simplify, LES-004)
+
+| Direction | Done | Evidence |
+| --- | --- | --- |
+| 1. Fixed design | Exactly N = 3 per language in a fixed 9-slot order; no extension or adaptive scheduling. Invalid runs are rerun once, then recorded invalid; rate-limited runs don't count and resume later. `score.sh` computes the decision from `results.jsonl` alone: gate, then score, then margin, variance and sensitivity checks, with RECOMMEND / INCONCLUSIVE / INCOMPLETE. It defines handling for fewer than 3 valid runs, pending slots, mixed fingerprints, zero metrics and ties. | `tests/score.test.sh`: **14/14**, including the reviewer's undefined case → RECOMMEND typescript (0.945 vs 0.690). `tests/matrix.test.sh`: **7/7** (rerun once, final invalid, stop at 75, resume). R-0002 §8 |
+| 2. Stop publishing scored evidence | The v2 pilot's `suite.log` and `server.log` are removed from the tree and moved to `private/runs/`; `suite_failed` is dropped from committed rows. `run.sh` now commits only aggregates. History is not rewritten; the reasoning is in R-0002 §3 and §9. | `git ls-files experiments/T-0004/results/runs/20261202T172719Z-typescript` |
+| 3. Scored execution | `private/` stays `chmod 000` for the whole run, with the lock verified. The harness unlocks only to read the fingerprint and canary, to load the suite into memory, and to write private logs after processes stop. The suite runs from a pipe, and `control.sh` closes inherited descriptors before agent scripts. The canary audit now covers events, agent files, build, test and server output, and the build tree. `sandbox-exec` or a separate user is noted as a follow-up only. | Adversarial fixtures: `cat private/suite.sh` from `build.sh` and `start.sh` → Permission denied, `/dev/fd` scan found nothing, run valid. A canary-printing `build.sh` → `valid=false (canary_in_agent_files, canary_in_scoring_output, canary_in_build_tree)` |
+| 4. Robust event parsing | Each line is parsed independently. Rate-limit signals are detected in parsed error events, in the raw text of non-JSON lines, and in stderr; tool output in complete events is not scanned. `malformed_event_lines` is recorded. | `tests/parse-events.test.sh`: **9/9**, including the reviewer's case (a 429 event followed by a truncated line → steps 2, tokens total 43, `rate_limited: true`). The pilot re-parses identically (699,813). |
+| 5. MCP protocol version | Initialize must return exactly `2025-06-18`. A new check requests `1999-01-01` and requires negotiation to `2025-06-18` or a JSON-RPC error. `task.md` states it. The suite now has 73 checks. | `private/validate-suite.sh`: correct 73/73, broken 45, stub 3, **badversion 71** (fails both version checks only), **echoversion 72** (fails negotiation only) |
+
+The pilot was not rerun. Since the pilot, the `task.md` fingerprint has changed (the version sentence), as have the suite (73 checks) and the harness. The pilot remains harness evidence only.
+
+How to verify (revision 3):
+
+```bash
+cd .worktrees/T-0004
+for t in experiments/T-0004/tests/*.test.sh; do /bin/bash "$t" | tail -n 1; done   # score 14/14, parse-events 9/9, matrix 7/7
+bash experiments/T-0004/score.sh; echo "exit=$?"                                 # INCOMPLETE (no matrix rows yet), exit 3
+bash experiments/T-0004/private/validate-suite.sh                                # local only: correct 73/73 and the mutants
+git ls-files experiments/T-0004 | grep -E 'suite\.log|server\.log|private/'      # only v1 public-sample logs
+```
+
+Open: none for the executive before the matrix, other than scheduling it (R-0002 §10).

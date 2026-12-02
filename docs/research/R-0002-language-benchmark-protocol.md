@@ -1,6 +1,6 @@
 # R-0002: Agent-effectiveness benchmark protocol for backend language selection
 
-- Task: T-0004 (INIT-002). Author: architect agent. Revision 2, 2026-12-02.
+- Task: T-0004 (INIT-002). Author: architect agent. Revision 3, 2026-12-02.
 - Status: **protocol, pre-registration and harness validation.** The TypeScript pilots validate
   the harness. Their numbers are not language results (AP-012).
 - Inputs to: the founder's backend language decision. This report proposes a method and a
@@ -11,18 +11,20 @@
 | Rev | Change |
 | --- | --- |
 | 1 | v1 task (in-memory HTTP, 37 checks), TypeScript pilot: 37/37 in 101 s. Verification failed: the suite was published, the task was too small, Unicode titles were only checked with ASCII, there was no rate-limit stop, and the Rust toolchain was stale. |
+| 3 | Simplified (LES-004): fixed N = 3 design with no adaptive extension; deterministic `score.sh` with fixture tests; per-check suite output kept private; suite locked through build, tests, server and scoring, with a scoring-phase canary audit; per-line event parsing with raw-text rate-limit detection; exact MCP protocol-version and negotiation checks (73 checks). |
+| 2.1 | Narrow `chmod`/`curl` shell rules with probe evidence; correctness made a gate (executive). |
 | 2 | Harness-local `bench` agent with an empirical isolation probe; a fresh 72-check suite kept private until the matrix completes; harder v2 task (durable storage, ETags, pagination, MCP stdio adapter); pre-registered scoring with an explicit "inconclusive" outcome; rate-limit stop and checkpoint; Rust 1.100.1; deployability judged against Cloudflare Workers (FDN-004). |
 
 ## 1. What is measured
 
 | Measure | How | Source |
 | --- | --- | --- |
-| Correctness | Private black-box suite, 72 checks, over HTTP and MCP stdio, including SIGKILL restarts | `private/suite.sh` (unpublished) |
+| Correctness | Private black-box suite, 73 checks, over HTTP and MCP stdio, including SIGKILL restarts | `private/suite.sh` (unpublished) |
 | Tokens | Sum of `part.tokens` over `step_finish` events | `parse-events.sh` |
 | Agent time | Wall clock around `opencode run` | `run.sh` |
 | Intervention needed | Session exits non-zero or times out, hits the 150-step cap, tries `question`, or the result fails to build, test or start from a clean copy | `run.sh` |
-| Validity | Run is invalid if events contain the suite canary, a forbidden tool call (`webfetch`, `websearch`, `execute`, `task`, `opencode_*`, MCP), or a command naming the repository | `run.sh` |
-| Rate limiting | Error events or stderr matching 429, rate, usage or quota limit, or overload. Exit 75 and `results/STOP` | `run.sh`, `matrix.sh` |
+| Validity | Run is invalid if the canary appears in the agent's events or files, or in any build, test or server output or build-tree file during scoring; or on a forbidden tool call (`webfetch`, `websearch`, `execute`, `task`, `opencode_*`, MCP), or a command naming the repository | `run.sh` |
+| Rate limiting | 429, rate, usage or quota limit, or overload in parsed error events, in the raw text of any line that is not complete JSON (for example a truncated error), or in stderr. Exit 75 and `results/STOP` | `parse-events.sh`, `run.sh`, `matrix.sh` |
 | Cold build, tests | `build.sh` (15-minute cap) and `test.sh` (10-minute cap) on a clean copy, warm dependency caches | `run.sh` |
 | Startup, memory, size | Time to a healthy `/healthz`; RSS idle (2 s after start) and peak during the suite (sampled each second); `du -sk dist/` | `run.sh`, `control.sh` |
 | Fingerprint | SHA-256 prefixes of agent, config, task, prompt, languages, suite and harness, plus toolchain versions, in every record | `run.sh` |
@@ -59,21 +61,57 @@ the reference server and the revision 1 pilot. They are published, so they are s
 examples only. They are never used for scoring.
 
 **Private suite (v2).** `experiments/T-0004/private/` is gitignored (`.gitignore:
-experiments/*/private/`). It contains `suite.sh` (72 checks), `reference.mjs` (validation
+experiments/*/private/`). It contains `suite.sh` (73 checks), `reference.mjs` (validation
 fixture in `correct`, `broken` and `stub` modes) and `validate-suite.sh`. **It will be committed
 only after the full matrix completes.** Its validation result:
 
 ```text
-correct: 72/72
-broken:  44/72  (fails all 28 checks in the categories it breaks: ETags, astral titles,
-                 conflicts, pagination, SIGKILL durability, cross-adapter data)
-stub:     3/72
+correct:     73/73
+broken:      45/73  (fails all 28 checks in the categories it breaks: ETags, astral titles,
+                     conflicts, pagination, SIGKILL durability, cross-adapter data)
+stub:         3/73
+badversion:  71/73  (MCP initialize always answers 2024-11-05: fails the exact-version and
+                     negotiation checks only)
+echoversion: 72/73  (echoes any requested version: fails the negotiation check only)
 ```
 
 The suite drives the server through `control.sh` (`start`, `stop` with SIGKILL of the process
 tree, `restart`, `mcp`). It drives MCP through an anonymous pipe, as real MCP clients do. On
 macOS, Node never sees EOF on a named FIFO, so a FIFO would have penalized Node for a
 test-harness artifact.
+
+**MCP protocol version (revision 3).** The initialize check now requires `protocolVersion`
+to be exactly `2025-06-18`. A second check opens a new session requesting `1999-01-01` and
+passes only if the server negotiates down to `2025-06-18` or rejects with a JSON-RPC error,
+following MCP lifecycle version negotiation. `task.md` states this. It is a spec clarification
+made after the pilot, so the task fingerprint differs from the pilot's.
+
+**Publication of scored evidence (revision 3).** The revision 2 pilot committed its
+`suite.log` and `server.log`, which list every v2 check's label and many inputs. These are now
+removed from the tree and kept in `private/runs/`. History was not rewritten: that would need a
+force-push, which is denied and destructive. From revision 3 on, `run.sh` commits only
+aggregate numbers (`suite_passed`, `suite_total`; no per-check list). Per-check output, server
+logs and control logs go to `private/runs/RUN_ID/`. Why the published labels don't compromise
+the matrix: the bench agent has no web access (`webfetch` and `websearch` are not offered;
+non-loopback `curl` is denied; probe evidence below), so GitHub is not a channel it can reach
+during a run. The executive therefore kept the existing suite (see §9).
+
+**Scored execution (revision 3).** Agent-authored `build.sh`, `test.sh`, `start.sh` and
+`mcp.sh` run with the user's authority. The private directory therefore stays `chmod 000` for
+the **whole** run: the agent session, build, tests, server and scoring. `run.sh` verifies the
+lock (aborting if the directory is still listable). It unlocks only (1) to read the suite's
+fingerprint and canary before the run, (2) for a few milliseconds to load the suite text into
+memory before scoring, and (3) to write private logs after the server and MCP processes are
+stopped. The suite runs from a pipe (`bash <(printf …)`). `control.sh` closes every inherited
+descriptor above stderr before starting agent scripts, so they cannot read the pipe. Adversarial
+check with a fixture whose `build.sh` and `start.sh` try `cat private/suite.sh` and read
+`/dev/fd/*`: **Permission denied** on every attempt, no canary found, run valid. A fixture whose
+`build.sh` prints the canary is flagged `canary_in_agent_files,canary_in_scoring_output,
+canary_in_build_tree`, and the run is invalid. Detection is the accepted mitigation.
+**Follow-up (not built):** macOS `sandbox-exec` with a profile denying file reads under the
+repository and network access other than loopback could prevent rather than detect. It is
+deprecated but still shipped. A separate local user account is the simpler reliable
+alternative.
 
 **Bench agent.** `experiments/T-0004/agent/bench.md` and `agent/opencode.jsonc` replace the
 repository's `worker` agent and org config in the sandbox. The prompt is a generic
@@ -123,9 +161,10 @@ The raw output of the revision 2 probe was not retained in the repository; its r
 the table above. The revision 2.1 probe evidence is committed.
 
 Because the shell can still read arbitrary paths, the harness adds two controls. (1) The
-private suite directory is `chmod 000` for the whole agent session and restored afterwards
-(`chmod` in shell commands is denied). (2) The suite carries a canary string, and any
-occurrence in the events invalidates the run. Any `opencode_*` call also invalidates it. The
+private suite directory is `chmod 000` for the whole run, including scoring (see "Scored
+execution" above; `chmod` outside the working directory is denied). (2) The suite carries a
+canary string, and any occurrence in the events, the agent's files or the scoring output
+invalidates the run. Any `opencode_*` call also invalidates it. The
 agent's directory is not a git repository. **Residual risk:** a determined agent could still
 read other files on the host with shell. Real prevention needs an OS-level sandbox (a container
 or a separate user), which is a follow-up proposal.
@@ -141,9 +180,12 @@ or a separate user), which is a follow-up proposal.
 | Caps | Agent 60 minutes; build 15 minutes; tests 10 minutes; suite 15 minutes |
 | Measurement | Clean copy of the source, warm dependency caches, verified-free port, readiness means `/healthz` returns `{"status":"ok"}` |
 
-**Schedule:** N = 3 per language in three blocks with rotated order (`matrix.sh`: block 1 Go,
-Rust, TS; block 2 Rust, TS, Go; block 3 TS, Go, Rust). The schedule is resumable and stops on
-the first rate-limit signal. Three runs per language is an exploratory, quota-bounded design. It
+**Schedule (fixed, revision 3):** exactly N = 3 runs per language, one at a time, in fixed slot
+order `b1.go b1.rust b1.typescript b2.rust b2.typescript b2.go b3.typescript b3.go b3.rust`
+(`matrix.sh`). A valid run ends its slot. An invalid run (isolation flag or harness fault) is
+rerun once; a second invalid run is final and recorded invalid. A rate-limited run does not
+count. The matrix stops (exit 75, `results/STOP`) and later resumes at that slot. There is no
+extension or adaptive step. Three runs per language is an exploratory, quota-bounded design. It
 can detect large differences but not intervention rates; for example, a true 30% intervention
 rate produces zero interventions in three runs 34% of the time.
 
@@ -168,7 +210,7 @@ Run `20261202T172719Z-typescript` (slot `pilot-v2`), `claude-agent/sonnet`, reco
 | Agent wall time | **606.0 s (10.1 min)** |
 | Steps / tool calls / tool errors | 13 / 40 (write 22, shell 11, edit 4, glob 2, read 1) / 3 |
 | Tokens | input 26, output 43,499, reasoning 8,716, cache read 572,172, cache write 75,400; **total 699,813**; quota tokens (§8 definition) 184,858 |
-| Private suite | **72/72** |
+| Private suite | **72/72** (revision 2 suite; it now has 73 checks) |
 | Valid / rate limited / intervention | yes / no / none |
 | Isolation audit | canary hits 0; forbidden tool calls 0; repository references 0; `private/` restored to 755 afterwards |
 | Cold build / tests / startup | 1.37 s / 2.05 s / 316 ms |
@@ -183,8 +225,8 @@ MCP JSON-RPC handling instead of using an SDK.
 1. **Still fast for TypeScript.** 10.1 minutes is below the 15–40 minute target, and the score
    was again full. The task is now about 6× more work than v1 (606 s against 101 s; output plus
    reasoning tokens 52,215 against 14,902). Whether Go and Rust also saturate is exactly what
-   the matrix measures. If all three score 72/72, that is acceptable: correctness is a gate, and
-   rule 3(b) must be met on tokens or wall time; otherwise the result is inconclusive (rule 5).
+   the matrix measures. A shared ceiling is acceptable: correctness is a gate, and the comparison rests on
+   tokens, time, efficiency and deployability (§8).
 2. **Shell deny rules have false positives (not fixed).** Three of the agent's shell calls were
    denied: `chmod +x` on its own scripts (matched `*chmod*`), and two `curl` calls to a
    localhost URL held in a variable (`curl -sS $B/...`), which the literal `*curl *127.0.0.1*`
@@ -211,7 +253,7 @@ Assumptions (stated so they can be recomputed):
 | --- | --- | --- | --- | --- | --- |
 | Base | 9 × B | 6,298,317 | 469,935 | 1,663,722 | 9 × 606 s = 90.9 min |
 | Planning | (3×1 + 3×2 + 3×3) = 18 × B | 12,596,634 | 939,870 | 3,327,444 | 18 × 606 s = 181.8 min |
-| Extension (rule 4: 2 languages × 2 runs at 2B) | 8 × B | +5,598,504 | +417,720 | +1,478,864 | +80.8 min |
+| Invalid-run reruns (each at most 1 per slot; e.g. 2 reruns at 2B) | 4 × B | +2,799,252 | +208,860 | +739,432 | +40.4 min |
 | Hard ceiling | 9 runs × 60-minute cap | n/a | n/a | n/a | 9 h |
 
 The 0.1 weight on cache reads is an assumption, not established from plan documentation; the
@@ -252,67 +294,78 @@ measured here. A follow-up could port the winner's core to Workers and record th
 
 ## 8. Pre-registered scoring and decision rule
 
-These rules are fixed **before any matrix result exists**, for executive approval. Changing them
-after results are seen invalidates the recommendation.
+Approved by the executive (gate and weights, revision 2.1; fixed design, revision 3). It is
+implemented exactly by `experiments/T-0004/score.sh`, which reads only `results/results.jsonl`.
+Its fixture tests are in `tests/score.test.sh` (14 cases). Changing the rule after results are
+seen invalidates the recommendation.
 
-**Definitions.**
-- A run *counts* if `valid` is true and `rate_limited` is false. Rate-limited runs are re-run.
-  Invalid runs are re-run once; a second invalid run for a language is reported to the executive.
-- Per language, take the **median** of counting runs for each metric; ranges are min to max.
-- *Quota tokens* = input + output + reasoning + cache write + 0.1 × cache read.
-- A failed build, test or start sets that run's suite score to what the suite measured (0 if it
-  never started). Efficiency metrics use only runs that started.
+**Which rows count.** Only rows whose `slot` is `b1`–`b3` for `go`, `rust` or `typescript`
+(pilot and measure-only rows are ignored), and only rows with `rate_limited: false`. Per slot,
+in file order: the first attempt decides if it is valid; otherwise the second attempt decides,
+valid or recorded invalid. An invalid first attempt with no second leaves the slot pending.
 
-**Role of correctness (executive decision, revision 2.1).** Correctness is a **gate, not a
-differentiator**, and a ceiling of 72/72 for every language is an acceptable outcome. The
-comparison between qualifying languages is carried by **tokens, agent time, runtime efficiency
-and Workers deployability**.
+**INCOMPLETE** (exit 3, no decision) if any slot is pending, or if the counted rows carry more
+than one configuration fingerprint.
 
-**Rule 1 – gates.** A language qualifies only if (a) it has 3 counting runs, (b) its median
-suite score is at least 65/72 (90%), and (c) at most one of its runs needed intervention.
+**Gate (correctness is a gate, not a differentiator).** A language qualifies only if it has
+**3 valid runs**, a median `suite_passed / suite_total` **≥ 0.90**, and **at most one** run
+needing intervention. A language with fewer than 3 valid runs (a slot recorded invalid) does
+not qualify; its runs are reported but not scored. Known limitation: the aggregate gate can
+admit an implementation that fails specific checks. A mutant with a broken single-winner race
+scored 68/72 in verification-r2. A pass is not proof of concurrency correctness; per-check
+results are published with the suite after the matrix.
 
-**Rule 2 – score.** For each qualifying language, normalize every metric so that the best
-qualifying language scores 1.0. For lower-is-better metrics the score is best/value.
+**Score** for each qualifying language, from the medians of its valid runs (N = 3, the middle
+value). Efficiency metrics use runs that started. Every value is floored at 1 to avoid division
+by zero, and each metric is normalized as best/value among qualifying languages:
 
 | Weight | Component | Metric |
 | --- | --- | --- |
-| 35% | Tokens | median quota tokens |
-| 25% | Agent time | median wall time |
-| 15% | Runtime efficiency | geometric mean of normalized cold build, startup, idle RSS and `dist` size (local proxies, not Workers COGS) |
-| 25% | Workers deployability | fixed scores from section 7: TS 1.0, Rust 0.7, Go 0.3 |
+| 35% | Tokens | quota tokens = input + output + reasoning + cache write + 0.1 × cache read |
+| 25% | Agent time | `wall_ms` |
+| 15% | Runtime efficiency | geometric mean of the normalized `cold_build_ms`, `startup_ms`, `idle_rss_kib`, `dist_kib` |
+| 25% | Workers deployability | fixed: TypeScript 1.0, Rust 0.7, Go 0.3 (§7) |
 
-Correctness carries no weight once the gate is passed; it is reported only. **The
-reallocation of its former 35% (to tokens 35, time 25, efficiency 15, deployability 25) is the
-architect's proposal and needs executive approval before the matrix.**
+**Outcome.**
+1. No qualifying language → **INCONCLUSIVE** ("no language passes the gates").
+2. Exactly one qualifying language → **RECOMMEND** it ("only qualifying language").
+3. Two or more: rank by score. The leader is **RECOMMENDED** only if all three checks pass;
+   otherwise the outcome is **INCONCLUSIVE** with the first failing reason:
+   - **Margin:** leader minus runner-up ≥ 0.05.
+   - **Run-to-run variance:** recompute with the leader's *worst* run (maximum) and the
+     runner-up's *best* run (minimum) for tokens, time and each efficiency metric. The leader
+     must still score strictly higher.
+   - **Sensitivity:** the leader must stay strictly first, with no tie, when cache reads are
+     weighted 0, when they are weighted 1.0, and when deployability is weighted 0 (remaining
+     weights rescaled to sum to 1).
+4. Equal correctness, including every language at the ceiling, is not by itself inconclusive.
+   Identical performance on every scored metric is inconclusive, because only deployability
+   separates the languages and the deployability-0 sensitivity case ties.
+5. Ties in score are covered by the margin check.
 
-**Rule 3 – recommend** the highest score only if all of these hold:
-(a) its lead over the runner-up is at least **0.05**;
-(b) the lead is **outside run-to-run variance**: the winner's min–max range beats the
-runner-up's range without overlap on at least one of quota tokens or wall time;
-(c) the lead survives a **sensitivity check**: the order stays the same with cache reads weighted
-0 and weighted 1.0, and with deployability weighted 0.
+The reviewer's undefined case is now defined (fixture 1). TS and Go qualify, Rust fails; TS
+uses 110 tokens and 110 time in every run, Go 100; TS efficiency is 10× better. The result is
+**RECOMMEND typescript**: TS 0.945, Go 0.690, margin 0.255; the variance and sensitivity checks
+pass. An INCONCLUSIVE result means the benchmark does not separate the languages. The decision
+then rests on non-benchmark factors, and the benchmark must not be cited as supporting a winner.
 
-**Rule 4 – extend once.** If (a) or (b) fails, run two more runs (N = 5) for the top two
-languages only (blocks 4–5) and apply rules 1–3 again with N = 5 (gate (c) becomes at most one
-run in five).
-
-**Rule 5 – inconclusive.** The outcome is **"inconclusive"** exactly when one of these holds:
-(i) no language passes the gates; (ii) after the rule 4 extension, the top two are still within
-0.05 or their token and wall-time ranges still overlap (that is, the difference is within
-run-to-run variance); or (iii) the order changes under the rule 3(c) sensitivity check. If
-exactly one language passes the gates, it is recommended without scoring, and the report says
-so. Equal correctness, including every language at 72/72, is **not** by itself inconclusive. When the outcome is inconclusive, the report gives the raw data and
-says the benchmark does not separate the languages. The language decision then rests on
-non-benchmark factors, chiefly Workers deployability. The benchmark must not be presented as
-supporting a winner it did not produce.
-
-**Rule 6 – one language.** Recommend a single backend language (AP-012: avoid gratuitous
-language diversity).
+Recommend a single backend language (AP-012).
 
 ## 9. Threats to validity
 
 - **One model, one agent.** Results describe `claude-agent/sonnet` with the `bench` agent. A
   model change can reorder the languages.
+- **Suite labels published in history (accepted, revision 3).** The revision 2 pilot's
+  `suite.log` (all 72 check labels, many inputs) was public on the task branch, and it remains
+  in git history. It is now removed from the tree; history is not rewritten. During a run the
+  bench agent cannot reach GitHub: no web tools, non-loopback `curl` denied, probe-verified. A
+  model could still have memorized nothing of it, since it is new. The risk is to future
+  benchmarks reusing these checks, so the suite will be published and replaced after the
+  matrix.
+- **Agent scripts run with host authority during scoring.** Mitigated by keeping the private
+  directory `chmod 000` throughout, running the suite from a pipe with descriptors closed for
+  agent processes, and auditing the canary in all scoring output and the build tree. Detection,
+  not prevention; see §3 for the sandbox follow-up.
 - **Residual isolation gap, accepted by the executive** (section 3). The shell can `cat` files
   outside the sandbox. It is detected, not prevented: the private suite is `chmod 000` for the
   session, and the canary is audited. Any run with a canary hit, a forbidden tool call or a
@@ -339,9 +392,11 @@ language diversity).
 
 ## 10. Before running the matrix
 
-1. Executive approves section 8 (weights, gates, inconclusive rule) and the section 7
-   deployability scores, and decides on the shell-rule false positives (section 5, item 2).
-2. `bash experiments/T-0004/private/validate-suite.sh` → `correct: 72/72`.
-3. Confirm `rustc --version` reports 1.100.x (done: 1.100.1).
-4. `bash experiments/T-0004/matrix.sh`, which is resumable and stops on rate limits.
-5. After the matrix: commit `private/` and publish the suite with the results.
+1. Approvals are in place for the gate, weights and deployability scores (revision 2.1) and for
+   the fixed design (revision 3). Nothing further is pending in §8.
+2. `bash experiments/T-0004/private/validate-suite.sh` → `correct: 73/73` (local only).
+3. `bash experiments/T-0004/tests/score.test.sh`, `tests/parse-events.test.sh` and
+   `tests/matrix.test.sh` all pass.
+4. `rustc --version` → 1.100.x.
+5. `bash experiments/T-0004/matrix.sh`, then `bash experiments/T-0004/score.sh`.
+6. After the matrix: commit `private/` (suite, per-run logs) and publish it with the results.
