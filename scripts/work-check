@@ -103,7 +103,7 @@ violation() {
 }
 
 lint_task() {
-  local dir=$1 name contract key value id status reviewer prefix first heading verdict
+  local dir=$1 name contract key id status reviewer prefix first heading verdict
   name=${dir##*/}
   contract=$dir/contract.md
 
@@ -168,7 +168,7 @@ EOF
       ;;
   esac
 
-  if [ "$status" = done ] && [ "$reviewer" != none ]; then
+  if [ "$status" = "done" ] && [ "$reviewer" != none ]; then
     prefix=$dir/verification.md
     if [ ! -f "$prefix" ] || [ ! -r "$prefix" ]; then
       violation "$prefix" "missing, but required when status is 'done' and reviewer is not 'none'"
@@ -205,7 +205,7 @@ board() {
     [ -d "$dir" ] || continue
     dir=${dir%/}
     contract=$dir/contract.md
-    id= status= assignee= title=
+    id='' status='' assignee='' title=''
     if [ -f "$contract" ] && [ -r "$contract" ] && has_frontmatter "$contract"; then
       id=$(field "$contract" id)
       status=$(field "$contract" status)

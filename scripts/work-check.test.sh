@@ -90,13 +90,13 @@ new_case
 task T-0001-a T-0001 proposed reviewer
 task T-0002-b T-0002 in-review founder
 result T-0002-b
-task T-0003-c T-0003 done reviewer
+task T-0003-c T-0003 "done" reviewer
 result T-0003-c
 verification T-0003-c pass
-task T-0004-d T-0004 done founder
+task T-0004-d T-0004 "done" founder
 result T-0004-d
 verification T-0004-d pass-with-notes
-task T-0005-e T-0005 done none
+task T-0005-e T-0005 "done" none
 result T-0005-e
 i=5
 for s in ready in-progress blocked escalated cancelled; do
@@ -183,6 +183,7 @@ for heading in Objective Rationale 'Relevant decisions' Scope Non-goals \
   new_case
   task T-0001-a T-0001 ready reviewer
   edit T-0001-a "/^## $heading\$/d"
+  # shellcheck disable=SC1003 # tr gets a literal backslash, not a quote escape
   rejects "rule 6 $heading" T-0001-a/contract.md "missing heading '## $(printf '%s' "$heading" | tr -d '\\')'"
 done
 new_case
@@ -225,7 +226,7 @@ mv "$D/bom.tmp" "$D/T-0001-a/contract.md"
 rejects "BOM" T-0001-a/contract.md "starts with a UTF-8 byte order mark (BOM); save it without one"
 
 # --- rule 7: result.md ---
-for s in in-review done; do
+for s in in-review "done"; do
   new_case
   task T-0001-a T-0001 "$s" none
   rejects "rule 7 $s" T-0001-a/result.md "missing, but required when status is '$s'"
@@ -233,20 +234,20 @@ done
 
 # --- rule 8: verification.md ---
 new_case
-task T-0001-a T-0001 done reviewer
+task T-0001-a T-0001 "done" reviewer
 result T-0001-a
 rejects "rule 8 absent" T-0001-a/verification.md "missing, but required"
 
 for verdict in fail '' passed; do
   new_case
-  task T-0001-a T-0001 done founder
+  task T-0001-a T-0001 "done" founder
   result T-0001-a
   verification T-0001-a "$verdict"
   rejects "rule 8 verdict '$verdict'" T-0001-a/verification.md "verdict is '$verdict'"
 done
 
 new_case
-task T-0001-a T-0001 done reviewer
+task T-0001-a T-0001 "done" reviewer
 result T-0001-a
 echo "verdict: pass" >"$D/T-0001-a/verification.md"
 rejects "rule 8 verdict outside frontmatter" T-0001-a/verification.md "must start with a frontmatter block"
@@ -256,7 +257,7 @@ new_case
 task T-0001-a T-0001 bogus nobody
 edit T-0001-a '/^## Scope$/d'
 mkdir "$D/T-0002-b"
-task T-0003-c T-0003 done reviewer
+task T-0003-c T-0003 "done" reviewer
 run lint "$D"
 expect_code 1 "multiple violations"
 expect_out "invalid status 'bogus'" "multiple violations"
@@ -269,7 +270,7 @@ expect_out "6 violation(s) in 3 task(s)" "multiple violations"
 
 # --- board ---
 new_case
-task T-0001-a T-0001 done none
+task T-0001-a T-0001 "done" none
 task T-0002-b T-0002 ready reviewer
 task T-0003-c T-0003 in-progress reviewer
 task T-0004-d T-0004 ready reviewer
@@ -395,6 +396,7 @@ commit
 diff_fails "status: line added in the body" "$contract:$(line_of 'status: waived'): changed"
 
 diff_case
+# shellcheck disable=SC2016 # '$d' is a sed address (delete last line)
 edit T-0001-a '$d'
 commit
 diff_fails "last line removed" "$contract:$(($(awk 'END { print NR }' "$contract") + 1)): changed"
