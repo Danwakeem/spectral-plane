@@ -3,8 +3,8 @@
 # Usage: score.sh [RESULTS.jsonl]   (default experiments/T-0004/results/results.jsonl)
 # Output: one JSON object; .outcome is RECOMMEND, INCONCLUSIVE, INCOMPLETE or INVALID_COMPARISON
 # (counted valid runs differ in model ID/variant or any recorded toolchain version, including
-# opencode), or any valid run lacks a metric the rule uses ("invalid comparison: missing <metric>
-# for <language> run <id>"). The scorer never substitutes missing values.
+# opencode), or any record fails the required-field schema ("invalid comparison: <field>
+# <problem> in run <id>"; revision 6). The scorer never substitutes missing values.
 # Exit 0 for RECOMMEND/INCONCLUSIVE, 3 INCOMPLETE, 4 INVALID_COMPARISON, 2 usage errors.
 #
 # Fixed design: slots b1, b2, b3 for each of go, rust, typescript (9 slots). For each slot only
@@ -15,6 +15,55 @@ set -eu
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 IN=${1:-$HERE/results/results.jsonl}
 [ -f "$IN" ] || { echo "no results file: $IN" >&2; exit 2; }
+# ---- Revision 6: schema validation of EVERY record before any filtering or scoring ----------
+# Threat model: results.jsonl is written by our harness; missing or malformed fields (harness
+# bugs) are in scope; deliberate, well-formed tampering is out of scope (R-0002 §8).
+SCHEMA_ERR=$(jq -rR --slurp '
+  def num($v): ($v | type) == "number" and $v >= 0;
+  def int($v): num($v) and ($v | floor) == $v;
+  def chk($r; $path; $kind):
+    ($r | try getpath($path) catch "\u0000badpath") as $v | ($path | join(".")) as $f
+    | if $v == "\u0000badpath" or $v == null then "\($f) missing"
+      elif $kind == "string" and ($v | type) != "string" then "\($f) is not a string"
+      elif $kind == "nonempty" and (($v | type) != "string" or $v == "") then "\($f) is not a non-empty string"
+      elif $kind == "boolean" and ($v | type) != "boolean" then "\($f) is not a boolean"
+      elif $kind == "number" and ($v | type) != "number" then "\($f) is not a number"
+      elif $kind == "number" and $v < 0 then "\($f) out of range (\($v))"
+      elif $kind == "count" and (int($v) | not) then "\($f) is not a non-negative integer"
+      elif $kind == "object" and (($v | type) != "object" or ($v | length) == 0) then "\($f) is not a non-empty object"
+      else empty end;
+  split("\n") | to_entries | map(select(.value | test("\\S")))
+  | [ .[] | .key as $ln
+      | (.value | try fromjson catch null) as $r
+      | if ($r | type) != "object" then "line \($ln + 1) is not a JSON object"
+        else
+          (if ($r.run_id | type) == "string" and $r.run_id != "" then $r.run_id else "at line \($ln + 1)" end) as $id
+          | ( chk($r; ["run_id"]; "nonempty"), chk($r; ["slot"]; "string"), chk($r; ["language"]; "nonempty"),
+              chk($r; ["model"]; "nonempty"), chk($r; ["valid"]; "boolean"), chk($r; ["rate_limited"]; "boolean"),
+              chk($r; ["started"]; "boolean"), chk($r; ["intervention", "needed"]; "boolean"),
+              chk($r; ["suite_passed"]; "count"), chk($r; ["suite_total"]; "count"),
+              chk($r; ["tokens", "input"]; "number"), chk($r; ["tokens", "output"]; "number"),
+              chk($r; ["tokens", "reasoning"]; "number"), chk($r; ["tokens", "cache_read"]; "number"),
+              chk($r; ["tokens", "cache_write"]; "number"), chk($r; ["wall_ms"]; "number"),
+              chk($r; ["fingerprint"]; "object"), chk($r; ["toolchains"]; "object"),
+              ( ["go", "rustc", "cargo", "node", "npm", "opencode", "os"][] as $t | chk($r; ["toolchains", $t]; "string") ),
+              ( if ($r.started | type) == "boolean" and $r.started then
+                  ( ["cold_build_ms", "startup_ms", "idle_rss_kib", "dist_kib"][] as $k | chk($r; [$k]; "number") )
+                else empty end ),
+              ( if ($r.language | type) == "string" and ($r.language | IN("go", "rust", "typescript") | not) then "language not one of go, rust, typescript" else empty end ),
+              ( if ($r.suite_total | type) == "number" and $r.suite_total < 1 then "suite_total out of range (\($r.suite_total))" else empty end ),
+              ( if ($r.suite_passed | type) == "number" and ($r.suite_total | type) == "number" and $r.suite_passed > $r.suite_total
+                then "suite_passed out of range (\($r.suite_passed) > suite_total)" else empty end ),
+              ( if ($r.slot | type) == "string" and ($r.slot | test("^b[123]\\.")) and ($r.language | type) == "string"
+                   and ($r.slot | endswith("." + $r.language) | not) then "slot does not match language (\($r.slot))" else empty end )
+            ) | "\(.) in run \($id)"
+        end ] | first // empty' "$IN")
+if [ -n "$SCHEMA_ERR" ]; then
+  jq -n --arg r "invalid comparison: $SCHEMA_ERR" '{outcome: "INVALID_COMPARISON", reason: $r}'
+  echo "invalid comparison: $SCHEMA_ERR" >&2
+  exit 4
+fi
+
 OUT=$(jq -cR 'fromjson? | objects' "$IN" | jq -s '
   # ---- constants (pre-registered) ----
   def langs: ["go", "rust", "typescript"];
@@ -46,17 +95,6 @@ OUT=$(jq -cR 'fromjson? | objects' "$IN" | jq -s '
           {outcome: "INVALID_COMPARISON", reason: "invalid comparison: model differs across counted runs (\($models | map(tostring) | join(", ")))"}
         elif ($tdiff | length) > 0 then
           {outcome: "INVALID_COMPARISON", reason: ("invalid comparison: toolchain differs across counted runs (" + ([ $tdiff[] | "\(.key): \(.values | map(tostring) | join(" vs "))" ] | join("; ")) + ")")}
-        else
-      # Revision 5: every metric the rule uses must be present in every valid run (efficiency
-      # metrics in every valid run that started). Otherwise no decision: fix the measurement.
-      [ $vr[] | . as $r
-        | ( ["tokens.input", "tokens.output", "tokens.reasoning", "tokens.cache_read", "tokens.cache_write",
-             "wall_ms", "suite_passed", "suite_total"]
-            + (if $r.started then ["cold_build_ms", "startup_ms", "idle_rss_kib", "dist_kib"] else [] end) )[] as $k
-        | select($r | getpath($k | split(".")) == null)
-        | "missing \($k) for \($r.language) run \($r.run_id // $r.slot)" ] as $gaps
-      | if ($gaps | length) > 0 then
-          {outcome: "INVALID_COMPARISON", reason: "invalid comparison: \($gaps[0])", missing: $gaps}
         else
       # ---- per-language aggregates ----
       [ langs[] as $l
@@ -113,7 +151,6 @@ OUT=$(jq -cR 'fromjson? | objects' "$IN" | jq -s '
             elif ($var_ok | not) then {outcome: "INCONCLUSIVE", reason: "lead within run-to-run variance"} + .
             elif ($sens_ok | not) then {outcome: "INCONCLUSIVE", reason: "leader changes or ties under the sensitivity check"} + .
             else {outcome: "RECOMMEND", language: $lead, reason: "highest score, robust to variance and sensitivity"} + . end
-        end
         end
         end
     end')

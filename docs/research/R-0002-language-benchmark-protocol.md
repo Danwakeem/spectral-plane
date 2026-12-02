@@ -300,6 +300,30 @@ implemented exactly by `experiments/T-0004/score.sh`, which reads only `results/
 Its fixture tests are in `tests/score.test.sh` (23 cases). Changing the rule after results are
 seen invalidates the recommendation.
 
+**Required fields (revision 6, executive decision).** Before any filtering or scoring,
+`score.sh` validates **every** record in `results.jsonl`, including pilot rows. Exclusion rules
+(slot, rate limit, validity) act only on well-formed records. A line that is not a JSON object,
+or any missing or malformed required field, yields **INVALID_COMPARISON**
+(`invalid comparison: <field> <problem> in run <id>`, exit 4). The required fields:
+
+| Field | Type and range |
+| --- | --- |
+| `run_id`, `language`, `model` | non-empty string; `language` ∈ {go, rust, typescript} |
+| `slot` | string; a matrix slot `bN.<lang>` must match `language` |
+| `valid`, `rate_limited`, `started`, `intervention.needed` | boolean |
+| `suite_passed`, `suite_total` | non-negative integer; `suite_total` ≥ 1; `suite_passed` ≤ `suite_total` |
+| `tokens.input`, `.output`, `.reasoning`, `.cache_read`, `.cache_write`, `wall_ms` | number ≥ 0 |
+| `fingerprint`, `toolchains` | non-empty object; `toolchains.go`, `.rustc`, `.cargo`, `.node`, `.npm`, `.opencode`, `.os` are strings |
+| `cold_build_ms`, `startup_ms`, `idle_rss_kib`, `dist_kib` | number ≥ 0 when `started` is true |
+
+**Threat model for the results file.** `results.jsonl` is produced by our harness. Missing or
+malformed fields (harness bugs, truncated writes) are in scope and always block a decision.
+Deliberate, well-formed tampering with the results file is **out of scope**: a record that
+passes the schema is trusted. `tests/schema.test.sh` generates 307 variants from two valid
+baselines. It deletes each required field, nulls it, corrupts its type and makes numbers
+negative, and adds truncated or non-object lines and well-typed out-of-range values. Every
+variant yields INVALID_COMPARISON.
+
 **Which rows count.** Only rows whose `slot` is `b1`–`b3` for `go`, `rust` or `typescript`
 (pilot and measure-only rows are ignored), and only rows with `rate_limited: false`. Per slot,
 in file order: the first attempt decides if it is valid; otherwise the second attempt decides,
@@ -327,8 +351,8 @@ results are published with the suite after the matrix.
 value). Efficiency metrics use runs that started. Every value is floored at 1 to avoid division
 by zero, and each metric is normalized as best/value among qualifying languages.
 
-**Missing metrics (revision 5, executive decision).** Every metric the rule uses must be present
-in every valid run: the token fields, `wall_ms`, `suite_passed` and `suite_total`, and, for
+**Missing metrics (revision 5, executive decision; enforced by the revision 6 schema).** Every
+metric the rule uses must be present in every valid run: the token fields, `wall_ms`, `suite_passed` and `suite_total`, and, for
 every valid run that started, `cold_build_ms`, `startup_ms`, `idle_rss_kib` and `dist_kib`. If
 any is missing, the outcome is **INVALID_COMPARISON**
 (`invalid comparison: missing <metric> for <language> run <id>`), and no recommendation is

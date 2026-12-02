@@ -191,3 +191,10 @@ for t in experiments/T-0004/tests/*.test.sh; do /bin/bash "$t" | tail -n 1; done
   - Variance control (TS sizes 1, 1, 1000000) → `INCONCLUSIVE` on variance (TS 0.810 vs Go 0.825, matching the reviewer). With one size missing → `invalid comparison: missing dist_kib for typescript run b3.typescript`.
   - A metric missing in every run → invalid comparison. A run that never started is not required to have runtime metrics.
 - **All fixture suites rerun:** score 23/23, parse-events 9/9, matrix 7/7, audit 2/2.
+
+## Revision 6 (after verification-r5 `fail`; fix the class: schema validation)
+
+- **Schema before scoring.** `score.sh` validates every `results.jsonl` record, including pilots, before any filtering or scoring. It checks every field the rule or the validity filter reads, with type and range checks. Lines that are not JSON objects are rejected rather than skipped. Any failure yields `invalid comparison: <field> <problem> in run <id>` (exit 4); exclusion rules act only on well-formed records. The revision 5 ad-hoc gap check is subsumed. The field table and the threat model are in R-0002 §8: harness bugs are in scope; deliberate, well-formed tampering is out of scope.
+- **Generated test** `tests/schema.test.sh`: **307/307**. It uses two valid baselines (A → RECOMMEND go, including a pilot row; B → INCONCLUSIVE, the reviewer's gate case). Every one of 29 required fields is deleted, nulled, type-corrupted and (for numbers) made negative on three target rows. It adds truncated and non-object lines and well-typed out-of-range values. Every variant gives INVALID_COMPARISON.
+- **Reviewer's case** (intervention flag deleted on a gating Rust run): the previous `score.sh` gave `RECOMMEND rust`; it now gives `invalid comparison: intervention.needed missing in run b1.rust-fixture`.
+- **All suites rerun:** schema 307/307, score 23/23 (fixture rows now carry `run_id`; three message expectations updated to the new format), parse-events 9/9, matrix 7/7, audit 2/2. The real `results.jsonl` passes the schema (`INCOMPLETE`, no matrix rows yet).
