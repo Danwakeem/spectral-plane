@@ -134,3 +134,11 @@ Because the private suite is unpublished, a reviewer must verify it from the loc
 2. Residual isolation gap: an OS-level sandbox (a container or a separate user) is needed to *prevent*, not just detect, host reads. Proposal only.
 3. Approve or reject relaxing the shell `chmod` and `curl` rules (R-0002 §5, item 2) before the matrix.
 4. `opencode_worktree_remove` is callable despite deny rules. This is an OpenCode harness finding worth reporting upstream or tracking in the harness-findings log.
+
+### Revision 2.1 (executive decisions on revision 2)
+
+1. **Shell rules relaxed narrowly** (`experiments/T-0004/agent/bench.md`). `chmod` is allowed only on relative in-directory paths (denied with an absolute path, `..`, `~`, `$`, `-R` or `private`). `curl` is allowed only to literal `localhost`, `127.0.0.1` or `::1`, and re-denied if the command also names a remote scheme or host. Probe on `claude-agent/haiku` (`results/probe/20261202T173918Z/`): `chmod +x` in the directory works; `chmod` outside is denied (absolute and `../`); `curl` to 127.0.0.1 and localhost returns `200`; `curl https://github.com` is denied; mixed loopback plus github.com is denied; webfetch is not offered; `read` outside is denied. Canary occurrences 0. A URL held in a shell variable stays denied, which is a known limitation. The raw revision 2 probe output was not retained; its results are in R-0002 §3.
+2. **Accepted mitigations** recorded under threats to validity (R-0002 §9): shell `cat` outside the sandbox (detected by `chmod 000` plus the canary; flagged runs are invalid and re-run), and `opencode_worktree_remove` (the directory is not a git repository; any call invalidates the run).
+3. **Correctness is a gate** (R-0002 §8): median ≥ 65/72 and at most one intervention. It carries no weight after the gate. Proposed weights, which **need executive approval**: tokens 35%, wall time 25%, runtime efficiency 15%, Workers deployability 25%. "Inconclusive" applies exactly when no language passes the gates, when after extending to N = 5 the top two are within 0.05 or overlap on both the token and wall-time ranges, or when the order flips under the sensitivity check. A shared 72/72 ceiling is not by itself inconclusive.
+
+The pilot was not rerun. The bench configuration fingerprint has changed since the revision 2 pilot (`agent` hash), and `run.sh` records it per run.

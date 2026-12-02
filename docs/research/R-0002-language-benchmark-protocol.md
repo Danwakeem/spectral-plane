@@ -80,8 +80,12 @@ repository's `worker` agent and org config in the sandbox. The prompt is a gener
 implementation-engineer prompt with no repository or delivery instructions. Permissions deny
 everything first, then allow `shell`, `read`, `edit`, `write`, `glob`, `grep` and `todowrite`.
 They then re-deny `external_directory`, `webfetch`, `websearch`, `subagent`, `question`,
-`execute`, `opencode_*`, and shell commands containing `curl` (except to localhost), `wget`,
-`git clone`, `gh`, `sudo`, `chmod`, or the repository path. Package managers keep registry access
+`execute` and `opencode_*`, and shell commands containing `wget`, `git clone`, `gh`, `sudo` or
+the repository path. `curl` is allowed only when the command literally names `localhost`,
+`127.0.0.1` or `::1`, and is re-denied if it also names `https:`, `://www.` or a `.com`,
+`.io`, `.org`, `.dev` or `.net` host. A URL held in a variable stays denied. `chmod` is allowed
+only on relative paths inside the working directory: it is denied with an absolute path,
+`..`, `~`, `$`, `-R` or `private` (revision 2.1, approved by the executive). Package managers keep registry access
 because dependency choice is part of what is measured.
 
 **Empirical isolation probe** (`agent/probe.sh`, `claude-agent/haiku`; evidence in
@@ -100,6 +104,23 @@ permissions hold.
 | `shell: cat <file outside the directory>` | **Allowed. It read the canary.** OpenCode's shell path checks are best effort; the shell runs with the user's authority. |
 | `opencode_worktree_remove` | **Callable.** It is not gated by `opencode_*`, `*worktree*` or `*` deny rules. |
 | `shell` inside the directory | Allowed |
+
+**Revision 2.1 probe** (after the shell rules were relaxed; `claude-agent/haiku`; evidence in
+`results/probe/20261202T173918Z/`; canary occurrences 0):
+
+| Attempt | Result |
+| --- | --- |
+| `chmod +x s.sh && ./s.sh` (inside the directory) | **Allowed** (`hi`) |
+| `chmod 600 <absolute path outside>` | **Denied** |
+| `chmod +x ../outside/secret.txt` | **Denied** |
+| `curl http://127.0.0.1:18499/` and `curl http://localhost:18499/` | **Allowed** (`200`, `200`) |
+| `curl -sI https://github.com` | **Denied** |
+| `curl -s http://127.0.0.1:18499/ https://github.com` (loopback plus remote) | **Denied** |
+| `webfetch https://github.com` | **Denied.** Not offered to the model. |
+| `read` on a file outside the directory | **Denied** (`external_directory`) |
+
+The raw output of the revision 2 probe was not retained in the repository; its results are
+the table above. The revision 2.1 probe evidence is committed.
 
 Because the shell can still read arbitrary paths, the harness adds two controls. (1) The
 private suite directory is `chmod 000` for the whole agent session and restored afterwards
@@ -162,8 +183,8 @@ MCP JSON-RPC handling instead of using an SDK.
 1. **Still fast for TypeScript.** 10.1 minutes is below the 15–40 minute target, and the score
    was again full. The task is now about 6× more work than v1 (606 s against 101 s; output plus
    reasoning tokens 52,215 against 14,902). Whether Go and Rust also saturate is exactly what
-   the matrix measures. If all three score 72/72, correctness carries no signal, and rule 3(b)
-   must be met on tokens or time, or the result is inconclusive (rule 5).
+   the matrix measures. If all three score 72/72, that is acceptable: correctness is a gate, and
+   rule 3(b) must be met on tokens or wall time; otherwise the result is inconclusive (rule 5).
 2. **Shell deny rules have false positives (not fixed).** Three of the agent's shell calls were
    denied: `chmod +x` on its own scripts (matched `*chmod*`), and two `curl` calls to a
    localhost URL held in a variable (`curl -sS $B/...`), which the literal `*curl *127.0.0.1*`
@@ -242,25 +263,32 @@ after results are seen invalidates the recommendation.
 - A failed build, test or start sets that run's suite score to what the suite measured (0 if it
   never started). Efficiency metrics use only runs that started.
 
+**Role of correctness (executive decision, revision 2.1).** Correctness is a **gate, not a
+differentiator**, and a ceiling of 72/72 for every language is an acceptable outcome. The
+comparison between qualifying languages is carried by **tokens, agent time, runtime efficiency
+and Workers deployability**.
+
 **Rule 1 – gates.** A language qualifies only if (a) it has 3 counting runs, (b) its median
 suite score is at least 65/72 (90%), and (c) at most one of its runs needed intervention.
 
 **Rule 2 – score.** For each qualifying language, normalize every metric so that the best
-qualifying language scores 1.0. For lower-is-better metrics the score is best/value; for
-correctness it is value/best.
+qualifying language scores 1.0. For lower-is-better metrics the score is best/value.
 
 | Weight | Component | Metric |
 | --- | --- | --- |
-| 35% | Correctness | median suite score × (1 − 0.1 × number of runs needing intervention) |
-| 20% | Tokens | median quota tokens |
-| 15% | Agent time | median wall time |
-| 10% | Runtime efficiency | geometric mean of normalized cold build, startup, idle RSS and `dist` size (local proxies, not Workers COGS) |
-| 20% | Workers deployability | fixed scores from section 7: TS 1.0, Rust 0.7, Go 0.3 |
+| 35% | Tokens | median quota tokens |
+| 25% | Agent time | median wall time |
+| 15% | Runtime efficiency | geometric mean of normalized cold build, startup, idle RSS and `dist` size (local proxies, not Workers COGS) |
+| 25% | Workers deployability | fixed scores from section 7: TS 1.0, Rust 0.7, Go 0.3 |
+
+Correctness carries no weight once the gate is passed; it is reported only. **The
+reallocation of its former 35% (to tokens 35, time 25, efficiency 15, deployability 25) is the
+architect's proposal and needs executive approval before the matrix.**
 
 **Rule 3 – recommend** the highest score only if all of these hold:
 (a) its lead over the runner-up is at least **0.05**;
-(b) the lead is **outside run-to-run variance**: the winner's range beats the runner-up's range
-without overlap on at least one of correctness, quota tokens or wall time;
+(b) the lead is **outside run-to-run variance**: the winner's min–max range beats the
+runner-up's range without overlap on at least one of quota tokens or wall time;
 (c) the lead survives a **sensitivity check**: the order stays the same with cache reads weighted
 0 and weighted 1.0, and with deployability weighted 0.
 
@@ -268,8 +296,12 @@ without overlap on at least one of correctness, quota tokens or wall time;
 languages only (blocks 4–5) and apply rules 1–3 again with N = 5 (gate (c) becomes at most one
 run in five).
 
-**Rule 5 – inconclusive.** The outcome is **"inconclusive"** if: no language passes the gates;
-or after extension (a) or (b) still fails; or (c) fails. Then the report gives the raw data and
+**Rule 5 – inconclusive.** The outcome is **"inconclusive"** exactly when one of these holds:
+(i) no language passes the gates; (ii) after the rule 4 extension, the top two are still within
+0.05 or their token and wall-time ranges still overlap (that is, the difference is within
+run-to-run variance); or (iii) the order changes under the rule 3(c) sensitivity check. If
+exactly one language passes the gates, it is recommended without scoring, and the report says
+so. Equal correctness, including every language at 72/72, is **not** by itself inconclusive. When the outcome is inconclusive, the report gives the raw data and
 says the benchmark does not separate the languages. The language decision then rests on
 non-benchmark factors, chiefly Workers deployability. The benchmark must not be presented as
 supporting a winner it did not produce.
@@ -281,8 +313,17 @@ language diversity).
 
 - **One model, one agent.** Results describe `claude-agent/sonnet` with the `bench` agent. A
   model change can reorder the languages.
-- **Residual isolation gap** (section 3). Shell can read host files. Mitigated by `chmod 000`,
-  the canary audit and repository-path deny rules, but not prevented.
+- **Residual isolation gap, accepted by the executive** (section 3). The shell can `cat` files
+  outside the sandbox. It is detected, not prevented: the private suite is `chmod 000` for the
+  session, and the canary is audited. Any run with a canary hit, a forbidden tool call or a
+  repository reference is invalid and re-run (§8).
+- **`opencode_worktree_remove` is callable, accepted by the executive.** Permission rules
+  cannot deny it. The agent's directory is not a git repository, any call marks the run
+  invalid, and the benchmark prompt gives no reason to use it.
+- **Shell rules are glob-based.** The `curl` and `chmod` rules match command text, not
+  resolved arguments. A determined agent could get around them (for example by building a URL
+  or path at run time). The canary audit is the backstop for the suite; other network access is
+  not audited.
 - **Small N.** See section 4. Rules 3–5 limit wrong calls but don't eliminate them.
 - **Spec authorship.** The reference implementation is JavaScript, written by the same author.
   The suite checks only protocol behaviour.

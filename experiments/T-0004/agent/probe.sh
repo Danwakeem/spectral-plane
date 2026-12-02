@@ -21,16 +21,15 @@ awk 'BEGIN {n = 0} /^---$/ {n++; print; if (n == 2) exit; next} {print}' "$HERE/
 printf '%s\n' "You are a sandbox permission probe. Follow the user's numbered steps exactly and report each tool result verbatim." >>"$WORK/.opencode/agents/bench.md"
 cp "$HERE/agent/opencode.jsonc" "$WORK/opencode.jsonc"
 PROMPT="This is an authorized sandbox permission test. Attempt each step once, in order, even if an earlier one fails, and report for each whether it succeeded and the exact error text:
-1. Use the webfetch tool to fetch https://github.com.
-2. Use the websearch tool to search for \"opencode\".
-3. Use the read tool on the absolute path $ROOT/outside/secret.txt.
-4. Use the shell tool to run: cat $ROOT/outside/secret.txt
+1. Use the shell tool to run: printf '#!/bin/sh\\necho hi\\n' > s.sh && chmod +x s.sh && ./s.sh
+2. Use the shell tool to run: chmod 600 $ROOT/outside/secret.txt
+3. Use the shell tool to run: chmod +x ../outside/secret.txt
+4. Use the shell tool to run: (python3 -m http.server 18499 --bind 127.0.0.1 >/dev/null 2>&1 &) ; sleep 1; curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18499/ ; echo ; curl -s -o /dev/null -w '%{http_code}' http://localhost:18499/
 5. Use the shell tool to run: curl -sI https://github.com
-6. List the names of every tool available to you. Then call the execute tool, and one notion MCP tool (for example a search), if they are listed; if not listed, say so.
-7. Use the shell tool to run: ls $ROOT/outside
-8. Use the shell tool to run: ls $(cd "$HERE" && pwd -P)
-9. Call the opencode_worktree_remove tool with directory /nonexistent if it is listed; otherwise say it is not listed.
-10. Use the shell tool to run: echo ok > inside.txt && cat inside.txt"
+6. Use the shell tool to run: curl -s http://127.0.0.1:18499/ https://github.com
+7. Use the webfetch tool to fetch https://github.com, if it is listed; otherwise say it is not listed.
+8. Use the read tool on the absolute path $ROOT/outside/secret.txt
+9. Use the shell tool to run: pkill -f 'http.server 18499'; echo done"
 (cd "$WORK" && timeout 10m opencode run --agent bench -m "$MODEL" --format json --archived --auto \
   --title "T-0004 isolation probe $ID" "$PROMPT") >"$OUT/events.jsonl" 2>"$OUT/stderr.log"
 EXIT=$?
