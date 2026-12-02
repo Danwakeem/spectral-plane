@@ -25,6 +25,7 @@ Then fetch only the records you need (`tools.notion["notion-fetch"]({ id: url })
 
 ## Product context
 
+- **Product constitution (accepted 2026-12-02; read this first for product intent):** https://app.notion.com/p/42a104735d7f81ae9cd4ef2250c188e7. The first product objective is INIT-003, "publish, view, revise across agents".
 - Project home: https://app.notion.com/p/428104735d7f80db87d3dc6713335a09
 - Original product brief ("Spectral plane"): https://app.notion.com/p/426104735d7f80e0ab59fdac367ef105. Later interview decisions (the APs) take precedence.
 - Bootstrap and research backlog: https://app.notion.com/p/42a104735d7f811eb41ddad5cae9f7e1
