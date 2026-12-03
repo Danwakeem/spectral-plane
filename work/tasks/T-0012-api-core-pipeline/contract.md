@@ -1,7 +1,7 @@
 ---
 id: T-0012
 title: Build the capability core, the API Worker and the prod deploy pipeline (R-0003 Task A)
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
