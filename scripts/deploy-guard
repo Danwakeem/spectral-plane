@@ -70,7 +70,8 @@ YAML
       - id: skipped-note
         if: steps.fresh.outputs.fresh != 'true'
         timeout-minutes: 1
-        run: echo 'skipped: `main` has moved to another commit' >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          echo 'skipped: `main` has moved to another commit' >> "$GITHUB_STEP_SUMMARY"
 YAML
       ;;
     setup-node)

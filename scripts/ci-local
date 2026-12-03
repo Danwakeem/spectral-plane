@@ -179,6 +179,11 @@ if command -v shellcheck >/dev/null 2>&1; then
 else
   echo "shellcheck: not found"
 fi
+if command -v ruby >/dev/null 2>&1; then
+  echo "yaml:       $(ruby -ryaml -e 'puts "ruby #{RUBY_VERSION}, Psych #{Psych::VERSION}"')"
+else
+  echo "yaml:       ruby not found"
+fi
 
 summary=''
 failed=0
@@ -237,6 +242,35 @@ product_present() {
   [ -e package.json ] || [ -e packages ] || [ -e workers ] || [ -e .github/workflows/deploy.yml ]
 }
 
+# GitHub rejects a workflow file that is not valid YAML before any step runs, and
+# no check on the pull request shows it. Ruby's Psych ships with macOS and the
+# ubuntu runners. parse_stream reads every document in the file.
+workflows_present() {
+  local f
+  for f in .github/workflows/*.yml .github/workflows/*.yaml; do
+    [ ! -e "$f" ] || return 0
+  done
+  return 1
+}
+
+parse_workflows() {
+  command -v ruby >/dev/null 2>&1 || {
+    echo "ruby not found on PATH (needed to parse the workflow YAML)"
+    return 1
+  }
+  local f status=0
+  for f in .github/workflows/*.yml .github/workflows/*.yaml; do
+    [ -e "$f" ] || continue
+    ruby -ryaml -e '
+      begin
+        YAML.parse_stream(File.read(ARGV[0], encoding: "UTF-8"), filename: ARGV[0])
+      rescue Psych::SyntaxError, SystemCallError => e
+        abort "invalid workflow YAML: #{e.message}"
+      end' "$f" || status=1
+  done
+  return "$status"
+}
+
 node_checks() {
   command -v npm >/dev/null 2>&1 || {
     echo "npm not found on PATH (install the Node.js version in .nvmrc)"
@@ -263,6 +297,12 @@ else
   echo
   record N/A "6 deploy guard"
   record N/A "7 node (npm ci, check, test)"
+fi
+if workflows_present; then
+  step "8 workflow YAML" parse_workflows
+else
+  echo
+  record N/A "8 workflow YAML"
 fi
 
 echo

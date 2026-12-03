@@ -452,5 +452,43 @@ commit "drop the guard"
 fails "guard script deleted" "6 deploy guard"
 PATH=$saved_path
 
+# --- workflow YAML: every file under .github/workflows must parse ---
+new_repo
+run
+expect_out "N/A  8 workflow YAML" "no workflows"
+
+# The real deploy workflow, under a name that does not start the product steps.
+# shellcheck disable=SC2016 # the workflow lines are literal
+fixed_line='echo '\''skipped: `main` has moved to another commit'\'' >> "$GITHUB_STEP_SUMMARY"'
+new_repo
+mkdir -p .github/workflows
+cp "$HERE/../.github/workflows/deploy.yml" .github/workflows/copy.yml
+commit workflows
+run
+expect_code 0 "the real deploy workflow parses"
+expect_out "PASS  8 workflow YAML" "the real deploy workflow parses"
+
+# Restore the original line 35, which GitHub rejected: a plain scalar with ': '.
+content=$(cat .github/workflows/copy.yml)
+broken=${content/"run: |"$'\n'"          $fixed_line"/"run: $fixed_line"}
+if [ "$broken" != "$content" ]; then ok; else not_ok "fixture: the original line was not restored"; fi
+printf '%s\n' "$broken" >.github/workflows/copy.yml
+commit "original line 35"
+fails "original line 35" "8 workflow YAML"
+expect_out "mapping values are not allowed" "original line 35"
+
+# Both extensions, any position among valid files, and later documents.
+for bad in 'a.yml|on: [push' 'z.yaml|run: echo "a: b' 'm.yml|a: 1
+---
+b: c: d'; do
+  new_repo
+  mkdir -p .github/workflows
+  echo 'on: push' >.github/workflows/b-valid.yml
+  printf '%s\n' "${bad#*|}" >".github/workflows/${bad%%|*}"
+  commit "bad ${bad%%|*}"
+  fails "invalid ${bad%%|*}" "8 workflow YAML"
+  expect_out "${bad%%|*}" "invalid ${bad%%|*}: names the file"
+done
+
 echo "ci-local tests (bash $BASH_VERSION): $passed checks passed, $failed failed"
 [ "$failed" -eq 0 ]
