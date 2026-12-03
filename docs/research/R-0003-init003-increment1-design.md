@@ -4,7 +4,7 @@ task: T-0011
 title: INIT-003 increment 1 design and scoped Cloudflare deploy credentials
 author: architect
 date: 2026-12-02
-revision: 6 (verification r5 findings: step gating, flag trust, organization-level PostHog billing)
+revision: 6.1 (FDN-016 recorded; reviewer notes carried into Tasks A and E)
 status: design proposal (informs founder decisions; is not a decision)
 aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
 ---
@@ -23,6 +23,7 @@ aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
 | 4 | **Founder direction: production only.** This supersedes FDN-012 and the two-environment and staging designs of revision 3.2 and an uncommitted interim draft.<br>• Removed: the dev account, dev token, staging and `scripts/agent-deploy`.<br>• Agents never deploy.<br>• The pipeline is push to `main` → prod deploy → prod smoke/e2e → automatic rollback.<br>• Added §3.5: feature flags via OpenFeature and PostHog (provider, fail-closed evaluation, identifiers, targeting, lifecycle, keys, a leaked-key table, and what flags do not protect); e2e test data in prod; PostHog cost; Task E.<br>• §8 rewritten.<br>G1–G4, N1–N4 and the prod token design are unchanged. |
 | 5 | Changes from verification r4:<br>• **Rollback:** the guard now requires the rollback step, the version recording and the rerun guard. `scripts/deploy-rollback` rolls back every Worker changed in the run, including after a partial deploy, and Task D proves both Workers are restored using local fixtures. The smoke asserts that `Access-Control-Allow-*` (outside `/_sdk/`) and `Set-Cookie` are absent. A Worker rollback does not undo D1 or bound-resource changes.<br>• **Flags:** the cache bound is a 30-second TTL; `quotaLimited` and `errorsWhileComputingFlags` count as off and are not cached; a Task E matrix proves flags cannot change headers or authorization.<br>• **PostHog keys:** the flag-management key is a personal API key with `feature_flag:write` scoped to one project, because project secret keys are read-only. The flag billing limit does not cap event ingestion, so $0 limits are recommended for analytics and other ingesting products.<br>• **Reruns:** pending pushes and reruns are handled by the rerun guard.<br>• **FDN-014** recorded (decisions 11–13). |
 | 6 | Changes from verification r5, each fixed as a class:<br>• **Step gating:** every gate is a step output tested in an `if` (`fresh`, `deploy_start.started`); `rollback` is `failure() && steps.deploy_start.outputs.started == 'true'`; no early exit is relied on anywhere; the guard checks each condition; GitHub semantics cited.<br>• **Flags:** `errorsWhileComputingFlags: true` makes the whole response untrusted (all off, nothing cached). The TTL bounds cache reuse, not remote propagation. A mistaken valid toggle enables the feature, and the mitigation is that security controls are never flagged.<br>• **Cost:** PostHog's free allowance and limits are organization-wide. A $0 limit is unverified and becomes a founder bootstrap check, as do the one-project free plan and current usage.<br>• **Suggestions:** concurrency replaces pending runs rather than ordering them; Logs custom retention, not Logs ingestion, lacks a limit. |
+| 6.1 | Verification r6 passed with notes.<br>• FDN-016 recorded (decision 14): reuse the founder's single PostHog project, `spectral-` flag keys, and the personal key scoped to that project. This replaces the dedicated-project choice.<br>• Reviewer notes carried into acceptance criteria: Task A 13–14 (failed freshness lookup, no suppressed deploy failures) and Task E 8–9 (stale toggle and billing wording, key scope on the reused project). |
 
 ## 0. Summary
 
@@ -231,7 +232,7 @@ The CSP is one header line, wrapped here for reading.
 - **No dev environment.** Agents iterate locally with `wrangler dev`/Miniflare and the Vitest Workers integration, which need no credential (AP-011). New behaviour ships to prod behind a feature flag that is off by default (§3.5).
 - **Subdomain:** the account's `<prodsub>` is set once in the dashboard [V: workers-dev page].
 - **Resource identification (founder input).** "speck - prod" may hold other resources, so every resource this project creates must be identifiable:
-  - **Name prefix (enforced):** every Cloudflare resource is named with the reserved prefix `spectral-`. That covers Workers, D1 databases, R2 buckets and API tokens. GitHub environments are named `production`, and the PostHog project is named `spectral-plane`.
+  - **Name prefix (enforced):** every Cloudflare resource is named with the reserved prefix `spectral-`. That covers Workers, D1 databases, R2 buckets and API tokens. The GitHub environment is named `production`. In the reused PostHog project (FDN-016), PostHog flag keys are prefixed `spectral-`.
   - **Tags (where supported):** the founder tags each resource `project=spectral-plane`. Cloudflare Resource Tagging attaches key-value pairs to "zones, custom hostnames, Cloudflare Tunnels, Workers, D1 databases, R2 buckets, KV namespaces, and more", is "Available on all plans", and is in **public beta** [V: https://developers.cloudflare.com/resource-tagging/].
     - Tags are managed through the Tagging API or the beta dashboard page (**Manage Account** > **Resource Tagging**) [V: same page].
     - Creating and updating tags needs "the Super Administrator, Workers Admin, or Tag Admin role" [V: https://developers.cloudflare.com/resource-tagging/get-started/].
@@ -503,7 +504,7 @@ Releases are made safe by shipping new behaviour **off** behind a flag, then tur
 - **Guest views:** one constant distinct id (`guest`). No link id, IP, User-Agent, cookie or any guest-derived value is sent.
 - PostHog sees the Worker's egress IP, not the guest's, because the Worker makes the call [I]. Disable GeoIP in the client [I].
 - **No events.** Turn off automatic `$feature_flag_called` events if the SDK emits them, so evaluation sends only the flag request [I; confirm in Task E].
-- Use a **dedicated PostHog project `spectral-plane`** in the founder's account, so flags and data stay separate from anything else there.
+- **Project (FDN-016):** Spectral Plane reuses the founder's existing, single PostHog project, which holds nothing else. No paid plan is needed. All flag keys are prefixed `spectral-`.
 
 **Targeting and rollout [R]:**
 
@@ -545,14 +546,14 @@ There is no per-guest percentage rollout, because guests share one id. That is a
 | --- | --- | --- | --- |
 | **Project token** (public) | Flag evaluation by the Workers (remote `/flags`) | One project; the docs call it "safe to expose to users" [V: local-evaluation page] | Wrangler `vars` (not secret) in `spectral-api` and `spectral-view`, committed |
 | **Project secret API key**, `feature_flag:read` | Only if local evaluation is adopted later | Not created now | none |
-| **Flag-management key** (decision 13) | Creating, targeting, rolling out and deleting flags | A **personal API key** with **only** `feature_flag:write` (which "lets it view, create, change, and delete the data" for flags [V: https://posthog.com/docs/api/scopes]). Its **access scope is restricted to the single project `spectral-plane`**: PostHog personal keys record "Whether the key applies organization-wide, to specific projects, or to all projects (unscoped)" [V: https://posthog.com/docs/api/personal-api-keys]. **Project secret API keys cannot be used:** they are documented only for "Feature flag local evaluation and remote config (feature_flag:read scope)" and a few other read scopes, not for flag writes [V: https://posthog.com/docs/api/project-secret-api-keys]. Because it is a personal key, it acts as the founder's user within those limits; personal keys "can enable full access to your account" if over-scoped [V: personal-api-keys page]. | The founder creates it at bootstrap (FDN-014). It is never pasted in chat, and is stored outside the repository at `~/.config/spectral-plane/posthog-flags.json` (0600), which agents cannot read (existing harness denies). It is used only through the wrapper `scripts/agent-flags` (the GitHub App key pattern, FDN-007), with verbs `list`, `create` (always off), `target`, `rollout` and `delete`. **The PostHog MCP stays denied** (`posthog_*`). |
+| **Flag-management key** (decision 13) | Creating, targeting, rolling out and deleting flags | A **personal API key** with **only** `feature_flag:write` (which "lets it view, create, change, and delete the data" for flags [V: https://posthog.com/docs/api/scopes]). Its **access scope is restricted to the single reused project (FDN-016)**: PostHog personal keys record "Whether the key applies organization-wide, to specific projects, or to all projects (unscoped)" [V: https://posthog.com/docs/api/personal-api-keys]. **Project secret API keys cannot be used:** they are documented only for "Feature flag local evaluation and remote config (feature_flag:read scope)" and a few other read scopes, not for flag writes [V: https://posthog.com/docs/api/project-secret-api-keys]. Because it is a personal key, it acts as the founder's user within those limits; personal keys "can enable full access to your account" if over-scoped [V: personal-api-keys page]. | The founder creates it at bootstrap (FDN-014). It is never pasted in chat, and is stored outside the repository at `~/.config/spectral-plane/posthog-flags.json` (0600), which agents cannot read (existing harness denies). It is used only through the wrapper `scripts/agent-flags` (the GitHub App key pattern, FDN-007), with verbs `list`, `create` (always off), `target`, `rollout` and `delete`. **The PostHog MCP stays denied** (`posthog_*`). |
 
 **If a PostHog key leaks:**
 
 | Key | A leaked key **can** | A leaked key **cannot** |
 | --- | --- | --- |
 | Project token (effectively public: it is committed to a public repository) | Evaluate the project's flags for any distinct id, which reveals flag keys and values. **Send events into the project** (analytics, and other ingestion-billed products), polluting data and consuming free allowances. The **feature-flag billing limit does not cap this ingestion**. It is bounded only by each ingesting product's own billing limit (§6) [I, from per-product limits]. | Create or change flags, read data through the private API, or touch Cloudflare |
-| Flag-management key (personal, `feature_flag:write`, project `spectral-plane` only) | Create, retarget, roll out or delete flags in `spectral-plane`. That can turn on unfinished but **already deployed and reviewed** code for everyone, or turn finished features off. Deleting a flag yields the fail-closed default (off). | Read or change anything except feature flags, or act in any other project. "A request that needs a scope the key or app doesn't have fails" [V: scopes page], and the key's access scope is limited to one project [V: personal-api-keys page]. It also cannot deploy or change code, bypass header or authorization checks (never flagged, tested in Task E), or read Cloudflare data. |
+| Flag-management key (personal, `feature_flag:write`, the reused project only) | Create, retarget, roll out or delete flags in the reused project (FDN-016). That can turn on unfinished but **already deployed and reviewed** code for everyone, or turn finished features off. Deleting a flag yields the fail-closed default (off). | Read or change anything except feature flags, or act in any other project. "A request that needs a scope the key or app doesn't have fails" [V: scopes page], and the key's access scope is limited to one project [V: personal-api-keys page]. It also cannot deploy or change code, bypass header or authorization checks (never flagged, tested in Task E), or read Cloudflare data. |
 
 ## 4. DIS-006: UI SDK loading
 
@@ -680,6 +681,8 @@ Acceptance criteria:
 12. **Gating is tested at two levels.**
     - The `fresh` script, with a stubbed `git ls-remote`, writes `fresh=false` when `main` has moved and `fresh=true` when it matches.
     - The `ci-local` guard's fixtures fail on any gated step missing its `steps.fresh.outputs.fresh == 'true'` condition, a `rollback` condition other than `failure() && steps.deploy_start.outputs.started == 'true'`, or `deploy_start` out of order. Skipping is therefore guaranteed by the `if` conditions, not by an early exit.
+13. **Failed freshness lookup (reviewer note).** With a stubbed `git ls-remote` that errors or returns no ref, `fresh` exits non-zero. The run fails, no deploy or migration is attempted, and `rollback` does not run, because `started` is unset. `fresh` compares only the SHA field of the `ls-remote` output, not the whole line. The check is documented as a snapshot: `main` may advance after it.
+14. **Deploy failures cannot be suppressed (reviewer note).** The guard rejects `continue-on-error` on `deploy` (it already does on `smoke` and `rollback`); `continue-on-error` turns a failed step's conclusion into success [V: https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#steps-context]. It also rejects shell masking in `deploy`, such as `|| true`, `set +e` or ignoring a `wrangler` exit status. Fixtures for each make the guard fail.
 
 Needs from the founder: decisions 1, 2, 4 and 6, and the prod bootstrap (§8.8). No domain is needed.
 
@@ -751,7 +754,7 @@ Scope:
 - Per-isolate cache, a 300 ms timeout and a fail-closed default.
 - Distinct-id rules.
 - One real flag, `spectral-example`, gating a harmless behaviour, created off.
-- `scripts/agent-flags` (decision 13, approved) and its offline test. The test checks that the key is never printed, that `create` always creates the flag off, and that the wrapper refuses any project other than `spectral-plane`.
+- `scripts/agent-flags` (decision 13, approved) and its offline test. The test checks that the key is never printed, that `create` always creates the flag off, that the wrapper refuses any project id other than the reused project's (FDN-016), and that it refuses flag keys without the `spectral-` prefix.
 
 Acceptance criteria:
 
@@ -774,6 +777,8 @@ Acceptance criteria:
 5. The `ci-local` guard fails if `withSecurityHeaders` imports the flag client.
 6. After merge, the smoke step passes with the flag off. Targeting `e2e` turns the gated behaviour on for the smoke principal only, as shown in a second run.
 7. A removal task for `spectral-example` is filed.
+8. **Stale wording removed (reviewer note).** Task E's PR corrects R-0003 §8 decision 13, which still says the fail-closed default "limits a bad toggle to feature off". §3.5 is the oracle: a valid mistaken `true` enables the feature, and only timeout, quota and error responses after cache expiry default to off. The same PR also makes the billing wording conditional: in §6 and at the cost total, exceeding the free tier stops evaluation only if the lowest accepted limit is $0, and a positive limit may allow charges first. It records PostHog's published paid flag tier, closing Q9.
+9. **Key scope on the reused project (FDN-016).** Before provisioning, the founder or the executive confirms that the flag-management personal key's access scope is the reused project only, with `feature_flag:write` only. Confirmation is the key's scope display; agents cannot read the key. The `spectral-` prefix is a naming convention, not an access restriction.
 
 ### 7.1 Order
 
@@ -821,11 +826,11 @@ The order is A → E → B → C → D. Each is the smallest increment that keep
    | | Token `spectral-prod-deploy` (§3.2). |
    | | Attach `speck.page` to `spectral-view` at Task D. |
    | GitHub | Environment `production`: branch policy exactly `main`, no reviewers. Secrets: the prod token, `CLOUDFLARE_ACCOUNT_ID` and `E2E_PUBLISH_KEY`. |
-   | PostHog | Project `spectral-plane`. The founder supplies its public project token (`phc_…`), which goes in wrangler `vars`. |
+   | PostHog | Reuse the founder's existing, single project (FDN-016, decision 14). The founder supplies its public project token (`phc_…`), which goes in wrangler `vars`. |
    | | **Check and record:** (a) the organization's current monthly flag-request and event usage across all projects, since the free allowance is organization-wide (§6); (b) the lowest billing limit the form accepts for each product, $0 if allowed. |
    | | Set billing limits at that lowest value for **feature flags, product analytics, and every other ingestion-billed product** (§6). If Logs is enabled, set its ingestion limit and do not enable Logs custom retention, which can't be limited. |
-   | | Check whether the organization is on the free plan. "The free plan includes one project" [V: https://posthog.com/pricing]. If it already has a project, a dedicated `spectral-plane` project needs a paid plan (a card). The founder decides between that and using the existing project with `spectral-`-prefixed flag keys. |
-   | | The flag-management **personal API key**: scope `feature_flag:write` only, access scope limited to project `spectral-plane`. The founder saves it to `~/.config/spectral-plane/posthog-flags.json` (0600) and never pastes it in chat (decision 12). |
+   | | No new project and no paid plan ("The free plan includes one project" [V: https://posthog.com/pricing]). All flag keys are prefixed `spectral-` (FDN-016). |
+   | | The flag-management **personal API key**: scope `feature_flag:write` only, access scope limited to the reused project. The founder saves it to `~/.config/spectral-plane/posthog-flags.json` (0600) and never pastes it in chat (decision 12). |
    | This machine | `wrangler logout` (decision 9). |
    | Evidence for Task A | The output of `GET /accounts/<id>/tags/resources?tag=project=spectral-plane`, pasted into the Task A PR by the founder. |
 9. **Harness rules and `wrangler logout`.**
@@ -837,13 +842,18 @@ The order is A → E → B → C → D. Each is the smallest increment that keep
 12. **PostHog keys.**
     - **Decided (FDN-014):** the key set in §3.5 is approved.
     - The founder supplies the public **project token** (`phc_…`), which may live in config.
-    - At bootstrap, the founder creates the flag-management **personal API key**: `feature_flag:write` only, access scope limited to project `spectral-plane`.
+    - At bootstrap, the founder creates the flag-management **personal API key**: `feature_flag:write` only, access scope limited to the reused project (decision 14).
     - It is never pasted in chat. It is stored outside the repository, where agents cannot read it (`~/.config/spectral-plane/posthog-flags.json`, under the existing harness denies), and used only through the `scripts/agent-flags` wrapper, the same pattern as the GitHub App key (FDN-007).
     - No project secret key is created.
     - The PostHog MCP stays denied.
 13. **Flag management by agents.**
     - **Decided (FDN-014):** option (b), as recommended. Agents create flags (always off), target them, and roll them out fully, through that key and wrapper.
     - A flag can only expose code that is already merged, reviewed and smoke-tested. The fail-closed default limits a bad toggle to "feature off", and flags never gate security headers or authorization (§3.5, tested in Task E).
+14. **PostHog project.**
+    - **Decided (FDN-016):** the founder's PostHog organization has a single project with nothing else in it, and Spectral Plane **reuses** it. No dedicated project and no paid plan.
+    - All flag keys are prefixed `spectral-`.
+    - The flag-management personal key's access scope is that project.
+    - This replaces the earlier choice between a dedicated project and reuse. The organization-wide allowance (§6) is then used by Spectral Plane alone, as long as the project stays otherwise empty.
 
 
 ## 9. Open questions

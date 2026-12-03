@@ -4,6 +4,19 @@
 - Status: design proposal. The founder's decisions and directions of 2026-12-02 are recorded in R-0003 §8; everything else is a proposal.
 - Nothing was created on Cloudflare, GitHub or PostHog: no account access, token, `wrangler login`, deploy or DNS. No money was spent. No governance files were edited.
 
+## Revision 6.1: verification r6 pass-with-notes, and FDN-016
+
+- **Verdict:** verification r6 is pass-with-notes, with no design blockers.
+- **FDN-016,** recorded as R-0003 §8 decision 14 and in the bootstrap checklist:
+  - Spectral Plane reuses the founder's single, otherwise empty PostHog project, with no paid plan.
+  - All flag keys are prefixed `spectral-`.
+  - The flag-management personal key is scoped to that project.
+- **Reviewer notes carried into acceptance criteria:**
+  - **Task A 13:** a failed freshness lookup means no deploy, a failed run, and the SHA field compared.
+  - **Task A 14:** no `continue-on-error` or shell masking on `deploy`.
+  - **Task E 8:** remove the stale "bad toggle → off" sentence, make the billing wording conditional, and record PostHog's paid tier.
+  - **Task E 9:** confirm the key scope on the reused project.
+
 ## Revision 6: response to verification r5 (FAIL, three narrow items)
 
 | Finding | Change (fixed as a class) |
@@ -118,6 +131,7 @@ The latest direction is **production only**, with feature flags. It supersedes F
     - The founder creates the flag-management personal API key: `feature_flag:write`, project `spectral-plane` only. It is never pasted in chat, stored outside the repository where agents can't read it, and used only via `scripts/agent-flags`.
     - The PostHog MCP stays denied.
 13. **Decided (FDN-014):** option (b). Agents create flags and roll them out fully, through that key and wrapper.
+14. **Decided (FDN-016):** reuse the founder's single PostHog project, with `spectral-` flag keys and the personal key scoped to that project.
 
 
 ## Proposals (for the executive; not applied)
