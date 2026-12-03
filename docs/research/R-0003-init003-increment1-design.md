@@ -4,7 +4,7 @@ task: T-0011
 title: INIT-003 increment 1 design and scoped Cloudflare deploy credentials
 author: architect
 date: 2026-12-02
-revision: 3.1 (founder direction on prod deploys, after T-0011 verification r2)
+revision: 3.2 (founder decisions recorded; staging → e2e → prod pipeline)
 status: design proposal (informs founder decisions; is not a decision)
 aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
 ---
@@ -19,6 +19,7 @@ aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
 | 2 | B1: per-Worker **Editor** tokens (§3.1) and a corrected leak table (§3.3). B2: separate dev and prod **accounts**; the prod credential exists only in a `main`-only GitHub environment (§3.2, §3.4). B3: narrowed guarantees, a list of what is not guaranteed, the sandbox reduced to `allow-scripts`, a fail-closed header invariant, and test requirements (§1.5, §7). Also: R2 checkout and D1 `batch` atomicity are now documented (old Q1 and Q4 closed); link minting is reconciled with hash-only storage (§1.4). |
 | 3 | B2: the prod secret is released only after the **founder approves each deployment** as a required reviewer on the GitHub environment. The trigger is push to `main` only, the branch rule is exactly `main`, and the checkout is immutable. The design states exactly what the founder approves, and Task D checks the protection without a real secret (§3.2, §3.4). B3: G3 now covers only the listed, tested mechanisms. WebRTC is disclosed as N4, with `webrtc 'block'` added as an unrelied-on hardening. Suggestions: G4 is scoped to Worker-controlled responses; the API probe in Task B is now a navigation; N3 and the "any other Worker" wording are clarified. |
 | 3.1 | **Founder direction:** no manual approval gate. Every push to `main` deploys to prod automatically (AP-024). The required-reviewer and self-review gate is removed, along with the `plan` approval job. Kept: the `main`-only environment secret, the push-to-`main`-only trigger, the `ci-local` workflow guard, separate accounts, and checkout of the exact pushed commit. The residual risk is stated as founder-accepted, with compensating controls proposed (§3.2). Decision 3 is recorded as direction. Task D now verifies the branch restriction (§7). |
+| 3.2 | **Founder decisions recorded in §8 (2026-12-02).** Decision 3 changed the pipeline to staging, then e2e, then prod:<br>• `deploy.yml` with `deploy-dev` → `e2e` → `deploy-prod`, serialized, on the same SHA;<br>• a third token (CI staging) in a `main`-only GitHub environment `dev`;<br>• staging Workers, D1 and R2 in "speck - dev", separate from the agents' `-dev` resources;<br>• shared storage reach disclosed, with the e2e defined as a quality gate;<br>• the guard and Task D updated.<br>Also: resource names now carry an `-<env>` suffix, and a $1 budget alert is recommended. |
 
 ## 0. Summary
 
@@ -30,14 +31,15 @@ aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
   - **Dev** is a new free account used only on `workers.dev`.
 
   Separate accounts are needed because any Worker can be deployed with bindings to *any* storage in its account, with no permission on that storage [V]. Within one account, dev code could therefore always reach prod data. Two accounts also put dev artifacts on a different *site* from prod.
-- **Two credentials, both account API tokens with Workers *Editor* on named Workers only, plus D1 Write in their own account:**
+- **Three credentials, all account API tokens with Workers *Editor* on named Workers only, plus D1 Write in their own account:**
 
   | Credential | Workers | Lives | Runs |
   | --- | --- | --- | --- |
-  | Dev | Editor on `spectral-api-dev`, `spectral-view-dev` | Locally, used through `scripts/agent-deploy` | Worktree code |
-  | Prod | Editor on `spectral-api`, `spectral-view` | **Only** as a secret of the GitHub environment `production`, which is restricted to `main` | Merged code, deployed automatically on every push to `main` |
+  | Local dev | Editor on `spectral-api-dev`, `spectral-view-dev` ("speck - dev") | Locally, used through `scripts/agent-deploy` | Worktree code |
+  | CI staging | Editor on `spectral-api-staging`, `spectral-view-staging` ("speck - dev") | **Only** in the GitHub environment `dev`, restricted to `main` | Merged code, on every push to `main` |
+  | Prod | Editor on `spectral-api`, `spectral-view` ("speck - prod") | **Only** in the GitHub environment `production`, restricted to `main` | The same commit, only after the staging e2e passes (decision 3) |
 
-  No credential is account-wide over Workers. Neither can create or delete Workers, and neither has zone, DNS, billing, member or token permissions.
+  No credential is account-wide over Workers. None can create or delete Workers, and none has zone, DNS, billing, member or token permissions. The two dev-account credentials share runtime reach to all storage in that account (§3.2).
 - **Isolation, stated narrowly (§1.5).** Artifact pages get **no API authority**. They cannot read other origins' data. The enumerated, tested channels are blocked: fetch, XHR, WebSocket, EventSource, beacon, ping, form, frame, popup and worker. Two channels remain open: **self-navigation** and **WebRTC**, which `connect-src` does not govern. Either can carry out anything the page holds, including what a guest types into it. Increment 1 accepts this (decision 7) because artifacts hold only what the publisher put in them, and the platform injects nothing.
 - **Fail-closed invariant:** every Worker-generated viewer response that is not an SDK asset (200, 404, 405, 500, HEAD) carries the full security header set. Tasks B and C test navigation, routing and failure paths explicitly.
 - **DIS-006:** self-host pinned `@ui-sdk/web` under `/_sdk/` as static assets, with no redirects (`html_handling: "none"`), a file-type allow-list, and `Access-Control-Allow-Origin: *` on `/_sdk/*` only.
@@ -118,8 +120,8 @@ getArtifact(input: { artifactId: string }, ctx): Promise<Result<ArtifactMeta, No
 
 | Store | Holds | Why |
 | --- | --- | --- |
-| **R2** `spectral-artifacts` (one per account) | `artifacts/<artifactId>/v<n>.html`, immutable | Free egress [V: https://developers.cloudflare.com/r2/pricing/]. Immutable per-version keys suit increment 2. |
-| **D1** `spectral` (one per account) | `artifacts`, `versions`, `links` | Transactional. The free plan allows 10 databases [V: https://developers.cloudflare.com/d1/platform/pricing/]. |
+| **R2** `spectral-artifacts-<env>` (`dev` and `staging` in the dev account, `prod` in the prod account; §2) | `artifacts/<artifactId>/v<n>.html`, immutable | Free egress [V: https://developers.cloudflare.com/r2/pricing/]. Immutable per-version keys suit increment 2. |
+| **D1** `spectral-<env>` (same three environments) | `artifacts`, `versions`, `links` | Transactional. The free plan allows 10 databases [V: https://developers.cloudflare.com/d1/platform/pricing/]. |
 | KV | not used | Eventually consistent [I]. |
 
 ```sql
@@ -226,8 +228,9 @@ The CSP is one header line, wrapped here for reading.
 
 | Env | Account | API origin | Artifact origin | D1 / R2 | DNS |
 | --- | --- | --- | --- | --- | --- |
-| dev | **new dev account** | `spectral-api-dev.<devsub>.workers.dev` | `spectral-view-dev.<devsub>.workers.dev` | `spectral` / `spectral-artifacts` in the dev account | none |
-| prod | existing account (holds `speck.page`) | decision 5; recommended `spectral-api.<prodsub>.workers.dev` | `speck.page` (Custom Domain) | `spectral` / `spectral-artifacts` in the prod account | created by Cloudflare when the Custom Domain is attached |
+| dev (agents' local deploys) | "speck - dev" | `spectral-api-dev.<devsub>.workers.dev` | `spectral-view-dev.<devsub>.workers.dev` | `spectral-dev` / `spectral-artifacts-dev` | none |
+| staging (CI, from `main` only; decision 3) | "speck - dev" | `spectral-api-staging.<devsub>.workers.dev` | `spectral-view-staging.<devsub>.workers.dev` | `spectral-staging` / `spectral-artifacts-staging` | none |
+| prod | "speck - prod" (holds `speck.page`) | `spectral-api.<prodsub>.workers.dev` (decision 5) | `speck.page` (Custom Domain) | `spectral-prod` / `spectral-artifacts-prod` | created by Cloudflare when the Custom Domain is attached |
 
 - **Subdomains:** each account's `<sub>` is set once in the dashboard [V: workers-dev page].
 - **Browser Integrity Check:** it applies to every `workers.dev` request and cannot be turned off. Some default library User-Agents get **error 1010 before the Worker runs** [V: same page]. Agent clients must send a descriptive User-Agent, and Task A tests this.
@@ -272,18 +275,28 @@ Agents never need Workers Admin.
 
 [V] Bindings need no permission on the bound resource. An Editor on *any* Worker can therefore deploy code bound to *any* D1 database, R2 bucket or KV namespace in the **same account**, and read or write it at runtime. In one account, a dev credential executed by unreviewed worktree code would always reach prod data. Per-Worker scoping cannot fix this; only an account boundary can.
 
-| | **Dev credential** | **Prod credential** |
-| --- | --- | --- |
-| Token | Account API token (`cfat_`) in the **dev** account, `spectral-dev-deploy` | Account API token in the **prod** account, `spectral-prod-deploy` |
-| Permissions | Workers **Editor** on `spectral-api-dev` and `spectral-view-dev`. D1 Editor if offered, else **D1 Write** (product scope). | Workers **Editor** on `spectral-api` and `spectral-view`. D1 Editor if offered, else **D1 Write** (product scope). |
-| Zone, user, billing, members, tokens | none | none |
-| Expiry | 90 days | 90 days |
-| IP filter | none | none (GitHub-hosted runners have no fixed IP [A]) |
-| Where it lives | `~/.config/spectral-plane/cloudflare-dev.json` (0600), already covered by the harness denies on `~/.config/spectral-plane/*` | **Only** in the GitHub environment `production`, which is restricted to exactly `main` (§3.4). It is never on the founder's machine and never in agent context. |
-| Who runs code with it | `scripts/agent-deploy` running **worktree** code, which is unreviewed | `.github/workflows/deploy-prod.yml`, automatically on every push to `main`, at exactly the pushed commit. That is merged code that has passed CI and verification. |
-| Reaches | the dev account only | the prod account only |
+| | **Local dev credential** (agents) | **CI staging credential** (decision 3) | **Prod credential** |
+| --- | --- | --- | --- |
+| Token | Account API token (`cfat_`) in "speck - dev", `spectral-dev-deploy` | Account API token in "speck - dev", `spectral-staging-deploy` | Account API token in "speck - prod", `spectral-prod-deploy` |
+| Permissions | Workers **Editor** on `spectral-api-dev` and `spectral-view-dev`. D1 Editor if offered, else **D1 Write** (product scope). | Workers **Editor** on `spectral-api-staging` and `spectral-view-staging`. D1 Editor if offered, else **D1 Write** (product scope). | Workers **Editor** on `spectral-api` and `spectral-view`. D1 Editor if offered, else **D1 Write** (product scope). |
+| Zone, user, billing, members, tokens | none | none | none |
+| Expiry | 90 days | 90 days | 90 days |
+| IP filter | none | none | none (GitHub-hosted runners have no fixed IP [A]) |
+| Where it lives | `~/.config/spectral-plane/cloudflare-dev.json` (0600), already covered by the harness denies on `~/.config/spectral-plane/*` | **Only** in the GitHub environment `dev`, restricted to exactly `main` | **Only** in the GitHub environment `production`, restricted to exactly `main` (§3.4) |
+| Who runs code with it | `scripts/agent-deploy` running **worktree** code, which is unreviewed | Jobs `deploy-dev` and `e2e` of `.github/workflows/deploy.yml`, on every push to `main` | Job `deploy-prod` of `deploy.yml`, only after `e2e` passed for the same commit |
+| Manages (API) | the two `-dev` Workers; every D1 database in "speck - dev" | the two `-staging` Workers; every D1 database in "speck - dev" | the two prod Workers; every D1 database in "speck - prod" |
+| Reaches at runtime through bindings [V: bindings need no permission] | **all** storage in "speck - dev", **including staging D1 and R2** | all storage in "speck - dev", including the agents' dev storage | all storage in "speck - prod" |
 
-Both have a 90-day expiry. The founder rotates them by creating a new token, swapping the file or secret, and revoking the old one.
+**Effect on the staging/dev split (decision 3).**
+
+- Per-Worker Editor keeps each dev-account credential from **managing** the other's Workers [V]. Local worktree code cannot deploy or roll back `spectral-*-staging`, and CI cannot touch `spectral-*-dev`. `scripts/agent-deploy` only knows the `-dev` configs.
+- **Storage is not separated.** D1 Write is account-wide [V], and bindings reach any storage in the account [V]. Unreviewed local code can therefore read, change or delete **staging data** (`spectral-staging`, `spectral-artifacts-staging`).
+- What this can do: corrupt staging data, making the e2e fail (a false red), or with contrived effort make it pass on tampered data.
+- What it cannot do: change the code under test, which is deployed only by CI from `main`, or reach prod.
+- The e2e is therefore a **quality gate on merged code, not a security boundary**. I accept this for increment 1 [R].
+- A clean separation would need a third account ("speck - staging"). I do not recommend that now; it is listed as a later option, not a decision.
+
+All tokens have a 90-day expiry. The founder rotates them by creating a new token, swapping the file or secret, and revoking the old one.
 
 **Why prod deploys run in CI rather than through a local wrapper:**
 
@@ -301,19 +314,20 @@ Both have a 90-day expiry. The founder rotates them by creating a new token, swa
 - **Trigger restriction.** The deploy workflow runs on push to `main` only. The `ci-local` guard forbids privileged triggers anywhere in the repository.
 - **Admin-only settings.** Environment settings are repository administration, which the bot lacks (FDN-005/007). Agents cannot change the restriction, and agents never use `--admin`.
 
-**Founder-accepted residual risk (decision 3).** **Anything merged to `main` runs with the prod credential on the next push.** That includes source, dependencies, `package.json`, the lockfile, wrangler configs, build config, migrations and workflow files. A malicious or compromised dependency, or a flawed change that passes review, can therefore use the prod token's full power (§3.3) without a human seeing it first. The controls are:
+**Founder-accepted residual risk (decision 3).** **Anything merged to `main` runs with the staging credential, and then with the prod credential, on the next push.** That includes source, dependencies, `package.json`, the lockfile, wrangler configs, build config, migrations and workflow files. A malicious or compromised dependency, or a flawed change that passes review, can therefore use the prod token's full power (§3.3) without a human seeing it first. The controls are:
 
 - branch protection (PR required, no direct pushes to `main`);
 - required CI (`work-check`, including the `ci-local` workflow guard);
-- independent verification for each task (AP-024).
+- independent verification for each task (AP-024);
+- the staging deploy and e2e (decision 3).
 
-There is no human gate between merge and deploy.
+The e2e catches **broken** changes before prod. It does **not** stop a deliberately malicious one: code that behaves on the happy path, or that uses the token during install or deploy, reaches prod anyway. Staging data can also be tampered with from local dev (above). There is no human gate between merge and deploy.
 
 **Cheap compensating controls (proposals only, none adds a human gate):**
 
 - **Pinned toolchain:** `wrangler` at an exact version, and `npm ci --ignore-scripts`, which installs only what the committed lockfile names. Lockfile changes then show up in PR diffs and verification.
 - **Lockfile check in `ci-local`:** fail if the lockfile was changed without a matching `package.json` change, or if it contains a non-registry `resolved` URL.
-- **Post-deploy smoke test with automatic rollback:**
+- **Post-deploy prod smoke test with automatic rollback:** this is in addition to the staging e2e.
   - After deploying, the workflow requests prod `/healthz` and fetches a canary artifact link.
   - It checks the §1.5 header set.
   - On failure, it runs `wrangler rollback` for the affected Worker, which needs only `Editor` on that Worker [V: https://developers.cloudflare.com/workers/authorization/workers/]. It also fails the run so the executive sees it.
@@ -324,7 +338,7 @@ There is no human gate between merge and deploy.
 
 ### 3.3 What a leaked token can and cannot do (corrected)
 
-The two tokens are symmetric, each within its own account. For prod, "attached domain" means `speck.page`.
+The three tokens are symmetric, each within its own account and Workers. The CI staging token's row entries apply to "speck - dev". For prod, "attached domain" means `speck.page`.
 
 | A leaked token **can** | A leaked token **cannot** |
 | --- | --- |
@@ -362,23 +376,43 @@ Behaviour:
 
 These measures prevent accidental exposure only. As §3.2 discloses, the dev token is exposed to worktree code by design.
 
-**The prod workflow `deploy-prod.yml`:**
+**The deploy workflow `deploy.yml` (decision 3): staging, then e2e, then prod.**
 
 - **Trigger:** `on: push: branches: [main]` only. There is no `workflow_dispatch`, `pull_request_target`, `workflow_run` or tag trigger.
-- **Environment `production` settings (founder):**
+- **Concurrency:** `concurrency: { group: deploy, cancel-in-progress: false }`. Pushes are serialized, so a later push cannot redeploy staging while an earlier commit's e2e is running against it.
+- **GitHub environments (founder).** Both are configured the same way:
   - **Deployment branches and tags:** "Selected branches and tags", with one rule matching exactly `main` and no tag rules. "The deployment branch or tag rule is matched against the GITHUB_REF of the workflow run" [V: https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments].
   - **No required reviewers** (decision 3).
-  - **Secret:** the prod token is stored only as this environment's secret, never as a repository or organization secret.
-- **Job `deploy`** (`environment: production`) runs automatically on every push to `main`:
-  1. `actions/checkout` with `ref: ${{ github.sha }}` and `persist-credentials: false`: exactly the pushed commit.
-  2. `npm ci --ignore-scripts`. This suppresses lifecycle scripts only. Wrangler and its dependencies still run with the token (the accepted residual risk in §3.2).
-  3. The config refusals again.
-  4. `wrangler d1 migrations apply --remote`.
-  5. `wrangler deploy` for `api`, then `view`.
+  - **Secrets:**
+    - `dev` holds the CI staging token and `E2E_PUBLISH_KEY`, a publish key whose hash is in `spectral-api-staging`'s `PUBLISH_KEY_HASHES`.
+    - `production` holds the prod token.
+    - None of these is a repository or organization secret, and none is the agents' local dev token.
+- **Jobs**, each starting with `actions/checkout` at `ref: ${{ github.sha }}` with `persist-credentials: false`, then `npm ci --ignore-scripts`. Every job therefore works on exactly the pushed commit:
+  1. **`deploy-dev`** (`environment: dev`):
+     - the config refusals;
+     - `wrangler d1 migrations apply spectral-staging --remote`;
+     - `wrangler deploy --env staging` for `api`, then `view`.
+  2. **`e2e`** (`environment: dev`, `needs: deploy-dev`). This is a light happy-path suite against the staging URLs, with a descriptive User-Agent (Browser Integrity Check, §2):
+     - publish over **HTTP** with `E2E_PUBLISH_KEY` and get a `viewUrl`;
+     - publish over **MCP** (`publish_artifact`) and get a `viewUrl`;
+     - fetch both view URLs: 200, the published bytes, and exactly the §1.5 security header set;
+     - one negative check: publishing without a key returns 401.
+
+     Its artifacts accumulate in staging, which is negligible against the free tiers in §6. There is no browser or Playwright run; Task B owns those tests.
+  3. **`deploy-prod`** (`environment: production`, `needs: e2e`). It first asserts that `${{ github.sha }}` equals the SHA that `deploy-dev` recorded as a job output. Then:
+     - the config refusals;
+     - `wrangler d1 migrations apply spectral-prod --remote`;
+     - `wrangler deploy` for `api`, then `view`;
+     - optionally, the prod smoke test and rollback proposed in §3.2.
+- **Failure behaviour.** If `deploy-dev` or `e2e` fails, `deploy-prod` does not run, because GitHub skips jobs whose `needs` failed. The run and the commit's status turn red, and prod stays on the last good deploy. Staging may be left on the failing commit. The next green push to `main` deploys both. There is no retry or bypass path.
 - **Static guard in `ci-local`** (an offline Bash check, added with Task D):
-  - Only `deploy-prod.yml` may reference `environment: production`.
+  - `deploy.yml` is the only workflow that may reference `environment: dev` or `environment: production`.
   - No workflow may use `pull_request_target` or `workflow_run`.
-  - `deploy-prod.yml` must have exactly the push-to-`main` trigger (no `workflow_dispatch`, no tags) and pin checkout to `github.sha`.
+  - `deploy.yml` has exactly the push-to-`main` trigger: no `workflow_dispatch`, no tags.
+  - `deploy.yml` has the `concurrency` group above.
+  - Every job pins checkout to `github.sha`.
+  - The `production` job has `needs: e2e`, and `e2e` has `needs: deploy-dev`.
+  - Neither `deploy-prod` nor `e2e` sets `if: always()`, `continue-on-error` or any other condition that bypasses failure.
 
   A failing check blocks the merge (FDN-005).
 
@@ -548,8 +582,12 @@ Acceptance criteria:
 
 Scope:
 
-- Founder: prod bootstrap (§3.1), the GitHub environment `production` with its `main`-only branch policy and secret (decision 3), attaching `speck.page` to `spectral-view`, and the anti-spoofing DNS records.
-- `deploy-prod.yml`.
+- Founder:
+  - prod bootstrap and staging bootstrap (§3.1, decision 8);
+  - the GitHub environments `dev` and `production`, each with a `main`-only branch policy and its secrets (decision 3);
+  - attaching `speck.page` to `spectral-view`;
+  - the anti-spoofing DNS records.
+- `deploy.yml` (staging, then e2e, then prod), the e2e suite and the `ci-local` guard.
 
 Acceptance criteria:
 
@@ -557,45 +595,78 @@ Acceptance criteria:
 2. A second prod deploy leaves the Custom Domain attached (Q2).
 3. The prod secret is never present in the local environment or files.
 4. **The environment restriction is verified without using the prod secret:**
-   - (a) `scripts/agent-gh api repos/Danwakeem/spectral-plane/environments/production` and its `deployment-branch-policies` show a custom branch policy whose only rule is `main` (type branch, no tags), and no required reviewers. The latter is the recorded direction.
-   - (b) The `ci-local` static guard passes. Fixture workflows that add `pull_request_target`, `workflow_dispatch`, a tag trigger, or a second `environment: production` each make it fail.
+   - (a) `scripts/agent-gh api repos/Danwakeem/spectral-plane/environments/{dev,production}` and their `deployment-branch-policies` show, for **each** environment, a custom branch policy whose only rule is `main` (type branch, no tags), and no required reviewers. The latter is the recorded direction.
+   - (b) The `ci-local` static guard passes. Each of these fixture workflows makes it fail:
+     - one adding `pull_request_target`, `workflow_dispatch` or a tag trigger;
+     - a second workflow referencing `environment: dev` or `environment: production`;
+     - a `deploy-prod` job without `needs: e2e`;
+     - an `e2e` job without `needs: deploy-dev`;
+     - `if: always()` or `continue-on-error` on either gated job;
+     - a missing `concurrency` group;
+     - a checkout not pinned to `github.sha`.
    - (c) A run from a non-`main` ref that names `environment: production`, put on a throwaway branch by a test PR and never merged, is rejected by the branch policy before any step runs. That proves the secret is not released off `main`.
-5. The dogfood artifact is published by an agent and viewed by the founder as a guest.
+5. **Pipeline behaviour:**
+   - (a) The first green run shows `deploy-dev` → `e2e` → `deploy-prod`, with the same SHA logged by all three.
+   - (b) The e2e suite fails when run locally against a staging-like `wrangler dev` with the security headers removed, or with the publish key wrong. This proves it can go red.
+   - (c) The skip-on-failure path is covered by the guard's `needs` assertions and GitHub's `needs` semantics. It is not exercised by a deliberately failing merge to `main`.
+6. **Separation:** `scripts/agent-deploy` refuses any `-staging` config. A dry check with the local dev token shows that a deploy to `spectral-api-staging` is refused by Cloudflare (per-Worker Editor). That check is run once by the founder or recorded from Task A's token.
+7. The dogfood artifact is published by an agent and viewed by the founder as a guest.
 
-## 8. Founder decisions needed
+## 8. Founder decisions (decided 2026-12-02)
 
-1. **Two Cloudflare accounts:** prod is the existing account with `speck.page`; dev is a new free account.
-   - Alternative: one account with per-Worker tokens. Dev code could then reach prod data through bindings (§3.2).
-   - **Recommendation:** two accounts. Also: if the prod account holds other Workers, storage or D1 databases, the prod token's runtime and D1 reach (§3.3) includes them. Move them out, or accept that.
-2. **Approve the two tokens as in §3.2:**
-   - Workers Editor on the two named Workers.
-   - D1 Editor if offered, else D1 Write.
-   - 90 days, no zone, user, billing, member or token permissions.
-   - Dev token local and wrapper-only; prod token in a GitHub environment only.
+1. **Two Cloudflare accounts.**
+   - **Decided:** done by the founder. The existing account is renamed **"speck - prod"** and holds `speck.page`. A new account **"speck - dev"** exists.
+   - **Caveat (unverified):** if "speck - prod" holds other Workers, storage or D1 databases, the prod token's runtime and D1 reach (§3.3) includes them. I have not verified the account's contents and cannot without account access.
+2. **Tokens.**
+   - **Decided:** approved as in §3.2: Workers Editor on the named Workers, D1 Editor if offered (else D1 Write), 90 days, and no zone, user, billing, member or token permissions. The local dev token is used only through the wrapper; the prod token lives only in a GitHub environment.
+   - **Consequence of decision 3:** a third token of the same shape, the **CI staging token** (`spectral-staging-deploy`, Editor on the two `-staging` Workers in "speck - dev"), is needed. It is stored only in the GitHub environment `dev` (§3.2).
+3. **Pipeline.**
+   - **Decided:** every push to `main` first deploys to staging in "speck - dev", then runs a light happy-path e2e against it, and deploys the **same commit** to prod only if the e2e passes. There is no human gate (AP-024).
+   - Design: §3.4 `deploy.yml`, with `deploy-dev` → `e2e` → `deploy-prod`, serialized runs, and checkout pinned to `github.sha`.
+   - GitHub environments `dev` and `production` are each restricted to exactly `main`, with no reviewers.
+   - Failure in staging or the e2e means no prod deploy and a red run.
+   - The local dev and CI staging credentials manage separate Workers but share storage reach in "speck - dev". The e2e is a quality gate, not a security boundary (§3.2).
+   - **Founder-accepted residual risk:** anything merged to `main` runs with the staging and then the prod credential (§3.2).
+4. **R2.**
+   - **Decided:** approved. The founder will complete the R2 subscription checkout in both accounts and set a billing notification.
+   - **Recommended threshold:** a Cloudflare **budget alert** of **$1** of usage-based spend in each account. Budget alerts are account-wide dollar thresholds on usage-based spend, sent once per billing period, and "informational only. They do not pause or limit usage" [V: https://developers.cloudflare.com/billing/manage/budget-alerts/].
+   - **Why $1:** expected usage-based spend is $0 (§6; the $0.85/month domain is a registration, not usage). Any charge therefore signals a leak or runaway usage long before the FDN-006 budget of $15/month is at risk.
+   - **Optional second alert:** $5 per account. Both accounts at $5 is $10, which stays under $15 with the domain included.
+5. **Prod API origin.**
+   - **Decided:** as stated: `spectral-api.<prodsub>.workers.dev` now. Move to a second domain (never under `speck.page`) before increment 3, or earlier if Browser Integrity Check blocks agent clients.
+6. **Per-agent publish keys.**
+   - **Decided:** yes. The e2e uses its own key, `E2E_PUBLISH_KEY`, in the `dev` environment (§3.4).
+7. **Residual egress.**
+   - **Decided:** N1–N4 (§1.5) are accepted for increment 1. The rule is that the platform injects nothing into artifacts. Revisit before living artifacts or increment 3.
+8. **Dashboard bootstrap.**
+   - **Decided:** neutral subdomain names, chosen by the founder. The rest of the list stands, plus the staging resources from decision 3.
 
-   **Recommendation:** approve.
-3. **Recorded founder direction (2026-12-02), no longer a question:** there is **no manual approval gate for production**. Every push to `main` deploys to prod automatically (AP-024). PRs merge under the existing protections. Founder settings on the GitHub environment `production`:
-   - deployment branches limited to exactly `main`, with no tags;
-   - the prod token stored only as this environment's secret;
-   - no required reviewers.
+   **Bootstrap checklist:**
 
-   The founder accepts the residual risk in §3.2: anything merged to `main` runs with the prod credential.
-4. **R2 subscription checkout in both accounts.** Docs require it; the free tier is included; usage above it is billed. This is billing exposure under AP-025.
-   - Alternative: D1-only blob storage as a stopgap (§1.3).
-   - **Recommendation:** check out R2 and set a billing notification. Use D1-only if you decline.
-5. **Prod API origin:** `spectral-api.<prodsub>.workers.dev` now. Move to a second domain (never under `speck.page`) before increment 3, or earlier if Browser Integrity Check blocks agent clients.
-   - **Recommendation:** as stated.
-6. **Per-agent publish keys in increment 1.**
-   - **Recommendation:** yes.
-7. **Accept residual egress through navigation and WebRTC (§1.5 N1–N4) for increment 1.** The rule is that the platform injects nothing into artifacts. Revisit before living artifacts or increment 3.
-   - Alternative: delay guest viewing until a framing or interstitial design exists.
-   - **Recommendation:** accept.
-8. **Dashboard bootstrap.** Choose the `<devsub>` and `<prodsub>` subdomains; create the named Workers, D1 database and R2 bucket in each account; attach `speck.page` at Task D.
-   - **Recommendation:** use neutral subdomain names.
-9. **Harness rules (§3.4)** and `wrangler logout`.
-   - **Recommendation:** approve.
-10. **Toolchain (§5)** and the CI changes (Node step, `deploy-prod.yml`).
-    - **Recommendation:** approve.
+   | Where | What |
+   | --- | --- |
+   | "speck - dev" | Choose `<devsub>`. |
+   | | Workers `spectral-api-dev`, `spectral-view-dev`, `spectral-api-staging`, `spectral-view-staging` (placeholders by name). |
+   | | D1 `spectral-dev`, `spectral-staging`. |
+   | | R2 checkout, then buckets `spectral-artifacts-dev` and `spectral-artifacts-staging`. |
+   | | Budget alert at $1 (optional second at $5). |
+   | | Tokens `spectral-dev-deploy` (to the local file) and `spectral-staging-deploy`. |
+   | "speck - prod" | Choose `<prodsub>`. |
+   | | Workers `spectral-api`, `spectral-view`. |
+   | | D1 `spectral-prod`. |
+   | | R2 checkout, then bucket `spectral-artifacts-prod`. |
+   | | Budget alert at $1 (optional second at $5). |
+   | | Token `spectral-prod-deploy`. |
+   | | Attach `speck.page` to `spectral-view` at Task D. |
+   | GitHub | Environment `dev`: branch policy exactly `main`, no reviewers. Secrets: the staging token, `CLOUDFLARE_ACCOUNT_ID` and `E2E_PUBLISH_KEY`. |
+   | | Environment `production`: branch policy exactly `main`, no reviewers. Secrets: the prod token and `CLOUDFLARE_ACCOUNT_ID`. |
+   | This machine | `wrangler logout` (decision 9). |
+
+   The free plan allows 10 D1 databases per account [V: D1 pricing]. The dev account uses 2.
+9. **Harness rules and `wrangler logout`.**
+   - **Decided:** approved (§3.4).
+10. **Toolchain and CI changes.**
+    - **Decided:** approved (§5). This includes the `ci-local` Node step and `deploy.yml` (§3.4).
 
 ## 9. Open questions
 

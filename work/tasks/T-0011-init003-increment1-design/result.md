@@ -1,7 +1,7 @@
 # T-0011 result: INIT-003 increment 1 design and scoped Cloudflare deploy credentials
 
-- Report: [`docs/research/R-0003-init003-increment1-design.md`](../../../docs/research/R-0003-init003-increment1-design.md), revision 2.
-- Status: design proposal for founder approval. Nothing in it is a decision.
+- Report: [`docs/research/R-0003-init003-increment1-design.md`](../../../docs/research/R-0003-init003-increment1-design.md), revision 3.2.
+- Status: design proposal. The founder's decisions of 2026-12-02 are recorded in §8; everything else is a proposal.
 - Nothing was created on Cloudflare or GitHub: no account access, token, `wrangler login`, deploy or DNS. No money was spent. No governance files were edited.
 
 ## Revision 3.1: founder direction on prod deploys
@@ -45,23 +45,41 @@
 - **Unresolved:** the Custom Domain permission discrepancy (Q6).
 - A local browser spike was denied (`external_directory`) and not worked around.
 
-## Founder decisions needed (details in R-0003 §8)
+## Founder decisions (decided 2026-12-02; recorded in R-0003 §8)
 
-1. **Two accounts:** prod is the existing account with speck.page, dev is new. Recommended. If the prod account holds other storage, it is within the prod token's reach.
-2. **Approve the two tokens:** Workers Editor on named Workers, plus D1 Editor (or D1 Write), 90 days, no zone, user, billing, member or token permissions.
-3. **Recorded direction, no longer a question.** There is no manual prod gate; every push to `main` deploys automatically. Founder settings on the `production` environment: branches exactly `main` with no tags, the token stored as this environment's secret, and no required reviewers. The founder accepts the residual risk that anything merged to `main` runs with the prod credential.
-4. **R2 subscription checkout in both accounts** (billing exposure), or a D1-only stopgap.
-5. **Prod API origin:** `spectral-api.<prodsub>.workers.dev` now; a second domain before increment 3.
-6. **Per-agent publish keys in increment 1.** Recommended: yes.
-7. **Accept residual egress through navigation and WebRTC (N1–N4) for increment 1.** Recommended: accept.
-8. **Dashboard bootstrap:** the subdomains, the named Workers, D1 and R2 in each account; attach speck.page at Task D.
-9. **Harness rules** (R-0003 §3.4), and `wrangler logout`.
-10. **Toolchain and CI changes** (Node step, `deploy-prod.yml`).
+1. **Decided:** two accounts, done by the founder. "speck - prod" is the renamed existing account and holds speck.page; "speck - dev" is new. Caveat, unverified: any other resources in "speck - prod" are within the prod token's reach.
+2. **Decided:** tokens approved as in §3.2. Decision 3 adds a third token of the same shape, the CI staging token, stored only in the GitHub environment `dev`.
+3. **Decided (changed pipeline):** every push to `main` deploys to staging in "speck - dev", runs a light e2e, and deploys the same commit to prod only if the e2e passes. There is no human gate. The residual risk is founder-accepted.
+4. **Decided:** R2 checkout in both accounts, plus a billing notification. Recommended threshold: a **$1 budget alert** per account (optional second at $5), because expected usage-based spend is $0 against the FDN-006 budget of $15.
+5. **Decided:** prod API origin as stated.
+6. **Decided:** per-agent publish keys. The e2e has its own key.
+7. **Decided:** N1–N4 accepted for increment 1.
+8. **Decided:** neutral subdomains, chosen by the founder. The bootstrap checklist, including the staging resources, is in R-0003 §8.8.
+9. **Decided:** harness rules and `wrangler logout` approved.
+10. **Decided:** toolchain and CI changes approved.
+
+## Revision 3.2: design changes required by decision 3
+
+- **Pipeline:** `deploy.yml` with `deploy-dev` (staging) → `e2e` → `deploy-prod`.
+  - Runs are serialized (`concurrency`).
+  - Every job checks out `github.sha`, and `deploy-prod` asserts the SHA matches the one that passed staging.
+  - A failure in staging or the e2e skips prod, turns the run red, and leaves prod on its last good deploy.
+- **E2E (light):** publish over HTTP and over MCP, view both links (200, the published bytes, the security headers), and one 401 check without a key.
+- **Credentials:**
+  - The CI staging token (Editor on the `-staging` Workers) lives only in the `main`-only environment `dev`, separate from the agents' local `-dev` token.
+  - Per-Worker Editor separates who **manages** which Workers.
+  - D1 Write and bindings are account-wide, so unreviewed local code can tamper with staging **data**, but not with the staging code or with prod. The e2e is therefore a quality gate, not a security boundary.
+  - A third account is noted as a later option, not recommended now.
+- **Residual risk (§3.2):** merged code runs with the staging and then the prod credential. The e2e catches broken changes, not malicious ones.
+- **Guard and Task D:**
+  - The guard checks that only `deploy.yml` references `dev` and `production`, the `needs` chain, that no failure-bypass conditions exist, the concurrency group, and SHA-pinned checkouts.
+  - Task D verifies both environments' branch policies, the guard fixtures, the pipeline order on the same SHA, that the e2e can go red, and that the local token cannot deploy staging Workers.
+- **Names:** resources now carry an `-<env>` suffix (`spectral-dev`, `spectral-staging`, `spectral-prod`, and so on).
 
 ## Proposals (for the executive; not applied)
 
 - The `opencode.jsonc` rules in R-0003 §3.4.
-- The `ci-local` Node step and the `deploy-prod.yml` workflow.
+- The `ci-local` Node step, the `deploy.yml` workflow and the workflow guard.
 - A 90-day token-rotation reminder in the executive log.
 
 ## Open questions
