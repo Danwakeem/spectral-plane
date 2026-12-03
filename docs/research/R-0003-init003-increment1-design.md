@@ -291,7 +291,7 @@ Both have a 90-day expiry. The founder rotates them by creating a new token, swa
 - A branch rule alone is not enough:
   - It filters refs, not triggers. GitHub warns that privileged `pull_request_target` and `workflow_run` jobs "when used with the checkout of an untrusted pull request, expose the repository to security compromises" [V: https://docs.github.com/en/actions/reference/security/secure-use].
   - Code merged to `main` includes much more than workflow YAML: the lockfile, `package.json`, wrangler configs, migrations and source all run with the token.
-  
+
   Reviewing workflow files would not cover those inputs. The gate is therefore a **founder approval of every prod deployment, made before the secret is released** (§3.4).
 
 **What protects the prod secret:**
@@ -367,7 +367,7 @@ These measures prevent accidental exposure only. As §3.2 discloses, the dev tok
   - Only `deploy-prod.yml` may reference `environment: production`.
   - No workflow may use `pull_request_target` or `workflow_run`.
   - `deploy-prod.yml` must have exactly the push-to-`main` trigger and pin checkout to `github.sha`.
-  
+
   A failing check blocks the merge (FDN-005).
 
 **What the founder approves when clicking "Approve and deploy".** One run of the workflow at one commit SHA on `main`. The run deploys exactly the code, lockfile, configs and migrations whose diff since the last approved deployment is shown in the `plan` summary, using the prod token, in one run. Approving means: "I have looked at what changed in every input that will run with the prod credential, and I accept it." Anything the founder has not approved never sees the secret. Pending runs can be left unapproved or rejected.
@@ -571,7 +571,7 @@ Acceptance criteria:
    - prevent self-review on;
    - deployment branches limited to exactly `main`, with no tags;
    - the prod token stored only as this environment's secret.
-   
+
    Prod deploys trigger only on push to `main`. Each approval covers one SHA and the `plan` summary of all inputs that run with the credential.
    - Alternative: the founder runs each prod deploy locally.
    - **Recommendation:** the approval gate. The trade-off is that every prod deploy waits for the founder.
