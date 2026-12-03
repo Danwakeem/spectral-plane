@@ -21,6 +21,9 @@
     { "action": "shell", "resource": "*scripts/agent-git *", "effect": "allow" },
     { "action": "shell", "resource": "*scripts/agent-gh *", "effect": "allow" },
     { "action": "shell", "resource": "*scripts/agent-gh *--admin*", "effect": "deny" },
+    // R-0003 decisions 9 and 13 (FDN-014): agents manage spectral- feature flags only through this wrapper, which
+    // reads the PostHog personal key internally. The key file stays denied below; the PostHog MCP stays denied.
+    { "action": "shell", "resource": "*scripts/agent-flags *", "effect": "allow" },
     { "action": "shell", "resource": "*scripts/agent-git push* main", "effect": "deny" },
     { "action": "shell", "resource": "*scripts/agent-git push* main *", "effect": "deny" },
     { "action": "shell", "resource": "*scripts/agent-git push*:main*", "effect": "deny" },
@@ -46,6 +49,20 @@
     { "action": "shell", "resource": "aws *", "effect": "deny" },
     { "action": "shell", "resource": "wrangler *", "effect": "deny" },
     { "action": "shell", "resource": "npx wrangler *", "effect": "deny" },
+    // R-0003 §3.4, decision 9 (founder-approved): close common aliases for remote Wrangler commands while leaving
+    // `npm run dev` and `npm test` (local workerd, no credential) usable. Text matching is best-effort; the real
+    // control is that no Cloudflare credential exists on this machine (founder runs `wrangler logout`).
+    { "action": "shell", "resource": "*wrangler* deploy*", "effect": "deny" },
+    { "action": "shell", "resource": "*wrangler* login*", "effect": "deny" },
+    { "action": "shell", "resource": "*wrangler* secret*", "effect": "deny" },
+    { "action": "shell", "resource": "*wrangler* versions*", "effect": "deny" },
+    { "action": "shell", "resource": "*wrangler* rollback*", "effect": "deny" },
+    { "action": "shell", "resource": "*wrangler* *--remote*", "effect": "deny" },
+    { "action": "shell", "resource": "npm exec*wrangler*", "effect": "deny" },
+    { "action": "read", "resource": "~/Library/Preferences/.wrangler/*", "effect": "deny" },
+    { "action": "read", "resource": "~/.wrangler/*", "effect": "deny" },
+    { "action": "shell", "resource": "*.wrangler/config*", "effect": "deny" },
+    { "action": "read", "resource": "*.dev.vars*", "effect": "deny" },
     { "action": "shell", "resource": "terraform *", "effect": "deny" },
     { "action": "shell", "resource": "tofu *", "effect": "deny" },
     { "action": "shell", "resource": "pulumi *", "effect": "deny" },
