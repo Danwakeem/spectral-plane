@@ -160,7 +160,7 @@ fixture
 replace "$DEPLOY" "      - id: deploy"$'\n'"$GATE" "      - id: deploy"$'\n'"        if: steps.fresh.outputs.fresh == 'true' || always()"
 rejects "widened gate" "step 'deploy' lacks exactly"
 fixture
-start=$'      - id: deploy_start\n'"$GATE"$'\n        run: echo "started=true" >> "$GITHUB_OUTPUT"\n'
+start=$'      - id: deploy_start\n'"$GATE"$'\n        timeout-minutes: 1\n        run: echo "started=true" >> "$GITHUB_OUTPUT"\n'
 replace "$DEPLOY" "$start" ''
 replace "$DEPLOY" '      - id: smoke' "$start      - id: smoke"
 rejects "deploy_start after deploy" "steps must be exactly, in order"
@@ -371,97 +371,148 @@ fixture
 replace package.json '"test": "vitest run"' "\"test\": \"vitest run\", \"x\": \"wr''angler dev --config $other\""
 rejects "quoted wrangler" "may only run"
 
-# --- security-header module (§3.5, B2) ---
-H=workers/api/src/headers.ts
-DEFINE='export function withSecurityHeaders() {}'
+# --- time budget: every step capped, rollback window reserved ---
+# cap ID: the timeout line of one step, with its neighbours.
+cap_of() { grep -A2 "^      - id: $1\$" "$DEPLOY" | grep -m1 'timeout-minutes'; }
+for id in checkout fresh skipped-note setup-node install checks record migrate deploy_start deploy smoke rollback; do
+  fixture
+  block=$(awk -v id="$id" '/^      - /{on = ($0 == "      - id: " id)} on' "$DEPLOY")
+  line=$(cap_of "$id")
+  replace "$DEPLOY" "$block" "${block/"$line"$'\n'/}"
+  rejects "no timeout on $id" "step '$id' has no timeout-minutes"
+done
+fixture
+replace "$DEPLOY" '        timeout-minutes: 2' '        timeout-minutes: ${{ vars.T }}'
+rejects "computed step cap" "step 'checkout' has no timeout-minutes"
+# Steps through smoke are capped at 30 and rollback at 5; margin 2.
+for job in 36 35 20; do
+  fixture
+  replace "$DEPLOY" '    timeout-minutes: 40' "    timeout-minutes: $job"
+  rejects "job limit $job" "time budget: steps through smoke plus rollback cap 35 min, plus 2 min margin, exceeds the job's $job min"
+done
+fixture
+replace "$DEPLOY" '    timeout-minutes: 40' '    timeout-minutes: 37'
+rejects "job limit 37 differs from the required header" "differ from the required header"
+case $out in
+  *"time budget"*) not_ok "job limit 37 is within budget" ;;
+  *) passed=$((passed + 1)) ;;
+esac
+fixture
+replace "$DEPLOY" $'        timeout-minutes: 5\n        run: npm ci' $'        timeout-minutes: 9\n        run: npm ci'
+rejects "a step cap that breaks the budget" "time budget: steps through smoke plus rollback cap 39 min"
+fixture
+replace "$DEPLOY" $'      - id: rollback\n        if: failure() && steps.deploy_start.outputs.started == \'true\'\n        timeout-minutes: 5' \
+  $'      - id: rollback\n        if: failure() && steps.deploy_start.outputs.started == \'true\'\n        timeout-minutes: 9'
+rejects "a rollback cap that breaks the budget" "time budget: steps through smoke plus rollback cap 39 min"
+fixture
+replace "$DEPLOY" '    timeout-minutes: 40'$'\n' ''
+rejects "no job limit" "the job needs one timeout-minutes"
+
+# --- security-header module: allowlist (§3.5) ---
+H=workers/view/src/security-headers.ts
+C=workers/view/src/header-constants.ts
 module() { # module FILE LINE...
   mkdir -p "$(dirname "$1")"
   local file=$1
   shift
   printf '%s\n' "$@" >"$file"
 }
+# The layout the viewer's header module must take (Task A ships none yet).
+headers() { # headers EXTRA_LINE...
+  module "$H" 'import { CSP, SECURITY_HEADERS } from "./header-constants";' "$@" \
+    '// Sets every header on a response.' \
+    'export function withSecurityHeaders(response: Response): Response {' \
+    '  for (const [name, value] of SECURITY_HEADERS) response.headers.set(name, value);' \
+    "  response.headers.set(\"Content-Security-Policy\", CSP);" \
+    '  return response;' '}'
+  module "$C" "export const CSP = \"default-src 'none'; img-src https://a.example/\";" \
+    'export const SECURITY_HEADERS: [string, string][] = [["Referrer-Policy", "no-referrer"]];'
+}
 
-# Every form of import, re-export and import(), in various layouts.
-forms=(
-  'import { flag } from "./flags";'
-  $'import { flag } from\n  "./flags";'
-  $'import {\n  flag,\n} from\n\n  \'./flags\';'
-  $'import { flag }\nfrom /* why */\n"./flags";'
-  $'/* don\'t "quote */ import { flag } from "./flags"; // it\'s here'
-  $'const csp = "https://*"; import { flag } from "./flags"; /* x */'
-  'import flag from "./flags.js";'
-  'import * as f from "./flags";'
-  'import type { Flag } from "./flags";'
-  'import "./flags";'
-  $'import\n"./flags";'
-  'export * from "./flags";'
-  $'export * as f from\n"./flags";'
-  $'export {\n  flag\n} from\n  "./flags";'
-  'const f = await import("./flags");'
-  $'const f = await import(\n  "./flags"\n);'
-  'const f = await import(`./flags`);'
-  'const f = require("./flags");'
-  'import { c } from "../src/flags/client";'
-  'import { c } from "./feature-flag";'
-  'import { c } from "./my flags/client";'
-  $'import { OpenFeature } from\n"@openfeature/server-sdk";'
-  'const p = await import("posthog-node");'
-  'import { PostHogProvider } from "@posthog/openfeature-node-provider";'
-  'export { c } from "@spectral/flags";'
-)
-for form in "${forms[@]}"; do
+fixture
+headers
+module workers/view/src/index.ts 'import { flag } from "./flags";' \
+  'import { withSecurityHeaders } from "./security-headers";' 'export default withSecurityHeaders;'
+module workers/view/src/flags.ts 'import "posthog-node";'
+passes "header module, its constants, and a caller that also uses flags"
+
+fixture
+headers 'const f = await import("./f" + "lags.mjs");'
+module workers/view/src/flags.mjs 'export const enabled = true;'
+rejects "concatenated import()" "line uses import, require or from"
+
+fixture
+headers "import f from \"${BS}u0070osthog-node\";"
+grep -qF "${BS}u0070osthog" "$H" || not_ok "fixture: the escape was not written"
+rejects "Unicode-escaped specifier" "backslashes (escape sequences) are not allowed"
+
+fixture
+headers 'import { x } from "./other";'
+module workers/view/src/other.ts 'export const x = 1;'
+rejects "import outside the allowlist" "'./other' is not on the import allowlist"
+
+fixture
+headers
+printf 'import { x } from "./other";\n' >>"$C"
+rejects "transitive import outside the allowlist" "$C: header module closure: './other' is not on the import allowlist"
+fixture
+headers
+printf 'export { x } from "../../api/src/x";\n' >>"$C"
+rejects "transitive re-export outside the allowlist" "is not on the import allowlist"
+fixture
+headers
+printf 'export const load = () => import("./header-constants");\n' >>"$C"
+rejects "transitive dynamic import" "$C: header module closure: line uses"
+
+# Everything that is not the canonical static form fails, whatever it names.
+for form in 'const f = await import("./header-constants");' 'const f = await import(name);' \
+  'const f = require("./header-constants");' 'import "./header-constants";' 'import * as c from "./header-constants";' \
+  'import c from "./header-constants";' 'export * from "./header-constants";' $'import {\n  CSP as c\n} from "./header-constants";' \
+  $'import { CSP as c } from\n  "./header-constants";' 'import { x } from "posthog-node";' 'import { x } from "node:fs";' \
+  'import { x } from "@spectral/core";' $'/*\n// */ const f = await import("./header-constants");' \
+  $'/*\n// **/ const f = await import("./header-constants");'; do
   fixture
-  module "$H" "$form" "$DEFINE"
+  headers "$form"
+  rejects "header module: $form" "line uses import, require or from"
+done
+for form in 'import { x } from "./flags";' 'import { x } from "../src/openfeature";'; do
+  fixture
+  headers "$form"
   rejects "header module: $form" "imports the flag client"
 done
-for form in 'const f = await import(name);' $'const f = await import(\n  base + name\n);' \
-  'const f = await import(`./${name}`);' 'const f = require(name);' 'const f = await import(/* x */ name);'; do
+fixture
+headers 'const t = `x`;'
+rejects "template literal" "template literals are not allowed"
+for bytes in '\0342\0200\0250' '\015' '\0303\0251'; do
   fixture
-  module "$H" "$form" "$DEFINE"
-  rejects "header module: $form" "computed import()"
+  headers "// note$(printf '%b' "$bytes")const x = 1;"
+  rejects "non-ASCII or CR bytes $bytes" "only printable ASCII"
 done
 fixture
-module "$H" "import { f } from \"./fl${BS}u0061gs\";" "$DEFINE"
-grep -qF "fl${BS}u0061gs" "$H" || not_ok "fixture: the escape was not written"
-rejects "escaped specifier" "escaped import specifier"
+headers
+module workers/view/src/header-constants.js 'import "posthog-node";'
+rejects "a second file answering the specifier" "$C: header module closure: ambiguous"
+fixture
+headers
+module workers/view/src/security-headers.tsx 'export const x = 1;'
+rejects "a second file answering for the header module" "$H: header module closure: ambiguous"
+fixture
+headers
+module workers/view/src/header-constants.test.ts 'import { expect } from "vitest";'
+passes "an adjacent test file is not ambiguous"
+fixture
+headers
+rm "$C"
+ln -s ../../api/src/x.ts "$C"
+rejects "symlinked constants" "not a regular file"
 
-# Through intermediate modules.
-fixture
-module "$H" 'import { f } from "./helper";' "$DEFINE"
-module workers/api/src/helper.ts 'export { f } from' '  "./flags";'
-rejects "one hop to a flag module" "imports the flag client"
-fixture
-module "$H" 'import { f } from "./a.js";' "$DEFINE"
-module workers/api/src/a.ts 'export * from "./rollout";'
-module workers/api/src/rollout/index.ts 'import { PostHog } from' '"posthog-node";'
-rejects "two hops through a directory index to posthog" "imports the flag client"
-fixture
-module "$H" 'import { f } from "@spectral/core";' "$DEFINE"
-module packages/core/src/index.ts 'export * from "./gate";'
-module packages/core/src/gate.ts 'import { OpenFeature } from "@openfeature/server-sdk";'
-rejects "through a workspace package" "imports the flag client"
-fixture
-module "$H" 'import { f } from "@spectral/core/gate";' "$DEFINE"
-module packages/core/gate.ts 'await import("posthog-node");'
-rejects "through a workspace subpath" "imports the flag client"
-
-# The module is found however its definition is written.
-for definition in $'export function\n  withSecurityHeaders() {}' $'export const\n  withSecurityHeaders = () => {};' \
-  $'export async function\nwithSecurityHeaders() {}' $'function wrap() {}\nexport {\n  wrap as\n  withSecurityHeaders,\n};' \
-  'handlers.withSecurityHeaders = () => {};'; do
+# The function cannot be defined anywhere else, however it is written.
+for definition in 'export function withSecurityHeaders() {}' 'export const h = { withSecurityHeaders() {} };' \
+  $'export const\n  withSecurityHeaders = 1;' 'import { withSecurityHeaders } from "./elsewhere";'; do
   fixture
-  module "$H" 'import { flag } from "./flags";' "$definition"
-  rejects "definition: $definition" "imports the flag client"
+  module workers/api/src/headers.ts "$definition"
+  rejects "defined or taken from elsewhere: $definition" "must be defined in workers/view/src/security-headers.ts"
 done
-
-# No false alarms.
-fixture
-module "$H" 'import { csp } from "./csp";' 'const s = "https://*.example/ flags are not used here";' "$DEFINE"
-module workers/api/src/csp.ts 'import { f } from "./headers";' "export const csp = \"default-src 'none'\";" \
-  'const m = await import("./headers");'
-module workers/api/src/flags.ts 'import "posthog-node";'
-module workers/api/src/index.ts 'import { withSecurityHeaders } from "./headers";' 'import { flag } from "./flags";'
-passes "flags used elsewhere, a cycle, and a header module without them"
 
 cd "$ROOT" || exit 1
 echo "deploy-guard.test: $passed passed, $failed failed"

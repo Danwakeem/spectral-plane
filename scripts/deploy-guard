@@ -41,7 +41,7 @@ jobs:
   deploy-prod:
     runs-on: ubuntu-latest
     environment: production
-    timeout-minutes: 35
+    timeout-minutes: 40
     steps:
 YAML
 }
@@ -51,6 +51,7 @@ canonical_step() {
     checkout)
       cat <<'YAML'
       - id: checkout
+        timeout-minutes: 2
         uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
@@ -60,6 +61,7 @@ YAML
     fresh)
       cat <<'YAML'
       - id: fresh
+        timeout-minutes: 1
         run: scripts/fresh "${{ github.sha }}"
 YAML
       ;;
@@ -67,6 +69,7 @@ YAML
       cat <<'YAML'
       - id: skipped-note
         if: steps.fresh.outputs.fresh != 'true'
+        timeout-minutes: 1
         run: echo 'skipped: `main` has moved to another commit' >> "$GITHUB_STEP_SUMMARY"
 YAML
       ;;
@@ -129,6 +132,7 @@ YAML
       cat <<'YAML'
       - id: deploy_start
         if: steps.fresh.outputs.fresh == 'true'
+        timeout-minutes: 1
         run: echo "started=true" >> "$GITHUB_OUTPUT"
 YAML
       ;;
@@ -159,6 +163,7 @@ YAML
       cat <<'YAML'
       - id: rollback
         if: failure() && steps.deploy_start.outputs.started == 'true'
+        timeout-minutes: 5
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -218,6 +223,27 @@ check_deploy_workflow() {
   done
 }
 
+# The caps on every step up to and including smoke, plus the rollback cap, must
+# leave MARGIN_MINUTES of the job limit, so a slow or failing run still has its
+# full rollback window. Computed from the file, not from the canonical shape.
+MARGIN_MINUTES=2
+check_time_budget() {
+  local f=$1 job id cap total=0 before=1
+  job=$(code "$f" | sed -n 's/^    timeout-minutes: \([0-9][0-9]*\)$/\1/p')
+  [[ $job =~ ^[0-9]+$ ]] || { fail "$f" "the job needs one timeout-minutes"; return; }
+  while IFS= read -r id; do
+    cap=$(step_block "$f" "$id" | sed -n 's/^        timeout-minutes: \([1-9][0-9]*\)$/\1/p')
+    if [[ ! $cap =~ ^[0-9]+$ ]]; then
+      fail "$f" "step '$id' has no timeout-minutes (one positive integer)"
+      cap=0
+    fi
+    if [ "$before" -eq 1 ] || [ "$id" = rollback ]; then total=$((total + cap)); fi
+    [ "$id" != smoke ] || before=0
+  done < <(code "$f" | sed -n 's/^      - id: //p')
+  [ $((total + MARGIN_MINUTES)) -le "$job" ] ||
+    fail "$f" "time budget: steps through smoke plus rollback cap $total min, plus $MARGIN_MINUTES min margin, exceeds the job's $job min"
+}
+
 # Other workflows get no environment, secret or deploy command at all.
 check_other_workflow() {
   local f=$1 word
@@ -239,6 +265,7 @@ check_workflows() {
     if [ "$f" = .github/workflows/deploy.yml ]; then
       seen=1
       check_deploy_workflow "$f"
+      check_time_budget "$f"
     else
       check_other_workflow "$f"
     fi
@@ -365,84 +392,94 @@ check_package_json() {
 }
 
 # --- the security-header module must not depend on feature flags (§3.5) ---
-# Formatting-independent: a module specifier is always one quoted string on one
-# line, so every fragment between quote characters is examined, however the
-# import, re-export or import() around it is laid out. Repository modules are
-# followed transitively.
-EXTENSIONS='ts tsx mts cts js mjs cjs jsx'
+# An allowlist, not a search for flag imports. withSecurityHeaders lives in one
+# file; that file and everything it imports must be plain enough that every
+# dependency is visible on one canonical line, and each dependency must be listed
+# here. Anything else fails. Extending the list is a reviewed change to this file.
+HEADER_MODULE='workers/view/src/security-headers.ts'
+HEADER_ALLOWLIST='workers/view/src/header-constants.ts'
+BACKSLASH=$'\\'
 
-# Source on one line without block comments, and also raw (a '/*' inside a string
-# must not hide the code after it).
-one_line() {
-  local joined
-  joined=$(grep -vE '^[[:space:]]*//' "$1" | tr '\n\t\r' '   ')
-  printf '%s\n' "$joined"
-  printf '%s\n' "$joined" | sed -E 's:/\*[^*]*\*+([^/*][^*]*\*+)*/: :g'
-}
+NAME='[A-Za-z0-9_]+( as [A-Za-z0-9_]+)?'
+# The only accepted way to depend on another module; the specifier is relative.
+DEPENDENCY="^(import|export)( type)? \\{ $NAME(, $NAME)* \\} from \"\\.\\.?/[A-Za-z0-9_./-]+\";\$"
 
-defines_headers() {
-  one_line "$1" | grep -qE '((function[[:space:]]*\*?|const|let|var|class|[[:space:]]as)[[:space:]]+withSecurityHeaders([^A-Za-z0-9_]|$))|(withSecurityHeaders[[:space:]]*=[^=])'
-}
-
-# resolve BASE_PATH: print the repository file an import of it would load.
-resolve() {
-  local path=$1 ext candidate stem
-  stem=${path%.*js}
-  for candidate in "$path" "$stem.ts" "$stem.tsx" "$stem.mts" "$stem.cts"; do
-    if [ -f "$candidate" ]; then
-      printf '%s\n' "$candidate"
-      return
-    fi
+# normalize PATH: collapse '.' and '..' segments of a repository-relative path.
+normalize() {
+  local part out=() parts
+  IFS=/ read -ra parts <<<"$1"
+  for part in "${parts[@]}"; do
+    case $part in
+      '' | .) ;;
+      ..) if [ ${#out[@]} -gt 0 ]; then unset 'out[-1]'; else out=(outside); fi ;;
+      *) out+=("$part") ;;
+    esac
   done
-  for ext in $EXTENSIONS; do
-    for candidate in "$path.$ext" "$path/index.$ext"; do
-      if [ -f "$candidate" ]; then
-        printf '%s\n' "$candidate"
-        return
-      fi
-    done
-  done
+  local IFS=/
+  printf '%s\n' "${out[*]}"
 }
 
-check_header_module() {
-  local root=$1 queue=("$1") seen=' ' f spec target name
-  local i=0
+check_header_closure() {
+  local queue=("$HEADER_MODULE") seen=' ' i=0 f line spec target sibling stem
   while [ "$i" -lt "${#queue[@]}" ]; do
     f=${queue[i]}
     i=$((i + 1))
     [[ $seen != *" $f "* ]] || continue
     seen+="$f "
-    if one_line "$f" | tail -n 1 | grep -qE "(^|[^A-Za-z0-9_.])(import|require)[[:space:]]*\([[:space:]]*([^\"'\`[:space:])]|\`[^\`]*\\\$\{)"; then
-      fail "$root" "the withSecurityHeaders module reaches a computed import() in $f, which cannot be checked for the flag client"
+    if [ ! -f "$f" ] || [ -L "$f" ]; then
+      fail "$f" "header module closure: not a regular file"
+      continue
     fi
-    while IFS= read -r spec; do
-      # A relative path may contain anything; other fragments with spaces or
-      # punctuation are code between strings, not specifiers.
-      [[ $spec == ./* || $spec == ../* || $spec =~ ^[@.#~A-Za-z0-9_][@#~A-Za-z0-9_./:\\{}-]*$ ]] || continue
-      if [[ $spec == [.@]*\\[ux]* ]]; then
-        fail "$root" "the withSecurityHeaders module reaches an escaped import specifier in $f"
+    # Nothing else may be able to answer an extensionless specifier for this file.
+    stem=${f%.ts}
+    for sibling in "$stem" "$stem".{tsx,mts,cts,js,mjs,cjs,jsx,json}; do
+      [ ! -e "$sibling" ] || fail "$f" "header module closure: ambiguous, $sibling exists too"
+    done
+    # No escapes, template literals, or characters that could end a line or
+    # disguise a name: without these, 'import' and 'from' cannot be hidden.
+    if LC_ALL=C grep -q "[^ -~$(printf '\t')]" "$f"; then
+      fail "$f" "header module closure: only printable ASCII, tabs and newlines are allowed"
+    fi
+    if grep -qF -- "$BACKSLASH" "$f"; then fail "$f" "header module closure: backslashes (escape sequences) are not allowed"; fi
+    if grep -qF '`' "$f"; then fail "$f" "header module closure: template literals are not allowed"; fi
+    # Every line using these words must be a canonical static dependency. This
+    # excludes import() and require() altogether. Only a '//' line without '*/'
+    # (which could end a block comment and leave code) is skipped.
+    while IFS= read -r line; do
+      if [[ ! $line =~ $DEPENDENCY ]]; then
+        fail "$f" "header module closure: line uses import, require or from but is not 'import { name } from \"./path\";': $line"
         continue
       fi
+      spec=${line##*from \"}
+      spec=${spec%\";}
       if grep -qiE 'flag|openfeature|posthog' <<<"$spec"; then
-        fail "$root" "the withSecurityHeaders module imports the flag client: '$spec' in $f"
+        fail "$f" "the withSecurityHeaders module imports the flag client: '$spec'"
+      fi
+      target=$(normalize "$(dirname "$f")/$spec").ts
+      if [[ " $HEADER_ALLOWLIST " != *" $target "* ]]; then
+        fail "$f" "header module closure: '$spec' is not on the import allowlist"
         continue
       fi
-      target=''
-      case $spec in
-        . | .. | ./* | ../*) target=$(resolve "$(dirname "$f")/$spec") ;;
-        @spectral/*)
-          name=${spec#@spectral/}
-          if [ "$name" = "${name%%/*}" ]; then
-            target=$(resolve "packages/$name/src/index")
-            [ -n "$target" ] || target=$(resolve "workers/$name/src/index")
-          else
-            target=$(resolve "packages/${name%%/*}/${name#*/}")
-          fi
-          ;;
-      esac
-      [ -z "$target" ] || queue+=("$target")
-    done < <(tr "\"'\`" '[\n*]' <"$f")
+      queue+=("$target")
+    done < <(grep -E '(^|[^A-Za-z0-9_])(import|require|from)([^A-Za-z0-9_]|$)' "$f" |
+      awk '!($0 ~ /^[ \t]*\/\// && index($0, "*/") == 0)')
   done
+}
+
+# Any other source file that names withSecurityHeaders must import it from
+# HEADER_MODULE, so the function cannot be defined anywhere unchecked.
+check_header_use() {
+  local f=$1 line dir spec
+  dir=$(dirname "$f")
+  [ "$f" != "$HEADER_MODULE" ] || return 0
+  case /$f in */test/* | */smoke-test/* | *.test.*) return 0 ;; esac
+  grep -q 'withSecurityHeaders' "$f" || return 0
+  while IFS= read -r line; do
+    [[ $line =~ $DEPENDENCY && $line == "import "*withSecurityHeaders* ]] || continue
+    spec=${line##*from \"}
+    [ "$(normalize "$dir/${spec%\";}").ts" != "$HEADER_MODULE" ] || return 0
+  done <"$f"
+  fail "$f" "withSecurityHeaders must be defined in $HEADER_MODULE and imported from it on one line"
 }
 
 check_workflows
@@ -464,11 +501,12 @@ while IFS= read -r f; do
     */wrangler.json | */wrangler.jsonc) add_config "$f" ;;
     */package.json) check_package_json "$f" ;;
     *.ts | *.tsx | *.mts | *.cts | *.js | *.mjs | *.cjs | *.jsx)
-      if defines_headers "$f"; then check_header_module "$f"; fi
+      check_header_use "$f"
       ;;
   esac
 done <<<"$files"
 check_deploy_configs
+if [ -e "$HEADER_MODULE" ]; then check_header_closure; fi
 [ "$configs" -gt 0 ] || fail . "no wrangler config found"
 
 [ "$status" -ne 0 ] || echo "deploy-guard: ok ($configs wrangler config(s))"

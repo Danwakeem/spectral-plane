@@ -18,17 +18,20 @@ jobs:
   deploy-prod:
     runs-on: ubuntu-latest
     environment: production
-    timeout-minutes: 35
+    timeout-minutes: 40
     steps:
       - id: checkout
+        timeout-minutes: 2
         uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
       - id: fresh
+        timeout-minutes: 1
         run: scripts/fresh "${{ github.sha }}"
       - id: skipped-note
         if: steps.fresh.outputs.fresh != 'true'
+        timeout-minutes: 1
         run: echo 'skipped: `main` has moved to another commit' >> "$GITHUB_STEP_SUMMARY"
       - id: setup-node
         if: steps.fresh.outputs.fresh == 'true'
@@ -67,6 +70,7 @@ jobs:
         run: npx --no-install wrangler d1 migrations apply spectral-prod --remote --config workers/api/wrangler.jsonc
       - id: deploy_start
         if: steps.fresh.outputs.fresh == 'true'
+        timeout-minutes: 1
         run: echo "started=true" >> "$GITHUB_OUTPUT"
       - id: deploy
         if: steps.fresh.outputs.fresh == 'true'
@@ -85,6 +89,7 @@ jobs:
         run: scripts/smoke
       - id: rollback
         if: failure() && steps.deploy_start.outputs.started == 'true'
+        timeout-minutes: 5
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
