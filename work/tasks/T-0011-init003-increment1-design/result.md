@@ -1,65 +1,50 @@
-# T-0011 result: INIT-003 increment 1 design and scoped Cloudflare deploy credential
+# T-0011 result: INIT-003 increment 1 design and scoped Cloudflare deploy credentials
 
-- Report: [`docs/research/R-0003-init003-increment1-design.md`](../../../docs/research/R-0003-init003-increment1-design.md)
+- Report: [`docs/research/R-0003-init003-increment1-design.md`](../../../docs/research/R-0003-init003-increment1-design.md), revision 2.
 - Status: design proposal for founder approval. Nothing in it is a decision.
-- Nothing was created on Cloudflare: no account access, token, `wrangler login`, deploy or DNS. No money was spent. No governance files were edited.
+- Nothing was created on Cloudflare or GitHub: no account access, token, `wrangler login`, deploy or DNS. No money was spent. No governance files were edited.
 
-## What I found
+## Revision 2: response to verification r1 (FAIL)
 
-1. **Architecture:**
-   - Two Workers. `spectral-api` holds the single `publishArtifact` capability with HTTP and stateless MCP (`createMcpHandler`) adapters, plus D1 and R2 bindings. `spectral-view` is the artifact origin: no storage bindings, it reads via one RPC method on a service binding.
-   - R2 holds immutable per-version blobs; D1 holds artifacts, versions and links.
-   - Links are 130-bit random base32 ids, stored only as SHA-256 hashes.
-2. **Isolation:** `workers.dev` is on the Public Suffix List (private section), so all Workers in one account are **same-site** on `<sub>.workers.dev`. The design therefore does not rely on site separation. The API uses bearer headers and no cookies. Artifacts are served with a header-only `CSP: sandbox allow-scripts …` (no `allow-same-origin`, so the document has an opaque origin), plus `connect-src 'none'`, `form-action 'none'` and `frame-ancestors 'none'`. Rule: never set cookies on `workers.dev`. Increment 3's control plane must move to a domain that is neither `speck.page` nor `workers.dev`.
-3. **Credential:**
-   - One **account API token** with exactly **Workers Scripts Edit + D1 Edit** on one account. No zone, user, billing, member, token or DNS permissions. 90-day expiry.
-   - Stored at `~/.config/spectral-plane/cloudflare-deploy.json` (already covered by the harness denies). Used only via a proposed `scripts/agent-deploy` with fixed verbs.
-   - Prod deploys come from a clean `origin/main` export with `npm ci --ignore-scripts`. Configs with `build`, `routes` or `.env` are refused.
-   - A leaked token can replace any Worker and, through bindings, reach any storage **in that account**. That is why decision 1 is about which account.
-4. **DIS-006:** self-host pinned `@ui-sdk/web` (Apache-2.0) under `/_sdk/` as Workers static assets, which are free and unlimited. A module script from a sandboxed (opaque-origin) document needs `Access-Control-Allow-Origin: *` on those files [inference, tested in Task C].
-5. **Cost:** about $0.85/month (the already-approved domain). Arithmetic is in R-0003 §6: about 1,020 Worker requests/day against the 100,000/day free limit, with R2 and D1 far below their free tiers.
-6. **Plan:**
-   - A: core, API and `agent-deploy`, deployed to workers.dev.
-   - B: viewer and links, with a Playwright isolation test.
-   - C: self-hosted SDK.
-   - D: prod on speck.page.
+| Finding | Change |
+| --- | --- |
+| **B1** Per-Worker tokens; the leak table | The design now uses account API tokens with **Workers Editor on the two named Workers**, per Cloudflare's Workers roles documentation and its 2026-09-15 changelog. Editor "Cannot create or delete Workers". Per-Worker scope requires that the Workers already exist, so the founder bootstraps them. D1 has no documented per-database role, so D1 Write (or D1 Editor, if offered) applies to the whole account. The leak table (R-0003 §3.3) now covers: runtime reach through bindings to all storage in that account; secret plaintext readable through redeployed code; no subdomain change (Subdomain Update accepts only Workers Admin or Scripts Write); and the **documented discrepancy on Custom Domain permissions**, with no blanket guarantee. |
+| **B2** Dev and prod separation | Bindings need no permission, so one account cannot separate dev from prod. The design now uses **two accounts**: the existing account for prod and a new one for dev. The dev token stays local and is used only through `scripts/agent-deploy`, which has no prod mode. The prod token exists **only** in a `main`-only GitHub environment, used by `deploy-prod.yml` on merged code. Decision 3 adds founder-only review of `.github/workflows/**`. Each credential's reach is stated. The dev token's exposure to worktree code is disclosed and limited to the dev account. |
+| **B3** Isolation claim | The guarantees are now G1 (no API authority), G2 (no reads), G3 (no fetch, XHR, WebSocket, beacon, ping, form, frame, popup or worker channel; subresources only from `/_sdk/`) and G4 (fail-closed headers). The design states what is **not** guaranteed: N1 is top-level navigation, including meta refresh and link clicks, carrying anything the page holds, including guest input; N2 is resource hints; N3 is `/_sdk/` requests. The sandbox is reduced to `allow-scripts`. Increment 1 accepts N1–N3 (decision 7) under the rule that the platform injects nothing into artifacts. Task B now tests fail-closed headers on every path (GET, HEAD, 404, 405, 500), egress blocking against a sink server, and pinned navigation behaviour. Task C tests `/_sdk/` routing: no 3xx (`html_handling: "none"`, verified), a file-type allow-list, and a sandbox CSP when a file is navigated to directly. |
+| Suggestions | R2 subscription checkout is now documented and becomes decision 4, with a D1-only fallback. D1 `batch()` atomicity is documented. The view URL is returned only at publish time, `getArtifact` never returns it, and a no-capability-URL logging rule is added. The headroom arithmetic is corrected. Trailing whitespace is removed. |
 
 ## Confidence
 
-- **High:** PSL status, permission group names, token types, free-tier numbers, Custom Domain behaviour and the CSP sandbox semantics. All are cited to primary sources retrieved 2026-12-02.
-- **Medium:** these are labelled [I] in the report and are covered by acceptance criteria in Tasks A–D:
-  - the minimal token is enough for `wrangler deploy` (Q3);
-  - module scripts need ACAO under the sandbox;
-  - how `'self'` behaves in sandboxed documents.
-- I tried a throwaway local browser spike for the browser claims under `$TMPDIR/spectral-plane/T-0011/`. Starting the local server was denied (`external_directory`), and I did not work around it. The spike script is left in that scratch directory for close-out cleanup.
+- **High** for cited facts: PSL status, Workers roles, binding permissions, accepted permissions on the API reference pages, R2 checkout, D1 `batch` atomicity, `html_handling`, and the free tiers.
+- **Medium** for the [I] browser claims: module scripts needing ACAO, popups blocked without `allow-popups`, how `'self'` behaves in a sandbox, and the storage failures. Task B and C tests cover each one.
+- **Unresolved:** the Custom Domain permission discrepancy (Q6).
+- A local browser spike was denied (`external_directory`) and not worked around.
 
-## Founder decisions needed (details and options in R-0003 §8)
+## Founder decisions needed (details in R-0003 §8)
 
-1. **Which Cloudflare account.**
-   - (a) The existing account holding speck.page, recommended if it has no other Workers, R2, D1, KV or Durable Objects.
-   - (b) A dedicated account with the zone moved (feasibility unverified).
-2. **Approve the token:** Workers Scripts Edit and D1 Edit, account-scoped, 90 days, wrapper-only. Alternatives: add R2 Read if needed, or deploy prod only from CI. Recommendation: approve as specified.
-3. **Prod API origin for increment 1.** Recommendation: `spectral-api.<sub>.workers.dev` now, and a second domain before increment 3. Never under speck.page.
-4. **Per-agent publish key in increment 1.** Recommendation: yes, to stop anonymous phishing hosting.
-5. **Dashboard actions:** choose the `workers.dev` subdomain now, and attach `speck.page` to `spectral-view` at Task D.
-6. **Harness rules (R-0003 §3.4):** allow `scripts/agent-deploy`; deny wrangler aliases and Wrangler's OAuth cache. Also run `wrangler logout` on this machine if you have ever logged in.
-7. **Toolchain:** npm, Vitest with `@cloudflare/vitest-plugin`, wrangler 4.170.0 pinned, Playwright, and a Node step in `ci-local` plus `setup-node` in the workflow.
+1. **Two accounts:** prod is the existing account with speck.page, dev is new. Recommended. If the prod account holds other storage, it is within the prod token's reach.
+2. **Approve the two tokens:** Workers Editor on named Workers, plus D1 Editor (or D1 Write), 90 days, no zone, user, billing, member or token permissions.
+3. **Prod deploys from CI only:** a GitHub environment `production` (`main`-only), plus founder-only review of `.github/workflows/**`.
+4. **R2 subscription checkout in both accounts** (billing exposure), or a D1-only stopgap.
+5. **Prod API origin:** `spectral-api.<prodsub>.workers.dev` now; a second domain before increment 3.
+6. **Per-agent publish keys in increment 1.** Recommended: yes.
+7. **Accept residual navigation egress (N1–N3) for increment 1.** Recommended: accept.
+8. **Dashboard bootstrap:** the subdomains, the named Workers, D1 and R2 in each account; attach speck.page at Task D.
+9. **Harness rules** (R-0003 §3.4), and `wrangler logout`.
+10. **Toolchain and CI changes** (Node step, `deploy-prod.yml`).
 
 ## Proposals (for the executive; not applied)
 
-- The `opencode.jsonc` additions in R-0003 §3.4.
-- A `ci-local` Node step and an `actions/setup-node` workflow change, at Task A.
-- An executive-log reminder to rotate the token every 90 days.
-- Before increment 3: consider prod deploys only via a GitHub environment, with founder-only review of `.github/workflows/**`.
+- The `opencode.jsonc` rules in R-0003 §3.4.
+- The `ci-local` Node step and the `deploy-prod.yml` workflow.
+- A 90-day token-rotation reminder in the executive log.
 
 ## Open questions
 
-- Q1: does enabling R2 need a payment method or subscription?
-- Q2: does `wrangler deploy` remove a dashboard-added Custom Domain?
-- Q3: does deploy need an R2 permission for bucket bindings, or Account Settings Read?
-- Q4: is D1 `batch` atomic?
-- Q5: can a Registrar zone move between accounts?
+- **Q2:** does `wrangler deploy` leave a dashboard-attached Custom Domain alone?
+- **Q3:** does a per-Worker Editor deploy need anything else, and is D1 Editor offered at product scope?
+- **Q6:** the Custom Domain permission discrepancy.
 
 ## Budget
 
-About 35 of 60 steps.
+About 50 of 60 steps across both revisions.
