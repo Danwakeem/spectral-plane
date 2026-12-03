@@ -1,0 +1,27 @@
+{
+  "name": "spectral-plane",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26 <27",
+    "npm": ">=11"
+  },
+  "workspaces": [
+    "packages/core",
+    "workers/api"
+  ],
+  "scripts": {
+    "check": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "dev": "wrangler dev --config workers/api/wrangler.jsonc"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.10.2",
+    "@cloudflare/workers-types": "5.20261201.1",
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261129.0-beta",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2",
+    "wrangler": "4.170.0"
+  }
+}

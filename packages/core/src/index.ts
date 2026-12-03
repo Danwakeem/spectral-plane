@@ -1,0 +1,7 @@
+// Capability core (AP-009): the only place that validates input and authorizes callers.
+// No transport types here; HTTP and MCP are adapters.
+export { authenticate, type AgentPrincipal } from "./auth";
+export { getArtifact, publishArtifact, MAX_HTML_BYTES, MAX_TITLE_CODE_POINTS } from "./capabilities";
+export type * from "./capabilities";
+export { sha256Hex, newLinkId, uuidv7 } from "./ids";
+export type { ArtifactStore, ArtifactRecord, NewArtifact } from "./store";

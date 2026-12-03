@@ -72,6 +72,7 @@ The GitHub App `spectral-plane-agents` is installed on this repository only. Its
 - `scripts/gh-agent-token` prints an installation token restricted to this repository and caches it (0600) in the same directory until 5 minutes before it expires. The wrappers call it; agents don't need to.
 - `scripts/agent-git` also caches the bot's user id in `github-app.json`. `push`, `fetch` and `ls-remote` run in a throwaway git directory with no repository, user or system configuration, against `https://github.com/Danwakeem/spectral-plane.git`, so stored headers, helpers, `~/.netrc`, remotes and URL rewrites don't apply (nor do repository hooks or proxy settings kept in git config). Forced and deleting pushes are refused. `commit --amend` keeps the original author unless you add `--reset-author`.
 - Needs `openssl`, `curl`, `jq`, `git` and `gh`.
+- The deploy tooling (`scripts/deploy-guard`, `deploy-preflight`, `deploy-rollback`, `smoke`) also depends on `jq`; `smoke` needs `curl`.
 - `bash scripts/agent-identity.test.sh` tests them offline (also part of `ci-local`). `scripts/agent-identity.live-check OWNER/OTHER-REPO` checks GitHub's side by hand.
 
 ## Tooling
@@ -113,5 +114,11 @@ The test suite's final count is a number of checks (assertions), not of test cas
 3. Lint and tests under `/bin/bash` 3.x: opt-in with `CI_LOCAL_BASH32=1` (macOS only), otherwise reported as N/A.
 4. `shellcheck scripts/*` (a missing shellcheck is a failure).
 5. `work-check contract-diff` against the base. With `--no-merge` the base follows the context: `HEAD^1` for `pull_request` and for `main` (the previous `main`); the merge-base with `origin/main` for any other branch (CI checks out full history for this). The context comes from `GITHUB_EVENT_NAME` and `GITHUB_REF_NAME`, else the checked-out branch; `--context pull_request|main|branch` overrides it.
+6. `scripts/deploy-guard` (needs `jq`): the shape of `.github/workflows/deploy.yml`, no other deploy path, the wrangler config refusals and the `spectral-` name prefix.
+7. `npm ci --ignore-scripts`, `npm run check` and `npm test` (Node version from `.nvmrc`; downloads packages; tests run in local `workerd` with no Cloudflare credential).
+
+Steps 6 and 7 are N/A only in a tree with no `package.json`, `packages/`, `workers/` or `deploy.yml`.
+
+A separate workflow, `.github/workflows/deploy.yml`, deploys pushes to `main` to production (see `workers/api/README.md`).
 
 Without `--no-merge`, it merges `HEAD` into `--base` (default `origin/main`) in a temporary worktree and runs the same steps there. It tests committed changes only and does not fetch. The temporary checkout is removed on success, failure and interrupt; if it cannot be removed, the run fails.

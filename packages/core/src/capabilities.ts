@@ -1,0 +1,85 @@
+import type { AgentPrincipal } from "./auth";
+import { newLinkId, sha256Hex, uuidv7 } from "./ids";
+import type { ArtifactRecord, ArtifactStore } from "./store";
+
+export const MAX_HTML_BYTES = 1_048_576;
+export const MAX_TITLE_CODE_POINTS = 200;
+
+export type ErrorCode = "unauthorized" | "invalid_request" | "too_large" | "not_found";
+export interface CapabilityError {
+  code: ErrorCode;
+  message: string;
+}
+export type Result<T> = { ok: true; value: T } | { ok: false; error: CapabilityError };
+
+export interface Context {
+  /** null when the caller presented no valid publish key. */
+  principal: AgentPrincipal | null;
+  store: ArtifactStore;
+}
+export interface PublishContext extends Context {
+  now: Date;
+  viewBase: URL;
+}
+
+export interface Published {
+  artifactId: string;
+  version: number;
+  /** Returned here and nowhere else; only its link hash is stored. */
+  viewUrl: string;
+}
+export type ArtifactMeta = ArtifactRecord;
+
+const fail = (code: ErrorCode, message: string): Result<never> => ({ ok: false, error: { code, message } });
+const unauthorized = () => fail("unauthorized", "a valid publish key is required");
+
+function field(input: unknown, name: string): unknown {
+  return typeof input === "object" && input !== null && Object.hasOwn(input, name)
+    ? (input as Record<string, unknown>)[name]
+    : undefined;
+}
+
+export async function publishArtifact(input: unknown, ctx: PublishContext): Promise<Result<Published>> {
+  if (!ctx.principal) return unauthorized();
+
+  const rawTitle = field(input, "title");
+  const html = field(input, "html");
+  // Lone surrogates cannot be stored byte-for-byte as UTF-8, so they are refused.
+  if (typeof rawTitle !== "string" || !rawTitle.isWellFormed()) {
+    return fail("invalid_request", "title must be a string");
+  }
+  const title = rawTitle.trim();
+  const titleLength = [...title].length;
+  if (titleLength === 0 || titleLength > MAX_TITLE_CODE_POINTS) {
+    return fail("invalid_request", `title must be 1 to ${MAX_TITLE_CODE_POINTS} characters`);
+  }
+  if (typeof html !== "string" || html === "" || !html.isWellFormed()) {
+    return fail("invalid_request", "html must be a non-empty string");
+  }
+  const bytes = new TextEncoder().encode(html);
+  if (bytes.byteLength > MAX_HTML_BYTES) {
+    return fail("too_large", `html must be at most ${MAX_HTML_BYTES} UTF-8 bytes`);
+  }
+
+  const artifactId = uuidv7(ctx.now);
+  const linkId = newLinkId();
+  await ctx.store.create({
+    artifactId,
+    title,
+    version: 1,
+    createdAt: ctx.now.toISOString(),
+    createdBy: ctx.principal.label,
+    html: bytes,
+    sha256: await sha256Hex(bytes),
+    linkHash: await sha256Hex(linkId),
+  });
+  return { ok: true, value: { artifactId, version: 1, viewUrl: new URL(`/a/${linkId}`, ctx.viewBase).href } };
+}
+
+export async function getArtifact(input: unknown, ctx: Context): Promise<Result<ArtifactMeta>> {
+  if (!ctx.principal) return unauthorized();
+  const artifactId = field(input, "artifactId");
+  if (typeof artifactId !== "string") return fail("invalid_request", "artifactId must be a string");
+  const record = await ctx.store.find(artifactId);
+  return record ? { ok: true, value: record } : fail("not_found", "no such artifact");
+}

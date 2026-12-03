@@ -1,0 +1,21 @@
+import type { Env } from "./env";
+
+const MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const EXPIRED = "SELECT id FROM artifacts WHERE created_by = 'e2e' AND created_at < ?";
+
+/** Deletes smoke-test artifacts (created_by = 'e2e') older than 24 hours (R-0003 §3.5). */
+export async function deleteExpiredE2e(env: Env, now: Date): Promise<void> {
+  const cutoff = new Date(now.getTime() - MAX_AGE_MS).toISOString();
+  const { results } = await env.DB.prepare(`SELECT r2_key FROM versions WHERE artifact_id IN (${EXPIRED})`)
+    .bind(cutoff)
+    .all<{ r2_key: string }>();
+  // Blobs first: if the rows then fail to delete, the next run finds them again.
+  for (let i = 0; i < results.length; i += 1000) {
+    await env.ARTIFACTS.delete(results.slice(i, i + 1000).map((r) => r.r2_key));
+  }
+  await env.DB.batch([
+    env.DB.prepare(`DELETE FROM links WHERE artifact_id IN (${EXPIRED})`).bind(cutoff),
+    env.DB.prepare(`DELETE FROM versions WHERE artifact_id IN (${EXPIRED})`).bind(cutoff),
+    env.DB.prepare("DELETE FROM artifacts WHERE created_by = 'e2e' AND created_at < ?").bind(cutoff),
+  ]);
+}

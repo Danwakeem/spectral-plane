@@ -1,0 +1,59 @@
+import { applyD1Migrations, type D1Migration } from "cloudflare:test";
+import { env as baseEnv, exports } from "cloudflare:workers";
+import { expect } from "vitest";
+import type { Env } from "../src/env";
+
+export const env = baseEnv as unknown as Env & { TEST_MIGRATIONS: D1Migration[] };
+export const ORIGIN = "https://spectral-api.example.workers.dev";
+export const KEY = "test-publish-key";
+
+export const migrate = () => applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
+
+/** Every request in the suite goes through here, so criterion 4 is checked on every response. */
+export async function call(path: string, init: RequestInit = {}): Promise<Response> {
+  const response = await (exports as unknown as { default: Fetcher }).default.fetch(
+    new Request(ORIGIN + path, init),
+  );
+  const forbidden = [...response.headers.keys()].filter(
+    (h) => h.startsWith("access-control-") || h === "set-cookie",
+  );
+  expect(forbidden, `${init.method ?? "GET"} ${path} -> ${response.status}`).toEqual([]);
+  return response;
+}
+
+export function headers(key: string | null, extra: Record<string, string> = {}): Record<string, string> {
+  return { ...(key === null ? {} : { Authorization: `Bearer ${key}` }), ...extra };
+}
+
+export const httpPublish = (body: unknown, key: string | null = KEY) =>
+  call("/v1/artifacts", {
+    method: "POST",
+    headers: headers(key, { "Content-Type": "application/json" }),
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+
+export async function rpc(method: string, params: unknown, key: string | null = KEY): Promise<any> {
+  const response = await call("/mcp", {
+    method: "POST",
+    headers: headers(key, {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+    }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+  const text = await response.text();
+  expect(response.status, text).toBe(200);
+  const data = text.startsWith("{") ? text : /^data: (.*)$/m.exec(text)![1]!;
+  return JSON.parse(data);
+}
+
+export async function tool(name: string, args: unknown, key: string | null = KEY) {
+  const message = await rpc("tools/call", { name, arguments: args }, key);
+  expect(message.error).toBeUndefined();
+  return message.result as { isError: boolean; structuredContent: any; content: { text: string }[] };
+}
+
+export const linkIdOf = (viewUrl: string) => new URL(viewUrl).pathname.replace(/^\/a\//, "");
+
+export const count = async (table: "artifacts" | "versions" | "links") =>
+  (await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())!.n;

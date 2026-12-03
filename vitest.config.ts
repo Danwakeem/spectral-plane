@@ -1,0 +1,36 @@
+import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
+import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { defineConfig } from "vitest/config";
+
+const path = (p: string) => fileURLToPath(new URL(p, import.meta.url));
+const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+
+// Everything is local: workerd with local D1 and R2. No Cloudflare account or credential.
+export default defineConfig({
+  test: {
+    projects: [
+      {
+        plugins: [
+          cloudflareTest(async () => ({
+            wrangler: { configPath: path("workers/api/wrangler.jsonc") },
+            remoteBindings: false,
+            miniflare: {
+              bindings: {
+                // Test-only keys; production hashes are a Worker secret.
+                PUBLISH_KEY_HASHES: JSON.stringify({
+                  "agent:test": sha256("test-publish-key"),
+                  e2e: sha256("e2e-publish-key"),
+                }),
+                TEST_MIGRATIONS: await readD1Migrations(path("workers/api/migrations")),
+              },
+            },
+          })),
+        ],
+        test: { name: "workers", include: ["workers/*/test/**/*.test.ts"] },
+      },
+      // Runs scripts/smoke against the bundled Worker served by Miniflare.
+      { test: { name: "smoke", environment: "node", include: ["workers/*/smoke-test/**/*.test.mjs"] } },
+    ],
+  },
+});

@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Records the deployed Worker versions before a deploy, and rolls back every
+# Worker that changed after a failed one (R-0003 §3.4). Only deploy.yml runs
+# this for real; scripts/deploy-rollback.test.sh stubs wrangler.
+set -u
+
+usage() {
+  cat <<'USAGE'
+Usage: deploy-rollback record NAME=WRANGLER_CONFIG...
+       deploy-rollback rollback NAME=WRANGLER_CONFIG...
+
+record    writes NAME_version=<deployed version id> to $GITHUB_OUTPUT
+rollback  reads that id from the environment variable <NAME upper-cased>_VERSION,
+          rolls back each Worker that is no longer on it, and verifies it.
+          Every Worker is attempted; any failure exits 1.
+USAGE
+}
+
+die() {
+  echo "deploy-rollback: $*" >&2
+  exit 1
+}
+
+wrangler() { npx --no-install wrangler "$@"; }
+
+# The one version serving 100% of traffic; anything else is an error.
+current_version() {
+  local json
+  json=$(wrangler deployments status --json --config "$1") || return 1
+  printf '%s' "$json" | jq -er '.versions
+    | if length == 1 and .[0].percentage == 100 then .[0].version_id else empty end'
+}
+
+[ $# -ge 2 ] || { usage >&2; exit 2; }
+command=$1
+shift
+for target in "$@"; do
+  [[ $target =~ ^[a-z]+=.+$ ]] || die "bad target '$target', want name=config"
+done
+
+case $command in
+  record)
+    [ -n "${GITHUB_OUTPUT-}" ] || die "GITHUB_OUTPUT is not set"
+    for target in "$@"; do
+      name=${target%%=*} config=${target#*=}
+      version=$(current_version "$config") || die "$name: cannot read the single deployed version"
+      echo "$name: deployed version $version"
+      echo "${name}_version=$version" >>"$GITHUB_OUTPUT"
+    done
+    ;;
+  rollback)
+    status=0
+    for target in "$@"; do
+      name=${target%%=*} config=${target#*=}
+      var=${name^^}_VERSION
+      recorded=${!var-}
+      if [ -z "$recorded" ]; then
+        echo "FAIL: $name: no recorded version ($var is empty)"
+        status=1
+        continue
+      fi
+      # If the current version cannot be read, still attempt the rollback.
+      now=$(current_version "$config") || now=unknown
+      if [ "$now" = "$recorded" ]; then
+        echo "$name: unchanged on $recorded, not rolled back"
+        continue
+      fi
+      echo "$name: on $now, rolling back to $recorded"
+      if ! wrangler rollback "$recorded" --config "$config" --yes \
+        --message "automatic rollback of a failed deploy run"; then
+        echo "FAIL: $name: wrangler rollback failed"
+        status=1
+        continue
+      fi
+      now=$(current_version "$config") || now=unknown
+      if [ "$now" = "$recorded" ]; then
+        echo "$name: verified back on $recorded"
+      else
+        echo "FAIL: $name: still on $now after rollback, want $recorded"
+        status=1
+      fi
+    done
+    exit "$status"
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac

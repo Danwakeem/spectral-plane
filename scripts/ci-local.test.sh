@@ -83,7 +83,7 @@ new_repo() {
   git config commit.gpgsign false
   git symbolic-ref HEAD refs/heads/main
   cp "$HERE/ci-local" "$HERE/work-check" scripts/
-  printf '#!/usr/bin/env bash\nexit 0\n' >scripts/work-check.test.sh
+printf '#!/usr/bin/env bash\nexit 0\n' >scripts/work-check.test.sh
   contract >work/tasks/T-0001-a/contract.md
   echo base >file.txt
   commit base
@@ -402,6 +402,55 @@ out=$(cat "$TMP/interrupt.log")
 expect_code 130 "interrupt"
 expect_out "ci-local: interrupted" "interrupt"
 expect_clean "interrupt"
+
+# --- product steps: the deploy guard and the Node checks ---
+new_repo
+run
+expect_out "N/A  6 deploy guard" "no product yet"
+expect_out "N/A  7 node (npm ci, check, test)" "no product yet"
+
+# A stubbed npm records calls and fails the one named in NPM_FAIL.
+# The stub scripts are written literally.
+mkdir "$TMP/npmbin"
+# shellcheck disable=SC2016
+{
+  echo '#!/usr/bin/env bash'
+  echo 'echo "$*" >>"$NPM_LOG"'
+  echo 'case $* in "${NPM_FAIL-none}"*) exit 1 ;; esac'
+} >"$TMP/npmbin/npm"
+chmod +x "$TMP/npmbin/npm"
+export NPM_LOG="$TMP/npm.log"
+saved_path=$PATH
+PATH="$TMP/npmbin:$PATH"
+
+new_repo
+# shellcheck disable=SC2016
+printf '#!/usr/bin/env bash\nexit "${GUARD_CODE:-0}"\n' >scripts/deploy-guard
+echo '{}' >package.json
+commit product
+: >"$NPM_LOG"
+run
+expect_code 0 "product passes"
+expect_out "PASS  6 deploy guard" "product passes"
+expect_out "PASS  7 node (npm ci, check, test)" "product passes"
+if [ "$(tr '\n' ';' <"$NPM_LOG")" = "ci --ignore-scripts --no-audit --no-fund;run check;test;" ]; then
+  ok
+else
+  not_ok "npm is run as ci --ignore-scripts, check, test"
+fi
+expect_clean "product passes"
+export GUARD_CODE=1
+fails "guard failure" "6 deploy guard"
+unset GUARD_CODE
+for call in ci "run check" test; do
+  export NPM_FAIL=$call
+  fails "npm $call failure" "7 node (npm ci, check, test)"
+done
+unset NPM_FAIL
+git rm --quiet scripts/deploy-guard
+commit "drop the guard"
+fails "guard script deleted" "6 deploy guard"
+PATH=$saved_path
 
 echo "ci-local tests (bash $BASH_VERSION): $passed checks passed, $failed failed"
 [ "$failed" -eq 0 ]

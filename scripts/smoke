@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# API smoke test of the deployed spectral-api (R-0003 §3.4, Task A). The log
+# never contains a response body, a view URL, a link id or the publish key.
+#
+# Env: E2E_PUBLISH_KEY, and either WRANGLER_OUTPUT_FILE_PATH (written by
+# 'wrangler deploy') or SMOKE_LOCAL_URL (http://127.0.0.1:PORT, for tests).
+set -u
+
+die() {
+  echo "smoke: FAIL: $*"
+  exit 1
+}
+
+[ -n "${E2E_PUBLISH_KEY-}" ] || die "E2E_PUBLISH_KEY is not set"
+
+if [ -n "${SMOKE_LOCAL_URL-}" ]; then
+  [[ $SMOKE_LOCAL_URL =~ ^http://127\.0\.0\.1:[0-9]+$ ]] || die "SMOKE_LOCAL_URL must be loopback"
+  api=$SMOKE_LOCAL_URL
+else
+  [ -f "${WRANGLER_OUTPUT_FILE_PATH-}" ] || die "no wrangler output file"
+  api=$(jq -r 'select(.type == "deploy" and .worker_name == "spectral-api") | .targets[]?' \
+    "$WRANGLER_OUTPUT_FILE_PATH" | grep -E '^https://spectral-api\.[a-z0-9-]+\.workers\.dev$')
+  # The key is only ever sent to our own Worker.
+  [[ $api =~ ^https://spectral-api\.[a-z0-9-]+\.workers\.dev$ ]] || die "deploy reported no single spectral-api workers.dev URL"
+fi
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/smoke.XXXXXX") || die "no temporary directory"
+trap 'rm -rf "$tmp"' EXIT
+(umask 077 && printf 'Authorization: Bearer %s\n' "$E2E_PUBLISH_KEY" >"$tmp/auth")
+
+status=''
+# request LABEL AUTH(yes|no) PATH [curl args...]: sets $status, body in $tmp/body.
+# Every response is checked for headers the API must never send.
+request() {
+  local label=$1 auth=$2 path=$3 args=()
+  shift 3
+  [ "$auth" = no ] || args=(-H "@$tmp/auth")
+  status=$(curl --silent --show-error --max-time 20 -o "$tmp/body" -D "$tmp/headers" -w '%{http_code}' \
+    -A 'spectral-plane-smoke/1' ${args[@]+"${args[@]}"} "$@" "$api$path") || die "$label: request failed"
+  if grep -qiE '^(access-control-[a-z-]+|set-cookie):' "$tmp/headers"; then
+    die "$label: response carries a forbidden header (Access-Control-* or Set-Cookie)"
+  fi
+}
+
+# want LABEL STATUS
+want() {
+  [ "$status" = "$2" ] || die "$1: status $status, want $2$(grep -o 'error code: [0-9]*' "$tmp/body" | head -n 1 | sed 's/^/ (/;s/$/)/')"
+}
+
+# check LABEL JQ_FILTER [FILE]: the JSON must satisfy the filter. Prints no data.
+check() {
+  jq -e "$2" "${3:-$tmp/body}" >/dev/null 2>&1 || die "$1: unexpected response body"
+  echo "smoke: ok: $1"
+}
+
+# A new version can take a few seconds to serve; wait for it, then no retries.
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+  request healthz no /healthz
+  [ "$status" = 200 ] && jq -e '.status == "ok"' "$tmp/body" >/dev/null 2>&1 && break
+  [ "$attempt" = 10 ] || sleep "${SMOKE_RETRY_SECONDS:-3}"
+done
+want healthz 200
+check healthz '.status == "ok"'
+
+view_url='^https://spectral-view\\.[a-z0-9-]+\\.workers\\.dev/a/[0-9a-z]{26}$'
+json=(-H 'Content-Type: application/json')
+mcp=("${json[@]}" -H 'Accept: application/json, text/event-stream' -X POST)
+publish='{"title":"[e2e] smoke http","html":"<!doctype html><p>smoke</p>"}'
+mcp_publish='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"publish_artifact","arguments":{"title":"[e2e] smoke mcp","html":"<!doctype html><p>smoke</p>"}}}'
+# The MCP reply is either JSON or one server-sent event.
+mcp_body() { sed -n 's/^data: //p;/^{/p' "$tmp/body" >"$tmp/mcp"; }
+
+request "HTTP publish" yes /v1/artifacts "${json[@]}" -X POST --data "$publish"
+want "HTTP publish" 201
+check "HTTP publish" ".version == 1 and (.viewUrl | test(\"$view_url\"))"
+id=$(jq -r .artifactId "$tmp/body")
+[[ $id =~ ^[0-9a-f-]{36}$ ]] || die "HTTP publish: bad artifactId"
+
+request "HTTP get" yes "/v1/artifacts/$id"
+want "HTTP get" 200
+check "HTTP get returns metadata and no view URL" '.createdBy == "e2e" and (has("viewUrl") | not) and (tostring | contains("/a/") | not)'
+
+request "MCP publish" yes /mcp "${mcp[@]}" --data "$mcp_publish"
+want "MCP publish" 200
+mcp_body
+check "MCP publish_artifact" ".result.isError == false and (.result.structuredContent.viewUrl | test(\"$view_url\"))" "$tmp/mcp"
+
+request "HTTP publish without a key" no /v1/artifacts "${json[@]}" -X POST --data "$publish"
+want "HTTP publish without a key" 401
+echo "smoke: ok: HTTP publish without a key is 401"
+
+request "MCP publish without a key" no /mcp "${mcp[@]}" --data "$mcp_publish"
+want "MCP publish without a key" 200
+mcp_body
+check "MCP publish without a key is refused" '.result.isError == true and .result.structuredContent.error.code == "unauthorized"' "$tmp/mcp"
+
+echo "smoke: PASS"
