@@ -4,7 +4,7 @@ task: T-0011
 title: INIT-003 increment 1 design and scoped Cloudflare deploy credentials
 author: architect
 date: 2026-12-02
-revision: 4 (founder direction: production only, feature flags via OpenFeature + PostHog)
+revision: 5 (verification r4 findings; FDN-014 recorded)
 status: design proposal (informs founder decisions; is not a decision)
 aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
 ---
@@ -21,6 +21,7 @@ aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
 | 3.1 | **Founder direction:** no manual approval gate. Every push to `main` deploys to prod automatically (AP-024). The required-reviewer and self-review gate is removed, along with the `plan` approval job. Kept: the `main`-only environment secret, the push-to-`main`-only trigger, the `ci-local` workflow guard, separate accounts, and checkout of the exact pushed commit. The residual risk is stated as founder-accepted, with compensating controls proposed (§3.2). Decision 3 is recorded as direction. Task D now verifies the branch restriction (§7). |
 | 3.2 | **Founder decisions recorded in §8 (2026-12-02).** Decision 3 changed the pipeline to staging, then e2e, then prod:<br>• `deploy.yml` with `deploy-dev` → `e2e` → `deploy-prod`, serialized, on the same SHA;<br>• a third token (CI staging) in a `main`-only GitHub environment `dev`;<br>• staging Workers, D1 and R2 in "speck - dev", separate from the agents' `-dev` resources;<br>• shared storage reach disclosed, with the e2e defined as a quality gate;<br>• the guard and Task D updated.<br>Also: resource names now carry an `-<env>` suffix, and a $1 budget alert is recommended. |
 | 4 | **Founder direction: production only.** This supersedes FDN-012 and the two-environment and staging designs of revision 3.2 and an uncommitted interim draft.<br>• Removed: the dev account, dev token, staging and `scripts/agent-deploy`.<br>• Agents never deploy.<br>• The pipeline is push to `main` → prod deploy → prod smoke/e2e → automatic rollback.<br>• Added §3.5: feature flags via OpenFeature and PostHog (provider, fail-closed evaluation, identifiers, targeting, lifecycle, keys, a leaked-key table, and what flags do not protect); e2e test data in prod; PostHog cost; Task E.<br>• §8 rewritten.<br>G1–G4, N1–N4 and the prod token design are unchanged. |
+| 5 | Changes from verification r4:<br>• **Rollback:** the guard now requires the rollback step, the version recording and the rerun guard. `scripts/deploy-rollback` rolls back every Worker changed in the run, including after a partial deploy, and Task D proves both Workers are restored using local fixtures. The smoke asserts that `Access-Control-Allow-*` (outside `/_sdk/`) and `Set-Cookie` are absent. A Worker rollback does not undo D1 or bound-resource changes.<br>• **Flags:** the cache bound is a 30-second TTL; `quotaLimited` and `errorsWhileComputingFlags` count as off and are not cached; a Task E matrix proves flags cannot change headers or authorization.<br>• **PostHog keys:** the flag-management key is a personal API key with `feature_flag:write` scoped to one project, because project secret keys are read-only. The flag billing limit does not cap event ingestion, so $0 limits are recommended for analytics and other ingesting products.<br>• **Reruns:** pending pushes and reruns are handled by the rerun guard.<br>• **FDN-014** recorded (decisions 11–13). |
 
 ## 0. Summary
 
@@ -364,6 +365,10 @@ This table covers the one deploy token (`spectral-prod-deploy`, "speck - prod").
 
 - **Trigger:** `on: push: branches: [main]` only. There is no `workflow_dispatch`, `pull_request_target`, `workflow_run` or tag trigger.
 - **Concurrency:** `concurrency: { group: deploy, cancel-in-progress: false }`. Pushes are serialized, so two deploys and their smoke tests never interleave.
+- **Pending pushes and reruns:**
+  - GitHub keeps at most one pending run per group: "any existing pending job or workflow in the same concurrency group will be canceled and the new queued job or workflow will take its place" [V: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax]. Intermediate commits pushed during a running deploy are therefore skipped, and the newest `main` is deployed next. That is intended.
+  - **Rerun guard:** step 0 of the job runs `git ls-remote origin refs/heads/main` (read-only, no token needed for a public repository). If the result is not `${{ github.sha }}`, the step exits **without deploying**, marks the run as skipped in the job summary, and returns success.
+  - A rerun of an old run, or a run that waited behind a newer push, can therefore never roll prod back to an older commit. Deliberate rollback is `wrangler rollback`, run only by the rollback step, or a revert PR.
 - **GitHub environment `production` (founder):**
   - **Deployment branches and tags:** "Selected branches and tags", with one rule matching exactly `main` and no tag rules. "The deployment branch or tag rule is matched against the GITHUB_REF of the workflow run" [V: https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments].
   - **No required reviewers** (decision 3).
@@ -379,14 +384,15 @@ This table covers the one deploy token (`spectral-prod-deploy`, "speck - prod").
      - publish over **HTTP** and over **MCP** (`publish_artifact`) with `E2E_PUBLISH_KEY`, getting a `viewUrl` each time;
      - fetch both view URLs: 200, the published bytes, and exactly the §1.5 security header set;
      - `HEAD` on one view URL and `GET` on an unknown `/a/…`: both carry the header set (G4);
-     - publishing without a key returns 401.
+     - publishing without a key returns 401;
+     - **forbidden headers are absent.** No API response and no `/a/*` response carries `Access-Control-Allow-Origin` or any other `Access-Control-Allow-*` header, and none carries `Set-Cookie`. CORS headers are allowed only on `/_sdk/*`, from Task C.
 
      Flags stay at their production values. The smoke covers the default (flags-off) path; flag-gated behaviour is tested separately by targeting the e2e principal (§3.5).
-  6. **Rollback** (`if: failure()`, only after step 4 has started): `wrangler rollback` each Worker to its recorded version id. Then fail the run.
+  6. **Rollback** (`if: failure()`, only after step 4 has started): `scripts/deploy-rollback` (Bash, FDN-008) compares each Worker's current version id with the one recorded in step 2. It runs `wrangler rollback` for **every Worker whose version changed in this run**. That covers a partial deploy where `api` deployed and `view` failed, as well as both Workers deployed and the smoke failing. It then verifies each Worker is back on its recorded version and fails the run.
 - **Failure behaviour:**
   - If a step before the deploy fails, nothing is deployed.
-  - If the deploy or the smoke fails, both Workers are rolled back and the run and commit status turn red.
-  - D1 migrations are **not** rolled back [V: rollbacks page, §3.2], which is why they must be expand-only.
+  - If the deploy (including a partial deploy) or the smoke fails, every Worker changed in the run is rolled back to its recorded version, and the run and commit status turn red.
+  - **A Worker rollback restores Worker code and config only.** It does **not** undo D1 migrations, or any change to bound resources (D1 rows, R2 objects, secrets). "Resources connected to your Worker will not be changed during a rollback" [V: rollbacks page, §3.2]. That is why migrations must be expand-only.
   - If the rollback itself fails, for example because Cloudflare refuses it [I], the run stays red and the executive escalates to the founder.
   - There is no retry or bypass path.
 - **Static guard in `ci-local`** (an offline Bash check, added in Task A). It fails if:
@@ -397,6 +403,8 @@ This table covers the one deploy token (`spectral-prod-deploy`, "speck - prod").
   - `deploy.yml` lacks the `concurrency` group above;
   - the checkout is not pinned to `github.sha`;
   - the smoke step is missing, or has `continue-on-error`;
+  - **the rollback step is missing**, is not `if: failure()`, does not run `scripts/deploy-rollback`, or has `continue-on-error`;
+  - the version-recording step (step 2) or the rerun guard (step 0) is missing, or either comes after the deploy step;
   - any step other than the rollback step uses `if: always()` or `if: failure()`;
   - any wrangler config name, D1 `database_name` or R2 `bucket_name` lacks the `spectral-` prefix (§2);
   - the security-header module (`withSecurityHeaders`) imports the flag client (§3.5).
@@ -430,7 +438,7 @@ Founder actions (decision 3):
 - **What actually enforces this:** text matching is best-effort. The control is that **no Cloudflare credential exists on the machine**: no token file, and no OAuth session after `wrangler logout`. Any deploy an agent attempts therefore fails closed. `wrangler login` would need the founder to complete OAuth in a browser.
 - **Founder:** run `wrangler logout` on this machine if you have ever logged in. OAuth is not granular [V, above].
 - `npm run dev` (local `wrangler dev`, local bindings) and `npm test` need no credential.
-- If decision 13 lets agents manage flags: allow `*scripts/agent-flags *`. The existing `posthog_*` MCP deny and `~/.config/spectral-plane/*` denies stay.
+- Decision 13 approved agent flag management, so allow `*scripts/agent-flags *`. The existing `posthog_*` MCP deny and `~/.config/spectral-plane/*` denies stay.
 
 ### 3.5 Feature flags: OpenFeature over PostHog (founder direction)
 
@@ -453,12 +461,25 @@ Releases are made safe by shipping new behaviour **off** behind a flag, then tur
   - evaluate only where a flag gates behaviour;
   - memoize per isolate, keyed by flag and distinct id, with a 30-second TTL;
   - set a hard timeout of 300 ms (`AbortSignal.timeout`).
+- **Cache semantics [R]:**
+  - Only a successful, complete evaluation is cached: 2xx, no `quotaLimited`, `errorsWhileComputingFlags: false`, and the flag present.
+  - A cached `true` stays on for at most the TTL, **30 seconds per isolate**, after the flag is turned off or deleted in PostHog. That bounds how long a revoked flag can stay on.
+  - The TTL is a constant, and Task E tests that an entry older than 30 seconds is re-evaluated.
+  - Failed evaluations are not cached. Each subsequent request re-evaluates under the 300 ms timeout and gets `false` until PostHog answers.
 - **Fail-closed default [R]:**
   - Every call site passes `false`, meaning new behaviour off, as the OpenFeature default.
-  - The provider returns the default and an error reason on timeout, non-2xx, a malformed response or a missing flag. Flag evaluation never throws into request handling.
-  - PostHog being unreachable or slow, or a PostHog billing limit being hit, therefore means **new behaviour off**, never an error page.
+  - The provider returns the default and an error reason, and never throws into request handling, on any of:
+    - a timeout or network error;
+    - a non-2xx response;
+    - a malformed response;
+    - a missing flag;
+    - **quota limiting** — "If your organization exceeds its feature flag quota, the /flags endpoint will return a modified response with quotaLimited", with empty `flags` [V: https://posthog.com/docs/api/flags];
+    - `errorsWhileComputingFlags: true` for that flag. PostHog sets this "if we didn't manage to compute some flags" [V: same page].
+  - PostHog being unreachable, slow or quota-limited, or a billing limit being hit, therefore means **new behaviour off**, never an error page.
   - Tested in Task E with a stubbed `fetch`.
-- **Never flagged:** `withSecurityHeaders()`, the CSP, link authorization and publish-key checks are never behind a flag. The `ci-local` guard enforces this for the header module (§3.4).
+- **Never flagged:** `withSecurityHeaders()`, the CSP, link authorization and publish-key checks are never behind a flag.
+  - The `ci-local` guard enforces this structurally for the header module (§3.4).
+  - Task E enforces it **behaviourally** with a test matrix over four states: flag on, flag off, PostHog unavailable, and quota-limited. In every state, the security header set (§1.5) and every authorization outcome (401 without a valid publish key; unknown or revoked link → identical 404) are byte-for-byte identical.
 
 **Identifiers sent to PostHog (minimised) [R]:**
 
@@ -508,14 +529,14 @@ There is no per-guest percentage rollout, because guests share one id. That is a
 | --- | --- | --- | --- |
 | **Project token** (public) | Flag evaluation by the Workers (remote `/flags`) | One project; the docs call it "safe to expose to users" [V: local-evaluation page] | Wrangler `vars` (not secret) in `spectral-api` and `spectral-view`, committed |
 | **Project secret API key**, `feature_flag:read` | Only if local evaluation is adopted later | Not created now | none |
-| **Flag-management key** | Creating, targeting and deleting flags, if agents manage flags (decision 13) | Prefer a **project secret API key** scoped to `spectral-plane` with only the flag read and write scopes. These keys are "scoped to a single project and only have the scopes you grant them", but they are in beta and "may not be available in your organization yet" [V: https://posthog.com/docs/api]. The fallback is a personal API key limited to the flag scopes; personal keys "can enable full access to your account" if over-scoped [V: same page], so the scopes must be restricted. | `~/.config/spectral-plane/posthog-flags.json` (0600, under the existing harness denies), used only through a wrapper `scripts/agent-flags` (FDN-007 pattern) with verbs `list`, `create` (always off), `target` and `delete`. **The PostHog MCP stays denied** (`posthog_*`). |
+| **Flag-management key** (decision 13) | Creating, targeting, rolling out and deleting flags | A **personal API key** with **only** `feature_flag:write` (which "lets it view, create, change, and delete the data" for flags [V: https://posthog.com/docs/api/scopes]). Its **access scope is restricted to the single project `spectral-plane`**: PostHog personal keys record "Whether the key applies organization-wide, to specific projects, or to all projects (unscoped)" [V: https://posthog.com/docs/api/personal-api-keys]. **Project secret API keys cannot be used:** they are documented only for "Feature flag local evaluation and remote config (feature_flag:read scope)" and a few other read scopes, not for flag writes [V: https://posthog.com/docs/api/project-secret-api-keys]. Because it is a personal key, it acts as the founder's user within those limits; personal keys "can enable full access to your account" if over-scoped [V: personal-api-keys page]. | The founder creates it at bootstrap (FDN-014). It is never pasted in chat, and is stored outside the repository at `~/.config/spectral-plane/posthog-flags.json` (0600), which agents cannot read (existing harness denies). It is used only through the wrapper `scripts/agent-flags` (the GitHub App key pattern, FDN-007), with verbs `list`, `create` (always off), `target`, `rollout` and `delete`. **The PostHog MCP stays denied** (`posthog_*`). |
 
 **If a PostHog key leaks:**
 
 | Key | A leaked key **can** | A leaked key **cannot** |
 | --- | --- | --- |
-| Project token | Evaluate the project's flags for any distinct id, which reveals flag keys and values. Send events into the project, polluting data and using free-tier volume, bounded by the billing limit (§6) [I]. | Create or change flags, read data through the private API, or touch Cloudflare |
-| Flag-management key | Create, retarget, roll out or delete flags. That can turn on unfinished but **already deployed and reviewed** code for everyone, or turn finished features off. Deleting a flag yields the fail-closed default (off). | Deploy or change code, bypass the header and authorization checks (never flagged), read Cloudflare data, or act outside its granted scopes and project [V: key scoping, above] |
+| Project token (effectively public: it is committed to a public repository) | Evaluate the project's flags for any distinct id, which reveals flag keys and values. **Send events into the project** (analytics, and other ingestion-billed products), polluting data and consuming free allowances. The **feature-flag billing limit does not cap this ingestion**. It is bounded only by each ingesting product's own billing limit (§6) [I, from per-product limits]. | Create or change flags, read data through the private API, or touch Cloudflare |
+| Flag-management key (personal, `feature_flag:write`, project `spectral-plane` only) | Create, retarget, roll out or delete flags in `spectral-plane`. That can turn on unfinished but **already deployed and reviewed** code for everyone, or turn finished features off. Deleting a flag yields the fail-closed default (off). | Read or change anything except feature flags, or act in any other project. "A request that needs a scope the key or app doesn't have fails" [V: scopes page], and the key's access scope is limited to one project [V: personal-api-keys page]. It also cannot deploy or change code, bypass header or authorization checks (never flagged, tested in Task E), or read Cloudflare data. |
 
 ## 4. DIS-006: UI SDK loading
 
@@ -599,6 +620,12 @@ The SDK is `@ui-sdk/web` (AP-013). Its artifact guide loads `<script type="modul
    - PostHog lets you "set billing limits for most of our products". When a limit is reached, "we will stop ingesting and processing your data so you are not charged over the set limit". The organization owner gets alert emails "at 80% and 100% of the limit" and "at 80% and 100% of the free allotment" [V: https://posthog.com/docs/billing/limits-alerts].
    - **Recommendation:** set the feature-flag billing limit to **$0** (or the lowest allowed) if a card is on file. Exceeding the free tier then stops evaluation, and the provider fails closed (§3.5), rather than charging.
    - Keep the automatic free-allotment alerts.
+5. **PostHog event ingestion through the public project token.**
+   - The flag billing limit does **not** cap this. Limits are set per product ("You'll need to do this for each of the products") [V: limits-alerts page].
+   - We send **no** events (§3.5). But the project token is public, since it is committed to a public repository, so anyone can send events to the project.
+   - **Recommendation:** set a **$0 billing limit on product analytics**, and on every other ingestion-billed product enabled for the organization (for example session replay and error tracking). Over-limit ingestion then stops rather than bills. "Logs custom retention can't have a billing limit" [V: limits-alerts page], so do not enable Logs for this project.
+   - A $0 limit is not unnecessary here: our own volume is zero, but the token is public. The limit costs nothing and bounds abuse.
+   - If the organization has no card on file, the free allowance applies regardless ("Same allowance whether or not you have a card on file" [V: https://posthog.com/pricing]). Whether charges are then impossible was not verified, so set the limits anyway.
 
 ## 7. Implementation plan (smallest first)
 
@@ -624,7 +651,11 @@ Acceptance criteria:
 9. The first push to `main` after merge deploys `spectral-api` to `spectral-api.<prodsub>.workers.dev`. The smoke test passes: `/healthz`, publish over HTTP and MCP, and a 401 without a key, with a descriptive User-Agent and no 1010 error. Record from the run whether D1 Write was needed (Q3).
 10. A cron unit test deletes only `created_by = 'e2e'` artifacts older than 24 hours.
 
-Rollback is checked locally: a stubbed failing smoke step drives the rollback step, in a workflow unit test or a dry run of the step script.
+11. `scripts/deploy-rollback.test.sh` (in `ci-local`, with a stubbed `wrangler`) covers three cases:
+    - with `spectral-api` deployed and the smoke failing, it is rolled back to its recorded version;
+    - with nothing deployed, no rollback is attempted;
+    - a stubbed rollback failure makes the script exit non-zero.
+12. The rerun guard is tested with a stubbed `git ls-remote`. When `main` has moved on, the job makes no deploy call and exits successfully.
 
 Needs from the founder: decisions 1, 2, 4 and 6, and the prod bootstrap (§8.8). No domain is needed.
 
@@ -681,9 +712,12 @@ Acceptance criteria:
 4. **The environment restriction is verified without using the prod secret:**
    - (a) `scripts/agent-gh api repos/Danwakeem/spectral-plane/environments/production` and its `deployment-branch-policies` show a custom branch policy whose only rule is `main` (type branch, no tags), and no required reviewers. No other environment exists.
    - (b) A run from a non-`main` ref that names `environment: production`, put on a throwaway branch by a test PR and never merged, is rejected by the branch policy before any step runs.
-5. **Rollback proven once in production:** a PR whose smoke deliberately fails. For example, the smoke asserts a sentinel header value that only this PR's build omits; it is merged and reverted under the executive's control. That run shows the rollback restored the recorded versions.
-   - *Alternative if the founder prefers not to break prod deliberately:* rely on the local rollback test from Task A.
-6. The dogfood artifact is published by an agent and viewed by the founder as a guest.
+5. **Both Workers restored after a partial failure, proven with local fixtures** (no deliberate production break). `scripts/deploy-rollback.test.sh` with a stubbed `wrangler` covers three cases:
+   - (a) `api` deployed and `view` failed: `api` is rolled back, and `view`, unchanged, is not touched;
+   - (b) both deployed and the smoke failed: **both** are rolled back, and each is verified on its recorded version;
+   - (c) the rollback of one Worker fails: the script still attempts the other and exits non-zero.
+6. The smoke asserts that forbidden headers are absent (`Access-Control-Allow-*` outside `/_sdk/*`, and `Set-Cookie` anywhere). A local fixture response carrying either makes the smoke fail.
+7. The dogfood artifact is published by an agent and viewed by the founder as a guest.
 
 **Task E: feature flags (OpenFeature over PostHog).** This runs after Task A, so Tasks B–D can ship behind flags.
 
@@ -693,15 +727,29 @@ Scope:
 - Per-isolate cache, a 300 ms timeout and a fail-closed default.
 - Distinct-id rules.
 - One real flag, `spectral-example`, gating a harmless behaviour, created off.
-- If decision 13 allows it, `scripts/agent-flags` and its offline test.
+- `scripts/agent-flags` (decision 13, approved) and its offline test. The test checks that the key is never printed, that `create` always creates the flag off, and that the wrapper refuses any project other than `spectral-plane`.
 
 Acceptance criteria:
 
-1. Under `@cloudflare/vitest-plugin`, all of these return the default (`false`) without throwing: PostHog timeout, 5xx, malformed JSON, an unknown flag, and a billing-limit response. The provider choice and the reason are recorded.
-2. A test asserts that the outgoing flag request contains only the project token, the flag key and the distinct id (`agent:<name>`, `e2e` or `guest`). It carries no link id, IP, User-Agent or cookie, and no `$feature_flag_called` event is sent.
-3. The `ci-local` guard fails if `withSecurityHeaders` imports the flag client.
-4. After merge, the smoke step passes with the flag off. Targeting `e2e` turns the gated behaviour on for the smoke principal only, as shown in a second run.
-5. A removal task for `spectral-example` is filed.
+1. Under `@cloudflare/vitest-plugin`, all of these return the default (`false`) without throwing, and none is cached:
+   - a PostHog timeout;
+   - a 5xx response;
+   - malformed JSON;
+   - an unknown flag;
+   - a `quotaLimited` response;
+   - `errorsWhileComputingFlags: true`.
+
+   The provider choice and the reason are recorded.
+2. **Cache bound:** a cached `true` is re-evaluated after 30 seconds. A test turns the flag off in the stub and asserts `false` once the TTL has passed, using an injected clock.
+3. **Flags cannot change security or authorization.** A matrix over flag on, flag off, PostHog unavailable and quota-limited asserts, for the API and the viewer, that these are identical in every state:
+   - the full security header set;
+   - the absence of forbidden headers;
+   - 401 without a valid key;
+   - identical 404s for unknown and revoked links.
+4. A test asserts that the outgoing flag request contains only the project token, the flag key and the distinct id (`agent:<name>`, `e2e` or `guest`). It carries no link id, IP, User-Agent or cookie, and no `$feature_flag_called` event is sent.
+5. The `ci-local` guard fails if `withSecurityHeaders` imports the flag client.
+6. After merge, the smoke step passes with the flag off. Targeting `e2e` turns the gated behaviour on for the smoke principal only, as shown in a second run.
+7. A removal task for `spectral-example` is filed.
 
 ### 7.1 Order
 
@@ -749,30 +797,27 @@ The order is A → E → B → C → D. Each is the smallest increment that keep
    | | Token `spectral-prod-deploy` (§3.2). |
    | | Attach `speck.page` to `spectral-view` at Task D. |
    | GitHub | Environment `production`: branch policy exactly `main`, no reviewers. Secrets: the prod token, `CLOUDFLARE_ACCOUNT_ID` and `E2E_PUBLISH_KEY`. |
-   | PostHog | Project `spectral-plane`. Its project token goes in wrangler `vars`. |
-   | | Feature-flag billing limit at $0, or the lowest allowed (§6). |
-   | | If decision 13 is yes: the flag-management key, saved to `~/.config/spectral-plane/posthog-flags.json`. |
+   | PostHog | Project `spectral-plane`. The founder supplies its public project token (`phc_…`), which goes in wrangler `vars`. |
+   | | Billing limits at $0, or the lowest allowed: **feature flags, product analytics, and every other ingestion-billed product** (§6). Do not enable Logs. |
+   | | The flag-management **personal API key**: scope `feature_flag:write` only, access scope limited to project `spectral-plane`. The founder saves it to `~/.config/spectral-plane/posthog-flags.json` (0600) and never pastes it in chat (decision 12). |
    | This machine | `wrangler logout` (decision 9). |
    | Evidence for Task A | The output of `GET /accounts/<id>/tags/resources?tag=project=spectral-plane`, pasted into the Task A PR by the founder. |
 9. **Harness rules and `wrangler logout`.**
-   - **Decided:** approved (§3.4). If decision 13 is yes, also allow `scripts/agent-flags`.
+   - **Decided:** approved (§3.4). Per decision 13, also allow `scripts/agent-flags`.
 10. **Toolchain and CI changes.**
     - **Decided:** approved (§5), including the `ci-local` Node step, the workflow guard and `deploy.yml` (§3.4).
-11. **The unused "speck - dev" account (new).**
-    - **Recommendation [R]:** the founder **deletes** it. It is unused, and an empty account is still surface area: a place where a token or a billing subscription could be created by mistake.
-    - If the founder keeps it, create no tokens, no R2 subscription and no resources in it.
-    - Agents cannot and will not touch it.
-12. **PostHog keys (new; founder approves).** Approve §3.5's key set:
-    - the public **project token** only, for evaluation;
-    - **no** project secret key, because local evaluation is not used.
-    - **Recommendation [R]:** approve.
-13. **Flag management by agents (new).** Options:
-    - (a) Agents create flags (always off) and target them at `e2e` and `agent:*` ids. The founder or the executive rolls out to 100%.
-    - (b) Agents also roll out to 100%.
-    - (c) Only the founder manages flags.
-
-    Under (a) and (b), agents use a project-scoped flag-management key through `scripts/agent-flags` (§3.5). The PostHog MCP stays denied.
-    - **Recommendation [R]:** (b). It fits AP-024 autonomy. A flag can only expose code that is already merged, reviewed and smoke-tested, and the fail-closed default limits a bad toggle to "feature off". Choose (a) if you want a human to decide each full rollout.
+11. **The unused "speck - dev" account.**
+    - **Decided (FDN-014):** delete it. This is a founder action, approved. Agents cannot and will not touch it.
+12. **PostHog keys.**
+    - **Decided (FDN-014):** the key set in §3.5 is approved.
+    - The founder supplies the public **project token** (`phc_…`), which may live in config.
+    - At bootstrap, the founder creates the flag-management **personal API key**: `feature_flag:write` only, access scope limited to project `spectral-plane`.
+    - It is never pasted in chat. It is stored outside the repository, where agents cannot read it (`~/.config/spectral-plane/posthog-flags.json`, under the existing harness denies), and used only through the `scripts/agent-flags` wrapper, the same pattern as the GitHub App key (FDN-007).
+    - No project secret key is created.
+    - The PostHog MCP stays denied.
+13. **Flag management by agents.**
+    - **Decided (FDN-014):** option (b), as recommended. Agents create flags (always off), target them, and roll them out fully, through that key and wrapper.
+    - A flag can only expose code that is already merged, reviewed and smoke-tested. The fail-closed default limits a bad toggle to "feature off", and flags never gate security headers or authorization (§3.5, tested in Task E).
 
 
 ## 9. Open questions
@@ -781,7 +826,7 @@ The order is A → E → B → C → D. Each is the smallest increment that keep
 - **Q3.** Does `wrangler deploy` with an account token that has per-Worker Editor and `CLOUDFLARE_ACCOUNT_ID` need anything else, for example to read account metadata? Is D1 Editor offered at product scope? Task A records both.
 - **Q6.** The Custom Domain permission discrepancy (§3.3). It can be settled only by Cloudflare or by an account test, which is outside this contract.
 - **Q7.** Do `@openfeature/server-sdk` and `@posthog/openfeature-node-provider` run in `workerd`, and does `posthog-node` emit `$feature_flag_called` events by default? Task E answers both; the thin provider is the fallback.
-- **Q8.** Are PostHog project secret API keys available in the founder's organization? They are in beta, "rolling out gradually". This decides which flag-management key decision 13 uses.
+- **Q8 (closed in revision 5):** project secret API keys do not support flag writes [V], so the flag-management key is a scoped personal API key (decision 12).
 - **Q9.** PostHog's per-request flag price above 1M/month was not fetched. It is irrelevant with a $0 billing limit.
 - **Q10.** Can `wrangler rollback` be refused, for example after binding changes? The rollbacks page lists "Limits" and "Bindings" sections that I did not read in full. Task A's rollback test records what happens.
 - **Closed in revision 2:**

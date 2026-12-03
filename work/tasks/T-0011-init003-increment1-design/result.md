@@ -1,8 +1,18 @@
 # T-0011 result: INIT-003 increment 1 design and scoped Cloudflare deploy credentials
 
-- Report: [`docs/research/R-0003-init003-increment1-design.md`](../../../docs/research/R-0003-init003-increment1-design.md), revision 4.
+- Report: [`docs/research/R-0003-init003-increment1-design.md`](../../../docs/research/R-0003-init003-increment1-design.md), revision 5.
 - Status: design proposal. The founder's decisions and directions of 2026-12-02 are recorded in R-0003 §8; everything else is a proposal.
 - Nothing was created on Cloudflare, GitHub or PostHog: no account access, token, `wrangler login`, deploy or DNS. No money was spent. No governance files were edited.
+
+## Revision 5: response to verification r4 (FAIL), and FDN-014
+
+| Finding | Change |
+| --- | --- |
+| **1** Rollback and smoke | The `ci-local` guard now requires the rollback step (`if: failure()`, running `scripts/deploy-rollback`, no `continue-on-error`), the version-recording step and the rerun guard, all before the deploy. `deploy-rollback` rolls back **every Worker changed in the run**, so a partial deploy (api deployed, view failed) is covered. Task D proves both Workers are restored using local stub fixtures; it no longer deliberately breaks prod. The smoke asserts that `Access-Control-Allow-*` (outside `/_sdk/*`) and `Set-Cookie` are absent. The report restates that a Worker rollback does not undo D1 migrations or bound-resource changes. |
+| **2** Flags vs. security | A Task E matrix (flag on, off, PostHog unavailable, quota-limited) proves the security headers, forbidden-header absence, 401s and identical 404s are unchanged in every state. `quotaLimited` (documented) and `errorsWhileComputingFlags` count as off and are never cached. A cached `true` lasts at most 30 seconds per isolate, tested with an injected clock. |
+| **3** PostHog keys | Project secret keys support only read scopes such as `feature_flag:read`, not flag writes [V]. The flag-management key is therefore a **personal API key**, with `feature_flag:write` only and its access scope limited to project `spectral-plane` [V: scopes and personal-key docs]. The flag billing limit does **not** cap event ingestion through the public token. Because the token is public, the report recommends $0 limits on product analytics and every other ingestion-billed product, and not enabling Logs, which can't have a limit [V]. |
+| Suggestion | The rerun guard (`git ls-remote` against `main`) stops a rerun or a stale queued run from rolling prod back to an older commit. Concurrency semantics are cited: one pending run per group, and newer runs replace older ones. |
+| FDN-014 | Recorded in §8: 11, delete "speck - dev" (founder action); 12, key set approved (the founder supplies `phc_…` and creates the scoped personal key, never pasted in chat, stored outside the repository, used only via `scripts/agent-flags`; the PostHog MCP stays denied); 13, option (b) approved. |
 
 ## Revision 4: production only, with feature flags (founder direction)
 
@@ -93,14 +103,12 @@ The latest direction is **production only**, with feature flags. It supersedes F
 8. **Decided:** a neutral subdomain. The bootstrap checklist, now including tagging and PostHog setup, is in R-0003 §8.8.
 9. **Decided:** harness rules and `wrangler logout`.
 10. **Decided:** toolchain and CI changes.
-11. **New, founder action:** what to do with "speck - dev". Recommended: delete it.
-12. **New, founder approval:** PostHog keys. Only the public project token is needed for evaluation; no secret key is needed.
-13. **New:** flag management by agents.
-    - (a) Agents create flags (off) and target them at e2e and agent ids.
-    - (b) Agents also roll out to 100%.
-    - (c) Founder only.
-
-    Recommended: (b), via a project-scoped key and `scripts/agent-flags`. The PostHog MCP stays denied.
+11. **Decided (FDN-014):** delete "speck - dev". This is a founder action.
+12. **Decided (FDN-014):** the PostHog key set.
+    - The founder supplies the public project token (`phc_…`, kept in config).
+    - The founder creates the flag-management personal API key: `feature_flag:write`, project `spectral-plane` only. It is never pasted in chat, stored outside the repository where agents can't read it, and used only via `scripts/agent-flags`.
+    - The PostHog MCP stays denied.
+13. **Decided (FDN-014):** option (b). Agents create flags and roll them out fully, through that key and wrapper.
 
 
 ## Proposals (for the executive; not applied)
@@ -116,7 +124,7 @@ The latest direction is **production only**, with feature flags. It supersedes F
 - **Q3:** does a per-Worker Editor deploy need anything else, and is D1 Editor offered at product scope?
 - **Q6:** the Custom Domain permission discrepancy.
 - **Q7:** do the OpenFeature SDK and the PostHog provider run in `workerd`, and does the SDK emit flag-called events by default?
-- **Q8:** are PostHog project secret API keys available in the founder's organization?
+- **Q8 (closed):** project secret keys can't write flags, so the flag-management key is a scoped personal key.
 - **Q9:** what is PostHog's per-request flag price above 1M/month? Irrelevant with a $0 limit.
 - **Q10:** can `wrangler rollback` be refused, for example after binding changes?
 
