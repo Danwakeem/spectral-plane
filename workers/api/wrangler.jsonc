@@ -9,7 +9,7 @@
     {
       "binding": "DB",
       "database_name": "spectral-prod",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "07ee53db-49de-49d3-88de-391c5c5a160c",
       "migrations_dir": "migrations"
     }
   ],
