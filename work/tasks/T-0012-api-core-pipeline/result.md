@@ -130,10 +130,10 @@ For the executive to record: whether D1 Write was needed and anything else the t
 
 - **Nothing has run against real Cloudflare or GitHub's deploy workflow.** Wrangler's flags, `--json` output and output file format were read from the 4.170.0 source, not executed. Rollback and record are tested with a stub.
 - `npm run dev` was not run (agents are denied Wrangler).
-- Cancelling a run, or the 20-minute job timeout, skips `rollback` (`failure()` is false on cancellation).
+- Cancelling a run, or the job timeout, skips `rollback` (`failure()` is false on cancellation). (The limit was 20 minutes in round 1; see Round 3.)
 - Rolling back the first deploy returns to the placeholder Worker.
 - Wrangler may ask to confirm a rollback when secrets changed; non-interactive behaviour is unverified. `deploy-rollback` verifies the version afterwards and fails if it did not move.
-- The guard checks workflows, configs and package scripts. It does not constrain the contents of the scripts `deploy.yml` calls (tests cover those), cannot protect against a PR that edits the guard, and checks only direct imports for the header-module rule (the module arrives in Task B).
+- The guard checks workflows, configs and package scripts. It does not constrain the contents of the scripts `deploy.yml` calls (tests cover those), cannot protect against a PR that edits the guard, and, in round 1, checked only direct imports for the header-module rule (**superseded**: see Round 3).
 - `npm audit` reports 4 high findings, all `ws` through `miniflare` in dev tooling (`wrangler`, `@cloudflare/vitest-plugin`). The suggested fix is a breaking downgrade; not applied.
 - The smoke retries only `/healthz` while a new version propagates; a slow edge could still serve the old version to a later check and cause a rollback.
 
@@ -196,7 +196,78 @@ ci-local: PASS
 
 ### Limitations of the new checks
 
+**Superseded for the header-module rule by Round 3.**
+
 - The header-module check identifies the flag client by name (`flag`, `openfeature`, `posthog` in a specifier). It follows relative and `@spectral/*` imports, **not** path aliases, `#` subpath imports or third-party packages' own dependencies. A flag client under a neutral name is caught only if it imports OpenFeature or PostHog; one that calls PostHog with `fetch` alone, under a neutral name, is not.
 - It finds the header module by a definition or alias named `withSecurityHeaders`; object method shorthand is not recognised.
 - It can over-report: any matching quoted string in the header module's import graph fails it.
 - Config selection is checked on `package.json` scripts and `deploy.yml` command lines, not inside other scripts those call.
+
+## Round 3 (after the round 2 verdict `fail`)
+
+Verified code head: `5684682`.
+
+### B2: the header check is now an allowlist
+
+**Task A ships no `withSecurityHeaders` module** (the viewer is Task B), so there is no real module to run a passing case against. The guard instead fixes where it must live, and the passing fixture uses that layout.
+
+- `withSecurityHeaders` lives in `workers/view/src/security-headers.ts`. Any other non-test source file that names it must import it from there on one line, so it cannot be defined elsewhere.
+- The import allowlist, kept in `scripts/deploy-guard`, is one file: `workers/view/src/header-constants.ts`. Nothing external is allowed.
+- That module and everything it imports must satisfy all of:
+  - only printable ASCII, tabs and newlines;
+  - no backslashes, so no escape sequences anywhere;
+  - no template literals;
+  - every line using the word `import`, `require` or `from` is exactly `import|export [type] { names } from "./relative";`, so there is no `import()` or `require()` at all. Only `//` lines without `*/` are skipped;
+  - each dependency is on the allowlist, is a regular file, and no other file can answer the same specifier.
+- The name check (`flag`, `openfeature`, `posthog` in a specifier) is kept.
+
+Fixtures (`deploy-guard.test.sh`): the passing layout with a caller that also uses flags; concatenated `import()`; Unicode-escaped specifier (asserted on disk); import outside the allowlist; transitive import, re-export and dynamic `import()` outside it; 14 non-canonical forms; flag names; template literal; non-ASCII and CR bytes; shadowing and symlinked files; definitions elsewhere.
+
+**What Task B must do:** use those two paths, or change the guard in the same PR. Write the header module without template literals or backslashes, and without the words `import`, `require` or `from` in strings or trailing comments. Pass anything environment-dependent, such as the artifact origin, in as an argument.
+
+**What it does not cover:** a flag value passed in by a caller or read from a global is not an import (Task E's behavioural matrix covers that). It does not prove the viewer actually uses this module (Task B's header tests do). A caller that deliberately fakes the canonical import line inside a comment could still define its own function.
+
+### Rollback window
+
+Every step in `deploy-prod` now has `timeout-minutes`, and `deploy-guard` computes the budget from the file:
+
+| Step | Cap (min) |
+| --- | --- |
+| `checkout` | 2 |
+| `fresh` | 1 |
+| `skipped-note` | 1 |
+| `setup-node` | 3 |
+| `install` | 5 |
+| `checks` | 2 |
+| `record` | 2 |
+| `migrate` | 3 |
+| `deploy_start` | 1 |
+| `deploy` | 5 |
+| `smoke` | 5 |
+| **through `smoke`** | **30** |
+| `rollback` | 5 |
+
+`30 + 5 = 35` minutes of caps, plus a 2-minute margin, is `37 <= 40`, the job's `timeout-minutes` (was 35). The guard requires `sum through smoke + rollback cap <= job limit - 2`. `skipped-note` never runs in the same run as the later steps; it is counted anyway, which only makes the check stricter.
+
+Fixtures: each of the 11 steps with its cap removed; a computed cap; job limits 36, 35 and 20; limit 37 reports no budget error; a raised pre-rollback cap and a raised rollback cap; no job limit.
+
+This bounds ordinary failures and step timeouts. It does not help after cancellation, runner loss or a Cloudflare failure, and whether 5 minutes is enough for the up to three Wrangler calls per Worker has not been measured.
+
+### Output
+
+`scripts/ci-local` at `5684682`, exit 0 (it warns about the untracked `verification.md`):
+
+```text
+agent-identity tests (bash 5.3.20(1)-release): 203 checks passed, 0 failed
+ci-local tests (bash 5.3.20(1)-release): 127 checks passed, 0 failed
+deploy-guard.test: 267 passed, 0 failed
+deploy-preflight.test: 10 passed, 0 failed
+deploy-rollback.test: 14 passed, 0 failed
+fresh.test: 8 passed, 0 failed
+work-check tests (bash 5.3.20(1)-release): 168 checks passed, 0 failed
+ Test Files  3 passed (3)
+      Tests  57 passed (57)
+ci-local: PASS
+```
+
+The reviewer's visited-set suggestion (cycles revisited under growing paths) no longer applies: paths are normalized and only allowlisted files are followed.
