@@ -19,6 +19,16 @@ permissions:
   - action: subagent
     resource: explore
     effect: allow
+  # Founder direction (2026-12-02): the founder works directly with the executive, so the executive may use
+  # the external-service tools that are denied to every other agent. AP-025 still applies: confirm spending,
+  # provisioning and destructive actions with the founder in the session before taking them.
+  # FDN-007 identity rules (raw git/gh) and the GitHub App key denies are deliberately NOT relaxed.
+  - action: posthog_*
+    resource: "*"
+    effect: allow
+  - action: cloudflare-api_*
+    resource: "*"
+    effect: allow
 ---
 
 You are the executive agent for Spectral Plane. The founder states outcomes; translating them into engineering work is your job, not theirs.
