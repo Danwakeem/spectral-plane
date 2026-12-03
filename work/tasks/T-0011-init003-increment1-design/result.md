@@ -4,6 +4,14 @@
 - Status: design proposal for founder approval. Nothing in it is a decision.
 - Nothing was created on Cloudflare or GitHub: no account access, token, `wrangler login`, deploy or DNS. No money was spent. No governance files were edited.
 
+## Revision 3: response to verification r2 (FAIL; B1 closed)
+
+| Finding | Change |
+| --- | --- |
+| **B2** Prod credential gate | The GitHub environment `production` now has the **founder as the only required reviewer**, with prevent self-review on. Deployment branches are exactly `main` with no tags. The trigger is push to `main` only; the workflow has no `workflow_dispatch`, `pull_request_target`, `workflow_run` or tag trigger. GitHub documents that a job "cannot access environment secrets until one of the required reviewers approves it". A secret-free `plan` job shows the founder the SHA and the diff of every input that runs with the credential (workflows, `package.json` and lockfile, wrangler configs, migrations, source), plus the wrangler version. The deploy job checks out exactly that SHA. The report states exactly what one approval covers. An offline `ci-local` guard pins the workflow shape. Task D verifies the gate without releasing the secret: environment settings via the API, guard fixtures, and a first run stopping at "Waiting for review". |
+| **B3** G3 scope | G3 now covers only the enumerated mechanisms that are tested. New **N4** covers WebRTC and any other connectivity outside `connect-src`. CSP3 defines a `webrtc` directive, but MDN's browser-compat data has no entry for it, so `webrtc 'block'` is sent as hardening that nothing relies on. Decision 7 now covers accepting N1–N4. Task B pins the observed WebRTC behaviour. |
+| Suggestions | G4 is scoped to Worker-generated responses; edge or platform error pages cannot carry artifact bytes. The G1 probe in Task B is now a **navigation**, asserting the request arrived with no `Authorization` or `Cookie` header and got 401. N3 now says only that the application does not log `/_sdk/` request data. The token table now says "no direct management access" to other Workers. |
+
 ## Revision 2: response to verification r1 (FAIL)
 
 | Finding | Change |
@@ -24,11 +32,11 @@
 
 1. **Two accounts:** prod is the existing account with speck.page, dev is new. Recommended. If the prod account holds other storage, it is within the prod token's reach.
 2. **Approve the two tokens:** Workers Editor on named Workers, plus D1 Editor (or D1 Write), 90 days, no zone, user, billing, member or token permissions.
-3. **Prod deploys from CI only:** a GitHub environment `production` (`main`-only), plus founder-only review of `.github/workflows/**`.
+3. **Every prod deploy is gated on founder approval.** The GitHub environment `production` needs: the founder as the only required reviewer; prevent self-review on; deployment branches exactly `main` with no tags; the token stored only as that environment's secret. Prod deploys trigger on push to `main` only. The trade-off is that every prod deploy waits for the founder.
 4. **R2 subscription checkout in both accounts** (billing exposure), or a D1-only stopgap.
 5. **Prod API origin:** `spectral-api.<prodsub>.workers.dev` now; a second domain before increment 3.
 6. **Per-agent publish keys in increment 1.** Recommended: yes.
-7. **Accept residual navigation egress (N1–N3) for increment 1.** Recommended: accept.
+7. **Accept residual egress through navigation and WebRTC (N1–N4) for increment 1.** Recommended: accept.
 8. **Dashboard bootstrap:** the subdomains, the named Workers, D1 and R2 in each account; attach speck.page at Task D.
 9. **Harness rules** (R-0003 §3.4), and `wrangler logout`.
 10. **Toolchain and CI changes** (Node step, `deploy-prod.yml`).

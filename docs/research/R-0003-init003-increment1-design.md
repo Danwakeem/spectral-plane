@@ -4,7 +4,7 @@ task: T-0011
 title: INIT-003 increment 1 design and scoped Cloudflare deploy credentials
 author: architect
 date: 2026-12-02
-revision: 2 (after T-0011 verification r1)
+revision: 3 (after T-0011 verification r2)
 status: design proposal (informs founder decisions; is not a decision)
 aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
 ---
@@ -17,6 +17,7 @@ aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
 | --- | --- |
 | 1 | First design. Verification failed for three reasons: (B1) it missed per-Worker account tokens and understated what a legacy token can do; (B2) one credential reached prod from unreviewed dev code; (B3) it overstated guest-data isolation. |
 | 2 | B1: per-Worker **Editor** tokens (§3.1) and a corrected leak table (§3.3). B2: separate dev and prod **accounts**; the prod credential exists only in a `main`-only GitHub environment (§3.2, §3.4). B3: narrowed guarantees, a list of what is not guaranteed, the sandbox reduced to `allow-scripts`, a fail-closed header invariant, and test requirements (§1.5, §7). Also: R2 checkout and D1 `batch` atomicity are now documented (old Q1 and Q4 closed); link minting is reconciled with hash-only storage (§1.4). |
+| 3 | B2: the prod secret is released only after the **founder approves each deployment** as a required reviewer on the GitHub environment. The trigger is push to `main` only, the branch rule is exactly `main`, and the checkout is immutable. The design states exactly what the founder approves, and Task D checks the protection without a real secret (§3.2, §3.4). B3: G3 now covers only the listed, tested mechanisms. WebRTC is disclosed as N4, with `webrtc 'block'` added as an unrelied-on hardening. Suggestions: G4 is scoped to Worker-controlled responses; the API probe in Task B is now a navigation; N3 and the "any other Worker" wording are clarified. |
 
 ## 0. Summary
 
@@ -33,11 +34,11 @@ aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
   | Credential | Workers | Lives | Runs |
   | --- | --- | --- | --- |
   | Dev | Editor on `spectral-api-dev`, `spectral-view-dev` | Locally, used through `scripts/agent-deploy` | Worktree code |
-  | Prod | Editor on `spectral-api`, `spectral-view` | **Only** as a secret of a GitHub environment that only `main` can use | Merged code |
+  | Prod | Editor on `spectral-api`, `spectral-view` | **Only** as a secret of the GitHub environment `production`. It is released only after the **founder approves that deployment**. | Merged code at the SHA the founder approved |
 
   No credential is account-wide over Workers. Neither can create or delete Workers, and neither has zone, DNS, billing, member or token permissions.
-- **Isolation, stated narrowly (§1.5).** Artifact pages get **no API authority**. They cannot read other origins' data, and they have **no fetch, XHR, WebSocket, beacon, form, frame, popup or worker channel**. They **can still navigate themselves**, and a navigation can carry data out: anything the page holds, including what a guest types into it. Increment 1 accepts this (decision 7) because artifacts hold only what the publisher put in them, and the platform injects nothing.
-- **Fail-closed invariant:** every viewer response that is not an SDK asset (200, 404, 405, 500, HEAD) carries the full security header set. Tasks B and C test navigation, routing and failure paths explicitly.
+- **Isolation, stated narrowly (§1.5).** Artifact pages get **no API authority**. They cannot read other origins' data. The enumerated, tested channels are blocked: fetch, XHR, WebSocket, EventSource, beacon, ping, form, frame, popup and worker. Two channels remain open: **self-navigation** and **WebRTC**, which `connect-src` does not govern. Either can carry out anything the page holds, including what a guest types into it. Increment 1 accepts this (decision 7) because artifacts hold only what the publisher put in them, and the platform injects nothing.
+- **Fail-closed invariant:** every Worker-generated viewer response that is not an SDK asset (200, 404, 405, 500, HEAD) carries the full security header set. Tasks B and C test navigation, routing and failure paths explicitly.
 - **DIS-006:** self-host pinned `@ui-sdk/web` under `/_sdk/` as static assets, with no redirects (`html_handling: "none"`), a file-type allow-list, and `Access-Control-Allow-Origin: *` on `/_sdk/*` only.
 - **Cost:** about **$0.85/month** (the approved domain). R2 needs a subscription checkout in each account first (decision 4).
 
@@ -170,7 +171,7 @@ Content-Security-Policy: sandbox allow-scripts; default-src 'none';
   script-src 'unsafe-inline' https://<artifact-origin>/_sdk/; style-src 'unsafe-inline' https://<artifact-origin>/_sdk/;
   img-src data: blob: https://<artifact-origin>/_sdk/; font-src data: https://<artifact-origin>/_sdk/;
   media-src data: blob:; connect-src 'none'; form-action 'none'; frame-src 'none'; worker-src 'none';
-  object-src 'none'; base-uri 'none'; frame-ancestors 'none'
+  object-src 'none'; base-uri 'none'; frame-ancestors 'none'; webrtc 'block'
 Referrer-Policy: no-referrer
 X-Content-Type-Options: nosniff
 X-Robots-Tag: noindex, nofollow
@@ -189,16 +190,17 @@ The CSP is one header line, wrapped here for reading.
 | --- | --- | --- |
 | G1 | **No API authority.** An artifact cannot make a request that the API treats as authenticated. | The API authenticates only with a bearer header held by agent clients. Browsers never attach it automatically. No cookies exist for any Spectral host, and the API never sets them. A navigation or request to the API from an artifact is therefore anonymous. |
 | G2 | **No reading of other data.** The artifact cannot read cookies or storage of the artifact origin, other artifacts, or API responses. | Opaque origin. No ACAO on `/a/*` or the API. Unguessable link ids. |
-| G3 | **No programmatic network channel.** fetch, XHR, WebSocket, EventSource, `sendBeacon` and `<a ping>` are blocked by `connect-src 'none'`. Form submission is blocked by `form-action 'none'`. Frames are blocked by `frame-src 'none'` and `frame-ancestors 'none'`. Workers are blocked by `worker-src 'none'`. Popups are blocked because `allow-popups` is absent. Subresources are limited to `/_sdk/`, `data:` and `blob:`. | CSP and sandbox |
-| G4 | **Fail-closed headers.** No response from `spectral-view` other than `/_sdk/*` lacks the header set above. This covers 200, 404, 405, 500 and HEAD. Non-200 bodies are fixed text, never artifact bytes. | One `withSecurityHeaders()` wrapper around the whole handler, including the top-level `catch` (§7 Task B tests) |
+| G3 | **These enumerated mechanisms are blocked, and Task B tests each one. This is not a claim that no other channel exists (see N4).** fetch, XHR, WebSocket, EventSource, `sendBeacon` and `<a ping>` are blocked by `connect-src 'none'`. Form submission is blocked by `form-action 'none'`. Frames are blocked by `frame-src 'none'` and `frame-ancestors 'none'`. Workers are blocked by `worker-src 'none'`. Popups are blocked because `allow-popups` is absent. Subresources are limited to `/_sdk/`, `data:` and `blob:`. | CSP and sandbox |
+| G4 | **Fail-closed headers on Worker-controlled responses.** No response *generated by the `spectral-view` Worker* lacks the header set above. This covers 200, 404, 405, 500 and HEAD; `/_sdk/*` static assets are excluded. Non-200 bodies are fixed text, never artifact bytes. Platform or edge failures (Cloudflare error pages when the Worker does not run) are outside G4. They cannot carry artifact bytes, because artifact bytes exist only in R2 and reach a response only through Worker code [I, from the architecture]. | One `withSecurityHeaders()` wrapper around the whole handler, including the top-level `catch` (§7 Task B tests) |
 
 **What it does not guarantee:**
 
 - **N1: top-level self-navigation.** Script can set `location`, `<meta http-equiv=refresh>` is not blocked when scripts are allowed, and a guest can click a link. Any of these can carry data in a URL to any server. CSP has no navigation directive the design can rely on [I]. Exfiltratable data is **whatever the page holds**: its own source and link, browser fingerprint data, and **anything a guest types or pastes into it**.
 - **N2: resource hints and DNS prefetch.** CSP source lists govern prefetch and preconnect, but browser DNS-prefetch behaviour varies. The design does not rely on them as a boundary.
-- **N3: requests into `/_sdk/`.** These can carry data in the path or query string, but only to our own static assets. They are not logged (§1.4 rule), and the path space never redirects (§4).
+- **N3: requests into `/_sdk/`.** These can carry data in the path or query string, but only to our own static assets. The application does not log `/_sdk/` request data, though Cloudflare's provider-layer telemetry may still record requests [I]. The path space never redirects (§4).
+- **N4: WebRTC and other connectivity outside `connect-src`.** CSP3 treats WebRTC separately: "The webrtc directive restricts whether connections may be established via WebRTC", with `'allow'` or `'block'` [V: https://w3c.github.io/webappsec-csp/#directive-webrtc]. `connect-src 'none'` does not cover it, and neither does blocking camera or microphone. MDN's browser-compat data for CSP lists no `webrtc` entry [V: https://github.com/mdn/browser-compat-data/blob/main/http/headers/Content-Security-Policy.json, retrieved 2026-12-02], so browser support is not established. The policy sends `webrtc 'block'` as hardening, but **nothing relies on it**. An artifact script may still be able to open ICE/STUN/TURN connections, or a data channel, and send out anything the page holds. G1 does not depend on this: a WebRTC peer receives no Spectral credentials. Any other browser connectivity not governed by the directives in G3 falls under N4 too.
 
-**Increment 1 decision (decision 7) [R]: accept N1–N3.**
+**Increment 1 decision (decision 7) [R]: accept N1–N4.**
 
 - Increment 1 artifacts are public-by-link pages that contain only what their publisher put in them.
 - The platform puts nothing else into an artifact document: no cookies, tokens, guest identity or platform data.
@@ -276,8 +278,8 @@ Agents never need Workers Admin.
 | Zone, user, billing, members, tokens | none | none |
 | Expiry | 90 days | 90 days |
 | IP filter | none | none (GitHub-hosted runners have no fixed IP [A]) |
-| Where it lives | `~/.config/spectral-plane/cloudflare-dev.json` (0600), already covered by the harness denies on `~/.config/spectral-plane/*` | **Only** in the GitHub environment `production`. Its deployment branch policy allows `main` only. It is never on the founder's machine and never in agent context. |
-| Who runs code with it | `scripts/agent-deploy` running **worktree** code, which is unreviewed | `.github/workflows/deploy-prod.yml` on push to `main`, running **merged** code that has passed `ci-local` and review |
+| Where it lives | `~/.config/spectral-plane/cloudflare-dev.json` (0600), already covered by the harness denies on `~/.config/spectral-plane/*` | **Only** in the GitHub environment `production`, which has the founder as **required reviewer** (§3.4). It is never on the founder's machine and never in agent context. |
+| Who runs code with it | `scripts/agent-deploy` running **worktree** code, which is unreviewed | The gated job of `.github/workflows/deploy-prod.yml`. It runs only after the founder approves that run, at the exact commit SHA the founder reviewed. |
 | Reaches | the dev account only | the prod account only |
 
 Both have a 90-day expiry. The founder rotates them by creating a new token, swapping the file or secret, and revoking the old one.
@@ -286,9 +288,17 @@ Both have a 90-day expiry. The founder rotates them by creating a new token, swa
 
 - Any worktree process running as the same OS user can read any file that user can read.
 - A local prod token file would therefore be reachable by the dev path's npm packages, which is exactly the B2 exposure.
-- Keeping the prod secret in a branch-restricted GitHub environment means worktree code never runs where the prod secret exists. Pull-request workflows cannot reach it, because the environment allows `main` only [A: standard GitHub environment behaviour; the founder confirms when creating it].
+- A branch rule alone is not enough:
+  - It filters refs, not triggers. GitHub warns that privileged `pull_request_target` and `workflow_run` jobs "when used with the checkout of an untrusted pull request, expose the repository to security compromises" [V: https://docs.github.com/en/actions/reference/security/secure-use].
+  - Code merged to `main` includes much more than workflow YAML: the lockfile, `package.json`, wrangler configs, migrations and source all run with the token.
+  
+  Reviewing workflow files would not cover those inputs. The gate is therefore a **founder approval of every prod deployment, made before the secret is released** (§3.4).
 
-**The remaining path is through `main` itself.** An agent merges its own PRs (FDN-001), so a reviewed-but-malicious workflow change could exfiltrate the prod secret. Decision 3 adds founder-only review of `.github/workflows/**` (CODEOWNERS plus a ruleset). That control is repository administration, which is the founder's (FDN-005/007).
+**What protects the prod secret:**
+
+- **Founder approval.** "If the environment requires approval, a job cannot access environment secrets until one of the required reviewers approves it" [V: https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments]. The founder is the only required reviewer. The bot is not a reviewer and cannot approve.
+- **No self-approval.** "Prevent self-review" is enabled: "users who initiate a deployment cannot approve the deployment job" [V: same page].
+- **Admin-only settings.** Environment settings are repository administration, which the bot lacks (FDN-005/007). Agents cannot change the gate, and agents never use `--admin`.
 
 **Residual risk of the dev credential, disclosed for approval.** Worktree code can read the dev token and use its full power inside the dev account: dev Workers, dev D1 and dev R2. The dev account holds only test data and `workers.dev` hosts on a different site from prod.
 
@@ -298,12 +308,12 @@ The two tokens are symmetric, each within its own account. For prod, "attached d
 
 | A leaked token **can** | A leaked token **cannot** |
 | --- | --- |
-| Update, deploy, roll back, **rename** and change settings of **its two named Workers** [V: Editor]. Prod: serve attacker HTML on `speck.page` through `spectral-view`, the most serious impact. Renaming would break the `workers.dev` hostnames. | Create or delete Workers, or touch **any other Worker** in the account [V: Editor, per-Worker scope] |
+| Update, deploy, roll back, **rename** and change settings of **its two named Workers** [V: Editor]. Prod: serve attacker HTML on `speck.page` through `spectral-view`, the most serious impact. Renaming would break the `workers.dev` hostnames. | Create or delete Workers, or **manage** any other Worker in the account directly: no API access to its code, settings or deployments [V: Editor, per-Worker scope]. Code it deploys may still interact with other Workers at runtime, through service bindings or plain HTTP. |
 | Through code it deploys, reach **at runtime** any D1 database, R2 bucket's objects, KV namespace or other bindable resource **in that account** [V: bindings need no permission]. It cannot administer buckets or namespaces that way [I]. | Reach **another account** (the account boundary) |
 | Read the **plaintext of existing secrets** (`PUBLISH_KEY_HASHES`) by deploying code that keeps the binding and prints it. The secrets API returns only name and type, but secrets are runtime bindings [I, per reviewer citation of https://developers.cloudflare.com/workers/configuration/secrets/]. It can also overwrite secrets. | Change the account's `workers.dev` **subdomain**. Subdomain Update accepts only "Workers Admin" or "Workers Scripts Write" [V: https://developers.cloudflare.com/api/resources/workers/subresources/subdomains/methods/update/]. This is a change from revision 1, where the legacy token *could*. |
 | Run any SQL on, and (with legacy D1 Write) create or delete, **any D1 database in that account** [V: query API accepts D1 Write; Edit is CRUDL]. That exposes artifact metadata and link *hashes*, not working links (§1.4). | Change **DNS** or zone settings, create ordinary zone **routes**, or touch the Registrar or SSL/WAF. These need separate zone permissions such as DNS Write and Workers Routes Write, which neither token has [V: permissions reference]. |
 | Cause **usage charges** in its account, if R2 has been subscribed (decision 4) or Workers Paid is enabled: a hostile Worker can generate billable R2 operations or requests [I]. On Workers Free, requests above 100,000/day fail rather than bill [V: https://developers.cloudflare.com/workers/platform/limits/]. | Read or change **billing**, the payment profile or subscriptions, which need Billing permissions [V: permissions reference] |
-| **Possibly** change or remove the Custom Domain on `speck.page`. **Discrepancy in the docs:** the authorization guide requires Editor *plus* zone Workers Routes Write and says Custom Domains do not support per-Worker roles [V], but the Domains Update API reference lists "Workers Editor / Workers Admin / Workers Scripts Write" as accepted, with no zone permission [V: https://developers.cloudflare.com/api/resources/workers/subresources/domains/methods/update/]. The public docs do not settle this, so the table does not promise "no Custom Domain impact". The CI-only placement (§3.2) is the mitigation. | List, add or remove **account members**, or create or list **API tokens** (separate Account Settings, Memberships and API Tokens permissions) [V: permissions reference] |
+| **Possibly** change or remove the Custom Domain on `speck.page`. **Discrepancy in the docs:** the authorization guide requires Editor *plus* zone Workers Routes Write and says Custom Domains do not support per-Worker roles [V], but the Domains Update API reference lists "Workers Editor / Workers Admin / Workers Scripts Write" as accepted, with no zone permission [V: https://developers.cloudflare.com/api/resources/workers/subresources/domains/methods/update/]. The public docs do not settle this, so the table does not promise "no Custom Domain impact". The mitigation is that the prod token is released only after founder approval (§3.2, §3.4). | List, add or remove **account members**, or create or list **API tokens** (separate Account Settings, Memberships and API Tokens permissions) [V: permissions reference] |
 
 **Detection:** account tokens use the scannable `cfat_` prefix [V: https://developers.cloudflare.com/fundamentals/api/get-started/account-owned-tokens/].
 
@@ -332,19 +342,44 @@ Behaviour:
 
 These measures prevent accidental exposure only. As §3.2 discloses, the dev token is exposed to worktree code by design.
 
-**The prod workflow `deploy-prod.yml`** runs on push to `main`, in environment `production`:
+**The prod workflow `deploy-prod.yml`:**
 
-1. `npm ci --ignore-scripts`.
-2. The same config refusals as the wrapper.
-3. `wrangler d1 migrations apply --remote`.
-4. `wrangler deploy` for `api`, then `view`.
+- **Trigger:** `on: push: branches: [main]` only. There is no `workflow_dispatch`, `pull_request_target`, `workflow_run` or tag trigger.
+- **Environment `production` settings (founder):**
+  - **Required reviewers:** the founder only. GitHub's definition: "require a specific person or team to approve workflow jobs that reference the environment".
+  - **Prevent self-review:** on.
+  - **Deployment branches and tags:** "Selected branches and tags", with one rule matching exactly `main` and no tag rules. "The deployment branch or tag rule is matched against the GITHUB_REF of the workflow run" [V: all three from https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments].
+  - **Secret:** the prod token is stored only as this environment's secret, never as a repository or organization secret.
+- **Job 1, `plan`** (no environment, no secrets): checks out `${{ github.sha }}` and writes a job summary for the founder. The summary lists:
+  - the commit SHA;
+  - the previously deployed SHA, taken from the last successful `production` deployment;
+  - the diff stat between the two for **every credential-bearing input**: `.github/workflows/**`, `package.json`, `package-lock.json`, `workers/*/wrangler.jsonc`, `workers/**/migrations/**` and all source under `packages/` and `workers/`;
+  - the exact `wrangler` version from the lockfile;
+  - the migrations that will run;
+  - the config-refusal results.
+- **Job 2, `deploy`** (`environment: production`, `needs: plan`). It waits for founder approval, then:
+  1. `actions/checkout` with `ref: ${{ github.sha }}` and `persist-credentials: false`, the same immutable commit `plan` showed.
+  2. `npm ci --ignore-scripts`. This suppresses lifecycle scripts only. Wrangler and its dependencies still run with the token, which is why the founder reviews the lockfile diff.
+  3. The config refusals again.
+  4. `wrangler d1 migrations apply --remote`.
+  5. `wrangler deploy` for `api`, then `view`.
+- **Static guard in `ci-local`** (an offline Bash check, added with Task D):
+  - Only `deploy-prod.yml` may reference `environment: production`.
+  - No workflow may use `pull_request_target` or `workflow_run`.
+  - `deploy-prod.yml` must have exactly the push-to-`main` trigger and pin checkout to `github.sha`.
+  
+  A failing check blocks the merge (FDN-005).
 
-Cloudflare's own CI guide uses repository secrets with `cloudflare/wrangler-action` [V: https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/]. We use an **environment** secret instead, so that only `main` can reach it.
+**What the founder approves when clicking "Approve and deploy".** One run of the workflow at one commit SHA on `main`. The run deploys exactly the code, lockfile, configs and migrations whose diff since the last approved deployment is shown in the `plan` summary, using the prod token, in one run. Approving means: "I have looked at what changed in every input that will run with the prod credential, and I accept it." Anything the founder has not approved never sees the secret. Pending runs can be left unapproved or rejected.
 
-Founder actions:
+**Accepted cost:** every prod deploy waits for the founder. That fits AP-025, because prod changes to an untrusted-content origin are a founder-gated action. Dev deploys remain autonomous.
 
-- Create the environment, its branch policy and the secret.
-- Add the workflows review rule (decision 3).
+Cloudflare's own CI guide uses repository secrets with `cloudflare/wrangler-action` [V: https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/]. We use an approval-gated **environment** secret instead.
+
+Founder actions (decision 3):
+
+- Create the environment with the settings above.
+- Store the secret there.
 - Approve the workflow file, which changes CI.
 
 **Harness rules (proposal; `opencode.jsonc` not edited):**
@@ -485,8 +520,9 @@ Acceptance criteria, each as a test:
 3. **Browser (Playwright, against `wrangler dev` and the deployed dev viewer), using a local sink server:**
    - (a) fetch, XHR, WebSocket, EventSource, `sendBeacon`, `<a ping>`, form submit, `window.open`, `target=_blank`, iframe, a worker, and `img`/`script`/`link` to the sink all produce **no request at the sink**.
    - (b) `document.cookie` and `localStorage` fail.
-   - (c) A request from the artifact to the API carries no `Authorization` header and no cookie.
-   - (d) **Navigation behaviour is pinned (N1):** a script `location` change and a meta refresh *do* reach the sink. The test asserts this so that any browser or policy change is noticed, and it records the outcome in the test name.
+   - (c) **G1 probe by navigation.** The artifact navigates itself (`location = <API origin>/__probe`, with a test-only probe route or a recording proxy in front of the API). The test asserts the request **arrived** with no `Authorization` header and no `Cookie` header, and that the API treated it as unauthenticated (401 on an authenticated route). A blocked `fetch` cannot prove anonymous arrival, which is why the probe is a navigation.
+   - (d) **WebRTC (N4) is pinned:** an `RTCPeerConnection` with a data channel to a local STUN/TURN sink. The test records whether the browser blocked it under `webrtc 'block'` and asserts that recorded outcome, so a change is noticed. It does not assert a guarantee.
+   - (e) **Navigation behaviour is pinned (N1):** a script `location` change and a meta refresh *do* reach the sink. The test asserts this so that any browser or policy change is noticed, and it records the outcome in the test name.
 
 **Task C: self-hosted SDK.**
 
@@ -504,7 +540,7 @@ Acceptance criteria:
 
 Scope:
 
-- Founder: prod bootstrap (§3.1), the GitHub environment and workflows review rule (decision 3), attaching `speck.page` to `spectral-view`, and the anti-spoofing DNS records.
+- Founder: prod bootstrap (§3.1), the GitHub environment `production` with its approval settings (decision 3), attaching `speck.page` to `spectral-view`, and the anti-spoofing DNS records.
 - `deploy-prod.yml`.
 
 Acceptance criteria:
@@ -512,7 +548,11 @@ Acceptance criteria:
 1. Task B's tests pass against `https://speck.page`.
 2. A second prod deploy leaves the Custom Domain attached (Q2).
 3. The prod secret is never present in the local environment or files.
-4. The dogfood artifact is published by an agent and viewed by the founder as a guest.
+4. **The gate is verified without using the prod secret:**
+   - (a) `scripts/agent-gh api repos/Danwakeem/spectral-plane/environments/production` shows: the founder as the only required reviewer; prevent self-review on; a custom branch policy whose only rule is `main` (type branch, no tags).
+   - (b) The `ci-local` static guard passes. A fixture workflow containing `pull_request_target` or a second `environment: production` makes it fail.
+   - (c) The first push-triggered run stops at "Waiting for review" before job 2 starts, and its `plan` summary lists the input diffs. The founder may reject this run, so it proves the gate without releasing the secret.
+5. The dogfood artifact is published by an agent and viewed by the founder as a guest.
 
 ## 8. Founder decisions needed
 
@@ -526,7 +566,15 @@ Acceptance criteria:
    - Dev token local and wrapper-only; prod token in a GitHub environment only.
 
    **Recommendation:** approve.
-3. **Prod deploys only from CI:** a GitHub environment `production` (secret, `main`-only branch policy) plus founder-only review of `.github/workflows/**` via CODEOWNERS and a ruleset.
+3. **Every prod deploy is gated on founder approval (§3.4).** Settings on the GitHub environment `production`:
+   - the founder as the only required reviewer;
+   - prevent self-review on;
+   - deployment branches limited to exactly `main`, with no tags;
+   - the prod token stored only as this environment's secret.
+   
+   Prod deploys trigger only on push to `main`. Each approval covers one SHA and the `plan` summary of all inputs that run with the credential.
+   - Alternative: the founder runs each prod deploy locally.
+   - **Recommendation:** the approval gate. The trade-off is that every prod deploy waits for the founder.
    - Alternative: a founder-run local prod deploy each time.
    - **Recommendation:** CI with the review rule.
 4. **R2 subscription checkout in both accounts.** Docs require it; the free tier is included; usage above it is billed. This is billing exposure under AP-025.
@@ -536,7 +584,7 @@ Acceptance criteria:
    - **Recommendation:** as stated.
 6. **Per-agent publish keys in increment 1.**
    - **Recommendation:** yes.
-7. **Accept residual navigation egress (§1.5 N1–N3) for increment 1.** The rule is that the platform injects nothing into artifacts. Revisit before living artifacts or increment 3.
+7. **Accept residual egress through navigation and WebRTC (§1.5 N1–N4) for increment 1.** The rule is that the platform injects nothing into artifacts. Revisit before living artifacts or increment 3.
    - Alternative: delay guest viewing until a framing or interstitial design exists.
    - **Recommendation:** accept.
 8. **Dashboard bootstrap.** Choose the `<devsub>` and `<prodsub>` subdomains; create the named Workers, D1 database and R2 bucket in each account; attach `speck.page` at Task D.
