@@ -26,7 +26,7 @@ aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
 - **Two Cloudflare accounts (founder decision 1).**
   - **Prod** is the existing account that holds `speck.page`.
   - **Dev** is a new free account used only on `workers.dev`.
-  
+
   Separate accounts are needed because any Worker can be deployed with bindings to *any* storage in its account, with no permission on that storage [V]. Within one account, dev code could therefore always reach prod data. Two accounts also put dev artifacts on a different *site* from prod.
 - **Two credentials, both account API tokens with Workers *Editor* on named Workers only, plus D1 Write in their own account:**
 
@@ -134,7 +134,7 @@ CREATE TABLE links     (link_hash TEXT PRIMARY KEY, artifact_id TEXT NOT NULL RE
 - **Publish order:**
   1. Put the R2 object.
   2. Insert `artifacts`, `versions` and `links` in one D1 `batch()`.
-  
+
   D1 `batch()` "runs the statements in order in one SQLite transaction … If a statement fails or D1 cannot commit the transaction, none of the changes in the batch take effect" [V: https://developers.cloudflare.com/d1/worker-api/d1-database/]. The worst case is therefore an orphan blob, never a dangling row.
 - **R2 requires a subscription.** "You need a Cloudflare account with an R2 subscription. If you do not have one … Complete the checkout flow to add an R2 subscription … R2 is free to get started with included free monthly usage. You are billed for your usage on a monthly basis" [V: https://developers.cloudflare.com/r2/get-started/]. The docs do not say whether checkout requires entering a payment method. The free allowance is not a spending cap. This is decision 4.
 - **Fallback if decision 4 is "no":** store the HTML in D1 (a `versions.html` column). The maximum row or BLOB size is 2,000,000 bytes, and each database is limited to 500 MB on Free [V: https://developers.cloudflare.com/d1/platform/limits/]. That is about 2,500 versions of 200 KB. Treat it as a stopgap, kept behind the same `ArtifactStore` interface so moving to R2 later changes only the adapter.
@@ -479,7 +479,7 @@ Acceptance criteria, each as a test:
    - GET and HEAD on `/a/<valid>`, `/a/<unknown>`, `/a/<revoked>`, `/a/<malformed>`, `/a/`, `/` and `/anything`;
    - a forced 500 (fault injection in the test environment, plus an RPC failure);
    - POST, which returns 405.
-   
+
    HEAD responses have no body.
 2. **Routing.** `spectral-view` has no D1 or R2 binding (asserted from config). No response under `/a/*` carries ACAO.
 3. **Browser (Playwright, against `wrangler dev` and the deployed dev viewer), using a local sink server:**
@@ -524,7 +524,7 @@ Acceptance criteria:
    - D1 Editor if offered, else D1 Write.
    - 90 days, no zone, user, billing, member or token permissions.
    - Dev token local and wrapper-only; prod token in a GitHub environment only.
-   
+
    **Recommendation:** approve.
 3. **Prod deploys only from CI:** a GitHub environment `production` (secret, `main`-only branch policy) plus founder-only review of `.github/workflows/**` via CODEOWNERS and a ruleset.
    - Alternative: a founder-run local prod deploy each time.
