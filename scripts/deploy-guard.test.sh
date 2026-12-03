@@ -73,6 +73,32 @@ rejects() {
 fixture
 passes "unmodified copy"
 
+# What a YAML parser sees matches the guarded shape: the guard compares text, so
+# this checks the text means what it looks like.
+parsed=$(ruby -ryaml -e '
+  YAML.safe_load(File.read(ARGV[0]))["jobs"]["deploy-prod"]["steps"].each do |step|
+    puts [step["id"], step["if"] || "-"].join(" | ")
+  end' "$ROOT/$DEPLOY" 2>&1)
+fresh="steps.fresh.outputs.fresh == 'true'"
+expected="checkout | -
+fresh | -
+skipped-note | steps.fresh.outputs.fresh != 'true'
+setup-node | $fresh
+install | $fresh
+checks | $fresh
+record | $fresh
+migrate | $fresh
+deploy_start | $fresh
+deploy | $fresh
+smoke | $fresh
+rollback | failure() && steps.deploy_start.outputs.started == 'true'"
+if [ "$parsed" = "$expected" ]; then
+  passed=$((passed + 1))
+else
+  out=$parsed
+  not_ok "parsed deploy.yml: step ids and conditions"
+fi
+
 # --- deploy path in package.json (criterion 6) ---
 for script in 'wrangler deploy' 'wrangler versions upload' 'wrangler rollback' 'wrangler secret put X' \
   'wrangler login' 'wrangler d1 migrations apply spectral-prod --remote' 'npx wrangler dev --remote' \

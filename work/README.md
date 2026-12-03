@@ -116,6 +116,7 @@ The test suite's final count is a number of checks (assertions), not of test cas
 5. `work-check contract-diff` against the base. With `--no-merge` the base follows the context: `HEAD^1` for `pull_request` and for `main` (the previous `main`); the merge-base with `origin/main` for any other branch (CI checks out full history for this). The context comes from `GITHUB_EVENT_NAME` and `GITHUB_REF_NAME`, else the checked-out branch; `--context pull_request|main|branch` overrides it.
 6. `scripts/deploy-guard` (needs `jq`): the shape of `.github/workflows/deploy.yml`, no other deploy path, the wrangler config refusals and the `spectral-` name prefix.
 7. `npm ci --ignore-scripts`, `npm run check` and `npm test` (Node version from `.nvmrc`; downloads packages; tests run in local `workerd` with no Cloudflare credential).
+8. Every `.github/workflows/*.yml` and `*.yaml` file parses as YAML (Ruby's Psych: `ruby -ryaml`, present on macOS and the ubuntu runners). Syntax only: it does not check what GitHub accepts beyond that. N/A if there are no workflow files.
 
 Steps 6 and 7 are N/A only in a tree with no `package.json`, `packages/`, `workers/` or `deploy.yml`.
 
