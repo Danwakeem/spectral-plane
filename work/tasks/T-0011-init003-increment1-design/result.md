@@ -1,8 +1,17 @@
 # T-0011 result: INIT-003 increment 1 design and scoped Cloudflare deploy credentials
 
-- Report: [`docs/research/R-0003-init003-increment1-design.md`](../../../docs/research/R-0003-init003-increment1-design.md), revision 5.
+- Report: [`docs/research/R-0003-init003-increment1-design.md`](../../../docs/research/R-0003-init003-increment1-design.md), revision 6.
 - Status: design proposal. The founder's decisions and directions of 2026-12-02 are recorded in R-0003 §8; everything else is a proposal.
 - Nothing was created on Cloudflare, GitHub or PostHog: no account access, token, `wrangler login`, deploy or DNS. No money was spent. No governance files were edited.
+
+## Revision 6: response to verification r5 (FAIL, three narrow items)
+
+| Finding | Change (fixed as a class) |
+| --- | --- |
+| **1** Step gating | Every gate is now an explicit step output. GitHub semantics are cited: the default `success()` check applies to every `if`, `failure()` is true when any previous step fails, and `steps.<id>.outputs` come from `$GITHUB_OUTPUT`.<br>• `fresh` sets `fresh=true/false`, and every later step runs only `if: steps.fresh.outputs.fresh == 'true'`.<br>• A separate `deploy_start` step sets `started=true` before the first wrangler call.<br>• `rollback` runs only `if: failure() && steps.deploy_start.outputs.started == 'true'`.<br>• No early `exit 0` is relied on anywhere: I audited the pipeline, the failure behaviour and Task A's criteria.<br>• The `ci-local` guard checks the step ids, their order and each exact condition. |
+| **2** Flag trust | `errorsWhileComputingFlags: true` makes the whole response untrusted: every flag is off and nothing is cached. The report states that the 30-second TTL bounds reuse of a cached value, not propagation of a remote change, which is PostHog's and undocumented. A valid but mistaken `true` toggle by an agent enables the feature; the mitigation is that security controls are never behind flags, proven by the Task E matrix, not the cache. |
+| **3** Cost | PostHog's free allowance and billing limits are organization-wide [V], so other projects in the founder's organization share them. A limit hit elsewhere also turns our flags off, failing closed. A dollar limit per product is verified; whether $0 is accepted is **not**, so the lowest accepted value is a founder bootstrap check. The bootstrap also checks current organization usage and the free plan's one-project limit [V], since a dedicated project may need a paid plan. |
+| Suggestions | Concurrency is described as replacing pending runs, with no ordering guarantee; deployment depends on the freshness gate. Logs custom retention, not Logs ingestion, is what lacks a billing limit [V]. |
 
 ## Revision 5: response to verification r4 (FAIL), and FDN-014
 
