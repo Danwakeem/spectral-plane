@@ -114,6 +114,7 @@ For the executive to record: whether D1 Write was needed and anything else the t
 3. **GitHub secret names** must be `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `E2E_PUBLISH_KEY`.
 4. **The `production` environment must exist, with its branch rule, before merge.** GitHub creates a referenced but missing environment without protection rules.
 5. `spectral-api` exists with a deployed version, and the account's `workers.dev` subdomain is set.
+6. Confirmation that the agents' machine holds no Cloudflare credential (`wrangler logout`, R-0003 §8 decision 9).
 
 ## Differences from R-0003 and choices to check
 
@@ -121,7 +122,7 @@ For the executive to record: whether D1 Write was needed and anything else the t
 - **`jq`** is used by the new scripts, beyond "POSIX utilities plus git" (FDN-008). `scripts/agent-*` already require it. Wrangler configs must be plain JSON (no comments) so `jq` can read them.
 - **The guard is stricter than the §3.4 list.** It holds the exact required text of `deploy.yml`, so any workflow change also needs a guard change in the same PR.
 - **Additions:** `deploy-preflight` (in `checks`), a `setup-node` step, step timeouts on `deploy` and `smoke` (a step timeout counts as failure, so rollback runs), and dev dependencies `miniflare` and `esbuild` (already in the tree) for the smoke test.
-- **Request bodies** are capped at 6 × 1 MiB + 64 KiB rather than T-0004's optional 2 MiB, so no valid input is refused.
+- **Request bodies** are capped at 6 × 1 MiB + 64 KiB rather than T-0004's optional 2 MiB, so the largest valid fields fit even when fully JSON-escaped. It is a cap on the whole request: a body padded beyond it is refused even if its fields are valid.
 - `title` is stored trimmed and lone surrogates are rejected (T-0004 rules and byte-for-byte storage).
 - `viewUrl` host is derived by replacing `spectral-api.` with `spectral-view.`, overridable with `VIEW_BASE`.
 
@@ -141,3 +142,61 @@ For the executive to record: whether D1 Write was needed and anything else the t
 - Add the `PUBLISH_KEY_HASHES` step to the R-0003 §8.8 bootstrap checklist.
 - Correct R-0003 §1.2 to name the SDK handler.
 - Apply the §3.4 harness rules (executive follow-up, per the contract).
+
+## Round 2 (after verification verdict `fail`)
+
+Verified code head: `196edd9`.
+
+### Findings
+
+| Finding | Fix | Tests (`bash scripts/deploy-guard.test.sh` unless stated) |
+| --- | --- | --- |
+| **B1** alternate config passes the guard | The guard checks every `wrangler.json`/`jsonc` at any depth outside `node_modules` (`wrangler.toml` is refused), plus every file selected by `--config X`, `--config=X`, `-c X`, `-cX` or `-c=X` in `package.json` or `deploy.yml`, and `deploy-rollback name=PATH` targets in `deploy.yml`. A selected file must exist, be a listed repository file and be JSON. `wrangler dev`/`types` scripts may pass only a short list of other flags, so `--c`, `--name`, `--routes`, `--cwd` and combined short flags are refused. | Generated: each standard name and depth × 7 violations (build, routes, route, custom_domain, name, database_name, bucket_name); 7 script spellings × 7; 3 `deploy.yml` spellings × 7; workspace-relative path; rollback target; missing, outside, ignored, TOML and dangling selections; refused flags |
+| **B2** multiline flag import passes | The guard no longer parses statements. A specifier is always a quoted string on one line, so every fragment between quote characters is examined. Relative and `@spectral/*` specifiers are followed **transitively**. A specifier containing `flag`, `openfeature` or `posthog` fails, as do computed `import()`/`require()` and escaped specifiers. | 25 import, re-export, `import()` and `require` layouts; 5 computed forms; escaped specifier; 4 transitive cases (one hop, two hops, workspace package and subpath); 5 definition layouts; a no-false-alarm case with a cycle |
+| **B3** `jq` | Executive ruling: not blocking (existing precedent, `scripts/agent-identity`, FDN-007/T-0008). Listed beside it in `work/README.md`, "Agent identity". The executive will raise the FDN-008 wording with the founder. | n/a |
+| **B4** 24-hour boundary untested | `cleanup.test.ts` now has artifacts at exactly 24 h (kept), 24 h − 1 ms (kept) and 24 h + 1 ms (deleted). Runtime code unchanged. | `npm test -- --project workers` |
+
+Cron mutations, each run and restored:
+
+```text
+CAUGHT  both cutoffs <=: 1 failed | 42 passed
+CAUGHT  select/link/version cutoff <=: 1 failed | 42 passed
+CAUGHT  artifact delete cutoff <=: 1 failed | 42 passed
+CAUGHT  age 24h - 1ms: 1 failed | 42 passed
+CAUGHT  age 24h + 1ms: 1 failed | 42 passed
+```
+
+### Suggestions taken
+
+- `deploy-preflight` requires a UUID-shaped `database_id`; empty, non-id and truncated values fail (`deploy-preflight.test.sh`).
+- `setup-node`, `install`, `checks`, `record` and `migrate` now have time limits, and the job limit is 35 minutes (was 20), leaving room for rollback. The guard's required shape changed with it.
+- `workers/api/README.md`: manual recovery after cancellation, job timeout or runner loss; which MCP methods need no key; the body cap as a request limit.
+- The "no valid input is refused" wording above is corrected, and the machine-credential confirmation is added to "Needed before merge".
+
+### A round 1 defect found while fixing
+
+The round 1 fixture "escaped script in a workspace" never contained an escape: my editing tool decoded `\u0061` to `a` before the file was written, so it tested plain `wrangler deploy`. The escape fixtures now build the backslash at run time and assert it is on disk. The escapes in `api.test.ts` were checked and are intact.
+
+### Output
+
+`scripts/ci-local` at `196edd9`, exit 0 (it warns about the untracked `verification.md`):
+
+```text
+agent-identity tests (bash 5.3.20(1)-release): 203 checks passed, 0 failed
+ci-local tests (bash 5.3.20(1)-release): 127 checks passed, 0 failed
+deploy-guard.test: 252 passed, 0 failed
+deploy-preflight.test: 10 passed, 0 failed
+deploy-rollback.test: 14 passed, 0 failed
+fresh.test: 8 passed, 0 failed
+work-check tests (bash 5.3.20(1)-release): 168 checks passed, 0 failed
+ Test Files  3 passed (3)
+      Tests  57 passed (57)
+ci-local: PASS
+```
+
+### Limitations of the new checks
+
+- The header-module check identifies the flag client by name (`flag`, `openfeature`, `posthog` in a specifier). It follows relative and `@spectral/*` imports, **not** path aliases, `#` subpath imports or third-party packages' own dependencies. A flag client under a neutral name is caught only if it imports OpenFeature or PostHog; one that calls PostHog with `fetch` alone, under a neutral name, is not.
+- It finds the header module by a definition or alias named `withSecurityHeaders`; object method shorthand is not recognised.
+- It can over-report: any matching quoted string in the header module's import graph fails it.
+- Config selection is checked on `package.json` scripts and `deploy.yml` command lines, not inside other scripts those call.
