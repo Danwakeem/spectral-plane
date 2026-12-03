@@ -1,7 +1,7 @@
 ---
 id: T-0011
 title: Design INIT-003 increment 1 and a scoped Cloudflare deploy credential
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: architect
 reviewer: reviewer
