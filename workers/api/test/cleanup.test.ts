@@ -9,13 +9,15 @@ beforeAll(migrate);
 
 const NOW = new Date("2026-06-10T12:00:00.000Z");
 
-async function publishAged(label: string, hoursOld: number): Promise<string> {
+const DAY_MS = 24 * 3_600_000;
+
+async function publishAged(label: string, ageMs: number): Promise<string> {
   const result = await publishArtifact(
     { title: `[e2e] ${label}`, html: "x" },
     {
       principal: { label },
       store: artifactStore(env),
-      now: new Date(NOW.getTime() - hoursOld * 3_600_000),
+      now: new Date(NOW.getTime() - ageMs),
       viewBase: new URL("https://view.invalid"),
     },
   );
@@ -24,12 +26,13 @@ async function publishAged(label: string, hoursOld: number): Promise<string> {
 }
 
 it("the cron deletes only e2e artifacts older than 24 hours, rows and blobs", async () => {
-  const oldE2e = await publishAged("e2e", 25);
+  const old = [await publishAged("e2e", DAY_MS + 1), await publishAged("e2e", 25 * 3_600_000)];
   const kept = [
-    await publishAged("e2e", 23),
+    await publishAged("e2e", DAY_MS), // exactly 24 hours is not yet older than 24 hours
+    await publishAged("e2e", DAY_MS - 1),
     await publishAged("e2e", 0),
-    await publishAged("agent:test", 25),
-    await publishAged("agent:e2e", 1000),
+    await publishAged("agent:test", 25 * 3_600_000),
+    await publishAged("agent:e2e", 1000 * 3_600_000),
   ];
 
   await worker.scheduled(createScheduledController({ scheduledTime: NOW, cron: "17 3 * * *" }), env);
@@ -43,6 +46,6 @@ it("the cron deletes only e2e artifacts older than 24 hours, rows and blobs", as
   expect(await ids("artifact_id", "links")).toEqual([...kept].sort());
   const blobs = (await env.ARTIFACTS.list()).objects.map((o) => o.key).sort();
   expect(blobs).toEqual(kept.map((id) => `artifacts/${id}/v1.html`).sort());
-  expect(blobs.join()).not.toContain(oldE2e);
-  expect(await count("artifacts")).toBe(4);
+  for (const id of old) expect(blobs.join()).not.toContain(id);
+  expect(await count("artifacts")).toBe(kept.length);
 });

@@ -3,6 +3,7 @@
 # (R-0003 §8.8) is incomplete. deploy.yml passes presence flags, never secrets.
 set -u
 
+UUID='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 status=0
 for flag in HAVE_API_TOKEN HAVE_ACCOUNT_ID HAVE_E2E_KEY; do
   if [ "${!flag-}" != true ]; then
@@ -11,19 +12,19 @@ for flag in HAVE_API_TOKEN HAVE_ACCOUNT_ID HAVE_E2E_KEY; do
   fi
 done
 for config in workers/*/wrangler.jsonc; do
-  if ! ids=$(jq -r '.d1_databases[]?.database_id // "missing"' "$config"); then
+  if ! ids=$(jq -r '.d1_databases[]? | "id:\(.database_id // "missing")"' "$config"); then
     echo "FAIL: $config: cannot read"
     status=1
     continue
   fi
-  for id in $ids; do
-    case $id in
-      missing | 00000000-0000-0000-0000-000000000000)
-        echo "FAIL: $config: database_id is a placeholder; commit the id of the bootstrapped database"
-        status=1
-        ;;
-    esac
-  done
+  [ -n "$ids" ] || continue
+  while IFS= read -r id; do
+    id=${id#id:}
+    if [[ ! $id =~ $UUID || $id == 00000000-0000-0000-0000-000000000000 ]]; then
+      echo "FAIL: $config: database_id '$id' is a placeholder or not an id; commit the id of the bootstrapped database"
+      status=1
+    fi
+  done <<<"$ids"
 done
 [ "$status" -ne 0 ] || echo "deploy-preflight: ok"
 exit "$status"

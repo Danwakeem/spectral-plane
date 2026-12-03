@@ -10,6 +10,7 @@ set -u
 
 [ $# -le 1 ] || { echo "usage: deploy-guard [REPOSITORY_ROOT]" >&2; exit 2; }
 cd "${1:-.}" || exit 2
+ROOT=$(pwd -P)
 command -v jq >/dev/null 2>&1 || { echo "deploy-guard: jq not found"; exit 1; }
 # Tracked files plus untracked ones that are not ignored.
 files=$(git -c core.quotePath=false ls-files --cached --others --exclude-standard) || exit 2
@@ -40,7 +41,7 @@ jobs:
   deploy-prod:
     runs-on: ubuntu-latest
     environment: production
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
 YAML
 }
@@ -73,6 +74,7 @@ YAML
       cat <<'YAML'
       - id: setup-node
         if: steps.fresh.outputs.fresh == 'true'
+        timeout-minutes: 3
         uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -83,6 +85,7 @@ YAML
       cat <<'YAML'
       - id: install
         if: steps.fresh.outputs.fresh == 'true'
+        timeout-minutes: 5
         run: npm ci --ignore-scripts
 YAML
       ;;
@@ -90,6 +93,7 @@ YAML
       cat <<'YAML'
       - id: checks
         if: steps.fresh.outputs.fresh == 'true'
+        timeout-minutes: 2
         env:
           HAVE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
           HAVE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
@@ -103,6 +107,7 @@ YAML
       cat <<'YAML'
       - id: record
         if: steps.fresh.outputs.fresh == 'true'
+        timeout-minutes: 2
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -113,6 +118,7 @@ YAML
       cat <<'YAML'
       - id: migrate
         if: steps.fresh.outputs.fresh == 'true'
+        timeout-minutes: 3
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -263,38 +269,191 @@ check_wrangler_config() {
   done <<<"$problems"
 }
 
+# Flags a dev script may pass. Anything else (--name, --routes, --cwd, --remote,
+# an alias such as --c) is refused rather than interpreted.
+DEV_FLAGS=' --port --ip --inspector-port --persist-to --local --local-protocol --log-level --test-scheduled '
+
+# check_selected_config SOURCE BASE_DIR PATH: a config chosen with --config must be
+# a listed repository file; it then gets the same checks as every other config.
+check_selected_config() {
+  local from=$1 dir path
+  path=$3
+  [[ $path == /* ]] || path=$2/$path
+  if ! dir=$(cd "$(dirname "$path")" 2>/dev/null && pwd -P) || [ ! -f "$path" ]; then
+    fail "$from" "selected config '$3' does not exist"
+    return
+  fi
+  path=$dir/${path##*/}
+  path=${path#"$ROOT"/}
+  if ! grep -qxF -- "$path" <<<"$files"; then
+    fail "$from" "selected config '$3' is not a repository file (outside it, or ignored)"
+    return
+  fi
+  case $path in
+    *.json | *.jsonc) add_config "$path" ;;
+    *) fail "$from" "selected config '$3' must be .json or .jsonc so it can be checked" ;;
+  esac
+}
+
+# check_words SOURCE BASE_DIR WORD...: every way of naming a config on a command line.
+check_words() {
+  local from=$1 base=$2 word next=0
+  shift 2
+  for word in "$@"; do
+    if [ "$next" -eq 1 ]; then
+      check_selected_config "$from" "$base" "$word"
+      next=0
+      continue
+    fi
+    case $word in
+      --config | -c) next=1 ;;
+      --config=*) check_selected_config "$from" "$base" "${word#*=}" ;;
+      -c=*) check_selected_config "$from" "$base" "${word#-c=}" ;;
+      -c?*) check_selected_config "$from" "$base" "${word#-c}" ;;
+    esac
+  done
+  [ "$next" -eq 0 ] || fail "$from" "--config without a path"
+}
+
+# deploy.yml selects configs with --config/-c and as deploy-rollback name=PATH.
+check_deploy_configs() {
+  local f=.github/workflows/deploy.yml line word words
+  [ -f "$f" ] || return 0
+  while IFS= read -r line; do
+    read -ra words <<<"${line//[\"\']/}"
+    check_words "$f" . ${words[@]+"${words[@]}"}
+    case $line in
+      *deploy-rollback*)
+        for word in ${words[@]+"${words[@]}"}; do
+          [[ ! $word =~ ^[a-z]+=(.+)$ ]] || check_selected_config "$f" . "${BASH_REMATCH[1]}"
+        done
+        ;;
+    esac
+  done < <(code "$f")
+}
+
 # package.json never carries a deploy or credential path (§3.4).
 check_package_json() {
-  local f=$1 scripts name value
+  local f=$1 scripts name value bare word words
   scripts=$(jq -r '.scripts // {} | to_entries[] | "\(.key)\t\(.value | gsub("[\n\r\t]"; ";"))"' "$f") || {
     fail "$f" "cannot read scripts"
     return
   }
   while IFS=$'\t' read -r name value; do
     [ -n "$name" ] || continue
-    if printf '%s %s\n' "$name" "$value" | grep -qiE 'deploy|migrat|secret|versions|rollback|login|publish|--remote'; then
+    bare=${value//[\"\'\\]/} # so that wr''angler cannot hide
+    if printf '%s %s\n' "$name" "$bare" | grep -qiE 'deploy|migrat|secret|versions|rollback|login|publish|--remote'; then
       fail "$f" "script '$name' is a deploy, migrate, secret, versions, rollback, login or --remote script"
     fi
-    case $value in
+    case $bare in
       *wrangler*)
-        [[ $value =~ ^wrangler\ (dev|types)(\ [A-Za-z0-9_./=\ -]*)?$ ]] ||
+        [[ $value =~ ^wrangler\ (dev|types)(\ [A-Za-z0-9_./=\ -]*)?$ ]] || {
           fail "$f" "script '$name' may only run 'wrangler dev' or 'wrangler types'"
+          continue
+        }
+        read -ra words <<<"$value"
+        for word in "${words[@]}"; do
+          case $word in
+            --config | --config=* | -c*) ;;
+            -*) [[ $DEV_FLAGS == *" ${word%%=*} "* ]] || fail "$f" "script '$name' passes a flag that is not allowed: ${word%%=*}" ;;
+          esac
+        done
+        check_words "$f" "$(dirname "$f")" "${words[@]}"
         ;;
     esac
   done <<<"$scripts"
 }
 
-# The security-header module must not depend on feature flags (§3.5).
+# --- the security-header module must not depend on feature flags (§3.5) ---
+# Formatting-independent: a module specifier is always one quoted string on one
+# line, so every fragment between quote characters is examined, however the
+# import, re-export or import() around it is laid out. Repository modules are
+# followed transitively.
+EXTENSIONS='ts tsx mts cts js mjs cjs jsx'
+
+# Source on one line without block comments, and also raw (a '/*' inside a string
+# must not hide the code after it).
+one_line() {
+  local joined
+  joined=$(grep -vE '^[[:space:]]*//' "$1" | tr '\n\t\r' '   ')
+  printf '%s\n' "$joined"
+  printf '%s\n' "$joined" | sed -E 's:/\*[^*]*\*+([^/*][^*]*\*+)*/: :g'
+}
+
+defines_headers() {
+  one_line "$1" | grep -qE '((function[[:space:]]*\*?|const|let|var|class|[[:space:]]as)[[:space:]]+withSecurityHeaders([^A-Za-z0-9_]|$))|(withSecurityHeaders[[:space:]]*=[^=])'
+}
+
+# resolve BASE_PATH: print the repository file an import of it would load.
+resolve() {
+  local path=$1 ext candidate stem
+  stem=${path%.*js}
+  for candidate in "$path" "$stem.ts" "$stem.tsx" "$stem.mts" "$stem.cts"; do
+    if [ -f "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return
+    fi
+  done
+  for ext in $EXTENSIONS; do
+    for candidate in "$path.$ext" "$path/index.$ext"; do
+      if [ -f "$candidate" ]; then
+        printf '%s\n' "$candidate"
+        return
+      fi
+    done
+  done
+}
+
 check_header_module() {
-  local f=$1
-  grep -qE '(function|const|let|var)[[:space:]]+withSecurityHeaders\b' "$f" || return 0
-  if grep -qiE "(from|import|require)[[:space:]]*\(?[[:space:]]*[\"'\`][^\"'\`]*(flag|openfeature|posthog)" "$f"; then
-    fail "$f" "the withSecurityHeaders module imports the flag client"
-  fi
+  local root=$1 queue=("$1") seen=' ' f spec target name
+  local i=0
+  while [ "$i" -lt "${#queue[@]}" ]; do
+    f=${queue[i]}
+    i=$((i + 1))
+    [[ $seen != *" $f "* ]] || continue
+    seen+="$f "
+    if one_line "$f" | tail -n 1 | grep -qE "(^|[^A-Za-z0-9_.])(import|require)[[:space:]]*\([[:space:]]*([^\"'\`[:space:])]|\`[^\`]*\\\$\{)"; then
+      fail "$root" "the withSecurityHeaders module reaches a computed import() in $f, which cannot be checked for the flag client"
+    fi
+    while IFS= read -r spec; do
+      # A relative path may contain anything; other fragments with spaces or
+      # punctuation are code between strings, not specifiers.
+      [[ $spec == ./* || $spec == ../* || $spec =~ ^[@.#~A-Za-z0-9_][@#~A-Za-z0-9_./:\\{}-]*$ ]] || continue
+      if [[ $spec == [.@]*\\[ux]* ]]; then
+        fail "$root" "the withSecurityHeaders module reaches an escaped import specifier in $f"
+        continue
+      fi
+      if grep -qiE 'flag|openfeature|posthog' <<<"$spec"; then
+        fail "$root" "the withSecurityHeaders module imports the flag client: '$spec' in $f"
+        continue
+      fi
+      target=''
+      case $spec in
+        . | .. | ./* | ../*) target=$(resolve "$(dirname "$f")/$spec") ;;
+        @spectral/*)
+          name=${spec#@spectral/}
+          if [ "$name" = "${name%%/*}" ]; then
+            target=$(resolve "packages/$name/src/index")
+            [ -n "$target" ] || target=$(resolve "workers/$name/src/index")
+          else
+            target=$(resolve "packages/${name%%/*}/${name#*/}")
+          fi
+          ;;
+      esac
+      [ -z "$target" ] || queue+=("$target")
+    done < <(tr "\"'\`" '[\n*]' <"$f")
+  done
 }
 
 check_workflows
 configs=0
+checked=' '
+add_config() {
+  [[ $checked != *" $1 "* ]] || return 0
+  checked+="$1 "
+  configs=$((configs + 1))
+  check_wrangler_config "$1"
+}
 while IFS= read -r f; do
   [ -f "$f" ] || continue
   case /$f in
@@ -302,14 +461,14 @@ while IFS= read -r f; do
     */.env | */.env.* | */.dev.vars | */.dev.vars.*) fail "$f" ".env and .dev.vars files must not be committed" ;;
     */.wrangler/*) fail "$f" ".wrangler state must not be committed" ;;
     */wrangler.toml) fail "$f" "use wrangler.jsonc: TOML configs cannot be checked" ;;
-    */wrangler.json | */wrangler.jsonc)
-      configs=$((configs + 1))
-      check_wrangler_config "$f"
-      ;;
+    */wrangler.json | */wrangler.jsonc) add_config "$f" ;;
     */package.json) check_package_json "$f" ;;
-    */packages/*.[tj]s | */packages/*.mjs | */workers/*.[tj]s | */workers/*.mjs) check_header_module "$f" ;;
+    *.ts | *.tsx | *.mts | *.cts | *.js | *.mjs | *.cjs | *.jsx)
+      if defines_headers "$f"; then check_header_module "$f"; fi
+      ;;
   esac
 done <<<"$files"
+check_deploy_configs
 [ "$configs" -gt 0 ] || fail . "no wrangler config found"
 
 [ "$status" -ne 0 ] || echo "deploy-guard: ok ($configs wrangler config(s))"

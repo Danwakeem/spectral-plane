@@ -19,7 +19,7 @@ npm test        # Worker tests in local workerd, and scripts/smoke against the W
 
 ## Publish API
 
-Every route except `/healthz` needs `Authorization: Bearer <publish key>`. Send a descriptive `User-Agent`: Cloudflare's Browser Integrity Check rejects some library defaults with error 1010 before the Worker runs.
+The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools; MCP `initialize` and `tools/list` do not. `/healthz` needs no key. Send a descriptive `User-Agent`: Cloudflare's Browser Integrity Check rejects some library defaults with error 1010 before the Worker runs.
 
 | Route | Body | Success |
 | --- | --- | --- |
@@ -31,6 +31,7 @@ Every route except `/healthz` needs `Authorization: Bearer <publish key>`. Send 
 - `title`: 1 to 200 code points after trimming. `html`: non-empty, at most 1,048,576 UTF-8 bytes, stored unchanged.
 - `viewUrl` is returned **once**. Only the link id's SHA-256 is stored, so it cannot be recovered; publish again if it is lost.
 - Errors are `{"error":{"code","message"}}`: `invalid_request` 400, `unauthorized` 401, `not_found` 404, `too_large` 413. MCP tools return the same object with `isError: true`.
+- Request bodies are capped at 6 MiB + 64 KiB (the largest valid `html`, fully JSON-escaped, plus room). A body padded beyond that is `too_large` even if its fields are valid.
 - No response carries `Access-Control-*` or `Set-Cookie`.
 
 ## Configuration
@@ -44,7 +45,9 @@ A daily cron deletes artifacts created by the `e2e` label (smoke test data) once
 
 ## Deploy
 
-Only `.github/workflows/deploy.yml` deploys, on every push to `main`: freshness check, checks, record version, migrate, deploy, `scripts/smoke`, and `scripts/deploy-rollback` on failure. `scripts/deploy-guard` fixes the shape of that workflow, refuses deploy scripts in `package.json`, `build`/`routes` in wrangler configs, committed `.env`/`.dev.vars` files and resource names without the `spectral-` prefix. Wrangler configs must be plain JSON so the guard can read them.
+Only `.github/workflows/deploy.yml` deploys, on every push to `main`: freshness check, checks, record version, migrate, deploy, `scripts/smoke`, and `scripts/deploy-rollback` on failure. `scripts/deploy-guard` fixes the shape of that workflow, checks every Wrangler config (any `wrangler.json`/`jsonc`/`toml`, and any file selected with `--config`/`-c`), keeps the security-header module from importing the flag client, refuses deploy scripts in `package.json`, `build`/`routes` in wrangler configs, committed `.env`/`.dev.vars` files and resource names without the `spectral-` prefix. Wrangler configs must be plain JSON so the guard can read them.
+
+Each step has a time limit that leaves the job time to roll back. `rollback` does **not** run if someone cancels the run, the whole job times out or the runner is lost. After any of these, once `deploy_start` has run, the founder checks the deployed version in the Cloudflare dashboard (Worker `spectral-api`, Deployments) and rolls back by hand to the version the `record` step printed, or lands a revert PR.
 
 Migrations must be backward-compatible (expand, then contract in a later deploy): a rollback restores Worker code and config, not D1.
 

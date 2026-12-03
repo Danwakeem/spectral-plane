@@ -31,6 +31,9 @@ check "no account id" 1 true false true "$ID"
 check "no e2e key" 1 true true false "$ID"
 check "flags unset" 1 '' '' '' "$ID"
 check "placeholder database id" 1 true true true 00000000-0000-0000-0000-000000000000
+check "empty database id" 1 true true true ''
+check "database id that is not an id" 1 true true true spectral-prod
+check "truncated database id" 1 true true true 12345678-1234
 
 echo "deploy-preflight.test: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

@@ -14,6 +14,7 @@ trap 'rm -rf "$TMP"' EXIT
 DEPLOY=.github/workflows/deploy.yml
 CI=.github/workflows/work-check.yml
 CONFIG=workers/api/wrangler.jsonc
+BS=$(printf '%b' '\0134') # one backslash, for the escape fixtures
 GATE="        if: steps.fresh.outputs.fresh == 'true'"
 ROLLBACK_IF="        if: failure() && steps.deploy_start.outputs.started == 'true'"
 
@@ -84,7 +85,8 @@ fixture
 replace package.json '"test": "vitest run"' '"test": "vitest run", "deploy": "true"'
 rejects "script named deploy" "script 'deploy'"
 fixture
-replace packages/core/package.json '"private": true,' '"private": true, "scripts": {"x": "wrangler deploy"},'
+replace packages/core/package.json '"private": true,' "\"private\": true, \"scripts\": {\"x\": \"wr${BS}u0061ngler deploy\"},"
+grep -qF "wr${BS}u0061ngler" packages/core/package.json || not_ok "fixture: the escape was not written"
 rejects "escaped script in a workspace" "script 'x'"
 
 # --- environments and privileged triggers ---
@@ -253,16 +255,213 @@ for file in .env workers/api/.dev.vars; do
   rejects "committed $file" "must not be committed"
 done
 
-# --- security-header module (§3.5) ---
-fixture
-printf 'export function withSecurityHeaders() {}\n' >workers/api/src/headers.ts
-passes "header module without the flag client"
-for import in 'import { flag } from "./flags";' 'import { OpenFeature } from "@openfeature/server-sdk";' \
-  'const p = await import("posthog-node");'; do
-  fixture
-  printf '%s\nexport function withSecurityHeaders() {}\n' "$import" >workers/api/src/headers.ts
-  rejects "header module: $import" "imports the flag client"
+# --- every wrangler config, however it is named or placed (B1) ---
+# violate FILE KIND: write the real config with one violation to FILE.
+VIOLATIONS='build routes route custom_domain name database_name bucket_name'
+violate() {
+  local file=$1 base="$ROOT/$CONFIG" filter
+  case $2 in
+    build) filter='.build = {command: "true"}' ;;
+    routes) filter='.routes = []' ;;
+    route) filter='.env.x.route = "a.example/*"' ;;
+    custom_domain) filter='.triggers.custom_domain = true' ;;
+    name) filter='.name = "other-worker"' ;;
+    database_name) filter='.d1_databases[0].database_name = "other-db"' ;;
+    bucket_name) filter='.r2_buckets[0].bucket_name = "other-bucket"' ;;
+  esac
+  mkdir -p "$(dirname "$file")"
+  jq "$filter" "$base" >"$file"
+}
+message() {
+  case $1 in
+    build | routes | route | custom_domain) echo "has a forbidden \"$1\"" ;;
+    name) echo 'name lacks the spectral- prefix' ;;
+    database_name) echo 'D1 database_name lacks' ;;
+    bucket_name) echo 'R2 bucket_name lacks' ;;
+  esac
+}
+
+# Standard names at any depth.
+for file in wrangler.json wrangler.jsonc workers/view/wrangler.jsonc experiments/a/b/c/wrangler.json; do
+  for kind in $VIOLATIONS; do
+    fixture
+    violate "$file" "$kind"
+    rejects "$file with $kind" "$file: $(message "$kind")"
+  done
 done
+for file in wrangler.toml experiments/a/b/wrangler.toml; do
+  fixture
+  mkdir -p "$(dirname "$file")"
+  echo 'name = "other"' >"$file"
+  rejects "$file" "$file: use wrangler.jsonc"
+done
+fixture
+violate node_modules/x/wrangler.jsonc name
+passes "configs under node_modules are not ours"
+
+# dev_script ARGS: add a package.json script running wrangler dev with ARGS.
+dev_script() { replace package.json '"test": "vitest run"' "\"test\": \"vitest run\", \"x\": \"wrangler dev $1\""; }
+
+# Configs under any other name, selected in package.json, in every spelling.
+other=workers/api/local.jsonc
+for form in "--config $other" "--config=$other" "-c $other" "-c$other" "-c=$other" \
+  "--config $CONFIG --config $other" "--port 1 -c $other"; do
+  for kind in $VIOLATIONS; do
+    fixture
+    violate "$other" "$kind"
+    dev_script "$form"
+    rejects "script $form with $kind" "$other: $(message "$kind")"
+  done
+done
+fixture
+cp "$CONFIG" "$other"
+dev_script "--config $other"
+passes "a selected config that satisfies the rules"
+fixture
+violate packages/core/other.json name
+replace packages/core/package.json '"private": true,' '"private": true, "scripts": {"x": "wrangler dev -c ./other.json"},'
+rejects "path relative to a workspace package" "packages/core/other.json: name lacks"
+fixture
+violate workers/api/types.jsonc build
+replace package.json '"test": "vitest run"' "\"test\": \"vitest run\", \"x\": \"wrangler types -c workers/api/types.jsonc\""
+rejects "config selected by wrangler types" 'workers/api/types.jsonc: has a forbidden "build"'
+
+# Selected by deploy.yml: the workflow shape fails too, but the config is checked.
+deploy_run='wrangler deploy --config workers/api/wrangler.jsonc'
+for form in "--config $other" "--config=$other" "-c $other"; do
+  for kind in $VIOLATIONS; do
+    fixture
+    violate "$other" "$kind"
+    replace "$DEPLOY" "$deploy_run" "wrangler deploy $form"
+    rejects "deploy.yml $form with $kind" "$other: $(message "$kind")"
+  done
+done
+fixture
+violate "$other" name
+replace "$DEPLOY" 'record api=workers/api/wrangler.jsonc' "record api=$other"
+rejects "deploy.yml deploy-rollback target" "$other: name lacks"
+
+# Selections that cannot be checked are refused.
+fixture
+dev_script "--config workers/api/nope.jsonc"
+rejects "missing selected config" "does not exist"
+fixture
+cp "$CONFIG" "$TMP/outside.jsonc"
+dev_script "--config ../outside.jsonc"
+rejects "config outside the repository" "not a repository file"
+fixture
+cp "$CONFIG" workers/api/ignored.jsonc
+echo 'ignored.jsonc' >>.gitignore
+dev_script "--config workers/api/ignored.jsonc"
+rejects "ignored selected config" "not a repository file"
+fixture
+echo 'name = "other"' >workers/api/local.toml
+dev_script "--config workers/api/local.toml"
+rejects "selected TOML config" "must be .json or .jsonc"
+fixture
+dev_script "--config"
+rejects "dangling --config" "--config without a path"
+for flag in "--c $other" "--c=$other" "--name other" "--routes a.example" "--cwd workers" "-vc $other" "--env-file x"; do
+  fixture
+  cp "$CONFIG" "$other"
+  dev_script "$flag"
+  rejects "dev flag $flag" "script 'x'"
+done
+fixture
+replace package.json '"test": "vitest run"' "\"test\": \"vitest run\", \"x\": \"wr''angler dev --config $other\""
+rejects "quoted wrangler" "may only run"
+
+# --- security-header module (§3.5, B2) ---
+H=workers/api/src/headers.ts
+DEFINE='export function withSecurityHeaders() {}'
+module() { # module FILE LINE...
+  mkdir -p "$(dirname "$1")"
+  local file=$1
+  shift
+  printf '%s\n' "$@" >"$file"
+}
+
+# Every form of import, re-export and import(), in various layouts.
+forms=(
+  'import { flag } from "./flags";'
+  $'import { flag } from\n  "./flags";'
+  $'import {\n  flag,\n} from\n\n  \'./flags\';'
+  $'import { flag }\nfrom /* why */\n"./flags";'
+  $'/* don\'t "quote */ import { flag } from "./flags"; // it\'s here'
+  $'const csp = "https://*"; import { flag } from "./flags"; /* x */'
+  'import flag from "./flags.js";'
+  'import * as f from "./flags";'
+  'import type { Flag } from "./flags";'
+  'import "./flags";'
+  $'import\n"./flags";'
+  'export * from "./flags";'
+  $'export * as f from\n"./flags";'
+  $'export {\n  flag\n} from\n  "./flags";'
+  'const f = await import("./flags");'
+  $'const f = await import(\n  "./flags"\n);'
+  'const f = await import(`./flags`);'
+  'const f = require("./flags");'
+  'import { c } from "../src/flags/client";'
+  'import { c } from "./feature-flag";'
+  'import { c } from "./my flags/client";'
+  $'import { OpenFeature } from\n"@openfeature/server-sdk";'
+  'const p = await import("posthog-node");'
+  'import { PostHogProvider } from "@posthog/openfeature-node-provider";'
+  'export { c } from "@spectral/flags";'
+)
+for form in "${forms[@]}"; do
+  fixture
+  module "$H" "$form" "$DEFINE"
+  rejects "header module: $form" "imports the flag client"
+done
+for form in 'const f = await import(name);' $'const f = await import(\n  base + name\n);' \
+  'const f = await import(`./${name}`);' 'const f = require(name);' 'const f = await import(/* x */ name);'; do
+  fixture
+  module "$H" "$form" "$DEFINE"
+  rejects "header module: $form" "computed import()"
+done
+fixture
+module "$H" "import { f } from \"./fl${BS}u0061gs\";" "$DEFINE"
+grep -qF "fl${BS}u0061gs" "$H" || not_ok "fixture: the escape was not written"
+rejects "escaped specifier" "escaped import specifier"
+
+# Through intermediate modules.
+fixture
+module "$H" 'import { f } from "./helper";' "$DEFINE"
+module workers/api/src/helper.ts 'export { f } from' '  "./flags";'
+rejects "one hop to a flag module" "imports the flag client"
+fixture
+module "$H" 'import { f } from "./a.js";' "$DEFINE"
+module workers/api/src/a.ts 'export * from "./rollout";'
+module workers/api/src/rollout/index.ts 'import { PostHog } from' '"posthog-node";'
+rejects "two hops through a directory index to posthog" "imports the flag client"
+fixture
+module "$H" 'import { f } from "@spectral/core";' "$DEFINE"
+module packages/core/src/index.ts 'export * from "./gate";'
+module packages/core/src/gate.ts 'import { OpenFeature } from "@openfeature/server-sdk";'
+rejects "through a workspace package" "imports the flag client"
+fixture
+module "$H" 'import { f } from "@spectral/core/gate";' "$DEFINE"
+module packages/core/gate.ts 'await import("posthog-node");'
+rejects "through a workspace subpath" "imports the flag client"
+
+# The module is found however its definition is written.
+for definition in $'export function\n  withSecurityHeaders() {}' $'export const\n  withSecurityHeaders = () => {};' \
+  $'export async function\nwithSecurityHeaders() {}' $'function wrap() {}\nexport {\n  wrap as\n  withSecurityHeaders,\n};' \
+  'handlers.withSecurityHeaders = () => {};'; do
+  fixture
+  module "$H" 'import { flag } from "./flags";' "$definition"
+  rejects "definition: $definition" "imports the flag client"
+done
+
+# No false alarms.
+fixture
+module "$H" 'import { csp } from "./csp";' 'const s = "https://*.example/ flags are not used here";' "$DEFINE"
+module workers/api/src/csp.ts 'import { f } from "./headers";' "export const csp = \"default-src 'none'\";" \
+  'const m = await import("./headers");'
+module workers/api/src/flags.ts 'import "posthog-node";'
+module workers/api/src/index.ts 'import { withSecurityHeaders } from "./headers";' 'import { flag } from "./flags";'
+passes "flags used elsewhere, a cycle, and a header module without them"
 
 cd "$ROOT" || exit 1
 echo "deploy-guard.test: $passed passed, $failed failed"

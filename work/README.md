@@ -72,6 +72,7 @@ The GitHub App `spectral-plane-agents` is installed on this repository only. Its
 - `scripts/gh-agent-token` prints an installation token restricted to this repository and caches it (0600) in the same directory until 5 minutes before it expires. The wrappers call it; agents don't need to.
 - `scripts/agent-git` also caches the bot's user id in `github-app.json`. `push`, `fetch` and `ls-remote` run in a throwaway git directory with no repository, user or system configuration, against `https://github.com/Danwakeem/spectral-plane.git`, so stored headers, helpers, `~/.netrc`, remotes and URL rewrites don't apply (nor do repository hooks or proxy settings kept in git config). Forced and deleting pushes are refused. `commit --amend` keeps the original author unless you add `--reset-author`.
 - Needs `openssl`, `curl`, `jq`, `git` and `gh`.
+- The deploy tooling (`scripts/deploy-guard`, `deploy-preflight`, `deploy-rollback`, `smoke`) also depends on `jq`; `smoke` needs `curl`.
 - `bash scripts/agent-identity.test.sh` tests them offline (also part of `ci-local`). `scripts/agent-identity.live-check OWNER/OTHER-REPO` checks GitHub's side by hand.
 
 ## Tooling
