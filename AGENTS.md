@@ -34,4 +34,4 @@ Reference principles by AP ID (e.g. "per AP-017"). Your task contract quotes the
 
 ## Repository tooling
 
-- `scripts/` holds repository tooling. The backend language (TypeScript, FDN-009) does not apply to it automatically: until a migration is proposed and approved, repository tooling stays Bash targeting Linux (bash 5, as on the CI runners; FDN-008), using only POSIX utilities plus `git`. It should also work with Homebrew bash on macOS; stock macOS bash 3.2 is not a target. This is a temporary convention, not a language decision.
+- `scripts/` holds repository tooling. The backend language (TypeScript, FDN-009) does not apply to it automatically: until a migration is proposed and approved, repository tooling stays Bash targeting Linux (bash 5, as on the CI runners; FDN-008), using only POSIX utilities plus `git` and `jq` (`jq` added by founder decision, 2026-12-03). It should also work with Homebrew bash on macOS; stock macOS bash 3.2 is not a target. This is a temporary convention, not a language decision.
