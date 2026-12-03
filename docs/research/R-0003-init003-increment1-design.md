@@ -4,7 +4,7 @@ task: T-0011
 title: INIT-003 increment 1 design and scoped Cloudflare deploy credentials
 author: architect
 date: 2026-12-02
-revision: 3 (after T-0011 verification r2)
+revision: 3.1 (founder direction on prod deploys, after T-0011 verification r2)
 status: design proposal (informs founder decisions; is not a decision)
 aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
 ---
@@ -18,6 +18,7 @@ aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
 | 1 | First design. Verification failed for three reasons: (B1) it missed per-Worker account tokens and understated what a legacy token can do; (B2) one credential reached prod from unreviewed dev code; (B3) it overstated guest-data isolation. |
 | 2 | B1: per-Worker **Editor** tokens (§3.1) and a corrected leak table (§3.3). B2: separate dev and prod **accounts**; the prod credential exists only in a `main`-only GitHub environment (§3.2, §3.4). B3: narrowed guarantees, a list of what is not guaranteed, the sandbox reduced to `allow-scripts`, a fail-closed header invariant, and test requirements (§1.5, §7). Also: R2 checkout and D1 `batch` atomicity are now documented (old Q1 and Q4 closed); link minting is reconciled with hash-only storage (§1.4). |
 | 3 | B2: the prod secret is released only after the **founder approves each deployment** as a required reviewer on the GitHub environment. The trigger is push to `main` only, the branch rule is exactly `main`, and the checkout is immutable. The design states exactly what the founder approves, and Task D checks the protection without a real secret (§3.2, §3.4). B3: G3 now covers only the listed, tested mechanisms. WebRTC is disclosed as N4, with `webrtc 'block'` added as an unrelied-on hardening. Suggestions: G4 is scoped to Worker-controlled responses; the API probe in Task B is now a navigation; N3 and the "any other Worker" wording are clarified. |
+| 3.1 | **Founder direction:** no manual approval gate. Every push to `main` deploys to prod automatically (AP-024). The required-reviewer and self-review gate is removed, along with the `plan` approval job. Kept: the `main`-only environment secret, the push-to-`main`-only trigger, the `ci-local` workflow guard, separate accounts, and checkout of the exact pushed commit. The residual risk is stated as founder-accepted, with compensating controls proposed (§3.2). Decision 3 is recorded as direction. Task D now verifies the branch restriction (§7). |
 
 ## 0. Summary
 
@@ -34,7 +35,7 @@ aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
   | Credential | Workers | Lives | Runs |
   | --- | --- | --- | --- |
   | Dev | Editor on `spectral-api-dev`, `spectral-view-dev` | Locally, used through `scripts/agent-deploy` | Worktree code |
-  | Prod | Editor on `spectral-api`, `spectral-view` | **Only** as a secret of the GitHub environment `production`. It is released only after the **founder approves that deployment**. | Merged code at the SHA the founder approved |
+  | Prod | Editor on `spectral-api`, `spectral-view` | **Only** as a secret of the GitHub environment `production`, which is restricted to `main` | Merged code, deployed automatically on every push to `main` |
 
   No credential is account-wide over Workers. Neither can create or delete Workers, and neither has zone, DNS, billing, member or token permissions.
 - **Isolation, stated narrowly (§1.5).** Artifact pages get **no API authority**. They cannot read other origins' data. The enumerated, tested channels are blocked: fetch, XHR, WebSocket, EventSource, beacon, ping, form, frame, popup and worker. Two channels remain open: **self-navigation** and **WebRTC**, which `connect-src` does not govern. Either can carry out anything the page holds, including what a guest types into it. Increment 1 accepts this (decision 7) because artifacts hold only what the publisher put in them, and the platform injects nothing.
@@ -278,8 +279,8 @@ Agents never need Workers Admin.
 | Zone, user, billing, members, tokens | none | none |
 | Expiry | 90 days | 90 days |
 | IP filter | none | none (GitHub-hosted runners have no fixed IP [A]) |
-| Where it lives | `~/.config/spectral-plane/cloudflare-dev.json` (0600), already covered by the harness denies on `~/.config/spectral-plane/*` | **Only** in the GitHub environment `production`, which has the founder as **required reviewer** (§3.4). It is never on the founder's machine and never in agent context. |
-| Who runs code with it | `scripts/agent-deploy` running **worktree** code, which is unreviewed | The gated job of `.github/workflows/deploy-prod.yml`. It runs only after the founder approves that run, at the exact commit SHA the founder reviewed. |
+| Where it lives | `~/.config/spectral-plane/cloudflare-dev.json` (0600), already covered by the harness denies on `~/.config/spectral-plane/*` | **Only** in the GitHub environment `production`, which is restricted to exactly `main` (§3.4). It is never on the founder's machine and never in agent context. |
+| Who runs code with it | `scripts/agent-deploy` running **worktree** code, which is unreviewed | `.github/workflows/deploy-prod.yml`, automatically on every push to `main`, at exactly the pushed commit. That is merged code that has passed CI and verification. |
 | Reaches | the dev account only | the prod account only |
 
 Both have a 90-day expiry. The founder rotates them by creating a new token, swapping the file or secret, and revoking the old one.
@@ -292,13 +293,32 @@ Both have a 90-day expiry. The founder rotates them by creating a new token, swa
   - It filters refs, not triggers. GitHub warns that privileged `pull_request_target` and `workflow_run` jobs "when used with the checkout of an untrusted pull request, expose the repository to security compromises" [V: https://docs.github.com/en/actions/reference/security/secure-use].
   - Code merged to `main` includes much more than workflow YAML: the lockfile, `package.json`, wrangler configs, migrations and source all run with the token.
 
-  Reviewing workflow files would not cover those inputs. The gate is therefore a **founder approval of every prod deployment, made before the secret is released** (§3.4).
+  The trigger restriction and the `ci-local` guard (§3.4) close the trigger gap. Nothing closes the input gap without a human gate, and the founder has directed that there be none (decision 3).
 
 **What protects the prod secret:**
 
-- **Founder approval.** "If the environment requires approval, a job cannot access environment secrets until one of the required reviewers approves it" [V: https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments]. The founder is the only required reviewer. The bot is not a reviewer and cannot approve.
-- **No self-approval.** "Prevent self-review" is enabled: "users who initiate a deployment cannot approve the deployment job" [V: same page].
-- **Admin-only settings.** Environment settings are repository administration, which the bot lacks (FDN-005/007). Agents cannot change the gate, and agents never use `--admin`.
+- **Branch restriction.** The environment allows exactly `main`. "Secrets stored in an environment are only available to workflow jobs that reference the environment" [V: https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments]. A job from any other ref cannot reach the secret.
+- **Trigger restriction.** The deploy workflow runs on push to `main` only. The `ci-local` guard forbids privileged triggers anywhere in the repository.
+- **Admin-only settings.** Environment settings are repository administration, which the bot lacks (FDN-005/007). Agents cannot change the restriction, and agents never use `--admin`.
+
+**Founder-accepted residual risk (decision 3).** **Anything merged to `main` runs with the prod credential on the next push.** That includes source, dependencies, `package.json`, the lockfile, wrangler configs, build config, migrations and workflow files. A malicious or compromised dependency, or a flawed change that passes review, can therefore use the prod token's full power (§3.3) without a human seeing it first. The controls are:
+
+- branch protection (PR required, no direct pushes to `main`);
+- required CI (`work-check`, including the `ci-local` workflow guard);
+- independent verification for each task (AP-024).
+
+There is no human gate between merge and deploy.
+
+**Cheap compensating controls (proposals only, none adds a human gate):**
+
+- **Pinned toolchain:** `wrangler` at an exact version, and `npm ci --ignore-scripts`, which installs only what the committed lockfile names. Lockfile changes then show up in PR diffs and verification.
+- **Lockfile check in `ci-local`:** fail if the lockfile was changed without a matching `package.json` change, or if it contains a non-registry `resolved` URL.
+- **Post-deploy smoke test with automatic rollback:**
+  - After deploying, the workflow requests prod `/healthz` and fetches a canary artifact link.
+  - It checks the §1.5 header set.
+  - On failure, it runs `wrangler rollback` for the affected Worker, which needs only `Editor` on that Worker [V: https://developers.cloudflare.com/workers/authorization/workers/]. It also fails the run so the executive sees it.
+
+  This catches broken deploys, not deliberately malicious ones.
 
 **Residual risk of the dev credential, disclosed for approval.** Worktree code can read the dev token and use its full power inside the dev account: dev Workers, dev D1 and dev R2. The dev account holds only test data and `workers.dev` hosts on a different site from prod.
 
@@ -313,7 +333,7 @@ The two tokens are symmetric, each within its own account. For prod, "attached d
 | Read the **plaintext of existing secrets** (`PUBLISH_KEY_HASHES`) by deploying code that keeps the binding and prints it. The secrets API returns only name and type, but secrets are runtime bindings [I, per reviewer citation of https://developers.cloudflare.com/workers/configuration/secrets/]. It can also overwrite secrets. | Change the account's `workers.dev` **subdomain**. Subdomain Update accepts only "Workers Admin" or "Workers Scripts Write" [V: https://developers.cloudflare.com/api/resources/workers/subresources/subdomains/methods/update/]. This is a change from revision 1, where the legacy token *could*. |
 | Run any SQL on, and (with legacy D1 Write) create or delete, **any D1 database in that account** [V: query API accepts D1 Write; Edit is CRUDL]. That exposes artifact metadata and link *hashes*, not working links (§1.4). | Change **DNS** or zone settings, create ordinary zone **routes**, or touch the Registrar or SSL/WAF. These need separate zone permissions such as DNS Write and Workers Routes Write, which neither token has [V: permissions reference]. |
 | Cause **usage charges** in its account, if R2 has been subscribed (decision 4) or Workers Paid is enabled: a hostile Worker can generate billable R2 operations or requests [I]. On Workers Free, requests above 100,000/day fail rather than bill [V: https://developers.cloudflare.com/workers/platform/limits/]. | Read or change **billing**, the payment profile or subscriptions, which need Billing permissions [V: permissions reference] |
-| **Possibly** change or remove the Custom Domain on `speck.page`. **Discrepancy in the docs:** the authorization guide requires Editor *plus* zone Workers Routes Write and says Custom Domains do not support per-Worker roles [V], but the Domains Update API reference lists "Workers Editor / Workers Admin / Workers Scripts Write" as accepted, with no zone permission [V: https://developers.cloudflare.com/api/resources/workers/subresources/domains/methods/update/]. The public docs do not settle this, so the table does not promise "no Custom Domain impact". The mitigation is that the prod token is released only after founder approval (§3.2, §3.4). | List, add or remove **account members**, or create or list **API tokens** (separate Account Settings, Memberships and API Tokens permissions) [V: permissions reference] |
+| **Possibly** change or remove the Custom Domain on `speck.page`. **Discrepancy in the docs:** the authorization guide requires Editor *plus* zone Workers Routes Write and says Custom Domains do not support per-Worker roles [V], but the Domains Update API reference lists "Workers Editor / Workers Admin / Workers Scripts Write" as accepted, with no zone permission [V: https://developers.cloudflare.com/api/resources/workers/subresources/domains/methods/update/]. The public docs do not settle this, so the table does not promise "no Custom Domain impact". The prod token is reachable only by code merged to `main` (§3.2, §3.4). | List, add or remove **account members**, or create or list **API tokens** (separate Account Settings, Memberships and API Tokens permissions) [V: permissions reference] |
 
 **Detection:** account tokens use the scannable `cfat_` prefix [V: https://developers.cloudflare.com/fundamentals/api/get-started/account-owned-tokens/].
 
@@ -346,35 +366,23 @@ These measures prevent accidental exposure only. As §3.2 discloses, the dev tok
 
 - **Trigger:** `on: push: branches: [main]` only. There is no `workflow_dispatch`, `pull_request_target`, `workflow_run` or tag trigger.
 - **Environment `production` settings (founder):**
-  - **Required reviewers:** the founder only. GitHub's definition: "require a specific person or team to approve workflow jobs that reference the environment".
-  - **Prevent self-review:** on.
-  - **Deployment branches and tags:** "Selected branches and tags", with one rule matching exactly `main` and no tag rules. "The deployment branch or tag rule is matched against the GITHUB_REF of the workflow run" [V: all three from https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments].
+  - **Deployment branches and tags:** "Selected branches and tags", with one rule matching exactly `main` and no tag rules. "The deployment branch or tag rule is matched against the GITHUB_REF of the workflow run" [V: https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments].
+  - **No required reviewers** (decision 3).
   - **Secret:** the prod token is stored only as this environment's secret, never as a repository or organization secret.
-- **Job 1, `plan`** (no environment, no secrets): checks out `${{ github.sha }}` and writes a job summary for the founder. The summary lists:
-  - the commit SHA;
-  - the previously deployed SHA, taken from the last successful `production` deployment;
-  - the diff stat between the two for **every credential-bearing input**: `.github/workflows/**`, `package.json`, `package-lock.json`, `workers/*/wrangler.jsonc`, `workers/**/migrations/**` and all source under `packages/` and `workers/`;
-  - the exact `wrangler` version from the lockfile;
-  - the migrations that will run;
-  - the config-refusal results.
-- **Job 2, `deploy`** (`environment: production`, `needs: plan`). It waits for founder approval, then:
-  1. `actions/checkout` with `ref: ${{ github.sha }}` and `persist-credentials: false`, the same immutable commit `plan` showed.
-  2. `npm ci --ignore-scripts`. This suppresses lifecycle scripts only. Wrangler and its dependencies still run with the token, which is why the founder reviews the lockfile diff.
+- **Job `deploy`** (`environment: production`) runs automatically on every push to `main`:
+  1. `actions/checkout` with `ref: ${{ github.sha }}` and `persist-credentials: false`: exactly the pushed commit.
+  2. `npm ci --ignore-scripts`. This suppresses lifecycle scripts only. Wrangler and its dependencies still run with the token (the accepted residual risk in §3.2).
   3. The config refusals again.
   4. `wrangler d1 migrations apply --remote`.
   5. `wrangler deploy` for `api`, then `view`.
 - **Static guard in `ci-local`** (an offline Bash check, added with Task D):
   - Only `deploy-prod.yml` may reference `environment: production`.
   - No workflow may use `pull_request_target` or `workflow_run`.
-  - `deploy-prod.yml` must have exactly the push-to-`main` trigger and pin checkout to `github.sha`.
+  - `deploy-prod.yml` must have exactly the push-to-`main` trigger (no `workflow_dispatch`, no tags) and pin checkout to `github.sha`.
 
   A failing check blocks the merge (FDN-005).
 
-**What the founder approves when clicking "Approve and deploy".** One run of the workflow at one commit SHA on `main`. The run deploys exactly the code, lockfile, configs and migrations whose diff since the last approved deployment is shown in the `plan` summary, using the prod token, in one run. Approving means: "I have looked at what changed in every input that will run with the prod credential, and I accept it." Anything the founder has not approved never sees the secret. Pending runs can be left unapproved or rejected.
-
-**Accepted cost:** every prod deploy waits for the founder. That fits AP-025, because prod changes to an untrusted-content origin are a founder-gated action. Dev deploys remain autonomous.
-
-Cloudflare's own CI guide uses repository secrets with `cloudflare/wrangler-action` [V: https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/]. We use an approval-gated **environment** secret instead.
+Cloudflare's own CI guide uses repository secrets with `cloudflare/wrangler-action` [V: https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/]. We use a `main`-restricted **environment** secret instead.
 
 Founder actions (decision 3):
 
@@ -540,7 +548,7 @@ Acceptance criteria:
 
 Scope:
 
-- Founder: prod bootstrap (§3.1), the GitHub environment `production` with its approval settings (decision 3), attaching `speck.page` to `spectral-view`, and the anti-spoofing DNS records.
+- Founder: prod bootstrap (§3.1), the GitHub environment `production` with its `main`-only branch policy and secret (decision 3), attaching `speck.page` to `spectral-view`, and the anti-spoofing DNS records.
 - `deploy-prod.yml`.
 
 Acceptance criteria:
@@ -548,10 +556,10 @@ Acceptance criteria:
 1. Task B's tests pass against `https://speck.page`.
 2. A second prod deploy leaves the Custom Domain attached (Q2).
 3. The prod secret is never present in the local environment or files.
-4. **The gate is verified without using the prod secret:**
-   - (a) `scripts/agent-gh api repos/Danwakeem/spectral-plane/environments/production` shows: the founder as the only required reviewer; prevent self-review on; a custom branch policy whose only rule is `main` (type branch, no tags).
-   - (b) The `ci-local` static guard passes. A fixture workflow containing `pull_request_target` or a second `environment: production` makes it fail.
-   - (c) The first push-triggered run stops at "Waiting for review" before job 2 starts, and its `plan` summary lists the input diffs. The founder may reject this run, so it proves the gate without releasing the secret.
+4. **The environment restriction is verified without using the prod secret:**
+   - (a) `scripts/agent-gh api repos/Danwakeem/spectral-plane/environments/production` and its `deployment-branch-policies` show a custom branch policy whose only rule is `main` (type branch, no tags), and no required reviewers. The latter is the recorded direction.
+   - (b) The `ci-local` static guard passes. Fixture workflows that add `pull_request_target`, `workflow_dispatch`, a tag trigger, or a second `environment: production` each make it fail.
+   - (c) A run from a non-`main` ref that names `environment: production`, put on a throwaway branch by a test PR and never merged, is rejected by the branch policy before any step runs. That proves the secret is not released off `main`.
 5. The dogfood artifact is published by an agent and viewed by the founder as a guest.
 
 ## 8. Founder decisions needed
@@ -566,17 +574,12 @@ Acceptance criteria:
    - Dev token local and wrapper-only; prod token in a GitHub environment only.
 
    **Recommendation:** approve.
-3. **Every prod deploy is gated on founder approval (§3.4).** Settings on the GitHub environment `production`:
-   - the founder as the only required reviewer;
-   - prevent self-review on;
+3. **Recorded founder direction (2026-12-02), no longer a question:** there is **no manual approval gate for production**. Every push to `main` deploys to prod automatically (AP-024). PRs merge under the existing protections. Founder settings on the GitHub environment `production`:
    - deployment branches limited to exactly `main`, with no tags;
-   - the prod token stored only as this environment's secret.
+   - the prod token stored only as this environment's secret;
+   - no required reviewers.
 
-   Prod deploys trigger only on push to `main`. Each approval covers one SHA and the `plan` summary of all inputs that run with the credential.
-   - Alternative: the founder runs each prod deploy locally.
-   - **Recommendation:** the approval gate. The trade-off is that every prod deploy waits for the founder.
-   - Alternative: a founder-run local prod deploy each time.
-   - **Recommendation:** CI with the review rule.
+   The founder accepts the residual risk in §3.2: anything merged to `main` runs with the prod credential.
 4. **R2 subscription checkout in both accounts.** Docs require it; the free tier is included; usage above it is billed. This is billing exposure under AP-025.
    - Alternative: D1-only blob storage as a stopgap (§1.3).
    - **Recommendation:** check out R2 and set a billing notification. Use D1-only if you decline.

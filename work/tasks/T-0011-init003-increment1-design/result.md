@@ -4,6 +4,23 @@
 - Status: design proposal for founder approval. Nothing in it is a decision.
 - Nothing was created on Cloudflare or GitHub: no account access, token, `wrangler login`, deploy or DNS. No money was spent. No governance files were edited.
 
+## Revision 3.1: founder direction on prod deploys
+
+- **Direction (2026-12-02):** the founder directed that production has no manual approval gate. PRs merge under the existing protections, and every push to `main` deploys to prod automatically (AP-024).
+- **Removed:** the required-reviewer and self-review gate, and the `plan` approval job.
+- **Kept:**
+  - the prod token only in a `main`-restricted `production` environment;
+  - a deploy trigger of push to `main` only (no dispatch, `pull_request_target`, `workflow_run` or tags);
+  - the offline `ci-local` workflow-shape check;
+  - separate dev and prod accounts;
+  - checkout of exactly the pushed commit.
+- **Recorded residual risk (founder-accepted):** anything merged to `main` runs with the prod credential. That includes dependencies, the lockfile, build config and migrations. The controls are branch protection, required CI and per-task verification.
+- **Proposed compensating controls (none adds a human gate):**
+  - a pinned wrangler version with lockfile-only installs;
+  - a `ci-local` lockfile check;
+  - a post-deploy smoke test with automatic `wrangler rollback`, which needs only Editor.
+- **Task D** now verifies the branch policy (exactly `main`, no tags, no reviewers), the guard fixtures, and that a non-`main` ref cannot reach the environment.
+
 ## Revision 3: response to verification r2 (FAIL; B1 closed)
 
 | Finding | Change |
@@ -32,7 +49,7 @@
 
 1. **Two accounts:** prod is the existing account with speck.page, dev is new. Recommended. If the prod account holds other storage, it is within the prod token's reach.
 2. **Approve the two tokens:** Workers Editor on named Workers, plus D1 Editor (or D1 Write), 90 days, no zone, user, billing, member or token permissions.
-3. **Every prod deploy is gated on founder approval.** The GitHub environment `production` needs: the founder as the only required reviewer; prevent self-review on; deployment branches exactly `main` with no tags; the token stored only as that environment's secret. Prod deploys trigger on push to `main` only. The trade-off is that every prod deploy waits for the founder.
+3. **Recorded direction, no longer a question.** There is no manual prod gate; every push to `main` deploys automatically. Founder settings on the `production` environment: branches exactly `main` with no tags, the token stored as this environment's secret, and no required reviewers. The founder accepts the residual risk that anything merged to `main` runs with the prod credential.
 4. **R2 subscription checkout in both accounts** (billing exposure), or a D1-only stopgap.
 5. **Prod API origin:** `spectral-api.<prodsub>.workers.dev` now; a second domain before increment 3.
 6. **Per-agent publish keys in increment 1.** Recommended: yes.
