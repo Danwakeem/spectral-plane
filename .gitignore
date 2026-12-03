@@ -3,3 +3,9 @@
 
 # T-0004: hidden benchmark suites stay unpublished until the matrix completes
 experiments/*/private/
+
+# Local-only secrets and state
+.dev.vars*
+.env*
+.wrangler/
+node_modules/

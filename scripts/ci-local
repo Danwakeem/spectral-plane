@@ -231,6 +231,20 @@ contract_guard() {
   bash scripts/work-check contract-diff "$base_sha"
 }
 
+# Steps 6 and 7 apply as soon as any part of the product exists, so deleting one
+# part (say package.json) fails them instead of silently skipping them.
+product_present() {
+  [ -e package.json ] || [ -e packages ] || [ -e workers ] || [ -e .github/workflows/deploy.yml ]
+}
+
+node_checks() {
+  command -v npm >/dev/null 2>&1 || {
+    echo "npm not found on PATH (install the Node.js version in .nvmrc)"
+    return 1
+  }
+  npm ci --ignore-scripts --no-audit --no-fund && npm run check && npm test
+}
+
 step "1 lint (default bash)" bash scripts/work-check lint
 step "2 tests (default bash)" run_tests bash
 if [ "$old_bash" -eq 1 ]; then
@@ -242,6 +256,14 @@ else
 fi
 step "4 shellcheck" lint_scripts
 step "5 contract-diff" contract_guard
+if product_present; then
+  step "6 deploy guard" bash scripts/deploy-guard
+  step "7 node (npm ci, check, test)" node_checks
+else
+  echo
+  record N/A "6 deploy guard"
+  record N/A "7 node (npm ci, check, test)"
+fi
 
 echo
 echo "== summary (head $head) =="

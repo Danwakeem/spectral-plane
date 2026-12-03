@@ -14,7 +14,7 @@ A custom invitation, a clickable prototype, or a report with filters deserves a 
 
 We'll try this first with our own project plan and decision viewer. Shared state, data integrations, and reusable templates can wait until that basic handoff works.
 
-**Status:** Early development. This repository contains research, experiments, and the tooling we use to run the project. The publishing workflow described above is the first product milestone, not a feature you can install today.
+**Status:** Early development. The first piece of the milestone, an API that lets an agent publish an HTML file over HTTP or MCP, is in [`workers/api`](workers/api/README.md). The viewer that serves the returned link is not built yet, so the workflow described above is not something you can use today.
 
 ## Building the project is part of the experiment
 
@@ -22,6 +22,7 @@ Can I describe what I want and have agents build and review it? I decide what we
 
 ## Explore the repo
 
+- [Publish API](workers/api/README.md) — the local loop, routes and deploy pipeline.
 - [Work tracking](work/README.md) — how tasks, reviews, and CI work.
 - [Research](docs/research/) — evidence behind technology decisions.
 - [Experiments](experiments/) — cost modeling and the backend language benchmark.
@@ -33,4 +34,4 @@ scripts/work-check board
 scripts/work-check lint
 ```
 
-For the full local CI suite, install ShellCheck and run `scripts/ci-local --no-merge`.
+For the full local CI suite, install ShellCheck, `jq` and the Node version in `.nvmrc`, then run `scripts/ci-local --no-merge`.

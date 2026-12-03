@@ -1,0 +1,10 @@
+{
+  "name": "@spectral/api",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
+    "@spectral/core": "*",
+    "zod": "4.6.7"
+  }
+}

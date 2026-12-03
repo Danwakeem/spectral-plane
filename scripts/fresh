@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Is the commit of this deploy run still the head of main? (R-0003 §3.4)
+# Writes fresh=true|false to $GITHUB_OUTPUT. Exits non-zero only if the lookup
+# fails. This is a snapshot: main may advance right after it.
+set -u
+
+die() {
+  echo "fresh: $*" >&2
+  exit 1
+}
+
+[ $# -eq 1 ] || die "usage: fresh COMMIT_SHA"
+want=$1
+[[ $want =~ ^[0-9a-f]{40}$ ]] || die "not a full commit id: '$want'"
+[ -n "${GITHUB_OUTPUT-}" ] || die "GITHUB_OUTPUT is not set"
+
+out=$(git ls-remote origin refs/heads/main) || die "git ls-remote failed"
+# Only the SHA field is compared, never the whole "<sha>\t<ref>" line.
+read -r head ref _ <<<"$out"
+[[ ${head-} =~ ^[0-9a-f]{40}$ && ${ref-} == refs/heads/main ]] || die "ls-remote returned no refs/heads/main"
+
+if [ "$head" = "$want" ]; then fresh=true; else fresh=false; fi
+echo "fresh: run commit $want, main is $head: fresh=$fresh"
+echo "fresh=$fresh" >>"$GITHUB_OUTPUT"
