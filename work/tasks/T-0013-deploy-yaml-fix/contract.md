@@ -1,7 +1,7 @@
 ---
 id: T-0013
 title: Fix the invalid deploy.yml and make CI parse every workflow file
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
