@@ -1,10 +1,40 @@
 # T-0011 result: INIT-003 increment 1 design and scoped Cloudflare deploy credentials
 
-- Report: [`docs/research/R-0003-init003-increment1-design.md`](../../../docs/research/R-0003-init003-increment1-design.md), revision 3.2.
-- Status: design proposal. The founder's decisions of 2026-12-02 are recorded in §8; everything else is a proposal.
-- Nothing was created on Cloudflare or GitHub: no account access, token, `wrangler login`, deploy or DNS. No money was spent. No governance files were edited.
+- Report: [`docs/research/R-0003-init003-increment1-design.md`](../../../docs/research/R-0003-init003-increment1-design.md), revision 4.
+- Status: design proposal. The founder's decisions and directions of 2026-12-02 are recorded in R-0003 §8; everything else is a proposal.
+- Nothing was created on Cloudflare, GitHub or PostHog: no account access, token, `wrangler login`, deploy or DNS. No money was spent. No governance files were edited.
 
-## Revision 3.1: founder direction on prod deploys
+## Revision 4: production only, with feature flags (founder direction)
+
+This supersedes FDN-012's two-environment model, revision 3.2's staging design, and an interim two-environment draft that was never committed.
+
+- **Pipeline:** push to `main` → deploy that commit to prod → smoke/e2e against prod → automatic `wrangler rollback` to the recorded versions on failure. The smoke covers `/healthz`, publish over HTTP and MCP, both views with the exact security headers, HEAD and an unknown link, and a 401 without a key.
+- **Credentials:** exactly one deploy credential, the prod token, held only in the `main`-only `production` environment. Agents never deploy or hold it; they iterate locally with `wrangler dev`/Miniflare and the Vitest Workers integration.
+- **Removed:** the dev account, dev token, staging and `scripts/agent-deploy`.
+- **Harness proposal:** denies agents direct `wrangler deploy`, `login`, `secret`, `versions`, `rollback` and `--remote`. The real control is that no credential exists on the machine.
+- **"speck - dev":** recommend that the founder deletes it (decision 11).
+- **Feature flags (R-0003 §3.5):**
+  - **Provider:** OpenFeature over PostHog. PostHog's official `@posthog/openfeature-node-provider` exists [V], and PostHog documents `posthog-node` in Cloudflare Workers [V]. Whether the OpenFeature SDK and provider run in `workerd` is **not verified**. Task E tries it, with a thin `/flags` provider as the fallback [I].
+  - **Evaluation:** remote, with the public project token, a per-isolate 30-second cache and a 300 ms timeout. It **fails closed**: new behaviour stays off whenever PostHog is slow or unreachable.
+  - **Identifiers sent:** only publish-key labels and a constant `guest`. No events.
+  - **Rollout:** targeting goes e2e and agents first, then everyone. Flags are removed after rollout.
+  - **What flags don't protect:** build and deploy failures, dependencies, header or isolation regressions, and D1 migrations, which must be expand/contract.
+- **Keys and test data:** PostHog keys come with a leaked-key table. Test artifacts are marked `e2e` and purged by a daily cron.
+- **Cost:** PostHog worst case is about 31,500 flag requests/month against 1M free [V]. Recommend a $0 feature-flag billing limit, under which PostHog stops evaluating and the provider fails closed.
+- **Tasks:** Task E (flags) added. The order is A → E → B → C → D.
+- **New decisions:** 11 (the dev account), 12 (PostHog keys) and 13 (flag management by agents; recommended: agents create and roll out via a project-scoped key and `scripts/agent-flags`).
+
+**Also in this revision:**
+
+- **Reviewer wording:** residual-channel summaries now say "residual channels include …" and state that the list is not exhaustive.
+- **Founder input on existing resources:** "speck - prod" may hold other resources. The founder accepts that the prod token's runtime and D1 reach includes them (decision 1 and the leak table).
+- **Resource identification:**
+  - Cloudflare Resource Tagging (public beta, all plans) supports Workers, D1 and R2 [V].
+  - No tag key was found in the Wrangler configuration reference [I], so the founder tags `project=spectral-plane` at bootstrap.
+  - Every resource also carries the reserved `spectral-` name prefix, which the `ci-local` guard enforces on wrangler configs.
+  - Task A's acceptance includes the founder's tag listing as evidence.
+
+## Revision 3.1: founder direction on prod deploys (superseded by revision 4)
 
 - **Direction (2026-12-02):** the founder directed that production has no manual approval gate. PRs merge under the existing protections, and every push to `main` deploys to prod automatically (AP-024).
 - **Removed:** the required-reviewer and self-review gate, and the `plan` approval job.
@@ -42,44 +72,42 @@
 
 - **High** for cited facts: PSL status, Workers roles, binding permissions, accepted permissions on the API reference pages, R2 checkout, D1 `batch` atomicity, `html_handling`, and the free tiers.
 - **Medium** for the [I] browser claims: module scripts needing ACAO, popups blocked without `allow-popups`, how `'self'` behaves in a sandbox, and the storage failures. Task B and C tests cover each one.
+- **Medium** for the flags design: the provider's existence and PostHog's Workers guidance are verified, but running the OpenFeature SDK in `workerd`, the default events and GeoIP behaviour are inferences that Task E tests. Resource Tagging is a public beta.
 - **Unresolved:** the Custom Domain permission discrepancy (Q6).
 - A local browser spike was denied (`external_directory`) and not worked around.
 
-## Founder decisions (decided 2026-12-02; recorded in R-0003 §8)
+## Founder decisions (recorded in R-0003 §8)
 
-1. **Decided:** two accounts, done by the founder. "speck - prod" is the renamed existing account and holds speck.page; "speck - dev" is new. Caveat, unverified: any other resources in "speck - prod" are within the prod token's reach.
-2. **Decided:** tokens approved as in §3.2. Decision 3 adds a third token of the same shape, the CI staging token, stored only in the GitHub environment `dev`.
-3. **Decided (changed pipeline):** every push to `main` deploys to staging in "speck - dev", runs a light e2e, and deploys the same commit to prod only if the e2e passes. There is no human gate. The residual risk is founder-accepted.
-4. **Decided:** R2 checkout in both accounts, plus a billing notification. Recommended threshold: a **$1 budget alert** per account (optional second at $5), because expected usage-based spend is $0 against the FDN-006 budget of $15.
-5. **Decided:** prod API origin as stated.
-6. **Decided:** per-agent publish keys. The e2e has its own key.
-7. **Decided:** N1–N4 accepted for increment 1.
-8. **Decided:** neutral subdomains, chosen by the founder. The bootstrap checklist, including the staging resources, is in R-0003 §8.8.
-9. **Decided:** harness rules and `wrangler logout` approved.
-10. **Decided:** toolchain and CI changes approved.
+The latest direction is **production only**, with feature flags. It supersedes FDN-012.
 
-## Revision 3.2: design changes required by decision 3
+1. **Decided:**
+   - "speck - prod" is the only account.
+   - Pre-existing resources there are within the prod token's reach; the founder accepts this.
+   - Every project resource gets the `spectral-` prefix and the `project=spectral-plane` tag.
+2. **Decided:** one deploy token, `spectral-prod-deploy`, as specified in R-0003 §3.2. It lives only in the `production` environment. The dev and staging tokens are superseded.
+3. **Decided:** push to `main` → prod deploy → smoke → automatic rollback. There is no human gate, and the residual risk is accepted.
+4. **Decided:** R2 checkout in "speck - prod". Recommended: a $1 budget alert, with an optional second at $5.
+5. **Decided:** prod API origin `spectral-api.<prodsub>.workers.dev` for now.
+6. **Decided:** per-agent publish keys. The smoke test has its own `e2e` key.
+7. **Decided:** N1–N4 accepted. Residual channels include self-navigation and WebRTC; the list is not exhaustive.
+8. **Decided:** a neutral subdomain. The bootstrap checklist, now including tagging and PostHog setup, is in R-0003 §8.8.
+9. **Decided:** harness rules and `wrangler logout`.
+10. **Decided:** toolchain and CI changes.
+11. **New, founder action:** what to do with "speck - dev". Recommended: delete it.
+12. **New, founder approval:** PostHog keys. Only the public project token is needed for evaluation; no secret key is needed.
+13. **New:** flag management by agents.
+    - (a) Agents create flags (off) and target them at e2e and agent ids.
+    - (b) Agents also roll out to 100%.
+    - (c) Founder only.
 
-- **Pipeline:** `deploy.yml` with `deploy-dev` (staging) → `e2e` → `deploy-prod`.
-  - Runs are serialized (`concurrency`).
-  - Every job checks out `github.sha`, and `deploy-prod` asserts the SHA matches the one that passed staging.
-  - A failure in staging or the e2e skips prod, turns the run red, and leaves prod on its last good deploy.
-- **E2E (light):** publish over HTTP and over MCP, view both links (200, the published bytes, the security headers), and one 401 check without a key.
-- **Credentials:**
-  - The CI staging token (Editor on the `-staging` Workers) lives only in the `main`-only environment `dev`, separate from the agents' local `-dev` token.
-  - Per-Worker Editor separates who **manages** which Workers.
-  - D1 Write and bindings are account-wide, so unreviewed local code can tamper with staging **data**, but not with the staging code or with prod. The e2e is therefore a quality gate, not a security boundary.
-  - A third account is noted as a later option, not recommended now.
-- **Residual risk (§3.2):** merged code runs with the staging and then the prod credential. The e2e catches broken changes, not malicious ones.
-- **Guard and Task D:**
-  - The guard checks that only `deploy.yml` references `dev` and `production`, the `needs` chain, that no failure-bypass conditions exist, the concurrency group, and SHA-pinned checkouts.
-  - Task D verifies both environments' branch policies, the guard fixtures, the pipeline order on the same SHA, that the e2e can go red, and that the local token cannot deploy staging Workers.
-- **Names:** resources now carry an `-<env>` suffix (`spectral-dev`, `spectral-staging`, `spectral-prod`, and so on).
+    Recommended: (b), via a project-scoped key and `scripts/agent-flags`. The PostHog MCP stays denied.
+
 
 ## Proposals (for the executive; not applied)
 
 - The `opencode.jsonc` rules in R-0003 §3.4.
-- The `ci-local` Node step, the `deploy.yml` workflow and the workflow guard.
+- The `ci-local` Node step, the `deploy.yml` workflow (deploy, smoke, rollback) and the workflow guard, including the `spectral-` prefix check.
+- If decision 13 is (a) or (b): `scripts/agent-flags`, with a harness allow rule for it.
 - A 90-day token-rotation reminder in the executive log.
 
 ## Open questions
@@ -87,7 +115,11 @@
 - **Q2:** does `wrangler deploy` leave a dashboard-attached Custom Domain alone?
 - **Q3:** does a per-Worker Editor deploy need anything else, and is D1 Editor offered at product scope?
 - **Q6:** the Custom Domain permission discrepancy.
+- **Q7:** do the OpenFeature SDK and the PostHog provider run in `workerd`, and does the SDK emit flag-called events by default?
+- **Q8:** are PostHog project secret API keys available in the founder's organization?
+- **Q9:** what is PostHog's per-request flag price above 1M/month? Irrelevant with a $0 limit.
+- **Q10:** can `wrangler rollback` be refused, for example after binding changes?
 
 ## Budget
 
-About 50 of 60 steps across both revisions.
+The original 60-step budget was exceeded across revisions 1–4. The extra steps came from founder-directed scope changes (environment model, flags, tagging), not from the original contract.
