@@ -1,0 +1,162 @@
+---
+task: T-0019
+author: worker
+---
+
+## Summary
+
+`spectral-view` serves `@ui-sdk/web` **0.1.0-beta.23** under `/_sdk/`, Worker-first as the contract change requires. Publishing refuses other versions. Nothing was deployed, and no Wrangler remote command, Cloudflare call or PostHog call was made.
+
+**Merging this deploys both Workers to production.**
+
+### Vendored package
+
+| | |
+| --- | --- |
+| Package | `@ui-sdk/web@0.1.0-beta.23` (npm `latest` dist-tag), vendored 2026-12-04 |
+| Integrity | `sha512-F9pBNGyn8MAxuKnGNVChDCJiqaOs3+cEeNIGEEy9edLNDGRsogJMvzp+x+zHFMc+74lAXl0XByeHJmLJ+0vf8g==` |
+| Contents | `browser/` (148 `.js`, 1 `.css`), `LICENSE`, and a `NOTICE` we wrote; 151 files, about 1.4 MB |
+
+It is also an exact `devDependency`, so `package-lock.json` holds the hash, `npm ci` checks it, and a test compares every vendored file byte for byte with the installed package. npm installs the declared peer `@ui-sdk/core` (0.1.0-beta.24) beside it; nothing from it is vendored or bundled.
+
+### Files
+
+- `workers/view/assets/` (new): `_headers`, `_sdk/@ui-sdk/web@0.1.0-beta.23/`.
+- `workers/view/src/`: `index.ts` (`sdkFile`), `sdk-files.ts` (generated); `wrangler.jsonc` (assets).
+- `packages/core`: `sdk.ts` (new), `capabilities.ts`, `index.ts`.
+- `scripts/`: `vendor-sdk` and `vendor-sdk.test.sh` (new); `deploy-guard`, `smoke` and their tests.
+- Tests: `workers/view/test/sdk.test.mjs`, `workers/view/browser-test/sdk.test.mjs` (new); `view.test.mjs` (binding allowlist), `workers.mjs` (assets from the real config), `stack.mjs` (artifact origin option), `smoke.test.mjs`.
+- Docs: R-0003 (§4, §6, revision 6.3), `workers/view/README.md`, `workers/api/README.md`.
+- `package.json`, `package-lock.json`.
+
+`infra/MANUAL.md` needed no change: there is no new manual step.
+
+## One difference from the contract change
+
+The change says every non-canonical variant returns 404. **Four forms do not:** dot segments (`/x/../`, `/x/%2e%2e/`, `/./`, `/a/../_sdk/…`) and backslashes. The runtime's URL parser resolves them before the Worker runs, so the Worker receives exactly the listed path and cannot tell them apart. They return that file (200, the `_headers` set, no redirect). Nothing unlisted becomes reachable, and no response is a 3xx. A test pins this. All the encodings named in the change (`@`/`%40`, percent-encoded letters, `//`, `%5F`, `%2F`) return 404.
+
+## Acceptance criteria
+
+Test files: **S** `workers/view/test/sdk.test.mjs` (both real Workers and real asset serving in local `workerd`), **B** `workers/view/browser-test/sdk.test.mjs` (Chromium, `npm run dev` + `npm run dev:view`, behind a header-editing proxy), **G** `scripts/deploy-guard.test.sh`, **K** `workers/api/smoke-test/smoke.test.mjs`.
+
+### 1. R-0003 §7 Task C criteria 1-5
+
+| | Test |
+| --- | --- |
+| 1 renders, no CSP violations | B `defines, styles and operates the components with no CSP violation`: opaque origin, switch toggles, tabs switch, `web.css` applies, no `securitypolicyviolation`, no console error but T-0018's known `webrtc` notice, every SDK request 200. A control shows a violation is reported when there is one. |
+| 2 no ACAO, no SDK | B `is blocked by CORS in the browser and defines no component`: the same page, the same files, only `Access-Control-Allow-Origin` removed; Chromium reports the CORS block |
+| 3 routing | S `answers … with the viewer's 404: no redirect, no file` (32 paths × GET, HEAD), B `answers … with 404, never a redirect` (13, under Wrangler), B `sandboxes a direct navigation to an SDK file` |
+| 4 no `.html`/`.svg` | S `hold only allowed file types`, G `asset …` fixtures, `deploy-guard` in `ci-local` |
+| 5 LICENSE and NOTICE | S `are byte for byte …`, S `come with a NOTICE naming …` |
+
+`/_sdk/`, `/_sdk`, trailing slash, `index.html`, unknown files and version directories are all in the S list.
+
+**Full `_headers` set on a real 200 from the pass-through:** S `answers every listed file with its bytes and exactly the _headers set` checks all 151 files; the only other headers are asset serving's own (`content-type`, `etag`, `cf-cache-status`) and transport.
+
+**Pass-through (contract change b):** S `the asset pass-through` calls the handler with a recording `ASSETS`: only the canonical encoding of a listed path is asked for, with no caller header; nothing unlisted or non-GET/HEAD reaches it; every non-200 asset status (3xx included) becomes the secured 404; a throw becomes the secured 500.
+
+**Binding (a):** `view.test.mjs` allowlists the whole config, now with `assets`; still no D1 or R2.
+
+### 2. Publish rejection
+
+S `rejects an unserved version by /_sdk/ path on both` and `… by jsDelivr URL on both` (same error object over HTTP and MCP, naming the supported version); `accepts the served version by relative/absolute path on both`. 28 further rejections (case, encodings, entities, other hosts, ranges, unversioned URLs) and 8 acceptances over HTTP.
+
+### 3. Guard fixtures
+
+G: `.html`, `.svg` and other extensions, files outside `_sdk/`, ignored files, symlinks; `html_handling`, `run_worker_first`, `binding`, `directory` and extra asset settings; assets on another Worker; twelve `_headers` edits including ACAO on `/a/*`.
+
+### 4. Smoke
+
+K: each `_headers` value removed or changed, a second CORS header, cookie, `Location`, changed bytes, a redirect, CORS or a bare 404 on missing paths, forbidden headers on all 15 responses, and the `/_sdk/` exemption (`/a/_sdk/…`, `/v1/_sdk/x`, `/_sdk`, `/_sdkx`).
+
+**Lines the first post-merge deploy should print** (flag lines may say `on`):
+
+```text
+smoke: ok: healthz
+smoke: flag spectral-example for guest: off
+smoke: ok: healthz as e2e
+smoke: flag spectral-example for e2e: off
+smoke: ok: HTTP publish
+smoke: ok: HTTP get returns metadata and no view URL
+smoke: ok: MCP publish_artifact
+smoke: ok: HTTP publish without a key is 401
+smoke: ok: MCP publish without a key is refused
+smoke: ok: view HTTP publish: 200, published bytes, header set
+smoke: ok: view MCP publish: 200, published bytes, header set
+smoke: ok: view HEAD: 200, header set
+smoke: ok: view unknown link: 404, header set
+smoke: ok: sdk file: 200, vendored bytes, _headers set
+smoke: ok: sdk encoded path: 404, header set, no redirect
+smoke: ok: sdk unknown file: 404, header set, no redirect
+smoke: PASS
+```
+
+### 5. CI
+
+`scripts/ci-local` on `a3e155a` (later commits touch only task records), under a `PATH` of links to the needed tools only (LES-010):
+
+```text
+agent-flags.test: 432 passed, 0 failed
+agent-identity tests (bash 5.3.20(1)-release): 203 checks passed, 0 failed
+ci-local tests (bash 5.3.20(1)-release): 160 checks passed, 0 failed
+deploy-guard.test: 401 passed, 0 failed
+deploy-preflight.test: 10 passed, 0 failed
+deploy-rollback.test: 32 passed, 0 failed
+fresh.test: 8 passed, 0 failed
+infra-drift-github.test: 98 passed, 0 failed
+shadowing.test: 50 passed, 0 failed
+vendor-sdk.test: 60 passed, 0 failed
+work-check tests (bash 5.3.20(1)-release): 168 checks passed, 0 failed
+ Test Files  9 passed (9)
+      Tests  477 passed (477)
+ Test Files  3 passed (3)
+      Tests  43 passed (43)
+PASS  1 lint (default bash)
+PASS  2 tests (default bash)
+N/A  3 lint and tests (/bin/bash 3.x)
+PASS  4 shellcheck
+PASS  5 contract-diff
+PASS  6 deploy guard
+PASS  7 node (npm ci, check, test)
+PASS  8 workflow YAML
+ci-local: PASS
+```
+
+GitHub results are on the PR.
+
+### Mutations
+
+60 single mutations on a disposable copy (66 runs, some checked by two commands), restricted `PATH`, each run's process group killed afterwards: **0 survivors**. They cover:
+
+- exact matching (prefix, decoded, slash-collapsed, case-folded, trailing slash), method and asset-status filtering, what is passed to `ASSETS`, and which responses skip the wrapper;
+- `html_handling`, `run_worker_first` and five `_headers` edits;
+- the new guard rules;
+- the publish check: not called, decoding steps, case, boundary, unversioned URLs, one CDN host only;
+- the smoke `/_sdk/` exemption widened three ways, and the new smoke checks removed;
+- `vendor-sdk`'s integrity, file-type and link checks.
+
+## How to verify
+
+```sh
+npm ci --ignore-scripts && npm run check && npm test && npm run test:browser
+bash scripts/deploy-guard.test.sh && bash scripts/vendor-sdk.test.sh && bash scripts/deploy-guard
+scripts/vendor-sdk && git status --short   # re-downloads from npm; expect no change
+scripts/ci-local
+```
+
+A restricted `PATH` for these needs, among the usual tools, `curl`, `dd`, `openssl`, `iconv` and `ruby`.
+
+## Limitations
+
+- **Not verified until the first deploy:** that production behaves like local `workerd` and `wrangler dev` (Worker-first routing, `_headers` on `ASSETS` responses, the edge not rewriting `Cache-Control`), and that the deploy token can upload assets. Smoke checks the first three; a failure rolls back.
+- **Publish check is a help, not a control.** It misses URLs assembled by script, JavaScript/CSS character escapes, tab or newline inside a URL, and mirrors that do not use the package name (for example a GitHub-based CDN). A CDN URL naming the served version is accepted (the CSP blocks it at view time).
+- **It can refuse prose:** text such as `@ui-sdk/web@latest` or `node_modules/@ui-sdk/web/…` anywhere in the HTML is rejected.
+- **SDK coverage:** the browser test uses a switch and tabs in Chromium. Other components are not exercised; features needing `localStorage` (saved sizes, preferences) cannot persist in an opaque origin.
+- **Request quota:** the sample page made 20 SDK requests uncached, each now a Worker request. Anyone can spend the free daily limit by requesting listed files, as they already can with `/a/`.
+- **One version.** `scripts/vendor-sdk` replaces it. Keeping old versions alive (R-0003 §4) must be added before the first upgrade once artifacts depend on it.
+
+## Proposals
+
+- Add a task before the first SDK upgrade: multiple versions in `vendor-sdk`, core and tests.
+- The harness text-deny rules (`*wrangler* deploy*`) again rejected two shell commands that only wrote files. The write tool is also denied outside the project, so the `$TMPDIR` scratch root cannot be written with it.
+- A shared `scripts/safe-path` for LES-010 would save each task rebuilding the tool list.

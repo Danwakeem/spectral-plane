@@ -1,7 +1,7 @@
 ---
 id: T-0019
 title: Self-host the UI SDK on the artifact origin under /_sdk/ (R-0003 Task C)
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
