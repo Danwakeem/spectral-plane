@@ -1,5 +1,5 @@
 import { sha256Hex } from "@spectral/core";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { call, count, env, headers, httpPublish, KEY, linkIdOf, migrate, rpc, tool } from "./helpers";
 
 beforeAll(migrate);
@@ -212,27 +212,4 @@ describe("link secrecy", () => {
     expect(JSON.stringify(objects)).not.toContain(linkId);
   });
 
-  it("never logs a view URL, a link id or a publish key", async () => {
-    const lines: string[] = [];
-    const spies = (["log", "info", "warn", "error", "debug", "trace"] as const).map((method) =>
-      vi.spyOn(console, method).mockImplementation((...args) => void lines.push(args.map(String).join(" "))),
-    );
-    try {
-      const http = await (await httpPublish({ title: "log", html: "x" })).json<any>();
-      const mcp = (await tool("publish_artifact", { title: "log", html: "x" })).structuredContent;
-      await call(`/v1/artifacts/${http.artifactId}`, { headers: headers(KEY) });
-      await tool("get_artifact", { artifactId: mcp.artifactId });
-      await call(`/a/${linkIdOf(http.viewUrl)}`);
-
-      // The spy sees the Worker's own output, so the absences below are meaningful.
-      expect(lines.filter((l) => l.includes('"event":"publish"'))).toHaveLength(2);
-      const all = lines.join("\n");
-      expect(all).not.toMatch(/\/a\/[0-9a-z]{26}/);
-      for (const secret of [linkIdOf(http.viewUrl), linkIdOf(mcp.viewUrl), KEY]) {
-        expect(all).not.toContain(secret);
-      }
-    } finally {
-      spies.forEach((spy) => spy.mockRestore());
-    }
-  });
 });

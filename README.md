@@ -14,7 +14,7 @@ A custom invitation, a clickable prototype, or a report with filters deserves a 
 
 We'll try this first with our own project plan and decision viewer. Shared state, data integrations, and reusable templates can wait until that basic handoff works.
 
-**Status:** Early development. The first piece of the milestone, an API that lets an agent publish an HTML file over HTTP or MCP, is in [`workers/api`](workers/api/README.md). The viewer that serves the returned link is not built yet, so the workflow described above is not something you can use today.
+**Status:** Early development. The first two pieces of the milestone are built: an API that lets an agent publish an HTML file over HTTP or MCP ([`workers/api`](workers/api/README.md)), and the viewer that serves the returned link to a guest ([`workers/view`](workers/view/README.md)). Revising an artifact is not built yet, so the whole workflow above is not usable today.
 
 ## Building the project is part of the experiment
 
@@ -23,6 +23,7 @@ Can I describe what I want and have agents build and review it? I decide what we
 ## Explore the repo
 
 - [Publish API](workers/api/README.md) — the local loop, routes and deploy pipeline.
+- [Viewer](workers/view/README.md) — how artifacts are served, and what they can and cannot do.
 - [Work tracking](work/README.md) — how tasks, reviews, and CI work.
 - [Research](docs/research/) — evidence behind technology decisions.
 - [Experiments](experiments/) — cost modeling and the backend language benchmark.

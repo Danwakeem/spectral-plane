@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# API smoke test of the deployed spectral-api (R-0003 §3.4, Task A). The log
-# never contains a response body, a view URL, a link id or the publish key.
+# Smoke test of the deployed spectral-api and spectral-view (R-0003 §3.4, Tasks A
+# and B). The log never contains a response body, a view URL, a link id or the
+# publish key.
 #
-# Env: E2E_PUBLISH_KEY, and either WRANGLER_OUTPUT_FILE_PATH (written by
-# 'wrangler deploy') or SMOKE_LOCAL_URL (http://127.0.0.1:PORT, for tests).
+# Env: E2E_PUBLISH_KEY, and either WRANGLER_OUTPUT_FILE_PATH (written by the
+# deploy step) or, for tests, SMOKE_LOCAL_URL and SMOKE_LOCAL_VIEW_URL
+# (http://127.0.0.1:PORT).
 set -u
 
 die() {
@@ -13,33 +15,68 @@ die() {
 
 [ -n "${E2E_PUBLISH_KEY-}" ] || die "E2E_PUBLISH_KEY is not set"
 
+# deployed WORKER: its one workers.dev URL, as the deploy step reported it.
+deployed() {
+  local url
+  url=$(jq -r --arg name "$1" 'select(.type == "deploy" and .worker_name == $name) | .targets[]?' \
+    "$WRANGLER_OUTPUT_FILE_PATH" | grep -E "^https://$1\.[a-z0-9-]+\.workers\.dev$")
+  [[ $url =~ ^https://$1\.[a-z0-9-]+\.workers\.dev$ ]] || die "deploy reported no single $1 workers.dev URL"
+  printf '%s\n' "$url"
+}
+
+# view: where the viewer is reached. view_origin: the origin its links and CSP name.
 if [ -n "${SMOKE_LOCAL_URL-}" ]; then
-  [[ $SMOKE_LOCAL_URL =~ ^http://127\.0\.0\.1:[0-9]+$ ]] || die "SMOKE_LOCAL_URL must be loopback"
+  for url in "$SMOKE_LOCAL_URL" "${SMOKE_LOCAL_VIEW_URL-}"; do
+    [[ $url =~ ^http://127\.0\.0\.1:[0-9]+$ ]] || die "SMOKE_LOCAL_URL and SMOKE_LOCAL_VIEW_URL must be loopback"
+  done
   api=$SMOKE_LOCAL_URL
+  view=$SMOKE_LOCAL_VIEW_URL
+  view_origin=https://spectral-view.local.workers.dev
 else
   [ -f "${WRANGLER_OUTPUT_FILE_PATH-}" ] || die "no wrangler output file"
-  api=$(jq -r 'select(.type == "deploy" and .worker_name == "spectral-api") | .targets[]?' \
-    "$WRANGLER_OUTPUT_FILE_PATH" | grep -E '^https://spectral-api\.[a-z0-9-]+\.workers\.dev$')
-  # The key is only ever sent to our own Worker.
-  [[ $api =~ ^https://spectral-api\.[a-z0-9-]+\.workers\.dev$ ]] || die "deploy reported no single spectral-api workers.dev URL"
+  # The key is only ever sent to our own API Worker, and never to the viewer.
+  # (die inside $(...) only leaves the subshell, so its message is repeated.)
+  api=$(deployed spectral-api) || { echo "$api"; exit 1; }
+  view=$(deployed spectral-view) || { echo "$view"; exit 1; }
+  view_origin=$view
 fi
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/smoke.XXXXXX") || die "no temporary directory"
 trap 'rm -rf "$tmp"' EXIT
 (umask 077 && printf 'Authorization: Bearer %s\n' "$E2E_PUBLISH_KEY" >"$tmp/auth")
 
+# forbidden_headers PATH HEADER_FILE: true if the response has a header neither
+# Worker may send. Matched on the start of the name, whatever follows it. CORS is
+# allowed under /_sdk/ only (R-0003 §3.4); a cookie nowhere.
+forbidden_headers() {
+  grep -qiE '^set-cookie2?[[:space:]]*:' "$2" && return 0
+  [[ $1 != /_sdk/* ]] && grep -qiE '^access-control-' "$2"
+}
+
 status=''
-# request LABEL AUTH(yes|no) PATH [curl args...]: sets $status, body in $tmp/body.
-# Every response is checked for headers the API must never send.
+# fetch LABEL BASE PATH [curl args...]: the only request this script makes, so
+# every response (any Worker, status or method) is checked. Sets $status ('none'
+# if curl failed), body in $tmp/body, headers in $tmp/headers. curl's own messages
+# are dropped: they could repeat the URL and with it a link id.
+fetch() {
+  local label=$1 base=$2 path=$3
+  shift 3
+  : >"$tmp/body"
+  : >"$tmp/headers"
+  status=$(curl --silent --max-time 20 -o "$tmp/body" -D "$tmp/headers" -w '%{http_code}' \
+    -A 'spectral-plane-smoke/1' "$@" "$base$path" 2>/dev/null) || status=none
+  if forbidden_headers "$path" "$tmp/headers"; then
+    die "$label: response carries a forbidden header (Access-Control-* or Set-Cookie)"
+  fi
+}
+
+# request LABEL AUTH(yes|no) PATH [curl args...]: to the API.
 request() {
   local label=$1 auth=$2 path=$3 args=()
   shift 3
   [ "$auth" = no ] || args=(-H "@$tmp/auth")
-  status=$(curl --silent --show-error --max-time 20 -o "$tmp/body" -D "$tmp/headers" -w '%{http_code}' \
-    -A 'spectral-plane-smoke/1' ${args[@]+"${args[@]}"} "$@" "$api$path") || die "$label: request failed"
-  if grep -qiE '^(access-control-[a-z-]+|set-cookie):' "$tmp/headers"; then
-    die "$label: response carries a forbidden header (Access-Control-* or Set-Cookie)"
-  fi
+  fetch "$label" "$api" "$path" ${args[@]+"${args[@]}"} "$@"
+  [ "$status" != none ] || die "$label: request failed"
 }
 
 # want LABEL STATUS
@@ -75,14 +112,19 @@ echo "smoke: flag spectral-example for e2e: $(flag_state)"
 view_url='^https://spectral-view\\.[a-z0-9-]+\\.workers\\.dev/a/[0-9a-z]{26}$'
 json=(-H 'Content-Type: application/json')
 mcp=("${json[@]}" -H 'Accept: application/json, text/event-stream' -X POST)
-publish='{"title":"[e2e] smoke http","html":"<!doctype html><p>smoke</p>"}'
-mcp_publish='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"publish_artifact","arguments":{"title":"[e2e] smoke mcp","html":"<!doctype html><p>smoke</p>"}}}'
+# Different bytes for each, so that a link serving the other one shows. Non-ASCII
+# in the first, so that a re-encoding shows too.
+http_html='<!doctype html><meta charset=utf-8><p>smoke http é</p>'
+mcp_html='<!doctype html><p>smoke mcp</p>'
+publish="{\"title\":\"[e2e] smoke http\",\"html\":\"$http_html\"}"
+mcp_publish="{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"publish_artifact\",\"arguments\":{\"title\":\"[e2e] smoke mcp\",\"html\":\"$mcp_html\"}}}"
 # The MCP reply is either JSON or one server-sent event.
-mcp_body() { sed -n 's/^data: //p;/^{/p' "$tmp/body" >"$tmp/mcp"; }
+mcp_body() { sed -n 's/^data: //;/^{/p' "$tmp/body" >"$tmp/mcp"; }
 
 request "HTTP publish" yes /v1/artifacts "${json[@]}" -X POST --data "$publish"
 want "HTTP publish" 201
 check "HTTP publish" ".version == 1 and (.viewUrl | test(\"$view_url\"))"
+http_link=$(jq -r .viewUrl "$tmp/body")
 id=$(jq -r .artifactId "$tmp/body")
 [[ $id =~ ^[0-9a-f-]{36}$ ]] || die "HTTP publish: bad artifactId"
 
@@ -94,6 +136,7 @@ request "MCP publish" yes /mcp "${mcp[@]}" --data "$mcp_publish"
 want "MCP publish" 200
 mcp_body
 check "MCP publish_artifact" ".result.isError == false and (.result.structuredContent.viewUrl | test(\"$view_url\"))" "$tmp/mcp"
+mcp_link=$(jq -r .result.structuredContent.viewUrl "$tmp/mcp")
 
 request "HTTP publish without a key" no /v1/artifacts "${json[@]}" -X POST --data "$publish"
 want "HTTP publish without a key" 401
@@ -103,5 +146,76 @@ request "MCP publish without a key" no /mcp "${mcp[@]}" --data "$mcp_publish"
 want "MCP publish without a key" 200
 mcp_body
 check "MCP publish without a key is refused" '.result.isError == true and .result.structuredContent.error.code == "unauthorized"' "$tmp/mcp"
+
+# --- the viewer (R-0003 §1.5, Task B criterion 4) ---
+
+# The header set, written out here so that smoke does not trust the Worker's own.
+sdk="$view_origin/_sdk/"
+security_headers=(
+  "content-security-policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' $sdk; style-src 'unsafe-inline' $sdk; img-src data: blob: $sdk; font-src data: $sdk; media-src data: blob:; connect-src 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; webrtc 'block'"
+  "referrer-policy: no-referrer"
+  "x-content-type-options: nosniff"
+  "x-robots-tag: noindex, nofollow"
+  "cache-control: no-store"
+  "cross-origin-opener-policy: same-origin"
+  "permissions-policy: camera=(), microphone=(), geolocation=(), usb=(), payment=(), clipboard-read=()"
+)
+
+# view_request LABEL PATH [curl args...]: to the viewer, never with the key.
+view_request() {
+  local label=$1 path=$2
+  shift 2
+  fetch "$label" "$view" "$path" "$@"
+}
+
+# view_headers LABEL: each security header exactly once with exactly its value.
+view_headers() {
+  local line name got
+  for line in "${security_headers[@]}"; do
+    name=${line%%:*}
+    got=$(grep -i "^$name:" "$tmp/headers" | tr -d '\r')
+    [ -n "$got" ] && [ "${got#*: }" = "${line#*: }" ] || die "$1: header $name is missing or differs"
+  done
+}
+
+# link_path LABEL VIEW_URL: its path, if the link is on the deployed viewer.
+link_path() {
+  local path=${2#"$view_origin"}
+  [[ $path =~ ^/a/[0-9a-z]{26}$ ]] || die "$1: the view URL is not on the deployed viewer"
+  printf '%s\n' "$path"
+}
+http_path=$(link_path "view HTTP publish" "$http_link") || { echo "$http_path"; exit 1; }
+mcp_path=$(link_path "view MCP publish" "$mcp_link") || { echo "$mcp_path"; exit 1; }
+printf '%s' "$http_html" >"$tmp/want-http"
+printf '%s' "$mcp_html" >"$tmp/want-mcp"
+
+# The new versions can take a few seconds to serve; wait for them, then no retries.
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+  view_request "view HTTP publish" "$http_path"
+  [ "$status" = 200 ] && grep -qi '^content-security-policy:' "$tmp/headers" && break
+  [ "$attempt" = 10 ] || sleep "${SMOKE_RETRY_SECONDS:-3}"
+done
+
+# view_artifact LABEL PATH FILE: 200, exactly the published bytes, the header set.
+view_artifact() {
+  view_request "$1" "$2"
+  want "$1" 200
+  view_headers "$1"
+  cmp -s "$tmp/body" "$3" || die "$1: body differs from the published bytes"
+  echo "smoke: ok: $1: 200, published bytes, header set"
+}
+view_artifact "view HTTP publish" "$http_path" "$tmp/want-http"
+view_artifact "view MCP publish" "$mcp_path" "$tmp/want-mcp"
+
+view_request "view HEAD" "$http_path" --head
+want "view HEAD" 200
+view_headers "view HEAD"
+echo "smoke: ok: view HEAD: 200, header set"
+
+view_request "view unknown link" /a/00000000000000000000000000
+want "view unknown link" 404
+view_headers "view unknown link"
+if grep -q 'smoke' "$tmp/body"; then die "view unknown link: body carries artifact bytes"; fi
+echo "smoke: ok: view unknown link: 404, header set"
 
 echo "smoke: PASS"

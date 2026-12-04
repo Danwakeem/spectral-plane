@@ -1,6 +1,6 @@
 # spectral-api
 
-The control plane (R-0003 §1). One capability core (`packages/core`) with two adapters, HTTP and MCP. It stores HTML in R2 and metadata in D1. Publishing returns a `viewUrl`, but the viewer that serves it does not exist yet (R-0003 Task B).
+The control plane (R-0003 §1). One capability core (`packages/core`) with two adapters, HTTP and MCP. It stores HTML in R2 and metadata in D1. Publishing returns a `viewUrl`, which [`spectral-view`](../view/README.md) serves. The viewer resolves links through the `ViewResolver` RPC entrypoint (`src/view.ts`), reachable only through a service binding and never over HTTP. Log lines hold fixed values only ([Logging](../view/README.md#logging)): a publish is `{"event":"publish","status":…}`; who published what is in D1.
 
 ## Local loop
 
@@ -61,9 +61,9 @@ New behaviour ships off and is turned on with a PostHog flag, read through OpenF
 
 ## Deploy
 
-Only `.github/workflows/deploy.yml` deploys, on every push to `main`: freshness check, checks, record version, migrate, deploy, `scripts/smoke`, and `scripts/deploy-rollback` on failure. `scripts/deploy-guard` fixes the shape of that workflow, checks every Wrangler config (any `wrangler.json`/`jsonc`/`toml`, and any file selected with `--config`/`-c`), holds the security-header module (`withSecurityHeaders`, which must be `workers/view/src/security-headers.ts`) to an import allowlist, caps every deploy step, refuses deploy scripts in `package.json`, `build`/`routes` in wrangler configs, committed `.env`/`.dev.vars` files and resource names without the `spectral-` prefix. Wrangler configs must be plain JSON so the guard can read them.
+Only `.github/workflows/deploy.yml` deploys, on every push to `main`: freshness check, checks, record both Workers' versions, migrate, deploy `spectral-api` then `spectral-view`, `scripts/smoke`, and `scripts/deploy-rollback` on failure (every Worker that changed, viewer first). `scripts/deploy-guard` fixes the shape of that workflow, checks every Wrangler config (any `wrangler.json`/`jsonc`/`toml`, and any file selected with `--config`/`-c`), holds the security-header module (`withSecurityHeaders`, which must be `workers/view/src/security-headers.ts`) to an import allowlist, caps every deploy step, refuses deploy scripts in `package.json`, `build`/`routes` in wrangler configs, committed `.env`/`.dev.vars` files and resource names without the `spectral-` prefix. Wrangler configs must be plain JSON so the guard can read them.
 
-Every step has a time limit, and the guard keeps room for rollback inside the job limit. `rollback` does **not** run if someone cancels the run, the whole job times out or the runner is lost. After any of these, once `deploy_start` has run, the founder checks the deployed version in the Cloudflare dashboard (Worker `spectral-api`, Deployments) and rolls back by hand to the version the `record` step printed, or lands a revert PR.
+Every step has a time limit, and the guard keeps room for rollback inside the job limit. `rollback` does **not** run if someone cancels the run, the whole job times out or the runner is lost. After any of these, once `deploy_start` has run, the founder checks the deployed versions in the Cloudflare dashboard (Workers `spectral-api` and `spectral-view`, Deployments) and rolls back by hand to the versions the `record` step printed (viewer first), or lands a revert PR.
 
 Migrations must be backward-compatible (expand, then contract in a later deploy): a rollback restores Worker code and config, not D1.
 

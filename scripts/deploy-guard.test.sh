@@ -14,6 +14,7 @@ trap 'rm -rf "$TMP"' EXIT
 DEPLOY=.github/workflows/deploy.yml
 CI=.github/workflows/work-check.yml
 CONFIG=workers/api/wrangler.jsonc
+VIEW_CONFIG=workers/view/wrangler.jsonc
 BS=$(printf '%b' '\0134') # one backslash, for the escape fixtures
 GATE="        if: steps.fresh.outputs.fresh == 'true'"
 ROLLBACK_IF="        if: failure() && steps.deploy_start.outputs.started == 'true'"
@@ -32,6 +33,10 @@ fixture() {
   mkdir -p "$TMP/repo/.github/workflows" "$TMP/repo/workers/api/src" "$TMP/repo/packages/core"
   cp "$ROOT/$DEPLOY" "$ROOT/$CI" "$TMP/repo/.github/workflows/"
   cp "$ROOT/$CONFIG" "$TMP/repo/$CONFIG"
+  mkdir -p "$TMP/repo/workers/view/src"
+  cp "$ROOT/$VIEW_CONFIG" "$TMP/repo/$VIEW_CONFIG"
+  cp "$ROOT"/workers/view/src/*.ts "$TMP/repo/workers/view/src/"
+  cp "$ROOT/workers/api/src/index.ts" "$TMP/repo/workers/api/src/"
   cp "$ROOT/package.json" "$ROOT/.gitignore" "$TMP/repo/"
   cp "$ROOT/packages/core/package.json" "$TMP/repo/packages/core/"
   cd "$TMP/repo" || exit 1
@@ -211,12 +216,50 @@ for condition in "failure()" "always()" "steps.deploy_start.outputs.started == '
   rejects "rollback if $condition" "step 'rollback' lacks exactly"
 done
 fixture
-replace "$DEPLOY" 'run: scripts/deploy-rollback rollback api=workers/api/wrangler.jsonc' 'run: echo skipped'
+ROLLBACK_RUN='run: scripts/deploy-rollback rollback view=workers/view/wrangler.jsonc api=workers/api/wrangler.jsonc'
+replace "$DEPLOY" "$ROLLBACK_RUN" 'run: echo skipped'
 rejects "rollback without the script" "does not run scripts/deploy-rollback"
 fixture
-replace "$DEPLOY" 'run: scripts/deploy-rollback rollback api=workers/api/wrangler.jsonc' \
-  'run: scripts/deploy-rollback rollback api=workers/api/wrangler.jsonc || true'
+replace "$DEPLOY" "$ROLLBACK_RUN" "$ROLLBACK_RUN || true"
 rejects "masked rollback" "step 'rollback' differs"
+
+# --- both Workers are recorded, deployed and rolled back (Task B) ---
+for run in 'run: scripts/deploy-rollback rollback api=workers/api/wrangler.jsonc' \
+  'run: scripts/deploy-rollback rollback view=workers/view/wrangler.jsonc' \
+  'run: scripts/deploy-rollback rollback api=workers/api/wrangler.jsonc view=workers/view/wrangler.jsonc'; do
+  fixture
+  replace "$DEPLOY" "$ROLLBACK_RUN" "$run"
+  rejects "rollback targets: $run" "step 'rollback' differs"
+done
+for output in api view; do
+  fixture
+  name=$(printf '%s' "$output" | tr '[:lower:]' '[:upper:]')_VERSION
+  replace "$DEPLOY" "          $name: \${{ steps.record.outputs.${output}_version }}"$'\n' ''
+  rejects "rollback without $name" "step 'rollback' differs"
+done
+fixture
+replace "$DEPLOY" 'steps.record.outputs.view_version' 'steps.record.outputs.api_version'
+rejects "view rolled back to the api's version" "step 'rollback' differs"
+RECORD_RUN='run: scripts/deploy-rollback record api=workers/api/wrangler.jsonc view=workers/view/wrangler.jsonc'
+for run in 'run: scripts/deploy-rollback record api=workers/api/wrangler.jsonc' \
+  'run: scripts/deploy-rollback record view=workers/view/wrangler.jsonc' "$RECORD_RUN || true"; do
+  fixture
+  replace "$DEPLOY" "$RECORD_RUN" "$run"
+  rejects "record: $run" "step 'record' differs"
+done
+API_DEPLOY='          npx --no-install wrangler deploy --config workers/api/wrangler.jsonc'
+VIEW_DEPLOY='          npx --no-install wrangler deploy --config workers/view/wrangler.jsonc'
+for line in "$API_DEPLOY" "$VIEW_DEPLOY"; do
+  fixture
+  replace "$DEPLOY" "$line"$'\n' ''
+  rejects "deploy without: $line" "step 'deploy' differs"
+  fixture
+  replace "$DEPLOY" "$line" "$line || true"
+  rejects "masked: $line" "step 'deploy' masks a failure"
+done
+fixture
+replace "$DEPLOY" "$API_DEPLOY"$'\n'"$VIEW_DEPLOY" "$VIEW_DEPLOY"$'\n'"$API_DEPLOY"
+rejects "viewer deployed before the api it binds to" "step 'deploy' differs"
 
 # --- suppressed failures (criterion 14) ---
 for id in deploy smoke rollback migrate checks fresh record; do
@@ -224,14 +267,13 @@ for id in deploy smoke rollback migrate checks fresh record; do
   add_to_step "$id" '        continue-on-error: true'
   rejects "continue-on-error on $id" "step '$id' has continue-on-error"
 done
-deploy_run='run: npx --no-install wrangler deploy --config workers/api/wrangler.jsonc'
-for masked in "$deploy_run || true" "$deploy_run; true" "$deploy_run &" \
-  $'run: |\n          set +e\n          npx --no-install wrangler deploy --config workers/api/wrangler.jsonc'; do
+deploy_run='          npx --no-install wrangler deploy --config workers/api/wrangler.jsonc'
+for masked in "$deploy_run || true" "$deploy_run; true" "$deploy_run &" "          set +e"$'\n'"$deploy_run"; do
   fixture
   replace "$DEPLOY" "$deploy_run" "$masked"
   rejects "masked deploy: $masked" "step 'deploy' masks a failure"
 done
-for ignored in "$deploy_run | tee log" "run: if npx --no-install wrangler deploy --config workers/api/wrangler.jsonc; then echo; fi"; do
+for ignored in "$deploy_run | tee log" "          if npx --no-install wrangler deploy --config workers/api/wrangler.jsonc; then echo; fi"; do
   fixture
   replace "$DEPLOY" "$deploy_run" "$ignored"
   rejects "ignored status: $ignored" "step 'deploy' differs"
@@ -457,7 +499,7 @@ headers() { # headers EXTRA_LINE...
 
 fixture
 headers
-module workers/view/src/index.ts 'import { flag } from "./flags";' \
+module workers/view/src/index.ts 'import "@spectral/core/log-guard";' 'import { flag } from "./flags";' \
   'import { withSecurityHeaders } from "./security-headers";' 'export default withSecurityHeaders;'
 module workers/view/src/flags.ts 'import "posthog-node";'
 passes "header module, its constants, and a caller that also uses flags"
@@ -476,6 +518,22 @@ fixture
 headers 'import { x } from "./other";'
 module workers/view/src/other.ts 'export const x = 1;'
 rejects "import outside the allowlist" "'./other' is not on the import allowlist"
+
+# The constants depend on nothing at all, not even themselves.
+for form in 'import { CSP as again } from "./header-constants";' 'export { CSP as again } from "./header-constants";'; do
+  fixture
+  headers
+  printf '%s\n' "$form" >>"$C"
+  rejects "constants: $form" "$C: header module closure: this file may not depend on any module"
+done
+
+# The viewer cannot lose or move its header module.
+fixture
+rm "$H"
+rejects "no header module" "$H: missing"
+fixture
+mv "$H" workers/view/src/headers.ts
+rejects "moved header module" "$H: missing"
 
 fixture
 headers
@@ -538,6 +596,57 @@ for definition in 'export function withSecurityHeaders() {}' 'export const h = {
   fixture
   module workers/api/src/headers.ts "$definition"
   rejects "defined or taken from elsewhere: $definition" "must be defined in workers/view/src/security-headers.ts"
+done
+
+# --- one way to log: console only in packages/core/src/log.ts ---
+LOG=packages/core/src/log-guard.ts
+fixture
+module "$LOG" 'console.log("x"); console.error("y");'
+module packages/core/src/inert-console.ts 'export default globalThis.console;'
+module workers/view/test/x.test.mjs 'console.log(1);'
+passes "console in the log module and in tests"
+# shellcheck disable=SC2016 # literal source text
+for form in 'console.log(request.url);' 'console . error(e);' 'const c = console; c.log(e);' 'const { warn } = console;' \
+  'globalThis["console"].log(e);' 'globalThis.console?.info(e);' 'console[level](e);'; do
+  for file in workers/view/src/index.ts workers/api/src/deep/x.ts packages/core/src/ids.ts workers/api/src/y.mjs; do
+    fixture
+    module "$file" "$form"
+    rejects "$file: $form" "$file: only $LOG may use console"
+  done
+done
+for form in "${BS}u0063onsole.log(e);" "globalThis[\"${BS}x63onsole\"].log(e);"; do
+  fixture
+  module workers/api/src/x.ts "$form"
+  rejects "escaped: $form" "unicode and hex escapes are not allowed"
+done
+fixture
+module packages/core/src/other-log.ts 'console.log(1);'
+rejects "a second log module" "only $LOG may use console"
+
+# --- the runtime control's footing: guard first in each entry, node:console aliased ---
+FIRST='import "@spectral/core/log-guard";'
+for entry in workers/api/src/index.ts workers/view/src/index.ts; do
+  fixture
+  replace "$entry" "$FIRST"$'\n' ''
+  rejects "$entry without the guard" "$entry: the first import must be"
+  for before in 'import { x } from "./x";' 'export * from "./x";' 'const x = 1;' $'/*\n// */ import "./x";'; do
+    fixture
+    replace "$entry" "$FIRST" "$before"$'\n'"$FIRST"
+    rejects "$entry with code before the guard: $before" "$entry: the first import must be"
+  done
+  fixture
+  replace "$entry" "$FIRST" "// $FIRST"
+  rejects "$entry with the guard commented out" "$entry: the first import must be"
+  fixture
+  rm "$entry"
+  rejects "no $entry" "$entry: the first import must be"
+done
+for config in "$CONFIG" "$VIEW_CONFIG"; do
+  for filter in 'del(.alias)' 'del(.alias["node:console"])' 'del(.alias.console)' '.alias.console = "./x.ts"' '.main = "src/other.ts"'; do
+    fixture
+    jq "$filter" "$ROOT/$config" >"$config"
+    rejects "$config: $filter" "$config: needs main src/index.ts"
+  done
 done
 
 cd "$ROOT" || exit 1

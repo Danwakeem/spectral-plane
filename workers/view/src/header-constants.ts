@@ -1,0 +1,32 @@
+// The viewer's security header set (R-0003 section 1.5), as data. scripts/deploy-guard
+// holds this file to no dependencies, template literals or escapes.
+
+/** Stands for "<artifact origin>/_sdk/" in the policy. */
+export const SDK_SOURCE = "{sdk}";
+
+export const CSP = [
+  "sandbox allow-scripts",
+  "default-src 'none'",
+  "script-src 'unsafe-inline' {sdk}",
+  "style-src 'unsafe-inline' {sdk}",
+  "img-src data: blob: {sdk}",
+  "font-src data: {sdk}",
+  "media-src data: blob:",
+  "connect-src 'none'",
+  "form-action 'none'",
+  "frame-src 'none'",
+  "worker-src 'none'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+  "webrtc 'block'",
+].join("; ");
+
+export const SECURITY_HEADERS: [string, string][] = [
+  ["Referrer-Policy", "no-referrer"],
+  ["X-Content-Type-Options", "nosniff"],
+  ["X-Robots-Tag", "noindex, nofollow"],
+  ["Cache-Control", "no-store"],
+  ["Cross-Origin-Opener-Policy", "same-origin"],
+  ["Permissions-Policy", "camera=(), microphone=(), geolocation=(), usb=(), payment=(), clipboard-read=()"],
+];

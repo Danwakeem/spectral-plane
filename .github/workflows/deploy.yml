@@ -61,7 +61,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: scripts/deploy-rollback record api=workers/api/wrangler.jsonc
+        run: scripts/deploy-rollback record api=workers/api/wrangler.jsonc view=workers/view/wrangler.jsonc
       - id: migrate
         if: steps.fresh.outputs.fresh == 'true'
         timeout-minutes: 3
@@ -80,7 +80,9 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-deploy.ndjson
-        run: npx --no-install wrangler deploy --config workers/api/wrangler.jsonc
+        run: |
+          npx --no-install wrangler deploy --config workers/api/wrangler.jsonc
+          npx --no-install wrangler deploy --config workers/view/wrangler.jsonc
       - id: smoke
         if: steps.fresh.outputs.fresh == 'true'
         timeout-minutes: 5
@@ -95,4 +97,5 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           API_VERSION: ${{ steps.record.outputs.api_version }}
-        run: scripts/deploy-rollback rollback api=workers/api/wrangler.jsonc
+          VIEW_VERSION: ${{ steps.record.outputs.view_version }}
+        run: scripts/deploy-rollback rollback view=workers/view/wrangler.jsonc api=workers/api/wrangler.jsonc

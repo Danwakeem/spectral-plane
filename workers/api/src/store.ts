@@ -44,5 +44,22 @@ export function artifactStore(env: Env): ArtifactStore {
       };
       return record;
     },
+
+    async readLinked(linkHash) {
+      const row = await env.DB.prepare(
+        `SELECT v.r2_key
+           FROM links l
+           JOIN artifacts a ON a.id = l.artifact_id
+           JOIN versions v ON v.artifact_id = a.id AND v.version = COALESCE(l.pinned_version, a.current_version)
+          WHERE l.link_hash = ? AND l.revoked_at IS NULL`,
+      )
+        .bind(linkHash)
+        .first<{ r2_key: string }>();
+      if (!row) return null;
+      const object = await env.ARTIFACTS.get(row.r2_key);
+      // Rows are written only after their blob, so this is damage, not "no such link".
+      if (!object) throw new Error("a linked version has no stored bytes");
+      return new Uint8Array(await object.arrayBuffer());
+    },
   };
 }

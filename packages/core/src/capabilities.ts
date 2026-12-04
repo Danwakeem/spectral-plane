@@ -30,6 +30,9 @@ export interface Published {
 }
 export type ArtifactMeta = ArtifactRecord;
 
+/** The link ids newLinkId() mints: 26 lowercase Crockford base32 characters. */
+const LINK_ID = /^[0-9a-hjkmnp-tv-z]{26}$/;
+
 const fail = (code: ErrorCode, message: string): Result<never> => ({ ok: false, error: { code, message } });
 const unauthorized = () => fail("unauthorized", "a valid publish key is required");
 
@@ -82,4 +85,15 @@ export async function getArtifact(input: unknown, ctx: Context): Promise<Result<
   if (typeof artifactId !== "string") return fail("invalid_request", "artifactId must be a string");
   const record = await ctx.store.find(artifactId);
   return record ? { ok: true, value: record } : fail("not_found", "no such artifact");
+}
+
+/**
+ * Reads the artifact a link points at. Holding the link id is the authorization,
+ * so there is no principal. Malformed, unknown and revoked ids are one answer.
+ */
+export async function viewArtifact(input: unknown, ctx: Pick<Context, "store">): Promise<Result<{ html: Uint8Array }>> {
+  const linkId = field(input, "linkId");
+  const html =
+    typeof linkId === "string" && LINK_ID.test(linkId) ? await ctx.store.readLinked(await sha256Hex(linkId)) : null;
+  return html ? { ok: true, value: { html } } : fail("not_found", "no such link");
 }

@@ -1,0 +1,12 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "spectral-view",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "alias": { "node:console": "@spectral/core/inert-console", "console": "@spectral/core/inert-console" },
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "vars": { "ARTIFACT_ORIGIN": "https://spectral-view.spectral-plane.workers.dev" },
+  "services": [{ "binding": "API", "service": "spectral-api", "entrypoint": "ViewResolver" }]
+}
