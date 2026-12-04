@@ -1,7 +1,7 @@
 ---
 id: T-0015
 title: Recommend an infrastructure-as-code approach for Cloudflare, GitHub and PostHog setup
-status: in-review
+status: done
 objective: INIT-002
 assignee: architect
 reviewer: reviewer
