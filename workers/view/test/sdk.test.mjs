@@ -553,6 +553,8 @@ describe("dot segments after any segment content", () => {
     ["encoded dots", attribute(`/npm/@ui-sdk/x y/.%2E/web@${BAD}/a.js`)],
     ["referenced dots", attribute(`/npm/@ui-sdk/x y/&period;&#46;/web@${BAD}/a.js`)],
     ["backslashes", attribute(`https://cdn.example/npm/@ui-sdk\\x y\\..\\web@${BAD}\\a.js`)],
+    ["dots only a decoding server would see", attribute(`/npm/@ui-sdk/x%2F..%2Fweb@${BAD}/a.js`)],
+    ["leaving the package but not /_sdk/", attribute(`/_sdk/@ui-sdk/web@${VERSION}/a b/../../../other.js`)],
     ["an empty segment removed", attribute(`/npm/@ui-sdk/x//../../web@${BAD}/a.js`)],
     ["a query before it", `<a href="?q">q</a>${attribute(REVIEWER[1])}`],
   ])("refuses %s", (_name, html) => {

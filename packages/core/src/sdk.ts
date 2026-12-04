@@ -63,8 +63,9 @@ function refused(text: string): boolean {
   return false;
 }
 
-// The URL standard's dot segments. "?" and "#" end a path; between "/"s a
-// segment may hold anything else, spaces, quotes and "<" included.
+// The URL standard's dot segments. Between "/"s a segment may hold anything,
+// spaces, quotes and "<" included. "?" and "#" are not treated as ending a path:
+// where a URL starts and ends is unknown, and reading on only refuses more.
 const SINGLE_DOT = /^(?:\.|%2e)$/i;
 const DOUBLE_DOT = /^(?:\.|%2e){2}$/i;
 const SDK_DIRECTORY = /(?<![a-z0-9_-])_sdk$/i;
@@ -76,31 +77,29 @@ const SDK_DIRECTORY = /(?<![a-z0-9_-])_sdk$/i;
  * hide what an earlier part resolved to.
  */
 function refusedOnceResolved(url: string): boolean {
-  for (const path of url.split(/[?#]/)) {
-    const segments = path.split("/");
-    const stack: string[] = [];
-    for (const [index, segment] of segments.entries()) {
-      // A ".." takes the segment before it away; neither kind of dot segment is kept.
-      if (DOUBLE_DOT.test(segment)) stack.pop();
-      if (DOUBLE_DOT.test(segment) || SINGLE_DOT.test(segment)) continue;
-      // Percent-decoded only now: "%2F" does not separate segments for a URL parser.
-      const read = decoded(segment);
-      if (read === null) return true;
-      // Only its end can take part in a reference with this segment; taking all of
-      // it each time would cost the square of the document's length.
-      const before = stack.at(-1)?.slice(-32);
-      stack.push(read);
-      if (before === undefined) continue;
-      const slash = index < segments.length - 1 ? "/" : "";
-      const pair = slashes(`${before}/${read}${slash}`);
-      for (const match of pair.matchAll(/ui-sdk\/web/gi)) {
-        if (!served(pair.slice(match.index + match[0].length))) return true;
-      }
-      // Under _sdk/ there is only our package. (An empty segment, a repeated
-      // slash, is judged with the slashes collapsed.)
-      if (SDK_DIRECTORY.test(before) && read && read.toLowerCase() !== "@ui-sdk" && refused(`_sdk/${slashes(read + slash)}`)) {
-        return true;
-      }
+  const segments = url.split("/");
+  const stack: string[] = [];
+  for (const [index, segment] of segments.entries()) {
+    // A ".." takes the segment before it away; neither kind of dot segment is kept.
+    if (DOUBLE_DOT.test(segment)) stack.pop();
+    if (DOUBLE_DOT.test(segment) || SINGLE_DOT.test(segment)) continue;
+    // Percent-decoded only now: "%2F" does not separate segments for a URL parser.
+    const read = decoded(segment);
+    if (read === null) return true;
+    // Only its end can take part in a reference with this segment; taking all of
+    // it each time would cost the square of the document's length.
+    const before = stack.at(-1)?.slice(-32);
+    stack.push(read);
+    if (before === undefined) continue;
+    const slash = index < segments.length - 1 ? "/" : "";
+    const pair = slashes(`${before}/${read}${slash}`);
+    for (const match of pair.matchAll(/ui-sdk\/web/gi)) {
+      if (!served(pair.slice(match.index + match[0].length))) return true;
+    }
+    // Under _sdk/ there is only our package. (An empty segment, a repeated
+    // slash, is judged with the slashes collapsed.)
+    if (SDK_DIRECTORY.test(before) && read && read.toLowerCase() !== "@ui-sdk" && refused(`_sdk/${slashes(read + slash)}`)) {
+      return true;
     }
   }
   return false;
