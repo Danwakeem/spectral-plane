@@ -209,3 +209,47 @@ Final sweep: `flags.ts` 129 of 142 killed by Vitest; `agent-flags` 231 of 243. T
 ### Also
 
 R-0003 §9 Q7 is closed with the `workerd` evidence (reviewer suggestion).
+
+## Round 3
+
+Round 2 verdict: `fail` (PR #29 comment 7416019623). Counts here supersede Round 2 (CLI checks 381 → 433; Vitest unchanged at 161). The Worker code is unchanged.
+
+### 1. No custom parsing
+
+The `tr` normaliser and token-stream checks are gone. In order:
+
+1. `iconv -f UTF-8 -t UTF-8` refuses invalid UTF-8.
+2. A `tr`/`wc` count refuses any NUL byte (`jq` stops reading at one).
+3. One `jq -rs` run over the raw file requires exactly one document, an object with exactly the keys `host`, `personal_api_key`, `project_id`; `project_id == 27169`; `host == "https://us.posthog.com"`; and a well-formed string key. Any non-zero exit refuses, and output is used only on exit 0.
+
+`set -o pipefail` is back. Tests: `jq|iconv|tr|wc|find fails after output`; `NUL …`; `invalid UTF-8 …`; the multi-document, trailing-garbage and shape fixtures.
+
+### 2. The file never decides where requests go
+
+Host and project are constants in every URL; the file contributes only the key. The two file checks are defence in depth. So `jq`'s lenient number spellings (`027169`, `+27169`, `27169.`) are harmless: they can only pass the check, never change a request. Tests: `project spelled …`; `without checks: …` runs a copy with both file checks removed against a file naming project 1 and another host and asserts every request still goes to the constant URL; `key file: project_id …` / `host …` assert refusal.
+
+**Changed from Round 2: duplicate member names are no longer refused.** A plain parse cannot see them; `jq` keeps the last value, and that same object is what is checked and used. A duplicate that ends in a wrong project or host is refused (`right project then wrong one`, `right host then wrong one`). The Round 1 instruction asked to refuse duplicates; doing so needs the stream parsing that Round 3 removes.
+
+### 3. The key never enters an environment
+
+- `curl` runs as `env -i PATH=… LC_ALL=C curl …`; the header arrives on stdin (`--config -`).
+- `key`, `body`, `id` are `local +x` in `main`; the other helper variables are `local +x` too.
+- Tests record argv and environment of `curl` **and of `jq`** (which also runs after the key is loaded), with `verdict`, `key`, `out`, `body` and other names pre-exported, with and without `bash -a`; `curl inherited: …` asserts its environment is only `PATH` and `LC_ALL`.
+- Side effect: proxy and CA override variables no longer reach `curl`.
+
+### 4. Helper names that are system commands (executive report)
+
+The wrapper had a function `say`. Mutants of mine that lost its definition ran macOS `/usr/bin/say`, which read flag states from the **stub** responses aloud on the founder's machine. No real data or key was involved.
+
+- Renamed `say` → `emit_line` in the wrapper and `expect` → `assert_run` in its test (`/usr/bin/expect`).
+- The test now runs with `PATH` holding only its stubs and the listed tools, plus a `say` stub that records the call and fails; any `say` or unavailable command fails the suite.
+- A static check fails if a function in `agent-flags`, its test or `smoke` names a command on the `PATH` or on a fixed list. Both guards were shown to fail on a deliberately broken copy.
+- Also found: eight mutant processes from earlier sweeps were still looping (the sweep's timeout killed the test, not its child). I killed them; the sweep now runs each mutant in its own process group and kills the group.
+
+### Sweep
+
+`agent-flags`: 250 of 264 generated mutants killed. Survivors: `set -u`, the last `;;`, 10 `--help` lines, and `local +x tool exposed nuls` / `local +x listing` (the first three variables never hold the key; no process starts after `listing` is set, so its export state cannot be observed). `flags.ts` is unchanged since Round 2.
+
+### Proposals (not changed here: outside this task)
+
+The same name scan flags existing scripts: `code` in `scripts/deploy-guard` (an editor CLI), `reset` in `scripts/agent-identity.test.sh`, and `expect`/`reset` in `scripts/deploy-rollback.test.sh`. A small follow-up task could rename them and apply the static check to all of `scripts/`.
