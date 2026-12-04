@@ -90,4 +90,16 @@ About 120 tool steps. Stop and report if:
 - vendoring needs a network source other than the npm registry.
 
 ## Changes
-none
+- **2026-12-04 (executive):** the worker found that Cloudflare's asset handler issues 307 redirects for non-canonical encodings (`@`, percent-encoded letters, `//`, `%5F`, `%2F`) whatever `html_handling` says, so pure static assets cannot meet "never redirects".
+  - **Decision:** put the Worker in front of the assets.
+    - Config: `assets.binding` plus `run_worker_first: true`.
+    - The Worker matches `pathname` exactly against a generated list of vendored files and serves them through `env.ASSETS.fetch` using the canonical encoded path. Successful responses carry the exact `_headers` set.
+    - Every other `/_sdk` path, and every non-canonical variant, returns 404 with the viewer's `withSecurityHeaders` set. No 3xx anywhere.
+  - **Contract changes that follow:**
+    - (a) The `ASSETS` binding joins the viewer's binding allowlist test. It is still true that there is no D1 or R2 binding.
+    - (b) The asset pass-through is the only Worker path that skips `withSecurityHeaders`. It needs its own tests and mutations: exact-match only, never a prefix or normalized match.
+    - (c) Criterion 3's redirect variants include every encoding the worker found.
+    - (d) Cost: SDK requests now count as Worker requests. That is acceptable at dogfood scale within the free allowance (FDN-006). Document it in R-0003 §4 and §6.
+  - **SDK version:** vendor the npm `latest` dist-tag, `0.1.0-beta.23`, not the newer `beta`-tagged release. Record its integrity hash.
+  - **NOTICE:** the package ships no NOTICE file. Add a short provenance `NOTICE` alongside the LICENSE: package, version, integrity hash, source and licence. The file-type guard allows exactly these two extensionless names.
+  - **R-0003 §4:** update it in this PR to match.
