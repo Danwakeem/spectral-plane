@@ -28,7 +28,7 @@ The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools
 | `GET /v1/artifacts/{artifactId}` | | `200 {"artifactId","title","version","createdAt","createdBy","link":{"createdAt","revokedAt"}}` |
 | `POST /mcp` | MCP Streamable HTTP, stateless | tools `publish_artifact`, `get_artifact` |
 
-- `title`: 1 to 200 code points after trimming. `html`: non-empty, at most 1,048,576 UTF-8 bytes, stored unchanged.
+- `title`: 1 to 200 code points after trimming. `html`: non-empty, at most 1,048,576 UTF-8 bytes, stored unchanged. HTML that names `@ui-sdk/web` at a version the viewer does not serve is refused (`invalid_request`), over HTTP and MCP; see [the viewer](../view/README.md#the-ui-sdk-_sdk).
 - `viewUrl` is returned **once**. Only the link id's SHA-256 is stored, so it cannot be recovered; publish again if it is lost.
 - Errors are `{"error":{"code","message"}}`: `invalid_request` 400, `unauthorized` 401, `not_found` 404, `too_large` 413. MCP tools return the same object with `isError: true`.
 - Request bodies are capped at 6 MiB + 64 KiB (the largest valid `html`, fully JSON-escaped, plus room). A body padded beyond that is `too_large` even if its fields are valid.

@@ -15,6 +15,8 @@ DEPLOY=.github/workflows/deploy.yml
 CI=.github/workflows/work-check.yml
 CONFIG=workers/api/wrangler.jsonc
 VIEW_CONFIG=workers/view/wrangler.jsonc
+ASSETS=workers/view/assets
+SDK_DIR=$ASSETS/_sdk/@ui-sdk/web@1.0.0
 BS=$(printf '%b' '\0134') # one backslash, for the escape fixtures
 GATE="        if: steps.fresh.outputs.fresh == 'true'"
 ROLLBACK_IF="        if: failure() && steps.deploy_start.outputs.started == 'true'"
@@ -36,6 +38,12 @@ fixture() {
   mkdir -p "$TMP/repo/workers/view/src"
   cp "$ROOT/$VIEW_CONFIG" "$TMP/repo/$VIEW_CONFIG"
   cp "$ROOT"/workers/view/src/*.ts "$TMP/repo/workers/view/src/"
+  # The real _headers, with a small stand-in for the vendored tree.
+  mkdir -p "$TMP/repo/$SDK_DIR/browser"
+  cp "$ROOT/$ASSETS/_headers" "$TMP/repo/$ASSETS/"
+  echo 'export {};' >"$TMP/repo/$SDK_DIR/browser/web.js"
+  echo licence >"$TMP/repo/$SDK_DIR/LICENSE"
+  echo notice >"$TMP/repo/$SDK_DIR/NOTICE"
   cp "$ROOT/workers/api/src/index.ts" "$TMP/repo/workers/api/src/"
   cp "$ROOT/package.json" "$ROOT/.gitignore" "$TMP/repo/"
   cp "$ROOT/packages/core/package.json" "$TMP/repo/packages/core/"
@@ -647,6 +655,79 @@ for config in "$CONFIG" "$VIEW_CONFIG"; do
     jq "$filter" "$ROOT/$config" >"$config"
     rejects "$config: $filter" "$config: needs main src/index.ts"
   done
+done
+
+# --- the viewer's static assets (T-0019) ---
+fixture
+for name in a.mjs a.css a.woff2 a.js.map; do echo x >"$SDK_DIR/browser/$name"; done
+passes "every allowed file type"
+
+for name in index.html page.HTML a.htm icon.svg a.xhtml a.xml a.json a.wasm a.txt a.js.html a.JS README LICENSE.html \
+  license noext .env.html .assetsignore; do
+  fixture
+  echo x >"$SDK_DIR/browser/$name"
+  rejects "asset $name" "$SDK_DIR/browser/$name: only .js"
+done
+# Ignored files are uploaded all the same.
+fixture
+echo '*.html' >>.gitignore
+echo x >"$SDK_DIR/ignored.html"
+rejects "an ignored .html asset" "$SDK_DIR/ignored.html: only .js"
+for name in index.html robots.txt favicon.js _redirects _worker.js .assetsignore; do
+  fixture
+  echo x >"$ASSETS/$name"
+  rejects "outside _sdk/: $name" "$ASSETS/$name: the asset directory holds only _headers and _sdk/"
+done
+fixture
+mkdir "$ASSETS/a" && echo x >"$ASSETS/a/x.js"
+rejects "a directory beside _sdk/" "$ASSETS/a: the asset directory holds only"
+fixture
+ln -s LICENSE "$SDK_DIR/link.js"
+rejects "a symlinked asset" "symlinks are not allowed in the asset directory"
+fixture
+mv "$ASSETS" workers/view/real && ln -s real "$ASSETS"
+rejects "a symlinked asset directory" "$ASSETS: must be a directory"
+fixture
+rm -r "$ASSETS"
+rejects "no asset directory" "$ASSETS: must be a directory"
+fixture
+rm "$ASSETS/_headers"
+rejects "no _headers" "$ASSETS/_headers: differs"
+
+HEADERS_DIFFER="$ASSETS/_headers: differs from the required /_sdk/* block"
+# header_edit LABEL FROM TO
+header_edit() {
+  fixture
+  replace "$ASSETS/_headers" "$2" "$3"
+  rejects "_headers: $1" "$HEADERS_DIFFER"
+}
+header_edit "no ACAO" '  Access-Control-Allow-Origin: *'$'\n' ''
+header_edit "no sandbox" 'sandbox; ' ''
+header_edit "a looser sandbox" 'sandbox;' 'sandbox allow-scripts;'
+header_edit "a looser default-src" "'none'" "'self'"
+header_edit "no CORP" '  Cross-Origin-Resource-Policy: cross-origin'$'\n' ''
+header_edit "no nosniff" $'\n''  X-Content-Type-Options: nosniff' ''
+header_edit "another cache lifetime" '31536000' '60'
+header_edit "a wider path" '/_sdk/*' '/*'
+header_edit "an extra header" '  Cross-Origin' '  Set-Cookie: a=1'$'\n''  Cross-Origin'
+header_edit "ACAO on /a/*" 'nosniff' $'nosniff\n/a/*\n  Access-Control-Allow-Origin: *'
+header_edit "a detach rule" 'nosniff' $'nosniff\n/_sdk/x/*\n  ! Content-Security-Policy'
+fixture
+printf '\n' >>"$ASSETS/_headers"
+rejects "_headers: an extra blank line" "$HEADERS_DIFFER"
+
+for filter in '.assets.html_handling = "auto-trailing-slash"' '.assets.html_handling = "drop-trailing-slash"' \
+  'del(.assets.html_handling)' '.assets.run_worker_first = false' '.assets.run_worker_first = ["/_sdk/*"]' \
+  'del(.assets.run_worker_first)' '.assets.directory = "."' '.assets.directory = "src"' '.assets.binding = "FILES"' \
+  '.assets.not_found_handling = "single-page-application"' 'del(.assets)' '.env.x.assets = .assets' '.site = {"bucket": "src"}'; do
+  fixture
+  jq "$filter" "$ROOT/$VIEW_CONFIG" >"$VIEW_CONFIG"
+  rejects "viewer config: $filter" "$VIEW_CONFIG: assets must be exactly"
+done
+for filter in '.assets = {"directory": "src"}' '.site = {"bucket": "src"}' '.env.x.assets = {"directory": "src"}'; do
+  fixture
+  jq "$filter" "$ROOT/$CONFIG" >"$CONFIG"
+  rejects "API config: $filter" "$CONFIG: only $VIEW_CONFIG may serve static assets"
 done
 
 cd "$ROOT" || exit 1

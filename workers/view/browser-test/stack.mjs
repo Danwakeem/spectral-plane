@@ -33,8 +33,11 @@ async function migrate(state) {
   await platform.dispose();
 }
 
-/** `entries`: another entry script per Worker, as a path from this directory. */
-export async function startStack({ entries = {} } = {}) {
+/**
+ * `entries`: another entry script per Worker, as a path from this directory.
+ * `artifactOrigin`: the origin the viewer's CSP names, if not its own (a proxy).
+ */
+export async function startStack({ entries = {}, artifactOrigin } = {}) {
   const script = (entry) => (entry ? [fileURLToPath(new URL(entry, import.meta.url))] : []);
   const dir = await mkdtemp(`${tmpdir()}/view-browser.`);
   await mkdir(`${dir}/home`);
@@ -100,7 +103,7 @@ export async function startStack({ entries = {} } = {}) {
       "--var", `VIEW_BASE:${view}`,
     ]);
     await ready(`${api}/healthz`, (r) => r.ok);
-    await dev("dev:view", viewPort, [...script(entries.view), "--var", `ARTIFACT_ORIGIN:${view}`]);
+    await dev("dev:view", viewPort, [...script(entries.view), "--var", `ARTIFACT_ORIGIN:${artifactOrigin ?? view}`]);
     // A 404 (not 500) for a well-formed id means the binding reaches the API.
     await ready(`${view}/a/${"0".repeat(26)}`, (r) => r.status === 404);
 

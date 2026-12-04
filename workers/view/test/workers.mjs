@@ -57,6 +57,8 @@ async function bundle(worker, entry = `workers/${worker}/src/index.ts`) {
  */
 export async function startWorkers({ outbound = () => new Response("no network", { status: 599 }), apiScript, entries = {} } = {}) {
   let output = "";
+  // Asset settings come from the real config, so a changed one changes the tests.
+  const { assets } = JSON.parse(await readFile(`${ROOT}workers/view/wrangler.jsonc`, "utf8"));
   const shared = { modules: true, compatibilityDate: "2026-11-01", outboundService: outbound };
   const instance = new Miniflare(
     convertV4MiniflareOptions({
@@ -83,6 +85,12 @@ export async function startWorkers({ outbound = () => new Response("no network",
           script: await bundle("view", entries.view),
           unsafeDirectSockets: [{ port: 0 }],
           bindings: { ARTIFACT_ORIGIN: VIEW_ORIGIN },
+          assets: {
+            directory: `${ROOT}workers/view/${assets.directory}`,
+            binding: assets.binding,
+            assetConfig: { html_handling: assets.html_handling },
+            routerConfig: { has_user_worker: true, invoke_user_worker_ahead_of_assets: assets.run_worker_first },
+          },
           serviceBindings: { API: { name: "spectral-api", entrypoint: "ViewResolver" } },
         },
       ],

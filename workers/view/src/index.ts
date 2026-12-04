@@ -4,6 +4,7 @@ import "@spectral/core/log-guard";
 // else. No storage bindings; links are resolved by spectral-api over RPC.
 // Logging goes through logEvent only: the path holds the capability (R-0003 §1.4).
 import { logEvent } from "@spectral/core/log";
+import { SDK_FILES } from "./sdk-files";
 import { withSecurityHeaders } from "./security-headers";
 
 export interface Env {
@@ -11,6 +12,28 @@ export interface Env {
   API: { resolve(linkId: string): Promise<Uint8Array | null> };
   /** This Worker's public origin, named in the CSP. Never taken from the request. */
   ARTIFACT_ORIGIN: string;
+  /** The vendored UI SDK and its _headers (assets/). Reached only through sdkFile. */
+  ASSETS: { fetch(request: Request): Promise<Response> };
+}
+
+const SDK = new Set(SDK_FILES);
+
+/**
+ * A vendored SDK file, with the headers assets/_headers gives it, or null.
+ * This is the one response that does not get the viewer's header set, so the
+ * path must be exactly a listed one: no prefix, decoding or normalizing.
+ * Asset serving never sees any other path, because it answers a differently
+ * encoded one with a redirect (run_worker_first puts this Worker in front).
+ */
+async function sdkFile(request: Request, env: Env): Promise<Response | null> {
+  if (request.method !== "GET" && request.method !== "HEAD") return null;
+  const url = new URL(request.url);
+  if (!SDK.has(url.pathname)) return null;
+  // The encoding asset serving treats as canonical; anything else it redirects.
+  const canonical = url.pathname.split("/").map(encodeURIComponent).join("/");
+  // Nothing of the caller's request is passed on but the method.
+  const asset = await env.ASSETS.fetch(new Request(url.origin + canonical, { method: request.method }));
+  return asset.status === 200 ? asset : null;
 }
 
 // Non-200 bodies are fixed text, never artifact bytes.
@@ -34,6 +57,8 @@ export default {
   async fetch(request, env) {
     let response: Response;
     try {
+      const file = await sdkFile(request, env);
+      if (file) return file;
       response = await route(request, env);
     } catch {
       // The error is deliberately not bound: nothing in it may be logged.

@@ -9,7 +9,8 @@ The artifact origin (R-0003 §1). Published HTML is untrusted, so it is served b
 | `GET`/`HEAD /a/<linkId>`, known and not revoked | `200`, the published bytes as `text/html; charset=utf-8` |
 | `GET`/`HEAD /a/<linkId>`, unknown, revoked or malformed | `404 Not found` (one identical answer) |
 | `GET`/`HEAD /robots.txt` | `200`, `Disallow: /` |
-| `GET`/`HEAD` anything else (including `/_sdk/…` until Task C) | `404 Not found` |
+| `GET`/`HEAD` exactly a vendored SDK file | `200`, from the asset directory, with the [SDK headers](#the-ui-sdk-_sdk) |
+| `GET`/`HEAD` anything else | `404 Not found` |
 | Any other method | `405 Method not allowed`, `Allow: GET, HEAD` |
 | Any error, including a failed RPC | `500 Internal error` |
 
@@ -17,7 +18,7 @@ Holding the link id is the whole authorization.
 
 ## Security headers
 
-**Every** response the Worker generates carries the R-0003 §1.5 set: the CSP (`sandbox allow-scripts; default-src 'none'; …`), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Robots-Tag: noindex, nofollow`, `Cache-Control: no-store`, `Cross-Origin-Opener-Policy: same-origin` and the `Permissions-Policy`. No response carries `Access-Control-*` or `Set-Cookie`. Non-200 bodies are fixed text.
+**Every** response the Worker generates (that is, all but the SDK files it passes through) carries the R-0003 §1.5 set: the CSP (`sandbox allow-scripts; default-src 'none'; …`), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Robots-Tag: noindex, nofollow`, `Cache-Control: no-store`, `Cross-Origin-Opener-Policy: same-origin` and the `Permissions-Policy`. None of these carries `Access-Control-*`, and no response at all carries `Set-Cookie`. Non-200 bodies are fixed text.
 
 Rules for changing this code:
 
@@ -27,6 +28,41 @@ Rules for changing this code:
 - **Never set a cookie** on any `workers.dev` or `speck.page` host (R-0003 decision 7), and never inject anything into an artifact.
 - **Log nothing taken from a request or an error.** The path holds the capability, and an error may repeat it. See [Logging](#logging). Workers observability is off in `wrangler.jsonc`.
 - The header values are written out again, independently, in the tests and in `scripts/smoke`. Change all of them together.
+
+## The UI SDK (`/_sdk/`)
+
+One exactly pinned version of [`@ui-sdk/web`](https://ui-sdk.dev) is served from this origin (R-0003 §4), so artifacts depend on no third party. In an artifact:
+
+```html
+<link rel="stylesheet" href="/_sdk/@ui-sdk/web@0.1.0-beta.23/browser/web.css">
+<script type="module" src="/_sdk/@ui-sdk/web@0.1.0-beta.23/browser/web.js"></script>
+```
+
+Publishing refuses HTML that names the package at any other version, or in a URL with no version (`packages/core/src/sdk.ts`). It is a help to publishers, not a control: it does not see a URL assembled by script, or one written with JavaScript or CSS character escapes. The CSP is what blocks scripts from elsewhere, a CDN copy of the served version included.
+
+**Serving.** `run_worker_first` is on. Asset serving alone would answer a differently encoded path (`%40` for `@`, `%77`, `//`, `%5F`, `%2F`) with a `307`, so `sdkFile` in `src/index.ts` passes through only a `pathname` that exactly equals an entry of the generated `src/sdk-files.ts`, and everything else gets the 404. Never make that match looser: **this is the only response without the viewer's security headers.** Its headers come from `assets/_headers`:
+
+```text
+Access-Control-Allow-Origin: *      (module scripts from a sandboxed page need it)
+Cross-Origin-Resource-Policy: cross-origin
+Content-Security-Policy: sandbox; default-src 'none'
+Cache-Control: public, max-age=31536000, immutable
+X-Content-Type-Options: nosniff
+```
+
+Dot segments and backslashes are resolved by the runtime's URL parser before the Worker sees them, so `…/x/../web.js` is served as `web.js`.
+
+`scripts/deploy-guard` fails unless the assets settings and `_headers` are exactly these, and the asset directory holds only `_headers` and, under `_sdk/`, `.js`, `.mjs`, `.css`, `.woff2`, `.map`, `LICENSE` and `NOTICE` files.
+
+**Cost.** Each SDK request is a Worker request. On the free plan, requests over the daily limit fail with `429` (R-0003 §6).
+
+**Changing the version.** Only one is supported today.
+
+1. `npm install --save-dev --save-exact --ignore-scripts @ui-sdk/web@<version>` (never a range or tag).
+2. `scripts/vendor-sdk`: downloads from the npm registry, checks the lock file's sha512, refuses other file types, and writes `assets/_sdk/…`, its `NOTICE` and `src/sdk-files.ts`.
+3. Update the version in `packages/core/src/sdk.ts`, `scripts/smoke`, this file and the tests.
+
+Note that `scripts/vendor-sdk` **removes** the previous version. Before the first upgrade after artifacts use the SDK, change the script and the tests to keep old versions (R-0003 §4: every version served stays available), and add to the core's list instead of replacing its entry.
 
 ## Logging
 
@@ -59,6 +95,7 @@ See R-0003 §1.5 for N2 and N3. The list is not exhaustive.
 | Name | Kind | Meaning |
 | --- | --- | --- |
 | `API` | service binding | `spectral-api`, entrypoint `ViewResolver`. `spectral-api` must be deployed first. |
+| `ASSETS` | assets binding | `assets/`, with `html_handling: "none"` and `run_worker_first: true`. Read only by `sdkFile`. |
 | `ARTIFACT_ORIGIN` | var | This Worker's public origin, named in the CSP. Configured, never taken from the request. Task D changes it, together with `spectral-api`'s `VIEW_BASE`. |
 
 `preview_urls` is off. There are no D1, R2, KV or secret bindings; a test fails if one is added.
@@ -79,9 +116,11 @@ To try it by hand, run `npm run dev` (API) and `npm run dev:view` (viewer) in tw
 | Tests | What they cover |
 | --- | --- |
 | `test/view.test.mjs` | headers on every path and failure, routing, bindings, logs, flag-state matrix |
+| `test/sdk.test.mjs` | the vendored files against the npm package, `/_sdk/` serving and routing, the pass-through, publish refusals |
+| `browser-test/sdk.test.mjs` | the SDK in Chromium under the sandbox CSP, and its failure without ACAO |
 | `test/security-headers.test.mjs` | the header function ignores extra arguments and reads no other global |
 | `browser-test/isolation.test.mjs` | the blocked channels (each with a control page that proves the attempt works without the headers), G1, G2, N1, N4 |
 
 ## Deploy
 
-By `.github/workflows/deploy.yml` only, after `spectral-api`, in the same step. `scripts/smoke` checks both published links, `HEAD` and an unknown link against the deployed viewer, and `scripts/deploy-rollback` rolls back every Worker that changed. See [`workers/api`](../api/README.md#deploy).
+By `.github/workflows/deploy.yml` only, after `spectral-api`, in the same step. `scripts/smoke` checks both published links, `HEAD`, an unknown link, one SDK file and two missing `/_sdk/` paths against the deployed viewer, and `scripts/deploy-rollback` rolls back every Worker that changed. See [`workers/api`](../api/README.md#deploy).

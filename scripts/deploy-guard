@@ -525,6 +525,67 @@ check_logging() {
   if grep -qE '\\[ux]' "$1"; then fail "$1" "unicode and hex escapes are not allowed in Worker sources"; fi
 }
 
+# --- the viewer's static assets (R-0003 §4, T-0019) ---
+# Whatever is in this directory is served on the artifact origin, so it is
+# checked as it is on disk (ignored files are uploaded too), by allowlist.
+VIEW_CONFIG='workers/view/wrangler.jsonc'
+VIEW_ASSETS='workers/view/assets'
+VIEW_ASSET_CONFIG='{"directory":"assets","binding":"ASSETS","html_handling":"none","run_worker_first":true}'
+
+canonical_asset_headers() {
+  cat <<'HEADERS'
+/_sdk/*
+  Access-Control-Allow-Origin: *
+  Cross-Origin-Resource-Policy: cross-origin
+  Content-Security-Policy: sandbox; default-src 'none'
+  Cache-Control: public, max-age=31536000, immutable
+  X-Content-Type-Options: nosniff
+HEADERS
+}
+
+# check_assets_setting CONFIG: only the viewer serves assets, in exactly one way.
+check_assets_setting() {
+  local want=null
+  [ "$1" != "$VIEW_CONFIG" ] || want=$VIEW_ASSET_CONFIG
+  jq -e --argjson want "$want" \
+    '.assets == $want and ([paths | .[-1] | select(. == "assets" or . == "site")] | length) == (if $want == null then 0 else 1 end)' \
+    "$1" >/dev/null 2>&1 || {
+    if [ "$want" = null ]; then
+      fail "$1" "only $VIEW_CONFIG may serve static assets"
+    else
+      fail "$1" "assets must be exactly $VIEW_ASSET_CONFIG"
+    fi
+  }
+}
+
+check_view_assets() {
+  local entry name
+  if [ ! -d "$VIEW_ASSETS" ] || [ -L "$VIEW_ASSETS" ]; then
+    fail "$VIEW_ASSETS" "must be a directory"
+    return
+  fi
+  while IFS= read -r entry; do
+    name=${entry#"$VIEW_ASSETS"/}
+    if [ -L "$entry" ]; then
+      fail "$entry" "symlinks are not allowed in the asset directory"
+    elif [[ $name == _headers && -f $entry ]]; then
+      :
+    elif [[ ($name == _sdk || $name == _sdk/*) && -d $entry ]]; then
+      :
+    elif [[ $name == _sdk/* && -f $entry ]]; then
+      case ${name##*/} in
+        *.js | *.mjs | *.css | *.woff2 | *.map | LICENSE | NOTICE) ;;
+        *) fail "$entry" "only .js, .mjs, .css, .woff2, .map, LICENSE and NOTICE may be served" ;;
+      esac
+    else
+      fail "$entry" "the asset directory holds only _headers and _sdk/"
+    fi
+  done < <(find "$VIEW_ASSETS" -mindepth 1)
+  # Byte for byte: cmp also catches a missing final newline or a carriage return.
+  canonical_asset_headers | cmp -s - "$VIEW_ASSETS/_headers" ||
+    fail "$VIEW_ASSETS/_headers" "differs from the required /_sdk/* block"
+}
+
 check_workflows
 configs=0
 checked=' '
@@ -533,6 +594,7 @@ add_config() {
   checked+="$1 "
   configs=$((configs + 1))
   check_wrangler_config "$1"
+  check_assets_setting "$1"
 }
 while IFS= read -r f; do
   [ -f "$f" ] || continue
@@ -553,6 +615,7 @@ while IFS= read -r f; do
   esac
 done <<<"$files"
 check_deploy_configs
+[ ! -e workers/view ] || check_view_assets
 if [ -e "$HEADER_MODULE" ]; then
   check_header_closure
 elif [ -e workers/view ]; then
