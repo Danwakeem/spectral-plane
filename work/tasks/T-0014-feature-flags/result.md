@@ -17,7 +17,7 @@ Files:
 - `scripts/smoke`, `scripts/agent-flags` (new), `scripts/agent-flags.test.sh` (new), `scripts/deploy-guard.test.sh` (one more fixture).
 - `workers/api/package.json`, `package-lock.json`: `@openfeature/server-sdk` 1.23.0, `@openfeature/core` 1.12.0 (exact).
 - `docs/research/R-0003-init003-increment1-design.md` (revision 6.2), `workers/api/README.md`.
-- `work/tasks/T-0015-remove-spectral-example/contract.md` (new, `proposed`).
+- `work/tasks/T-0016-remove-spectral-example/contract.md` (new, `proposed`).
 
 ### Provider choice: the thin `/flags` provider
 
@@ -47,7 +47,7 @@ Tests are in `workers/api/test/flags.test.ts` ("F") and `workers/api/smoke-test/
 | 3 | API only, see Differences | F `flags cannot change security or authorization (criterion 3, API) > is identical with the flag on, off, PostHog unavailable and quota-limited` |
 | 4 | Exact body and headers; one request, no events | F `sends only token, flag key and distinct id for …`; `maps the key label … to …`; S `sends PostHog no header or field taken from the caller` (headers as seen leaving `workerd`) |
 | 5 | The existing allowlist guard covers it; added the real client path as a fixture | `scripts/deploy-guard.test.sh`: `header module: import { isFlagEnabled } from "../../api/src/flags";` → "imports the flag client". `HEADER_MODULE` does not exist until Task B. |
-| 7 | Removal task filed | `work/tasks/T-0015-remove-spectral-example/contract.md` (`work-check lint`; a record, not a behaviour test) |
+| 7 | Removal task filed | `work/tasks/T-0016-remove-spectral-example/contract.md` (`work-check lint`; a record, not a behaviour test) |
 
 ### 2. Criterion 6: what the smoke prints
 
@@ -152,4 +152,4 @@ Mutation check: 43 hand-written mutations of `flags.ts`, `http.ts`, `agent-flags
 ## Proposals
 
 - Executive: add the viewer half of Task E criterion 3 to Task B's contract.
-- Confirm that T-0015 is the right ID and status for the removal task.
+- Confirm that `proposed` is the right status for the removal task T-0016 (numbered T-0016 because another branch holds the preceding ID).

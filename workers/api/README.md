@@ -55,7 +55,7 @@ New behaviour ships off and is turned on with a PostHog flag, read through OpenF
 - **Provider:** a thin one over `/flags`. The official `@posthog/openfeature-node-provider` loads in `workerd` but returns `true` from a response marked `errorsWhileComputingFlags: true`.
 - `npm run dev` evaluates against the real project. Set `POSTHOG_PROJECT_TOKEN=` in `.dev.vars` to keep every flag off locally.
 
-**Example flag.** `spectral-example` adds `"example": true` to `/healthz`. `/healthz` is unauthenticated, so the distinct id is the label of a valid publish key when one is sent (the smoke test sends the `e2e` key) and `guest` otherwise. `scripts/smoke` prints `smoke: flag spectral-example for guest: on|off` and `… for e2e: on|off`, and passes either way. Task T-0015 removes it.
+**Example flag.** `spectral-example` adds `"example": true` to `/healthz`. `/healthz` is unauthenticated, so the distinct id is the label of a valid publish key when one is sent (the smoke test sends the `e2e` key) and `guest` otherwise. `scripts/smoke` prints `smoke: flag spectral-example for guest: on|off` and `… for e2e: on|off`, and passes either way. Task T-0016 removes it.
 
 **Managing flags.** Agents use only `scripts/agent-flags` (`--help`): `list`, `create` (always off), `target` (`e2e`, `agent:NAME`), `rollout 100|0` and `delete`, for `spectral-` keys in PostHog project 27169. It refuses a key file that is group- or world-readable or names another project or host. Its tests (`scripts/agent-flags.test.sh`) stub `curl`.
 
