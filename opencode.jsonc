@@ -69,6 +69,16 @@
     { "action": "shell", "resource": "cdk *", "effect": "deny" },
     { "action": "shell", "resource": "sst *", "effect": "deny" },
     { "action": "shell", "resource": "npm publish*", "effect": "deny" },
+    // FDN-018 (R-0004 H1): credential-free OpenTofu checks only. plan/apply/import/state and the rest stay denied above.
+    { "action": "shell", "resource": "tofu fmt -check*", "effect": "allow" },
+    { "action": "shell", "resource": "tofu init -backend=false*", "effect": "allow" },
+    { "action": "shell", "resource": "tofu validate*", "effect": "allow" },
+    // FDN-018 (R-0004 H2): 1Password CLI and the founder-only plan/apply scripts are never run by agents.
+    { "action": "shell", "resource": "op *", "effect": "deny" },
+    { "action": "shell", "resource": "*infra-plan*", "effect": "deny" },
+    { "action": "shell", "resource": "*infra-apply*", "effect": "deny" },
+    // FDN-018 (R-0004 H4): read-only drift check of the GitHub production environment (no credential).
+    { "action": "shell", "resource": "*scripts/infra-drift-github*", "effect": "allow" },
     // Repository administration (branch protection, settings, secrets, releases) is the founder's alone (FDN-005, FDN-007):
     // raw gh is denied above, and the bot has no administration permission.
     { "action": "cloudflare-api_*", "resource": "*", "effect": "deny" },
