@@ -1,0 +1,142 @@
+// Feature flags: OpenFeature over PostHog's public /flags endpoint (R-0003 §3.5).
+// Adapter-level only: packages/core and security headers never read flags (AP-009).
+// Everything fails closed: any doubt about PostHog's answer means the default (off).
+import {
+  ErrorCode,
+  OpenFeature,
+  StandardResolutionReasons,
+  type Client,
+  type EvaluationContext,
+  type JsonValue,
+  type Provider,
+  type ResolutionDetails,
+} from "@openfeature/server-sdk";
+import type { AgentPrincipal } from "@spectral/core";
+import type { Env } from "./env";
+
+export const FLAGS_URL = "https://us.i.posthog.com/flags?v=2";
+/** A cached value is never reused this long after it was requested (per isolate). */
+export const FLAG_TTL_MS = 30_000;
+export const FLAG_TIMEOUT_MS = 300;
+
+/** All flags are `spectral-` keys in the shared PostHog project (FDN-016). */
+export type FlagKey = `spectral-${string}`;
+
+const failed = <T>(value: T, errorCode: ErrorCode): ResolutionDetails<T> => ({
+  value,
+  errorCode,
+  reason: StandardResolutionReasons.ERROR,
+});
+
+export class PostHogFlagsProvider implements Provider {
+  readonly runsOn = "server";
+  readonly metadata = { name: "posthog-flags" };
+  // Holds only successful, complete answers. Values, never promises: workerd does
+  // not let one request wait on another request's I/O.
+  readonly #cache = new Map<string, { value: boolean; requestedAt: number }>();
+  readonly #token: string | undefined;
+  readonly #now: () => number;
+
+  constructor(token: string | undefined, now: () => number = Date.now) {
+    this.#token = token;
+    this.#now = now;
+  }
+
+  async resolveBooleanEvaluation(
+    flagKey: string,
+    defaultValue: boolean,
+    context: EvaluationContext,
+  ): Promise<ResolutionDetails<boolean>> {
+    const distinctId = context.targetingKey;
+    if (!this.#token) return failed(defaultValue, ErrorCode.PROVIDER_NOT_READY);
+    if (!distinctId) return failed(defaultValue, ErrorCode.TARGETING_KEY_MISSING);
+
+    const cacheKey = JSON.stringify([flagKey, distinctId]);
+    const requestedAt = this.#now();
+    const cached = this.#cache.get(cacheKey);
+    if (cached && requestedAt - cached.requestedAt < FLAG_TTL_MS) {
+      return { value: cached.value, reason: StandardResolutionReasons.CACHED };
+    }
+
+    try {
+      const response = await fetch(FLAGS_URL, {
+        method: "POST",
+        redirect: "manual",
+        headers: { "Content-Type": "application/json" },
+        // Only the public token, the flag key and the distinct id leave the Worker.
+        body: JSON.stringify({
+          api_key: this.#token,
+          distinct_id: distinctId,
+          // So that distinct_id conditions match without PostHog ever having seen an event.
+          person_properties: { distinct_id: distinctId },
+          flag_keys_to_evaluate: [flagKey],
+          geoip_disable: true,
+        }),
+        // Covers the response body too.
+        signal: AbortSignal.timeout(FLAG_TIMEOUT_MS),
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        return failed(defaultValue, ErrorCode.GENERAL);
+      }
+      const body = await response.json<{
+        flags: Record<string, { enabled?: unknown }>;
+        errorsWhileComputingFlags?: unknown;
+        quotaLimited?: unknown;
+      }>();
+      // Either of these makes the whole response untrusted.
+      if (body.quotaLimited !== undefined) return failed(defaultValue, ErrorCode.GENERAL);
+      if (body.errorsWhileComputingFlags !== false) return failed(defaultValue, ErrorCode.GENERAL);
+      if (!Object.hasOwn(body.flags, flagKey)) return failed(defaultValue, ErrorCode.FLAG_NOT_FOUND);
+      const value = body.flags[flagKey]?.enabled;
+      if (typeof value !== "boolean") return failed(defaultValue, ErrorCode.PARSE_ERROR);
+      this.#cache.set(cacheKey, { value, requestedAt });
+      return { value, reason: StandardResolutionReasons.TARGETING_MATCH };
+    } catch {
+      // Timeout, network error or a body that is not the expected JSON.
+      return failed(defaultValue, ErrorCode.GENERAL);
+    }
+  }
+
+  // Only boolean flags are supported.
+  async resolveStringEvaluation(_key: string, defaultValue: string) {
+    return failed(defaultValue, ErrorCode.TYPE_MISMATCH);
+  }
+
+  async resolveNumberEvaluation(_key: string, defaultValue: number) {
+    return failed(defaultValue, ErrorCode.TYPE_MISMATCH);
+  }
+
+  async resolveObjectEvaluation<T extends JsonValue>(_key: string, defaultValue: T) {
+    return failed(defaultValue, ErrorCode.TYPE_MISMATCH);
+  }
+}
+
+/**
+ * The only identifiers ever sent to PostHog: a publish-key label (`agent:<name>`
+ * or `e2e`) or the constant `guest`. Never a key, link id, IP or User-Agent.
+ */
+export function flagDistinctId(principal: AgentPrincipal | null): string {
+  const label = principal?.label ?? "";
+  return /^(e2e|agent:[A-Za-z0-9._-]+)$/.test(label) ? label : "guest";
+}
+
+let client: Client | undefined;
+
+/** Drops the registered provider and with it the cache. For tests. */
+export function resetFlags(): void {
+  client = undefined;
+}
+
+/** Whether a flag is on for this caller. Never throws; off whenever in doubt. */
+export async function isFlagEnabled(env: Env, flagKey: FlagKey, principal: AgentPrincipal | null): Promise<boolean> {
+  try {
+    if (!client) {
+      OpenFeature.setProvider("spectral", new PostHogFlagsProvider(env.POSTHOG_PROJECT_TOKEN));
+      client = OpenFeature.getClient("spectral");
+    }
+    return await client.getBooleanValue(flagKey, false, { targetingKey: flagDistinctId(principal) });
+  } catch {
+    return false;
+  }
+}

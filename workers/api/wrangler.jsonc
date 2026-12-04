@@ -5,6 +5,7 @@
   "compatibility_date": "2026-11-01",
   "workers_dev": true,
   "preview_urls": false,
+  "vars": { "POSTHOG_PROJECT_TOKEN": "phc_V8pBe64CK3C9MGPQS2Yl6q2xYrOPqSOyw0Dsj5TKOoN" },
   "d1_databases": [
     {
       "binding": "DB",

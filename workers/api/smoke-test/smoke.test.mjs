@@ -13,6 +13,7 @@ const path = (p) => fileURLToPath(new URL(p, import.meta.url));
 const KEY = "smoke-test-key";
 let mf;
 let workerUrl;
+let script;
 
 beforeAll(async () => {
   const bundle = await build({
@@ -21,27 +22,58 @@ beforeAll(async () => {
     format: "esm",
     write: false,
     conditions: ["workerd", "worker", "browser"],
-    external: ["cloudflare:*", "node:*"],
+    // async_hooks: used by the OpenFeature SDK; built in at this compatibility date.
+    external: ["cloudflare:*", "node:*", "async_hooks"],
   });
-  mf = new Miniflare(convertV4MiniflareOptions({
+  script = bundle.outputFiles[0].text;
+  ({ instance: mf, url: workerUrl } = await start(posthog(() => false)));
+});
+afterAll(() => mf?.dispose());
+
+/** A Worker whose every outbound request goes to `outbound`, with production's date and no flags. */
+async function start(outbound) {
+  const instance = new Miniflare(convertV4MiniflareOptions({
     modules: true,
-    script: bundle.outputFiles[0].text,
+    script,
     compatibilityDate: "2026-11-01",
     d1Databases: ["DB"],
     r2Buckets: ["ARTIFACTS"],
+    outboundService: outbound,
     bindings: {
       PUBLISH_KEY_HASHES: JSON.stringify({ e2e: createHash("sha256").update(KEY).digest("hex") }),
       VIEW_BASE: "https://spectral-view.local.workers.dev",
+      POSTHOG_PROJECT_TOKEN: "phc_smoke",
     },
   }));
-  workerUrl = (await mf.ready).origin;
-  const db = await mf.getD1Database("DB");
+  const url = (await instance.ready).origin;
+  const db = await instance.getD1Database("DB");
   const sql = await readFile(path("../migrations/0001_init.sql"), "utf8");
   for (const statement of sql.replace(/--.*$/gm, "").split(";")) {
     if (statement.trim()) await db.prepare(statement).run();
   }
-});
-afterAll(() => mf?.dispose());
+  return { instance, url };
+}
+
+/** Stands in for PostHog: `enabled(distinctId)` decides spectral-example. */
+function posthog(enabled, seen = []) {
+  return async (request) => {
+    const body = await request.json();
+    seen.push({ url: request.url, headers: [...request.headers.keys()].sort(), body });
+    return Response.json({
+      flags: { "spectral-example": { enabled: enabled(body.distinct_id) } },
+      errorsWhileComputingFlags: false,
+    });
+  };
+}
+
+async function withWorker(outbound, run) {
+  const { instance, url } = await start(outbound);
+  try {
+    return await run(url);
+  } finally {
+    await instance.dispose();
+  }
+}
 
 function smoke(url, env = {}) {
   return new Promise((resolve) => {
@@ -125,5 +157,72 @@ describe("scripts/smoke", () => {
     } finally {
       await rm(dir, { recursive: true });
     }
+  });
+});
+
+describe("feature flags in workerd with real outbound fetch", () => {
+  it.each([
+    ["off", () => false, "off", "off"],
+    ["on for e2e only", (id) => id === "e2e", "off", "on"],
+    ["on for everyone", () => true, "on", "on"],
+  ])("smoke passes and reports the flag %s", async (_name, enabled, guest, e2e) => {
+    await withWorker(posthog(enabled), async (url) => {
+      const { code, output } = await smoke(url);
+      expect(output).toContain(`smoke: flag spectral-example for guest: ${guest}`);
+      expect(output).toContain(`smoke: flag spectral-example for e2e: ${e2e}`);
+      expect(output).toContain("smoke: PASS");
+      expect(code).toBe(0);
+    });
+  });
+
+  it("smoke passes with the flag off when PostHog is failing", async () => {
+    await withWorker(() => new Response("down", { status: 503 }), async (url) => {
+      const { code, output } = await smoke(url);
+      expect(output).toContain("smoke: flag spectral-example for e2e: off");
+      expect(code).toBe(0);
+    });
+  });
+
+  it("sends PostHog no header or field taken from the caller", async () => {
+    const seen = [];
+    await withWorker(posthog(() => true, seen), async (url) => {
+      const headers = {
+        authorization: `Bearer ${KEY}`,
+        cookie: "session=private",
+        "user-agent": "private-agent/1",
+        "x-forwarded-for": "203.0.113.9",
+        referer: "https://spectral-view.local.workers.dev/a/abcdefghijklmnopqrstuvwxyz",
+      };
+      const response = await fetch(`${url}/healthz?link=private`, { headers });
+      expect(await response.json()).toEqual({ status: "ok", example: true });
+      await fetch(`${url}/healthz`, { headers });
+    });
+    // One request, not repeated for the cached call, and no event capture.
+    expect(seen).toHaveLength(1);
+    expect(seen[0].url).toBe("https://us.i.posthog.com/flags?v=2");
+    for (const name of ["authorization", "cookie", "user-agent", "x-forwarded-for", "referer", "cf-connecting-ip"]) {
+      expect(seen[0].headers).not.toContain(name);
+    }
+    expect(seen[0].body).toEqual({
+      api_key: "phc_smoke",
+      distinct_id: "e2e",
+      person_properties: { distinct_id: "e2e" },
+      flag_keys_to_evaluate: ["spectral-example"],
+      geoip_disable: true,
+    });
+  });
+
+  it("gives up on a slow PostHog and answers with the flag off", async () => {
+    const slow = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      return Response.json({ flags: { "spectral-example": { enabled: true } }, errorsWhileComputingFlags: false });
+    };
+    await withWorker(slow, async (url) => {
+      const started = Date.now();
+      const response = await fetch(`${url}/healthz`);
+      expect(await response.json()).toEqual({ status: "ok" });
+      expect(response.status).toBe(200);
+      expect(Date.now() - started).toBeLessThan(2000);
+    });
   });
 });

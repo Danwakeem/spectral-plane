@@ -1,6 +1,7 @@
 import { getArtifact, publishArtifact, type CapabilityError, type ErrorCode } from "@spectral/core";
-import { context, logPublished, readBody } from "./context";
+import { context, logPublished, principalOf, readBody } from "./context";
 import type { Env } from "./env";
+import { isFlagEnabled } from "./flags";
 
 const STATUS: Record<ErrorCode, number> = {
   invalid_request: 400,
@@ -25,7 +26,12 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
   const { pathname } = new URL(request.url);
   const route = `${request.method} ${pathname}`;
 
-  if (route === "GET /healthz") return json({ status: "ok" });
+  if (route === "GET /healthz") {
+    // The example flag (R-0003 Task E): no key needed; a valid publish key picks the
+    // flag's distinct id (its label), anything else is "guest".
+    const example = await isFlagEnabled(env, "spectral-example", await principalOf(request, env));
+    return json(example ? { status: "ok", example: true } : { status: "ok" });
+  }
 
   if (route === "POST /v1/artifacts") {
     const ctx = await context(request, env);

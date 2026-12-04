@@ -1,0 +1,224 @@
+#!/usr/bin/env bash
+# The only way agents manage Spectral Plane feature flags (FDN-014, FDN-016).
+# The key file supplies the key and nothing else: the host and project in every
+# request are the constants below. The key never enters argv or any environment,
+# is passed to curl on stdin and is redacted from everything printed.
+# Needs curl, jq, iconv, find, tr and wc.
+set +xv # never trace a line that holds the key, even under 'bash -x'
+set +a
+set -u
+set -o pipefail # a failed read must not leave a usable partial result
+
+PROJECT_ID=27169
+HOST=https://us.posthog.com # the private API; the Worker evaluates on us.i.posthog.com
+BASE="$HOST/api/projects/$PROJECT_ID/feature_flags/"
+KEY_FILE=${SPECTRAL_POSTHOG_KEY_FILE:-$HOME/.config/spectral-plane/posthog-flags.json}
+
+usage() {
+  cat <<'EOF'
+Usage: agent-flags [--project 27169] VERB [ARGS]
+
+  list                    spectral- flags: key, state, release conditions
+  create KEY              create KEY, always off for everyone
+  target KEY ID...        on for exactly these distinct ids (e2e, agent:NAME);
+                          replaces the current conditions
+  rollout KEY 100|0       on for everyone, or off for everyone
+  delete KEY              delete the flag (evaluates as off afterwards)
+
+KEY starts with 'spectral-'. Only PostHog project 27169 is accepted.
+SPECTRAL_POSTHOG_KEY_FILE overrides where the key file is. It must not be
+group- or world-readable (0600), and holds exactly this JSON shape:
+{"personal_api_key": "phx_...", "project_id": 27169, "host": "https://us.posthog.com"}
+
+Exit codes: 0 ok, 1 refused or failed, 2 usage error
+EOF
+}
+
+die() {
+  echo "agent-flags: $*" >&2
+  exit 1
+}
+
+bad_usage() {
+  usage >&2
+  exit 2
+}
+
+check_project() {
+  [ "$1" = "$PROJECT_ID" ] || die "refused: only PostHog project $PROJECT_ID is allowed"
+}
+
+# --- arguments: everything is checked before the key file is read ---
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    --project)
+      [ $# -ge 2 ] || bad_usage
+      check_project "$2"
+      shift 2
+      ;;
+    --project=*)
+      check_project "${1#*=}"
+      shift
+      ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *) break ;;
+  esac
+done
+
+[ $# -ge 1 ] || bad_usage
+verb=$1
+shift
+case $verb in
+  list) [ $# -eq 0 ] || bad_usage ;;
+  create | delete) [ $# -eq 1 ] || bad_usage ;;
+  target) [ $# -ge 2 ] || bad_usage ;;
+  rollout) [ $# -eq 2 ] || bad_usage ;;
+  *) die "refused: verbs are list, create, target, rollout and delete" ;;
+esac
+
+if [ "$verb" != list ]; then
+  flag=$1
+  shift
+  [[ $flag =~ ^spectral-[a-z0-9][a-z0-9-]*$ ]] ||
+    die "refused: flag keys must be 'spectral-' followed by lowercase letters, digits or hyphens"
+fi
+if [ "$verb" = target ]; then
+  for id in "$@"; do
+    [[ $id =~ ^(e2e|agent:[A-Za-z0-9._-]+)$ ]] || die "refused: distinct ids are e2e or agent:NAME (for everyone, use rollout)"
+  done
+fi
+if [ "$verb" = rollout ]; then
+  [[ $1 == 100 || $1 == 0 ]] || die "refused: rollout is 100 (everyone) or 0 (off)"
+fi
+
+# --- the key ---
+
+# load_key: sets the caller's local $key, or exits. Any failure is a refusal.
+load_key() {
+  local +x tool exposed nuls
+  for tool in curl env find iconv jq tr wc; do
+    command -v "$tool" >/dev/null 2>&1 || die "$tool not found"
+  done
+  [ -f "$KEY_FILE" ] || die "no key file (see --help)"
+  exposed=$(find -H "$KEY_FILE" -prune \( -perm -040 -o -perm -004 \) -print) || die "cannot check the key file's mode"
+  [ -z "$exposed" ] || die "refused: the key file is group- or world-readable (chmod 600 it)"
+  # jq tolerates both of these (it stops reading at a NUL), so they come first.
+  iconv -f UTF-8 -t UTF-8 <"$KEY_FILE" >/dev/null 2>&1 || die "refused: the key file is not valid UTF-8"
+  nuls=$(LC_ALL=C tr -dc '\000' <"$KEY_FILE" | LC_ALL=C wc -c) || die "cannot check the key file for NUL bytes"
+  [ "$nuls" -eq 0 ] || die "refused: the key file contains a NUL byte"
+  # One parse of the whole file: -s collects every document, so there must be one.
+  # jq's own messages can quote the file, so they are discarded. The project and
+  # host checks are defence in depth; requests never use them. The characters
+  # allowed in the key cannot escape the curl config line (no regex anchors: "$"
+  # would let a trailing newline through).
+  key=$(jq -rs --argjson project "$PROJECT_ID" --arg host "$HOST" '
+    def refuse(code): "" | halt_error(code);
+    if length != 1 or (.[0] | type != "object" or keys != ["host", "personal_api_key", "project_id"])
+    then refuse(11)
+    else .[0]
+    | if .project_id != $project then refuse(12)
+      elif .host != $host then refuse(13)
+      elif (.personal_api_key
+            | type == "string" and startswith("phx_") and length > 4 and gsub("[A-Za-z0-9_-]"; "") == "") | not
+      then refuse(14)
+      else .personal_api_key
+      end
+    end' <"$KEY_FILE" 2>/dev/null)
+  case $? in
+    0) ;;
+    11) die "refused: the key file must be one JSON object with exactly personal_api_key, project_id and host" ;;
+    12) die "refused: the key file's project_id is not $PROJECT_ID" ;;
+    13) die "refused: the key file's host is not $HOST" ;;
+    14) die "refused: the key file does not hold a PostHog personal API key" ;;
+    *) die "the key file is not valid JSON" ;;
+  esac
+}
+
+redact() { printf '%s' "${1//"$key"/[redacted]}"; }
+emit_line() { printf '%s\n' "$(redact "$1")"; }
+
+# api METHOD SUFFIX [JSON]: sets $body, or exits.
+api() {
+  local +x method=$1 suffix=$2 args=() out status
+  [ $# -lt 3 ] || args=(-H 'Content-Type: application/json' --data "$3")
+  # env -i: curl inherits nothing (no variable holding the key, no proxy or CA
+  # override). -q first: no .curlrc, which could turn on tracing or redirect.
+  out=$(printf 'header = "Authorization: Bearer %s"\n' "$key" |
+    env -i PATH="$PATH" LC_ALL=C curl -q --config - --silent --show-error --max-time 20 --proto '=https' \
+      -X "$method" -w '\n%{http_code}' ${args[@]+"${args[@]}"} "$BASE$suffix" 2>&1) ||
+    die "request failed: $(redact "$out")"
+  status=${out##*$'\n'}
+  body=${out%$'\n'*}
+  if [[ ! $status =~ ^2[0-9][0-9]$ ]]; then
+    out=$(redact "$body") # redact before truncating, so no part of the key survives
+    die "PostHog answered HTTP $status: ${out:0:500}"
+  fi
+}
+
+# flag_id: sets $id for the live flag whose key is exactly $flag.
+flag_id() {
+  api GET "?search=$flag&limit=200"
+  id=$(jq -r --arg key "$flag" \
+    '[.results[] | select(.key == $key and .deleted != true)] | if length == 1 then .[0].id else empty end' \
+    <<<"$body" 2>/dev/null) || id=''
+  [[ $id =~ ^[0-9]+$ ]] || die "flag '$flag' not found"
+}
+
+# update JSON: PATCH $flag and confirm PostHog reports it.
+update() {
+  flag_id
+  api PATCH "$id/" "$1"
+}
+
+OFF='{"groups":[{"properties":[],"rollout_percentage":0}]}'
+EVERYONE='{"groups":[{"properties":[],"rollout_percentage":100}]}'
+
+# Every variable that can hold the key (or a response echoing it) is a local with
+# the export attribute off, whatever the caller exported under the same name.
+main() {
+  local +x key='' body='' id=''
+  load_key
+  case $verb in
+    list)
+      local +x listing
+      api GET "?limit=200"
+      listing=$(jq -r '(.results[] | select((.key | startswith("spectral-")) and .deleted != true)
+          | "\(.key)\t\(if .active then "active" else "inactive" end)\t\(.filters.groups // [] | tojson)"),
+        (if .next then "(more flags exist than are shown)" else empty end)' <<<"$body" 2>/dev/null) ||
+        die "unexpected response from PostHog"
+      [ -z "$listing" ] || emit_line "$listing"
+      ;;
+    create)
+      api POST "" "$(jq -cn --arg key "$flag" --argjson filters "$OFF" \
+        '{key: $key, name: "created by scripts/agent-flags", active: false, filters: $filters}')"
+      jq -e --arg key "$flag" '.key == $key and .active == false' <<<"$body" >/dev/null 2>&1 ||
+        die "PostHog did not confirm that '$flag' is off; check it in the dashboard"
+      emit_line "created $flag (off)"
+      ;;
+    target)
+      update "$(jq -cn '{active: true, filters: {groups: [{rollout_percentage: 100,
+        properties: [{key: "distinct_id", type: "person", operator: "exact", value: $ARGS.positional}]}]}}' \
+        --args -- "$@")"
+      emit_line "$flag is on for: $*"
+      ;;
+    rollout)
+      if [ "$1" = 100 ]; then
+        update "{\"active\":true,\"filters\":$EVERYONE}"
+        emit_line "$flag is on for everyone"
+      else
+        update "{\"active\":false,\"filters\":$OFF}"
+        emit_line "$flag is off for everyone"
+      fi
+      ;;
+    delete)
+      update '{"deleted":true}' # PostHog refuses hard deletes
+      emit_line "deleted $flag"
+      ;;
+  esac
+}
+
+main "$@"

@@ -501,7 +501,7 @@ for form in 'const f = await import("./header-constants");' 'const f = await imp
   headers "$form"
   rejects "header module: $form" "line uses import, require or from"
 done
-for form in 'import { x } from "./flags";' 'import { x } from "../src/openfeature";'; do
+for form in 'import { x } from "./flags";' 'import { x } from "../src/openfeature";' 'import { isFlagEnabled } from "../../api/src/flags";'; do
   fixture
   headers "$form"
   rejects "header module: $form" "imports the flag client"

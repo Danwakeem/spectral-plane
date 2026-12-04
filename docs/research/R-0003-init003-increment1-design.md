@@ -4,7 +4,7 @@ task: T-0011
 title: INIT-003 increment 1 design and scoped Cloudflare deploy credentials
 author: architect
 date: 2026-12-02
-revision: 6.1 (FDN-016 recorded; reviewer notes carried into Tasks A and E)
+revision: 6.2 (T-0014: stale toggle and billing wording corrected; PostHog flag price recorded)
 status: design proposal (informs founder decisions; is not a decision)
 aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
 ---
@@ -24,6 +24,7 @@ aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
 | 5 | Changes from verification r4:<br>• **Rollback:** the guard now requires the rollback step, the version recording and the rerun guard. `scripts/deploy-rollback` rolls back every Worker changed in the run, including after a partial deploy, and Task D proves both Workers are restored using local fixtures. The smoke asserts that `Access-Control-Allow-*` (outside `/_sdk/`) and `Set-Cookie` are absent. A Worker rollback does not undo D1 or bound-resource changes.<br>• **Flags:** the cache bound is a 30-second TTL; `quotaLimited` and `errorsWhileComputingFlags` count as off and are not cached; a Task E matrix proves flags cannot change headers or authorization.<br>• **PostHog keys:** the flag-management key is a personal API key with `feature_flag:write` scoped to one project, because project secret keys are read-only. The flag billing limit does not cap event ingestion, so $0 limits are recommended for analytics and other ingesting products.<br>• **Reruns:** pending pushes and reruns are handled by the rerun guard.<br>• **FDN-014** recorded (decisions 11–13). |
 | 6 | Changes from verification r5, each fixed as a class:<br>• **Step gating:** every gate is a step output tested in an `if` (`fresh`, `deploy_start.started`); `rollback` is `failure() && steps.deploy_start.outputs.started == 'true'`; no early exit is relied on anywhere; the guard checks each condition; GitHub semantics cited.<br>• **Flags:** `errorsWhileComputingFlags: true` makes the whole response untrusted (all off, nothing cached). The TTL bounds cache reuse, not remote propagation. A mistaken valid toggle enables the feature, and the mitigation is that security controls are never flagged.<br>• **Cost:** PostHog's free allowance and limits are organization-wide. A $0 limit is unverified and becomes a founder bootstrap check, as do the one-project free plan and current usage.<br>• **Suggestions:** concurrency replaces pending runs rather than ordering them; Logs custom retention, not Logs ingestion, lacks a limit. |
 | 6.1 | Verification r6 passed with notes.<br>• FDN-016 recorded (decision 14): reuse the founder's single PostHog project, `spectral-` flag keys, and the personal key scoped to that project. This replaces the dedicated-project choice.<br>• Reviewer notes carried into acceptance criteria: Task A 13–14 (failed freshness lookup, no suppressed deploy failures) and Task E 8–9 (stale toggle and billing wording, key scope on the reused project). |
+| 6.2 | T-0014 (Task E criterion 8): §8 decision 13 now says a valid mistaken toggle enables the feature; the billing wording in §6 and its total is conditional on the lowest accepted limit; PostHog's published paid flag tier is recorded, closing Q9. |
 
 ## 0. Summary
 
@@ -620,7 +621,7 @@ The SDK is `@ui-sdk/web` (AP-013). Its artifact guide loads `<script type="modul
 | PostHog flag requests | Worst case every request evaluates one flag: 1,020/day + 30/day smoke = **1,050/day × 30 = 31,500/month** | 1M requests/month, "Same allowance whether or not you have a card on file" [V: https://posthog.com/pricing, retrieved 2026-12-02]. **Shared across the whole organization:** "Billing is organization-wide, so usage from all projects in an organization is combined into one bill with one free allowance" [V: https://posthog.com/docs/billing/common-questions]. | $0 **if** the founder's other PostHog projects use less than about 968,500 requests/month. Our ≈3% share is small, but the remaining headroom depends on existing usage, which I can't see (bootstrap check, §8.8). |
 | Cron cleanup | 1 run/day: a few D1 rows and R2 deletes | within the free tiers above | $0 |
 | Domain (FDN-003) | $10.20/year ÷ 12 | n/a | **$0.85** |
-| **Total** | | | **≈ $0.85/month** of $15 |
+| **Total** | | | **≈ $0.85/month** of $15, with PostHog usage inside the free allowance. Above it, evaluation stops rather than bills only if the lowest accepted flag billing limit is $0; a positive limit may allow charges up to that limit first (item 4 below). |
 
 **Headroom:**
 
@@ -633,9 +634,9 @@ The SDK is `@ui-sdk/web` (AP-013). Its artifact guide loads `<script type="modul
 1. Workers Paid: a $5.00/month minimum [V: pricing page]. Not needed for increment 1.
 2. **R2:** the subscription checkout (decision 4) means usage above the free tier is billed at $0.015/GB-month, $4.50 per million Class A and $0.36 per million Class B [V: R2 pricing]. The free allowance is not a cap.
 3. **GitHub Actions** for prod deploys: free for public repositories [A: GitHub's published policy, not verified in this task].
-4. **PostHog flags above 1M requests/month.** I did not fetch the per-request price.
+4. **PostHog flags above 1M requests/month.** PostHog's published paid (pay-as-you-go) tier for "Feature flags & Experiments", per request per month: first 1,000,000 free; $0.0001 from 1,000,001 to 2,000,000; $0.000045 to 10,000,000; $0.000025 to 50,000,000; $0.00001 above (USD, excluding taxes) [V: https://posthog.com/pricing, retrieved 2026-12-04].
    - PostHog lets you "set billing limits for most of our products". When a limit is reached, "we will stop ingesting and processing your data so you are not charged over the set limit". The organization owner gets alert emails "at 80% and 100% of the limit" and "at 80% and 100% of the free allotment" [V: https://posthog.com/docs/billing/limits-alerts].
-   - **Recommendation:** set the feature-flag billing limit as low as PostHog allows, ideally $0, if a card is on file. Exceeding the free tier then stops evaluation, and the provider fails closed (§3.5), rather than charging.
+   - **Recommendation:** set the feature-flag billing limit as low as PostHog allows, ideally $0, if a card is on file. **If the lowest accepted limit is $0**, exceeding the free tier stops evaluation, and the provider fails closed (§3.5), rather than charging. With a positive limit, usage above the free tier may be charged up to that limit before evaluation stops.
    - **Organization-wide effect:** the allowance and the limit are organization-level. A limit reached because of the founder's **other** projects also stops our flag evaluation, which then fails closed (feature off), and the reverse is true too.
    - **Verified vs. unverified limits:**
      - **Verified:** a per-product, dollar-denominated limit exists ("Set your dollar limit in the box"), and exceeding it stops ingestion and processing [V: https://posthog.com/docs/billing/limits-alerts].
@@ -848,7 +849,7 @@ The order is A → E → B → C → D. Each is the smallest increment that keep
     - The PostHog MCP stays denied.
 13. **Flag management by agents.**
     - **Decided (FDN-014):** option (b), as recommended. Agents create flags (always off), target them, and roll them out fully, through that key and wrapper.
-    - A flag can only expose code that is already merged, reviewed and smoke-tested. The fail-closed default limits a bad toggle to "feature off", and flags never gate security headers or authorization (§3.5, tested in Task E).
+    - A flag can only expose code that is already merged, reviewed and smoke-tested. A valid but mistaken `true` **enables** the feature; only timeouts, quota limits and error responses after the cache expires default to off (§3.5). The mitigation is that flags never gate security headers or authorization (§3.5, tested in Task E).
 14. **PostHog project.**
     - **Decided (FDN-016):** the founder's PostHog organization has a single project with nothing else in it, and Spectral Plane **reuses** it. No dedicated project and no paid plan.
     - All flag keys are prefixed `spectral-`.
@@ -861,9 +862,9 @@ The order is A → E → B → C → D. Each is the smallest increment that keep
 - **Q2.** Does `wrangler deploy` without `routes` leave a dashboard-attached Custom Domain alone? The authorization guide implies yes: "as long as the deployment does not add, update, or remove that connection". Exact CLI behaviour is unverified. Task D tests it.
 - **Q3.** Does `wrangler deploy` with an account token that has per-Worker Editor and `CLOUDFLARE_ACCOUNT_ID` need anything else, for example to read account metadata? Is D1 Editor offered at product scope? Task A records both.
 - **Q6.** The Custom Domain permission discrepancy (§3.3). It can be settled only by Cloudflare or by an account test, which is outside this contract.
-- **Q7.** Do `@openfeature/server-sdk` and `@posthog/openfeature-node-provider` run in `workerd`, and does `posthog-node` emit `$feature_flag_called` events by default? Task E answers both; the thin provider is the fallback.
+- **Q7 (closed by T-0014):** `@openfeature/server-sdk` and the official provider (0.1.3 and 0.2.0) run in `workerd`, but the provider returns `true` from a response with `errorsWhileComputingFlags: true`, so Task E uses the thin `/flags` provider. `posthog-node`'s default event behaviour no longer matters, since it is not used.
 - **Q8 (closed in revision 5):** project secret API keys do not support flag writes [V], so the flag-management key is a scoped personal API key (decision 12).
-- **Q9.** PostHog's per-request flag price above 1M/month was not fetched. It matters only if the lowest accepted flag billing limit is above $0 (bootstrap check, §8.8).
+- **Q9 (closed in revision 6.2):** the paid flag tier is recorded in §6, item 4. It matters only if the lowest accepted flag billing limit is above $0 (bootstrap check, §8.8).
 - **Q10.** Can `wrangler rollback` be refused, for example after binding changes? The rollbacks page lists "Limits" and "Bindings" sections that I did not read in full. Task A's rollback test records what happens.
 - **Closed in revision 2:**
   - Q1: R2 needs a subscription checkout [V]; whether a payment method is needed remains undocumented.

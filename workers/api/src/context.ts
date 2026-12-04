@@ -6,10 +6,15 @@ import { artifactStore } from "./store";
 // Worst-case JSON escaping is six bytes per html byte; anything larger cannot be valid.
 export const MAX_BODY_BYTES = 6 * 1_048_576 + 65_536;
 
-export async function context(request: Request, env: Env): Promise<PublishContext> {
+/** The caller named by the bearer publish key, or null. */
+export function principalOf(request: Request, env: Env) {
   const key = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1] ?? null;
+  return authenticate(key, env.PUBLISH_KEY_HASHES);
+}
+
+export async function context(request: Request, env: Env): Promise<PublishContext> {
   return {
-    principal: await authenticate(key, env.PUBLISH_KEY_HASHES),
+    principal: await principalOf(request, env),
     store: artifactStore(env),
     now: new Date(),
     viewBase: viewBase(request, env),
