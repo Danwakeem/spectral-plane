@@ -80,7 +80,7 @@ run() { # run SCRIPT ARGS...: sets $out, $err and $code
   out=$(cat "$TMP/out")
   err=$(cat "$TMP/err")
 }
-reset() { rm -f "$CACHE" "$STUB"/*; }
+reset_state() { rm -f "$CACHE" "$STUB"/*; }
 calls() { if [ -f "$STUB/curl.args" ]; then grep -c . "$STUB/curl.args"; else echo 0; fi; }
 mode() { find "$1" -prune -perm 600 | grep -q .; }
 decode() { # base64url to bytes
@@ -91,7 +91,7 @@ decode() { # base64url to bytes
 }
 
 # --- minting: output, JWT, request shape, cache ---
-reset
+reset_state
 before=$(date +%s)
 run gh-agent-token
 after=$(date +%s)
@@ -129,7 +129,7 @@ cached() { # cached SECONDS-LEFT [APP-ID]
     '{app_id: $id, token: "FAKE-cached", expires_at: (now + $left | floor | todate)}' >"$CACHE"
 }
 reuses() { # reuses LABEL SECONDS-LEFT WANT-TOKEN WANT-CURL-CALLS [APP-ID]
-  reset
+  reset_state
   cached "$2" "${5:-}"
   run gh-agent-token
   check "$1: token" [ "$out" = "$3" ]
@@ -140,12 +140,12 @@ reuses "more than 5 minutes left is reused" 360 FAKE-cached 0
 reuses "less than 5 minutes left is renewed" 240 "$FAKE" 2
 reuses "expired is renewed" -10 "$FAKE" 2
 reuses "another app's cache is not used" 3600 "$FAKE" 2 999
-reset
+reset_state
 echo 'garbage' >"$CACHE"
 run gh-agent-token
 check "corrupt cache is replaced" [ "$out" = "$FAKE" ]
 # A non-UTC zone with daylight saving must not shift the expiry.
-reset
+reset_state
 cached 240
 TZ=America/New_York run gh-agent-token
 check "expiry does not depend on TZ" [ "$out" = "$FAKE" ]
@@ -159,16 +159,16 @@ refused() { # refused LABEL MESSAGE
   check "$1: no JWT in the message" lacks "$err" "$h"
   check "$1: nothing cached" [ ! -e "$CACHE" ]
 }
-reset
+reset_state
 STUB_REPOS='{"full_name":"Danwakeem/spectral-plane"},{"full_name":"Danwakeem/other"}' run gh-agent-token
 refused "token covering a second repository" "not restricted"
-reset
+reset_state
 STUB_REPOS=' ' run gh-agent-token
 refused "token with no repository list" "not restricted"
-reset
+reset_state
 STUB_INSTALL_STATUS=401 run gh-agent-token
 refused "GitHub rejects the JWT" "HTTP 401"
-reset
+reset_state
 cp "$CONF/github-app.pem" "$TMP/key.bak"
 echo 'not a key' >"$CONF/github-app.pem"
 run gh-agent-token
@@ -177,7 +177,7 @@ cp "$TMP/key.bak" "$CONF/github-app.pem"
 
 # Missing credentials, even with a still-valid cached token: nothing runs.
 for file in github-app.pem github-app.json; do
-  reset
+  reset_state
   cached 3600
   mv "$CONF/$file" "$TMP/moved"
   for script in gh-agent-token agent-gh agent-git; do
@@ -192,7 +192,7 @@ for file in github-app.pem github-app.json; do
 done
 
 # --- agent-gh ---
-reset
+reset_state
 GITHUB_TOKEN=FAKE-founder GH_HOST=example.com run agent-gh pr view 5 --json 'a b'
 check "agent-gh passes arguments through" [ "$(cat "$STUB/gh.args")" = "pr view 5 --json a b" ]
 check "agent-gh gives gh the bot token" [ "$(cat "$STUB/gh.token")" = "$FAKE" ]
@@ -203,7 +203,7 @@ STUB_GH_EXIT=4 run agent-gh pr checks
 check "agent-gh keeps gh's exit code" [ "$code" -eq 4 ]
 
 # --- agent-git ---
-reset
+reset_state
 # The founder's setup: own identity, signing, a credential helper and an SSH remote.
 cat >"$HOME/.gitconfig" <<'EOF'
 [user]
@@ -406,7 +406,7 @@ check "ssh is never run" [ ! -e "$STUB/ssh.used" ]
 
 # Tracing the wrappers must not reveal the token.
 for script in gh-agent-token agent-gh agent-git; do
-  reset
+  reset_state
   args=version
   [ "$script" != gh-agent-token ] || args=''
   # shellcheck disable=SC2086 # empty means no argument

@@ -10,7 +10,6 @@ mkdir "$TMP/bin" "$TMP/tools" "$TMP/home"
 
 # Nothing here, or in the wrapper under test, may reach a command it was not given:
 # a lost function definition must fail, not run a system command of the same name.
-ORIG_PATH=$PATH
 for tool in bash env cat chmod find grep head iconv jq ln mkdir rm sed sort tr wc; do
   ln -s "$(command -v "$tool")" "$TMP/tools/$tool"
 done
@@ -56,10 +55,11 @@ else
 fi
 STUB
 } >"$TMP/bin/curl"
-# jq also runs after the key is loaded, so its environment is recorded too.
+# jq also runs after the key is loaded, so its argv and environment are recorded too.
 {
   printf '#!/usr/bin/env bash\nSTUB_DIR=%q\nREAL_JQ=%q\n' "$TMP" "$(command -v jq)"
   cat <<'STUB'
+printf '%s\n' "$@" >>"$STUB_DIR/jq-argv"
 env >>"$STUB_DIR/jq-env"
 exec "$REAL_JQ" "$@"
 STUB
@@ -88,7 +88,7 @@ bad() {
 out='' code=0
 # run ARGS...: with a fresh call log. Callers set STUB_* and KEY_FILE.
 run() {
-  rm -f "$TMP/argv" "$TMP/stdin" "$TMP/calls" "$TMP/env" "$TMP/jq-env"
+  rm -f "$TMP/argv" "$TMP/stdin" "$TMP/calls" "$TMP/env" "$TMP/jq-env" "$TMP/jq-argv"
   : >"$TMP/calls"
   printf '%s' "${STUB_BODY-}" >"$TMP/stub-body"
   printf '%s' "${STUB_STATUS-200}" >"$TMP/stub-status"
@@ -105,7 +105,7 @@ run() {
     *"${KEY:0:12}"*) bad "key in output of: $*" ;;
   esac
   local record
-  for record in argv env jq-env; do
+  for record in argv env jq-argv jq-env; do
     if grep -qF -- "${KEY:0:12}" "$TMP/$record" 2>/dev/null; then bad "key in $record of: $*"; fi
   done
 }
@@ -156,6 +156,7 @@ calls "list" "GET $BASE?limit=200 "
 
 STUB_LIST=$LIST STUB_BODY='{}' run target spectral-example e2e agent:claude
 assert_run "target" 0 "on for: e2e agent:claude"
+if grep -qx -- agent:claude "$TMP/jq-argv"; then ok; else bad "jq argv is not recorded"; fi
 calls "target replaces conditions with exactly those ids" \
   "GET $BASE?search=spectral-example&limit=200 " \
   "PATCH ${BASE}5/ {\"active\":true,\"filters\":{\"groups\":[{\"rollout_percentage\":100,\"properties\":[{\"key\":\"distinct_id\",\"type\":\"person\",\"operator\":\"exact\",\"value\":[\"e2e\",\"agent:claude\"]}]}]}}"
@@ -422,7 +423,7 @@ STUB_BODY='{"id":5,"key":"spectral-example","active":false}' run create spectral
 if grep -qx 'Content-Type: application/json' "$TMP/argv"; then ok; else bad "no JSON content type"; fi
 
 
-# --- the key never appears (run() checks every output and argv) ---
+# --- the key never appears (run() checks every output, argv and environment) ---
 
 STUB_STATUS=401 STUB_BODY="{\"detail\":\"bad key $KEY\"}" run list
 assert_run "HTTP error echoing the key" 1 "HTTP 401: {\"detail\":\"bad key [redacted]\"}"
@@ -444,29 +445,6 @@ assert_run "bash -x" 0 spectral-example
 
 run --help
 assert_run "--help" 0 "create KEY"
-
-# --- function names must not be commands ---
-
-# A function named like a command silently becomes that command if its definition
-# is lost (macOS 'say' once read flag states aloud). The fixed list covers
-# commands this machine may not have, such as on the Linux runner.
-RISKY=' say open expect print log look osascript afplay shutdown reboot code reset kill mail write wall '
-# shadows FILE...: prints each function defined there that names a command.
-shadows() {
-  local file name
-  for file in "$@"; do
-    while IFS= read -r name; do
-      if [[ $RISKY == *" $name "* ]] || PATH="$ORIG_PATH:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" type -P "$name" >/dev/null; then
-        echo "$file: $name"
-      fi
-    done < <(sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_-]*\)[[:space:]]*().*/\1/p' "$file")
-  done
-}
-found=$(shadows "$HERE/agent-flags" "$HERE/agent-flags.test.sh" "$HERE/smoke")
-if [ -z "$found" ]; then ok; else bad "functions that shadow commands: $found"; fi
-printf 'say() { :; }\n  grep() {\n  }\nfine_name() { :; }\n' >"$TMP/shadowing.sh"
-if [ "$(shadows "$TMP/shadowing.sh")" = "$TMP/shadowing.sh: say
-$TMP/shadowing.sh: grep" ]; then ok; else bad "the shadow check misses names: $(shadows "$TMP/shadowing.sh")"; fi
 
 # --- nothing escaped the sandbox ---
 

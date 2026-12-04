@@ -176,15 +176,15 @@ YAML
 }
 
 # Workflow text without blank lines and full-line comments.
-code() { grep -vE '^[[:space:]]*(#|$)' "$1"; }
-step_block() { code "$1" | awk -v id="$2" '/^      - /{on = ($0 == "      - id: " id)} on'; }
+uncommented() { grep -vE '^[[:space:]]*(#|$)' "$1"; }
+step_block() { uncommented "$1" | awk -v id="$2" '/^      - /{on = ($0 == "      - id: " id)} on'; }
 
 check_deploy_workflow() {
   local f=$1 ids id block want
   if grep -q "$(printf '[\t\r]')" "$f"; then fail "$f" "tabs or carriage returns"; fi
-  [ "$(code "$f" | awk '/^      - /{exit} {print}')" = "$(canonical_header)" ] ||
+  [ "$(uncommented "$f" | awk '/^      - /{exit} {print}')" = "$(canonical_header)" ] ||
     fail "$f" "trigger, permissions, concurrency or job settings differ from the required header (push to main only; group deploy; environment production)"
-  ids=$(code "$f" | sed -n 's/^      - //p' | sed 's/^id: //' | tr '\n' ' ')
+  ids=$(uncommented "$f" | sed -n 's/^      - //p' | sed 's/^id: //' | tr '\n' ' ')
   [ "${ids% }" = "$STEPS" ] || fail "$f" "steps must be exactly, in order: $STEPS (found: ${ids% })"
 
   for id in $STEPS; do
@@ -230,7 +230,7 @@ check_deploy_workflow() {
 MARGIN_MINUTES=2
 check_time_budget() {
   local f=$1 job id cap total=0 before=1
-  job=$(code "$f" | sed -n 's/^    timeout-minutes: \([0-9][0-9]*\)$/\1/p')
+  job=$(uncommented "$f" | sed -n 's/^    timeout-minutes: \([0-9][0-9]*\)$/\1/p')
   [[ $job =~ ^[0-9]+$ ]] || { fail "$f" "the job needs one timeout-minutes"; return; }
   while IFS= read -r id; do
     cap=$(step_block "$f" "$id" | sed -n 's/^        timeout-minutes: \([1-9][0-9]*\)$/\1/p')
@@ -240,7 +240,7 @@ check_time_budget() {
     fi
     if [ "$before" -eq 1 ] || [ "$id" = rollback ]; then total=$((total + cap)); fi
     [ "$id" != smoke ] || before=0
-  done < <(code "$f" | sed -n 's/^      - id: //p')
+  done < <(uncommented "$f" | sed -n 's/^      - id: //p')
   [ $((total + MARGIN_MINUTES)) -le "$job" ] ||
     fail "$f" "time budget: steps through smoke plus rollback cap $total min, plus $MARGIN_MINUTES min margin, exceeds the job's $job min"
 }
@@ -249,9 +249,9 @@ check_time_budget() {
 check_other_workflow() {
   local f=$1 word
   for word in environment wrangler secrets deploy-rollback; do
-    if code "$f" | grep -qi "$word"; then fail "$f" "only deploy.yml may reference '$word'"; fi
+    if uncommented "$f" | grep -qi "$word"; then fail "$f" "only deploy.yml may reference '$word'"; fi
   done
-  if code "$f" | grep -qE 'uses:.*\.github/'; then fail "$f" "reusable or local workflows are not allowed"; fi
+  if uncommented "$f" | grep -qE 'uses:.*\.github/'; then fail "$f" "reusable or local workflows are not allowed"; fi
 }
 
 check_workflows() {
@@ -259,10 +259,10 @@ check_workflows() {
   for f in .github/workflows/*.yml .github/workflows/*.yaml; do
     [ -f "$f" ] || continue
     for word in pull_request_target workflow_run; do
-      if code "$f" | grep -q "$word"; then fail "$f" "uses $word"; fi
+      if uncommented "$f" | grep -q "$word"; then fail "$f" "uses $word"; fi
     done
     # Escapes could spell a forbidden word the checks above would not see.
-    if code "$f" | grep -qE '\\([xuU][0-9a-fA-F]|[[:space:]]*$)'; then fail "$f" "string escapes or folded strings"; fi
+    if uncommented "$f" | grep -qE '\\([xuU][0-9a-fA-F]|[[:space:]]*$)'; then fail "$f" "string escapes or folded strings"; fi
     if [ "$f" = .github/workflows/deploy.yml ]; then
       seen=1
       check_deploy_workflow "$f"
@@ -357,7 +357,7 @@ check_deploy_configs() {
         done
         ;;
     esac
-  done < <(code "$f")
+  done < <(uncommented "$f")
 }
 
 # package.json never carries a deploy or credential path (§3.4).

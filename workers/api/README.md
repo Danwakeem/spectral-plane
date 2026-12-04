@@ -57,7 +57,7 @@ New behaviour ships off and is turned on with a PostHog flag, read through OpenF
 
 **Example flag.** `spectral-example` adds `"example": true` to `/healthz`. `/healthz` is unauthenticated, so the distinct id is the label of a valid publish key when one is sent (the smoke test sends the `e2e` key) and `guest` otherwise. `scripts/smoke` prints `smoke: flag spectral-example for guest: on|off` and `… for e2e: on|off`, and passes either way. Task T-0016 removes it.
 
-**Managing flags.** Agents use only `scripts/agent-flags` (`--help`): `list`, `create` (always off), `target` (`e2e`, `agent:NAME`), `rollout 100|0` and `delete`, for `spectral-` keys in PostHog project 27169. It refuses a key file that is group- or world-readable or names another project or host. Its tests (`scripts/agent-flags.test.sh`) stub `curl`.
+**Managing flags.** Agents use only `scripts/agent-flags` (`--help`): `list`, `create` (always off), `target` (`e2e`, `agent:NAME`), `rollout 100|0` and `delete`, for `spectral-` keys in PostHog project 27169. It refuses a key file that is group- or world-readable or names another project or host. Its tests (`scripts/agent-flags.test.sh`) stub `curl`. If executing it directly fails with "No such file or directory" although the file exists, run `bash scripts/agent-flags …`.
 
 ## Deploy
 
@@ -67,4 +67,4 @@ Every step has a time limit, and the guard keeps room for rollback inside the jo
 
 Migrations must be backward-compatible (expand, then contract in a later deploy): a rollback restores Worker code and config, not D1.
 
-The workflow needs the GitHub environment `production` (branch rule exactly `main`, no reviewers) with the secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `E2E_PUBLISH_KEY`, and the real `database_id` in `wrangler.jsonc`.
+The workflow needs the GitHub environment `production` (branch rule exactly `main`, no reviewers) with the secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `E2E_PUBLISH_KEY`, and the real `database_id` in `wrangler.jsonc`. That environment and every other hand-made resource are listed in [`infra/MANUAL.md`](../../infra/MANUAL.md); `scripts/infra-drift-github` checks the environment.

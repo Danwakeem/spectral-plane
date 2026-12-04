@@ -103,6 +103,8 @@ Frontmatter support is limited to single-line `key: value` pairs (lists inline a
 
 Exit codes: 0 ok, 1 lint or contract-diff violations, 2 usage error (including no command, a missing `DIR` or an unknown `BASE_REF`). `board` does not validate; run `lint` for that.
 
+`scripts/infra-drift-github` is an on-demand, read-only check of the GitHub `production` environment ([`infra/MANUAL.md`](../infra/MANUAL.md)). It needs the network, so `ci-local` runs only its offline test. `scripts/shadowing.test.sh` fails if a function in any shell file under `scripts/` is named like a command; rename the function.
+
 The test suite's final count is a number of checks (assertions), not of test cases.
 
 ## CI
