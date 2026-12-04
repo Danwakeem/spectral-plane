@@ -22,6 +22,14 @@ const MAX_ROUNDS = 5;
 
 const character = (code: number, original: string) => (code <= 0x10ffff ? String.fromCodePoint(code) : original);
 
+/** One pass over the HTML character references, as an HTML parser makes. */
+const dereferenced = (html: string) =>
+  html.replace(REFERENCE, (all, hex?: string, decimal?: string, name?: string) => {
+    if (hex) return character(parseInt(hex, 16), all);
+    if (decimal) return character(Number(decimal), all);
+    return Object.hasOwn(NAMED, name!) ? NAMED[name!]! : all;
+  });
+
 /**
  * HTML character references decoded, then percent-escapes, until nothing
  * changes. null if it is still changing after MAX_ROUNDS.
@@ -29,13 +37,7 @@ const character = (code: number, original: string) => (code <= 0x10ffff ? String
 function decoded(html: string): string | null {
   let text = html;
   for (let round = 0; round <= MAX_ROUNDS; round++) {
-    const next = text
-      .replace(REFERENCE, (all, hex?: string, decimal?: string, name?: string) => {
-        if (hex) return character(parseInt(hex, 16), all);
-        if (decimal) return character(Number(decimal), all);
-        return Object.hasOwn(NAMED, name!) ? NAMED[name!]! : all;
-      })
-      .replace(/%([0-9a-fA-F]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+    const next = dereferenced(text).replace(/%([0-9a-fA-F]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
     if (next === text) return text;
     text = next;
   }
@@ -44,17 +46,6 @@ function decoded(html: string): string | null {
 
 // URL parsers read a backslash as a slash; this also undoes JSON's "\/".
 const slashes = (text: string) => text.replaceAll("\\", "/").replace(/\/{2,}/g, "/");
-
-/** Path "." and ".." segments resolved, as a URL parser does. */
-function resolved(text: string): string {
-  let path = text;
-  for (let round = 0; round < 20; round++) {
-    const next = path.replace(/\/\.(?=\/)/g, "").replace(/\/(?!\.\.\/)[^/\s"'<>`]+\/\.\.(?=\/)/g, "");
-    if (next === path) break;
-    path = next;
-  }
-  return path;
-}
 
 // Names are found in any case; the version is compared exactly, as our paths are.
 const served = (rest: string) => SDK_VERSIONS.some((version) => rest.startsWith(`@${version}/`));
@@ -72,13 +63,63 @@ function refused(text: string): boolean {
   return false;
 }
 
+// The URL standard's dot segments. "?" and "#" end a path; between "/"s a
+// segment may hold anything else, spaces, quotes and "<" included.
+const SINGLE_DOT = /^(?:\.|%2e)$/i;
+const DOUBLE_DOT = /^(?:\.|%2e){2}$/i;
+const SDK_DIRECTORY = /(?<![a-z0-9_-])_sdk$/i;
+
+/**
+ * Resolves dot segments as the URL standard's path state does, and judges each
+ * segment as it joins the path, against what then precedes it. Where a URL ends
+ * in a document is not known, so judging only the result would let a later ".."
+ * hide what an earlier part resolved to.
+ */
+function refusedOnceResolved(url: string): boolean {
+  for (const path of url.split(/[?#]/)) {
+    const segments = path.split("/");
+    const stack: string[] = [];
+    for (const [index, segment] of segments.entries()) {
+      // A ".." takes the segment before it away; neither kind of dot segment is kept.
+      if (DOUBLE_DOT.test(segment)) stack.pop();
+      if (DOUBLE_DOT.test(segment) || SINGLE_DOT.test(segment)) continue;
+      // Percent-decoded only now: "%2F" does not separate segments for a URL parser.
+      const read = decoded(segment);
+      if (read === null) return true;
+      // Only its end can take part in a reference with this segment; taking all of
+      // it each time would cost the square of the document's length.
+      const before = stack.at(-1)?.slice(-32);
+      stack.push(read);
+      if (before === undefined) continue;
+      const slash = index < segments.length - 1 ? "/" : "";
+      const pair = slashes(`${before}/${read}${slash}`);
+      for (const match of pair.matchAll(/ui-sdk\/web/gi)) {
+        if (!served(pair.slice(match.index + match[0].length))) return true;
+      }
+      // Under _sdk/ there is only our package. (An empty segment, a repeated
+      // slash, is judged with the slashes collapsed.)
+      if (SDK_DIRECTORY.test(before) && read && read.toLowerCase() !== "@ui-sdk" && refused(`_sdk/${slashes(read + slash)}`)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// URL parsers drop tabs and newlines wherever they are.
+const unbroken = (text: string) => text.replace(/[\t\n\r]/g, "");
+
 /** True if publishing must be refused for what the HTML says about the SDK. */
 export function usesUnservedSdk(html: string): boolean {
   const text = decoded(html);
   // Encoded too deeply to read: refused rather than guessed at.
   if (text === null) return true;
-  const asWritten = slashes(text);
-  // URL parsers drop tabs and newlines wherever they are.
-  const asUrl = slashes(text.replace(/[\t\n\r]/g, ""));
-  return [asWritten, asUrl, resolved(asUrl)].some(refused);
+  if ([slashes(text), slashes(unbroken(text))].some(refused)) return true;
+  // Resolve what a browser is given (character references read once, nothing
+  // percent-decoded), and what a server might read (all decoded). Repeated
+  // slashes are kept (a browser) and collapsed (a server).
+  return [dereferenced(html), text].some((source) => {
+    const url = unbroken(source).replaceAll("\\", "/");
+    return refusedOnceResolved(url) || refusedOnceResolved(slashes(url));
+  });
 }

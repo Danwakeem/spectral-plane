@@ -502,3 +502,92 @@ describe("encoded references are refused over HTTP and MCP", () => {
     expect(await publish(`<script src="${src}"></script>`)).toEqual([400, true]);
   });
 });
+
+// Dot segments, judged against the real WHATWG URL parser: what a browser would
+// fetch for a src decides whether it must be refused.
+describe("dot segments after any segment content", () => {
+  const BAD = "0.1.0-beta.24";
+  const REVIEWER = [
+    `/_sdk/@ui-sdk/web@${VERSION}/x y/../../web@${BAD}/browser/web.js`,
+    `https://cdn.jsdelivr.net/npm/@ui-sdk/x y/../web@${BAD}/browser/web.js`,
+  ];
+  const CONTENT = {
+    "a space": "x y",
+    "a tab": "x\ty",
+    "a double quote": 'x"y',
+    "a single quote": "x'y",
+    "<": "x<y",
+    ">": "x>y",
+    "a backtick": "x`y",
+    "%20": "x%20y",
+    "an encoded slash": "x%2Fy",
+    "an encoded ?": "x%3Fy",
+    "an encoded #": "x%23y",
+    "a quote reference": "x&quot;y",
+  };
+  const variants = Object.entries(CONTENT).flatMap(([name, segment]) =>
+    REVIEWER.map((src, i) => [`${name}, input ${i + 1}`, src.replace("x y", segment)]),
+  );
+  const attribute = (src) => `<script src=${src.includes('"') ? `'${src}'` : `"${src}"`}></script>`;
+
+  it.each([...REVIEWER.map((src, i) => [`reviewer input ${i + 1}`, src]), ...variants])(
+    "refuses %s over HTTP and MCP",
+    async (_name, src) => {
+      const auth = { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json" };
+      const args = { title: "dots", html: attribute(src) };
+      const http = await fetch(`${workers.urls.api}/v1/artifacts`, { method: "POST", headers: auth, body: JSON.stringify(args) });
+      const mcp = await fetch(`${workers.urls.api}/mcp`, {
+        method: "POST",
+        headers: { ...auth, Accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "publish_artifact", arguments: args } }),
+      });
+      const text = await mcp.text();
+      expect(http.status).toBe(400);
+      expect(JSON.parse(text.startsWith("{") ? text : /^data: (.*)$/m.exec(text)[1]).result.isError).toBe(true);
+    },
+  );
+
+  it.each([
+    ["a later .. that would remove the reference again", `${attribute(REVIEWER[1])}<p>/../../../../../..</p>`],
+    ["the same inside one URL", attribute(`${REVIEWER[1]}/../../../..`)],
+    ["encoded dots", attribute(`/npm/@ui-sdk/x y/.%2E/web@${BAD}/a.js`)],
+    ["referenced dots", attribute(`/npm/@ui-sdk/x y/&period;&#46;/web@${BAD}/a.js`)],
+    ["backslashes", attribute(`https://cdn.example/npm/@ui-sdk\\x y\\..\\web@${BAD}\\a.js`)],
+    ["an empty segment removed", attribute(`/npm/@ui-sdk/x//../../web@${BAD}/a.js`)],
+    ["a query before it", `<a href="?q">q</a>${attribute(REVIEWER[1])}`],
+  ])("refuses %s", (_name, html) => {
+    expect(usesUnservedSdk(html)).toBe(true);
+  });
+
+  it("accepts the served version reached through dot segments, and unrelated ones", () => {
+    for (const src of [`/_sdk/@ui-sdk/web@${VERSION}/x y/../browser/web.js`, "../a b/../c.js", "/a/..?next=../.."]) {
+      expect(usesUnservedSdk(attribute(src)), src).toBe(false);
+    }
+  });
+
+  // Cost must stay linear in the document: a long segment before many short ones.
+  it("judges a 1 MiB document built to repeat work in a few seconds", () => {
+    const html = `${"b".repeat(500_000)}/${"x/../".repeat(100_000)}`;
+    const started = performance.now();
+    expect(usesUnservedSdk(html)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(10_000);
+  }, 120_000);
+
+  // Seeded, so that a failure repeats.
+  it("refuses every generated path the URL parser resolves to another version", () => {
+    let seed = 19;
+    const pick = (list) => list[(seed = (seed * 48271) % 2147483647) % list.length];
+    const SEGMENTS = ["@ui-sdk", "_sdk", `web@${BAD}`, "web", "a b", 'q"', "<", "`", "%20", "a%2Fb", "%3F", "", ".", "%2e", "..", "..", "%2E.", ".%2e"];
+    const target = /ui-sdk\/web(?!@0\.1\.0-beta\.23\/)/;
+    let bad = 0;
+    for (let i = 0; i < 40_000; i++) {
+      const parts = Array.from({ length: 1 + pick([1, 2, 3, 4, 5, 6, 7]) }, () => pick(SEGMENTS));
+      const src = `/npm/${parts.join(pick(["/", "/", "\\"]))}/f.js`;
+      const fetched = decodeURIComponent(new URL(src, VIEW_ORIGIN).pathname).replace(/\/{2,}/g, "/");
+      if (!target.test(fetched)) continue;
+      bad++;
+      expect(usesUnservedSdk(attribute(src)), src).toBe(true);
+    }
+    expect(bad).toBeGreaterThan(500);
+  });
+});

@@ -38,7 +38,7 @@ One exactly pinned version of [`@ui-sdk/web`](https://ui-sdk.dev) is served from
 <script type="module" src="/_sdk/@ui-sdk/web@0.1.0-beta.23/browser/web.js"></script>
 ```
 
-**Publish check** (`packages/core/src/sdk.ts`). The HTML is normalised first: HTML character references and percent-escapes are decoded until nothing changes (refused if still changing after a few rounds), backslashes and repeated slashes become one slash, and it is read both as written and as a URL parser would (tabs and newlines dropped, `.` and `..` resolved). Names are matched in any case. Then publishing is refused unless:
+**Publish check** (`packages/core/src/sdk.ts`). The HTML is normalised first: HTML character references and percent-escapes are decoded until nothing changes (refused if still changing after a few rounds), backslashes and repeated slashes become one slash, and tabs and newlines are dropped as a URL parser drops them. Dot segments are then resolved as the URL standard does, after any segment content (spaces, quotes, `<`, `%2F`), both before percent-decoding (a browser) and after it (a server), and each segment is judged as it joins the path, so a later `..` cannot hide it. Names are matched in any case. Then publishing is refused unless:
 
 - every `ui-sdk/web` is followed by `@0.1.0-beta.23/`, and
 - every `_sdk/` path is followed by `@ui-sdk/web@0.1.0-beta.23/`.
