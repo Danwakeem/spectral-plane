@@ -4,7 +4,7 @@ task: T-0015
 title: Infrastructure as code for Cloudflare, GitHub and PostHog setup
 author: architect
 date: 2026-12-04
-revision: 2
+revision: 3
 status: research recommendation (informs founder decisions; is not a decision)
 aps: [AP-001, AP-003, AP-012, AP-017, AP-024, AP-025]
 ---
@@ -17,22 +17,23 @@ aps: [AP-001, AP-003, AP-012, AP-017, AP-024, AP-025]
 | --- | --- |
 | 1 | First recommendation. Verification failed for three reasons. **B1:** "cannot be touched" claims about unrelated resources ignored runtime reach through bindings and zone-wide DNS Write. **B2:** the plan gate missed `["create","delete"]` replacements, in-place renames and foreign live IDs. **B3:** the GitHub Administration-write leak was understated. |
 | 2 | Changes, each fixed as a class (LES-005) per the executive's rulings:<br>• **Reach:** every reach claim is now stated on three separate axes: what the IaC *manages*, what a credential reaches *directly*, and what it reaches *at runtime through bindings* (§4.3). Runtime reach was already accepted in R-0003 decision 1 and is not redesigned. DNS Write covers the whole `speck.page` zone, which is dedicated to Spectral Plane (FDN-003).<br>• **Plan gate:** now specified against the plan JSON `actions` arrays, `importing`, live-ID inventory and per-type identity attributes, with required failing fixtures (§8.4).<br>• **GitHub:** the Administration-write leak table is complete. The GitHub environment and its branch policy are **removed from IaC scope**: they stay manual, with a credential-free drift check run by agents. Credential C2 is gone.<br>• **Wording:** credential-free validation, not "offline"; "fewer executable inputs", not "only candidate"; the Alchemy bootstrap objection is scoped to the `Cloudflare.state()` backend; the ruleset import form is `zones/`; the redirect rule stays manual; Custom Domain permissions are an explicit Task D go/no-go; a C3 leak row is added; harness denies are distinguished from OS isolation. |
+| 3 | Final round (LES-007). Changes:<br>• **Task D credential reach:** the Custom Domain attach may need a **product-level** Workers permission (Editor, Admin or Scripts Write). If so, a token holding it can update, deploy, roll back and rename **every Worker in the account**, including the founder's unrelated Workers. This conditional case is now in the leak table (§4.3) and the founder decision, with options. **The recommendation changes:** the Custom Domain stays a one-off manual dashboard attach, and C1 at Task D gains only zone DNS Write (§2.1, §4.2, §8.3, §9).<br>• **infra-gate:** the inventory separates `import_id` (composite, for example `<account_id>/<worker_id>`) from `state_id` (bare), and each check compares the right one. Import blocks are checked against the inventory **before** `plan`. An override never lifts the identity or foreign-ID checks. Address moves are rejected. A pending create must match its founder-approved identity and prove its target does not exist: no matching live object in a pre-plan listing, and no address in prior state. New fixtures cover each gap, followed by "criteria for the implementation task" (§8.4).<br>• **GitHub drift check:** reports "secret names not checked" when unauthenticated access is denied (401), and leaves that part to the founder (§2.3). |
 
 ## 0. Summary
 
 - **Recommendation [R]: OpenTofu (HCL), narrow scope, Cloudflare only, adopted at Task D.**
   - Agents edit `infra/`. CI performs **credential-free validation** (`fmt`, `init -backend=false`, `validate` and a Bash guard).
   - The founder plans and applies from a clean `origin/main`, through a plan gate that rejects every destructive or identity-changing action (§8.4).
-  - IaC manages: the two Workers' **existence** (settings stay with Wrangler); from Task D, the `speck.page` Custom Domain and its DNS records.
+  - IaC manages: the two Workers' **existence** (settings stay with Wrangler); from Task D, the `speck.page` DNS records. The Custom Domain attach stays a one-off manual dashboard step, because it may need an account-wide Workers permission (§4.3).
   - Everything else stays where it is: Wrangler (code, versions, Worker settings), `agent-flags` (PostHog flags), or the founder by hand (tokens, secret values, tags, account subdomain, budget alerts, **the GitHub environment and its branch policy**).
 - **Why HCL over the TypeScript tools, despite FDN-009:** under the proposed ambient-credential workflow, Pulumi, Alchemy and SST run a Node program whose loaded packages can see the apply token. That is the exposure R-0003 §3.2 removed. An HCL plan has **fewer executable inputs**: hash-pinned provider binaries plus declarative config, which a Bash guard can check. Terraform and the hardened status quo share that property. OpenTofu is preferred over Terraform for native state encryption and the MPL licence.
 - **Coverage (§2).** The Cloudflare provider v5 documents import for Workers, per-Worker workers.dev and preview settings, D1, R2, Custom Domains, DNS, rulesets, notification policies and account tokens. There is no resource for Resource Tagging, the account workers.dev subdomain or budget alerts. The GitHub provider imports the environment and its policy, but they are kept manual (§2.3). The PostHog provider imports flags, but `agent-flags` owns them.
 - **Reach, stated precisely (§4.3).**
   - **The IaC manages** only addresses in `infra/` whose live IDs are in a founder-verified inventory. It never manages `sst-state` or other unrelated resources.
-  - **The apply token reaches directly** the two Workers (Editor) and, from Task D, the whole `speck.page` zone's DNS. That zone is dedicated to Spectral Plane (FDN-003). It also reaches all Workers on the rare days Workers Admin is added. It has no R2, D1, token, billing or member API permission.
+  - **The apply token reaches directly** the two Workers (Editor) and, from Task D, the whole `speck.page` zone's DNS. That zone is intended to be dedicated to Spectral Plane (FDN-003); the founder confirms its record inventory at Task D. On the rare days Workers Admin is added, it reaches **all Workers**. If the founder chose to manage the Custom Domain in IaC and its attach needs product-level Workers Editor or Scripts Write, it would reach all Workers for as long as that grant lasts (§4.3). It has no R2, D1, token, billing or member API permission.
   - **At runtime through bindings**, any Editor-held Worker can reach every bindable resource in the account, including `sst-state` objects. This is the same reach the deploy token already has, which R-0003 decision 1 accepted.
 - **State (§5):** local, encrypted with OpenTofu, under `~/.config/spectral-plane/iac/`. It holds no secrets by construction and is rebuildable from the committed `import` blocks. **$0.**
-- **Value is modest:** 2 managed objects today and 6–7 after Task D. So the recommendation is to **adopt at Task D**, not before. If the founder declines HCL (AP-012), option A (a manifest, a runbook and read-only drift checks) is the fallback (§8.2).
+- **Value is modest:** 2 managed objects today and 5–6 after Task D. So the recommendation is to **adopt at Task D**, not before. If the founder declines HCL (AP-012), option A (a manifest, a runbook and read-only drift checks) is the fallback (§8.2).
 
 **Key to labels.** **[V]** marks a verified fact; its source was retrieved 2026-12-04 unless stated otherwise. **[I]** marks an inference, **[A]** an assumption, and **[R]** a recommendation.
 
@@ -82,7 +83,7 @@ Pulumi bridges the same upstream Cloudflare provider (§1), so similar coverage 
 | Worker secrets (`PUBLISH_KEY_HASHES`) | Only as a `secret_text` binding on a version resource [V: worker_version.md binding types], so the value would sit in state | yes [I] | Founder or CI with `wrangler secret put` | **Never IaC** |
 | $1 billing budget alert | **—** Created under "**Manage Account** > **Billing** > **Billable Usage**", and the page documents no API. Budget alerts and usage notifications "measure different things" [V: https://developers.cloudflare.com/billing/manage/budget-alerts/]. `cloudflare_notification_policy` supports `billing_usage_alert` (per-product), import `'<account_id>/<policy_id>'` [V: notification_policy.md]. | — [I: not found] | Founder | Manual and recorded |
 | Account API token `spectral-prod-deploy` | **I** `cloudflare_account_token`. The schema marks `value` "(String, Sensitive)", and management needs "Account API Tokens Write" [V: account_token.md]. Whether import retrieves an existing value is not documented. | `Cloudflare.ApiToken` [V] | Founder | **Never IaC** (needs a token-minting credential) |
-| Custom Domain `speck.page` → `spectral-view` (Task D) | **I** `cloudflare_workers_custom_domain`, `'<account_id>/<domain_id>'`; accepted permissions "Workers Scripts Read / Write" [V: workers_custom_domain.md]. The authorization guide also requires zone Workers Routes Write and says "Custom Domains do not currently support per-Worker roles" (R-0003 §3.1, Q6). | yes [V] | Founder dashboard | **IaC, subject to the Task D go/no-go (§8.3 step 5)** |
+| Custom Domain `speck.page` → `spectral-view` (Task D) | **I** `cloudflare_workers_custom_domain`, `'<account_id>/<domain_id>'`; accepted permissions "Workers Scripts Read / Write" [V: workers_custom_domain.md]. The authorization guide also requires zone Workers Routes Write and says "Custom Domains do not currently support per-Worker roles" (R-0003 §3.1, Q6). | yes [V] | Founder dashboard | **Manual (revision 3):** a one-off founder attach in the dashboard. The attach API accepts "Workers Editor / Workers Admin / Workers Scripts Write" [V: https://developers.cloudflare.com/api/resources/workers/subresources/domains/methods/update/], all product-level. Product-level roles apply to every Worker in the account (R-0003 §3.1). v5.29 `Create` also calls `Workers.Domains.Update`, a PUT selecting hostname and service [V: provider `workers_custom_domain/resource.go`, per verification r2]. IaC management stays an option (§9 decision 8). |
 | DNS: SPF TXT, `_dmarc` TXT, null MX, optional `www` AAAA `100::` (Task D) | **I** `cloudflare_dns_record`, `'<zone_id>/<dns_record_id>'`; DNS Read / DNS Write [V: dns_record.md] | yes [V] | Founder | **IaC.** Records Cloudflare creates for the Custom Domain are not declared [I]. |
 | `www` → apex redirect rule (optional, Task D) | **I** `cloudflare_ruleset`, import `<{accounts\|zones}/{account_id\|zone_id}>/<ruleset_id>` [V: ruleset.md v5.29.0, checked in verification r1]. A Single Redirect uses a zone ruleset in phase `http_request_dynamic_redirect` [V: https://developers.cloudflare.com/rules/url-forwarding/single-redirects/terraform-example/]. | yes [I] | Founder | **Manual for now.** A zone phase ruleset holds *all* rules of that phase, so the existing zone rules must be inventoried first, and the ruleset permission is not in C1. |
 | GitHub environment `production` | **I** `github_repository_environment`, import `myrepo:myenv` [V]. `PUT`/`DELETE …/environments/{environment_name}` need **Administration write**; `GET` needs **Actions read** [V: https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps] | **C/I** `GitHub.Environment` [V: https://alchemy.run/github/actions-config.md] | Founder | **Manual, with an agent-run read-only drift check (§2.3)** |
@@ -91,7 +92,7 @@ Pulumi bridges the same upstream Cloudflare provider (§1), so similar coverage 
 | PostHog flags `spectral-*` | **I** `posthog_feature_flag`, import `project_id/feature_flag_id` [V: feature_flag.md]; auth is a "PostHog personal API key" [V: docs/index.md] | — no PostHog provider found [V] | `scripts/agent-flags` | **Not IaC.** Flags are release state that agents change on purpose; IaC would show every rollout as drift or revert it [I]. |
 | PostHog billing limits | — no billing resource [V: docs/resources listing] | — | Founder | Manual and recorded |
 
-**Count:** IaC manages **2 objects today** (the Workers, existence only). After Task D it manages **6–7**: plus the Custom Domain and 3–4 DNS records.
+**Count:** IaC manages **2 objects today** (the Workers, existence only). After Task D it manages **5–6**: plus 3–4 DNS records. The Custom Domain stays manual unless decision 8 chooses otherwise.
 
 ### 2.2 Adoption mechanics compared
 
@@ -114,7 +115,7 @@ Pulumi bridges the same upstream Cloudflare provider (§1), so similar coverage 
   - delete the repository or change its settings.
 
   The blast radius is the whole repository, and its benefit over the founder's interactive session is small.
-- **Detecting drift needs no write at all.** Reads of the environment and its branch policies need Actions read [V], and this repository is public, so unauthenticated reads of public resources work [I: per verification r1's citation of the GET endpoints; confirm in the first run].
+- **Detecting drift needs no write at all.** Reads of the environment and its branch policies need Actions read [V], and this repository is public, so unauthenticated reads work. Verification r2 confirmed this: unauthenticated GETs of `/environments` and `/environments/production/deployment-branch-policies` returned 200, while `/environments/production/secrets` returned 401 "Requires authentication" [V: per verification r2].
 
 **Recommendation [R]:** keep both manual and add `scripts/infra-drift-github` (Bash, `curl`, `jq`; agents may run it). It asserts:
 
@@ -122,9 +123,9 @@ Pulumi bridges the same upstream Cloudflare provider (§1), so similar coverage 
 - `deployment_branch_policy` with `custom_branch_policies: true` and `protected_branches: false`;
 - exactly one branch policy, name `main`, type `branch`, and no tag policies;
 - no required reviewers (R-0003 decision 3);
-- the secret **names** are exactly `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `E2E_PUBLISH_KEY` [V: the names `deploy.yml` references]. Listing secret names needs Environments read [V]; if neither the bot nor unauthenticated access can read them, the founder runs this part.
+- the secret **names** are exactly `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `E2E_PUBLISH_KEY` [V: the names `deploy.yml` references]. Listing secret names needs Environments read [V], and unauthenticated access gets 401. On a 401 or 403 the script prints `secret names: NOT CHECKED (requires Environments read; founder check)` and exits non-zero for that part, so a run is never reported as a complete pass. The founder runs the names check with their own `gh`.
 
-This covers R-0003 Task D criterion 4(a) as a repeatable check.
+This replaces the settings read in R-0003 Task D criterion 4(a) with a repeatable check. It does not replace 4(b), the rejected-run test.
 
 ## 3. Wrangler and IaC: who owns what
 
@@ -133,7 +134,7 @@ Cloudflare: "It is best practice to treat Wrangler's configuration file as the s
 | Owner | Owns |
 | --- | --- |
 | `wrangler.jsonc` and `deploy.yml` | code, versions, deployments, rollback, bindings, `compatibility_date`, `vars`, crons, `workers_dev`, `preview_urls`, observability/logpush, D1 migrations, assets and `_headers` |
-| OpenTofu (`infra/`) | Workers' existence (creation of new Workers, deletion refused by the gate); from Task D, the Custom Domain and the DNS records |
+| OpenTofu (`infra/`) | Workers' existence (creation of new Workers, deletion refused by the gate); from Task D, the DNS records in `speck.page` |
 | Founder, by hand, recorded in `infra/MANUAL.md` | account subdomain, Resource Tagging, budget alerts, API tokens, all secret values, D1/R2 existence, the redirect rule, the GitHub environment and its branch policy, PostHog project settings and billing limits |
 | `scripts/agent-flags` | PostHog flags |
 
@@ -164,7 +165,7 @@ That last row is the deciding difference under the **proposed** workflow. It is 
 | --- | --- | --- | --- |
 | Used by | agents and CI: validation, the guard, gate fixture tests, `infra-drift-github` | founder: `scripts/infra-plan`, `scripts/infra-apply` | the same two scripts |
 | Type | — | Account API token (`cfat_`) in "speck - prod" | OpenTofu `pbkdf2` passphrase for `aes_gcm` [V: https://opentofu.org/docs/language/state/encryption/] |
-| Permissions | — | **Before Task D:** Workers Editor on `spectral-api` and `spectral-view` (per-Worker). **Task D adds:** zone `speck.page`: DNS Write and Workers Routes Write, plus the account-level Workers permission the Custom Domain needs (go/no-go, §8.3). **Creating a new Worker:** add Workers Admin for that apply only, then remove it. **Never:** R2, D1, API Tokens, Billing, Members, Tags, rulesets, any other zone. | — |
+| Permissions | — | **Before Task D:** Workers Editor on `spectral-api` and `spectral-view` (per-Worker). **Task D adds:** zone `speck.page` DNS Write **only**. The Custom Domain is attached manually, so there is no Workers Routes Write and no product-level Workers permission. **Only if the founder chooses IaC for the Custom Domain (decision 8, option b):** a separate short-lived token for that one apply, with Workers Routes Write and the product-level Workers permission, created and revoked in the same session. **Creating a new Worker:** add Workers Admin for that apply only, then remove it. **Never:** R2, D1, API Tokens, Billing, Members, Tags, rulesets, any other zone. | — |
 | Expiry | — | 30 days or less; recreated from a 1Password template [R] | permanent; rotate by re-encrypting |
 | Where it lives | — | **1Password only**, injected with `op run --` into the single `infra-*` process. Never in a file, `.env`, GitHub or CI. | same |
 | Runs where | everywhere | the founder's terminal, outside agent sessions, on a clean checkout where `HEAD == origin/main` | same |
@@ -188,16 +189,16 @@ Reach is stated on three separate axes:
 - **Direct:** what the credential can do through Cloudflare's API.
 - **Runtime:** what code deployed with the credential can reach through bindings, which "need no permission" on the bound resource [V: R-0003 §3.2; https://developers.cloudflare.com/workers/authorization/workers/].
 
-**Nominal operation (no leak), what the IaC manages:** exactly the `infra/` addresses whose live IDs are in `infra/inventory.json` (§8.4): 2 Workers, and from Task D the Custom Domain and the declared DNS records. The gate rejects any change to an address or live ID outside the inventory, and any delete, replace, forget or identity change (§8.4). Neither `sst-state` nor any other unrelated resource is ever managed.
+**Nominal operation (no leak), what the IaC manages:** exactly the `infra/` addresses whose live IDs are in `infra/inventory.json` (§8.4): 2 Workers, and from Task D the declared DNS records. The gate rejects any change to an address or live ID outside the inventory, and any delete, replace, forget or identity change (§8.4). Neither `sst-state` nor any other unrelated resource is ever managed.
 
 **C1 `spectral-iac-apply` leaked:**
 
-| Axis | Before Task D (Editor on two Workers) | From Task D (+ zone DNS Write, Workers Routes Write and the Custom Domain permission) | On a Worker-creation day (+ Workers Admin) |
-| --- | --- | --- | --- |
-| **Direct: can** | Update, deploy, roll back, **rename** and change settings of `spectral-api` and `spectral-view` [V: Editor, R-0003 §3.1]. This is the same as `spectral-prod-deploy`. | Additionally: **create, change or delete any DNS record in `speck.page`**, and attach or detach Custom Domains in that zone. `speck.page` is dedicated to Spectral Plane (FDN-003), so every record there is the project's own and **no unrelated founder DNS is reachable**. Impact: hijacking the project's domain for phishing, redirecting traffic, adding MX/TXT records (mail spoofing), and possibly certificate issuance through proxied records [I]. **New relative to R-0003**, whose deploy token has no zone permission. | Additionally: create, update or delete **any Worker in the account**, including the founder's unrelated Workers, and change the account workers.dev subdomain [V: R-0003 §3.3] |
-| **Direct: cannot** | Manage any other Worker. Use R2 or D1 APIs: no bucket or object administration, no SQL. API tokens, billing, members, tags, any other zone, another account. | Other zones; rulesets (no ruleset permission); still no R2, D1, token, billing or member APIs | still no R2, D1, token, billing or member APIs |
-| **Runtime through bindings** | Code deployed to the two Workers can bind and reach **every bindable resource in the account**: D1 databases, R2 objects **including `sst-state`'s objects**, KV and so on. This is **unchanged from `spectral-prod-deploy`** and was accepted in R-0003 decision 1. | same | same, plus any Worker it creates |
-| **Compared with today** | Equal to the deploy token on Workers, minus direct D1 SQL (narrower) | Adds zone-wide DNS on the dedicated domain (wider) | Adds account-wide Worker administration (wider, but only on those days) |
+| Axis | Before Task D (Editor on two Workers) | From Task D, recommended (+ zone DNS Write) | **Conditional:** Custom Domain in IaC (+ Workers Routes Write and product-level Workers Editor or Scripts Write) | On a Worker-creation day (+ Workers Admin) |
+| --- | --- | --- | --- | --- |
+| **Direct: can** | Update, deploy, roll back, **rename** and change settings of `spectral-api` and `spectral-view` [V: Editor, R-0003 §3.1]. This is the same as `spectral-prod-deploy`. | Additionally: **create, change or delete any DNS record in `speck.page`**. FDN-003 intends that zone to be dedicated to Spectral Plane, and it recorded an empty zone at purchase. The founder confirms the current record inventory at Task D. If confirmed, no unrelated founder DNS is reachable. Impact: hijacking the project's domain for phishing, redirecting traffic, adding MX/TXT records (mail spoofing), and possibly certificate issuance through proxied records [I]. **New relative to R-0003**, whose deploy token has no zone permission. | Additionally: **update, deploy, roll back, rename and change settings of every Worker in the account, including the founder's unrelated Workers**. Product-level roles apply to all current and future Workers (R-0003 §3.1). Also attach or detach Custom Domains in the zone. With Admin it could also create and delete Workers. This lasts for as long as the grant exists, so option (b) of decision 8 limits it to one apply session. | Additionally: create, update or delete **any Worker in the account**, including the founder's unrelated Workers, and change the account workers.dev subdomain [V: R-0003 §3.3] |
+| **Direct: cannot** | Manage any other Worker. Use R2 or D1 APIs: no bucket or object administration, no SQL. API tokens, billing, members, tags, any other zone, another account. | Attach or detach Custom Domains (no Workers Routes Write); other zones; rulesets; still no R2, D1, token, billing or member APIs | Other zones; still no R2, D1, token, billing or member APIs | still no R2, D1, token, billing or member APIs |
+| **Runtime through bindings** | Code deployed to the two Workers can bind and reach **every bindable resource in the account**: D1 databases, R2 objects **including `sst-state`'s objects**, KV and so on. This is **unchanged from `spectral-prod-deploy`** and was accepted in R-0003 decision 1. | same | same, plus through **any** Worker it can deploy, including unrelated ones | same, plus any Worker it creates |
+| **Compared with today** | Equal to the deploy token on Workers, minus direct D1 SQL (narrower) | Adds zone-wide DNS on the dedicated domain (wider) | Adds account-wide Worker modification (much wider) | Adds account-wide Worker administration (wider, but only on those days) |
 
 **C3 state key and state file leaked:**
 
@@ -223,8 +224,11 @@ That blast radius, set against one rarely changing object, is why GitHub stays m
 1. **Agent** edits `infra/*.tf` and, for new objects, `infra/inventory.json` entries marked `"pending"`. It never runs `plan` or `apply`.
 2. **CI** (`ci-local`): `tofu fmt -check`, `tofu init -backend=false`, `tofu validate`, `scripts/infra-guard`, and `scripts/infra-gate.test.sh` (the fixtures, §8.4). No credential.
 3. **Review and merge.**
-4. **Founder:** `scripts/infra-plan [--adopt]` on a clean `origin/main` writes a saved plan and runs `scripts/infra-gate` on `tofu show -json <plan>`.
-   - If the gate rejects, the script stops. The founder can override only for a named address, with `--allow=<address>:<reason>`, and the reason is recorded.
+4. **Founder:** `scripts/infra-plan [--adopt]` on a clean `origin/main`. In order, it:
+   1. runs the **pre-plan checks** (§8.4): import IDs against the inventory, and a live listing to check pending creates;
+   2. writes a saved plan;
+   3. runs `scripts/infra-gate` on `tofu show -json <plan>` together with that listing.
+   - If the gate rejects, the script stops. The only override is `--allow-replace=<address>:<reason>`, which never lifts identity or live-ID checks (§8.4). The reason is recorded.
    - The founder pastes the gate's summary table into the PR. This is the agents' plan feedback.
 5. **Founder:** `scripts/infra-apply` applies **that saved plan**. Then an agent PR updates `inventory.json` with any new live IDs.
 6. **Drift:** the founder reruns `infra-plan` monthly or after dashboard changes. Agents run `infra-drift-github` at will.
@@ -269,7 +273,7 @@ OpenTofu warns that encryption "does not and cannot protect the sensitive values
 
 Under the proposed ambient-credential workflow it has **fewer executable inputs** than the TS tools (§4.1). It has documented import for every in-scope object (§2.1), credential-free validation, and a documented plan JSON that a deterministic gate can check (§8.4). It costs $0 and adds no CI or agent credential (§4.2). Terraform would be equally acceptable apart from state encryption and the licence.
 
-**Scope:** both Workers (existence), and at Task D the Custom Domain and DNS records. **Out of scope:** everything in the "Founder, by hand" row of §3, and PostHog.
+**Scope:** both Workers (existence), and at Task D the DNS records. The Custom Domain stays a manual one-off attach unless decision 8 chooses otherwise. **Out of scope:** everything in the "Founder, by hand" row of §3, and PostHog.
 
 ### 8.2 Alternatives
 
@@ -286,49 +290,94 @@ Under the proposed ambient-credential workflow it has **fewer executable inputs*
    - Encryption with `enforced = true`.
    - Two `cloudflare_worker` resources with the §3 `ignore_changes` list.
    - Permanent `import` blocks.
-   - `infra/inventory.json` mapping each address to its live ID. The founder verifies the IDs against the dashboard and the `project=spectral-plane` tag listing (R-0003 §2).
+   - `infra/inventory.json` mapping each address to its `import_id`, `state_id` and `identity` (§8.4). The founder verifies the IDs against the dashboard and the `project=spectral-plane` tag listing (R-0003 §2).
    - `infra-guard`, `infra-gate` and their tests; `infra/MANUAL.md`; `infra-drift-github`.
-3. **Founder:** `scripts/infra-plan --adopt`. **Acceptance:** every resource change has `importing` set, its `actions` are exactly `["no-op"]`, and its import ID is in the inventory. Anything else fails, for example a `["update"]` on import. The config is then fixed to match reality, never the resource, and the plan is rerun. An adopt-mode plan that passes creates, deletes, renames and updates nothing.
+3. **Founder:** `scripts/infra-plan --adopt`. **Acceptance:** the pre-plan check R0a passes; every resource change has `importing.id == import_id`; its `actions` are exactly `["no-op"]`; and a known `after.id == state_id`. Anything else fails, for example a `["update"]` on import. The config is then fixed to match reality, never the resource, and the plan is rerun. An adopt-mode plan that passes creates, deletes, renames and updates nothing.
 4. **Founder:** `scripts/infra-apply` of that saved plan creates state. The live resources are unchanged.
-5. **Task D go/no-go.** First, the founder records which permission the Custom Domain attach actually needs (R-0003 Q6).
-   - **Go:** C1 gains exactly zone DNS Write, Workers Routes Write and the Workers permission the attach needs. The agent PR adds `cloudflare_workers_custom_domain` and the DNS records with inventory entries marked `"pending"`, and the founder plans and applies through the change-mode gate.
-   - **No-go:** for example, if attach needs a broader Workers permission than the founder accepts. The founder attaches the domain in the dashboard as in R-0003 Task D, and IaC manages only the DNS records, or nothing new.
-   - Either way the redirect rule stays manual (§2.1).
+5. **Task D.**
+   1. The founder confirms the `speck.page` record inventory (FDN-003 dedication).
+   2. The founder attaches the Custom Domain in the dashboard, as in R-0003 Task D: an interactive session, with no bearer token involved.
+   3. C1 gains zone DNS Write only.
+   4. The agent PR adds the DNS records as `pending` entries with approved identities. The founder plans and applies through the change-mode gate, where rule 6 and R0b prove each record is new.
+   5. Optionally, the attached Custom Domain is later **imported** (adopt mode) for drift visibility, but only if decision 8 accepts the permission that importing and refreshing it needs. Importing is a read, not an attach. Which permission it needs is [I], to be recorded at Task D.
+
+   The redirect rule stays manual (§2.1).
 6. **Later, optional:** notification policies; tags once the provider supports them.
 
 **Why unrelated resources are never managed or touched by the IaC.** This is the nominal guarantee the contract asks for. Leaked-credential reach is §4.3. Four controls apply:
 
-1. **Inventory:** the gate rejects any resource change whose address is not in `inventory.json`, or whose live ID (`importing.id`, or `before.id` on an update or no-op) differs from the inventory. Importing or updating a foreign Worker, record or bucket fails, even if config names it.
-2. **No destructive or identity-changing actions:** the gate rejects every `delete` in any position, `forget`, and changes to identity attributes (§8.4).
+1. **Inventory:**
+   - Import blocks must match inventory `import_id`s before planning (R0a), so a foreign target is never even read through import.
+   - The gate rejects any change whose address is not in the inventory, whose `importing.id` differs from `import_id`, or whose `before.id` differs from `state_id`.
+   - A pending create must prove its target does not already exist (rule 6).
+2. **No destructive or identity-changing actions:** the gate rejects every `delete` in any position, `forget`, state moves and identity changes. A replacement override never lifts the ID or identity checks (§8.4).
 3. **Types and permissions:** R2, D1, token and ruleset types are banned. C1 has no R2, D1 or ruleset API permission, so a config that slipped past the guard would still fail at the API.
 4. **Address-scoped model:** OpenTofu plans only for addresses in config and state. It has no enumerate-and-delete command [I].
 
 ### 8.4 `scripts/infra-gate` (Bash plus `jq` on `tofu show -json <plan>`)
 
-**Inputs:** the plan JSON, `infra/inventory.json` (`{ "<address>": { "id": "<live id>" | "pending" } }`), the mode (`adopt` or `change`), and zero or more `--allow=<address>:<reason>`.
+**Inventory** (`infra/inventory.json`). Each address has an entry of one of two shapes.
+
+Existing objects:
+
+```json
+{ "cloudflare_worker.api": {
+    "import_id": "<account_id>/<worker_id>",
+    "state_id":  "<worker_id>",
+    "identity":  { "account_id": "<account_id>", "name": "spectral-api" } } }
+```
+
+Planned objects:
+
+```json
+{ "cloudflare_dns_record.spf": {
+    "pending":  true,
+    "identity": { "zone_id": "<zone_id>", "name": "speck.page", "type": "TXT" } } }
+```
+
+Import IDs and state IDs are different strings. OpenTofu's `importing.id` is the original lookup ID [V: json-format page]. The v5.29 provider parses a composite `parent/resource` import ID and stores only the bare resource ID in `id` [V: `worker`, `workers_custom_domain` and `dns_record` `resource.go`, per verification r2]. So:
+
+- `import_id` is compared **only** with `importing.id` and with the config's `import` blocks;
+- `state_id` is compared **only** with `change.before.id`, and with `change.after.id` for imports, when known.
 
 **Per-type identity attributes** (from the v5.29.0 schemas; to be rechecked whenever the provider is bumped):
 
 | Type | Identity attributes |
 | --- | --- |
 | `cloudflare_worker` | `account_id`, `name` |
-| `cloudflare_workers_custom_domain` | `account_id`, `zone_id`, `hostname`, `service`, `environment` |
+| `cloudflare_workers_custom_domain` (only if decision 8 chooses IaC) | `account_id`, `zone_id`, `hostname`, `service`, `environment` |
 | `cloudflare_dns_record` | `zone_id`, `name`, `type` |
 
-**Rules.** Each `resource_changes[]` entry is checked against all of them, and any failure rejects the whole plan:
+**Pre-plan checks** (in `infra-plan`, before `tofu plan`). The provider's `ImportState` already calls the API before any post-plan gate runs, so foreign IDs are rejected before planning:
 
-1. **Allow-list of action arrays:** `["no-op"]`, `["update"]` or `["create"]` only. Any array containing `"delete"` is rejected; that covers `["delete"]`, `["delete","create"]` and `["create","delete"]`. OpenTofu's docs say callers can "just scan the list for `delete` to recognize all three situations where the object will be deleted" [V: json-format page]. `["forget"]`, `["read"]` and **any unknown or future value** are also rejected (default deny).
-2. **Adopt mode:** every entry must have `importing`, `actions == ["no-op"]`, and `importing.id` equal to the inventory ID for that address.
-3. **Change mode:**
-   - an `importing` entry must match the inventory ID;
-   - `["update"]` and `["no-op"]` require `change.before.id` to equal the inventory ID;
-   - `["create"]` requires the inventory entry to be `"pending"`.
-4. **Identity:** for `["update"]`, every identity attribute must be equal in `before` and `after`, and must not appear in `after_unknown`.
-5. **Scope:** `address` must be in the inventory; `provider_name` must be `registry.opentofu.org/cloudflare/cloudflare`; `mode` must be `managed`.
-6. **Plan freshness:** the plan's recorded configuration must come from a clean `HEAD == origin/main`. `infra-plan` checks this before planning.
-7. **Overrides:** `--allow=<address>:<reason>` lifts **only** rules 1 and 4, for that address. It is printed in the summary, and in adopt mode it is never accepted.
+- **R0a:** every `import` block's `to` and `id` must equal an inventory entry's address and `import_id`, character for character. No import may target a `pending` or unknown address.
+- **R0b, live listing:** using C1's read access, list the objects a pending create could collide with: DNS records in `speck.page`, Worker names in the account, and (only for decision 8 option b) Custom Domains. Write the result to a temporary JSON file for the gate. If any listing call fails, the run fails; it never assumes "absent".
 
-**Fixtures that must fail** (synthetic plan JSON in `scripts/infra-gate.test.sh`, run in `ci-local`):
+**Gate rules (post-plan).** Each `resource_changes[]` entry is checked against all of the rules, and any failure rejects the whole plan. Rules marked **(N)** can never be overridden.
+
+1. **Actions allow-list:** only `["no-op"]`, `["update"]` and `["create"]`. Every array containing `"delete"` is rejected: `["delete"]`, `["delete","create"]`, `["create","delete"]`. OpenTofu's docs say callers can "just scan the list for `delete` to recognize all three situations where the object will be deleted" [V: json-format page]. Also rejected: `["forget"]`, `["forget","create"]`, `["read"]`, and any unknown value.
+2. **(N) Scope:** `address` is in the inventory; `mode` is `managed`; `provider_name` is `registry.opentofu.org/cloudflare/cloudflare`; and **`previous_address` is absent**, so state moves are rejected.
+3. **(N) Imports:** if `importing` is present, `importing.id == import_id` for that address. When `change.after.id` is known, it must equal `state_id`.
+4. **(N) Existing objects:** for every entry whose address has a `state_id` and whose action array contains anything other than `create` alone, `change.before.id == state_id`. That includes `["no-op"]`, `["update"]` and any overridden replacement. A `before.id` equal to the **composite** `import_id` also fails.
+5. **(N) Identity:**
+   - For `["update"]` and any overridden replacement: every identity attribute in `before`, and also in `after`, equals the inventory `identity`. No identity attribute appears in `after_unknown`.
+   - For `["create"]`: every identity attribute in `after` equals the pending entry's `identity`, and none is unknown.
+6. **(N) Pending creates prove the target is new.** `["create"]` is allowed only when all of these hold:
+   - the inventory entry is `pending` (it has no `state_id`);
+   - the address is **not** in the plan's `prior_state`;
+   - **no object in the R0b live listing matches the entry's identity**: the same DNS `zone_id`+`name`+`type`, the same Worker `name`, or the same Custom Domain `hostname`;
+   - no other inventory entry has the same identity.
+
+   For Custom Domains this matters because v5.29 `Create` performs the attach PUT (§2.1), so an existing attachment would be silently retargeted.
+7. **Adopt mode:** every entry has `importing`, actions are exactly `["no-op"]`, and rules 2–5 hold. No `create`, no overrides.
+8. **Plan freshness:** `infra-plan` refuses to run unless the tree is clean and `HEAD == origin/main`.
+9. **Override:** `--allow-replace=<address>:<reason>`, in change mode only.
+   - It lifts **only** rule 1, and only for `["delete","create"]` or `["create","delete"]` at that one address.
+   - Rules 2–6 still apply in full, including `before.id == state_id` and identity equality, so a replacement override can never touch a foreign or renamed object.
+   - It cannot permit `["delete"]` alone, `forget`, `read` or unknown actions.
+   - It is printed in the summary with its reason.
+
+**Fixtures that must fail** (synthetic, provider-shaped plan JSON in `scripts/infra-gate.test.sh`, run in `ci-local`):
 
 | # | Fixture |
 | --- | --- |
@@ -339,29 +388,56 @@ Under the proposed ambient-credential workflow it has **fewer executable inputs*
 | F5 | `["update"]` on `cloudflare_workers_custom_domain` changing `hostname`, and separately `service` |
 | F6 | `["update"]` on `cloudflare_dns_record` changing `name`, and separately `type` |
 | F7 | `["update"]` with `name` in `after_unknown` |
-| F8 | `["update"]` or `["no-op"]` whose `before.id` is not the inventory ID (a foreign Worker or record) |
-| F9 | `importing.id` not in the inventory (an attempt to adopt `sst-state` or an unrelated Worker) |
+| F8 | `["update"]` or `["no-op"]` whose `before.id` is not the inventory `state_id` (a foreign Worker or record) |
+| F9 | `importing.id` not equal to the inventory `import_id` (an attempt to adopt `sst-state` or an unrelated Worker) |
 | F10 | an address not in the inventory |
-| F11 | `["create"]` for an inventory entry that has a live ID (not `pending`) |
+| F11 | `["create"]` for an inventory entry that has a `state_id` (not pending) |
 | F12 | adopt mode: `["create"]` |
 | F13 | adopt mode: `["update"]` on an imported resource |
 | F14 | adopt mode: an entry without `importing` |
-| F15 | `["forget"]` |
+| F15 | `["forget"]`, and separately `["forget","create"]` |
 | F16 | `["read"]` |
-| F17 | an unknown action value, for example `["frobnicate"]` |
+| F17 | an unknown action value, for example `["frobnicate"]`, with and without `--allow-replace` |
 | F18 | `provider_name` other than Cloudflare |
-| F19 | `--allow` in adopt mode |
-| F20 | `--allow` naming a different address from the offending one |
+| F19 | `--allow-replace` in adopt mode |
+| F20 | `--allow-replace` naming a different address from the offending one |
+| **F21** (ID shapes) | adopt mode: `importing.id` is the **bare** Worker ID when the inventory `import_id` is `acct/worker` |
+| **F22** (ID shapes) | change mode: `["no-op"]` whose `before.id` equals the **composite** `import_id` rather than `state_id` |
+| **F23** (ID shapes) | adopt mode: `importing.id` matches, but a known `after.id` differs from `state_id` |
+| **F24** (ID shapes, pre-plan R0a) | config contains an `import` block whose `id` is not any inventory `import_id`, for example `<account_id>/sst-state/default` or an unrelated Worker. It must fail **before** `tofu plan` runs. |
+| **F25** (override) | `["create","delete"]` with `--allow-replace` for that address but a **foreign** `before.id` |
+| **F26** (override) | `["delete","create"]` with `--allow-replace` for that address, but `after.name` differs from the inventory identity (a rename by replacement) |
+| **F27** (override) | `--allow-replace` with `["delete"]` alone |
+| **F28** | `["no-op"]` with `previous_address` set (a state move) |
+| **F29** (pending create) | `["create"]` for a pending DNS record whose `zone_id`+`name`+`type` matches a record in the R0b live listing |
+| **F30** (pending create) | `["create"]` for a pending Custom Domain whose `hostname` is already attached in the R0b listing (decision 8 option b only) |
+| **F31** (pending create) | `["create"]` for a pending address that is already present in `prior_state` |
+| **F32** (pending create) | `["create"]` whose planned `after` identity differs from the pending entry's `identity`, or has an identity attribute in `after_unknown` |
+| **F33** (pending create) | the R0b listing call fails, for example an HTTP 403 stub: the run fails rather than treating the target as absent |
 
 **Fixtures that must pass:**
 
 | # | Fixture |
 | --- | --- |
-| P1 | adopt mode: all entries importing, `["no-op"]`, IDs matching |
-| P2 | change mode: `["update"]` to a DNS record's `content` with the matching live ID |
-| P3 | `["create"]` for a `pending` address |
-| P4 | all `["no-op"]` |
-| P5 | F3 with `--allow=<that address>:<reason>` in change mode (an explicit founder override) |
+| P1 | adopt mode: every entry has `importing.id == import_id` (composite), `["no-op"]`, and `after.id == state_id` (bare) |
+| P2 | change mode: `["update"]` to a DNS record's `content`, with `before.id == state_id` and unchanged identity |
+| P3 | `["create"]` for a pending address, with identity matching and no live, state or inventory collision |
+| P4 | all `["no-op"]` with matching `state_id` |
+| P5 | `["create","delete"]` with `--allow-replace=<that address>:<reason>`, matching `before.id` and unchanged identity |
+| P6 | **the same Worker** passes P1-shaped adoption, then a later change-mode `["no-op"]` with `before.id == state_id`. This proves the two ID fields work across both modes. |
+
+#### Criteria for the implementation task
+
+The gate spec is implemented and verified in its own future task; anything left open here becomes acceptance criteria there.
+
+1. `scripts/infra-gate` and `infra-plan`'s pre-plan checks (R0a, R0b) are implemented in Bash plus `jq` (FDN-008), with `scripts/infra-gate.test.sh` in `ci-local`.
+2. F1–F33 fail and P1–P6 pass, each a separate named assertion. Fixture JSON is shaped from a real `tofu show -json` sample: from the H1 spike, or redacted from the founder's first adopt plan.
+3. The inventory schema separates `import_id`, `state_id` and `identity`. A schema check rejects an entry that has both `pending` and `state_id`, or neither.
+4. F25–F27 show that no (N) rule can be lifted by `--allow-replace`.
+5. The identity-attribute table is checked against the pinned provider's schema (`tofu providers schema -json`, once permitted). A provider bump that changes identity-relevant attributes fails the test until the table is updated.
+6. R0b fails closed on any listing error (F33), and its listing file is never committed.
+7. The import-ID-to-state-ID behaviour for `cloudflare_worker` and `cloudflare_dns_record` is re-verified against the first real adopt plan and recorded in that task's result.
+8. The founder confirms the `speck.page` record inventory (dedication per FDN-003) before C1 gains DNS Write.
 
 ### 8.5 `scripts/infra-guard` (Bash, static, in `ci-local`)
 
@@ -371,10 +447,10 @@ It fails if `infra/`:
 - has a lock file missing or out of sync;
 - has any `module` block with a non-local source;
 - contains `provisioner`, `local-exec`, `remote-exec`, `external`, `http`, `terraform_remote_state` or any data source;
-- uses a type other than `cloudflare_worker`, `cloudflare_workers_custom_domain` or `cloudflare_dns_record`. The allow-list replaces revision 1's deny-list, so tokens, secrets, R2, D1, rulesets, Wrangler-owned types and `github_*`/`posthog_*` are all excluded;
+- uses a type other than `cloudflare_worker` or `cloudflare_dns_record`. `cloudflare_workers_custom_domain` is added to the list only if decision 8 chooses option (b) or (c). The allow-list replaces revision 1's deny-list, so tokens, secrets, R2, D1, rulesets, Wrangler-owned types and `github_*`/`posthog_*` are all excluded;
 - has a `cloudflare_worker` without the §3 `ignore_changes` list, or with a `name` lacking the `spectral-` prefix;
 - has a DNS record or Custom Domain outside the `speck.page` zone variable;
-- has an address in config without an inventory entry, or the reverse;
+- has an address in config without an inventory entry, or the reverse, or an `import` block whose `id` differs from the inventory `import_id` (the static half of R0a, §8.4);
 - has a backend other than `local` under `~/.config/spectral-plane/iac/`, or lacks `encryption { … enforced = true }`;
 - (via `deploy-guard`) has any workflow that invokes `tofu` or `terraform` with `plan`, `apply`, `import` or `state`.
 
@@ -395,8 +471,15 @@ It fails if `infra/`:
 4. **GitHub environment and branch policy:** [R] **keep manual**, verified by the credential-free `infra-drift-github`, and **create no GitHub IaC credential** (§2.3, §4.3).
 5. **D1, R2 and the redirect ruleset in IaC:** [R] no. They would add account-wide D1/R2 API reach, or a ruleset permission and a whole-phase ruleset.
 6. **State:** [R] S1, local and encrypted, rebuildable from the import blocks and the inventory.
-7. **C1:** [R] create it at Task D with the §4.2 permissions and expiry, 1Password only. **Accept** the new direct reach: zone-wide DNS on the dedicated `speck.page`, plus Workers Admin on Worker-creation days. The runtime binding reach is unchanged and already accepted (R-0003 decision 1).
-8. **Task D Custom Domain go/no-go:** [R] decide once its exact permission is recorded (§8.3 step 5). If no-go, attach it in the dashboard and keep only the DNS records in IaC.
+7. **C1:** [R] create it at Task D with the §4.2 permissions and expiry, 1Password only.
+   - **Accept** the new direct reach: zone-wide DNS on `speck.page`, after the founder confirms that zone holds only Spectral Plane records (FDN-003); and Workers Admin, meaning every Worker in the account, on Worker-creation days only.
+   - The runtime binding reach is unchanged and already accepted (R-0003 decision 1).
+8. **The Task D Custom Domain: manual or IaC?** The attach API accepts Workers Editor, Workers Admin or Workers Scripts Write, all product-level, and "Custom Domains do not currently support per-Worker roles" (§2.1, R-0003 §3.1). If the needed grant is product-level, as the docs indicate, **any token that holds it can update, deploy, roll back and rename every Worker in the account, including the founder's unrelated Workers**, for as long as the grant exists (§4.3, conditional column). Options:
+   - **(a) [R] Keep it manual:** a one-off dashboard attach in the founder's interactive session. C1 never holds a product-level Workers grant outside Worker-creation days. Drift is visible through Task D's smoke test, and optionally through a read-only import if the permission is acceptable (§8.3 step 5).
+   - **(b) IaC with a short-lived apply window:** a separate token with Workers Routes Write and the product-level permission, created immediately before one `infra-apply` and revoked immediately after, in the same session. The exposure window is minutes, but its scope is the whole account's Workers.
+   - **(c) IaC with that grant held permanently in C1:** **not recommended (no-go)**, because it gives a 30-day bearer token account-wide Worker modification.
+
+   Recommendation: (a). Revisit if Cloudflare ships per-Worker roles for Custom Domains.
 9. **Manual items recorded in `infra/MANUAL.md`:** [R] approve: account subdomain, Resource Tagging, budget alerts, API tokens, secret values, D1/R2, the redirect rule, the GitHub environment, and PostHog billing limits. Flags stay with `agent-flags`.
 10. **Harness changes H1–H4:** [R] approve H1, H2 and H4 now; H3 with the Task D IaC PR.
 
@@ -409,11 +492,13 @@ It fails if `infra/`:
   - opentofu.org: validate, import, resource syntax, state encryption, JSON plan format;
   - the Terraform licence;
   - pulumi.com and alchemy.run pages; sst.dev; the npm and OpenTofu registries.
-- Sources marked "per verification r1" were fetched by the reviewer and cited from that verification. I did not refetch them.
+- Sources marked "per verification r1" or "per verification r2" were fetched by the reviewer and cited from that verification. I did not refetch them.
 - **Not done:** no IaC CLI was run (harness deny), and no credential, resource or state was created.
 - **Unverified and load-bearing [I]:**
   - credential-free `init` and `validate` (the spike);
   - a no-op import plan for `cloudflare_worker` with the `ignore_changes` list;
-  - the Custom Domain's exact permission (R-0003 Q6, now a go/no-go);
+  - the Custom Domain's exact permission (R-0003 Q6). Decision 8 defaults to manual, so the recommendation does not depend on it;
   - whether Wrangler deploys disturb a Custom Domain (R-0003 Q2);
-  - unauthenticated reads of the environment's branch policies on this public repository (first run of `infra-drift-github`).
+  - the import-ID-to-state-ID shape on real plans (implementation criterion 7).
+
+  All gate behaviour is a specification. The implementation task's criteria (§8.4) carry what is still open.

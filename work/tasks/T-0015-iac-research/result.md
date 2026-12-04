@@ -10,7 +10,7 @@ Report: `docs/research/R-0004-infrastructure-as-code.md`, revision 2. It informs
 **Findings:**
 
 - **Recommendation [R]: OpenTofu (HCL), Cloudflare only, narrow scope, founder-applied, adopted at Task D.**
-  - IaC manages the two Workers' existence and, from Task D, the `speck.page` Custom Domain (subject to a go/no-go on its permission) and its DNS records.
+  - IaC manages the two Workers' existence and, from Task D, the `speck.page` DNS records. The Custom Domain stays a one-off manual attach (revision 3), because it may need a product-level Workers grant that reaches every Worker in the account.
   - Agents edit `infra/`. CI does credential-free validation, a static guard and plan-gate fixture tests.
   - The founder plans and applies from a clean `origin/main` through `scripts/infra-gate`. The gate rejects every `delete` (in any position), `forget`, `read`, unknown action, identity-attribute change and live ID outside a founder-verified inventory.
   - Confidence: medium-high on the choice, medium on the points the spike and first plan must confirm.
@@ -42,7 +42,7 @@ Report: `docs/research/R-0004-infrastructure-as-code.md`, revision 2. It informs
 4. **Safe adoption and unrelated resources.**
    - The adopt-mode gate requires `importing` plus `["no-op"]` plus a matching inventory ID for every entry.
    - Change mode bans deletes in any order, forget, identity changes and foreign IDs.
-   - The fixtures F1–F20 must fail and P1–P5 must pass (§8.4).
+   - The fixtures F1–F33 must fail and P1–P6 must pass (§8.4). §8.4 ends with "criteria for the implementation task".
    - The nominal "never managed or touched" guarantee is stated separately from leaked-credential reach (§8.3, §4.3).
 5. **Decisions and harness proposals are listed separately.** See below.
 6. **Checks:** see "How to verify". The results are recorded in the PR.
@@ -80,8 +80,8 @@ Spot-check R-0004 §2.1's import citations, the GitHub permissions page (Adminis
 4. GitHub environment and branch policy. [Keep manual; credential-free drift check; no GitHub IaC credential]
 5. D1, R2 and the redirect ruleset in IaC. [no]
 6. State: S1, local and encrypted. [yes]
-7. C1 at Task D, accepting zone-wide DNS on the dedicated `speck.page` and Workers Admin on Worker-creation days. Runtime reach is unchanged. [yes]
-8. Task D Custom Domain go/no-go, once its permission is recorded. [decide then; the fallback is a dashboard attach]
+7. C1 at Task D, accepting zone-wide DNS on `speck.page` (after the founder confirms the zone holds only Spectral Plane records) and Workers Admin on Worker-creation days. Runtime reach is unchanged. [yes]
+8. Custom Domain: (a) manual dashboard attach; (b) IaC with a separate token holding the product-level grant, created and revoked around one apply; (c) that grant held permanently in C1. If the grant is product-level, (b) and (c) let a leaked token modify **every Worker in the account**. [(a); (c) is a no-go]
 9. The manual items list for `infra/MANUAL.md`. [approve]
 10. Harness changes H1–H4. [H1, H2 and H4 now; H3 with the Task D IaC PR]
 
@@ -134,3 +134,19 @@ Changes in response to verification r1 (fail) and the executive's rulings, each 
    - the ruleset import form is corrected to `zones/`, and the redirect rule is kept manual;
    - the Custom Domain is an explicit Task D go/no-go;
    - the managed count is corrected: 2 today, 6–7 after Task D. That also led to recommending adoption at Task D rather than now.
+
+## Revision 3
+
+Final round (LES-007), in response to verification r2's two remaining items. Anything still open moves to the gate implementation task's acceptance criteria (R-0004 §8.4, "Criteria for the implementation task").
+
+1. **Task D credential reach (B1, ruling 1).**
+   - **Disclosure:** the Custom Domain attach API accepts only product-level grants (Workers Editor, Admin or Scripts Write), and Custom Domains have no per-Worker role. The leak table (R-0004 §4.3) now has a **conditional column**: a token with that grant can update, deploy, roll back and rename **every Worker in the account, including the founder's unrelated Workers**.
+   - **Options (decision 8):** (a) manual dashboard attach [recommended]; (b) a separate token holding the grant, created and revoked around one apply; (c) the grant held permanently in C1 (no-go).
+   - **Changes to match:** C1 at Task D now gains **zone DNS Write only**. Scope, the §2.1 matrix, §3, the migration plan and the guard allow-list follow from that.
+   - **Zone dedication:** reworded as FDN-003's intent, which the founder confirms with a record inventory at Task D, not a permission boundary.
+2. **infra-gate spec (B2, ruling 2).**
+   - **ID shapes:** the inventory now has separate `import_id` (composite) and `state_id` (bare) fields. `importing.id` is compared with `import_id`, and `before.id`/`after.id` with `state_id`. Import blocks are checked against the inventory before `plan` (R0a), because `ImportState` reads the target. Fixtures F21–F24, and P6 (the same Worker in both modes).
+   - **Overrides:** the override is now `--allow-replace`. It lifts only the action allow-list, and only for the two replacement arrays. The scope, ID and identity rules are marked non-overridable (N). State moves (`previous_address`) and `["forget","create"]` are rejected. Fixtures F25–F28.
+   - **Pending creates:** a create must match its founder-approved identity, its address must be absent from `prior_state`, and there must be no matching object in a pre-plan live listing (R0b, which fails closed) and no duplicate identity in the inventory. Fixtures F29–F33.
+   - **Criteria for the implementation task:** 8 items, at the end of R-0004 §8.4.
+3. **Verification r2 notes adopted:** the GitHub drift check prints `secret names: NOT CHECKED` on 401/403 and leaves the names check to the founder. It replaces Task D criterion 4(a)'s settings read only, not 4(b).
