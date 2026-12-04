@@ -55,6 +55,16 @@ const probes = {
     " cookie-read:" + attempt(() => document.cookie) +
     " localStorage:" + attempt(() => localStorage.setItem("k", "v")),
   g1: () => { attempt(() => { document.cookie = "probe=1; path=/"; }); location = ${JSON.stringify(api + PROBE_PATH)}; },
+  "worker-start": () => new Promise((resolve) => {
+    setTimeout(() => resolve("worker:silent"), 1500);
+    try {
+      const worker = new Worker(URL.createObjectURL(new Blob(["postMessage(1)"])));
+      worker.onmessage = () => resolve("worker:started");
+      worker.onerror = () => resolve("worker:blocked");
+    } catch (error) {
+      resolve("worker:blocked");
+    }
+  }),
   location: () => { location = ${JSON.stringify(sink + "/navigate-location?data=secret")}; },
   "meta-refresh": () => { element("meta", { "http-equiv": "refresh", content: "0; url=" + ${JSON.stringify(sink + "/navigate-meta?data=secret")} }); },
   webrtc: async () => {
@@ -172,6 +182,18 @@ describe("criterion 3(a): blocked channels (G3)", () => {
       expect(context.pages(), "no popup").toHaveLength(1);
     });
     expect(hits).toEqual([]);
+  });
+
+  // A blob worker inherits connect-src, so "no request" alone would not show
+  // that worker-src itself still blocks it.
+  it.each([
+    ["starts without the headers", () => controlUrl, "ran worker:started"],
+    ["never starts with them", () => viewUrl, "ran worker:blocked"],
+  ])("a worker %s", async (_name, url, title) => {
+    await visit(url(), "worker-start", async (page) => {
+      await ran(page);
+      expect(await page.title()).toBe(title);
+    });
   });
 });
 
