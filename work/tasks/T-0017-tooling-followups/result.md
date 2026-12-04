@@ -111,3 +111,21 @@ work-check tests (bash 5.3.20(1)-release): 168 checks passed, 0 failed
 ## Proposals
 
 - Founder: run the secret-names check once, check `speck.page` auto-renew, and set the PostHog key's expiry.
+
+## Round 2 (after the round 1 verdict `fail`, criterion 3(b))
+
+Round 1 missed definitions in `if` and `while` conditions. Per the executive's ruling the regular expression is gone: **Bash parses each script** (`bash --pretty-print`), and every line of its rendering that ends in ` () ` names a definition. Each name is then checked with `command -v` in a clean shell (so builtins and keywords count too), plus the fixed list. The primary LES-010 control remains the stub-only `PATH` at runtime; this scan is defence in depth. This section supersedes the round 1 description of the scan, its mutants and its limitations.
+
+- **Bash versions:** CI `ubuntu-latest` 5.3.9(1) (run 47382742677 log); the Mac's Homebrew bash 5.3.20(1). `--pretty-print` needs 5.2 or later, so `shadowing.test.sh` does not work under stock macOS bash 3.2 (not a target, FDN-008).
+- **Nothing is executed:** checked by hand and by the fixture `parsing a script ran it` (commands at top level, in substitutions, backquotes, a process substitution, a redirect, a trap and a default value; none ran). `BASH_ENV` is removed.
+- **Fails closed:** a file Bash cannot parse is reported (`cannot parse`).
+- **Fixtures:** both reviewer cases; both forms after other code on one line; `until`, `elif`, `&&`, `||`, `!`, groups, pipelines, subshells, `case`, loops, nested functions, both substitutions, redirections; a builtin name.
+
+Mutations of a scratch copy of `scripts/smoke`, each caught by `shadowing.test.sh`: the reviewer's `if` and `while` lines, `x=1; say() { :; }`, `: && function open { :; }`, and an unterminated function.
+
+```text
+shadowing.test: 50 passed, 0 failed
+ci-local: PASS   (--no-merge, stub-only PATH plus curl; say never called)
+```
+
+**Limitations:** code held in strings (`eval`, `bash -c`, `trap '…'`), backquotes and here-documents (including generated stubs, which round 1's text scan did read) is data and is not scanned. A multi-line string with a line ending in ` () ` would be over-reported. A command that exists only on another machine and is not on the fixed list is not caught.
