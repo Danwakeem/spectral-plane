@@ -25,6 +25,7 @@ aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
 | 6 | Changes from verification r5, each fixed as a class:<br>• **Step gating:** every gate is a step output tested in an `if` (`fresh`, `deploy_start.started`); `rollback` is `failure() && steps.deploy_start.outputs.started == 'true'`; no early exit is relied on anywhere; the guard checks each condition; GitHub semantics cited.<br>• **Flags:** `errorsWhileComputingFlags: true` makes the whole response untrusted (all off, nothing cached). The TTL bounds cache reuse, not remote propagation. A mistaken valid toggle enables the feature, and the mitigation is that security controls are never flagged.<br>• **Cost:** PostHog's free allowance and limits are organization-wide. A $0 limit is unverified and becomes a founder bootstrap check, as do the one-project free plan and current usage.<br>• **Suggestions:** concurrency replaces pending runs rather than ordering them; Logs custom retention, not Logs ingestion, lacks a limit. |
 | 6.1 | Verification r6 passed with notes.<br>• FDN-016 recorded (decision 14): reuse the founder's single PostHog project, `spectral-` flag keys, and the personal key scoped to that project. This replaces the dedicated-project choice.<br>• Reviewer notes carried into acceptance criteria: Task A 13–14 (failed freshness lookup, no suppressed deploy failures) and Task E 8–9 (stale toggle and billing wording, key scope on the reused project). |
 | 6.2 | T-0014 (Task E criterion 8): §8 decision 13 now says a valid mistaken toggle enables the feature; the billing wording in §6 and its total is conditional on the lowest accepted limit; PostHog's published paid flag tier is recorded, closing Q9. |
+| 6.3 | T-0019 (Task C): Cloudflare's asset serving answers differently encoded paths with `307` whatever `html_handling` says, so the viewer Worker now runs first and serves an exact list of vendored files (§4). SDK requests therefore count as Worker requests (§6). |
 
 ## 0. Summary
 
@@ -167,7 +168,7 @@ CREATE TABLE links     (link_hash TEXT PRIMARY KEY, artifact_id TEXT NOT NULL RE
 - [V] `workers.dev` is in the PRIVATE section of the Public Suffix List [https://publicsuffix.org/list/public_suffix_list.dat]. The site of `x.<sub>.workers.dev` is therefore `<sub>.workers.dev`, and all Workers in **one account** are same-site but cross-origin. Hostnames have the form `<worker>.<account-subdomain>.workers.dev` [V: https://developers.cloudflare.com/workers/configuration/routing/workers-dev/].
 - With one account (decision 1), `spectral-api.<prodsub>.workers.dev` and, before Task D, `spectral-view.<prodsub>.workers.dev` are same-site but cross-origin. Any other Workers already in "speck - prod" share that site too. G1 does not depend on site separation; it rests on there being no ambient credentials. `speck.page` is not on the PSL.
 
-**Viewer security header set.** These headers go on every response except `/_sdk/*`, and are set in Worker code. `_headers` applies to static-asset responses only [V: https://developers.cloudflare.com/workers/static-assets/headers/], so it cannot cover `/a/*`.
+**Viewer security header set.** These headers go on every response except a successfully served `/_sdk/` file (§4; `/_sdk/` errors carry them), and are set in Worker code. `_headers` applies to static-asset responses only [V: https://developers.cloudflare.com/workers/static-assets/headers/], so it cannot cover `/a/*`.
 
 ```http
 Content-Security-Policy: sandbox allow-scripts; default-src 'none';
@@ -565,14 +566,19 @@ The SDK is `@ui-sdk/web` (AP-013). Its artifact guide loads `<script type="modul
 | Durability | Third party | Every version we have served stays available |
 | Guest privacy | jsDelivr sees guests | No third party |
 | CSP | Adds a jsDelivr path. Paths are relaxed after redirects, and the host serves all of npm. | Only `https://<artifact-origin>/_sdk/` |
-| Cost | $0 | $0: "Requests to static assets are free and unlimited" [V: https://developers.cloudflare.com/workers/platform/pricing/] |
+| Cost | $0 | $0 at this scale, but each request is a Worker request, counted against the free daily limit (§6) |
 
 **Self-hosting rules:**
 
 - **Paths and versions.** Assets live at `/_sdk/@ui-sdk/web@<exact version>/…`. Versions are added by PR from an allow-list, never `latest`. LICENSE and NOTICE ship alongside.
 - **File types.** Only `.js`, `.mjs`, `.css`, `.woff2` and `.map` files are vendored. No `.html` or `.svg` file can ever be served there as a same-origin document.
-- **No redirects.** Set `"html_handling": "none"`. The default `auto-trailing-slash` issues `307` redirects, and `none` disables that [V: https://developers.cloudflare.com/workers/static-assets/routing/advanced/html-handling/ and https://developers.cloudflare.com/workers/wrangler/configuration/]. No redirect may ever exist in `/_sdk/` (§1.5 N3).
-- **The asset directory holds only `_sdk/`,** so `/a/*` and every other path go to the Worker. The Worker serves no file system.
+- **No redirects.** Static asset serving alone cannot give this, so the Worker runs first (below). Also set `"html_handling": "none"`. The default `auto-trailing-slash` issues `307` redirects, and `none` disables that [V: https://developers.cloudflare.com/workers/static-assets/routing/advanced/html-handling/ and https://developers.cloudflare.com/workers/wrangler/configuration/]. No redirect may ever exist in `/_sdk/` (§1.5 N3).
+- **Worker first (T-0019).** Asset serving redirects (`307`) any path that differs from its `encodeURIComponent` form, including the literal `@` in the package path, `%77`, `//` and `%2F`, whatever `html_handling` says [observed in local `wrangler dev`; production is checked by the smoke step]. So:
+  - `"run_worker_first": true`, with an `ASSETS` binding;
+  - for `GET` and `HEAD`, a `pathname` that exactly equals a listed vendored file is fetched from `env.ASSETS` under its canonical encoding, passing nothing else of the request on. The response carries the `_headers` set below. It is the only Worker response without the §1.5 set;
+  - everything else, including every other spelling of a listed path, gets the viewer's 404 with the §1.5 set. So does any asset status other than 200;
+  - the runtime's URL parser resolves dot segments and backslashes before the Worker runs, so those arrive as the listed path and are served as that file, without a redirect.
+- **The asset directory holds only `_headers` and `_sdk/`.** The Worker serves no other file.
 - **`_headers` for `/_sdk/*`:**
 
   ```text
@@ -585,7 +591,7 @@ The SDK is `@ui-sdk/web` (AP-013). Its artifact guide loads `<script type="modul
   ```
 
   - The `sandbox` CSP covers direct navigation to an SDK file. It has no effect when the file is loaded as a subresource [I].
-  - ACAO is needed because module scripts are fetched in CORS mode and a sandboxed document sends `Origin: null` [I; tested in Task C]. ACAO appears **only** on `/_sdk/*`, never on `/a/*`.
+  - ACAO is needed because module scripts are fetched in CORS mode and a sandboxed document sends `Origin: null` [tested in Chromium by Task C]. ACAO appears **only** on `/_sdk/*`, never on `/a/*`.
 
 **Resulting artifact CSP:** see §1.5. It uses the explicit origin rather than `'self'`, because how `'self'` behaves in a sandboxed document was not verified [I].
 
@@ -614,7 +620,7 @@ The SDK is `@ui-sdk/web` (AP-013). Its artifact guide loads `<script type="modul
 | Meter | Usage (arithmetic) | Free allowance [V] | Cost |
 | --- | --- | --- | --- |
 | Worker requests | 1,000 views + 300/30 publishes + 10 reads = **1,020/day** | 100,000/day | $0 |
-| Static assets (SDK) | about 1,000/day | free and unlimited | $0 |
+| Worker requests for the SDK (Worker first, §4) | A view that uses it loads `web.js`, `web.css` and component chunks: 20 requests uncached for the test sample, a switch and tabs [measured locally, T-0019]. If every view were that sample, uncached: 1,000 × 20 = **20,000/day** (a scenario, not an upper bound); browsers cache them for a year | shares the 100,000/day above; over it, requests fail with `429` rather than bill [V: https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/, retrieved 2026-12-04] | $0 |
 | R2 storage | 300 × 0.2 MB = **0.06 GB** added per month | 10 GB-month | $0 |
 | R2 Class A / B | **300** / **30,000** per month | 1M / 10M per month | $0 |
 | D1 rows read / written | about 3 × 1,000 = **~3,000/day** / 3 × 10 = **30/day**, before index overhead | 5M / 100k per day | $0 |
@@ -625,7 +631,7 @@ The SDK is `@ui-sdk/web` (AP-013). Its artifact guide loads `<script type="modul
 
 **Headroom:**
 
-- Views alone could grow to (100,000 − 20) ÷ 1,000 ≈ **100×** before the Workers Free daily limit. All requests together reach it at (100,000 ÷ 1,020) ≈ 98×.
+- Without the SDK, views alone could grow to (100,000 − 20) ÷ 1,000 ≈ **100×** before the Workers Free daily limit. If every view used the SDK with a cold cache (about 21 requests each), the limit is reached at 100,000 ÷ 21,020 ≈ **4.7×**. Anyone can request listed SDK files, so anyone can also spend the daily limit, as with `/a/` requests.
 - Retained R2 storage passes 10 GB after about 10 ÷ 0.06 ≈ 167 months.
 - On Free, exhausting the limit returns errors rather than charges (R-0001 §4.5).
 

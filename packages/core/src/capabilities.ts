@@ -1,5 +1,6 @@
 import type { AgentPrincipal } from "./auth";
 import { newLinkId, sha256Hex, uuidv7 } from "./ids";
+import { SDK_VERSIONS, usesUnservedSdk } from "./sdk";
 import type { ArtifactRecord, ArtifactStore } from "./store";
 
 export const MAX_HTML_BYTES = 1_048_576;
@@ -62,6 +63,16 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
   const bytes = new TextEncoder().encode(html);
   if (bytes.byteLength > MAX_HTML_BYTES) {
     return fail("too_large", `html must be at most ${MAX_HTML_BYTES} UTF-8 bytes`);
+  }
+
+  if (usesUnservedSdk(html)) {
+    const supported = SDK_VERSIONS.map((v) => `@ui-sdk/web@${v} (from /_sdk/@ui-sdk/web@${v}/browser/)`).join(", ");
+    return fail(
+      "invalid_request",
+      `html references an unsupported @ui-sdk/web version or form; the only supported one is ${supported}. ` +
+        "Every mention of the package or of /_sdk/ must name that version followed by a slash. " +
+        "URLs built by script are not checked here: the viewer blocks other sources.",
+    );
   }
 
   const artifactId = uuidv7(ctx.now);

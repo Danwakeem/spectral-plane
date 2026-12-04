@@ -1,5 +1,6 @@
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
@@ -26,6 +27,7 @@ export default defineConfig({
                   "agent:test": sha256("test-publish-key"),
                   e2e: sha256("e2e-publish-key"),
                 }),
+                TEST_SDK_HEADERS: readFileSync(path("workers/view/assets/_headers"), "utf8"),
                 TEST_MIGRATIONS: await readD1Migrations(path("workers/api/migrations")),
               },
             },

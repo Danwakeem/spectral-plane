@@ -2,8 +2,9 @@ import { applyD1Migrations, type D1Migration } from "cloudflare:test";
 import { env as baseEnv, exports } from "cloudflare:workers";
 import { expect } from "vitest";
 import type { Env } from "../src/env";
+import { sdkLeaks, sdkOnly } from "../../view/test/sdk-only";
 
-export const env = baseEnv as unknown as Env & { TEST_MIGRATIONS: D1Migration[] };
+export const env = baseEnv as unknown as Env & { TEST_MIGRATIONS: D1Migration[]; TEST_SDK_HEADERS: string };
 export const ORIGIN = "https://spectral-api.example.workers.dev";
 export const KEY = "test-publish-key";
 
@@ -18,6 +19,8 @@ export async function call(path: string, init: RequestInit = {}): Promise<Respon
     (h) => h.startsWith("access-control-") || h === "set-cookie",
   );
   expect(forbidden, `${init.method ?? "GET"} ${path} -> ${response.status}`).toEqual([]);
+  // Nor any header meant only for the viewer's SDK files (CORP and the rest).
+  expect(sdkLeaks(response.headers, sdkOnly(env.TEST_SDK_HEADERS)), `${path} -> ${response.status}`).toEqual([]);
   return response;
 }
 

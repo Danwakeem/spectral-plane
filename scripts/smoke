@@ -45,13 +45,64 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/smoke.XXXXXX") || die "no temporary directory"
 trap 'rm -rf "$tmp"' EXIT
 (umask 077 && printf 'Authorization: Bearer %s\n' "$E2E_PUBLISH_KEY" >"$tmp/auth")
 
-# forbidden_headers PATH HEADER_FILE: true if the response has a header neither
-# Worker may send. Matched on the start of the name, whatever follows it. CORS is
-# allowed under /_sdk/ only (R-0003 §3.4); a cookie nowhere.
+# The header set, written out here so that smoke does not trust the Worker's own.
+sdk="$view_origin/_sdk/"
+security_headers=(
+  "content-security-policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' $sdk; style-src 'unsafe-inline' $sdk; img-src data: blob: $sdk; font-src data: $sdk; media-src data: blob:; connect-src 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; webrtc 'block'"
+  "referrer-policy: no-referrer"
+  "x-content-type-options: nosniff"
+  "x-robots-tag: noindex, nofollow"
+  "cache-control: no-store"
+  "cross-origin-opener-policy: same-origin"
+  "permissions-policy: camera=(), microphone=(), geolocation=(), usb=(), payment=(), clipboard-read=()"
+)
+
+# sdk_only: what assets/_headers adds for /_sdk/ that the set above does not
+# hold, derived rather than listed. "name" must be absent; "name: value" is a
+# shared name that must not carry the SDK's value.
+load_sdk_only() {
+  local line name value known shared
+  sdk_only=()
+  while IFS= read -r line; do
+    [[ $line =~ ^\ +([A-Za-z0-9-]+):\ (.*)$ ]] || continue
+    name=${BASH_REMATCH[1],,}
+    value=${BASH_REMATCH[2],,}
+    shared=''
+    for known in "${security_headers[@]}"; do
+      [ "${known%%:*}" != "$name" ] || shared=${known#*: }
+    done
+    if [ -z "$shared" ]; then
+      sdk_only+=("$name")
+    elif [ "${shared,,}" != "$value" ]; then
+      sdk_only+=("$name: $value")
+    fi
+  done <"$1"
+  [ "${#sdk_only[@]}" -gt 0 ]
+}
+
+# sdk_only_header HEADER_FILE: true if the response has one of them.
+sdk_only_header() {
+  local headers rule
+  headers=$(tr -d '\r' <"$1" | tr '[:upper:]' '[:lower:]')
+  for rule in "${sdk_only[@]}"; do
+    case $rule in
+      *': '*) grep "^${rule%%:*}:" <<<"$headers" | grep -qF -- "${rule#*: }" && return 0 ;;
+      *) grep -q "^${rule}[[:space:]]*:" <<<"$headers" && return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# forbidden_headers PATH HEADER_FILE: true if the response has a header it may
+# not. A cookie nowhere; outside /_sdk/, no CORS header (matched on the start of
+# the name, R-0003 §3.4) and nothing SDK-only.
 forbidden_headers() {
   grep -qiE '^set-cookie2?[[:space:]]*:' "$2" && return 0
-  [[ $1 != /_sdk/* ]] && grep -qiE '^access-control-' "$2"
+  [[ $1 != /_sdk/* ]] || return 1
+  grep -qiE '^access-control-' "$2" || sdk_only_header "$2"
 }
+
+load_sdk_only "$(dirname "$0")/../workers/view/assets/_headers" || die "no SDK-only header in assets/_headers"
 
 status=''
 # fetch LABEL BASE PATH [curl args...]: the only request this script makes, so
@@ -66,7 +117,7 @@ fetch() {
   status=$(curl --silent --max-time 20 -o "$tmp/body" -D "$tmp/headers" -w '%{http_code}' \
     -A 'spectral-plane-smoke/1' "$@" "$base$path" 2>/dev/null) || status=none
   if forbidden_headers "$path" "$tmp/headers"; then
-    die "$label: response carries a forbidden header (Access-Control-* or Set-Cookie)"
+    die "$label: response carries a forbidden header (Set-Cookie, Access-Control-* or SDK-only)"
   fi
 }
 
@@ -149,18 +200,6 @@ check "MCP publish without a key is refused" '.result.isError == true and .resul
 
 # --- the viewer (R-0003 §1.5, Task B criterion 4) ---
 
-# The header set, written out here so that smoke does not trust the Worker's own.
-sdk="$view_origin/_sdk/"
-security_headers=(
-  "content-security-policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' $sdk; style-src 'unsafe-inline' $sdk; img-src data: blob: $sdk; font-src data: $sdk; media-src data: blob:; connect-src 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; webrtc 'block'"
-  "referrer-policy: no-referrer"
-  "x-content-type-options: nosniff"
-  "x-robots-tag: noindex, nofollow"
-  "cache-control: no-store"
-  "cross-origin-opener-policy: same-origin"
-  "permissions-policy: camera=(), microphone=(), geolocation=(), usb=(), payment=(), clipboard-read=()"
-)
-
 # view_request LABEL PATH [curl args...]: to the viewer, never with the key.
 view_request() {
   local label=$1 path=$2
@@ -168,13 +207,19 @@ view_request() {
   fetch "$label" "$view" "$path" "$@"
 }
 
-# view_headers LABEL: each security header exactly once with exactly its value.
+# header_is LABEL "name: value": that header exactly once with exactly that value.
+header_is() {
+  local name got
+  name=${2%%:*}
+  got=$(grep -i "^$name:" "$tmp/headers" | tr -d '\r')
+  [ -n "$got" ] && [ "${got#*: }" = "${2#*: }" ] || die "$1: header $name is missing or differs"
+}
+
+# view_headers LABEL: the whole security header set.
 view_headers() {
-  local line name got
+  local line
   for line in "${security_headers[@]}"; do
-    name=${line%%:*}
-    got=$(grep -i "^$name:" "$tmp/headers" | tr -d '\r')
-    [ -n "$got" ] && [ "${got#*: }" = "${line#*: }" ] || die "$1: header $name is missing or differs"
+    header_is "$1" "$line"
   done
 }
 
@@ -217,5 +262,51 @@ want "view unknown link" 404
 view_headers "view unknown link"
 if grep -q 'smoke' "$tmp/body"; then die "view unknown link: body carries artifact bytes"; fi
 echo "smoke: ok: view unknown link: 404, header set"
+
+# --- the self-hosted UI SDK (R-0003 §4, Task C) ---
+sdk_file=/_sdk/@ui-sdk/web@0.1.0-beta.23/browser/web.js
+sdk_bytes=$(dirname "$0")/../workers/view/assets$sdk_file
+# assets/_headers, written out here so that smoke does not trust the file.
+sdk_headers=(
+  "access-control-allow-origin: *"
+  "cross-origin-resource-policy: cross-origin"
+  "content-security-policy: sandbox; default-src 'none'"
+  "cache-control: public, max-age=31536000, immutable"
+  "x-content-type-options: nosniff"
+)
+no_location() {
+  if grep -qiE '^location:' "$tmp/headers"; then die "$1: has a Location header"; fi
+}
+
+# The retries cover a previous version, without the file, still being served.
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+  view_request "sdk file" "$sdk_file"
+  [ "$status" = 200 ] && break
+  [ "$attempt" = 10 ] || sleep "${SMOKE_RETRY_SECONDS:-3}"
+done
+want "sdk file" 200
+for line in "${sdk_headers[@]}"; do
+  header_is "sdk file" "$line"
+done
+# forbidden_headers exempts the whole prefix; only this one CORS header is expected.
+[ "$(grep -ciE '^access-control-' "$tmp/headers")" = 1 ] || die "sdk file: response carries a forbidden header (Access-Control-*)"
+no_location "sdk file"
+cmp -s "$tmp/body" "$sdk_bytes" || die "sdk file: body differs from the vendored file"
+echo "smoke: ok: sdk file: 200, vendored bytes, _headers set"
+
+# sdk_missing LABEL PATH: the viewer's own 404, without CORS or a redirect.
+sdk_missing() {
+  view_request "$1" "$2"
+  want "$1" 404
+  view_headers "$1"
+  if grep -qiE '^access-control-' "$tmp/headers" || sdk_only_header "$tmp/headers"; then
+    die "$1: response carries a forbidden header (Access-Control-* or SDK-only)"
+  fi
+  no_location "$1"
+  echo "smoke: ok: $1: 404, header set, no redirect"
+}
+# Asset serving alone redirects the literal path to this encoded one.
+sdk_missing "sdk encoded path" "/_sdk/%40ui-sdk/web%400.1.0-beta.23/browser/web.js"
+sdk_missing "sdk unknown file" /_sdk/unknown.js
 
 echo "smoke: PASS"

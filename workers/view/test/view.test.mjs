@@ -215,6 +215,7 @@ describe("criterion 2: routing and bindings", () => {
         console: "@spectral/core/inert-console",
       },
       vars: { ARTIFACT_ORIGIN: "https://spectral-view.spectral-plane.workers.dev" },
+      assets: { directory: "assets", binding: "ASSETS", html_handling: "none", run_worker_first: true },
       services: [{ binding: "API", service: "spectral-api", entrypoint: "ViewResolver" }],
     });
   });

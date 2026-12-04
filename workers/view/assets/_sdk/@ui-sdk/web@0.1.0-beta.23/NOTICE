@@ -1,0 +1,10 @@
+This directory is an unmodified copy of the browser/ build and the LICENSE file
+of a third-party package. The package ships no NOTICE file of its own; this one
+records where the copy came from.
+
+Package:   @ui-sdk/web
+Version:   0.1.0-beta.23
+Source:    https://registry.npmjs.org/@ui-sdk/web/-/web-0.1.0-beta.23.tgz
+Project:   https://github.com/vercel-labs/ui
+Integrity: sha512-F9pBNGyn8MAxuKnGNVChDCJiqaOs3+cEeNIGEEy9edLNDGRsogJMvzp+x+zHFMc+74lAXl0XByeHJmLJ+0vf8g==
+Licence:   Apache-2.0 (see LICENSE)
