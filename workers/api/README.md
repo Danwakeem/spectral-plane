@@ -19,11 +19,11 @@ npm test        # Worker tests in local workerd, and scripts/smoke against the W
 
 ## Publish API
 
-The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools; MCP `initialize` and `tools/list` do not. `/healthz` needs no key. Send a descriptive `User-Agent`: Cloudflare's Browser Integrity Check rejects some library defaults with error 1010 before the Worker runs.
+The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools; MCP `initialize` and `tools/list` do not. `/healthz` needs no key (but see [Feature flags](#feature-flags)). Send a descriptive `User-Agent`: Cloudflare's Browser Integrity Check rejects some library defaults with error 1010 before the Worker runs.
 
 | Route | Body | Success |
 | --- | --- | --- |
-| `GET /healthz` | | `200 {"status":"ok"}` |
+| `GET /healthz` | | `200 {"status":"ok"}`, plus `"example":true` while `spectral-example` is on for the caller |
 | `POST /v1/artifacts` | `{"title","html"}` | `201 {"artifactId","version":1,"viewUrl"}` |
 | `GET /v1/artifacts/{artifactId}` | | `200 {"artifactId","title","version","createdAt","createdBy","link":{"createdAt","revokedAt"}}` |
 | `POST /mcp` | MCP Streamable HTTP, stateless | tools `publish_artifact`, `get_artifact` |
@@ -39,9 +39,25 @@ The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools
 | Name | Kind | Meaning |
 | --- | --- | --- |
 | `PUBLISH_KEY_HASHES` | Worker secret | JSON object of key label to lowercase SHA-256 hex of the key, e.g. `{"agent:claude":"…","e2e":"…"}`. The label is recorded as `createdBy`. Missing or malformed means nobody can publish. Hash a key with `printf %s "$KEY" \| shasum -a 256`. Use long random keys. |
+| `POSTHOG_PROJECT_TOKEN` | var | PostHog's **public** project token, committed in `wrangler.jsonc`. Unset or empty: every flag is off. |
 | `VIEW_BASE` | var, optional | Artifact origin. Unset, `spectral-api.<sub>.workers.dev` becomes `spectral-view.<sub>.workers.dev`. |
 
 A daily cron deletes artifacts created by the `e2e` label (smoke test data) once they are 24 hours old.
+
+## Feature flags
+
+New behaviour ships off and is turned on with a PostHog flag, read through OpenFeature (R-0003 §3.5; `src/flags.ts`). Call `isFlagEnabled(env, "spectral-…", principal)` in an adapter. `packages/core` and the security-header module never read flags: authorization, validation and headers are never behind one.
+
+- **Fails closed.** Off on a timeout (300 ms), network error, non-2xx, malformed body, unknown flag, `quotaLimited`, or `errorsWhileComputingFlags` (which distrusts the whole response). It never throws.
+- **A valid mistaken toggle is not caught**: PostHog saying `true` turns the feature on.
+- **Cache:** only successful, complete answers, per isolate, per flag and distinct id, for 30 seconds. After turning a flag off, `true` may be served for that long plus PostHog's own propagation time. Failures are not cached, so each flagged request retries.
+- **What PostHog receives:** the public token, the flag key and a distinct id: the publish-key label (`agent:<name>` or `e2e`), or `guest` for no key, a wrong key or any other label. The id is also sent as the `distinct_id` person property, so targeting matches without any event. GeoIP is disabled and no events are sent.
+- **Provider:** a thin one over `/flags`. The official `@posthog/openfeature-node-provider` loads in `workerd` but returns `true` from a response marked `errorsWhileComputingFlags: true`.
+- `npm run dev` evaluates against the real project. Set `POSTHOG_PROJECT_TOKEN=` in `.dev.vars` to keep every flag off locally.
+
+**Example flag.** `spectral-example` adds `"example": true` to `/healthz`. `/healthz` is unauthenticated, so the distinct id is the label of a valid publish key when one is sent (the smoke test sends the `e2e` key) and `guest` otherwise. `scripts/smoke` prints `smoke: flag spectral-example for guest: on|off` and `… for e2e: on|off`, and passes either way. Task T-0015 removes it.
+
+**Managing flags.** Agents use only `scripts/agent-flags` (`--help`): `list`, `create` (always off), `target` (`e2e`, `agent:NAME`), `rollout 100|0` and `delete`, for `spectral-` keys in PostHog project 27169. It refuses a key file that is group- or world-readable or names another project or host. Its tests (`scripts/agent-flags.test.sh`) stub `curl`.
 
 ## Deploy
 

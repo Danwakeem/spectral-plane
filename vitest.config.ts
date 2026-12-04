@@ -16,7 +16,11 @@ export default defineConfig({
             wrangler: { configPath: path("workers/api/wrangler.jsonc") },
             remoteBindings: false,
             miniflare: {
+              // No test reaches the network: PostHog is stubbed per test, and anything else fails.
+              outboundService: () => new Response("no network in tests", { status: 599 }),
               bindings: {
+                // Replaces the real project token from wrangler vars.
+                POSTHOG_PROJECT_TOKEN: "phc_test",
                 // Test-only keys; production hashes are a Worker secret.
                 PUBLISH_KEY_HASHES: JSON.stringify({
                   "agent:test": sha256("test-publish-key"),

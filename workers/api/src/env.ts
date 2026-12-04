@@ -5,4 +5,6 @@ export interface Env {
   PUBLISH_KEY_HASHES?: string;
   /** Artifact origin. Unset: derived from the API hostname (see viewBase). */
   VIEW_BASE?: string;
+  /** PostHog's public project token (public by design). Unset: every flag is off. */
+  POSTHOG_PROJECT_TOKEN?: string;
 }
