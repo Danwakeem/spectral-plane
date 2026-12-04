@@ -1,7 +1,7 @@
 ---
 id: T-0017
 title: Add infra/MANUAL.md and the GitHub drift check, and close the T-0014 tooling follow-ups
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
