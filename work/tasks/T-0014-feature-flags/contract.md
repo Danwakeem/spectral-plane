@@ -1,7 +1,7 @@
 ---
 id: T-0014
 title: Add fail-closed feature flags (OpenFeature over PostHog) and the agent-flags wrapper (R-0003 Task E)
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

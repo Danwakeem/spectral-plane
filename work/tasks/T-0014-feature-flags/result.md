@@ -1,0 +1,155 @@
+---
+task: T-0014
+author: worker
+---
+
+## Summary
+
+`spectral-api` can now gate behaviour behind PostHog flags through OpenFeature, failing closed. `spectral-example` adds `"example": true` to `/healthz`. `scripts/agent-flags` manages `spectral-` flags. No live PostHog or Cloudflare call was made, and no flag was created.
+
+**Read first:** two things differ from R-0003 §7 Task E (see "Differences from R-0003").
+
+Files:
+
+- `workers/api/src/flags.ts` (new): provider, cache, timeout, distinct ids, `isFlagEnabled`.
+- `workers/api/src/http.ts`, `context.ts`, `env.ts`, `wrangler.jsonc`: the gated `/healthz` and the public project token in `vars`.
+- `workers/api/test/flags.test.ts` (new), `workers/api/smoke-test/smoke.test.mjs`, `vitest.config.ts` (tests replace the token and block all outbound network).
+- `scripts/smoke`, `scripts/agent-flags` (new), `scripts/agent-flags.test.sh` (new), `scripts/deploy-guard.test.sh` (one more fixture).
+- `workers/api/package.json`, `package-lock.json`: `@openfeature/server-sdk` 1.23.0, `@openfeature/core` 1.12.0 (exact).
+- `docs/research/R-0003-init003-increment1-design.md` (revision 6.2), `workers/api/README.md`.
+- `work/tasks/T-0015-remove-spectral-example/contract.md` (new, `proposed`).
+
+### Provider choice: the thin `/flags` provider
+
+I tried the official provider first, in `workerd` under `@cloudflare/vitest-plugin`, with a stubbed `fetch`, in a scratch copy. Two pairs: `@posthog/openfeature-node-provider` 0.1.3 + `posthog-node` 5.74.0, and 0.2.0 + 6.5.2. It loads and evaluates. Both pairs gave the same result:
+
+```text
+on     {"value":true,"reason":"TARGETING_MATCH",...}
+errors {"value":true,"reason":"TARGETING_MATCH",...}      <- errorsWhileComputingFlags: true
+quota  {"errorCode":"FLAG_NOT_FOUND",...,"value":false}
+s500   {"errorCode":"FLAG_NOT_FOUND",...,"value":false}
+```
+
+It returns `true` from a partially failed response, which breaks Task E criterion 1, and its result does not expose that field, so we could not avoid caching it either. So `flags.ts` implements the OpenFeature `Provider` over `fetch`. Call sites depend only on the OpenFeature client.
+
+`@openfeature/server-sdk` imports `node:events` and `async_hooks`. No `compatibility_flags` change is needed: Node compatibility is on by default from compatibility date 2026-08-04 (read in wrangler 4.170.0's `resolveNodejsCompat`), and the smoke test runs the bundle in Miniflare at 2026-11-01 with no flags.
+
+## Acceptance criteria
+
+### 1. R-0003 Task E criteria 1–5 and 7
+
+Tests are in `workers/api/test/flags.test.ts` ("F") and `workers/api/smoke-test/smoke.test.mjs` ("S").
+
+| E | How | Test |
+| --- | --- | --- |
+| 1 | 14 failure modes give `false` with reason `ERROR`; the next good answer is used, with a second request | F `fail closed (criterion 1) > returns the default and caches nothing on …`; `distrusts every flag of a response with errorsWhileComputingFlags, and caches none`; `gives up after 300 ms`; S `gives up on a slow PostHog and answers with the flag off` (real `fetch` and abort) |
+| 2 | 30 s TTL, injected clock | F `cache bound (criterion 2) > reuses a value for less than 30 seconds, then re-evaluates`; `does not extend an entry's life when it is read`; `serves no stale true when re-evaluation fails` |
+| 3 | API only, see Differences | F `flags cannot change security or authorization (criterion 3, API) > is identical with the flag on, off, PostHog unavailable and quota-limited` |
+| 4 | Exact body and headers; one request, no events | F `sends only token, flag key and distinct id for …`; `maps the key label … to …`; S `sends PostHog no header or field taken from the caller` (headers as seen leaving `workerd`) |
+| 5 | The existing allowlist guard covers it; added the real client path as a fixture | `scripts/deploy-guard.test.sh`: `header module: import { isFlagEnabled } from "../../api/src/flags";` → "imports the flag client". `HEADER_MODULE` does not exist until Task B. |
+| 7 | Removal task filed | `work/tasks/T-0015-remove-spectral-example/contract.md` (`work-check lint`; a record, not a behaviour test) |
+
+### 2. Criterion 6: what the smoke prints
+
+With the flag off (or not yet created, or PostHog failing):
+
+```text
+smoke: ok: healthz
+smoke: flag spectral-example for guest: off
+smoke: ok: healthz as e2e
+smoke: flag spectral-example for e2e: off
+```
+
+After `scripts/agent-flags create spectral-example` and `scripts/agent-flags target spectral-example e2e`:
+
+```text
+smoke: ok: healthz
+smoke: flag spectral-example for guest: off
+smoke: ok: healthz as e2e
+smoke: flag spectral-example for e2e: on
+```
+
+The other lines are unchanged and both runs end `smoke: PASS`. A second run means re-running the deploy workflow for the current `main` commit. Allow for the 30 s cache plus PostHog's propagation.
+
+### 3. Criterion 8 (R-0003)
+
+Revision 6.2: §8 decision 13 now says a valid mistaken `true` enables the feature; the billing wording in §6 item 4 and the total row is conditional on a $0 limit; §6 records the paid flag tier ($0.0001 per request from 1M to 2M, lower above) citing https://posthog.com/pricing, retrieved 2026-12-04; Q9 is closed.
+
+### 4. Criterion 9 (key scope)
+
+Not part of this PR. The founder or executive confirms it from the key's scope display (`feature_flag:write` only, project 27169 only).
+
+### 5. `scripts/agent-flags`
+
+`scripts/agent-flags.test.sh`, with a stubbed `curl`, fixture key files, and `HOME` and `SPECTRAL_POSTHOG_KEY_FILE` inside a temporary directory:
+
+- **Key never printed:** every run checks output and `curl` argv; cases include HTTP errors, truncation, `curl` failure and success output that echo the key, broken files and `bash -x`.
+- **`create` always off:** `create sends active false and 0%`, `create that came back on is an error`, `create takes no option …`.
+- **Other projects refused:** `--project other`, `--project=other`, `key file project …`, `key file without project_id`.
+- **Unprefixed keys refused:** `create …`, `target|rollout|delete unprefixed`.
+- **Verbs:** `verb '…'`.
+- **Executive's added rules:** `key file host …`, `key file without host`, `key file mode …`, `symlink to a readable key file`.
+
+Every refusal also asserts that nothing was sent.
+
+### 6. The Worker never throws because of flags
+
+F `the gated behaviour on /healthz > answers 200 without it on …` runs all 14 modes through the Worker; `isFlagEnabled` also catches everything.
+
+### 7. CI
+
+See below. GitHub results are reported on the PR.
+
+## How to verify
+
+```sh
+npm ci --ignore-scripts && npm run check && npm test
+bash scripts/agent-flags.test.sh
+bash scripts/deploy-guard.test.sh
+scripts/ci-local
+```
+
+`scripts/ci-local` at `9a3eba0` (the code commit; later commits touch only task records):
+
+```text
+agent-flags.test: 128 passed, 0 failed
+agent-identity tests (bash 5.3.20(1)-release): 203 checks passed, 0 failed
+ci-local tests (bash 5.3.20(1)-release): 155 checks passed, 0 failed
+deploy-guard.test: 269 passed, 0 failed
+deploy-preflight.test: 10 passed, 0 failed
+deploy-rollback.test: 14 passed, 0 failed
+fresh.test: 8 passed, 0 failed
+work-check tests (bash 5.3.20(1)-release): 168 checks passed, 0 failed
+ Test Files  4 passed (4)
+      Tests  111 passed (111)
+-- PASS: 1 lint (default bash)
+-- PASS: 2 tests (default bash)
+-- N/A: 3 lint and tests (/bin/bash 3.x)
+-- PASS: 4 shellcheck
+-- PASS: 5 contract-diff
+-- PASS: 6 deploy guard
+-- PASS: 7 node (npm ci, check, test)
+-- PASS: 8 workflow YAML
+ci-local: PASS
+```
+
+Mutation check: 43 hand-written mutations of `flags.ts`, `http.ts`, `agent-flags` and `scripts/smoke` (each fail-closed rule, timeout, redirect, TTL, cache key, identifier filter, request shape, each refusal, redaction) were each run against the relevant suite: 43 killed. A first pass found two survivors (`redirect: "manual"` and redact-before-truncate); both tests were fixed.
+
+## Differences from R-0003
+
+1. **Task E criterion 3 is met for the API only.** There is no viewer (contract non-goal), so no viewer header set and no link resolution exist. "Identical 404s for unknown and revoked links" cannot be tested yet; the matrix covers 401s, an unknown artifact id and an unrouted `/a/…` path. **Task B must extend the matrix to the viewer.**
+2. **The request has two fields beyond token, flag key and distinct id.** `person_properties: {distinct_id}` repeats the same id, so a `distinct_id` condition can match a person PostHog has never seen. `geoip_disable: true` is §3.5's GeoIP setting.
+
+## Limitations and follow-ups
+
+- **Not verified against live PostHog:** the `/flags` request fields, targeting by `distinct_id`, and the management API shapes (written from PostHog's docs and the observed `posthog-node` request). They fail closed or fail loudly. Criterion 6 is the first real check; if `e2e` stays `off` after targeting, suspect the targeting condition.
+- **Not verified with wrangler's deploy bundler** (agents cannot run it): that `node:events` and `async_hooks` resolve. If they did not, `wrangler deploy` would fail in the pipeline before replacing the live version.
+- `/healthz` is public and now asks PostHog. Successful answers are cached 30 s per isolate and distinct id; during a PostHog failure or quota limit every request retries and can take up to 300 ms longer. Anyone can therefore generate some billable flag requests (R-0003 §6 limits apply).
+- `agent-flags` guards against accidental disclosure, not a hostile caller: whoever controls `PATH` controls which `curl` receives the key. The harness permissions are that boundary.
+- `target` replaces all release conditions. `rollout` accepts only 100 or 0, since guests share one id. `list` reads one page of 200.
+- `FLAG_NOT_FOUND` (a deleted or not-yet-created flag) is not cached, so it asks PostHog every time. This is what R-0003 requires.
+
+## Proposals
+
+- Executive: add the viewer half of Task E criterion 3 to Task B's contract.
+- Confirm that T-0015 is the right ID and status for the removal task.
