@@ -160,3 +160,38 @@ A restricted `PATH` for these needs, among the usual tools, `curl`, `dd`, `opens
 - Add a task before the first SDK upgrade: multiple versions in `vendor-sdk`, core and tests.
 - The harness text-deny rules (`*wrangler* deploy*`) again rejected two shell commands that only wrote files. The write tool is also denied outside the project, so the `$TMPDIR` scratch root cannot be written with it.
 - A shared `scripts/safe-path` for LES-010 would save each task rebuilding the tool list.
+
+## Round 2
+
+Verification round 1 failed on B1 (literal encoded references were accepted) and B2 (CORP on the API went undetected). Both are fixed as classes. This section supersedes the publish-check statements above (criterion 2, "It can refuse prose", and the first Limitations bullet).
+
+### B1: normalise, then allowlist (`packages/core/src/sdk.ts`)
+
+- **Normalise:** every numeric HTML character reference and every named one that stands for an ASCII character, then percent-escapes, until stable; still changing after five rounds is refused. Backslashes and repeated slashes become one slash. The text is read as written and as a URL parser reads it (tabs and newlines dropped; `.` and `..` resolved).
+- **Allowlist:** names match in any case. Every `ui-sdk/web` must be followed by `@0.1.0-beta.23/`, and every `_sdk/` path segment by `@ui-sdk/web@0.1.0-beta.23/`. Anything else is refused.
+- **Version case** is still compared exactly (not lowercased), which is stricter than asked: our paths are case-sensitive.
+- **Error docs:** the error message, both READMEs and the source say that script-assembled URLs are not checked and the CSP is the control. JavaScript and CSS character escapes are also out of scope.
+- **Behaviour change, stricter than round 1:** prose or an import specifier naming the package without version and slash is now refused, as are `@ui-sdk/web-extras` (it contains the name), the served version followed by anything but `/`, and any other `…/_sdk/` path, on any host.
+- **Tests** (`sdk.test.mjs`): the reviewer's two inputs; 21 generated encodings (percent, double and triple percent, decimal, hex and named references, references to `%`, encoded references, tab/newline/CR literal and encoded, case), each applied to single characters and to whole names, for another version and for a range, with the served reference as a control; each encoding, all mixed together and a double reference over HTTP **and** MCP.
+
+### B2: SDK-only headers, derived from `_headers`
+
+SDK-only = what the `/_sdk/*` block sends that the viewer's header set does not: ACAO and CORP (by name), and the file sandbox CSP and public cache lifetime (by value, as the names are shared). Nothing is listed by hand.
+
+| Place | Check |
+| --- | --- |
+| Tests | `test/sdk-only.ts` derives the set. `sdk-only.test.mjs` checks every route and status of both Workers (200, 201, 400, 401, 404, 405, 413, 500, `/_sdk/` errors), with a real SDK file as a control. The API suite's shared `call` checks every response too. |
+| `scripts/smoke` | The shared check derives the set from `assets/_headers` and applies it to every response outside `/_sdk/`; the two missing-path probes check it too. Fixtures: CORP on an API response, a viewer 404, `/a/` 200 and a missing SDK path; the shared-name values; CORP on each of the 15 responses (except the SDK file itself). |
+| `scripts/deploy-guard` | A header can be set statically in source, so no source under `workers/*/src` or `packages/*/src` may contain an SDK-only name or value. A lint only: an assembled name gets past it and is caught by the tests. |
+
+The smoke lines expected on the first deploy are unchanged.
+
+### Also
+
+The reviewer's two wording suggestions for R-0003 (§1.5 "except `/_sdk/*`", §6 "worst case") are applied.
+
+### Verification
+
+`scripts/ci-local` on `28cf616`, restricted `PATH`: `ci-local: PASS` (deploy-guard 417, vendor-sdk 60; 566 tests; 43 browser tests). The one later code change is a test fixture; GitHub results are on the PR.
+
+Mutations: 32 on a disposable copy (38 runs, all baselines passing), including the reviewer's CORP cases injected into the real sources. One survived (`_sdk` matched case-sensitively); a fixture was added and that mutation then failed the suite. No other survivors.

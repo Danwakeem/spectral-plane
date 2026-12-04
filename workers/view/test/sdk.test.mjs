@@ -392,6 +392,7 @@ describe("publishing refuses SDK versions that are not served (HTTP and MCP)", (
     ["a parent segment in the name", `${CDN}@ui-sdk/x/../web@0.0.1/x.js`],
     ["another package under /_sdk/", "/_sdk/@ui-sdk/core@0.1.0-beta.23/x.js"],
     ["a relative _sdk/ path", "_sdk/other/x.js"],
+    ["an upper-case _sdk/ path to something else", "/_SDK/Other/x.js"],
     ["encoding deeper than the bound", `/%${"25".repeat(8)}41`],
     ["a served and an unserved one", `${FILE}"></script><script src="${CDN}@ui-sdk/web@0.0.1`],
   ])("rejects %s", async (_name, src) => {
