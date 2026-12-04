@@ -1,8 +1,15 @@
 // R-0003 §7 Task E. Runs in workerd; PostHog is stubbed at the global fetch.
-import { OpenFeature } from "@openfeature/server-sdk";
+import { ErrorCode, OpenFeature } from "@openfeature/server-sdk";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { FLAGS_URL, FLAG_TTL_MS, PostHogFlagsProvider, flagDistinctId, resetFlags } from "../src/flags";
-import { call, headers, httpPublish, KEY, migrate, tool } from "./helpers";
+import {
+  FLAGS_URL,
+  FLAG_TTL_MS,
+  PostHogFlagsProvider,
+  flagDistinctId,
+  isFlagEnabled,
+  resetFlags,
+} from "../src/flags";
+import { call, env, headers, httpPublish, KEY, migrate, tool } from "./helpers";
 
 type Stub = (url: string, init: RequestInit) => Response | Promise<Response>;
 
@@ -23,19 +30,25 @@ const quota: Stub = () => answer({ [FLAG]: true }, { quotaLimited: ["feature_fla
 const hang: Stub = (_url, init) =>
   new Promise((_resolve, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason)));
 
-const FAILURES: [string, Stub][] = [
+const FAILURES: [string, Stub, ErrorCode?][] = [
   ["a timeout", hang],
   ["a network error", unavailable],
   ["a synchronous fetch error", () => { throw new Error("boom"); }],
-  ["a 500 with a flag-shaped body", () => new Response(JSON.stringify({ flags: { [FLAG]: { enabled: true } }, errorsWhileComputingFlags: false }), { status: 500 })],
-  ["a 429", () => new Response("slow down", { status: 429 })],
-  ["a redirect", () => new Response(null, { status: 302, headers: { Location: "https://elsewhere.example/" } })],
+  // Only the status says these are bad: each body would otherwise turn the flag on.
+  ...[300, 302, 400, 401, 403, 404, 429, 500, 503].map(
+    (status): [string, Stub] => [
+      `a ${status} with a flag-shaped body`,
+      () => new Response(JSON.stringify({ flags: { [FLAG]: { enabled: true } }, errorsWhileComputingFlags: false }), { status }),
+    ],
+  ),
   ["malformed JSON", () => new Response('{"flags":{"spectral-example":{"enabled":true}', { status: 200 })],
   ["a null body", () => Response.json(null)],
   ["no flags object", () => Response.json({ errorsWhileComputingFlags: false })],
-  ["a non-boolean value", () => Response.json({ flags: { [FLAG]: { enabled: "true" } }, errorsWhileComputingFlags: false })],
-  ["an unknown flag", () => answer({ [OTHER]: true })],
+  ["a non-boolean value", () => Response.json({ flags: { [FLAG]: { enabled: "true" } }, errorsWhileComputingFlags: false }), ErrorCode.PARSE_ERROR],
+  ["an unknown flag", () => answer({ [OTHER]: true }), ErrorCode.FLAG_NOT_FOUND],
   ["a quotaLimited response", quota],
+  ["an empty quotaLimited list", () => answer({ [FLAG]: true }, { quotaLimited: [] })],
+  ["a null quotaLimited", () => answer({ [FLAG]: true }, { quotaLimited: null })],
   ["errorsWhileComputingFlags: true", () => answer({ [FLAG]: true, [OTHER]: true }, { errorsWhileComputingFlags: true })],
   ["no errorsWhileComputingFlags field", () => Response.json({ flags: { [FLAG]: { enabled: true } } })],
 ];
@@ -105,6 +118,102 @@ describe("fail closed (criterion 1)", () => {
     stub = on;
     expect(await flags("").value()).toBe(false);
     expect(sent).toHaveLength(0);
+  });
+});
+
+// The provider's own contract, without the OpenFeature client's fallbacks around it.
+describe("PostHogFlagsProvider", () => {
+  const provider = (token: string | undefined = "phc_test", now?: () => number) => new PostHogFlagsProvider(token, now);
+  const context = { targetingKey: "e2e" };
+
+  it.each(FAILURES)("resolves to the caller's default with an error on %s", async (_name, failure, code) => {
+    stub = failure;
+    for (const defaultValue of [true, false]) {
+      await expect(provider().resolveBooleanEvaluation(FLAG, defaultValue, context)).resolves.toEqual({
+        value: defaultValue,
+        reason: "ERROR",
+        errorCode: code ?? ErrorCode.GENERAL,
+      });
+    }
+  });
+
+  it.each([
+    ["no targeting key", "phc_test", {}, ErrorCode.TARGETING_KEY_MISSING],
+    ["an empty targeting key", "phc_test", { targetingKey: "" }, ErrorCode.TARGETING_KEY_MISSING],
+    ["no token", "", context, ErrorCode.PROVIDER_NOT_READY],
+  ])("asks nothing and resolves to the default with %s", async (_name, token, ctx, errorCode) => {
+    stub = on;
+    for (const defaultValue of [true, false]) {
+      expect(await provider(token).resolveBooleanEvaluation(FLAG, defaultValue, ctx)).toEqual({
+        value: defaultValue,
+        reason: "ERROR",
+        errorCode,
+      });
+    }
+    expect(sent).toHaveLength(0);
+  });
+
+  it("reports where a value came from", async () => {
+    stub = on;
+    const p = provider();
+    expect(await p.resolveBooleanEvaluation(FLAG, false, context)).toEqual({ value: true, reason: "TARGETING_MATCH" });
+    expect(await p.resolveBooleanEvaluation(FLAG, false, context)).toEqual({ value: true, reason: "CACHED" });
+  });
+
+  it("supports boolean flags only", async () => {
+    const p = provider();
+    const refused = (value: unknown) => ({ value, reason: "ERROR", errorCode: ErrorCode.TYPE_MISMATCH });
+    expect(await p.resolveStringEvaluation(FLAG, "d")).toEqual(refused("d"));
+    expect(await p.resolveNumberEvaluation(FLAG, 7)).toEqual(refused(7));
+    expect(await p.resolveObjectEvaluation(FLAG, { d: 1 })).toEqual(refused({ d: 1 }));
+    expect(sent).toHaveLength(0);
+  });
+
+  it("bounds the whole request with a signal of exactly 300 ms", async () => {
+    const controller = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+    stub = hang;
+    const pending = provider().resolveBooleanEvaluation(FLAG, false, context);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(timeout.mock.calls).toEqual([[300]]);
+    expect(sent[0]!.init.signal).toBe(controller.signal);
+    controller.abort();
+    expect(await pending).toMatchObject({ value: false, reason: "ERROR" });
+  });
+
+  it("releases the body of a refused response", async () => {
+    const cancel = vi.fn();
+    stub = () => new Response(new ReadableStream({ cancel }), { status: 503 });
+    await provider().resolveBooleanEvaluation(FLAG, false, context);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("ages an entry from when it was requested, not when the answer arrived", async () => {
+    let now = 0;
+    const p = provider("phc_test", () => now);
+    stub = () => {
+      now += 10_000; // a slow answer
+      return answer({ [FLAG]: true });
+    };
+    await p.resolveBooleanEvaluation(FLAG, false, context);
+    stub = off;
+    now = FLAG_TTL_MS;
+    expect((await p.resolveBooleanEvaluation(FLAG, false, context)).value).toBe(false);
+  });
+});
+
+describe("isFlagEnabled", () => {
+  it("is off, not an error, if the OpenFeature client itself fails", async () => {
+    vi.spyOn(OpenFeature, "getClient").mockImplementation(() => {
+      throw new Error("boom");
+    });
+    await expect(isFlagEnabled(env, FLAG, null)).resolves.toBe(false);
+  });
+
+  it("keeps one provider, so its cache outlives a request", async () => {
+    stub = on;
+    expect([await isFlagEnabled(env, FLAG, null), await isFlagEnabled(env, FLAG, null)]).toEqual([true, true]);
+    expect(sent).toHaveLength(1);
   });
 });
 
@@ -186,6 +295,8 @@ describe("identifiers sent to PostHog (criterion 4)", () => {
     ["agent:", "guest"],
     ["agent:a b", "guest"],
     ["e2e-other", "guest"],
+    ["xe2e", "guest"],
+    ["not agent:claude", "guest"],
   ])("maps the key label %s to %s", (label, distinctId) => {
     expect(flagDistinctId({ label })).toBe(distinctId);
   });

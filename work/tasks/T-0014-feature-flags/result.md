@@ -153,3 +153,59 @@ Mutation check: 43 hand-written mutations of `flags.ts`, `http.ts`, `agent-flags
 
 - Executive: add the viewer half of Task E criterion 3 to Task B's contract.
 - Confirm that `proposed` is the right status for the removal task T-0016 (numbered T-0016 because another branch holds the preceding ID).
+
+## Round 2
+
+Round 1 verdict: `fail` (PR #29 comment 7414981174). All three blocking issues are fixed. Counts here supersede the earlier ones (CLI checks 128 → 381, Vitest 111 → 161).
+
+### 1. Ambiguous key files (class: the whole file is judged at once)
+
+`scripts/agent-flags` now reads the file once, in one `jq --stream` run. The token stream must be exactly four events whose first three paths are `personal_api_key`, `project_id` and `host`, so a second document, a duplicate key, an extra or missing key, or a nested value is refused. Project, host and key type and characters are checked on that same object, and the key is emitted only from it. NUL bytes are turned into a control byte first, because `jq` stops at a NUL: a fixture with `\0{}` after a good object was accepted before that.
+
+Generated fixtures in `scripts/agent-flags.test.sh` (each asserts refusal and no `curl` call): wrong `project_id` values; wrong `host` values; wrong key types and shapes (including a trailing newline); each member missing, renamed, duplicated or nested; non-object documents; wrong-project and wrong-host objects followed or preceded by approved metadata, with three separators; trailing documents; trailing garbage; truncation; NUL. Member order and whitespace are still accepted.
+
+### 2. Surviving mutations, and the tests that now catch them
+
+Worker tests are in `workers/api/test/flags.test.ts`; "CLI" names are check labels in `scripts/agent-flags.test.sh`. Each mutation was applied alone and the named tests failed.
+
+| Mutation (from verification.md) | Caught by |
+| --- | --- |
+| Timeout 300 → 600 ms | `PostHogFlagsProvider > bounds the whole request with a signal of exactly 300 ms` (spies `AbortSignal.timeout`, asserts `[300]` and that `fetch` gets that signal) |
+| Provider `catch` throws | `PostHogFlagsProvider > resolves to the caller's default with an error on …` (7 fail) |
+| `catch` returns `true` with `ERROR` | same tests (called with defaults `true` and `false`) |
+| Missing flag returns `true` with `ERROR` | `… with an error on an unknown flag` |
+| Missing targeting-key check removed | `PostHogFlagsProvider > asks nothing and resolves to the default with no targeting key` / `an empty targeting key` |
+| `--project` without a value | CLI `arity: --project` |
+| `list` arity | CLI `arity: list extra` |
+| `delete`/`create` arity | CLI `create takes no option …`, `arity: delete …` |
+| `target` arity | CLI `arity: target`, `arity: target spectral-a` |
+| `rollout` arity | CLI `arity: rollout …` |
+| Mode inspection failure proceeds | CLI `find fails` |
+| `jq`, `curl`, `find` preflights removed | CLI `without jq`, `without curl`, `without find` |
+| `find -H` removed | CLI `a symlink is judged by its target's mode` (the mutant refuses a symlink to a 0600 file) |
+| Metadata taken from another document | CLI `key file: documents …` and the other shape fixtures |
+
+### 3. My sweep
+
+Generated mutants: every non-comment line of `flags.ts` and `agent-flags` deleted one at a time, each `if (…) return` and `|| die` / `|| bad_usage` / `die` disabled, plus operator and constant changes to every condition. Worker mutants ran against `npm test`; CLI mutants against `agent-flags.test.sh`.
+
+Further gaps found and closed:
+
+- A non-2xx check weakened to `>= 500` survived: only the 500 case had a flag-shaped body. Now generated for 300, 302, 400, 401, 403, 404, 429, 500 and 503.
+- `--project=27169` was never tried (`--project=27169 is accepted`).
+- Also now asserted: error codes and reasons, the non-boolean resolvers, one provider per isolate, `isFlagEnabled` when the client throws, TTL counted from the request time, body release on non-2xx, key absent from `curl`'s environment (`bash -a`, an exported `key`), `--proto`, `--max-time`, lookup and `list` edge cases.
+- Dead code that no test could catch was removed (`pipefail`, three unused initialisers, a redundant regex check on the key).
+
+Final sweep: `flags.ts` 129 of 142 killed by Vitest; `agent-flags` 231 of 243. The 25 survivors:
+
+| Survivors | Why they stay |
+| --- | --- |
+| 11 type-only lines in `flags.ts` | Each fails `npm run check` (verified one by one) |
+| `readonly runsOn = "server"` | OpenFeature metadata; no behaviour change |
+| Delete the `return` inside `if (!response.ok)` | Equivalent: the body is cancelled just above, so parsing it fails and resolves to the same default and error code |
+| `set -u`, the last `;;` | Defensive or optional syntax; no behaviour change |
+| 10 `--help` text lines | Documentation; only part of the text is asserted |
+
+### Also
+
+R-0003 §9 Q7 is closed with the `workerd` evidence (reviewer suggestion).

@@ -5,7 +5,6 @@
 set +xv # never trace a line that holds the key, even under 'bash -x'
 set +a
 set -u
-set -o pipefail
 
 PROJECT_ID=27169
 HOST=https://us.posthog.com # the private API; the Worker evaluates on us.i.posthog.com
@@ -79,7 +78,6 @@ case $verb in
   *) die "refused: verbs are list, create, target, rollout and delete" ;;
 esac
 
-flag=''
 if [ "$verb" != list ]; then
   flag=$1
   shift
@@ -103,22 +101,40 @@ command -v find >/dev/null 2>&1 || die "find not found"
 [ -f "$KEY_FILE" ] || die "no key file (see --help)"
 exposed=$(find -H "$KEY_FILE" -prune \( -perm -040 -o -perm -004 \) -print) || die "cannot check the key file's mode"
 [ -z "$exposed" ] || die "refused: the key file is group- or world-readable (chmod 600 it)"
-# jq's own messages can quote the file, so they are discarded.
-key=$(jq -er '.personal_api_key | strings' "$KEY_FILE" 2>/dev/null) ||
-  die "the key file is not JSON with a string \"personal_api_key\""
-# The characters allowed here cannot escape the curl config line below.
-[[ $key =~ ^phx_[A-Za-z0-9_-]+$ ]] || die "the key file does not hold a PostHog personal API key"
-jq -e --argjson id "$PROJECT_ID" '.project_id == $id' "$KEY_FILE" >/dev/null 2>&1 ||
-  die "refused: the key file's project_id is not $PROJECT_ID"
-# The request always goes to $HOST; a file that says otherwise is not for this tool.
-jq -e --arg host "$HOST" '.host == $host' "$KEY_FILE" >/dev/null 2>&1 ||
-  die "refused: the key file's host is not $HOST"
+# One read of the file, judged as a whole. The token stream shows what a plain
+# parse hides: a second document or a duplicate key adds events, so only a single
+# object with exactly these three scalar members has four. The key is emitted only
+# from the object whose project and host were checked. jq's own messages can quote
+# the file, so they are discarded.
+# jq stops at a NUL byte, so NULs become a control byte that it rejects anywhere.
+verdict=$(tr '\000' '\001' <"$KEY_FILE" 2>/dev/null | jq -rn --stream --argjson project "$PROJECT_ID" --arg host "$HOST" '
+  [inputs] as $events
+  | if ($events | length) != 4
+      or ([$events[0:3][] | .[0]] | sort) != [["host"], ["personal_api_key"], ["project_id"]]
+    then "shape"
+    else ($events[0:3] | map({key: .[0][0], value: .[1]}) | from_entries) as $file
+    | $file.personal_api_key as $key
+    | if $file.project_id != $project then "project"
+      elif $file.host != $host then "host"
+      # No regex anchors: "$" would let a trailing newline through. These
+      # characters cannot escape the curl config line below.
+      elif ($key | type == "string" and startswith("phx_") and length > 4
+            and gsub("[A-Za-z0-9_-]"; "") == "") | not then "key"
+      else "ok \($key)"
+      end
+    end' 2>/dev/null) || die "the key file is not valid JSON"
+case $verdict in
+  'ok '*) key=${verdict#ok } ;;
+  project) die "refused: the key file's project_id is not $PROJECT_ID" ;;
+  host) die "refused: the key file's host is not $HOST" ;;
+  key) die "refused: the key file does not hold a PostHog personal API key" ;;
+  *) die "refused: the key file must be one JSON object with exactly personal_api_key, project_id and host" ;;
+esac
 
 redact() { printf '%s' "${1//"$key"/[redacted]}"; }
 say() { printf '%s\n' "$(redact "$1")"; }
 
 # api METHOD SUFFIX [JSON]: sets $body, or exits.
-body=''
 api() {
   local method=$1 suffix=$2 args=() out status
   [ $# -lt 3 ] || args=(-H 'Content-Type: application/json' --data "$3")
@@ -136,7 +152,6 @@ api() {
 }
 
 # flag_id: sets $id for the live flag whose key is exactly $flag.
-id=''
 flag_id() {
   api GET "?search=$flag&limit=200"
   id=$(jq -r --arg key "$flag" \
