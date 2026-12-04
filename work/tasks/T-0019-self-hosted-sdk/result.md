@@ -195,3 +195,43 @@ The reviewer's two wording suggestions for R-0003 (§1.5 "except `/_sdk/*`", §6
 `scripts/ci-local` on `28cf616`, restricted `PATH`: `ci-local: PASS` (deploy-guard 417, vendor-sdk 60; 566 tests; 43 browser tests). The one later code change is a test fixture; GitHub results are on the PR.
 
 Mutations: 32 on a disposable copy (38 runs, all baselines passing), including the reviewer's CORP cases injected into the real sources. One survived (`_sdk` matched case-sensitively); a fixture was added and that mutation then failed the suite. No other survivors.
+
+## Round 3
+
+Round 2 failed on one gap in B1: `..` after a segment holding a space, a quote or `%20` was not resolved. This supersedes Round 2's description of dot-segment handling.
+
+### Approach
+
+**Not the `URL` parser on candidates; the standard's dot-segment rule applied to any segment content** (the contract feedback's stated minimum), with the real `URL` parser as the test oracle. Why not `new URL` directly:
+
+- where a URL starts and ends in a document depends on the surrounding HTML, CSS or text, so candidates cannot be extracted reliably;
+- run over a longer stretch of text, it lets a later `..` remove an earlier bad reference from the result.
+
+`refusedOnceResolved` in `packages/core/src/sdk.ts`:
+
+- segments are split on `/` only, so spaces, tabs (dropped first), quotes, `<` and backticks are ordinary content;
+- `.`, `..` and their `%2e` forms are recognised as the standard does; backslashes are separators;
+- it runs **before** percent-decoding, so `%2F`, `%3F` and `%23` stay inside a segment (decoding first was a second way past), and again after decoding, as a server might read;
+- each segment is judged as it joins the path, so a later `..` cannot hide it; cost is linear in the document;
+- under `_sdk/` only `@ui-sdk/web@0.1.0-beta.23/` is allowed on resolved paths too.
+
+`?` and `#` are not treated as ending a path: this only refuses more.
+
+### Tests (`sdk.test.mjs`, "dot segments after any segment content")
+
+- Both reviewer inputs, and each with a tab, double and single quote, `<`, `>`, backtick, `%20`, `%2F`, `%3F`, `%23` and a quote reference in the preceding segment: HTTP **and** MCP.
+- A later `..` (inside and outside the URL), encoded and referenced dots, backslashes, empty segments, server-side-only decoding, leaving the package but not `/_sdk/`.
+- Controls that are accepted.
+- Differential: seeded generated paths; every one that `new URL()` resolves to another version (over 500) is refused.
+- A 1 MiB document built to repeat work finishes quickly.
+
+### Verification
+
+`scripts/ci-local` on `f65cc8c`, restricted `PATH`: `ci-local: PASS` (deploy-guard 417, vendor-sdk 60; 605 tests; 43 browser tests). GitHub results are on the PR.
+
+Mutations (disposable copy, baseline passing): 15, including round 2's behaviour restored. Three survived at first: two lacked fixtures (added), and the `?`/`#` split protected nothing (removed). The remaining 14 are all killed.
+
+### Limitations
+
+- The check is still a help, not a control; script-assembled URLs and JavaScript or CSS escapes are out of scope.
+- **CPU time on Workers is not measured.** In local Node, 1 MiB inputs took 60 to 460 ms in the whole check. A very large publish could exceed the Workers CPU limit and fail; this applies to authenticated publishers only.
