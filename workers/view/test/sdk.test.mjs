@@ -721,6 +721,19 @@ describe("publish allows under /_sdk/ only the vendored files", () => {
     }
   });
 
+  // Only the first 2048 characters from "_sdk" are read: what they resolve to
+  // must not stand for the whole.
+  it("refuses a longer path whose first 2048 characters resolve to a vendored file", () => {
+    const head = `${SDK.slice(1)}/browser/`;
+    const room = 2048 - head.length - "web.js".length;
+    const pad = room % 2 ? `x/../${"./".repeat((room - 5) / 2)}` : "./".repeat(room / 2);
+    const atLimit = `/${head}${pad}web.js`;
+    expect(atLimit).toHaveLength(2049);
+    expect(new URL(atLimit, VIEW_ORIGIN).pathname).toBe(FILE);
+    expect(usesUnservedSdk(atLimit)).toBe(false);
+    expect(usesUnservedSdk(`${atLimit}x`)).toBe(true);
+  });
+
   it("judges 1 MiB of vendored and near-vendored references in a few seconds", () => {
     const started = performance.now();
     expect(usesUnservedSdk(`<script src="${FILE}"></script>`.repeat(10_000))).toBe(false);
