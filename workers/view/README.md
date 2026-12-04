@@ -38,7 +38,14 @@ One exactly pinned version of [`@ui-sdk/web`](https://ui-sdk.dev) is served from
 <script type="module" src="/_sdk/@ui-sdk/web@0.1.0-beta.23/browser/web.js"></script>
 ```
 
-Publishing refuses HTML that names the package at any other version, or in a URL with no version (`packages/core/src/sdk.ts`). It is a help to publishers, not a control: it does not see a URL assembled by script, or one written with JavaScript or CSS character escapes. The CSP is what blocks scripts from elsewhere, a CDN copy of the served version included.
+**Publish check** (`packages/core/src/sdk.ts`). The HTML is normalised first: HTML character references and percent-escapes are decoded until nothing changes (refused if still changing after a few rounds), backslashes and repeated slashes become one slash, and it is read both as written and as a URL parser would (tabs and newlines dropped, `.` and `..` resolved). Names are matched in any case. Then publishing is refused unless:
+
+- every `ui-sdk/web` is followed by `@0.1.0-beta.23/`, and
+- every `_sdk/` path is followed by `@ui-sdk/web@0.1.0-beta.23/`.
+
+This applies to the whole document, so prose that mentions the package or `/_sdk/` without the version and slash is refused too. The error says which version to use.
+
+It is a help to publishers, not a control. **Out of scope:** URLs assembled by script, and JavaScript or CSS character escapes. The viewer's CSP is the control: it blocks scripts from anywhere else, a CDN copy of the served version included.
 
 **Serving.** `run_worker_first` is on. Asset serving alone would answer a differently encoded path (`%40` for `@`, `%77`, `//`, `%5F`, `%2F`) with a `307`, so `sdkFile` in `src/index.ts` passes through only a `pathname` that exactly equals an entry of the generated `src/sdk-files.ts`, and everything else gets the 404. Never make that match looser: **this is the only response without the viewer's security headers.** Its headers come from `assets/_headers`:
 
@@ -49,6 +56,8 @@ Content-Security-Policy: sandbox; default-src 'none'
 Cache-Control: public, max-age=31536000, immutable
 X-Content-Type-Options: nosniff
 ```
+
+**SDK-only headers.** Whatever that block sends that the viewer's own set does not (ACAO, CORP, the public cache lifetime, the file sandbox) belongs on SDK files alone. The list is derived from `assets/_headers`, never written by hand: tests check every route and status of both Workers (`test/sdk-only.ts`), `scripts/smoke` checks every response it fetches outside `/_sdk/`, and `scripts/deploy-guard` refuses a Worker source that names one.
 
 Dot segments and backslashes are resolved by the runtime's URL parser before the Worker sees them, so `…/x/../web.js` is served as `web.js`.
 

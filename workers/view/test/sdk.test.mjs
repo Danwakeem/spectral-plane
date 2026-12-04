@@ -4,7 +4,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { SDK_VERSIONS } from "../../../packages/core/src/sdk.ts";
+import { SDK_VERSIONS, usesUnservedSdk } from "../../../packages/core/src/sdk.ts";
 import { SDK_FILES } from "../src/sdk-files.ts";
 import viewer from "../src/index.ts";
 import { KEY, startWorkers, VIEW_ORIGIN } from "./workers.mjs";
@@ -382,6 +382,17 @@ describe("publishing refuses SDK versions that are not served (HTTP and MCP)", (
     ["named entities", `${CDN}&commat;ui-sdk&sol;web&commat;0&period;0.1`],
     ["backslashes", "https:\\\\cdn.jsdelivr.net\\npm\\@ui-sdk\\web@0.0.1"],
     ["a doubled slash", `${CDN}@ui-sdk//web@0.0.1`],
+    ["the reviewer's TAB reference", "/_sdk/@ui-sdk/w&#9;eb@0.1.0-beta.24/browser/web.js"],
+    ["the reviewer's range", `${CDN}@ui-sdk/web@0.1.0-beta.23%20%7C%7C%200.1.0-beta.24/browser/web.js`],
+    ["a literal range", `${CDN}@ui-sdk/web@0.1.0-beta.23 || 0.1.0-beta.24/browser/web.js`],
+    ["no slash after the version", `${CDN}@ui-sdk/web@0.1.0-beta.23`],
+    ["a query after the version", `${CDN}@ui-sdk/web@0.1.0-beta.23?x=/`],
+    ["dot segments to another version", `${FILE}/../../../web@0.0.1/browser/web.js`],
+    ["a dot segment in the name", `${CDN}@ui-sdk/./web@0.0.1/x.js`],
+    ["a parent segment in the name", `${CDN}@ui-sdk/x/../web@0.0.1/x.js`],
+    ["another package under /_sdk/", "/_sdk/@ui-sdk/core@0.1.0-beta.23/x.js"],
+    ["a relative _sdk/ path", "_sdk/other/x.js"],
+    ["encoding deeper than the bound", `/%${"25".repeat(8)}41`],
     ["a served and an unserved one", `${FILE}"></script><script src="${CDN}@ui-sdk/web@0.0.1`],
   ])("rejects %s", async (_name, src) => {
     const result = await http(script(src));
@@ -390,15 +401,103 @@ describe("publishing refuses SDK versions that are not served (HTTP and MCP)", (
   });
 
   it.each([
-    ["the package name in prose", "<p>Built with @ui-sdk/web, install @ui-sdk/web today.</p>"],
-    ["an import specifier", '<pre>import "@ui-sdk/web/popover"</pre>'],
-    ["the version ending a sentence", `<p>Uses @ui-sdk/web@${VERSION}.</p>`],
-    ["the version in parentheses", `<p>(@ui-sdk/web@${VERSION}), or '@ui-sdk/web@${VERSION}'</p>`],
-    ["an encoded served path", `<script src="${encoded(FILE)}"></script>`],
+    ["the served reference", `<script src="${FILE}"></script>`],
+    ["the served version in prose, with its slash", `<p>See @ui-sdk/web@${VERSION}/ for details.</p>`],
     ["a JSON-escaped served path", `<script>"${FILE.replaceAll("/", "\\/")}"</script>`],
-    ["another package", '<script src="https://cdn.example/npm/@ui-sdk/web-extras@1/x.js"></script>'],
-    ["a lone percent sign", "<p>100% sure, &#999999999; and %zz</p>"],
-  ])("accepts %s", async (_name, html) => {
+    ["a name that only ends in _sdk", '<script src="https://cdn.example/stripe_sdk/x.js"></script>'],
+    ["_sdk without a path", "<p>the _sdk folder</p>"],
+    ["a lone percent sign", "<p>100% sure, &#99999999; &#1114112; &bogus; and %zz</p>"],
+  ])("accepts %s on both", async (_name, html) => {
     expect((await http(html)).status).toBe(201);
+    expect((await mcp(html)).isError).toBe(false);
+  });
+});
+
+// Each way of writing a character, applied to chosen characters of a reference.
+const hex = (c) => c.charCodeAt(0).toString(16).padStart(2, "0");
+const percent = (c) => `%${hex(c)}`;
+const NAMES = { "@": "&commat;", "/": "&sol;", ".": "&period;", _: "&lowbar;" };
+const ENCODINGS = {
+  "percent, lower case": percent,
+  "percent, upper case": (c) => percent(c).toUpperCase(),
+  "double percent": (c) => `%25${hex(c)}`,
+  "triple percent": (c) => `%2525${hex(c)}`,
+  "decimal reference": (c) => `&#${c.charCodeAt(0)};`,
+  "decimal reference, zeros, no semicolon": (c) => `&#000${c.charCodeAt(0)}`,
+  "hex reference": (c) => `&#x${hex(c)};`,
+  "hex reference, upper case X": (c) => `&#X000${hex(c).toUpperCase()};`,
+  "named reference": (c) => NAMES[c] ?? c,
+  "reference to a percent sign": (c) => `&percnt;${hex(c)}`,
+  "percent-encoded reference": (c) => [...`&#${c.charCodeAt(0)};`].map(percent).join(""),
+  "reference to an encoded percent": (c) => `&#37;25${hex(c)}`,
+  "literal tab before": (c) => `\t${c}`,
+  "literal newline before": (c) => `\n${c}`,
+  "CRLF before": (c) => `\r\n${c}`,
+  "tab reference before": (c) => `&#9;${c}`,
+  "&Tab; before": (c) => `&Tab;${c}`,
+  "&NewLine; before": (c) => `&NewLine;${c}`,
+  "hex CR reference before": (c) => `&#xd;${c}`,
+  "percent-encoded tab before": (c) => `%09${c}`,
+  "upper case": (c) => c.toUpperCase(),
+};
+
+describe("the publish check reads encoded references", () => {
+  const REFERENCES = ["/_sdk/@ui-sdk/web@V/x.js", "https://cdn.jsdelivr.net/npm/@ui-sdk/web@V/x.js"];
+  const NAME = /_sdk\/|ui-sdk\/web@/g;
+  /** Every variant of a reference with one character of a name, or all of them, rewritten. */
+  function variants(reference, encode) {
+    const marked = new Set();
+    for (const match of reference.matchAll(NAME)) {
+      for (let i = match.index; i < match.index + match[0].length; i++) marked.add(i);
+    }
+    const write = (chosen) => [...reference].map((c, i) => (chosen(i) ? encode(c) : c)).join("");
+    return [...[...marked].map((at) => write((i) => i === at)), write((i) => marked.has(i))];
+  }
+
+  it.each(Object.keys(ENCODINGS))("%s: refuses another version and a range, wherever it is used", (name) => {
+    for (const reference of REFERENCES) {
+      for (const bad of ["0.1.0-beta.24", "0.1.0-beta.23 || 0.1.0-beta.24"]) {
+        for (const src of variants(reference.replace("V", bad), ENCODINGS[name])) {
+          expect(usesUnservedSdk(`<script src="${src}"></script>`), JSON.stringify(src)).toBe(true);
+        }
+      }
+      // The same rewriting of the served reference is accepted: the test can tell.
+      // A leading tab or newline inside "_sdk/" is also read as written, which is
+      // still the served path once dropped.
+      for (const src of variants(reference.replace("V", VERSION), ENCODINGS[name])) {
+        if (/[\t\r\n]|%09|&#9;|&Tab;|&NewLine;|&#xd;/.test(src)) continue;
+        // "@" with no semicolon before the version's "0" is character 640.
+        if (src.includes("&#000640")) continue;
+        expect(usesUnservedSdk(`<script src="${src}"></script>`), JSON.stringify(src)).toBe(false);
+      }
+    }
+  });
+});
+
+describe("encoded references are refused over HTTP and MCP", () => {
+  const auth = { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json" };
+  const publish = async (html) => {
+    const params = { name: "publish_artifact", arguments: { title: "enc", html } };
+    const [http, mcp] = await Promise.all([
+      fetch(`${workers.urls.api}/v1/artifacts`, { method: "POST", headers: auth, body: JSON.stringify(params.arguments) }),
+      fetch(`${workers.urls.api}/mcp`, {
+        method: "POST",
+        headers: { ...auth, Accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }),
+      }),
+    ]);
+    const text = await mcp.text();
+    const result = JSON.parse(text.startsWith("{") ? text : /^data: (.*)$/m.exec(text)[1]).result;
+    return [http.status, result.isError];
+  };
+  const whole = (encode) => "/_sdk/@ui-sdk/web@0.1.0-beta.24/x.js".replace(/[_@/.w]/g, encode);
+  const mixed = [...Object.values(ENCODINGS)];
+
+  it.each([
+    ...Object.entries(ENCODINGS).map(([name, encode]) => [name, whole(encode)]),
+    ["all of them mixed", [..."/_sdk/@ui-sdk/web@0.1.0-beta.24/x.js"].map((c, i) => mixed[i % mixed.length](c)).join("")],
+    ["double references", "/_sdk/&amp;#64;ui-sdk/web@0.1.0-beta.24/x.js"],
+  ])("%s", async (_name, src) => {
+    expect(await publish(`<script src="${src}"></script>`)).toEqual([400, true]);
   });
 });

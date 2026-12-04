@@ -45,13 +45,64 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/smoke.XXXXXX") || die "no temporary directory"
 trap 'rm -rf "$tmp"' EXIT
 (umask 077 && printf 'Authorization: Bearer %s\n' "$E2E_PUBLISH_KEY" >"$tmp/auth")
 
-# forbidden_headers PATH HEADER_FILE: true if the response has a header neither
-# Worker may send. Matched on the start of the name, whatever follows it. CORS is
-# allowed under /_sdk/ only (R-0003 §3.4); a cookie nowhere.
+# The header set, written out here so that smoke does not trust the Worker's own.
+sdk="$view_origin/_sdk/"
+security_headers=(
+  "content-security-policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' $sdk; style-src 'unsafe-inline' $sdk; img-src data: blob: $sdk; font-src data: $sdk; media-src data: blob:; connect-src 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; webrtc 'block'"
+  "referrer-policy: no-referrer"
+  "x-content-type-options: nosniff"
+  "x-robots-tag: noindex, nofollow"
+  "cache-control: no-store"
+  "cross-origin-opener-policy: same-origin"
+  "permissions-policy: camera=(), microphone=(), geolocation=(), usb=(), payment=(), clipboard-read=()"
+)
+
+# sdk_only: what assets/_headers adds for /_sdk/ that the set above does not
+# hold, derived rather than listed. "name" must be absent; "name: value" is a
+# shared name that must not carry the SDK's value.
+load_sdk_only() {
+  local line name value known shared
+  sdk_only=()
+  while IFS= read -r line; do
+    [[ $line =~ ^\ +([A-Za-z0-9-]+):\ (.*)$ ]] || continue
+    name=${BASH_REMATCH[1],,}
+    value=${BASH_REMATCH[2],,}
+    shared=''
+    for known in "${security_headers[@]}"; do
+      [ "${known%%:*}" != "$name" ] || shared=${known#*: }
+    done
+    if [ -z "$shared" ]; then
+      sdk_only+=("$name")
+    elif [ "${shared,,}" != "$value" ]; then
+      sdk_only+=("$name: $value")
+    fi
+  done <"$1"
+  [ "${#sdk_only[@]}" -gt 0 ]
+}
+
+# sdk_only_header HEADER_FILE: true if the response has one of them.
+sdk_only_header() {
+  local headers rule
+  headers=$(tr -d '\r' <"$1" | tr '[:upper:]' '[:lower:]')
+  for rule in "${sdk_only[@]}"; do
+    case $rule in
+      *': '*) grep "^${rule%%:*}:" <<<"$headers" | grep -qF -- "${rule#*: }" && return 0 ;;
+      *) grep -q "^${rule}[[:space:]]*:" <<<"$headers" && return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# forbidden_headers PATH HEADER_FILE: true if the response has a header it may
+# not. A cookie nowhere; outside /_sdk/, no CORS header (matched on the start of
+# the name, R-0003 §3.4) and nothing SDK-only.
 forbidden_headers() {
   grep -qiE '^set-cookie2?[[:space:]]*:' "$2" && return 0
-  [[ $1 != /_sdk/* ]] && grep -qiE '^access-control-' "$2"
+  [[ $1 != /_sdk/* ]] || return 1
+  grep -qiE '^access-control-' "$2" || sdk_only_header "$2"
 }
+
+load_sdk_only "$(dirname "$0")/../workers/view/assets/_headers" || die "no SDK-only header in assets/_headers"
 
 status=''
 # fetch LABEL BASE PATH [curl args...]: the only request this script makes, so
@@ -66,7 +117,7 @@ fetch() {
   status=$(curl --silent --max-time 20 -o "$tmp/body" -D "$tmp/headers" -w '%{http_code}' \
     -A 'spectral-plane-smoke/1' "$@" "$base$path" 2>/dev/null) || status=none
   if forbidden_headers "$path" "$tmp/headers"; then
-    die "$label: response carries a forbidden header (Access-Control-* or Set-Cookie)"
+    die "$label: response carries a forbidden header (Set-Cookie, Access-Control-* or SDK-only)"
   fi
 }
 
@@ -148,18 +199,6 @@ mcp_body
 check "MCP publish without a key is refused" '.result.isError == true and .result.structuredContent.error.code == "unauthorized"' "$tmp/mcp"
 
 # --- the viewer (R-0003 §1.5, Task B criterion 4) ---
-
-# The header set, written out here so that smoke does not trust the Worker's own.
-sdk="$view_origin/_sdk/"
-security_headers=(
-  "content-security-policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' $sdk; style-src 'unsafe-inline' $sdk; img-src data: blob: $sdk; font-src data: $sdk; media-src data: blob:; connect-src 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; webrtc 'block'"
-  "referrer-policy: no-referrer"
-  "x-content-type-options: nosniff"
-  "x-robots-tag: noindex, nofollow"
-  "cache-control: no-store"
-  "cross-origin-opener-policy: same-origin"
-  "permissions-policy: camera=(), microphone=(), geolocation=(), usb=(), payment=(), clipboard-read=()"
-)
 
 # view_request LABEL PATH [curl args...]: to the viewer, never with the key.
 view_request() {
@@ -260,7 +299,9 @@ sdk_missing() {
   view_request "$1" "$2"
   want "$1" 404
   view_headers "$1"
-  if grep -qiE '^access-control-' "$tmp/headers"; then die "$1: response carries a forbidden header (Access-Control-*)"; fi
+  if grep -qiE '^access-control-' "$tmp/headers" || sdk_only_header "$tmp/headers"; then
+    die "$1: response carries a forbidden header (Access-Control-* or SDK-only)"
+  fi
   no_location "$1"
   echo "smoke: ok: $1: 404, header set, no redirect"
 }

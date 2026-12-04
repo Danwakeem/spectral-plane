@@ -168,7 +168,7 @@ CREATE TABLE links     (link_hash TEXT PRIMARY KEY, artifact_id TEXT NOT NULL RE
 - [V] `workers.dev` is in the PRIVATE section of the Public Suffix List [https://publicsuffix.org/list/public_suffix_list.dat]. The site of `x.<sub>.workers.dev` is therefore `<sub>.workers.dev`, and all Workers in **one account** are same-site but cross-origin. Hostnames have the form `<worker>.<account-subdomain>.workers.dev` [V: https://developers.cloudflare.com/workers/configuration/routing/workers-dev/].
 - With one account (decision 1), `spectral-api.<prodsub>.workers.dev` and, before Task D, `spectral-view.<prodsub>.workers.dev` are same-site but cross-origin. Any other Workers already in "speck - prod" share that site too. G1 does not depend on site separation; it rests on there being no ambient credentials. `speck.page` is not on the PSL.
 
-**Viewer security header set.** These headers go on every response except `/_sdk/*`, and are set in Worker code. `_headers` applies to static-asset responses only [V: https://developers.cloudflare.com/workers/static-assets/headers/], so it cannot cover `/a/*`.
+**Viewer security header set.** These headers go on every response except a successfully served `/_sdk/` file (§4; `/_sdk/` errors carry them), and are set in Worker code. `_headers` applies to static-asset responses only [V: https://developers.cloudflare.com/workers/static-assets/headers/], so it cannot cover `/a/*`.
 
 ```http
 Content-Security-Policy: sandbox allow-scripts; default-src 'none';
@@ -620,7 +620,7 @@ The SDK is `@ui-sdk/web` (AP-013). Its artifact guide loads `<script type="modul
 | Meter | Usage (arithmetic) | Free allowance [V] | Cost |
 | --- | --- | --- | --- |
 | Worker requests | 1,000 views + 300/30 publishes + 10 reads = **1,020/day** | 100,000/day | $0 |
-| Worker requests for the SDK (Worker first, §4) | A view that uses it loads `web.js`, `web.css` and component chunks: 20 requests uncached for the test sample, a switch and tabs [measured locally, T-0019]. Worst case 1,000 × 20 = **20,000/day**; browsers cache them for a year | shares the 100,000/day above; over it, requests fail with `429` rather than bill [V: https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/, retrieved 2026-12-04] | $0 |
+| Worker requests for the SDK (Worker first, §4) | A view that uses it loads `web.js`, `web.css` and component chunks: 20 requests uncached for the test sample, a switch and tabs [measured locally, T-0019]. If every view were that sample, uncached: 1,000 × 20 = **20,000/day** (a scenario, not an upper bound); browsers cache them for a year | shares the 100,000/day above; over it, requests fail with `429` rather than bill [V: https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/, retrieved 2026-12-04] | $0 |
 | R2 storage | 300 × 0.2 MB = **0.06 GB** added per month | 10 GB-month | $0 |
 | R2 Class A / B | **300** / **30,000** per month | 1M / 10M per month | $0 |
 | D1 rows read / written | about 3 × 1,000 = **~3,000/day** / 3 × 10 = **30/day**, before index overhead | 5M / 100k per day | $0 |

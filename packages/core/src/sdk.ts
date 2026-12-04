@@ -1,50 +1,84 @@
 // The UI SDK versions the artifact origin serves under /_sdk/ (R-0003 §4).
-// Publishing refuses a reference to any other. This is a help to publishers, not
-// a security control: the viewer's CSP is what stops other scripts loading, and
-// a URL assembled at run time is not seen here.
+//
+// Publishing normalises the HTML as a browser or CDN would read it, then allows
+// only one form of reference: every "ui-sdk/web" must be followed by
+// "@<served version>/", and every "_sdk/" path by "@ui-sdk/web@<served version>/".
+// This is a help to publishers, not a security control: a URL assembled by
+// script, or written with JavaScript or CSS escapes, is not seen here. The
+// viewer's CSP is what blocks scripts from anywhere else.
 
 export const SDK_VERSIONS: readonly string[] = ["0.1.0-beta.23"];
 
-/** The text with the usual ways of disguising a URL character undone. */
-function decoded(html: string): string {
-  let text = html;
-  let before;
-  let rounds = 0;
-  do {
-    before = text;
-    text = text
-      .replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
-      .replace(/&#x0*([0-9a-f]{2});?/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
-      .replace(/&#0*([0-9]{2,3})(?![0-9]);?/g, (_, code: string) => String.fromCharCode(Number(code)))
-      .replace(/&commat;/g, "@")
-      .replace(/&sol;/g, "/")
-      .replace(/&percnt;/g, "%")
-      .replace(/&period;/g, ".");
-  } while (text !== before && ++rounds < 3);
-  // URL parsers read a backslash as a slash; this also undoes JSON's "\/".
-  return text.replaceAll("\\", "/").replace(/\/+/g, "/");
-}
+/** Every named HTML character reference that stands for an ASCII character. */
+const NAMED: Record<string, string> = {
+  Tab: "\t", NewLine: "\n", excl: "!", quot: '"', QUOT: '"', num: "#", dollar: "$", percnt: "%", amp: "&", AMP: "&",
+  apos: "'", lpar: "(", rpar: ")", ast: "*", midast: "*", plus: "+", comma: ",", period: ".", sol: "/", colon: ":",
+  semi: ";", lt: "<", LT: "<", equals: "=", gt: ">", GT: ">", quest: "?", commat: "@", lsqb: "[", lbrack: "[",
+  bsol: "\\", rsqb: "]", rbrack: "]", Hat: "^", lowbar: "_", UnderBar: "_", grave: "`", DiacriticalGrave: "`",
+  lbrace: "{", lcub: "{", verbar: "|", vert: "|", VerticalLine: "|", rbrace: "}", rcub: "}",
+};
+const REFERENCE = /&(?:#[Xx]0*([0-9a-fA-F]{1,6});?|#0*([0-9]{1,7});?|([A-Za-z]+);)/g;
+const MAX_ROUNDS = 5;
+
+const character = (code: number, original: string) => (code <= 0x10ffff ? String.fromCodePoint(code) : original);
 
 /**
- * True if the HTML names @ui-sdk/web at a version we do not serve: an explicit
- * other version anywhere, or a URL path with no version (which a CDN reads as
- * the latest). The package name alone, as in prose or an import specifier, passes.
+ * HTML character references decoded, then percent-escapes, until nothing
+ * changes. null if it is still changing after MAX_ROUNDS.
  */
-export function usesUnservedSdk(html: string): boolean {
-  const text = decoded(html);
-  // The name in any case; not a longer name such as @ui-sdk/web-extras.
-  for (const match of text.matchAll(/(\/?)@ui-sdk\/web(?![a-z0-9._~-])/gi)) {
+function decoded(html: string): string | null {
+  let text = html;
+  for (let round = 0; round <= MAX_ROUNDS; round++) {
+    const next = text
+      .replace(REFERENCE, (all, hex?: string, decimal?: string, name?: string) => {
+        if (hex) return character(parseInt(hex, 16), all);
+        if (decimal) return character(Number(decimal), all);
+        return Object.hasOwn(NAMED, name!) ? NAMED[name!]! : all;
+      })
+      .replace(/%([0-9a-fA-F]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+    if (next === text) return text;
+    text = next;
+  }
+  return null;
+}
+
+// URL parsers read a backslash as a slash; this also undoes JSON's "\/".
+const slashes = (text: string) => text.replaceAll("\\", "/").replace(/\/{2,}/g, "/");
+
+/** Path "." and ".." segments resolved, as a URL parser does. */
+function resolved(text: string): string {
+  let path = text;
+  for (let round = 0; round < 20; round++) {
+    const next = path.replace(/\/\.(?=\/)/g, "").replace(/\/(?!\.\.\/)[^/\s"'<>`]+\/\.\.(?=\/)/g, "");
+    if (next === path) break;
+    path = next;
+  }
+  return path;
+}
+
+// Names are found in any case; the version is compared exactly, as our paths are.
+const served = (rest: string) => SDK_VERSIONS.some((version) => rest.startsWith(`@${version}/`));
+
+function refused(text: string): boolean {
+  for (const match of text.matchAll(/ui-sdk\/web/gi)) {
+    if (!served(text.slice(match.index + match[0].length))) return true;
+  }
+  // "_sdk/" as the start of a path segment, so not "stripe_sdk/".
+  for (const match of text.matchAll(/(?<![a-z0-9_-])_sdk\//gi)) {
     const rest = text.slice(match.index + match[0].length);
-    if (rest.startsWith("@")) {
-      // The version is compared exactly: our paths are case-sensitive.
-      const served = SDK_VERSIONS.some(
-        // Nothing may follow that would make it a longer version or a range.
-        (version) => rest.startsWith(`@${version}`) && !/^(?:[0-9a-z+_^~*|-]|\.[0-9a-z])/i.test(rest.slice(version.length + 1)),
-      );
-      if (!served) return true;
-    } else if (match[1]) {
-      return true;
-    }
+    const name = /^@ui-sdk\/web/i.exec(rest)?.[0];
+    if (!name || !served(rest.slice(name.length))) return true;
   }
   return false;
+}
+
+/** True if publishing must be refused for what the HTML says about the SDK. */
+export function usesUnservedSdk(html: string): boolean {
+  const text = decoded(html);
+  // Encoded too deeply to read: refused rather than guessed at.
+  if (text === null) return true;
+  const asWritten = slashes(text);
+  // URL parsers drop tabs and newlines wherever they are.
+  const asUrl = slashes(text.replace(/[\t\n\r]/g, ""));
+  return [asWritten, asUrl, resolved(asUrl)].some(refused);
 }

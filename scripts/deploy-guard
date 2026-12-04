@@ -586,6 +586,35 @@ check_view_assets() {
     fail "$VIEW_ASSETS/_headers" "differs from the required /_sdk/* block"
 }
 
+# --- SDK-only headers are set by _headers alone (T-0019) ---
+# What the /_sdk/* block holds that the viewer's header module does not may not
+# appear in any Worker source: a shared name's SDK value, otherwise the name.
+# A lint against setting them by hand; the tests check real responses.
+check_sdk_only_sources() {
+  local line name value text f
+  local viewer=(workers/view/src/header-constants.ts workers/view/src/security-headers.ts)
+  [ -f "$VIEW_ASSETS/_headers" ] || return 0
+  while IFS= read -r line; do
+    [[ $line =~ ^\ +([A-Za-z0-9-]+):\ (.*)$ ]] || continue
+    name=${BASH_REMATCH[1]}
+    value=${BASH_REMATCH[2]}
+    if grep -qiF -- "\"$name\"" "${viewer[@]}" 2>/dev/null; then
+      ! grep -qiF -- "\"$value\"" "${viewer[@]}" || continue
+      text=$value
+    else
+      text=$name
+    fi
+    while IFS= read -r f; do
+      case $f in
+        workers/view/src/sdk-files.ts) ;;
+        workers/*/src/* | packages/*/src/*)
+          if grep -qiF -- "$text" "$f" 2>/dev/null; then fail "$f" "names an SDK-only header or value: $text"; fi
+          ;;
+      esac
+    done <<<"$files"
+  done <"$VIEW_ASSETS/_headers"
+}
+
 check_workflows
 configs=0
 checked=' '
@@ -616,6 +645,7 @@ while IFS= read -r f; do
 done <<<"$files"
 check_deploy_configs
 [ ! -e workers/view ] || check_view_assets
+check_sdk_only_sources
 if [ -e "$HEADER_MODULE" ]; then
   check_header_closure
 elif [ -e workers/view ]; then

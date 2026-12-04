@@ -730,6 +730,21 @@ for filter in '.assets = {"directory": "src"}' '.site = {"bucket": "src"}' '.env
   rejects "API config: $filter" "$CONFIG: only $VIEW_CONFIG may serve static assets"
 done
 
+# --- SDK-only headers appear in no Worker source ---
+for line in 'h.set("Cross-Origin-Resource-Policy", "cross-origin");' 'const h = { "cross-origin-resource-policy": "x" };' \
+  'h.set("Access-Control-Allow-Origin", "*");' 'h.set("Cache-Control", "public, max-age=31536000, immutable");' \
+  "h.set(\"x\", \"sandbox; default-src 'none'\");"; do
+  for file in workers/api/src/http.ts workers/view/src/index.ts packages/core/src/x.ts; do
+    fixture
+    mkdir -p "$(dirname "$file")"
+    printf '%s\n' "$line" >>"$file"
+    rejects "$file sets $line" "$file: names an SDK-only header or value"
+  done
+done
+fixture
+module workers/api/src/x.ts 'h.set("Cache-Control", "no-store"); h.set("X-Content-Type-Options", "nosniff");'
+passes "headers both sets share"
+
 cd "$ROOT" || exit 1
 echo "deploy-guard.test: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

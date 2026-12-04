@@ -263,7 +263,7 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
     "sdk encoded path",
     "sdk unknown file",
   ];
-  const FORBIDDEN = ["Access-Control-Allow-X1", "access-control-allow-origin", "ACCESS-CONTROL-MAX-AGE", "Set-Cookie", "set-cookie2"];
+  const FORBIDDEN = ["Access-Control-Allow-X1", "access-control-allow-origin", "ACCESS-CONTROL-MAX-AGE", "Set-Cookie", "set-cookie2", "Cross-Origin-Resource-Policy"];
 
   /** Adds `header` to the nth response, counted across both Workers. */
   function nth(n, header) {
@@ -288,7 +288,8 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
   // (covered above); every other forbidden name is refused there too.
   it.each(
     KINDS.flatMap((kind, n) => FORBIDDEN.map((header) => [header, kind, n])).filter(
-      ([header, kind]) => !(kind === "sdk file" && header === "access-control-allow-origin"),
+      // CORP on the SDK file is its own header too (a changed value is covered above).
+      ([header, kind]) => !(kind === "sdk file" && ["access-control-allow-origin", "Cross-Origin-Resource-Policy"].includes(header)),
     ),
   )(
     "fails on %s on the response to: %s",
@@ -317,6 +318,21 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
     );
   });
 
+  // The reviewer's cases, and the values only /_sdk/ may give a shared header.
+  it.each([
+    ["CORP on an API response", "api", (q) => q.url === "/healthz", "cross-origin-resource-policy", "cross-origin", "healthz"],
+    ["CORP on a viewer 404", "view", (q) => unknown(q), "cross-origin-resource-policy", "cross-origin", "view unknown link"],
+    ["CORP on a /a/ 200", "view", (q) => q.method === "GET" && /^\/a\/(?!0{26})/.test(q.url), "cross-origin-resource-policy", "same-site", "view HTTP publish"],
+    ["the public cache lifetime on the API", "api", (q) => q.url === "/healthz", "cache-control", "public, max-age=31536000, immutable", "healthz"],
+    ["the file sandbox on the API", "api", (q) => q.url === "/healthz", "content-security-policy", "sandbox; default-src 'none'", "healthz"],
+    ["CORP on a missing SDK path", "view", (q) => q.url === "/_sdk/unknown.js", "cross-origin-resource-policy", "cross-origin", "sdk unknown file"],
+  ])("fails on %s", async (_name, worker, matches, header, value, label) => {
+    await expectFailure(
+      { [worker]: (r, q) => matches(q) && (r.headers[header] = value) },
+      `${label}: response carries a forbidden header`,
+    );
+  });
+
   it("fetches nowhere but through the checking function", async () => {
     const source = await readFile(path("../../../scripts/smoke"), "utf8");
     expect(source.match(/^[^#\n]*\bcurl /gm)).toHaveLength(1);
@@ -327,6 +343,11 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
     ["/a/_sdk/x.js", "Access-Control-Allow-Origin: *", "forbidden"],
     ["/v1/_sdk/x", "Access-Control-Allow-Origin: *", "forbidden"],
     ["/_sdk", "Access-Control-Allow-Origin: *", "forbidden"],
+    ["/_sdk/x.js", "Cross-Origin-Resource-Policy: cross-origin", "allowed"],
+    ["/a/x", "CROSS-ORIGIN-RESOURCE-POLICY: cross-origin", "forbidden"],
+    ["/a/x", "Cache-Control: no-store", "allowed"],
+    ["/a/x", "Cache-Control: Public, max-age=31536000, immutable", "forbidden"],
+    ["/a/x", "X-Content-Type-Options: nosniff", "allowed"],
     ["/_sdk/x.js", "Access-Control-Allow-Origin: *", "allowed"],
     ["/_sdk/x.js", "Set-Cookie: a=1", "forbidden"],
     ["/_sdkx", "Access-Control-Allow-Origin: *", "forbidden"],
@@ -335,7 +356,10 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
   ])("judges %s with %s: %s", async (requestPath, header, verdict) => {
     const dir = await mkdtemp(`${tmpdir()}/smoke-headers.`);
     await writeFile(`${dir}/headers`, `HTTP/1.1 200 OK\r\n${header}\r\n\r\n`);
-    const script = `eval "$(sed -n '/^forbidden_headers() {/,/^}/p' "$1")"; if forbidden_headers "$2" "$3"; then echo forbidden; else echo allowed; fi`;
+    const parts = ["security_headers=(", "load_sdk_only() {", "sdk_only_header() {", "forbidden_headers() {"]
+      .map((start) => `eval "$(sed -n '/^${start.replace("(", "[(]")}/,/^[)}]$/p' "$1")"`)
+      .join("; ");
+    const script = `sdk=x; ${parts}; load_sdk_only "$(dirname "$1")/../workers/view/assets/_headers"; if forbidden_headers "$2" "$3"; then echo forbidden; else echo allowed; fi`;
     try {
       const output = await new Promise((resolve, reject) =>
         execFile("bash", ["-c", script, "_", path("../../../scripts/smoke"), requestPath, `${dir}/headers`], (error, stdout) =>
