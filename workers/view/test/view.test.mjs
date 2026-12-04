@@ -6,7 +6,6 @@ import { request as httpRequest } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { newLinkId } from "../../../packages/core/src/ids.ts";
 import viewer from "../src/index.ts";
-import { logEvent } from "../../../packages/core/src/log.ts";
 import { bundleSource, KEY, startWorkers, VIEW_ORIGIN } from "./workers.mjs";
 
 // R-0003 §1.5, written out here so the test does not trust the code's constants.
@@ -211,6 +210,10 @@ describe("criterion 2: routing and bindings", () => {
       workers_dev: true,
       preview_urls: false,
       observability: { enabled: false },
+      alias: {
+        "node:console": "@spectral/core/inert-console",
+        console: "@spectral/core/inert-console",
+      },
       vars: { ARTIFACT_ORIGIN: "https://spectral-view.spectral-plane.workers.dev" },
       services: [{ binding: "API", service: "spectral-api", entrypoint: "ViewResolver" }],
     });
@@ -259,14 +262,24 @@ describe("contract criterion 4: no log line carries a link id, in either Worker"
         for (const id of [valid, revoked, unknown]) await send(logged.urls.view, method, `/a/${id}`);
       }
       await send(logged.urls.api, "GET", `/a/${valid}`);
+      // The other adapter's publish, and a read with the key.
+      const auth = { Authorization: `Bearer ${KEY}` };
+      const params = { name: "publish_artifact", arguments: { title: "log", html: "x" } };
+      const mcp = await fetch(`${logged.urls.api}/mcp`, {
+        method: "POST",
+        headers: { ...auth, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }),
+      });
+      const viaMcp = /\/a\/([0-9a-z]{26})/.exec(await mcp.text())[1];
+      await send(logged.urls.api, "GET", "/v1/artifacts/x", auth);
       await loseBytes(logged);
       expect((await send(logged.urls.view, "GET", `/a/${valid}`)).status).toBe(500);
       await settle();
       // The capture works: both Workers' own lines are in it.
-      expect(logged.output()).toContain('"event":"publish"');
+      expect(logged.output().match(/"event":"publish"/g)).toHaveLength(3);
       expect(logged.output()).toContain('"event":"error"');
       expect(logged.output()).not.toMatch(/\/a\/[0-9a-z]{26}/);
-      for (const id of [valid, revoked, unknown]) expect(logged.output()).not.toContain(id);
+      for (const secret of [valid, revoked, unknown, viaMcp, KEY]) expect(logged.output()).not.toContain(secret);
     } finally {
       await logged.dispose();
     }
@@ -341,21 +354,6 @@ describe("contract criterion 4: injected errors through the real RPC binding", (
     } finally {
       await broken.dispose();
     }
-  });
-
-  it("logEvent drops anything outside its closed sets", () => {
-    const lines = [];
-    const original = { log: console.log, error: console.error };
-    console.log = console.error = (...args) => lines.push(args.join(" "));
-    try {
-      const secret = newLinkId();
-      logEvent(secret, secret, secret, secret);
-      logEvent("error", 1e9, { toString: () => secret });
-      logEvent("publish", 201);
-    } finally {
-      Object.assign(console, original);
-    }
-    expect(lines).toEqual(["{}", '{"event":"error"}', '{"event":"publish","status":201}']);
   });
 });
 

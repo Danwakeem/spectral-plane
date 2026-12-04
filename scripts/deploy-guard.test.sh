@@ -36,6 +36,7 @@ fixture() {
   mkdir -p "$TMP/repo/workers/view/src"
   cp "$ROOT/$VIEW_CONFIG" "$TMP/repo/$VIEW_CONFIG"
   cp "$ROOT"/workers/view/src/*.ts "$TMP/repo/workers/view/src/"
+  cp "$ROOT/workers/api/src/index.ts" "$TMP/repo/workers/api/src/"
   cp "$ROOT/package.json" "$ROOT/.gitignore" "$TMP/repo/"
   cp "$ROOT/packages/core/package.json" "$TMP/repo/packages/core/"
   cd "$TMP/repo" || exit 1
@@ -498,7 +499,7 @@ headers() { # headers EXTRA_LINE...
 
 fixture
 headers
-module workers/view/src/index.ts 'import { flag } from "./flags";' \
+module workers/view/src/index.ts 'import "@spectral/core/log-guard";' 'import { flag } from "./flags";' \
   'import { withSecurityHeaders } from "./security-headers";' 'export default withSecurityHeaders;'
 module workers/view/src/flags.ts 'import "posthog-node";'
 passes "header module, its constants, and a caller that also uses flags"
@@ -598,9 +599,10 @@ for definition in 'export function withSecurityHeaders() {}' 'export const h = {
 done
 
 # --- one way to log: console only in packages/core/src/log.ts ---
-LOG=packages/core/src/log.ts
+LOG=packages/core/src/log-guard.ts
 fixture
 module "$LOG" 'console.log("x"); console.error("y");'
+module packages/core/src/inert-console.ts 'export default globalThis.console;'
 module workers/view/test/x.test.mjs 'console.log(1);'
 passes "console in the log module and in tests"
 # shellcheck disable=SC2016 # literal source text
@@ -620,6 +622,32 @@ done
 fixture
 module packages/core/src/other-log.ts 'console.log(1);'
 rejects "a second log module" "only $LOG may use console"
+
+# --- the runtime control's footing: guard first in each entry, node:console aliased ---
+FIRST='import "@spectral/core/log-guard";'
+for entry in workers/api/src/index.ts workers/view/src/index.ts; do
+  fixture
+  replace "$entry" "$FIRST"$'\n' ''
+  rejects "$entry without the guard" "$entry: the first import must be"
+  for before in 'import { x } from "./x";' 'export * from "./x";' 'const x = 1;' $'/*\n// */ import "./x";'; do
+    fixture
+    replace "$entry" "$FIRST" "$before"$'\n'"$FIRST"
+    rejects "$entry with code before the guard: $before" "$entry: the first import must be"
+  done
+  fixture
+  replace "$entry" "$FIRST" "// $FIRST"
+  rejects "$entry with the guard commented out" "$entry: the first import must be"
+  fixture
+  rm "$entry"
+  rejects "no $entry" "$entry: the first import must be"
+done
+for config in "$CONFIG" "$VIEW_CONFIG"; do
+  for filter in 'del(.alias)' 'del(.alias["node:console"])' 'del(.alias.console)' '.alias.console = "./x.ts"' '.main = "src/other.ts"'; do
+    fixture
+    jq "$filter" "$ROOT/$config" >"$config"
+    rejects "$config: $filter" "$config: needs main src/index.ts"
+  done
+done
 
 cd "$ROOT" || exit 1
 echo "deploy-guard.test: $passed passed, $failed failed"

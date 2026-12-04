@@ -30,7 +30,16 @@ Rules for changing this code:
 
 ## Logging
 
-Both Workers log only through `logEvent` in `packages/core/src/log.ts`. A line holds nothing but an event (`publish`, `error`), an HTTP status and, for errors, a class naming where it was caught (`view_request`, `view_resolve`, `api_request`); values outside these sets are dropped. `scripts/deploy-guard` refuses `console` (and `\u`/`\x` escapes) anywhere else under `workers/*/src` and `packages/*/src`. `view_resolve` means the API failed to resolve a link: its `ViewResolver` passes the viewer a fixed error, never the original.
+Both Workers log only through `logEvent` in `packages/core/src/log.ts`. A line holds nothing but an event (`publish`, `error`), an HTTP status and, for errors, a class naming where it was caught (`view_request`, `view_resolve`, `api_request`). `view_resolve` means the API failed to resolve a link: its `ViewResolver` passes the viewer a fixed error, never the original.
+
+**The control is at run time** (`packages/core/src/log-guard.ts`):
+
+- The guard makes every `console` method inert and keeps the originals private. Its only writer checks each record against the closed sets, so direct, computed or aliased calls, other modules and dependencies are all silently dropped.
+- It **must be the first import of each Worker entry**: ES modules evaluate imports depth-first, in source order, before the importing module's body, so everything else loads after `console` is already inert.
+- Built-in modules load earlier still, and `node:console` copies the native functions as it loads. Each `wrangler.jsonc` therefore replaces `node:console` and `console` with `@spectral/core/inert-console` through `alias`.
+- `scripts/deploy-guard` checks the first import, `main` and the alias. Its refusal of the word `console` (and `\u`/`\x` escapes) elsewhere in sources is only a cheap lint, which can be got round; do not rely on it.
+
+**Not covered:** lines the platform writes itself (uncaught exceptions, and request logs or live tail, which show URLs); code that patches `JSON.stringify` or a prototype's `toJSON`, which `workerd` uses to ship every line; and code that deliberately encodes data in valid records.
 
 The cost: a log line does not say what went wrong. Reproduce locally to find out.
 

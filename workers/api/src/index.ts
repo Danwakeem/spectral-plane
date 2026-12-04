@@ -1,3 +1,5 @@
+// First, before anything else loads: see packages/core/src/log-guard.ts.
+import "@spectral/core/log-guard";
 import { logEvent } from "@spectral/core/log";
 import { deleteExpiredE2e } from "./cleanup";
 import type { Env } from "./env";

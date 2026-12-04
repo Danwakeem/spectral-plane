@@ -494,15 +494,34 @@ check_header_use() {
   fail "$f" "withSecurityHeaders must be defined in $HEADER_MODULE and imported from it on one line"
 }
 
-# --- one way to log (T-0018) ---
-# Worker sources log only through this helper, which accepts closed sets of
-# values. Anywhere else the word itself is refused, so no alias, destructuring or
-# computed access can slip past, and so are escapes that could spell it.
-LOG_MODULE='packages/core/src/log.ts'
+# --- logging (T-0018) ---
+# The control is at run time: LOG_GUARD makes every console method inert. The
+# word and escape rules in check_logging are only a cheap lint and can be got
+# round; check_worker holds what the runtime control stands on.
+LOG_GUARD='packages/core/src/log-guard.ts'
+INERT_CONSOLE='packages/core/src/inert-console.ts'
+INERT_ALIAS='@spectral/core/inert-console'
+FIRST_IMPORT='import "@spectral/core/log-guard";'
+
+# check_worker CONFIG: its entry imports the guard before anything else, and
+# node:console is replaced (the real one keeps the native functions).
+check_worker() {
+  local f=$1 entry code first
+  jq -e --arg to "$INERT_ALIAS" \
+    '.main == "src/index.ts" and .alias["node:console"] == $to and .alias.console == $to' "$f" >/dev/null 2>&1 ||
+    fail "$f" "needs main src/index.ts, and alias node:console and console to $INERT_ALIAS"
+  entry=${f%/*}/src/index.ts
+  code=$(grep -vE '^[[:space:]]*(//.*)?$' "$entry" 2>/dev/null)
+  first=${code%%$'\n'*}
+  # Any code before it, a block comment's opening line included, is first instead.
+  if [ "$first" != "$FIRST_IMPORT" ]; then
+    fail "$entry" "the first import must be: $FIRST_IMPORT"
+  fi
+}
 
 check_logging() {
-  [ "$1" != "$LOG_MODULE" ] || return 0
-  if grep -qwF 'console' "$1"; then fail "$1" "only $LOG_MODULE may use console"; fi
+  [ "$1" != "$LOG_GUARD" ] && [ "$1" != "$INERT_CONSOLE" ] || return 0
+  if grep -qwF 'console' "$1"; then fail "$1" "only $LOG_GUARD may use console"; fi
   if grep -qE '\\[ux]' "$1"; then fail "$1" "unicode and hex escapes are not allowed in Worker sources"; fi
 }
 
@@ -522,7 +541,10 @@ while IFS= read -r f; do
     */.env | */.env.* | */.dev.vars | */.dev.vars.*) fail "$f" ".env and .dev.vars files must not be committed" ;;
     */.wrangler/*) fail "$f" ".wrangler state must not be committed" ;;
     */wrangler.toml) fail "$f" "use wrangler.jsonc: TOML configs cannot be checked" ;;
-    */wrangler.json | */wrangler.jsonc) add_config "$f" ;;
+    */wrangler.json | */wrangler.jsonc)
+      add_config "$f"
+      case $f in workers/*/wrangler.json*) check_worker "$f" ;; esac
+      ;;
     */package.json) check_package_json "$f" ;;
     *.ts | *.tsx | *.mts | *.cts | *.js | *.mjs | *.cjs | *.jsx)
       check_header_use "$f"

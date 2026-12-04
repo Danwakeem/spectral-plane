@@ -163,6 +163,40 @@ Verification round 1 failed on B1 (the viewer logged `error.name`) and B2 (smoke
 
 The reviewer's suggestion (make the browser `form` test report the sink hit when the page navigates away) is not done.
 
+## Round 3
+
+Round 2 failed on one class: the static logging rule can be got round (computed access to the logger; modules outside the scanned directories). The control is now at run time. This supersedes Round 2's "only logger" and "static check" statements.
+
+### The runtime control
+
+- `packages/core/src/log-guard.ts` is the **first import** of both entries. It replaces every function on `console` and its prototypes with a no-op, and keeps the originals private.
+- Its one writer, `writeRecord`, prints only an object with exactly `event`, `status` and optional `errorClass`, each in its closed set, checked at write time. The line is built from the checked values. `logEvent` writes through it.
+- Console methods drop **everything**, records included. That is stricter than "drop anything except a record".
+- **Why first:** ES modules evaluate imports depth-first, in source order, before the importing module's body.
+- **A gap found while probing, and closed:** `import { log } from "node:console"` bypassed the override, because built-ins load before any bundle code and copy the native functions. Both `wrangler.jsonc` files now `alias` `node:console` and `console` to `packages/core/src/inert-console.ts`. Computed or dynamic imports, `require` and `getBuiltinModule` then reach only inert functions. (`disable_nodejs_console_module` was rejected: Wrangler substitutes a polyfill that makes its own copies.)
+- `scripts/deploy-guard` fails unless each Worker has `main` = `src/index.ts`, the guard as the first code line of that entry, and both aliases. The `console`/escape rule stays as a lint only.
+
+### Tests
+
+- `workers/view/test/log-guard.test.mjs` (`workerd`): each Worker's real entry, with `test/fixtures/leak.mjs` (outside every scanned directory) logging a synthetic link id by computed access, alias, enumeration of every method, a reference taken at load, `node:console` and `console` imports, `require`, `getBuiltinModule` and `process.stdout`/`stderr`, during fetch and RPC. The captured output is exactly the one publish line. Also: junk records, extra keys and symbols, and getters.
+- `workers/view/browser-test/log-guard.test.mjs`: the same fixture through **Wrangler's** bundling and the real configs.
+- The older API log test spied on `console`, which no longer sees anything; its cases (both adapters' publishes, reads, the key) moved to the real output capture in `view.test.mjs`.
+- Browser test files now run one at a time (parallel dev stacks hit a SQLite lock), and `stack.mjs` times out instead of hanging when a dev build fails.
+
+### Mutations
+
+18 on a disposable copy, stub-only `PATH`: 17 killed (override removed or skipping one method, each alias removed, each record check, double read, guard rules, two under Wrangler). The survivor was a redundant guard condition (a comment check that the first-line rule already covers), now removed. Removing the guard from an entry also fails `log-guard.test.mjs`.
+
+### Residual
+
+- **Platform lines.** Uncaught exceptions and the platform's request logs or live tail are written by the runtime, not through `console`. Request logs show URLs, so link ids. Observability is off for `spectral-view` (not set for `spectral-api`, which receives no `/a/` request); anyone running `wrangler tail` or the dashboard's live logs would see them.
+- **Serializer sabotage (observed):** `workerd` serializes log arguments with the isolate's `JSON.stringify`, so code that patches it, or a prototype's `toJSON`, controls the printed bytes. This takes hostile code, not a stray call.
+- Hostile code could encode data in valid records (for example a series of status numbers). It has easier ways out, such as the network.
+- Only the logging routes listed above are tested. A runtime update could add another built-in that copies the native functions early.
+- Third-party console output (for example OpenFeature warnings) is now dropped too.
+
+During debugging, my own throwaway script left two pairs of local dev servers running; I killed them. The test harness itself leaves none.
+
 ## How to verify
 
 ```sh

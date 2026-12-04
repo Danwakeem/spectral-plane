@@ -1,3 +1,5 @@
+// First, before anything else loads: see packages/core/src/log-guard.ts.
+import "@spectral/core/log-guard";
 // The artifact origin (R-0003 §1.1): untrusted HTML is served here and nowhere
 // else. No storage bindings; links are resolved by spectral-api over RPC.
 // Logging goes through logEvent only: the path holds the capability (R-0003 §1.4).

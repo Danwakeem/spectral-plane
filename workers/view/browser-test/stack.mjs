@@ -33,7 +33,9 @@ async function migrate(state) {
   await platform.dispose();
 }
 
-export async function startStack() {
+/** `entries`: another entry script per Worker, as a path from this directory. */
+export async function startStack({ entries = {} } = {}) {
+  const script = (entry) => (entry ? [fileURLToPath(new URL(entry, import.meta.url))] : []);
   const dir = await mkdtemp(`${tmpdir()}/view-browser.`);
   await mkdir(`${dir}/home`);
   const children = [];
@@ -71,10 +73,11 @@ export async function startStack() {
   }
 
   async function ready(url, ok) {
-    const deadline = Date.now() + 60_000;
+    const deadline = Date.now() + 30_000;
     while (Date.now() < deadline) {
       try {
-        if (ok(await fetch(url))) return;
+        // A dev server whose build failed accepts the request and never answers.
+        if (ok(await fetch(url, { signal: AbortSignal.timeout(10_000) }))) return;
       } catch {
         // Not listening yet.
       }
@@ -90,13 +93,14 @@ export async function startStack() {
     const api = `http://127.0.0.1:${apiPort}`;
     const view = `http://127.0.0.1:${viewPort}`;
     await dev("dev", apiPort, [
+      ...script(entries.api),
       "--persist-to", state,
       "--var", `PUBLISH_KEY_HASHES:${JSON.stringify({ "agent:browser": createHash("sha256").update(KEY).digest("hex") })}`,
       "--var", "POSTHOG_PROJECT_TOKEN:",
       "--var", `VIEW_BASE:${view}`,
     ]);
     await ready(`${api}/healthz`, (r) => r.ok);
-    await dev("dev:view", viewPort, ["--var", `ARTIFACT_ORIGIN:${view}`]);
+    await dev("dev:view", viewPort, [...script(entries.view), "--var", `ARTIFACT_ORIGIN:${view}`]);
     // A 404 (not 500) for a well-formed id means the binding reaches the API.
     await ready(`${view}/a/${"0".repeat(26)}`, (r) => r.status === 404);
 
