@@ -213,7 +213,7 @@ Round 2 failed on one gap in B1: `..` after a segment holding a space, a quote o
 - `.`, `..` and their `%2e` forms are recognised as the standard does; backslashes are separators;
 - it runs **before** percent-decoding, so `%2F`, `%3F` and `%23` stay inside a segment (decoding first was a second way past), and again after decoding, as a server might read;
 - each segment is judged as it joins the path, so a later `..` cannot hide it; cost is linear in the document;
-- under `_sdk/` only `@ui-sdk/web@0.1.0-beta.23/` is allowed on resolved paths too.
+- on resolved paths the `_sdk/` rule is **partial** (corrected after verification note 1): a path that reaches `_sdk/@ui-sdk/<not web>` through `..`, such as one resolving to `/_sdk/@ui-sdk/evil.js`, still publishes. It names no SDK version, the viewer answers 404 and isolation is unaffected. A literal `_sdk/` path of that kind is refused. Extending the check belongs to the follow-up task.
 
 `?` and `#` are not treated as ending a path: this only refuses more.
 
