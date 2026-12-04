@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { newLinkId } from "../../../packages/core/src/ids.ts";
-import { SDK_FILES } from "../src/sdk-files.ts";
+import { SDK_FILES } from "../../../packages/core/src/sdk-files.ts";
 import { sdkLeaks, sdkOnly } from "./sdk-only.ts";
 import { KEY, startWorkers } from "./workers.mjs";
 

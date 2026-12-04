@@ -606,7 +606,7 @@ check_sdk_only_sources() {
     fi
     while IFS= read -r f; do
       case $f in
-        workers/view/src/sdk-files.ts) ;;
+        packages/core/src/sdk-files.ts) ;;
         workers/*/src/* | packages/*/src/*)
           if grep -qiF -- "$text" "$f" 2>/dev/null; then fail "$f" "names an SDK-only header or value: $text"; fi
           ;;

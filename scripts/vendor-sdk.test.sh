@@ -9,7 +9,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 NAME=@ui-sdk/web@1.0.0-beta.1
 OUT=workers/view/assets/_sdk/$NAME
-LIST=workers/view/src/sdk-files.ts
+LIST=packages/core/src/sdk-files.ts
 
 mkdir "$TMP/bin"
 # Records its arguments and "downloads" the prepared tarball.
@@ -42,7 +42,7 @@ check() { # check LABEL COMMAND...
 # fixture: a package tree to edit, and a repository with an earlier vendored copy.
 fixture() {
   rm -rf "$TMP/package" "$TMP/repo" "$TMP/pkg.tgz" "$TMP/npm-args"
-  mkdir -p "$TMP/package/browser/web" "$TMP/repo/$OUT" "$TMP/repo/workers/view/src"
+  mkdir -p "$TMP/package/browser/web" "$TMP/repo/$OUT" "$TMP/repo/packages/core/src"
   echo 'export {};' >"$TMP/package/browser/web.js"
   echo 'a {}' >"$TMP/package/browser/web.css"
   echo 'export {};' >"$TMP/package/browser/web/button.js"

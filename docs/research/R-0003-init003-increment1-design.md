@@ -26,6 +26,7 @@ aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
 | 6.1 | Verification r6 passed with notes.<br>• FDN-016 recorded (decision 14): reuse the founder's single PostHog project, `spectral-` flag keys, and the personal key scoped to that project. This replaces the dedicated-project choice.<br>• Reviewer notes carried into acceptance criteria: Task A 13–14 (failed freshness lookup, no suppressed deploy failures) and Task E 8–9 (stale toggle and billing wording, key scope on the reused project). |
 | 6.2 | T-0014 (Task E criterion 8): §8 decision 13 now says a valid mistaken toggle enables the feature; the billing wording in §6 and its total is conditional on the lowest accepted limit; PostHog's published paid flag tier is recorded, closing Q9. |
 | 6.3 | T-0019 (Task C): Cloudflare's asset serving answers differently encoded paths with `307` whatever `html_handling` says, so the viewer Worker now runs first and serves an exact list of vendored files (§4). SDK requests therefore count as Worker requests (§6). |
+| 6.4 | T-0020: §8 decision 8 records the chosen `workers.dev` subdomain, and Q3 is closed (DIS-009). |
 
 ## 0. Summary
 
@@ -819,6 +820,7 @@ The order is A → E → B → C → D. Each is the smallest increment that keep
    - **Decided:** N1–N4 (§1.5) are accepted for increment 1. Residual channels include self-navigation and WebRTC; the list is not exhaustive. The rule is that the platform injects nothing into artifacts. Revisit before living artifacts or increment 3.
 8. **Dashboard bootstrap.**
    - **Decided:** a neutral subdomain name, chosen by the founder. The checklist below replaces earlier versions.
+   - **Chosen (founder, 2026-12-03):** the account `workers.dev` subdomain is `spectral-plane`, changed by delete-then-claim (executive log DIS-009, dated 2026-12-04).
 
    **Bootstrap checklist:**
 
@@ -866,7 +868,7 @@ The order is A → E → B → C → D. Each is the smallest increment that keep
 ## 9. Open questions
 
 - **Q2.** Does `wrangler deploy` without `routes` leave a dashboard-attached Custom Domain alone? The authorization guide implies yes: "as long as the deployment does not add, update, or remove that connection". Exact CLI behaviour is unverified. Task D tests it.
-- **Q3.** Does `wrangler deploy` with an account token that has per-Worker Editor and `CLOUDFLARE_ACCOUNT_ID` need anything else, for example to read account metadata? Is D1 Editor offered at product scope? Task A records both.
+- **Q3 (closed, DIS-009, 2026-12-04):** per-Worker Editor plus D1 Write was enough for the first deploy (run 47194292381). The question was whether `wrangler deploy` with that account token and `CLOUDFLARE_ACCOUNT_ID` needs anything else, and whether D1 Editor is offered at product scope; the token uses D1 Write.
 - **Q6.** The Custom Domain permission discrepancy (§3.3). It can be settled only by Cloudflare or by an account test, which is outside this contract.
 - **Q7 (closed by T-0014):** `@openfeature/server-sdk` and the official provider (0.1.3 and 0.2.0) run in `workerd`, but the provider returns `true` from a response with `errorsWhileComputingFlags: true`, so Task E uses the thin `/flags` provider. `posthog-node`'s default event behaviour no longer matters, since it is not used.
 - **Q8 (closed in revision 5):** project secret API keys do not support flag writes [V], so the flag-management key is a scoped personal API key (decision 12).

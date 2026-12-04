@@ -4,7 +4,7 @@ import "@spectral/core/log-guard";
 // else. No storage bindings; links are resolved by spectral-api over RPC.
 // Logging goes through logEvent only: the path holds the capability (R-0003 §1.4).
 import { logEvent } from "@spectral/core/log";
-import { SDK_FILES } from "./sdk-files";
+import { SDK_FILES } from "@spectral/core/sdk-files";
 import { withSecurityHeaders } from "./security-headers";
 
 export interface Env {

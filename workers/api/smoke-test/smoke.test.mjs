@@ -72,7 +72,7 @@ async function proxy(target, mutate) {
       body: chunks.length ? Buffer.concat(chunks) : undefined,
     });
     const reply = { status: upstream.status, headers: keep([...upstream.headers]), body: await upstream.text() };
-    mutate(reply, request);
+    await mutate(reply, request);
     response.writeHead(reply.status, reply.headers).end(reply.body);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -387,6 +387,29 @@ describe("feature flags in workerd with real outbound fetch", () => {
       expect(code).toBe(0);
     });
   });
+
+  const LATENCY = /^smoke: flag spectral-example for e2e: (?:on|off)\nsmoke: healthz as e2e took (\d+) ms \(includes flag evaluation\)$/m;
+
+  it("prints how long healthz as e2e took, next to the flag line", async () => {
+    const { code, output } = await smoke(workers.urls);
+    expect(output).toMatch(LATENCY);
+    expect(output.match(/ took \d+ ms/g)).toHaveLength(1);
+    expect(code).toBe(0);
+  });
+
+  it("times that request and no other, and does not fail on a slow one", async () => {
+    const slow = (matches) => async (_reply, request) => {
+      if (matches(request)) await new Promise((resolve) => setTimeout(resolve, 1500));
+    };
+    const healthz = (authorized) => (q) => q.url === "/healthz" && Boolean(q.headers.authorization) === authorized;
+    const timed = await smokeAgainst({ api: slow(healthz(true)) });
+    expect(Number(LATENCY.exec(timed.output)[1])).toBeGreaterThanOrEqual(1500);
+    expect(timed.output).toContain("smoke: PASS");
+    expect(timed.code).toBe(0);
+    const other = await smokeAgainst({ api: slow(healthz(false)) });
+    expect(Number(LATENCY.exec(other.output)[1])).toBeLessThan(1500);
+    expect(other.code).toBe(0);
+  }, 30_000);
 
   it("smoke passes with the flag off when PostHog is failing", async () => {
     await withWorker(() => new Response("down", { status: 503 }), async (urls) => {

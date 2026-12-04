@@ -1,11 +1,15 @@
 // The UI SDK versions the artifact origin serves under /_sdk/ (R-0003 §4).
 //
-// Publishing normalises the HTML as a browser or CDN would read it, then allows
-// only one form of reference: every "ui-sdk/web" must be followed by
-// "@<served version>/", and every "_sdk/" path by "@ui-sdk/web@<served version>/".
+// Publishing normalises the HTML as a browser or CDN would read it, then:
+// - every "ui-sdk/web" must be followed by "@<served version>/";
+// - every "_sdk/" path, on any host, must resolve to exactly a vendored file
+//   (sdk-files.ts, the list the viewer serves), as the viewer reads a request:
+//   no prefix, case folding, percent-decoding or collapsing of slashes.
 // This is a help to publishers, not a security control: a URL assembled by
 // script, or written with JavaScript or CSS escapes, is not seen here. The
 // viewer's CSP is what blocks scripts from anywhere else.
+
+import { SDK_FILES } from "./sdk-files";
 
 export const SDK_VERSIONS: readonly string[] = ["0.1.0-beta.23"];
 
@@ -76,7 +80,7 @@ const SDK_DIRECTORY = /(?<![a-z0-9_-])_sdk$/i;
  * in a document is not known, so judging only the result would let a later ".."
  * hide what an earlier part resolved to.
  */
-function refusedOnceResolved(url: string): boolean {
+function refusedOnceResolved(url: string): SdkRefusal | null {
   const segments = url.split("/");
   const stack: string[] = [];
   for (const [index, segment] of segments.entries()) {
@@ -85,7 +89,7 @@ function refusedOnceResolved(url: string): boolean {
     if (DOUBLE_DOT.test(segment) || SINGLE_DOT.test(segment)) continue;
     // Percent-decoded only now: "%2F" does not separate segments for a URL parser.
     const read = decoded(segment);
-    if (read === null) return true;
+    if (read === null) return "decode_limit";
     // Only its end can take part in a reference with this segment; taking all of
     // it each time would cost the square of the document's length.
     const before = stack.at(-1)?.slice(-32);
@@ -94,13 +98,87 @@ function refusedOnceResolved(url: string): boolean {
     const slash = index < segments.length - 1 ? "/" : "";
     const pair = slashes(`${before}/${read}${slash}`);
     for (const match of pair.matchAll(/ui-sdk\/web/gi)) {
-      if (!served(pair.slice(match.index + match[0].length))) return true;
+      if (!served(pair.slice(match.index + match[0].length))) return "reference";
     }
     // Under _sdk/ there is only our package. (An empty segment, a repeated
     // slash, is judged with the slashes collapsed.)
     if (SDK_DIRECTORY.test(before) && read && read.toLowerCase() !== "@ui-sdk" && refused(`_sdk/${slashes(read + slash)}`)) {
-      return true;
+      return "reference";
     }
+  }
+  return null;
+}
+
+// --- exact files under _sdk/ ---
+
+const FILES = new Set(SDK_FILES);
+/** No vendored path comes near this; it also bounds the work per occurrence. */
+const REFERENCE_LIMIT = 2048;
+
+// "_sdk" and a separator as they may be written: any case, percent-encoded any
+// number of times, with the tabs and newlines a URL parser drops.
+const written = (c: string) =>
+  `(?:${c}|%(?:25)*(?:${[c.toLowerCase(), c.toUpperCase()].map((v) => v.charCodeAt(0).toString(16)).join("|")}))`;
+const GAP = "[\\t\\n\\r]*";
+const SDK_START = new RegExp(
+  `(?:(?<![a-z0-9_-])|(?<=%2f|%5c))${[..."_sdk"].map(written).join(GAP)}${GAP}(?:/|\\\\|%(?:25)*(?:2f|5c))`,
+  "gi",
+);
+
+// What can delimit a URL in HTML, CSS or script.
+const DELIMITER = /[\s"'`()<>=]/;
+
+// U+FFFD, the replacement character: in no vendored path.
+const REPLACEMENT = String.fromCodePoint(0xfffd);
+
+/**
+ * Character references read once. One that stands for a delimiter is part of the
+ * URL, not its end, so it becomes a character no vendored path holds.
+ */
+const sourceText = (html: string) =>
+  html.replace(REFERENCE, (all) => {
+    const c = dereferenced(all);
+    if (c === all) return all;
+    if (/^[\t\n\r]$/.test(c)) return "";
+    return c.length === 1 && (DELIMITER.test(c) || c <= " ") ? REPLACEMENT : c;
+  });
+
+/**
+ * True if the "_sdk/" reference starting at `at` is not exactly a vendored file.
+ * What opened the URL says what ends it, besides "?" and "#".
+ */
+function unlisted(text: string, at: number): boolean {
+  // The separator before it percent-encoded: not the path of a listed file.
+  if (/%(?:25)*(?:2f|5c)$/i.test(text.slice(Math.max(0, at - 16), at))) return true;
+  const floor = Math.max(0, at - REFERENCE_LIMIT);
+  let open = at - 1;
+  while (open >= floor && !DELIMITER.test(text[open]!)) open--;
+  // Whitespace may lead a quoted or url() value.
+  let mark = open;
+  while (mark >= floor && /\s/.test(text[mark]!)) mark--;
+  const opener = text[mark] ?? "";
+  const quoted = opener === '"' || opener === "'" || opener === "`";
+  const ends = quoted ? opener : opener === "(" ? ")" : text[open] === "=" ? "\\s>" : "\\s<";
+  const rest = text.slice(at, at + REFERENCE_LIMIT);
+  const end = new RegExp(`[?#${ends}]`).exec(rest)?.index;
+  if (end === undefined && at + REFERENCE_LIMIT < text.length) return true;
+  let reference = rest.slice(0, end);
+  if (quoted) {
+    // A quote itself escaped, as in JSON inside a string.
+    if (text[mark - 1] === "\\" && reference.endsWith("\\")) reference = reference.slice(0, -1);
+    // JSON's "\/" in a string; not in an attribute, where a browser reads "//".
+    let before = mark - 1;
+    while (before >= floor && /[\s\\]/.test(text[before]!)) before--;
+    if (text[before] !== "=") reference = reference.replaceAll("\\/", "/");
+  }
+  // The viewer's own reading of a request path (workers/view/src/index.ts).
+  return !FILES.has(new URL(`https://viewer.invalid/${reference}`).pathname);
+}
+
+function refersToUnlistedFile(html: string): boolean {
+  const text = sourceText(html);
+  for (const match of text.matchAll(SDK_START)) {
+    if (unlisted(text, match.index)) return true;
   }
   return false;
 }
@@ -108,17 +186,22 @@ function refusedOnceResolved(url: string): boolean {
 // URL parsers drop tabs and newlines wherever they are.
 const unbroken = (text: string) => text.replace(/[\t\n\r]/g, "");
 
-/** True if publishing must be refused for what the HTML says about the SDK. */
-export function usesUnservedSdk(html: string): boolean {
+export type SdkRefusal = "reference" | "decode_limit";
+export const SDK_DECODE_ROUNDS = MAX_ROUNDS;
+
+/** Why publishing must be refused for what the HTML says about the SDK, or null. */
+export function sdkRefusal(html: string): SdkRefusal | null {
   const text = decoded(html);
   // Encoded too deeply to read: refused rather than guessed at.
-  if (text === null) return true;
-  if ([slashes(text), slashes(unbroken(text))].some(refused)) return true;
+  if (text === null) return "decode_limit";
+  if ([slashes(text), slashes(unbroken(text))].some(refused)) return "reference";
   // Resolve what a browser is given (character references read once, nothing
   // percent-decoded), and what a server might read (all decoded). Repeated
   // slashes are kept (a browser) and collapsed (a server).
-  return [dereferenced(html), text].some((source) => {
+  for (const source of [dereferenced(html), text]) {
     const url = unbroken(source).replaceAll("\\", "/");
-    return refusedOnceResolved(url) || refusedOnceResolved(slashes(url));
-  });
+    const refusal = refusedOnceResolved(url) ?? refusedOnceResolved(slashes(url));
+    if (refusal) return refusal;
+  }
+  return refersToUnlistedFile(html) ? "reference" : null;
 }
