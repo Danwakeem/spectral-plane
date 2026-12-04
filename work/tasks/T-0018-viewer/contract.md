@@ -1,7 +1,7 @@
 ---
 id: T-0018
 title: Build the spectral-view Worker with fail-closed security headers and isolation tests (R-0003 Task B)
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
