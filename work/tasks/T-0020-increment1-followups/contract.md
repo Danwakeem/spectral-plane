@@ -1,7 +1,7 @@
 ---
 id: T-0020
 title: Close increment-1 review follow-ups (SDK path allowlist, decode error, log test, flag latency, R-0003 updates)
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
