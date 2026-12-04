@@ -1,7 +1,8 @@
 import { getArtifact, publishArtifact, type Result } from "@spectral/core";
+import { logEvent } from "@spectral/core/log";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { context, logPublished, MAX_BODY_BYTES } from "./context";
+import { context, MAX_BODY_BYTES } from "./context";
 import type { Env } from "./env";
 
 // The schema advertises types and required fields to clients but enforces neither:
@@ -42,7 +43,7 @@ function server(request: Request, env: Env): McpServer {
     async (input) => {
       const ctx = await context(request, env);
       const result = await publishArtifact(input, ctx);
-      if (result.ok) logPublished(ctx, result.value.artifactId);
+      if (result.ok) logEvent("publish", 200);
       return toolResult(result);
     },
   );

@@ -597,6 +597,30 @@ for definition in 'export function withSecurityHeaders() {}' 'export const h = {
   rejects "defined or taken from elsewhere: $definition" "must be defined in workers/view/src/security-headers.ts"
 done
 
+# --- one way to log: console only in packages/core/src/log.ts ---
+LOG=packages/core/src/log.ts
+fixture
+module "$LOG" 'console.log("x"); console.error("y");'
+module workers/view/test/x.test.mjs 'console.log(1);'
+passes "console in the log module and in tests"
+# shellcheck disable=SC2016 # literal source text
+for form in 'console.log(request.url);' 'console . error(e);' 'const c = console; c.log(e);' 'const { warn } = console;' \
+  'globalThis["console"].log(e);' 'globalThis.console?.info(e);' 'console[level](e);'; do
+  for file in workers/view/src/index.ts workers/api/src/deep/x.ts packages/core/src/ids.ts workers/api/src/y.mjs; do
+    fixture
+    module "$file" "$form"
+    rejects "$file: $form" "$file: only $LOG may use console"
+  done
+done
+for form in "${BS}u0063onsole.log(e);" "globalThis[\"${BS}x63onsole\"].log(e);"; do
+  fixture
+  module workers/api/src/x.ts "$form"
+  rejects "escaped: $form" "unicode and hex escapes are not allowed"
+done
+fixture
+module packages/core/src/other-log.ts 'console.log(1);'
+rejects "a second log module" "only $LOG may use console"
+
 cd "$ROOT" || exit 1
 echo "deploy-guard.test: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

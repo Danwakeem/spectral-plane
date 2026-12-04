@@ -136,6 +136,33 @@ ci-local: PASS
 
 97 single mutations on a disposable copy: every header value changed and removed; the wrapper skipped on each of 200, 404, 405, 500, HEAD and robots; the catch removed; flag by argument and by global; bindings; revocation; link-id validation; logging; one CSP loosening per G3 channel in the browser; smoke checks; rollback selection; new guard rules. Each was killed except one mis-specified entry: removing `form-action` alone leaves the browser suite green, because the sandbox still blocks submission. The header suite kills it (18 failures), and removing it together with adding `allow-forms` fails the browser `form` test.
 
+## Round 2
+
+Verification round 1 failed on B1 (the viewer logged `error.name`) and B2 (smoke's CORS matcher missed names such as `Access-Control-Allow-X1`). Both are fixed as classes. This section supersedes the logging statements above ("Choices to check", criterion 4).
+
+### B1: logs hold only allowlisted values
+
+- `packages/core/src/log.ts` (`logEvent`) is the only logger. A line holds an event (`publish`, `error`), a status, and an error class (`api_request`, `view_request`, `view_resolve`). It drops anything outside these sets at run time, whatever the static type said.
+- No catch block binds the error. The API had the same pattern (`String(error)`), now removed.
+- `ViewResolver.resolve` now catches, logs `view_resolve` and throws a fixed `Error("resolve failed")`, so nothing of a storage error is logged by the runtime or crosses the binding.
+- **Behaviour change:** the publish line is now `{"event":"publish","status":201}` (200 over MCP). It no longer carries `principal` or `artifactId`; both remain in D1 (`created_by`, `id`).
+- **Static check:** `scripts/deploy-guard` fails on the word `console`, or a `\u`/`\x` escape, in any source under `workers/*/src` or `packages/*/src` except `log.ts`. Fixtures cover calls, aliases, destructuring, computed access and escapes.
+- **Tests** (`view.test.mjs`, "injected errors through the real RPC binding"): the link id in `name`, `message`, `stack`, `cause`, all four, a thrown string and a thrown object; once thrown by the resolver, once by storage under the real `ViewResolver`. Each asserts the id is absent and that the captured lines are exactly the fixed ones. Also the API's own 500, and `logEvent` with junk values.
+
+### B2: one check on every response
+
+- `scripts/smoke` has one `curl` call, in `fetch`, which runs `forbidden_headers` on every response: any name starting `access-control-` (any case, any suffix) outside `/_sdk/`, and `set-cookie`/`set-cookie2` anywhere.
+- **Tests:** a fixture for each of the 12 responses of a passing run (the viewer retry loop, HEAD, 401s and 404 included) × 5 header spellings, including `Access-Control-Allow-X1`; failed retry attempts; a request count that fails if smoke gains a response without a fixture; one `curl` call in the source; and the `/_sdk/` exemption, tested on the function since smoke requests no SDK path until Task C.
+- The smoke lines expected on the live run are unchanged.
+
+### Round 2 mutations
+
+23 mutations on a disposable copy, stub-only `PATH`, 0 survivors: each logging escape hatch (viewer, resolver, API, helper), each narrowing of the header check (suffix, case, cookie, exemption, per Worker, per status, HEAD) and each new guard rule.
+
+### Not changed
+
+The reviewer's suggestion (make the browser `form` test report the sink hit when the page navigates away) is not done.
+
 ## How to verify
 
 ```sh

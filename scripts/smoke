@@ -45,18 +45,38 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/smoke.XXXXXX") || die "no temporary directory"
 trap 'rm -rf "$tmp"' EXIT
 (umask 077 && printf 'Authorization: Bearer %s\n' "$E2E_PUBLISH_KEY" >"$tmp/auth")
 
+# forbidden_headers PATH HEADER_FILE: true if the response has a header neither
+# Worker may send. Matched on the start of the name, whatever follows it. CORS is
+# allowed under /_sdk/ only (R-0003 §3.4); a cookie nowhere.
+forbidden_headers() {
+  grep -qiE '^set-cookie2?[[:space:]]*:' "$2" && return 0
+  [[ $1 != /_sdk/* ]] && grep -qiE '^access-control-' "$2"
+}
+
 status=''
-# request LABEL AUTH(yes|no) PATH [curl args...]: sets $status, body in $tmp/body.
-# Every response is checked for headers the API must never send.
+# fetch LABEL BASE PATH [curl args...]: the only request this script makes, so
+# every response (any Worker, status or method) is checked. Sets $status ('none'
+# if curl failed), body in $tmp/body, headers in $tmp/headers. curl's own messages
+# are dropped: they could repeat the URL and with it a link id.
+fetch() {
+  local label=$1 base=$2 path=$3
+  shift 3
+  : >"$tmp/body"
+  : >"$tmp/headers"
+  status=$(curl --silent --max-time 20 -o "$tmp/body" -D "$tmp/headers" -w '%{http_code}' \
+    -A 'spectral-plane-smoke/1' "$@" "$base$path" 2>/dev/null) || status=none
+  if forbidden_headers "$path" "$tmp/headers"; then
+    die "$label: response carries a forbidden header (Access-Control-* or Set-Cookie)"
+  fi
+}
+
+# request LABEL AUTH(yes|no) PATH [curl args...]: to the API.
 request() {
   local label=$1 auth=$2 path=$3 args=()
   shift 3
   [ "$auth" = no ] || args=(-H "@$tmp/auth")
-  status=$(curl --silent --show-error --max-time 20 -o "$tmp/body" -D "$tmp/headers" -w '%{http_code}' \
-    -A 'spectral-plane-smoke/1' ${args[@]+"${args[@]}"} "$@" "$api$path") || die "$label: request failed"
-  if grep -qiE '^(access-control-[a-z-]+|set-cookie):' "$tmp/headers"; then
-    die "$label: response carries a forbidden header (Access-Control-* or Set-Cookie)"
-  fi
+  fetch "$label" "$api" "$path" ${args[@]+"${args[@]}"} "$@"
+  [ "$status" != none ] || die "$label: request failed"
 }
 
 # want LABEL STATUS
@@ -141,24 +161,16 @@ security_headers=(
   "permissions-policy: camera=(), microphone=(), geolocation=(), usb=(), payment=(), clipboard-read=()"
 )
 
-# view_request PATH [curl args...]: no key. curl's own messages are dropped, since
-# they could repeat the URL and with it the link id.
+# view_request LABEL PATH [curl args...]: to the viewer, never with the key.
 view_request() {
-  local path=$1
-  shift
-  : >"$tmp/body"
-  : >"$tmp/headers"
-  status=$(curl --silent --max-time 20 -o "$tmp/body" -D "$tmp/headers" -w '%{http_code}' \
-    -A 'spectral-plane-smoke/1' "$@" "$view$path" 2>/dev/null) || status=none
+  local label=$1 path=$2
+  shift 2
+  fetch "$label" "$view" "$path" "$@"
 }
 
-# view_headers LABEL: each security header exactly once with exactly its value,
-# and no header the viewer must never send.
+# view_headers LABEL: each security header exactly once with exactly its value.
 view_headers() {
   local line name got
-  if grep -qiE '^(access-control-[a-z-]+|set-cookie):' "$tmp/headers"; then
-    die "$1: response carries a forbidden header (Access-Control-* or Set-Cookie)"
-  fi
   for line in "${security_headers[@]}"; do
     name=${line%%:*}
     got=$(grep -i "^$name:" "$tmp/headers" | tr -d '\r')
@@ -179,14 +191,14 @@ printf '%s' "$mcp_html" >"$tmp/want-mcp"
 
 # The new versions can take a few seconds to serve; wait for them, then no retries.
 for attempt in 1 2 3 4 5 6 7 8 9 10; do
-  view_request "$http_path"
+  view_request "view HTTP publish" "$http_path"
   [ "$status" = 200 ] && grep -qi '^content-security-policy:' "$tmp/headers" && break
   [ "$attempt" = 10 ] || sleep "${SMOKE_RETRY_SECONDS:-3}"
 done
 
 # view_artifact LABEL PATH FILE: 200, exactly the published bytes, the header set.
 view_artifact() {
-  view_request "$2"
+  view_request "$1" "$2"
   want "$1" 200
   view_headers "$1"
   cmp -s "$tmp/body" "$3" || die "$1: body differs from the published bytes"
@@ -195,12 +207,12 @@ view_artifact() {
 view_artifact "view HTTP publish" "$http_path" "$tmp/want-http"
 view_artifact "view MCP publish" "$mcp_path" "$tmp/want-mcp"
 
-view_request "$http_path" --head
+view_request "view HEAD" "$http_path" --head
 want "view HEAD" 200
 view_headers "view HEAD"
 echo "smoke: ok: view HEAD: 200, header set"
 
-view_request /a/00000000000000000000000000
+view_request "view unknown link" /a/00000000000000000000000000
 want "view unknown link" 404
 view_headers "view unknown link"
 if grep -q 'smoke' "$tmp/body"; then die "view unknown link: body carries artifact bytes"; fi

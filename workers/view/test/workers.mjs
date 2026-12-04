@@ -10,17 +10,24 @@ export const KEY = "view-test-key";
 export const VIEW_ORIGIN = "https://spectral-view.local.workers.dev";
 export const API_ORIGIN = "https://spectral-api.local.workers.dev";
 
+const options = {
+  bundle: true,
+  format: "esm",
+  write: false,
+  conditions: ["workerd", "worker", "browser"],
+  external: ["cloudflare:*", "node:*", "async_hooks"],
+};
+
+/** Bundles a test's own Worker source, which may import the real modules. */
+export async function bundleSource(contents) {
+  const result = await build({ ...options, stdin: { contents, resolveDir: ROOT, loader: "js" } });
+  return result.outputFiles[0].text;
+}
+
 const bundles = new Map();
 async function bundle(worker) {
   if (!bundles.has(worker)) {
-    const result = await build({
-      entryPoints: [`${ROOT}workers/${worker}/src/index.ts`],
-      bundle: true,
-      format: "esm",
-      write: false,
-      conditions: ["workerd", "worker", "browser"],
-      external: ["cloudflare:*", "node:*", "async_hooks"],
-    });
+    const result = await build({ ...options, entryPoints: [`${ROOT}workers/${worker}/src/index.ts`] });
     bundles.set(worker, result.outputFiles[0].text);
   }
   return bundles.get(worker);

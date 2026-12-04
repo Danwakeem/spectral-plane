@@ -202,6 +202,100 @@ describe("scripts/smoke", () => {
   });
 });
 
+// One fixture per response smoke receives, found by position, so that a response
+// added to smoke is covered or the count below fails.
+describe("scripts/smoke checks every response for forbidden headers", () => {
+  const KINDS = [
+    "healthz",
+    "healthz as e2e",
+    "HTTP publish",
+    "HTTP get",
+    "MCP publish",
+    "HTTP publish without a key",
+    "MCP publish without a key",
+    "view HTTP publish (retry loop)",
+    "view HTTP publish",
+    "view MCP publish",
+    "view HEAD",
+    "view unknown link",
+  ];
+  const FORBIDDEN = ["Access-Control-Allow-X1", "access-control-allow-origin", "ACCESS-CONTROL-MAX-AGE", "Set-Cookie", "set-cookie2"];
+
+  /** Adds `header` to the nth response, counted across both Workers. */
+  function nth(n, header) {
+    const seen = [];
+    const mutate = (reply, request) => {
+      seen.push(`${request.method} ${reply.status}`);
+      if (seen.length - 1 === n) reply.headers[header] = "1";
+    };
+    return { seen, api: mutate, view: mutate };
+  }
+
+  it("makes exactly these requests, HEAD and non-200 included", async () => {
+    const { seen, api, view } = nth(-1);
+    expect((await smokeAgainst({ api, view })).code).toBe(0);
+    expect(seen).toHaveLength(KINDS.length);
+    expect(seen).toContain("HEAD 200");
+    expect(seen).toContain("POST 401");
+    expect(seen).toContain("GET 404");
+  });
+
+  it.each(KINDS.flatMap((kind, n) => FORBIDDEN.map((header) => [header, kind, n])))(
+    "fails on %s on the response to: %s",
+    async (header, kind, n) => {
+      const { api, view } = nth(n, header);
+      await expectFailure({ api, view }, `smoke: FAIL: ${kind.replace(" (retry loop)", "")}: response carries a forbidden header`);
+    },
+  );
+
+  // Responses smoke retries past are still responses.
+  it.each([
+    ["healthz", "api", (q) => q.url === "/healthz"],
+    ["view HTTP publish", "view", (q) => q.url.startsWith("/a/")],
+  ])("fails on a forbidden header on a failed attempt at %s", async (label, worker, matches) => {
+    let first = true;
+    await expectFailure(
+      {
+        [worker]: (r, q) => {
+          if (!first || !matches(q)) return;
+          first = false;
+          Object.assign(r, { status: 503 });
+          r.headers["Access-Control-Allow-X1"] = "1";
+        },
+      },
+      `${label}: response carries a forbidden header`,
+    );
+  });
+
+  it("fetches nowhere but through the checking function", async () => {
+    const source = await readFile(path("../../../scripts/smoke"), "utf8");
+    expect(source.match(/^[^#\n]*\bcurl /gm)).toHaveLength(1);
+  });
+
+  // The /_sdk/ exemption, which no request reaches until Task C.
+  it.each([
+    ["/_sdk/x.js", "Access-Control-Allow-Origin: *", "allowed"],
+    ["/_sdk/x.js", "Set-Cookie: a=1", "forbidden"],
+    ["/_sdkx", "Access-Control-Allow-Origin: *", "forbidden"],
+    ["/a/x", "Access-Control-Allow-X1: 1", "forbidden"],
+    ["/a/x", "X-Access-Control-Note: 1", "allowed"],
+  ])("judges %s with %s: %s", async (requestPath, header, verdict) => {
+    const dir = await mkdtemp(`${tmpdir()}/smoke-headers.`);
+    await writeFile(`${dir}/headers`, `HTTP/1.1 200 OK\r\n${header}\r\n\r\n`);
+    const script = `eval "$(sed -n '/^forbidden_headers() {/,/^}/p' "$1")"; if forbidden_headers "$2" "$3"; then echo forbidden; else echo allowed; fi`;
+    try {
+      const output = await new Promise((resolve, reject) =>
+        execFile("bash", ["-c", script, "_", path("../../../scripts/smoke"), requestPath, `${dir}/headers`], (error, stdout) =>
+          error ? reject(error) : resolve(stdout),
+        ),
+      );
+      expect(output).toBe(`${verdict}\n`);
+    } finally {
+      await rm(dir, { recursive: true });
+    }
+  });
+});
+
 describe("feature flags in workerd with real outbound fetch", () => {
   it.each([
     ["off", () => false, "off", "off"],

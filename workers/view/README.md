@@ -25,8 +25,14 @@ Rules for changing this code:
 - It is applied once, around the whole handler including its `catch`, in `src/index.ts`.
 - **Headers and link checks are never behind a feature flag** (R-0003 §3.5). This Worker has no flag client.
 - **Never set a cookie** on any `workers.dev` or `speck.page` host (R-0003 decision 7), and never inject anything into an artifact.
-- **Log nothing taken from a request.** The path holds the capability. The only log line is `{"event":"error","name":…}`. Workers observability is off in `wrangler.jsonc`.
+- **Log nothing taken from a request or an error.** The path holds the capability, and an error may repeat it. See [Logging](#logging). Workers observability is off in `wrangler.jsonc`.
 - The header values are written out again, independently, in the tests and in `scripts/smoke`. Change all of them together.
+
+## Logging
+
+Both Workers log only through `logEvent` in `packages/core/src/log.ts`. A line holds nothing but an event (`publish`, `error`), an HTTP status and, for errors, a class naming where it was caught (`view_request`, `view_resolve`, `api_request`); values outside these sets are dropped. `scripts/deploy-guard` refuses `console` (and `\u`/`\x` escapes) anywhere else under `workers/*/src` and `packages/*/src`. `view_resolve` means the API failed to resolve a link: its `ViewResolver` passes the viewer a fixed error, never the original.
+
+The cost: a log line does not say what went wrong. Reproduce locally to find out.
 
 ## What an artifact can and cannot do
 

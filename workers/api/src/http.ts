@@ -1,5 +1,6 @@
 import { getArtifact, publishArtifact, type CapabilityError, type ErrorCode } from "@spectral/core";
-import { context, logPublished, principalOf, readBody } from "./context";
+import { logEvent } from "@spectral/core/log";
+import { context, principalOf, readBody } from "./context";
 import type { Env } from "./env";
 import { isFlagEnabled } from "./flags";
 
@@ -45,7 +46,7 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
     }
     const result = await publishArtifact(input, ctx);
     if (!result.ok) return errorResponse(result.error);
-    logPublished(ctx, result.value.artifactId);
+    logEvent("publish", 201);
     return json(result.value, 201);
   }
 

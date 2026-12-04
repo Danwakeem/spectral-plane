@@ -494,6 +494,18 @@ check_header_use() {
   fail "$f" "withSecurityHeaders must be defined in $HEADER_MODULE and imported from it on one line"
 }
 
+# --- one way to log (T-0018) ---
+# Worker sources log only through this helper, which accepts closed sets of
+# values. Anywhere else the word itself is refused, so no alias, destructuring or
+# computed access can slip past, and so are escapes that could spell it.
+LOG_MODULE='packages/core/src/log.ts'
+
+check_logging() {
+  [ "$1" != "$LOG_MODULE" ] || return 0
+  if grep -qwF 'console' "$1"; then fail "$1" "only $LOG_MODULE may use console"; fi
+  if grep -qE '\\[ux]' "$1"; then fail "$1" "unicode and hex escapes are not allowed in Worker sources"; fi
+}
+
 check_workflows
 configs=0
 checked=' '
@@ -514,6 +526,7 @@ while IFS= read -r f; do
     */package.json) check_package_json "$f" ;;
     *.ts | *.tsx | *.mts | *.cts | *.js | *.mjs | *.cjs | *.jsx)
       check_header_use "$f"
+      case $f in workers/*/src/* | packages/*/src/*) check_logging "$f" ;; esac
       ;;
   esac
 done <<<"$files"

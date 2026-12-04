@@ -41,8 +41,3 @@ export async function readBody(request: Request): Promise<string | null> {
   }
   return text + decoder.decode();
 }
-
-/** The only publish log line. It must never carry a view URL or link id (R-0003 §1.4). */
-export function logPublished(ctx: PublishContext, artifactId: string): void {
-  console.log(JSON.stringify({ event: "publish", principal: ctx.principal?.label, artifactId }));
-}

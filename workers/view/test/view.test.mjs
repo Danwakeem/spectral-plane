@@ -6,7 +6,8 @@ import { request as httpRequest } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { newLinkId } from "../../../packages/core/src/ids.ts";
 import viewer from "../src/index.ts";
-import { startWorkers, VIEW_ORIGIN } from "./workers.mjs";
+import { logEvent } from "../../../packages/core/src/log.ts";
+import { bundleSource, KEY, startWorkers, VIEW_ORIGIN } from "./workers.mjs";
 
 // R-0003 §1.5, written out here so the test does not trust the code's constants.
 const securityHeaders = (origin) => ({
@@ -271,21 +272,90 @@ describe("contract criterion 4: no log line carries a link id, in either Worker"
     }
   });
 
-  it("even when the failure's message names the link", async () => {
-    const lines = [];
-    const levels = ["log", "warn", "error", "info", "debug"];
-    const original = Object.fromEntries(levels.map((level) => [level, console[level]]));
-    for (const level of levels) console[level] = (...args) => lines.push(args.map(String).join(" "));
-    const id = newLinkId();
+});
+
+// An error may repeat the link id anywhere. Every line either Worker logs must be
+// one of the fixed lines, so nothing from an error or a request can be in it.
+describe("contract criterion 4: injected errors through the real RPC binding", () => {
+  const line = (errorClass) => `error {"event":"error","status":500,"errorClass":"${errorClass}"}`;
+  const POISON = {
+    name: `Object.assign(new Error("m"), { name: "name /a/" + id })`,
+    message: `new Error("message /a/" + id)`,
+    stack: `Object.assign(new Error("m"), { stack: "stack /a/" + id })`,
+    cause: `new Error("m", { cause: new Error("cause /a/" + id) })`,
+    "every field": `Object.assign(new Error("message /a/" + id, { cause: "cause /a/" + id }), { name: "name /a/" + id, stack: "stack /a/" + id })`,
+    "a thrown string": `"thrown /a/" + id`,
+    "a thrown object": `{ name: id, message: id, stack: id, cause: id }`,
+  };
+
+  async function logged(apiScript, expected) {
+    const injected = await startWorkers({ apiScript: await bundleSource(apiScript) });
     try {
-      await viewer.fetch(new Request(`${VIEW_ORIGIN}/a/${id}`), {
-        API: { resolve: (linkId) => Promise.reject(new Error(`no object for /a/${linkId}`)) },
-        ARTIFACT_ORIGIN: VIEW_ORIGIN,
-      });
+      const id = newLinkId();
+      const response = await send(injected.urls.view, "GET", `/a/${id}`);
+      expect(response.status).toBe(500);
+      expect(response.body).toBe("Internal error\n");
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(injected.output()).not.toContain(id);
+      expect(injected.output().split("\n").filter(Boolean).sort()).toEqual(expected);
+    } finally {
+      await injected.dispose();
+    }
+  }
+
+  it.each(Object.entries(POISON))("from the resolver, in %s: the viewer logs its fixed line", async (_name, thrown) => {
+    await logged(
+      `import { WorkerEntrypoint } from "cloudflare:workers";
+       export class ViewResolver extends WorkerEntrypoint { async resolve(id) { throw ${thrown}; } }
+       export default { fetch: () => new Response("stub") };`,
+      [line("view_request")],
+    );
+  });
+
+  // The real ViewResolver, with storage that fails: nothing of the failure is
+  // logged by either side or carried across the binding.
+  it.each(Object.entries(POISON))("from storage under the real resolver, in %s", async (_name, thrown) => {
+    await logged(
+      `import { ViewResolver as Real } from "./workers/api/src/view.ts";
+       let id;
+       const fail = () => { throw ${thrown}; };
+       export class ViewResolver extends Real {
+         constructor(ctx, env) { super(ctx, { ...env, DB: { prepare: fail } }); }
+         resolve(linkId) { id = linkId; return super.resolve(linkId); }
+       }
+       export default { fetch: () => new Response("stub") };`,
+      [line("view_request"), line("view_resolve")].sort(),
+    );
+  });
+
+  it("the API's own failures log its fixed line", async () => {
+    const broken = await startWorkers();
+    try {
+      await broken.db.prepare("DROP TABLE links").run();
+      await broken.db.prepare("DROP TABLE versions").run();
+      await broken.db.prepare("DROP TABLE artifacts").run();
+      const response = await send(broken.urls.api, "GET", "/v1/artifacts/x", { Authorization: `Bearer ${KEY}` });
+      expect(response.status).toBe(500);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(broken.output().split("\n").filter(Boolean)).toEqual([line("api_request")]);
+    } finally {
+      await broken.dispose();
+    }
+  });
+
+  it("logEvent drops anything outside its closed sets", () => {
+    const lines = [];
+    const original = { log: console.log, error: console.error };
+    console.log = console.error = (...args) => lines.push(args.join(" "));
+    try {
+      const secret = newLinkId();
+      logEvent(secret, secret, secret, secret);
+      logEvent("error", 1e9, { toString: () => secret });
+      logEvent("publish", 201);
     } finally {
       Object.assign(console, original);
     }
-    expect(lines).toEqual(['{"event":"error","name":"Error"}']);
+    expect(lines).toEqual(["{}", '{"event":"error"}', '{"event":"publish","status":201}']);
   });
 });
 

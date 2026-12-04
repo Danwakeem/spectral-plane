@@ -1,3 +1,4 @@
+import { logEvent } from "@spectral/core/log";
 import { deleteExpiredE2e } from "./cleanup";
 import type { Env } from "./env";
 import { handleHttp, json } from "./http";
@@ -11,9 +12,9 @@ export default {
       return new URL(request.url).pathname === "/mcp"
         ? await handleMcp(request, env)
         : await handleHttp(request, env);
-    } catch (error) {
-      // Only the error's type and message: never the request, which may carry a key.
-      console.error(JSON.stringify({ event: "error", message: String(error) }));
+    } catch {
+      // Nothing from the error or the request (which may carry a key) is logged.
+      logEvent("error", 500, "api_request");
       return json({ error: { code: "internal", message: "internal error" } }, 500);
     }
   },

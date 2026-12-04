@@ -1,6 +1,7 @@
 // The artifact origin (R-0003 §1.1): untrusted HTML is served here and nowhere
 // else. No storage bindings; links are resolved by spectral-api over RPC.
-// Log nothing taken from a request: the path holds the capability (R-0003 §1.4).
+// Logging goes through logEvent only: the path holds the capability (R-0003 §1.4).
+import { logEvent } from "@spectral/core/log";
 import { withSecurityHeaders } from "./security-headers";
 
 export interface Env {
@@ -32,9 +33,9 @@ export default {
     let response: Response;
     try {
       response = await route(request, env);
-    } catch (error) {
-      // The error's name only: a message could repeat the path.
-      console.error(JSON.stringify({ event: "error", name: error instanceof Error ? error.name : "unknown" }));
+    } catch {
+      // The error is deliberately not bound: nothing in it may be logged.
+      logEvent("error", 500, "view_request");
       response = text("Internal error\n", 500);
     }
     if (request.method === "HEAD") response = new Response(null, response);

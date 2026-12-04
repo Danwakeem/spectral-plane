@@ -1,6 +1,6 @@
 # spectral-api
 
-The control plane (R-0003 §1). One capability core (`packages/core`) with two adapters, HTTP and MCP. It stores HTML in R2 and metadata in D1. Publishing returns a `viewUrl`, which [`spectral-view`](../view/README.md) serves. The viewer resolves links through the `ViewResolver` RPC entrypoint (`src/view.ts`), reachable only through a service binding and never over HTTP.
+The control plane (R-0003 §1). One capability core (`packages/core`) with two adapters, HTTP and MCP. It stores HTML in R2 and metadata in D1. Publishing returns a `viewUrl`, which [`spectral-view`](../view/README.md) serves. The viewer resolves links through the `ViewResolver` RPC entrypoint (`src/view.ts`), reachable only through a service binding and never over HTTP. Log lines hold fixed values only ([Logging](../view/README.md#logging)): a publish is `{"event":"publish","status":…}`; who published what is in D1.
 
 ## Local loop
 
