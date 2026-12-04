@@ -29,7 +29,7 @@ Everything here was set up by hand (by the founder, or once by the executive thr
 | Worker | State |
 | --- | --- |
 | `spectral-api` | Code, settings and deploys belong to `workers/api/wrangler.jsonc` and `deploy.yml`, not to hand edits. The Worker itself was created by hand. |
-| `spectral-view` | Placeholder until Task B. |
+| `spectral-view` | Code, settings and deploys belong to `workers/view/wrangler.jsonc` and `deploy.yml`, not to hand edits. The Worker was created by hand (as a placeholder, replaced by the first deploy of Task B). `workers.dev` on, preview URLs off. |
 
 - **New Worker:** create it by name first (the per-Worker token scope needs it to exist), tag it, then add it to the deploy token's scope.
 

@@ -1,0 +1,347 @@
+// spectral-view (R-0003 §7 Task B criteria 1 and 2) against the real spectral-api
+// over a real service binding in local workerd.
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { newLinkId } from "../../../packages/core/src/ids.ts";
+import viewer from "../src/index.ts";
+import { startWorkers, VIEW_ORIGIN } from "./workers.mjs";
+
+// R-0003 §1.5, written out here so the test does not trust the code's constants.
+const securityHeaders = (origin) => ({
+  "content-security-policy":
+    `sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' ${origin}/_sdk/; ` +
+    `style-src 'unsafe-inline' ${origin}/_sdk/; img-src data: blob: ${origin}/_sdk/; font-src data: ${origin}/_sdk/; ` +
+    "media-src data: blob:; connect-src 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; " +
+    "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; webrtc 'block'",
+  "referrer-policy": "no-referrer",
+  "x-content-type-options": "nosniff",
+  "x-robots-tag": "noindex, nofollow",
+  "cache-control": "no-store",
+  "cross-origin-opener-policy": "same-origin",
+  "permissions-policy": "camera=(), microphone=(), geolocation=(), usb=(), payment=(), clipboard-read=()",
+});
+
+const TEXT = "text/plain; charset=utf-8";
+const HTML = "text/html; charset=utf-8";
+const TRANSPORT = ["date", "connection", "keep-alive", "content-length", "transfer-encoding"];
+// Non-ASCII, a NUL and a script, to show bytes are passed through unchanged.
+const PAGE = "<!doctype html><meta charset=utf-8><p>héllo 👋 \0 artifact-body-marker</p><script>1</script>";
+
+const forbidden = (headers) => Object.keys(headers).filter((h) => h.startsWith("access-control-") || h === "set-cookie");
+
+/** Every response must have exactly these headers: nothing missing, changed or added. */
+function exactly(headers, type, extra = {}) {
+  const actual = Object.fromEntries(Object.entries(headers).filter(([name]) => !TRANSPORT.includes(name)));
+  expect(actual).toEqual({ ...securityHeaders(VIEW_ORIGIN), "content-type": type, ...extra });
+}
+
+/** A request over a socket, so the path and the method arrive exactly as written. */
+function send(base, method, path, headers = {}) {
+  const { hostname, port } = new URL(base);
+  return new Promise((resolve, reject) => {
+    httpRequest({ hostname, port, method, path, headers }, (response) => {
+      const chunks = [];
+      response.on("data", (chunk) => chunks.push(chunk));
+      response.on("end", () =>
+        resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks).toString() }),
+      );
+    })
+      .on("error", reject)
+      .end();
+  });
+}
+
+const hashOf = (linkId) => createHash("sha256").update(linkId).digest("hex");
+
+/** One working, one revoked and one never-issued link id. */
+async function links(workers) {
+  const valid = await workers.publish(PAGE);
+  const revoked = await workers.publish(PAGE);
+  await workers.db
+    .prepare("UPDATE links SET revoked_at = '2026-01-01T00:00:00.000Z' WHERE link_hash = ?")
+    .bind(hashOf(revoked))
+    .run();
+  return { valid, revoked, unknown: newLinkId() };
+}
+
+/** Makes the real RPC throw: the rows remain, the stored bytes are gone. */
+async function loseBytes(workers) {
+  const { objects } = await workers.bucket.list();
+  await workers.bucket.delete(objects.map((o) => o.key));
+}
+
+const malformed = (valid) => [
+  "short",
+  valid.toUpperCase(),
+  valid.slice(1),
+  `${valid}0`,
+  `${valid.slice(1)}i`,
+  `${valid}/`,
+  `${valid}%00`,
+  `${valid}/x`,
+];
+
+let workers;
+let ids;
+beforeAll(async () => {
+  workers = await startWorkers();
+  ids = await links(workers);
+});
+afterAll(() => workers?.dispose());
+
+const view = (method, path, headers) => send(workers.urls.view, method, path, headers);
+
+describe("criterion 1: every response carries the exact header set", () => {
+  it.each(["GET", "HEAD"])("%s on a valid link: 200 with the published bytes", async (method) => {
+    const response = await view(method, `/a/${ids.valid}`);
+    expect(response.status).toBe(200);
+    exactly(response.headers, HTML);
+    expect(response.body).toBe(method === "HEAD" ? "" : PAGE);
+  });
+
+  it.each(["GET", "HEAD"])("%s on unknown, revoked, malformed and other paths: one identical 404", async (method) => {
+    const paths = [
+      `/a/${ids.unknown}`,
+      `/a/${ids.revoked}`,
+      ...malformed(ids.valid).map((id) => `/a/${id}`),
+      "/a/",
+      "/a",
+      "/",
+      "/anything",
+      `/A/${ids.valid}`,
+      "/_sdk/x.js",
+      "/.well-known/x",
+    ];
+    for (const path of paths) {
+      const response = await view(method, path);
+      expect(response.status, path).toBe(404);
+      exactly(response.headers, TEXT);
+      expect(response.body, path).toBe(method === "HEAD" ? "" : "Not found\n");
+    }
+  });
+
+  it.each(["POST", "PUT", "PATCH", "DELETE", "OPTIONS", "PROPFIND"])("%s is 405", async (method) => {
+    for (const path of [`/a/${ids.valid}`, "/", "/robots.txt"]) {
+      const response = await view(method, path);
+      expect(response.status).toBe(405);
+      exactly(response.headers, TEXT, { allow: "GET, HEAD" });
+      expect(response.body).toBe("Method not allowed\n");
+    }
+  });
+
+  it("serves a robots.txt that disallows everything", async () => {
+    const response = await view("GET", "/robots.txt");
+    expect(response.status).toBe(200);
+    exactly(response.headers, TEXT);
+    expect(response.body).toBe("User-agent: *\nDisallow: /\n");
+  });
+
+  it("takes the CSP origin from configuration, whatever the request says", async () => {
+    const response = await view("GET", `/a/${ids.valid}?origin=https://evil.example`, {
+      Host: "evil.example",
+      "X-Forwarded-Host": "evil.example",
+      Origin: "https://evil.example",
+    });
+    expect(response.status).toBe(200);
+    exactly(response.headers, HTML);
+  });
+
+  it("answers a real RPC failure with a fixed 500", async () => {
+    const damaged = await startWorkers();
+    try {
+      const id = await damaged.publish(PAGE);
+      await loseBytes(damaged);
+      for (const method of ["GET", "HEAD"]) {
+        const response = await send(damaged.urls.view, method, `/a/${id}`);
+        expect(response.status).toBe(500);
+        exactly(response.headers, TEXT);
+        expect(response.body).toBe(method === "HEAD" ? "" : "Internal error\n");
+      }
+    } finally {
+      await damaged.dispose();
+    }
+  });
+
+  // Fault injection, calling the handler directly so that a HEAD body would show.
+  const faults = {
+    "a rejected RPC": { resolve: () => Promise.reject(new Error("rpc down")) },
+    "a synchronous throw": {
+      resolve() {
+        throw new TypeError("boom");
+      },
+    },
+    "no binding at all": undefined,
+    "an unusable RPC result": { resolve: async () => Symbol("not a body") },
+  };
+  it.each(Object.entries(faults))("answers %s with a fixed 500, bodyless on HEAD", async (_name, API) => {
+    for (const method of ["GET", "HEAD"]) {
+      const response = await viewer.fetch(new Request(`${VIEW_ORIGIN}/a/${ids.valid}`, { method }), {
+        API,
+        ARTIFACT_ORIGIN: VIEW_ORIGIN,
+      });
+      expect(response.status).toBe(500);
+      exactly(Object.fromEntries(response.headers), TEXT);
+      if (method === "HEAD") expect(response.body).toBeNull();
+      else expect(await response.text()).toBe("Internal error\n");
+    }
+  });
+
+  it("builds no body at all for HEAD", async () => {
+    for (const path of [`/a/${ids.valid}`, "/a/x", "/robots.txt"]) {
+      const response = await viewer.fetch(new Request(VIEW_ORIGIN + path, { method: "HEAD" }), {
+        API: { resolve: async (id) => (id === ids.valid ? new TextEncoder().encode(PAGE) : null) },
+        ARTIFACT_ORIGIN: VIEW_ORIGIN,
+      });
+      expect(response.body, path).toBeNull();
+    }
+  });
+});
+
+describe("criterion 2: routing and bindings", () => {
+  // An allowlist: a new kind of binding or setting has to be added here on purpose.
+  it("spectral-view has the RPC binding and no storage or other binding", async () => {
+    const config = JSON.parse(await readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
+    const { $schema, compatibility_date, ...rest } = config;
+    expect(rest).toEqual({
+      name: "spectral-view",
+      main: "src/index.ts",
+      workers_dev: true,
+      preview_urls: false,
+      observability: { enabled: false },
+      vars: { ARTIFACT_ORIGIN: "https://spectral-view.spectral-plane.workers.dev" },
+      services: [{ binding: "API", service: "spectral-api", entrypoint: "ViewResolver" }],
+    });
+  });
+
+  it("sends no CORS header or cookie, even to a cross-origin request with credentials", async () => {
+    const headers = { Origin: "https://evil.example", Cookie: "a=1", "Access-Control-Request-Method": "GET" };
+    for (const [method, path] of [["GET", `/a/${ids.valid}`], ["OPTIONS", `/a/${ids.valid}`], ["GET", "/a/x"]]) {
+      expect(forbidden((await view(method, path, headers)).headers)).toEqual([]);
+    }
+  });
+
+  it("follows a link's pinned version, else the artifact's current version", async () => {
+    const id = await workers.publish("<p>version 1</p>");
+    const { artifact_id: artifactId } = await workers.db
+      .prepare("SELECT artifact_id FROM links WHERE link_hash = ?")
+      .bind(hashOf(id))
+      .first();
+    const key = `artifacts/${artifactId}/v2.html`;
+    await workers.bucket.put(key, "<p>version 2</p>");
+    await workers.db.batch([
+      workers.db.prepare("INSERT INTO versions VALUES (?, 2, ?, 'x', 16, '2026-01-01', 'e2e')").bind(artifactId, key),
+      workers.db.prepare("UPDATE artifacts SET current_version = 2 WHERE id = ?").bind(artifactId),
+    ]);
+    expect((await view("GET", `/a/${id}`)).body).toBe("<p>version 2</p>");
+    await workers.db.prepare("UPDATE links SET pinned_version = 1 WHERE link_hash = ?").bind(hashOf(id)).run();
+    expect((await view("GET", `/a/${id}`)).body).toBe("<p>version 1</p>");
+  });
+
+  it("passes the largest publishable artifact through the binding unchanged", async () => {
+    const html = "<p>" + "a".repeat(1_048_576 - 3);
+    const response = await view("GET", `/a/${await workers.publish(html)}`);
+    expect(response.status).toBe(200);
+    expect(response.body === html).toBe(true);
+  });
+});
+
+describe("contract criterion 4: no log line carries a link id, in either Worker", () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
+
+  it("across publish, views, misses and an RPC failure", async () => {
+    const logged = await startWorkers();
+    try {
+      const { valid, revoked, unknown } = await links(logged);
+      for (const method of ["GET", "HEAD", "POST"]) {
+        for (const id of [valid, revoked, unknown]) await send(logged.urls.view, method, `/a/${id}`);
+      }
+      await send(logged.urls.api, "GET", `/a/${valid}`);
+      await loseBytes(logged);
+      expect((await send(logged.urls.view, "GET", `/a/${valid}`)).status).toBe(500);
+      await settle();
+      // The capture works: both Workers' own lines are in it.
+      expect(logged.output()).toContain('"event":"publish"');
+      expect(logged.output()).toContain('"event":"error"');
+      expect(logged.output()).not.toMatch(/\/a\/[0-9a-z]{26}/);
+      for (const id of [valid, revoked, unknown]) expect(logged.output()).not.toContain(id);
+    } finally {
+      await logged.dispose();
+    }
+  });
+
+  it("even when the failure's message names the link", async () => {
+    const lines = [];
+    const levels = ["log", "warn", "error", "info", "debug"];
+    const original = Object.fromEntries(levels.map((level) => [level, console[level]]));
+    for (const level of levels) console[level] = (...args) => lines.push(args.map(String).join(" "));
+    const id = newLinkId();
+    try {
+      await viewer.fetch(new Request(`${VIEW_ORIGIN}/a/${id}`), {
+        API: { resolve: (linkId) => Promise.reject(new Error(`no object for /a/${linkId}`)) },
+        ARTIFACT_ORIGIN: VIEW_ORIGIN,
+      });
+    } finally {
+      Object.assign(console, original);
+    }
+    expect(lines).toEqual(['{"event":"error","name":"Error"}']);
+  });
+});
+
+// Carried-forward requirement (c): the viewer half of the Task E matrix.
+describe("flags cannot change what the viewer answers", () => {
+  const answer = (enabled, extra = {}) =>
+    Response.json({ flags: { "spectral-example": { enabled } }, errorsWhileComputingFlags: false, ...extra });
+  const states = {
+    on: () => answer(true),
+    off: () => answer(false),
+    unavailable: () => new Response("down", { status: 503 }),
+    "quota-limited": () => answer(true, { quotaLimited: ["feature_flags"] }),
+  };
+
+  async function observe(outbound) {
+    let asked = 0;
+    const instance = await startWorkers({ outbound: () => (asked++, outbound()) });
+    try {
+      const example = (await (await fetch(`${instance.urls.api}/healthz`)).json()).example === true;
+      const { valid, revoked, unknown } = await links(instance);
+      const seen = {};
+      for (const [label, method, path] of [
+        ["valid", "GET", `/a/${valid}`],
+        ["valid HEAD", "HEAD", `/a/${valid}`],
+        ["unknown", "GET", `/a/${unknown}`],
+        ["revoked", "GET", `/a/${revoked}`],
+        ["malformed", "GET", "/a/x"],
+        ["root", "GET", "/"],
+        ["405", "POST", `/a/${valid}`],
+        ["robots", "GET", "/robots.txt"],
+      ]) {
+        const response = await send(instance.urls.view, method, path);
+        delete response.headers.date;
+        seen[label] = response;
+      }
+      return { example, asked, seen };
+    } finally {
+      await instance.dispose();
+    }
+  }
+
+  it("is byte-for-byte identical with a flag on, off, PostHog unavailable and quota-limited", async () => {
+    const results = {};
+    for (const [name, outbound] of Object.entries(states)) results[name] = await observe(outbound);
+    // The states really differed.
+    expect(Object.values(results).map((r) => r.asked > 0)).toEqual([true, true, true, true]);
+    expect(Object.values(results).map((r) => r.example)).toEqual([true, false, false, false]);
+
+    const baseline = results.off.seen;
+    for (const [name, { seen }] of Object.entries(results)) expect(seen, name).toEqual(baseline);
+    for (const response of Object.values(baseline)) {
+      expect(response.headers).toMatchObject(securityHeaders(VIEW_ORIGIN));
+      expect(forbidden(response.headers)).toEqual([]);
+    }
+    expect(baseline.revoked).toEqual(baseline.unknown);
+    expect(baseline.unknown.status).toBe(404);
+    expect(baseline.valid.body).toBe(PAGE);
+  });
+});

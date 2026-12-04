@@ -115,7 +115,7 @@ YAML
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: scripts/deploy-rollback record api=workers/api/wrangler.jsonc
+        run: scripts/deploy-rollback record api=workers/api/wrangler.jsonc view=workers/view/wrangler.jsonc
 YAML
       ;;
     migrate)
@@ -146,7 +146,9 @@ YAML
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-deploy.ndjson
-        run: npx --no-install wrangler deploy --config workers/api/wrangler.jsonc
+        run: |
+          npx --no-install wrangler deploy --config workers/api/wrangler.jsonc
+          npx --no-install wrangler deploy --config workers/view/wrangler.jsonc
 YAML
       ;;
     smoke)
@@ -169,7 +171,8 @@ YAML
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           API_VERSION: ${{ steps.record.outputs.api_version }}
-        run: scripts/deploy-rollback rollback api=workers/api/wrangler.jsonc
+          VIEW_VERSION: ${{ steps.record.outputs.view_version }}
+        run: scripts/deploy-rollback rollback view=workers/view/wrangler.jsonc api=workers/api/wrangler.jsonc
 YAML
       ;;
   esac
@@ -462,9 +465,17 @@ check_header_closure() {
         continue
       fi
       queue+=("$target")
-    done < <(grep -E '(^|[^A-Za-z0-9_])(import|require|from)([^A-Za-z0-9_]|$)' "$f" |
-      awk '!($0 ~ /^[ \t]*\/\// && index($0, "*/") == 0)')
+    done < <(dependency_lines "$f")
+    # The constants are data: they depend on nothing, not even on each other.
+    if [[ " $HEADER_ALLOWLIST " == *" $f "* ]] && [ -n "$(dependency_lines "$f")" ]; then
+      fail "$f" "header module closure: this file may not depend on any module"
+    fi
   done
+}
+
+dependency_lines() {
+  grep -E '(^|[^A-Za-z0-9_])(import|require|from)([^A-Za-z0-9_]|$)' "$1" |
+    awk '!($0 ~ /^[ \t]*\/\// && index($0, "*/") == 0)'
 }
 
 # Any other source file that names withSecurityHeaders must import it from
@@ -507,7 +518,12 @@ while IFS= read -r f; do
   esac
 done <<<"$files"
 check_deploy_configs
-if [ -e "$HEADER_MODULE" ]; then check_header_closure; fi
+if [ -e "$HEADER_MODULE" ]; then
+  check_header_closure
+elif [ -e workers/view ]; then
+  # A viewer without the module at its fixed path would escape every rule above.
+  fail "$HEADER_MODULE" "missing: the viewer's header module must be here"
+fi
 [ "$configs" -gt 0 ] || fail . "no wrangler config found"
 
 [ "$status" -ne 0 ] || echo "deploy-guard: ok ($configs wrangler config(s))"

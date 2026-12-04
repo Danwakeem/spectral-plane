@@ -276,7 +276,7 @@ node_checks() {
     echo "npm not found on PATH (install the Node.js version in .nvmrc)"
     return 1
   }
-  npm ci --ignore-scripts --no-audit --no-fund && npm run check && npm test
+  npm ci --ignore-scripts --no-audit --no-fund && npm run check && npm test && npm run test:browser
 }
 
 step "1 lint (default bash)" bash scripts/work-check lint

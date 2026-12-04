@@ -433,16 +433,16 @@ run
 expect_code 0 "product passes"
 expect_out "PASS  6 deploy guard" "product passes"
 expect_out "PASS  7 node (npm ci, check, test)" "product passes"
-if [ "$(tr '\n' ';' <"$NPM_LOG")" = "ci --ignore-scripts --no-audit --no-fund;run check;test;" ]; then
+if [ "$(tr '\n' ';' <"$NPM_LOG")" = "ci --ignore-scripts --no-audit --no-fund;run check;test;run test:browser;" ]; then
   ok
 else
-  not_ok "npm is run as ci --ignore-scripts, check, test"
+  not_ok "npm is run as ci --ignore-scripts, check, test, test:browser"
 fi
 expect_clean "product passes"
 export GUARD_CODE=1
 fails "guard failure" "6 deploy guard"
 unset GUARD_CODE
-for call in ci "run check" test; do
+for call in ci "run check" test "run test:browser"; do
   export NPM_FAIL=$call
   fails "npm $call failure" "7 node (npm ci, check, test)"
 done

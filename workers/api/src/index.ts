@@ -3,6 +3,8 @@ import type { Env } from "./env";
 import { handleHttp, json } from "./http";
 import { handleMcp } from "./mcp";
 
+export { ViewResolver } from "./view";
+
 export default {
   async fetch(request, env) {
     try {

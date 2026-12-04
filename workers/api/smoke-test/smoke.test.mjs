@@ -1,58 +1,20 @@
-// scripts/smoke (the deploy.yml smoke step) against the real Worker code in
-// local workerd, and against the same Worker with deliberately broken responses.
-import { build } from "esbuild";
-import { convertV4MiniflareOptions, Miniflare } from "miniflare";
+// scripts/smoke (the deploy.yml smoke step) against the real code of both Workers
+// in local workerd, and against the same Workers with deliberately broken responses.
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { KEY, startWorkers } from "../../view/test/workers.mjs";
 
 const path = (p) => fileURLToPath(new URL(p, import.meta.url));
-const KEY = "smoke-test-key";
-let mf;
-let workerUrl;
-let script;
+let workers;
 
 beforeAll(async () => {
-  const bundle = await build({
-    entryPoints: [path("../src/index.ts")],
-    bundle: true,
-    format: "esm",
-    write: false,
-    conditions: ["workerd", "worker", "browser"],
-    // async_hooks: used by the OpenFeature SDK; built in at this compatibility date.
-    external: ["cloudflare:*", "node:*", "async_hooks"],
-  });
-  script = bundle.outputFiles[0].text;
-  ({ instance: mf, url: workerUrl } = await start(posthog(() => false)));
+  workers = await startWorkers({ outbound: posthog(() => false) });
 });
-afterAll(() => mf?.dispose());
-
-/** A Worker whose every outbound request goes to `outbound`, with production's date and no flags. */
-async function start(outbound) {
-  const instance = new Miniflare(convertV4MiniflareOptions({
-    modules: true,
-    script,
-    compatibilityDate: "2026-11-01",
-    d1Databases: ["DB"],
-    r2Buckets: ["ARTIFACTS"],
-    outboundService: outbound,
-    bindings: {
-      PUBLISH_KEY_HASHES: JSON.stringify({ e2e: createHash("sha256").update(KEY).digest("hex") }),
-      VIEW_BASE: "https://spectral-view.local.workers.dev",
-      POSTHOG_PROJECT_TOKEN: "phc_smoke",
-    },
-  }));
-  const url = (await instance.ready).origin;
-  const db = await instance.getD1Database("DB");
-  const sql = await readFile(path("../migrations/0001_init.sql"), "utf8");
-  for (const statement of sql.replace(/--.*$/gm, "").split(";")) {
-    if (statement.trim()) await db.prepare(statement).run();
-  }
-  return { instance, url };
-}
+afterAll(() => workers?.dispose());
 
 /** Stands in for PostHog: `enabled(distinctId)` decides spectral-example. */
 function posthog(enabled, seen = []) {
@@ -67,56 +29,95 @@ function posthog(enabled, seen = []) {
 }
 
 async function withWorker(outbound, run) {
-  const { instance, url } = await start(outbound);
+  const instance = await startWorkers({ outbound });
   try {
-    return await run(url);
+    return await run(instance.urls);
   } finally {
     await instance.dispose();
   }
 }
 
-function smoke(url, env = {}) {
+function smoke(urls, env = {}) {
   return new Promise((resolve) => {
     execFile(
       "bash",
       [path("../../../scripts/smoke")],
-      { env: { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, E2E_PUBLISH_KEY: KEY, SMOKE_LOCAL_URL: url, SMOKE_RETRY_SECONDS: "0", ...env } },
+      {
+        env: {
+          PATH: process.env.PATH,
+          TMPDIR: process.env.TMPDIR,
+          E2E_PUBLISH_KEY: KEY,
+          SMOKE_LOCAL_URL: urls.api,
+          SMOKE_LOCAL_VIEW_URL: urls.view,
+          SMOKE_RETRY_SECONDS: "0",
+          ...env,
+        },
+      },
       (error, stdout, stderr) => resolve({ code: error ? error.code : 0, output: stdout + stderr }),
     );
   });
 }
 
-/** Serves the Worker through a proxy that can alter each response. */
-async function smokeAgainst(mutate) {
-  const proxy = createServer(async (request, response) => {
+/** Passes requests on to one Worker, letting `mutate` alter each response. */
+async function proxy(target, mutate) {
+  const drop = ["host", "connection", "content-length", "transfer-encoding", "keep-alive"];
+  const keep = (entries) => Object.fromEntries(entries.filter(([name]) => !drop.includes(name)));
+  const server = createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
-    const upstream = await fetch(workerUrl + request.url, {
+    const upstream = await fetch(target + request.url, {
       method: request.method,
-      headers: Object.fromEntries(Object.entries(request.headers).filter(([k]) => !["host", "connection", "content-length"].includes(k))),
+      headers: keep(Object.entries(request.headers)),
       body: chunks.length ? Buffer.concat(chunks) : undefined,
     });
-    const reply = {
-      status: upstream.status,
-      headers: { "content-type": upstream.headers.get("content-type") ?? "text/plain" },
-      body: await upstream.text(),
-    };
+    const reply = { status: upstream.status, headers: keep([...upstream.headers]), body: await upstream.text() };
     mutate(reply, request);
     response.writeHead(reply.status, reply.headers).end(reply.body);
   });
-  await new Promise((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return { url: `http://127.0.0.1:${server.address().port}`, server };
+}
+
+/** Runs smoke through proxies that alter API (`api`) and viewer (`view`) responses. */
+async function smokeAgainst({ api = () => {}, view = () => {} }) {
+  const proxies = { api: await proxy(workers.urls.api, api), view: await proxy(workers.urls.view, view) };
   try {
-    return await smoke(`http://127.0.0.1:${proxy.address().port}`);
+    return await smoke({ api: proxies.api.url, view: proxies.view.url });
   } finally {
-    proxy.close();
+    for (const { server } of Object.values(proxies)) server.close();
   }
 }
 
 const NO_SECRETS = [/\/a\/[0-9a-z]{26}/, new RegExp(KEY)];
 
+const SECURITY = [
+  "content-security-policy",
+  "referrer-policy",
+  "x-content-type-options",
+  "x-robots-tag",
+  "cache-control",
+  "cross-origin-opener-policy",
+  "permissions-policy",
+];
+const unknown = (request) => request.url === `/a/${"0".repeat(26)}`;
+
+async function expectFailure(mutations, message) {
+  const { code, output } = await smokeAgainst(mutations);
+  expect(output).toContain(message);
+  expect(output).not.toContain("smoke: PASS");
+  expect(code).toBe(1);
+  for (const secret of NO_SECRETS) expect(output).not.toMatch(secret);
+}
+
 describe("scripts/smoke", () => {
-  it("passes against the Worker and prints no view URL or key", async () => {
-    const { code, output } = await smoke(workerUrl);
+  it("passes against both Workers and prints no view URL or key", async () => {
+    const { code, output } = await smoke(workers.urls);
+    expect(output.split("\n").filter((line) => line.startsWith("smoke: ok: view "))).toEqual([
+      "smoke: ok: view HTTP publish: 200, published bytes, header set",
+      "smoke: ok: view MCP publish: 200, published bytes, header set",
+      "smoke: ok: view HEAD: 200, header set",
+      "smoke: ok: view unknown link: 404, header set",
+    ]);
     expect(output).toContain("smoke: PASS");
     expect(code).toBe(0);
     for (const secret of NO_SECRETS) expect(output).not.toMatch(secret);
@@ -133,27 +134,68 @@ describe("scripts/smoke", () => {
     ["a publish error", (r, q) => q.url === "/v1/artifacts" && q.headers.authorization && (r.status = 500), "HTTP publish: status 500"],
     ["a failing MCP tool", (r, q) => q.url === "/mcp" && q.headers.authorization && (r.body = r.body.replace('"isError":false', '"isError":true')), "MCP publish_artifact"],
     ["a placeholder Worker", (r) => (r.body = "Hello World"), "healthz"],
+    ["links on another viewer", (r) => (r.body = r.body.replaceAll("https://spectral-view.local.", "https://spectral-view.other.")), "view HTTP publish: the view URL is not on the deployed viewer"],
   ])("fails on %s without leaking secrets", async (_name, mutate, message) => {
-    const { code, output } = await smokeAgainst(mutate);
-    expect(output).toContain(message);
-    expect(code).toBe(1);
-    for (const secret of NO_SECRETS) expect(output).not.toMatch(secret);
+    await expectFailure({ api: mutate }, message);
   });
 
   it.each([
-    ["another host", "https://evil.example"],
-    ["a look-alike host", "https://spectral-api.x.workers.dev.evil.example"],
-    ["no deploy entry", null],
-  ])("refuses to send the key to %s", async (_name, target) => {
-    const { writeFile, mkdtemp, rm } = await import("node:fs/promises");
-    const { tmpdir } = await import("node:os");
+    ...SECURITY.map((name) => [`no ${name}`, (r) => delete r.headers[name], `header ${name} is missing or differs`]),
+    ...SECURITY.map((name) => [`a changed ${name}`, (r) => (r.headers[name] += "x"), `header ${name} is missing or differs`]),
+    ["a weaker CSP", (r) => (r.headers["content-security-policy"] = r.headers["content-security-policy"].replace("connect-src 'none'", "connect-src *")), "header content-security-policy"],
+    ["a second Cache-Control line", (r) => (r.headers["cache-control"] = ["no-store", "public"]), "header cache-control"],
+    ["an ACAO header", (r) => (r.headers["access-control-allow-origin"] = "*"), "view HTTP publish: response carries a forbidden header"],
+    ["a cookie", (r) => (r.headers["set-cookie"] = "a=1"), "view HTTP publish: response carries a forbidden header"],
+    ["a cookie on the 404 only", (r, q) => unknown(q) && (r.headers["set-cookie"] = "a=1"), "view unknown link: response carries a forbidden header"],
+    ["changed bytes", (r, q) => q.method === "GET" && (r.body += " "), "body differs"],
+    ["a server error", (r) => (r.status = 500), "view HTTP publish: status 500"],
+    ["the placeholder Worker", (r) => Object.assign(r, { status: 200, headers: {}, body: "Hello World" }), "view HTTP publish: header content-security-policy"],
+    ["a HEAD without the headers", (r, q) => q.method === "HEAD" && delete r.headers["referrer-policy"], "view HEAD: header referrer-policy"],
+    ["a 404 without the headers", (r, q) => unknown(q) && delete r.headers["x-robots-tag"], "view unknown link: header x-robots-tag"],
+    ["an unknown link answering 200", (r, q) => unknown(q) && (r.status = 200), "view unknown link: status 200"],
+    ["artifact bytes in the 404", (r, q) => unknown(q) && (r.body = "<p>smoke mcp</p>"), "carries artifact bytes"],
+  ])("fails on a viewer with %s without leaking secrets", async (_name, mutate, message) => {
+    await expectFailure({ view: mutate }, message);
+  });
+
+  it("fails when the two links serve each other's bytes", async () => {
+    let first;
+    await expectFailure(
+      {
+        view: (r, q) => {
+          first ??= r.body;
+          if (q.method === "GET" && r.status === 200) r.body = first;
+        },
+      },
+      "view MCP publish: body differs",
+    );
+  });
+
+  const API = "https://spectral-api.example-sub.workers.dev";
+  const VIEW = "https://spectral-view.example-sub.workers.dev";
+  it.each([
+    ["another API host", ["https://evil.example"], [VIEW], "spectral-api"],
+    ["a look-alike API host", [`${API}.evil.example`], [VIEW], "spectral-api"],
+    ["no API deploy entry", [], [VIEW], "spectral-api"],
+    ["no viewer deploy entry", [API], [], "spectral-view"],
+    ["a look-alike viewer host", [API], [`${VIEW}.evil.example`], "spectral-view"],
+    ["two viewer URLs", [API], [VIEW, "https://spectral-view.other.workers.dev"], "spectral-view"],
+  ])("sends nothing anywhere given %s", async (_name, api, view, worker) => {
     const dir = await mkdtemp(`${tmpdir()}/smoke-output.`);
     const file = `${dir}/out.ndjson`;
-    await writeFile(file, target ? JSON.stringify({ type: "deploy", worker_name: "spectral-api", targets: [target] }) : "{}");
+    const entry = (worker_name, targets) => JSON.stringify({ type: "deploy", worker_name, targets });
+    await writeFile(file, `${entry("spectral-api", api)}\n${entry("spectral-view", view)}\n`);
+    // A stand-in curl, so that nothing can reach the network even if smoke is broken.
+    await writeFile(`${dir}/curl`, `#!/bin/sh\necho "$@" >>'${dir}/curl-calls'\nexit 7\n`);
+    await chmod(`${dir}/curl`, 0o755);
     try {
-      const { code, output } = await smoke("", { WRANGLER_OUTPUT_FILE_PATH: file });
+      const { code, output } = await smoke(
+        { api: "", view: "" },
+        { PATH: `${dir}:${process.env.PATH}`, WRANGLER_OUTPUT_FILE_PATH: file },
+      );
       expect(code).toBe(1);
-      expect(output).toContain("no single spectral-api workers.dev URL");
+      expect(output).toContain(`smoke: FAIL: deploy reported no single ${worker} workers.dev URL`);
+      await expect(readFile(`${dir}/curl-calls`)).rejects.toThrow("ENOENT");
     } finally {
       await rm(dir, { recursive: true });
     }
@@ -166,8 +208,8 @@ describe("feature flags in workerd with real outbound fetch", () => {
     ["on for e2e only", (id) => id === "e2e", "off", "on"],
     ["on for everyone", () => true, "on", "on"],
   ])("smoke passes and reports the flag %s", async (_name, enabled, guest, e2e) => {
-    await withWorker(posthog(enabled), async (url) => {
-      const { code, output } = await smoke(url);
+    await withWorker(posthog(enabled), async (urls) => {
+      const { code, output } = await smoke(urls);
       expect(output).toContain(`smoke: flag spectral-example for guest: ${guest}`);
       expect(output).toContain(`smoke: flag spectral-example for e2e: ${e2e}`);
       expect(output).toContain("smoke: PASS");
@@ -176,8 +218,8 @@ describe("feature flags in workerd with real outbound fetch", () => {
   });
 
   it("smoke passes with the flag off when PostHog is failing", async () => {
-    await withWorker(() => new Response("down", { status: 503 }), async (url) => {
-      const { code, output } = await smoke(url);
+    await withWorker(() => new Response("down", { status: 503 }), async (urls) => {
+      const { code, output } = await smoke(urls);
       expect(output).toContain("smoke: flag spectral-example for e2e: off");
       expect(code).toBe(0);
     });
@@ -185,7 +227,7 @@ describe("feature flags in workerd with real outbound fetch", () => {
 
   it("sends PostHog no header or field taken from the caller", async () => {
     const seen = [];
-    await withWorker(posthog(() => true, seen), async (url) => {
+    await withWorker(posthog(() => true, seen), async ({ api: url }) => {
       const headers = {
         authorization: `Bearer ${KEY}`,
         cookie: "session=private",
@@ -204,7 +246,7 @@ describe("feature flags in workerd with real outbound fetch", () => {
       expect(seen[0].headers).not.toContain(name);
     }
     expect(seen[0].body).toEqual({
-      api_key: "phc_smoke",
+      api_key: "phc_test",
       distinct_id: "e2e",
       person_properties: { distinct_id: "e2e" },
       flag_keys_to_evaluate: ["spectral-example"],
@@ -217,7 +259,7 @@ describe("feature flags in workerd with real outbound fetch", () => {
       await new Promise((resolve) => setTimeout(resolve, 3000));
       return Response.json({ flags: { "spectral-example": { enabled: true } }, errorsWhileComputingFlags: false });
     };
-    await withWorker(slow, async (url) => {
+    await withWorker(slow, async ({ api: url }) => {
       const started = Date.now();
       const response = await fetch(`${url}/healthz`);
       expect(await response.json()).toEqual({ status: "ok" });

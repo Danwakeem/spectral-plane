@@ -31,10 +31,12 @@ export default defineConfig({
             },
           })),
         ],
-        test: { name: "workers", include: ["workers/*/test/**/*.test.ts"] },
+        test: { name: "workers", include: ["workers/api/test/**/*.test.ts"] },
       },
       // Runs scripts/smoke against the bundled Worker served by Miniflare.
       { test: { name: "smoke", environment: "node", include: ["workers/*/smoke-test/**/*.test.mjs"] } },
+      // spectral-view and spectral-api together, joined by the real service binding.
+      { test: { name: "view", environment: "node", include: ["workers/view/test/**/*.test.mjs"] } },
     ],
   },
 });

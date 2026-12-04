@@ -23,4 +23,6 @@ export interface ArtifactStore {
   /** Stores the version bytes and all rows, all rows or none. */
   create(artifact: NewArtifact): Promise<void>;
   find(artifactId: string): Promise<ArtifactRecord | null>;
+  /** The bytes an unrevoked link shows: its pinned version, else the current one. */
+  readLinked(linkHash: string): Promise<Uint8Array | null>;
 }

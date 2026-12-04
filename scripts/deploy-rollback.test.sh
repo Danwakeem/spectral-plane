@@ -104,5 +104,58 @@ STUB_FAIL=api.json API_VERSION=v1 VIEW_VERSION=w1 run rollback api=api.json view
 assert_that "partial failure exits non-zero" [ "$code" -ne 0 ]
 assert_that "the other Worker is still rolled back" [ "$(version view.json)" = w1 ]
 
+reset_stubs
+deployed api.json v2
+deployed view.json w2
+STUB_FAIL=view.json API_VERSION=v1 VIEW_VERSION=w1 run rollback view=view.json api=api.json
+assert_that "a failed first rollback exits non-zero" [ "$code" -ne 0 ]
+assert_that "the second is still rolled back" [ "$(version api.json)" = v1 ]
+
+# R-0003 Task D criterion 5, with the targets as deploy.yml passes them.
+reset_stubs
+: >"$GITHUB_OUTPUT"
+deployed api.json v1
+deployed view.json w1
+run record api=api.json view=view.json
+assert_that "record writes both versions" [ "$(cat "$GITHUB_OUTPUT")" = $'api_version=v1\nview_version=w1' ]
+reset_stubs
+: >"$GITHUB_OUTPUT"
+deployed api.json v1
+run record api=api.json view=view.json
+assert_that "record fails when the viewer's version cannot be read" [ "$code" -ne 0 ]
+
+# (a) api deployed, view failed: api rolled back, the unchanged view untouched.
+reset_stubs
+deployed api.json v2
+deployed view.json w1
+API_VERSION=v1 VIEW_VERSION=w1 run rollback view=view.json api=api.json
+assert_that "(a) succeeds" [ "$code" -eq 0 ]
+assert_that "(a) api is back on its recorded version" [ "$(version api.json)" = v1 ]
+assert_that "(a) exactly one rollback" [ "$(rollbacks)" -eq 1 ]
+assert_that "(a) the view is not touched" [ "$(grep -c ' rollback .*view.json' "$STUB_DIR/calls")" -eq 0 ]
+
+# (b) both deployed, smoke failed: both rolled back and each verified.
+reset_stubs
+deployed api.json v2
+deployed view.json w2
+API_VERSION=v1 VIEW_VERSION=w1 run rollback view=view.json api=api.json
+assert_that "(b) succeeds" [ "$code" -eq 0 ]
+assert_that "(b) api is on its recorded version" [ "$(version api.json)" = v1 ]
+assert_that "(b) view is on its recorded version" [ "$(version view.json)" = w1 ]
+assert_that "(b) api is verified" grep -qx 'api: verified back on v1' <<<"$out"
+assert_that "(b) view is verified" grep -qx 'view: verified back on w1' <<<"$out"
+assert_that "(b) the view, which binds to the api, goes first" \
+  [ "$(grep ' rollback ' "$STUB_DIR/calls" | head -n 1 | grep -c 'view.json')" -eq 1 ]
+
+# (c) one rollback fails (either one): the other is still attempted; exit non-zero.
+for broken in api view; do
+  reset_stubs
+  deployed api.json v2
+  deployed view.json w2
+  STUB_FAIL=$broken.json API_VERSION=v1 VIEW_VERSION=w1 run rollback view=view.json api=api.json
+  assert_that "(c) $broken fails: non-zero" [ "$code" -ne 0 ]
+  assert_that "(c) $broken fails: both attempted" [ "$(rollbacks)" -eq 2 ]
+done
+
 echo "deploy-rollback.test: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]
