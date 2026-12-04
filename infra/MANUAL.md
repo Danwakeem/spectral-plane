@@ -4,14 +4,14 @@ Everything here was set up by hand (by the founder, or once by the executive thr
 
 **Never write a secret value in this file, a PR, an issue or a chat.** The repository is public.
 
-- Values are as recorded on 2026-12-04. "Not recorded" means no record states it; check the dashboard and fill it in.
+- Values are as recorded on 2026-12-04, some of them reported by the founder or executive. "Unknown" means no record states it; check the dashboard and fill it in.
 - Cloudflare account: **"speck - prod"**, the only account used (R-0003 §8 decision 1). Every resource of ours in it is prefixed `spectral-`; it may hold other, unrelated resources.
 - Whoever changes something below updates this file in the same change.
 - The agents' machine holds no Cloudflare credential (R-0003 §8 decision 9).
 
 | Resource | Section |
 | --- | --- |
-| workers.dev subdomain, Workers, D1, R2, resource tags, budget alert | [Cloudflare](#cloudflare) |
+| workers.dev subdomain, Workers, D1, R2, resource tags, budget alerts | [Cloudflare](#cloudflare) |
 | Deploy token, publish keys | [Credentials](#credentials-and-rotation) |
 | Environment `production` | [GitHub](#github) |
 | Flag key, billing limits, flags | [PostHog](#posthog) |
@@ -50,9 +50,13 @@ Everything here was set up by hand (by the founder, or once by the executive thr
 - **Change:** dashboard, Manage Account > Resource Tagging, or the Tagging API (public beta). Needs Super Administrator, Workers Admin or Tag Admin. Wrangler cannot set them.
 - **List:** `GET /accounts/<account_id>/tags/resources?tag=project=spectral-plane`.
 
-### Budget alert
+### Budget alerts
 
-- **Value:** $1 of usage-based spend (R-0003 §8 decision 4). The optional second alert at $5: not recorded. Expected usage spend is $0, so any alert needs a look.
+- **Values** (usage-based spend, in "speck - prod"):
+  - "Spectral Budget Alert" at **$1**, enabled (R-0003 §8 decision 4).
+  - "Default budget alert (auto-created)" at **$10**, created by Cloudflare.
+  - There is no $5 alert (R-0003's optional second one).
+- Expected usage spend is $0, so any alert needs a look.
 - Alerts inform only; they neither pause nor cap usage.
 - **Change:** Manage Account > Billing > Billable Usage. There is no API for it. Raising the monthly budget itself ($15, FDN-006) is a founder decision.
 
@@ -62,7 +66,7 @@ Everything here was set up by hand (by the founder, or once by the executive thr
 
 - **Kind:** account API token (`cfat_…`) in "speck - prod".
 - **Permissions:** Workers Editor on `spectral-api` and `spectral-view` only, and **D1 Write** (account-wide; confirmed sufficient by the first deploy). No zone, user, billing, member, token or tag permission.
-- **Lifetime:** 90 days. **Created / expires:** not recorded. IP filter: none.
+- **Lifetime:** 90 days. **Created:** 2026-12-03 by the founder. **Expires:** around **2027-03-03**; rotate before then. IP filter: none.
 - **Stored:** only as the `CLOUDFLARE_API_TOKEN` secret of the GitHub environment `production`.
 
 **Rotate** (before expiry, or at once if it may have leaked):
@@ -135,16 +139,17 @@ The founder's single existing project, reused (FDN-016): **project 27169**, `htt
 | --- | --- |
 | Scope | `Feature flag: Write` only |
 | Access | project 27169 only |
-| Expiry | **Never** (90 days recommended; setting it is an open founder action) |
+| Expiry | **Never** (90 days recommended to the founder) |
 | Stored | the key file `posthog-flags.json` in the agents' owner-only config directory (mode 0600; its path and shape are in `scripts/agent-flags --help`) |
+
+Scope, access and expiry were verified from the founder's screenshot on 2026-12-04.
 
 **Rotate:** create a new personal API key with the same scope and access in PostHog's account settings; the founder replaces the value in the key file (mode 0600), never through chat; check with `bash scripts/agent-flags list`; then delete the old key. Record any expiry here.
 
 ### Billing limits
 
-- **Intent (R-0003 §6, §8):** the lowest limit the form accepts, $0 if allowed, for feature flags, product analytics and every other ingestion-billed product enabled; if Logs is enabled, its ingestion limit, and no custom retention. No paid plan.
-- **Current values:** not recorded.
-- The limits and free allowances are organization-wide. With a limit above $0, usage can be charged up to it.
+- **Current state:** the organization is on the **free plan with no active subscription**, so it cannot be charged. No billing limit is needed now. The free allowance is organization-wide.
+- **If a paid plan is ever added** (a founder decision), set limits at once, at the lowest value the form accepts, $0 if allowed (R-0003 §8.8): feature flags, product analytics and every other ingestion-billed product enabled; if Logs is enabled, its ingestion limit, and no custom retention. With a limit above $0, usage can be charged up to it.
 - **Change:** PostHog, organization settings > Billing. Founder only.
 
 ### Flags
@@ -153,5 +158,6 @@ Not managed by hand and not by IaC: agents use `scripts/agent-flags` (see `worke
 
 ## Domain
 
-- `speck.page` (FDN-003) is registered in "speck - prod", about $10.20 a year. Renewal settings: not recorded.
+- `speck.page` (FDN-003): registered 2026-12-02 on Cloudflare Registrar in "speck - prod", about $10.20 a year. **Expires 2027-12-02.**
+- **Auto-renew: unknown.** Founder to check in the dashboard (Domain Registration).
 - **Not set up yet (Task D):** attaching it to `spectral-view` as a Custom Domain (a one-off dashboard step, R-0004 decision 8), and the anti-spoofing DNS records (`v=spf1 -all`, `_dmarc` `p=reject`, null MX). From Task D the DNS records move to OpenTofu; the Custom Domain, the optional `www` redirect rule and the rest of this file stay manual.

@@ -22,7 +22,7 @@ author: worker
 
 `infra/MANUAL.md` covers the workers.dev subdomain, resource tags, the $1 budget alert, `spectral-prod-deploy` with 90-day rotation steps, `PUBLISH_KEY_HASHES` and the e2e key steps, D1, R2, the `production` environment (branch rule and secret names), the PostHog key and billing limits, and flags. Sources: R-0003 §2, §3, §6, §8; R-0004; T-0012 and T-0014 results; `wrangler.jsonc`; and executive-log entries DIS-009 and DIS-010 (D1 Write; key scope and expiry "Never"). It holds no secret value: only names, the public D1 id and PostHog project number already in the repository.
 
-**Not recorded anywhere I could read, and marked so in the manual:** the deploy token's creation and expiry dates, whether the optional $5 alert exists, the PostHog billing limit values, and domain renewal settings.
+The executive then supplied facts that no record I could read held: the deploy token's creation date and expiry, both budget alerts, the PostHog free plan with no subscription, the domain's registration and expiry dates, and the PostHog key check. **Still unknown, and marked so:** `speck.page` auto-renew.
 
 ### 2. Drift check
 
@@ -37,7 +37,7 @@ rc=3
 
 - It follows R-0004 §2.3: exactly one environment, custom policy, exactly the branch `main`, no required reviewers, and exactly the secret names `deploy.yml` references (derived from the file).
 - It sends only unauthenticated GETs and handles no credential. Exit 0 no drift; 1 drift or unreadable; 2 usage; **3 no drift, names NOT CHECKED**.
-- The agents' bot also cannot list the names (HTTP 403), so agents will always get 3. `--secrets FILE|-` takes the API's names listing, so the founder can complete the check with `gh` without giving the script a token. This option is my addition to R-0004's wording.
+- The agents' bot also cannot list the names (HTTP 403), so agents will always get 3. `--secrets FILE|-` takes the API's names listing, so the founder can complete the check with `gh` without giving the script a token. This option is my addition to R-0004's wording. The executive accepted it, and exit 3.
 - It needs the network, so it is on demand. Its offline test runs in `ci-local` step 2.
 - Fixtures: environment missing or renamed, extra environment, no or protected-branches policy, reviewer added, extra branch rule, tag rule, `main` as a tag rule, wildcard, no rules, each secret missing, extra secret, a new name in `deploy.yml`; also empty, malformed, multi-document and truncated-list answers, HTTP errors, and unreadable names.
 
@@ -110,4 +110,4 @@ work-check tests (bash 5.3.20(1)-release): 168 checks passed, 0 failed
 
 ## Proposals
 
-- Founder: run the secret-names check once, fill in the "not recorded" values, and set the PostHog key's expiry.
+- Founder: run the secret-names check once, check `speck.page` auto-renew, and set the PostHog key's expiry.
