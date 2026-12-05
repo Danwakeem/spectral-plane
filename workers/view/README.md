@@ -41,13 +41,15 @@ One exactly pinned version of [`@ui-sdk/web`](https://ui-sdk.dev) is served from
 **Publish check** (`packages/core/src/sdk.ts`). The HTML is normalised first: HTML character references and percent-escapes are decoded until nothing changes (refused if still changing after a few rounds), backslashes and repeated slashes become one slash, and tabs and newlines are dropped as a URL parser drops them. Dot segments are then resolved as the URL standard does, after any segment content (spaces, quotes, `<`, `%2F`), both before percent-decoding (a browser) and after it (a server), and each segment is judged as it joins the path, so a later `..` cannot hide it. Names are matched in any case. Then publishing is refused unless:
 
 - every `ui-sdk/web` is followed by `@0.1.0-beta.23/`, and
-- every `_sdk/` path is followed by `@ui-sdk/web@0.1.0-beta.23/`.
+- every `_sdk/` path, on any host, resolves to **exactly** a vendored file (`packages/core/src/sdk-files.ts`, the list the viewer serves). The path is read as the viewer reads a request: character references are decoded, the URL parser drops tabs and newlines and resolves dot segments and backslashes, and a query or fragment is ignored; there is no prefix match, case folding, percent-decoding or collapsing of slashes. Directory paths (`…/browser/`) are refused.
 
-This applies to the whole document, so prose that mentions the package or `/_sdk/` without the version and slash is refused too. The error says which version to use.
+The URL's end is judged by what opens it: a quote, `url(`, an unquoted `=`, or otherwise whitespace or `<`. In prose, a path followed by punctuation is therefore refused. A relative `_sdk/…` is held to the same list although a browser would ask for it under `/a/`.
+
+This applies to the whole document, so prose that mentions the package or `/_sdk/` without the version and slash is refused too. The error says which version to use. Text still changing after five rounds of decoding gets its own error, naming the decode limit.
 
 It is a help to publishers, not a control. **Out of scope:** URLs assembled by script, and JavaScript or CSS character escapes. The viewer's CSP is the control: it blocks scripts from anywhere else, a CDN copy of the served version included.
 
-**Serving.** `run_worker_first` is on. Asset serving alone would answer a differently encoded path (`%40` for `@`, `%77`, `//`, `%5F`, `%2F`) with a `307`, so `sdkFile` in `src/index.ts` passes through only a `pathname` that exactly equals an entry of the generated `src/sdk-files.ts`, and everything else gets the 404. Never make that match looser: **this is the only response without the viewer's security headers.** Its headers come from `assets/_headers`:
+**Serving.** `run_worker_first` is on. Asset serving alone would answer a differently encoded path (`%40` for `@`, `%77`, `//`, `%5F`, `%2F`) with a `307`, so `sdkFile` in `src/index.ts` passes through only a `pathname` that exactly equals an entry of the generated `packages/core/src/sdk-files.ts`, and everything else gets the 404. Never make that match looser: **this is the only response without the viewer's security headers.** Its headers come from `assets/_headers`:
 
 ```text
 Access-Control-Allow-Origin: *      (module scripts from a sandboxed page need it)
@@ -68,7 +70,7 @@ Dot segments and backslashes are resolved by the runtime's URL parser before the
 **Changing the version.** Only one is supported today.
 
 1. `npm install --save-dev --save-exact --ignore-scripts @ui-sdk/web@<version>` (never a range or tag).
-2. `scripts/vendor-sdk`: downloads from the npm registry, checks the lock file's sha512, refuses other file types, and writes `assets/_sdk/…`, its `NOTICE` and `src/sdk-files.ts`.
+2. `scripts/vendor-sdk`: downloads from the npm registry, checks the lock file's sha512, refuses other file types, and writes `assets/_sdk/…`, its `NOTICE` and `packages/core/src/sdk-files.ts`.
 3. Update the version in `packages/core/src/sdk.ts`, `scripts/smoke`, this file and the tests.
 
 Note that `scripts/vendor-sdk` **removes** the previous version. Before the first upgrade after artifacts use the SDK, change the script and the tests to keep old versions (R-0003 §4: every version served stays available), and add to the core's list instead of replacing its entry.

@@ -105,17 +105,21 @@ forbidden_headers() {
 load_sdk_only "$(dirname "$0")/../workers/view/assets/_headers" || die "no SDK-only header in assets/_headers"
 
 status=''
+elapsed=''
 # fetch LABEL BASE PATH [curl args...]: the only request this script makes, so
 # every response (any Worker, status or method) is checked. Sets $status ('none'
-# if curl failed), body in $tmp/body, headers in $tmp/headers. curl's own messages
-# are dropped: they could repeat the URL and with it a link id.
+# if curl failed), $elapsed (the request's total seconds), body in $tmp/body,
+# headers in $tmp/headers. curl's own messages are dropped: they could repeat the
+# URL and with it a link id.
 fetch() {
   local label=$1 base=$2 path=$3
   shift 3
   : >"$tmp/body"
   : >"$tmp/headers"
-  status=$(curl --silent --max-time 20 -o "$tmp/body" -D "$tmp/headers" -w '%{http_code}' \
+  status=$(curl --silent --max-time 20 -o "$tmp/body" -D "$tmp/headers" -w '%{http_code} %{time_total}' \
     -A 'spectral-plane-smoke/1' "$@" "$base$path" 2>/dev/null) || status=none
+  elapsed=${status#* }
+  status=${status%% *}
   if forbidden_headers "$path" "$tmp/headers"; then
     die "$label: response carries a forbidden header (Set-Cookie, Access-Control-* or SDK-only)"
   fi
@@ -159,6 +163,8 @@ request "healthz as e2e" yes /healthz
 want "healthz as e2e" 200
 check "healthz as e2e" '.status == "ok"'
 echo "smoke: flag spectral-example for e2e: $(flag_state)"
+# Evidence for the flag timeout, never judged: the whole request, flag evaluation included.
+echo "smoke: healthz as e2e took $(awk -v s="$elapsed" 'BEGIN { printf "%d", s * 1000 }') ms (includes flag evaluation)"
 
 view_url='^https://spectral-view\\.[a-z0-9-]+\\.workers\\.dev/a/[0-9a-z]{26}$'
 json=(-H 'Content-Type: application/json')

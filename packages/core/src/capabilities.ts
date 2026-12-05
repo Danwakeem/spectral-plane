@@ -1,6 +1,6 @@
 import type { AgentPrincipal } from "./auth";
 import { newLinkId, sha256Hex, uuidv7 } from "./ids";
-import { SDK_VERSIONS, usesUnservedSdk } from "./sdk";
+import { SDK_DECODE_ROUNDS, SDK_VERSIONS, sdkRefusal } from "./sdk";
 import type { ArtifactRecord, ArtifactStore } from "./store";
 
 export const MAX_HTML_BYTES = 1_048_576;
@@ -65,12 +65,21 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
     return fail("too_large", `html must be at most ${MAX_HTML_BYTES} UTF-8 bytes`);
   }
 
-  if (usesUnservedSdk(html)) {
+  const refusal = sdkRefusal(html);
+  if (refusal === "decode_limit") {
+    return fail(
+      "invalid_request",
+      "html could not be checked for @ui-sdk/web references: percent-escapes or character references are " +
+        `still changing after the decode limit of ${SDK_DECODE_ROUNDS} rounds. Encode that text less deeply.`,
+    );
+  }
+  if (refusal) {
     const supported = SDK_VERSIONS.map((v) => `@ui-sdk/web@${v} (from /_sdk/@ui-sdk/web@${v}/browser/)`).join(", ");
     return fail(
       "invalid_request",
       `html references an unsupported @ui-sdk/web version or form; the only supported one is ${supported}. ` +
-        "Every mention of the package or of /_sdk/ must name that version followed by a slash. " +
+        "Every mention of the package must name that version followed by a slash, " +
+        "and every /_sdk/ path must be exactly one of the files served. " +
         "URLs built by script are not checked here: the viewer blocks other sources.",
     );
   }

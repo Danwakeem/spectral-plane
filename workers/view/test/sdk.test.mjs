@@ -4,8 +4,8 @@ import { readdir, readFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { SDK_VERSIONS, usesUnservedSdk } from "../../../packages/core/src/sdk.ts";
-import { SDK_FILES } from "../src/sdk-files.ts";
+import { SDK_VERSIONS, sdkRefusal } from "../../../packages/core/src/sdk.ts";
+import { SDK_FILES } from "../../../packages/core/src/sdk-files.ts";
 import viewer from "../src/index.ts";
 import { KEY, startWorkers, VIEW_ORIGIN } from "./workers.mjs";
 
@@ -15,6 +15,7 @@ const VERSION = "0.1.0-beta.23";
 const SDK = `/_sdk/@ui-sdk/web@${VERSION}`;
 const FILE = `${SDK}/browser/web.js`;
 const encoded = (p) => p.split("/").map(encodeURIComponent).join("/");
+const usesUnservedSdk = (html) => sdkRefusal(html) !== null;
 
 // R-0003 §4, written out here so the test does not trust the _headers file.
 const SDK_HEADERS = {
@@ -393,7 +394,6 @@ describe("publishing refuses SDK versions that are not served (HTTP and MCP)", (
     ["another package under /_sdk/", "/_sdk/@ui-sdk/core@0.1.0-beta.23/x.js"],
     ["a relative _sdk/ path", "_sdk/other/x.js"],
     ["an upper-case _sdk/ path to something else", "/_SDK/Other/x.js"],
-    ["encoding deeper than the bound", `/%${"25".repeat(8)}41`],
     ["a served and an unserved one", `${FILE}"></script><script src="${CDN}@ui-sdk/web@0.0.1`],
   ])("rejects %s", async (_name, src) => {
     const result = await http(script(src));
@@ -443,7 +443,9 @@ const ENCODINGS = {
 };
 
 describe("the publish check reads encoded references", () => {
-  const REFERENCES = ["/_sdk/@ui-sdk/web@V/x.js", "https://cdn.jsdelivr.net/npm/@ui-sdk/web@V/x.js"];
+  const REFERENCES = ["/_sdk/@ui-sdk/web@V/browser/web.js", "https://cdn.jsdelivr.net/npm/@ui-sdk/web@V/x.js"];
+  // What a browser undoes before it asks for a path; the viewer decodes nothing more.
+  const BROWSER_READS = ["decimal reference", "decimal reference, zeros, no semicolon", "hex reference", "hex reference, upper case X", "named reference"];
   const NAME = /_sdk\/|ui-sdk\/web@/g;
   /** Every variant of a reference with one character of a name, or all of them, rewritten. */
   function variants(reference, encode) {
@@ -462,14 +464,21 @@ describe("the publish check reads encoded references", () => {
           expect(usesUnservedSdk(`<script src="${src}"></script>`), JSON.stringify(src)).toBe(true);
         }
       }
-      // The same rewriting of the served reference is accepted: the test can tell.
+      // The same rewriting of the served reference is accepted where the path the
+      // viewer would get is still the file's: the test can tell.
       // A leading tab or newline inside "_sdk/" is also read as written, which is
       // still the served path once dropped.
       for (const src of variants(reference.replace("V", VERSION), ENCODINGS[name])) {
         if (/[\t\r\n]|%09|&#9;|&Tab;|&NewLine;|&#xd;/.test(src)) continue;
-        // "@" with no semicolon before the version's "0" is character 640.
-        if (src.includes("&#000640")) continue;
-        expect(usesUnservedSdk(`<script src="${src}"></script>`), JSON.stringify(src)).toBe(false);
+        // "@" or "/" with no semicolon before the version's "0" is another character.
+        if (src.includes("&#000640") || src.includes("&#000480")) continue;
+        // A percent-encoded reference in place of part of "/_sdk/" leaves no path under it.
+        const underSdk =
+          src.startsWith("/") &&
+          src !== reference.replace("V", VERSION) &&
+          !BROWSER_READS.includes(name) &&
+          !(name === "percent-encoded reference" && !src.startsWith("/_sdk/"));
+        expect(usesUnservedSdk(`<script src="${src}"></script>`), JSON.stringify(src)).toBe(underSdk);
       }
     }
   });
@@ -591,5 +600,165 @@ describe("dot segments after any segment content", () => {
       expect(usesUnservedSdk(attribute(src)), src).toBe(true);
     }
     expect(bad).toBeGreaterThan(500);
+  });
+});
+
+// DEC-008: under /_sdk/ only a vendored file, exactly, as the viewer matches it.
+describe("publish allows under /_sdk/ only the vendored files", () => {
+  const auth = { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json" };
+  /** [HTTP status, HTTP message, MCP isError, MCP message] for one document. */
+  async function publish(html) {
+    const args = { title: "exact", html };
+    const http = await fetch(`${workers.urls.api}/v1/artifacts`, { method: "POST", headers: auth, body: JSON.stringify(args) });
+    const mcp = await fetch(`${workers.urls.api}/mcp`, {
+      method: "POST",
+      headers: { ...auth, Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "publish_artifact", arguments: args } }),
+    });
+    const text = await mcp.text();
+    const result = JSON.parse(text.startsWith("{") ? text : /^data: (.*)$/m.exec(text)[1]).result;
+    return [http.status, (await http.json()).error?.message, result.isError, result.structuredContent.error?.message];
+  }
+  const script = (src) => `<!doctype html><script type="module" src="${src}"></script>`;
+  async function refusedOnBoth(html) {
+    const [status, message, isError, mcpMessage] = await publish(html);
+    expect([status, isError], html).toEqual([400, true]);
+    expect(message).toContain("every /_sdk/ path must be exactly one of the files served");
+    expect(mcpMessage).toBe(message);
+  }
+  async function acceptedOnBoth(html) {
+    const [status, , isError] = await publish(html);
+    expect([status, isError], html).toEqual([201, false]);
+  }
+
+  it("accepts every vendored path", async () => {
+    expect(SDK_FILES.length).toBeGreaterThan(100);
+    for (const file of SDK_FILES) await acceptedOnBoth(script(file));
+  }, 120_000);
+
+  it.each([
+    ["double quotes", `<script src="${FILE}"></script>`],
+    ["single quotes", `<script src='${FILE}'></script>`],
+    ["no quotes", `<script src=${FILE}></script>`],
+    ["spaces around the value", `<script src = " \n${FILE} \n"></script>`],
+    ["a query and a fragment", `<script src="${FILE}?v=1#x"></script><a href='${FILE}#/_x'>a</a>`],
+    ["an absolute URL", `<script src="${VIEW_ORIGIN}${FILE}"></script>`],
+    ["a relative URL", `<script src="..${FILE}"></script>`],
+    ["an import", `<script type="module">import "${FILE}";import x from '${FILE}';</script>`],
+    ["CSS url()", `<style>@import url(${SDK}/browser/web.css);a{b:url( "${SDK}/browser/web.css" )}</style>`],
+    ["JSON in a string", `<script>const a = "{\\"s\\":\\"${FILE}\\"}";</script>`],
+    ["prose between spaces", `<p>Load ${FILE} first</p>`],
+    ["prose ending an element", `<code>${FILE}</code>`],
+    ["a character reference in the path", script(FILE.replace("@", "&#64;"))],
+    ["a newline inside the value", script(FILE.replace("web.js", "web\n.js"))],
+    ["backslashes", script(FILE.replaceAll("/", "\\"))],
+    ["dot segments ending at the file", script(`${SDK}/browser/x/%2e%2e/./web.js`)],
+  ])("accepts a vendored path in %s", async (_name, html) => {
+    await acceptedOnBoth(html);
+  });
+
+  it.each([
+    ["another file under the scope", "/_sdk/@ui-sdk/evil.js"],
+    ["the same through ..", `${SDK}/../evil.js`],
+    ["an unknown file through ..", `${SDK}/browser/web.js/../evil.js`],
+    ["an unknown file through encoded dots", `${SDK}/browser/%2E%2e/evil.js`],
+    ["an unknown file through .. after a space", `${SDK}/x y/../browser/evil.js`],
+    ["the same from outside", `/a/..${SDK}/../evil.js`],
+    ["an unknown file of the served version", `${SDK}/browser/evil.js`],
+    ["a directory", `${SDK}/browser/`],
+    ["the version directory", `${SDK}/`],
+    ["the root", "/_sdk/"],
+    ["a listed path cut short", FILE.slice(0, -1)],
+    ["a listed path made longer", `${FILE}x`],
+    ["a listed path with a segment added", `${FILE}/x`],
+    ["a trailing slash", `${FILE}/`],
+    ["a changed case in the file", FILE.replace("web.js", "Web.js")],
+    ["a changed case in _sdk", FILE.replace("_sdk", "_SDK")],
+    ["a changed case in the scope", FILE.replace("@ui", "@UI")],
+    ["an encoded @", FILE.replace("@", "%40")],
+    ["an encoded letter", FILE.replace("web.js", "%77eb.js")],
+    ["an encoded dot", FILE.replace("web.js", "web%2Ejs")],
+    ["an encoded _", FILE.replace("_sdk", "%5Fsdk")],
+    ["an encoded _sdk letter, twice", FILE.replace("_sdk", "_%2573dk")],
+    ["an encoded slash after _sdk", FILE.replace("_sdk/", "_sdk%2F")],
+    ["an encoded slash before _sdk", FILE.replace("/_sdk", "%2F_sdk")],
+    ["a doubled slash", FILE.replace("/browser/", "/browser//")],
+    ["a doubled slash after _sdk", FILE.replace("_sdk/", "_sdk//")],
+    ["an encoded space at the end", `${FILE}%20`],
+    ["a space reference before more", `${FILE}&#32;x`],
+    ["a quote reference before more", `${FILE}&quot;x`],
+    ["a < reference before more", `${FILE}&lt;`],
+    ["a space before more", `${FILE} x`],
+    ["a parenthesis", `${FILE})`],
+    ["another host", `https://cdn.example${SDK}/browser/evil.js`],
+    ["a path too long to judge", `${SDK}/browser/${"x/../".repeat(500)}web.js`],
+    ["a listed file after a refused one", `${FILE}"></script><script src="/_sdk/@ui-sdk/evil.js`],
+  ])("refuses %s", async (_name, src) => {
+    await refusedOnBoth(script(src));
+  });
+
+  it.each([
+    ["unquoted, with a slash", `<script src=${FILE}/></script>`],
+    ["single-quoted, with a quote added", `<script src='${FILE}"'></script>`],
+    ["an escaped slash in an attribute", `<script src="${FILE.replaceAll("/", "\\/")}"></script>`],
+    ["url() with a suffix", `<style>a{b:url(${FILE}x)}</style>`],
+  ])("refuses %s", async (_name, html) => {
+    await refusedOnBoth(html);
+  });
+
+  // From after "/_sdk/": a change before that leaves a path that is not under it.
+  it("refuses a vendored path with any one byte changed, removed or added", () => {
+    const listed = new Set(SDK_FILES);
+    for (const file of [FILE, `${SDK}/browser/web.css`, `${SDK}/LICENSE`]) {
+      for (let i = "/_sdk/".length; i <= file.length; i++) {
+        const variants = [`${file.slice(0, i)}Z${file.slice(i)}`];
+        if (i < file.length) variants.push(`${file.slice(0, i)}Z${file.slice(i + 1)}`, file.slice(0, i) + file.slice(i + 1));
+        for (const variant of variants) {
+          expect(listed.has(variant), variant).toBe(false);
+          expect(usesUnservedSdk(script(variant)), variant).toBe(true);
+        }
+      }
+    }
+  });
+
+  // Only the first 2048 characters from "_sdk" are read: what they resolve to
+  // must not stand for the whole.
+  it("refuses a longer path whose first 2048 characters resolve to a vendored file", () => {
+    const head = `${SDK.slice(1)}/browser/`;
+    const room = 2048 - head.length - "web.js".length;
+    const pad = room % 2 ? `x/../${"./".repeat((room - 5) / 2)}` : "./".repeat(room / 2);
+    const atLimit = `/${head}${pad}web.js`;
+    expect(atLimit).toHaveLength(2049);
+    expect(new URL(atLimit, VIEW_ORIGIN).pathname).toBe(FILE);
+    expect(usesUnservedSdk(atLimit)).toBe(false);
+    expect(usesUnservedSdk(`${atLimit}x`)).toBe(true);
+  });
+
+  it("judges 1 MiB of vendored and near-vendored references in a few seconds", () => {
+    const started = performance.now();
+    expect(usesUnservedSdk(`<script src="${FILE}"></script>`.repeat(10_000))).toBe(false);
+    expect(usesUnservedSdk(`"${"/_sdk/".repeat(170_000)}`)).toBe(true);
+    expect(usesUnservedSdk(`${FILE} `.repeat(14_000))).toBe(false);
+    expect(performance.now() - started).toBeLessThan(10_000);
+  }, 120_000);
+
+  const DEEP = `%${"25".repeat(8)}41`;
+  it.each([
+    ["percent-escapes", `<p>${DEEP}</p>`],
+    ["character references", `<p>&${"amp;".repeat(8)}</p>`],
+    ["percent-escapes in an SDK path", script(`${FILE}?${DEEP}`)],
+  ])("names the decode limit when %s are nested too deeply", async (_name, html) => {
+    const [status, message, isError, mcpMessage] = await publish(html);
+    expect([status, isError]).toEqual([400, true]);
+    expect(message).toBe(
+      "html could not be checked for @ui-sdk/web references: percent-escapes or character references are " +
+        "still changing after the decode limit of 5 rounds. Encode that text less deeply.",
+    );
+    expect(mcpMessage).toBe(message);
+  });
+
+  it("does not name the decode limit for text within it", () => {
+    expect(sdkRefusal(`<p>&${"amp;".repeat(5)}</p>`)).toBe(null);
+    expect(sdkRefusal(script("/_sdk/@ui-sdk/evil.js"))).toBe("reference");
   });
 });

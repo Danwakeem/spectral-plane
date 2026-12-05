@@ -286,6 +286,53 @@ describe("contract criterion 4: no log line carries a link id, in either Worker"
     }
   });
 
+  // A successful read of metadata logs nothing; each publish logs its one fixed line.
+  it("across both publishes and both successful metadata reads: only the fixed lines", async () => {
+    // Removing any assertion below changes the count.
+    expect.assertions(10);
+    const logged = await startWorkers();
+    try {
+      const auth = { Authorization: `Bearer ${KEY}` };
+      let seen = 0;
+      const lines = async () => {
+        await settle();
+        const all = logged.output().split("\n").filter(Boolean);
+        const added = all.slice(seen);
+        seen = all.length;
+        return added;
+      };
+      const post = async (url, accept, body) => {
+        const headers = { ...auth, "Content-Type": "application/json", Accept: accept };
+        const response = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
+        return { status: response.status, text: await response.text() };
+      };
+      const tool = async (name, args) => {
+        const body = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } };
+        const { text } = await post(`${logged.urls.api}/mcp`, "application/json, text/event-stream", body);
+        return JSON.parse(text.startsWith("{") ? text : /^data: (.*)$/m.exec(text)[1]).result;
+      };
+
+      const published = await post(`${logged.urls.api}/v1/artifacts`, "application/json", { title: "over HTTP", html: "x" });
+      expect(published.status).toBe(201);
+      expect(await lines()).toEqual(['log {"event":"publish","status":201}']);
+      const viaMcp = await tool("publish_artifact", { title: "over MCP", html: "y" });
+      expect(viaMcp.isError).toBe(false);
+      expect(await lines()).toEqual(['log {"event":"publish","status":200}']);
+
+      const { artifactId } = JSON.parse(published.text);
+      const read = await send(logged.urls.api, "GET", `/v1/artifacts/${artifactId}`, auth);
+      expect(read.status).toBe(200);
+      expect(JSON.parse(read.body)).toMatchObject({ artifactId, title: "over HTTP" });
+      expect(await lines()).toEqual([]);
+
+      const mcpRead = await tool("get_artifact", { artifactId: viaMcp.structuredContent.artifactId });
+      expect(mcpRead.isError).toBe(false);
+      expect(mcpRead.structuredContent).toMatchObject({ title: "over MCP" });
+      expect(await lines()).toEqual([]);
+    } finally {
+      await logged.dispose();
+    }
+  });
 });
 
 // An error may repeat the link id anywhere. Every line either Worker logs must be
