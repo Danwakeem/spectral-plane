@@ -95,6 +95,8 @@ def entry_problems($address; $e):
        else empty end),
       (if $type == "cloudflare_worker" and ($e.identity.name | startswith("spectral-") | not)
        then "\($address): name lacks the spectral- prefix" else empty end),
+      (if $type == "cloudflare_dns_record" and ($e.identity.type | test("\\A[A-Z][A-Z0-9]*\\z") | not)
+       then "\($address): type must be an upper-case record type" else empty end),
       (if $type == "cloudflare_dns_record" and ($e.identity.name | test("\\A([a-z0-9_-]+\\.)*speck\\.page\\z") | not)
        then "\($address): name is not in speck.page" else empty end),
       (if $e.pending == true then empty
@@ -203,6 +205,48 @@ check_r0a() {
   echo "infra-gate: r0a ok"
 }
 
+# --- the listing's schema ---
+
+# "No collision" is only proof of absence if every row can be compared, so a
+# listing is used only if all of it has exactly this shape. R0b checks it before
+# publishing a listing, and the gate again before reading one:
+#   {account_id, workers: [{id, name}, ...at least one], dns: {zone_id: [{name, type}]},
+#    domains?: [{hostname}]}
+# DNS names must be fully qualified (a relative one would never match).
+LISTING='
+def text($re): type == "string" and test($re; "i");
+def printable: text("\\A[!-~]+\\z");
+# (A parameter named "keys" would shadow the builtin and compare with itself.)
+def shaped($want): type == "object" and keys == $want;
+def worker_row: shaped(["id", "name"]) and (.id | printable) and (.name | text("\\A[a-z0-9_-]+\\z"));
+def record_row: shaped(["name", "type"]) and (.name | text("\\A([a-z0-9_*-]+\\.)*speck\\.page\\.?\\z"))
+  and (.type | type == "string" and test("\\A[A-Z][A-Z0-9]*\\z"));
+def domain_row: shaped(["hostname"]) and (.hostname | printable);
+def rows(f): type == "array" and all(.[]; f);
+if type != "object" or (keys - ["domains"]) != ["account_id", "dns", "workers"]
+then "needs exactly account_id, workers and dns (and optionally domains)"
+else
+  (if .account_id == $account then empty else "account_id is not the approved account" end),
+  (if (.workers | rows(worker_row)) and (.workers | length) > 0 then
+     if [.workers[].id] | length == (unique | length) then empty else "workers: repeated id" end
+   else "workers: needs at least one row, each exactly a non-empty id and name" end),
+  (if (.dns | type) == "object"
+      and all(.dns | to_entries[]; (.key | text("\\A[0-9a-f]{32}\\z")) and (.value | rows(record_row)))
+   then empty else "dns: needs zone ids, each with rows of exactly a full name in speck.page and a type" end),
+  (if has("domains") and (.domains | rows(domain_row) | not)
+   then "domains: needs rows of exactly a non-empty hostname" else empty end)
+end
+'
+
+# check_listing JSON_TEXT
+check_listing() {
+  local problems
+  problems=$(jq -rs --arg account "$APPROVED_ACCOUNT" \
+    'if length != 1 then "not exactly one JSON document" else .[0] | '"$LISTING"' end' <<<"$1" 2>/dev/null) ||
+    reject "[listing] not an R0b listing: cannot check it"
+  [ -z "$problems" ] || reject "[listing] not an R0b listing: ${problems//$'\n'/; }"
+}
+
 # --- R0b: the live listing. Any failure rejects; nothing is assumed absent. ---
 
 # list_all PATH: every element of a paginated Cloudflare list, as one array.
@@ -236,7 +280,7 @@ list_all() {
     all=$(jq -c --argjson all "$all" '$all + .result' <<<"$body") || return 1
     # total_count says something only about distinct objects: overlapping pages
     # would reach it while others are never seen.
-    jq -e 'map(.id) as $ids | all($ids[]; type == "string" and . != "")
+    jq -e 'map(.id) as $ids | all($ids[]; type == "string" and test("\\A[!-~]+\\z"))
       and ($ids | length) == ($ids | unique | length)' <<<"$all" >/dev/null 2>&1 || {
       echo "listing ${path##*/}: repeated or missing ids (overlapping pages)" >&2
       return 1
@@ -257,7 +301,7 @@ list_all() {
 }
 
 check_r0b() {
-  local inventory=$1 out=$2 account workers zones zone records dns='{}'
+  local inventory=$1 out=$2 account workers zones zone records listing dns='{}'
   rm -f -- "$out" || reject "[r0b] cannot remove an old listing"
   check_schema "$inventory"
   command -v curl >/dev/null 2>&1 || reject "[r0b] curl not found"
@@ -272,8 +316,11 @@ check_r0b() {
     dns=$(jq -c --arg z "$zone" --argjson r "$records" '.[$z] = [$r[] | {name, type}]' <<<"$dns") ||
       reject "[r0b] unexpected DNS record"
   done
-  jq -n --arg a "$account" --argjson w "$workers" --argjson dns "$dns" \
-    '{account_id: $a, workers: [$w[] | {id, name}], dns: $dns}' >"$out" || reject "[r0b] cannot write the listing"
+  listing=$(jq -n --arg a "$account" --argjson w "$workers" --argjson dns "$dns" \
+    '{account_id: $a, workers: [$w[] | {id, name}], dns: $dns}') || reject "[r0b] cannot build the listing"
+  # Written only once every row has been checked.
+  check_listing "$listing"
+  printf '%s\n' "$listing" >"$out" || reject "[r0b] cannot write the listing"
   echo "infra-gate: r0b ok"
 }
 
@@ -296,9 +343,6 @@ $inv[0] as $inv | $state[0] as $state | $plan[0] as $plan | $listing[0] as $list
       and ($plan.resource_changes | type) == "array"
    then $plan.resource_changes else error("plan: not a tofu show -json plan with resource_changes") end) as $changes
 | ($plan.prior_state.values | resources("prior_state")) as $prior
-| (if ($listing.account_id | type) == "string" and ($listing.workers | type) == "array"
-      and ($listing.dns | type) == "object"
-   then . else error("listing: not an R0b listing") end)
 | ($override != "") as $overriding
 | [["delete", "create"], ["create", "delete"]] as $replacements
 
@@ -353,7 +397,7 @@ $inv[0] as $inv | $state[0] as $state | $plan[0] as $plan | $listing[0] as $list
              (if any(($prior + $current)[]; .address == $a) then "[rule6] the address already exists in state" else empty end),
              (if $type == "cloudflare_worker" then
                 if $listing.account_id != $e.identity.account_id then "[rule6] the listing is for another account"
-                elif any($listing.workers[]; .name == $e.identity.name) then "[rule6] a Worker with this name already exists"
+                elif any($listing.workers[]; (.name | ascii_downcase) == ($e.identity.name | ascii_downcase)) then "[rule6] a Worker with this name already exists"
                 else empty end
               elif $type == "cloudflare_dns_record" then
                 ($listing.dns[$e.identity.zone_id]) as $records
@@ -362,7 +406,8 @@ $inv[0] as $inv | $state[0] as $state | $plan[0] as $plan | $listing[0] as $list
                        and .type == $e.identity.type) then "[rule6] a DNS record with this name and type already exists"
                   else empty end
               elif ($listing.domains | type) != "array" then "[rule6] Custom Domains were not listed"
-              elif any($listing.domains[]; .hostname == $e.identity.hostname) then "[rule6] the hostname is already attached"
+              elif any($listing.domains[]; (.hostname | ascii_downcase | rtrimstr(".")) == ($e.identity.hostname | ascii_downcase))
+              then "[rule6] the hostname is already attached"
               else empty end)
            else empty end)
         end),
@@ -416,6 +461,7 @@ check_plan() {
   one_document "$plan"
   [ -f "$listing" ] || reject "[r0b] there is no live listing: R0b did not succeed"
   one_document "$listing"
+  check_listing "$(cat -- "$listing")"
   out=$(jq -rn --slurpfile inv "$inventory" --slurpfile state "$state" --slurpfile plan "$plan" \
     --slurpfile listing "$listing" --arg override "$address" --arg reason "$reason" "$RULES" 2>&1) ||
     reject "cannot judge the plan: ${out%%$'\n'*}"

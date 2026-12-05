@@ -76,9 +76,9 @@ base() {
     {"cloudflare_worker.api": {import_id: "\($acct)/\($api)", state_id: $api, identity: {account_id: $acct, name: "spectral-api"}},
      "cloudflare_worker.view": {import_id: "\($acct)/\($view)", state_id: $view, identity: {account_id: $acct, name: "spectral-view"}}}
   ' >"$TMP/inv.json"
-  jq -n --arg acct "$ACCT" --arg api "$API" --arg view "$VIEW" --arg other "$FOREIGN" --arg names "$UNRELATED" '
+  jq -n --arg acct "$ACCT" --arg api "$API" --arg view "$VIEW" --arg other "${FOREIGN%?}" --arg names "$UNRELATED" '
     {account_id: $acct, dns: {}, workers: ([{id: $api, name: "spectral-api"}, {id: $view, name: "spectral-view"}]
-      + [$names | split(" ")[] | {id: $other, name: .}])}' >"$TMP/listing.json"
+      + [$names | split(" ") | to_entries[] | {id: "\($other)\(.key)", name: .value}])}' >"$TMP/listing.json"
   adopting
 }
 adopting() {
@@ -534,6 +534,192 @@ changing
 echo '{}' >"$TMP/listing.json"
 refused "an empty listing object" "not an R0b listing"
 
+# --- the listing as a class: every field the collision check reads ---
+# Each field is made missing, null, of a wrong type, empty and blank, and rows are
+# made into other shapes. Every variant must be refused by R0b (when the field
+# comes from the API) and by the gate; the unchanged data must pass both.
+
+# JQ_VARIANTS: for the value at path $p, prints "LABEL<TAB>FILTER" lines.
+variants() { # variants NAME PATH
+  local name=$1 path=$2
+  printf '%s missing\tdel(%s)\n' "$name" "$path"
+  printf '%s null\t%s = null\n' "$name" "$path"
+  printf '%s number\t%s = 7\n' "$name" "$path"
+  printf '%s boolean\t%s = true\n' "$name" "$path"
+  printf '%s array\t%s = ["x"]\n' "$name" "$path"
+  printf '%s object\t%s = {"x": "y"}\n' "$name" "$path"
+  printf '%s empty string\t%s = ""\n' "$name" "$path"
+  printf '%s blank\t%s = " "\n' "$name" "$path"
+}
+
+# A change-mode run with a pending Worker and a pending DNS record, both free.
+pending_both() {
+  changing
+  pending_record
+  add_pending cloudflare_worker.new '{account_id: $acct, name: "spectral-new"}' '{account_id: $acct, name: "spectral-new"}'
+  edit "$TMP/listing.json" '.domains = [{hostname: "other.example"}]'
+}
+pending_both
+accepted "class control: the unchanged listing" change
+cp "$TMP/listing.json" "$TMP/listing.good"
+
+# gate_refuses LABEL FILTER: the listing changed by FILTER is refused.
+gate_refuses() {
+  cp "$TMP/listing.good" "$TMP/listing.json"
+  edit "$TMP/listing.json" "$2"
+  refused "gate listing: $1" "[listing] not an R0b listing"
+}
+{
+  variants account_id .account_id
+  variants workers .workers
+  variants "worker id" '.workers[0].id'
+  variants "worker name" '.workers[2].name'
+  variants dns .dns
+  variants "dns zone" '.dns[$zone]'
+  variants "record name" '.dns[$zone][0].name'
+  variants "record type" '.dns[$zone][0].type'
+  variants domains .domains
+  variants "domain hostname" '.domains[0].hostname'
+} >"$TMP/variants"
+count=0
+while IFS=$'\t' read -r label filter; do
+  # Two are not faults of shape: a zone that was not listed is for rule 6, and
+  # a listing without Custom Domains is what R0b writes.
+  case $label in
+    "dns zone missing")
+      cp "$TMP/listing.good" "$TMP/listing.json"
+      edit "$TMP/listing.json" "$filter"
+      refused "gate listing: $label" "[rule6] the zone was not listed"
+      ;;
+    "domains missing")
+      cp "$TMP/listing.good" "$TMP/listing.json"
+      edit "$TMP/listing.json" "$filter"
+      accepted "gate listing: $label (not needed without a pending domain)" change
+      ;;
+    *) gate_refuses "$label" "$filter" ;;
+  esac
+  count=$((count + 1))
+done <"$TMP/variants"
+if [ "$count" -eq 80 ]; then good; else not_ok "listing variants generated: $count"; fi
+for filter in '.extra = 1' '.workers[0].extra = 1' '.dns[$zone][0].content = "x"' '.domains[0].zone = "x"' \
+  '.workers[0] = "spectral-api"' '.dns[$zone][0] = []' '.domains[0] = null' '.workers = []' \
+  '.workers += [.workers[0]]' '.dns["not-a-zone"] = []' '.account_id = $foreign' \
+  '.dns[$zone][0].name = "www"' '.dns[$zone][0].name = "@"' '.dns[$zone][0].name = "example.com"' \
+  '.dns[$zone][0].type = "txt"' '.workers[2].name = "two words"'; do
+  gate_refuses "$filter" "$filter"
+done
+
+# The same faults in the API's answers: R0b publishes nothing, so the gate has
+# no listing either.
+api_answers() { # api_answers WORKERS_FILTER DNS_FILTER
+  local workers records
+  stub_reset
+  edit "$TMP/inv.json" '."cloudflare_dns_record.dmarc" = {pending: true, identity: {zone_id: $zone, name: "_dmarc.speck.page", type: "TXT"}}'
+  workers=$(jq -cn --arg api "$API" --arg view "$VIEW" --arg f "$FOREIGN" '
+    [{id: $api, name: "spectral-api"}, {id: $view, name: "spectral-view"}, {id: $f, name: "unrelated-worker-a"}]
+    | {success: true, result: ., result_info: {total_count: length}}' | jq -c "$1")
+  records=$(jq -cn '[{id: "r1", name: "www.speck.page", type: "TXT"}]
+    | {success: true, result: ., result_info: {total_count: length}}' | jq -c "$2")
+  answer workers 1 200 "$workers"
+  answer dns 1 200 "$records"
+}
+api_answers . .
+run_r0b
+if [ "$code" -eq 0 ] && [ -f "$TMP/live.json" ]; then good; else not_ok "class control: R0b accepts the unchanged answers"; fi
+# r0b_refuses LABEL WORKERS_FILTER DNS_FILTER
+r0b_refuses() {
+  api_answers "$2" "$3"
+  echo '{"stale":true}' >"$TMP/live.json"
+  run_r0b
+  if [ "$code" -eq 1 ] && [[ $out == *"infra-gate: REJECT:"* ]] && [ ! -e "$TMP/live.json" ]; then
+    good
+  else
+    not_ok "R0b $1: want a rejection and no listing (exit $code)"
+  fi
+}
+count=0
+for field in 'worker id|.result[2].id|w' 'worker name|.result[2].name|w' 'record id|.result[0].id|d' \
+  'record name|.result[0].name|d' 'record type|.result[0].type|d'; do
+  IFS='|' read -r name path kind <<<"$field"
+  while IFS=$'\t' read -r label filter; do
+    if [ "$kind" = w ]; then r0b_refuses "$label" "$filter" .; else r0b_refuses "$label" . "$filter"; fi
+    count=$((count + 1))
+  done < <(variants "$name" "$path")
+done
+for field in success .success result .result result_info .result_info total_count .result_info.total_count; do
+  [[ $field == .* ]] || { name=$field && continue; }
+  while IFS=$'\t' read -r label filter; do
+    # true is the one right value of success.
+    [ "$label" != "success boolean" ] || filter='.success = false'
+    r0b_refuses "Workers $label" "$filter" .
+    r0b_refuses "DNS $label" . "$filter"
+    count=$((count + 2))
+  done < <(variants "$name" "$field")
+done
+if [ "$count" -eq 104 ]; then good; else not_ok "API variants generated: $count"; fi
+for filter in '.result[2] = "x"' '.result[2] = null' '.result[2] = []'; do
+  r0b_refuses "Workers row $filter" "$filter" .
+done
+for filter in '.result[0] = "x"' '.result[0].name = "www"' '.result[0].type = "txt"' '.result = {}'; do
+  r0b_refuses "DNS row $filter" . "$filter"
+done
+rm -f "$TMP/live.json"
+pending_both
+rm -f "$TMP/listing.json"
+refused "a rejected R0b leaves the gate without a listing" "[r0b] there is no live listing"
+
+# A valid listing with a collision gets through R0b and is stopped by rule 6.
+# collides LABEL WORKERS_FILTER DNS_FILTER MESSAGE
+collides() {
+  api_answers "$2" "$3"
+  run_r0b
+  if [ "$code" -ne 0 ]; then
+    not_ok "$1: R0b should accept a well-formed answer"
+    return
+  fi
+  cp "$TMP/live.json" "$TMP/r0b.json"
+  pending_both
+  cp "$TMP/r0b.json" "$TMP/listing.json"
+  refused "$1" "$4"
+}
+collides "collision control: Worker name" '.result[2].name = "spectral-new"' . "[rule6] a Worker with this name"
+collides "collision control: Worker name in another case" '.result[2].name = "Spectral-New"' . "[rule6] a Worker with this name"
+collides "collision control: DNS record" . '.result[0].name = "_dmarc.speck.page"' "[rule6] a DNS record"
+collides "collision control: DNS name in another form" . '.result[0].name = "_DMARC.speck.page."' "[rule6] a DNS record"
+
+# --- round 2's twelve variants, as reported: one malformed row beside good ones ---
+count=0
+for case in 'workers|name' 'dns|name' 'dns|type'; do
+  IFS='|' read -r kind field <<<"$case"
+  for shape in "del(.$field)" ".$field = null" ".$field = \"\"" ".$field = 1"; do
+    if [ "$kind" = workers ]; then
+      row=$(jq -cn --arg id "$FOREIGN" '{id: $id, name: "spectral-new"}' | jq -c "$shape")
+    else
+      row=$(jq -cn '{id: "r1", name: "_dmarc.speck.page", type: "TXT"}' | jq -c "$shape")
+    fi
+    # R0b publishes nothing.
+    stub_reset
+    if [ "$kind" = workers ]; then
+      answer workers 1 200 "$(page_of 3 "$(jq -cn --argjson both "$BOTH" --argjson row "$row" '$both + [$row]')")"
+    else
+      edit "$TMP/inv.json" '."cloudflare_dns_record.dmarc" = {pending: true, identity: {zone_id: $zone, name: "_dmarc.speck.page", type: "TXT"}}'
+      answer workers 1 200 "$(page_of 2 "$BOTH")"
+      answer dns 1 200 "$(page_of 1 "[$row]")"
+    fi
+    r0b_fails "round 2: $kind $shape" "[listing] not an R0b listing"
+    # Nor does the gate accept what R0b used to publish for it.
+    pending_both
+    if [ "$kind" = workers ]; then
+      edit "$TMP/listing.json" ".workers += [$(jq -c '{id, name}' <<<"$row")]"
+    else
+      edit "$TMP/listing.json" ".dns[\$zone] = [$(jq -c '{name, type}' <<<"$row")]"
+    fi
+    refused "round 2 gate: $kind $shape" "[listing] not an R0b listing"
+    count=$((count + 1))
+  done
+done
+if [ "$count" -eq 12 ]; then good; else not_ok "round 2 variants: $count"; fi
+
 # --- mode comes from the state ---
 base
 echo '{"format_version":"1.0","values":{"root_module":{}}}' >"$TMP/state.json"
@@ -628,6 +814,7 @@ schema_case "two accounts" "$V.identity.account_id = \$foreign | $V.import_id = 
 schema_case "one id twice" '."cloudflare_worker.view" |= (.state_id = $api | .import_id = "\($acct)/\($api)")' "share a state_id"
 schema_case "one identity twice" '."cloudflare_worker.view".identity.name = "spectral-api"' "share an identity"
 schema_case "a bucket" '."cloudflare_r2_bucket.state" = ."cloudflare_worker.api"' "unknown address or resource type"
+schema_case "a lower-case record type" '."cloudflare_dns_record.x" = {pending: true, identity: {zone_id: $zone, name: "speck.page", type: "txt"}}' "upper-case record type"
 schema_case "a record outside speck.page" '."cloudflare_dns_record.x" = {pending: true, identity: {zone_id: $zone, name: "example.com", type: "TXT"}}' "not in speck.page"
 schema_case "missing identity attribute" "del($V.identity.account_id)" "identity must have exactly"
 

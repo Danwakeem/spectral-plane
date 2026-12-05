@@ -30,7 +30,7 @@ The founder approved committing these on 2026-12-05. They are identifiers, not c
 | Worker `spectral-api` | `f2eda54220aa48578a0be2d9e2aa99de` |
 | Worker `spectral-view` | `f5e88f264d8b4041bd70e6d4c1c17e85` |
 
-The account also holds unrelated founder resources (other Workers, and the R2 bucket `sst-state`). They are never imported, read or changed by this repository.
+The account also holds unrelated founder resources (other Workers, and the R2 bucket `sst-state`). They are never imported, looked up one by one or changed by this repository. CI's collision check does list **every** Worker in the account and keeps each one's ID and name for the run.
 
 ### Account workers.dev subdomain
 
@@ -45,7 +45,7 @@ The account also holds unrelated founder resources (other Workers, and the R2 bu
 | `spectral-view` | Code, settings and deploys belong to `workers/view/wrangler.jsonc` and `deploy.yml`, not to hand edits. The Worker was created by hand (as a placeholder, replaced by the first deploy of Task B). `workers.dev` on, preview URLs off. |
 
 - **New Worker:** create it by name first (the per-Worker token scope needs it to exist), tag it, then add it to the deploy token's scope. An agent PR then adds it to `infra/` (the CI token cannot create Workers).
-- CI may look up or import only the IDs pinned in `scripts/infra-gate` ("APPROVED"), which are those above. Adding one needs the founder's approval and a change there.
+- CI may look up by ID, or import, only the IDs pinned in `scripts/infra-gate` ("APPROVED"), which are those above. Adding one needs the founder's approval and a change there.
 - OpenTofu declares only that these two exist. It ignores every setting, so Wrangler stays their only writer.
 
 ### D1 database
@@ -136,7 +136,7 @@ Records confirmed: unknown (record the date here).
 - Zone > DNS > **Edit**, zone resources: **`speck.page` only**.
 
 Nothing else. In particular **not** "Workers Scripts Read" (it also reads every Worker's source), no Editor or Admin role, no R2, D1 or token permission. Keep the value for step 5.
-*Why:* CI refreshes the two Workers, lists Worker names and, later, writes the `speck.page` DNS records. It still sees the settings and logs of every Worker in the account (R-0004 §4.3).
+*Why:* CI refreshes the two Workers, lists the names of every Worker in the account and, later, writes the `speck.page` DNS records. It still sees the settings and logs of every Worker in the account (R-0004 §4.3).
 
 **5. Create the `infra` environment and its secrets.** In a terminal with your own `gh` (repository admin):
 
