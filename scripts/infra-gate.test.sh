@@ -720,6 +720,51 @@ for case in 'workers|name' 'dns|name' 'dns|type'; do
 done
 if [ "$count" -eq 12 ]; then good; else not_ok "round 2 variants: $count"; fi
 
+# --- characters that case-insensitive matching folds towards ASCII ---
+# Rule 6 compares with ascii_downcase, so a name holding one would never
+# collide. The fixtures write them as jq escapes.
+# the two reported by the round 3 review
+for case in 'worker|.result[2].name = "\u017fpectral-new"|.workers[2].name = "\u017fpectral-new"' \
+  'dns|.result[0].name = "_dmarc.spec\u212a.page"|.dns[$zone][0].name = "_dmarc.spec\u212a.page"'; do
+  IFS='|' read -r kind api listed <<<"$case"
+  if [ "$kind" = worker ]; then r0b_refuses "round 3: $api" "$api" .; else r0b_refuses "round 3: $api" . "$api"; fi
+  pending_both
+  edit "$TMP/listing.json" "$listed"
+  refused "round 3 gate: $listed" "[listing] not an R0b listing"
+done
+# long s, Kelvin sign, dotless i, dotted capital I, angstrom sign: in every
+# string field the schema checks, at R0b (fields from the API) and at the gate.
+count=0
+for u in '\u017f' '\u212a' '\u0131' '\u0130' '\u212b'; do
+  for name in "${u}pectral-new" "spectral-ne${u}" "${u}"; do
+    r0b_refuses "Worker name $name" ".result[2].name = \"$name\"" .
+    gate_refuses "Worker name $name" ".workers[2].name = \"$name\""
+    count=$((count + 1))
+  done
+  for name in "_dmarc.${u}peck.page" "_dmarc.spec${u}.page" "_dmar${u}.speck.page" "${u}.speck.page" "_dmarc.speck.page${u}"; do
+    r0b_refuses "record name $name" . ".result[0].name = \"$name\""
+    gate_refuses "record name $name" ".dns[\$zone][0].name = \"$name\""
+    count=$((count + 1))
+  done
+  r0b_refuses "Worker id $u" ".result[2].id = \"x$u\"" .
+  r0b_refuses "record id $u" . ".result[0].id = \"x$u\""
+  r0b_refuses "record type $u" . ".result[0].type = \"TX$u\""
+  gate_refuses "Worker id $u" ".workers[2].id = \"x$u\""
+  gate_refuses "record type $u" ".dns[\$zone][0].type = \"TX$u\""
+  gate_refuses "hostname $u" ".domains[0].hostname = \"spec$u.page\""
+  gate_refuses "zone id $u" ".dns[\"0000000000000000000000000000000$u\"] = []"
+  gate_refuses "account id $u" ".account_id += \"$u\""
+done
+if [ "$count" -eq 40 ]; then good; else not_ok "Unicode name variants: $count"; fi
+gate_refuses "an upper-case zone id" '.dns["0000000000000000000000000000ABCD"] = []'
+# ASCII mixed case is a real name, and still collides.
+collides "mixed case Worker name" '.result[2].name = "SpEcTrAl-NeW"' . "[rule6] a Worker with this name"
+collides "upper case DNS name" . '.result[0].name = "_DMARC.SPECK.PAGE"' "[rule6] a DNS record"
+collides "mixed case DNS name with the root dot" . '.result[0].name = "_DmArC.SpEcK.PaGe."' "[rule6] a DNS record"
+pending_domain
+edit "$TMP/listing.json" '.domains = [{hostname: "SpEcK.PaGe."}]'
+refused "mixed case Custom Domain hostname" "[rule6] the hostname is already attached"
+
 # --- mode comes from the state ---
 base
 echo '{"format_version":"1.0","values":{"root_module":{}}}' >"$TMP/state.json"

@@ -214,14 +214,20 @@ check_r0a() {
 #    domains?: [{hostname}]}
 # DNS names must be fully qualified (a relative one would never match).
 LISTING='
-def text($re): type == "string" and test($re; "i");
-def printable: text("\\A[!-~]+\\z");
+# Every string is first held to printable ASCII, by code point and not by a
+# pattern. A name is then matched after ascii_downcase, exactly as rule 6
+# compares it; a type and a zone id are compared as they are. Never match
+# case-insensitively: that admits characters (a long s, the Kelvin sign) which
+# ascii_downcase leaves alone, so such a name would never collide.
+def ascii: type == "string" and . != "" and all(explode[]; . >= 33 and . <= 126);
+def exact($re): ascii and test($re);
+def folded($re): ascii and (ascii_downcase | test($re));
 # (A parameter named "keys" would shadow the builtin and compare with itself.)
 def shaped($want): type == "object" and keys == $want;
-def worker_row: shaped(["id", "name"]) and (.id | printable) and (.name | text("\\A[a-z0-9_-]+\\z"));
-def record_row: shaped(["name", "type"]) and (.name | text("\\A([a-z0-9_*-]+\\.)*speck\\.page\\.?\\z"))
-  and (.type | type == "string" and test("\\A[A-Z][A-Z0-9]*\\z"));
-def domain_row: shaped(["hostname"]) and (.hostname | printable);
+def worker_row: shaped(["id", "name"]) and (.id | ascii) and (.name | folded("\\A[a-z0-9_-]+\\z"));
+def record_row: shaped(["name", "type"]) and (.name | folded("\\A([a-z0-9_*-]+\\.)*speck\\.page\\.?\\z"))
+  and (.type | exact("\\A[A-Z][A-Z0-9]*\\z"));
+def domain_row: shaped(["hostname"]) and (.hostname | ascii);
 def rows(f): type == "array" and all(.[]; f);
 if type != "object" or (keys - ["domains"]) != ["account_id", "dns", "workers"]
 then "needs exactly account_id, workers and dns (and optionally domains)"
@@ -231,7 +237,7 @@ else
      if [.workers[].id] | length == (unique | length) then empty else "workers: repeated id" end
    else "workers: needs at least one row, each exactly a non-empty id and name" end),
   (if (.dns | type) == "object"
-      and all(.dns | to_entries[]; (.key | text("\\A[0-9a-f]{32}\\z")) and (.value | rows(record_row)))
+      and all(.dns | to_entries[]; (.key | exact("\\A[0-9a-f]{32}\\z")) and (.value | rows(record_row)))
    then empty else "dns: needs zone ids, each with rows of exactly a full name in speck.page and a type" end),
   (if has("domains") and (.domains | rows(domain_row) | not)
    then "domains: needs rows of exactly a non-empty hostname" else empty end)
