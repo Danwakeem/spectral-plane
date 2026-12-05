@@ -1,7 +1,7 @@
 ---
 id: T-0021
 title: Adopt the two Workers into OpenTofu, applied by CI through infra-gate (Task D IaC PR)
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
