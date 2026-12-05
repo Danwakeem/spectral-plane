@@ -8,6 +8,7 @@ trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/tools" "$TMP/repo/scripts" "$TMP/repo/.github/workflows"
 cp "$HERE/infra-drift-github" "$TMP/repo/scripts/"
 WORKFLOW=$TMP/repo/.github/workflows/deploy.yml
+INFRA_WORKFLOW=$TMP/repo/.github/workflows/infra.yml
 
 # The script under test sees only these tools and the curl stub (LES-010).
 for tool in bash cat dirname grep jq sort tr wc; do
@@ -21,8 +22,10 @@ printf '%s\n' "$*" | tr '\n' ' ' >>"$STUB_DIR/argv"
 echo >>"$STUB_DIR/argv"
 url=${!#}
 case $url in
-  */deployment-branch-policies\?*) name=policies ;;
-  */secrets\?*) name=secrets ;;
+  */production/deployment-branch-policies\?*) name=policies ;;
+  */infra/deployment-branch-policies\?*) name=infra-policies ;;
+  */production/secrets\?*) name=secrets ;;
+  */infra/secrets\?*) name=infra-secrets ;;
   */environments\?*) name=environments ;;
   *) exit 9 ;;
 esac
@@ -33,9 +36,11 @@ STUB
 } >"$TMP/tools/curl"
 chmod +x "$TMP/tools/curl"
 
-ENV_OK='{"total_count":1,"environments":[{"name":"production","protection_rules":[{"type":"branch_policy"}],"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}]}'
+ENV_ONE='{"protection_rules":[{"type":"branch_policy"}],"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}'
+ENV_OK=$(jq -cn --argjson e "$ENV_ONE" '{total_count:2, environments:[($e + {name:"production"}), ($e + {name:"infra"})]}')
 POLICY_OK='{"total_count":1,"branch_policies":[{"id":1,"name":"main","type":"branch"}]}'
 SECRETS_OK='{"total_count":3,"secrets":[{"name":"E2E_PUBLISH_KEY"},{"name":"CLOUDFLARE_API_TOKEN"},{"name":"CLOUDFLARE_ACCOUNT_ID"}]}'
+INFRA_SECRETS_OK=$(jq -cn '["INFRA_CLOUDFLARE_API_TOKEN","INFRA_STATE_ACCESS_KEY_ID","INFRA_STATE_SECRET_ACCESS_KEY","INFRA_STATE_BUCKET","INFRA_STATE_ENDPOINT","INFRA_STATE_PASSPHRASE"] | {total_count: length, secrets: map({name: .})}')
 UNAUTH='{"message":"Requires authentication","status":"401"}'
 
 passed=0
@@ -52,8 +57,11 @@ live() {
   printf '%s' "$POLICY_OK" >"$TMP/policies.body"
   printf '%s' "$SECRETS_OK" >"$TMP/secrets.body"
   local name
-  for name in environments policies secrets; do echo 200 >"$TMP/$name.status"; done
+  printf '%s' "$POLICY_OK" >"$TMP/infra-policies.body"
+  printf '%s' "$INFRA_SECRETS_OK" >"$TMP/infra-secrets.body"
+  for name in environments policies secrets infra-policies infra-secrets; do echo 200 >"$TMP/$name.status"; done
   cp "$HERE/../.github/workflows/deploy.yml" "$WORKFLOW"
+  cp "$HERE/../.github/workflows/infra.yml" "$INFRA_WORKFLOW"
 }
 # answers NAME STATUS BODY
 answers() {
@@ -88,16 +96,18 @@ expect_run() {
 
 live
 run
-expect_run "all readable" 0 "infra-drift-github: no drift" "secret names: checked (3)"
+expect_run "all readable" 0 "infra-drift-github: no drift" "secret names (production): checked (3)" "secret names (infra): checked (6)"
 if [[ $out != *DRIFT* ]]; then ok; else bad "drift reported on a good repository: $out"; fi
 base=https://api.github.com/repos/Danwakeem/spectral-plane/environments
 urls=$(grep -oE 'https://[^ ]+' "$TMP/argv")
 if [ "$urls" = "$base?per_page=100
 $base/production/deployment-branch-policies?per_page=100
-$base/production/secrets?per_page=100" ]; then ok; else bad "requests: $urls"; fi
+$base/infra/deployment-branch-policies?per_page=100
+$base/production/secrets?per_page=100
+$base/infra/secrets?per_page=100" ]; then ok; else bad "requests: $urls"; fi
 # read-only and credential-free: no method, data, auth, netrc or config option
 if ! grep -qiE '(^| )(-X|-d|--data|-F|--form|-T|-u|--user|-n|--netrc|-K|--config|--request)|authorization|bearer' "$TMP/argv" &&
-  [ "$(grep -c '^-q ' "$TMP/argv")" -eq 3 ]; then ok; else bad "curl arguments: $(cat "$TMP/argv")"; fi
+  [ "$(grep -c '^-q ' "$TMP/argv")" -eq 5 ]; then ok; else bad "curl arguments: $(cat "$TMP/argv")"; fi
 
 # --- secret names that cannot be read are never a pass ---
 
@@ -105,7 +115,7 @@ for status in 401 403 429 500 fail; do
   live
   answers secrets "$status" "$UNAUTH"
   run
-  expect_run "secrets HTTP $status" 3 "secret names: NOT CHECKED" "secret names NOT CHECKED"
+  expect_run "secrets HTTP $status" 3 "secret names (production): NOT CHECKED" "secret names NOT CHECKED"
 done
 live
 answers secrets 401 "$UNAUTH"
@@ -132,9 +142,23 @@ drifts() {
 env_with() { jq -c "$1" <<<"$ENV_OK"; }
 
 drifts "environment missing" environments '{"total_count":0,"environments":[]}' "environment production is missing"
+drifts "infra environment missing" environments "$(env_with '.total_count=1 | .environments |= .[:1]')" \
+  "environment infra is missing"
+drifts "infra without a branch policy" environments "$(env_with '.environments[1].deployment_branch_policy=null')" \
+  "environment infra does not use a custom branch policy"
+drifts "infra reviewer added" environments \
+  "$(env_with '.environments[1].protection_rules += [{type:"required_reviewers"}]')" "environment infra has required reviewers"
+drifts "infra branch rule widened" infra-policies '{"total_count":1,"branch_policies":[{"name":"*","type":"branch"}]}' \
+  "infra: branch policy must be exactly the branch main"
+drifts "infra secret missing" infra-secrets \
+  "$(jq -c '.secrets |= .[1:] | .total_count = 5' <<<"$INFRA_SECRETS_OK")" \
+  "secret INFRA_CLOUDFLARE_API_TOKEN, used by infra.yml, is missing from infra"
+drifts "deploy token copied into infra" infra-secrets \
+  "$(jq -c '.total_count = 7 | .secrets += [{name:"CLOUDFLARE_API_TOKEN"}]' <<<"$INFRA_SECRETS_OK")" \
+  "secret CLOUDFLARE_API_TOKEN in infra is not used by infra.yml"
 drifts "environment renamed" environments "$(env_with '.environments[0].name="prod"')" "environment production is missing"
 drifts "extra environment" environments \
-  "$(env_with '.total_count=2 | .environments += [{name:"staging"}]')" 'unexpected environment "staging"'
+  "$(env_with '.total_count=3 | .environments += [{name:"staging"}]')" 'unexpected environment "staging"'
 drifts "no branch policy" environments "$(env_with '.environments[0].deployment_branch_policy=null')" "custom branch policy"
 drifts "protected branches" environments \
   "$(env_with '.environments[0].deployment_branch_policy={protected_branches:true,custom_branch_policies:false}')" \
@@ -143,7 +167,7 @@ drifts "reviewer added" environments \
   "$(env_with '.environments[0].protection_rules += [{type:"required_reviewers",reviewers:[{type:"User"}]}]')" \
   "has required reviewers"
 
-policy='branch policy must be exactly the branch main'
+policy='production: branch policy must be exactly the branch main'
 drifts "extra branch rule" policies \
   '{"total_count":2,"branch_policies":[{"name":"main","type":"branch"},{"name":"release/*","type":"branch"}]}' "$policy"
 drifts "tag rule added" policies \
@@ -173,7 +197,7 @@ run
 expect_run "comments in deploy.yml are ignored" 0 "no drift"
 echo 'name: none' >"$WORKFLOW"
 run
-expect_run "no names in deploy.yml" 1 "found no secret names"
+expect_run "no names in deploy.yml" 1 "found no secret names in deploy.yml"
 rm "$WORKFLOW"
 run
 expect_run "no deploy.yml" 1 "found no secret names"
@@ -198,7 +222,7 @@ for name in environments policies secrets; do
 done
 # a truncated list hides entries
 live
-answers environments 200 "$(env_with '.total_count=2')"
+answers environments 200 "$(env_with '.total_count=3')"
 run
 expect_run "environment list incomplete" 1 "unexpected answer"
 live
@@ -218,11 +242,17 @@ expect_run "no protection_rules field" 1 "unexpected answer"
 
 live
 answers secrets 401 "$UNAUTH"
+answers infra-secrets 401 "$UNAUTH"
 printf '%s' "$SECRETS_OK" >"$TMP/names.json"
-run --secrets "$TMP/names.json"
-expect_run "--secrets FILE" 0 "no drift" "secret names: checked (3)"
+printf '%s' "$INFRA_SECRETS_OK" >"$TMP/infra-names.json"
+run --secrets "$TMP/names.json" --infra-secrets "$TMP/infra-names.json"
+expect_run "--secrets and --infra-secrets" 0 "no drift" "secret names (production): checked (3)" "secret names (infra): checked (6)"
 if ! grep -q '/secrets?' "$TMP/argv"; then ok; else bad "--secrets still asked GitHub"; fi
-run --secrets - <"$TMP/names.json"
+run --secrets "$TMP/names.json"
+expect_run "only production names given" 3 "secret names (infra): NOT CHECKED"
+run --infra-secrets - <"$TMP/infra-names.json"
+expect_run "only infra names given" 3 "secret names (production): NOT CHECKED"
+run --secrets - --infra-secrets "$TMP/infra-names.json" <"$TMP/names.json"
 expect_run "--secrets -" 0 "no drift"
 jq -c '.secrets |= .[1:] | .total_count=2' <<<"$SECRETS_OK" >"$TMP/names.json"
 run --secrets - <"$TMP/names.json"
@@ -232,7 +262,7 @@ expect_run "--secrets with nothing on stdin" 1 "unexpected answer"
 run --secrets "$TMP/absent.json"
 expect_run "--secrets with no file" 1 "cannot read"
 
-for args in "--secrets" "--other" "main"; do
+for args in "--secrets" "--infra-secrets" "--other" "main"; do
   live
   run "$args"
   expect_run "usage: $args" 2 "Usage"

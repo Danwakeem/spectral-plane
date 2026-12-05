@@ -101,4 +101,4 @@ Run every credential-free check yourself. Plant defects in the gate and the guar
 One PR. Stop and report to the executive if: a criterion needs a denied command or a credential; R-0004's gate cannot be implemented as specified; or the provider or backend behaves differently from R-0004's assumptions in a way that changes the design. Review rounds follow LES-004/LES-005 (round 3 is final).
 
 ## Changes
-none
+- 2026-12-05 (executive, founder-approved): the Cloudflare account ID and the two Worker IDs may be committed in plain text in `infra/` as public identifiers, not credentials. `infra/MANUAL.md` records them as such. The executive read them from the Cloudflare API (FDN-015): account "speck - prod" `90528c07259eef641944362705203ac4`, Worker `spectral-api` `f2eda54220aa48578a0be2d9e2aa99de`, Worker `spectral-view` `f5e88f264d8b4041bd70e6d4c1c17e85`. The same listing shows unrelated Workers in the account (`dan-wishlist` and three `stash-*`), which must never be imported. It also returned an empty `tags` field for both Spectral Workers; the founder checks the tag listing during setup.

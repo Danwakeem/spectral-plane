@@ -26,6 +26,9 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
 
+      # Pinned and checksum-verified; no credential reaches this workflow.
+      - run: scripts/infra-install-tofu
+
       # All checks live in the script, so CI and local runs cannot drift.
       - name: Checks
         run: scripts/ci-local --no-merge

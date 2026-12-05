@@ -1,0 +1,348 @@
+#!/usr/bin/env bash
+# Offline static guard for infra/ and the one workflow that applies it
+# (R-0004 §8.5; FDN-019, FDN-020). Run by ci-local, by infra.yml before it uses
+# any secret, and (for workflows) by deploy-guard. Needs git, jq, diff and awk.
+#
+# Like deploy-guard, it compares against a required shape instead of searching
+# for bad patterns: versions.tf and infra.yml must match exactly, and workers.tf
+# must be what inventory.json generates. Change them together with this file.
+# GitHub expressions are matched literally.
+# shellcheck disable=SC2016
+set -u
+
+HERE=$(cd "$(dirname "$0")" && pwd) || exit 2
+
+INFRA_WORKFLOW=.github/workflows/infra.yml
+PROVIDER=registry.opentofu.org/cloudflare/cloudflare
+# The provider release whose schema the gate's identity table was checked on
+# (R-0004 §8.4). Bumping it means rechecking that table.
+PROVIDER_VERSION=5.29.0
+# The only line by which another workflow may mention OpenTofu.
+INSTALL_LINE='run: scripts/infra-install-tofu'
+FILES='.terraform.lock.hcl MANUAL.md inventory.json versions.tf workers.tf'
+
+usage() {
+  cat <<'EOF'
+Usage: infra-guard [REPOSITORY_ROOT]     check infra/ and the workflows
+       infra-guard --workflow FILE       check one workflow (path relative to the root)
+       infra-guard --workers INVENTORY   print the workers.tf that INVENTORY requires
+EOF
+}
+
+status=0
+fail() {
+  echo "$1: $2"
+  status=1
+}
+
+canonical_versions() {
+  cat <<'HCL'
+terraform {
+  required_version = "1.13.11"
+  required_providers {
+    cloudflare = {
+      source  = "cloudflare/cloudflare"
+      version = "~> 5.29"
+    }
+  }
+  backend "s3" {
+    key                         = "spectral-plane/infra.tfstate"
+    region                      = "auto"
+    use_path_style              = true
+    use_lockfile                = true
+    skip_credentials_validation = true
+    skip_metadata_api_check     = true
+    skip_region_validation      = true
+    skip_requesting_account_id  = true
+    skip_s3_checksum            = true
+  }
+  encryption {
+    key_provider "pbkdf2" "state" {}
+    method "aes_gcm" "state" {
+      keys = key_provider.pbkdf2.state
+    }
+    state {
+      method   = method.aes_gcm.state
+      enforced = true
+    }
+    plan {
+      method   = method.aes_gcm.state
+      enforced = true
+    }
+  }
+}
+provider "cloudflare" {}
+HCL
+}
+
+# workers_tf INVENTORY: the resources and import blocks the inventory requires.
+workers_tf() {
+  jq -r '
+    "# Generated from inventory.json: print it with scripts/infra-guard --workers.",
+    "# Existence only: Wrangler owns every setting (R-0004 §3).",
+    (to_entries | sort_by(.key)[] | select(.key | startswith("cloudflare_worker."))
+     | (.key | split(".")[1]) as $label | .value as $e
+     | "",
+       "resource \"cloudflare_worker\" \($label | tojson) {",
+       "  account_id = \($e.identity.account_id | tojson)",
+       "  name       = \($e.identity.name | tojson)",
+       "",
+       "  lifecycle {",
+       "    prevent_destroy = true",
+       "    ignore_changes  = [subdomain, observability, logpush, tags, tail_consumers, previews_base_config]",
+       "  }",
+       "}",
+       (if $e.pending == true then empty else
+          "",
+          "import {",
+          "  to = cloudflare_worker.\($label)",
+          "  id = \($e.import_id | tojson)",
+          "}"
+        end))
+  ' "$1"
+}
+
+canonical_workflow() {
+  cat <<'YAML'
+name: infra
+on:
+  push:
+    branches: [main]
+    paths: ['infra/**', 'scripts/infra-*', '.github/workflows/infra.yml']
+permissions:
+  contents: read
+concurrency:
+  group: infra
+  cancel-in-progress: false
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    environment: infra
+    timeout-minutes: 20
+    steps:
+      - id: checkout
+        timeout-minutes: 2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: fresh
+        timeout-minutes: 1
+        run: scripts/fresh "${{ github.sha }}"
+      - id: skipped-note
+        if: steps.fresh.outputs.fresh != 'true'
+        timeout-minutes: 1
+        run: |
+          echo 'skipped: `main` has moved to another commit' >> "$GITHUB_STEP_SUMMARY"
+      - id: checks
+        if: steps.fresh.outputs.fresh == 'true'
+        timeout-minutes: 2
+        env:
+          HAVE_INFRA_CLOUDFLARE_API_TOKEN: ${{ secrets.INFRA_CLOUDFLARE_API_TOKEN != '' }}
+          HAVE_INFRA_STATE_ACCESS_KEY_ID: ${{ secrets.INFRA_STATE_ACCESS_KEY_ID != '' }}
+          HAVE_INFRA_STATE_SECRET_ACCESS_KEY: ${{ secrets.INFRA_STATE_SECRET_ACCESS_KEY != '' }}
+          HAVE_INFRA_STATE_BUCKET: ${{ secrets.INFRA_STATE_BUCKET != '' }}
+          HAVE_INFRA_STATE_ENDPOINT: ${{ secrets.INFRA_STATE_ENDPOINT != '' }}
+          HAVE_INFRA_STATE_PASSPHRASE: ${{ secrets.INFRA_STATE_PASSPHRASE != '' }}
+        run: |
+          scripts/infra-preflight
+          scripts/infra-guard
+      - id: install
+        if: steps.fresh.outputs.fresh == 'true'
+        timeout-minutes: 3
+        run: scripts/infra-install-tofu
+      - id: init
+        if: steps.fresh.outputs.fresh == 'true'
+        timeout-minutes: 3
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.INFRA_STATE_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.INFRA_STATE_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL_S3: ${{ secrets.INFRA_STATE_ENDPOINT }}
+          INFRA_STATE_BUCKET: ${{ secrets.INFRA_STATE_BUCKET }}
+          TF_ENCRYPTION: 'key_provider "pbkdf2" "state" { passphrase = "${{ secrets.INFRA_STATE_PASSPHRASE }}" }'
+        run: tofu -chdir=infra init -input=false -no-color -lockfile=readonly -backend-config="bucket=$INFRA_STATE_BUCKET"
+      - id: state
+        if: steps.fresh.outputs.fresh == 'true'
+        timeout-minutes: 2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.INFRA_STATE_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.INFRA_STATE_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL_S3: ${{ secrets.INFRA_STATE_ENDPOINT }}
+          TF_ENCRYPTION: 'key_provider "pbkdf2" "state" { passphrase = "${{ secrets.INFRA_STATE_PASSPHRASE }}" }'
+        run: tofu -chdir=infra show -json >"$RUNNER_TEMP/state.json"
+      - id: r0a
+        if: steps.fresh.outputs.fresh == 'true'
+        timeout-minutes: 1
+        run: scripts/infra-gate r0a infra/inventory.json infra
+      - id: plan
+        if: steps.fresh.outputs.fresh == 'true'
+        timeout-minutes: 3
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.INFRA_STATE_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.INFRA_STATE_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL_S3: ${{ secrets.INFRA_STATE_ENDPOINT }}
+          TF_ENCRYPTION: 'key_provider "pbkdf2" "state" { passphrase = "${{ secrets.INFRA_STATE_PASSPHRASE }}" }'
+          CLOUDFLARE_API_TOKEN: ${{ secrets.INFRA_CLOUDFLARE_API_TOKEN }}
+        run: tofu -chdir=infra plan -input=false -no-color -out="$RUNNER_TEMP/plan.tfplan" >/dev/null
+      - id: show
+        if: steps.fresh.outputs.fresh == 'true'
+        timeout-minutes: 2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.INFRA_STATE_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.INFRA_STATE_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL_S3: ${{ secrets.INFRA_STATE_ENDPOINT }}
+          TF_ENCRYPTION: 'key_provider "pbkdf2" "state" { passphrase = "${{ secrets.INFRA_STATE_PASSPHRASE }}" }'
+        run: tofu -chdir=infra show -json "$RUNNER_TEMP/plan.tfplan" >"$RUNNER_TEMP/plan.json"
+      - id: r0b
+        if: steps.fresh.outputs.fresh == 'true'
+        timeout-minutes: 3
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.INFRA_CLOUDFLARE_API_TOKEN }}
+        run: scripts/infra-gate r0b infra/inventory.json "$RUNNER_TEMP/listing.json"
+      - id: gate
+        if: steps.fresh.outputs.fresh == 'true'
+        timeout-minutes: 2
+        run: |
+          status=0
+          scripts/infra-gate plan infra/inventory.json "$RUNNER_TEMP/state.json" "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/listing.json" >"$RUNNER_TEMP/gate.md" || status=$?
+          cat "$RUNNER_TEMP/gate.md"
+          cat "$RUNNER_TEMP/gate.md" >>"$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - id: apply
+        if: steps.fresh.outputs.fresh == 'true'
+        timeout-minutes: 5
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.INFRA_STATE_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.INFRA_STATE_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL_S3: ${{ secrets.INFRA_STATE_ENDPOINT }}
+          TF_ENCRYPTION: 'key_provider "pbkdf2" "state" { passphrase = "${{ secrets.INFRA_STATE_PASSPHRASE }}" }'
+          CLOUDFLARE_API_TOKEN: ${{ secrets.INFRA_CLOUDFLARE_API_TOKEN }}
+        run: tofu -chdir=infra apply -input=false -no-color "$RUNNER_TEMP/plan.tfplan"
+YAML
+}
+
+# Workflow text without blank lines and full-line comments.
+uncommented() { grep -vE '^[[:space:]]*(#|$)' "$1"; }
+# HCL without blank lines and full-line comments.
+hcl() { grep -vE '^[[:space:]]*(#.*)?$' "$1"; }
+
+# differs LABEL WANT GOT: fails, showing the difference.
+differs() {
+  [ "$2" != "$3" ] || return 0
+  fail "$1" "differs from its required content (change it and scripts/infra-guard together):"
+  diff <(printf '%s\n' "$2") <(printf '%s\n' "$3") | sed 's/^/    /'
+}
+
+# check_workflow FILE: infra.yml has exactly the required shape; no other
+# workflow runs or mentions OpenTofu or Terraform beyond installing it.
+check_workflow() {
+  local f=$1 rest
+  if [ "${f#./}" = "$INFRA_WORKFLOW" ]; then
+    if grep -q "$(printf '[\t\r]')" "$f"; then fail "$f" "tabs or carriage returns"; fi
+    differs "$f" "$(canonical_workflow)" "$(uncommented "$f")"
+    return
+  fi
+  rest=$(uncommented "$f" | grep -vE "^[[:space:]]*(- )?${INSTALL_LINE}\$")
+  if grep -qiE 'tofu|terraform' <<<"$rest"; then
+    fail "$f" "only $INFRA_WORKFLOW may run tofu or terraform (elsewhere only '$INSTALL_LINE')"
+  fi
+}
+
+check_files() {
+  local entry name
+  [ -d infra ] && [ ! -L infra ] || { fail infra "must be a directory"; return; }
+  while IFS= read -r entry; do
+    name=${entry#infra/}
+    if [ -L "$entry" ] || [ ! -f "$entry" ] || [[ " $FILES " != *" $name "* ]]; then
+      fail "$entry" "infra/ holds only: $FILES"
+    fi
+  done < <(find infra -mindepth 1 -name .terraform -prune -o -mindepth 1 -print)
+  for name in $FILES; do
+    [ -f "infra/$name" ] || fail "infra/$name" "missing"
+  done
+  [ -z "$(git ls-files -- infra/.terraform)" ] || fail infra/.terraform "must not be committed"
+}
+
+check_inventory() {
+  local out types
+  out=$("$BASH" "$HERE/infra-gate" schema infra/inventory.json 2>&1) || {
+    fail infra/inventory.json "$out"
+    return 1
+  }
+  types=$(jq -r 'keys[] | select(startswith("cloudflare_worker.") | not)' infra/inventory.json)
+  [ -z "$types" ] || fail infra/inventory.json "resource type not allowed yet (only cloudflare_worker): $types"
+}
+
+check_config() {
+  local line f
+  for f in infra/*.tf; do
+    while IFS= read -r line; do
+      [[ $line =~ ^[[:space:]]*(resource|data|module)[[:space:]] ]] || continue
+      [[ $line =~ ^resource\ \"cloudflare_worker\" ]] ||
+        fail "$f" "block or resource type not allowed (only cloudflare_worker): ${line%\{}"
+    done < <(hcl "$f")
+  done
+  grep -qE '^[[:space:]]*backend "s3" \{$' infra/versions.tf || fail infra/versions.tf "the backend must be s3 (the R2 state bucket)"
+  [ "$(grep -cE '^[[:space:]]*enforced[[:space:]]*=[[:space:]]*true$' infra/versions.tf)" = 2 ] ||
+    fail infra/versions.tf "state and plan encryption must both be enforced = true"
+  while IFS= read -r line; do
+    [[ $line =~ ^\ +name\ +=\ \"spectral- ]] || fail infra/workers.tf "Worker name lacks the spectral- prefix: $line"
+  done < <(grep -E '^[[:space:]]*name[[:space:]]*=' infra/workers.tf)
+  [ "$(grep -c '^resource "cloudflare_worker"' infra/workers.tf)" = "$(grep -cE '^    ignore_changes  = \[subdomain, observability, logpush, tags, tail_consumers, previews_base_config\]$' infra/workers.tf)" ] ||
+    fail infra/workers.tf "every cloudflare_worker needs the full ignore_changes list (R-0004 §3)"
+  differs infra/versions.tf "$(canonical_versions)" "$(hcl infra/versions.tf)"
+  differs infra/workers.tf "$(workers_tf infra/inventory.json)" "$(cat infra/workers.tf)"
+}
+
+check_lock() {
+  local f=infra/.terraform.lock.hcl
+  [ "$(grep '^provider ' "$f")" = "provider \"$PROVIDER\" {" ] || fail "$f" "must lock exactly the provider $PROVIDER"
+  grep -qxF "  version     = \"$PROVIDER_VERSION\"" "$f" || fail "$f" "must lock version $PROVIDER_VERSION"
+  grep -qxF '  constraints = "~> 5.29"' "$f" || fail "$f" "out of sync with versions.tf (constraints)"
+  if ! grep -q '"h1:' "$f" || ! grep -q '"zh:' "$f"; then fail "$f" "has no hashes"; fi
+}
+
+check_repository() {
+  local f out seen=0
+  check_files
+  [ "$status" -eq 0 ] || return
+  if check_inventory; then
+    check_config
+    out=$("$BASH" "$HERE/infra-gate" r0a infra/inventory.json infra 2>&1) || fail infra "$out"
+  fi
+  check_lock
+  for f in .github/workflows/*.yml .github/workflows/*.yaml; do
+    [ -f "$f" ] || continue
+    [ "$f" != "$INFRA_WORKFLOW" ] || seen=1
+    check_workflow "$f"
+  done
+  [ "$seen" -eq 1 ] || fail "$INFRA_WORKFLOW" "missing"
+}
+
+command -v jq >/dev/null 2>&1 || { echo "infra-guard: jq not found"; exit 1; }
+case ${1-} in
+  --workflow)
+    [ $# -eq 2 ] && [ -f "$2" ] || { usage >&2; exit 2; }
+    check_workflow "$2"
+    ;;
+  --workers)
+    [ $# -eq 2 ] && [ -f "$2" ] || { usage >&2; exit 2; }
+    workers_tf "$2"
+    exit
+    ;;
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  -*)
+    usage >&2
+    exit 2
+    ;;
+  *)
+    [ $# -le 1 ] || { usage >&2; exit 2; }
+    cd "${1:-.}" || exit 2
+    check_repository
+    [ "$status" -ne 0 ] || echo "infra-guard: ok"
+    ;;
+esac
+exit "$status"

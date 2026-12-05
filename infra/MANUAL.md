@@ -1,23 +1,36 @@
 # Manually managed resources
 
-Everything here was set up by hand (by the founder, or once by the executive through the API) and is not applied by any pipeline. FDN-018 (R-0004 §3 and §9) keeps it this way until Task D, and several items stay manual after that.
+Everything here was set up by hand (by the founder, or once by the executive through the API) and is not applied by any pipeline, with one exception: the **existence** of the two Workers is declared in OpenTofu and applied by CI ([OpenTofu](#opentofu-applied-by-ci); FDN-018, FDN-019, R-0004 §3).
 
 **Never write a secret value in this file, a PR, an issue or a chat.** The repository is public.
 
 - Values are as recorded on 2026-12-04, some of them reported by the founder or executive. "Unknown" means no record states it; check the dashboard and fill it in.
 - Cloudflare account: **"speck - prod"**, the only account used (R-0003 §8 decision 1). Every resource of ours in it is prefixed `spectral-`; it may hold other, unrelated resources.
 - Whoever changes something below updates this file in the same change.
-- The agents' machine holds no Cloudflare credential (R-0003 §8 decision 9).
+- Agents are never given a Cloudflare API token, deploy credential or any secret below. The agents' harness does, however, have an **authenticated Cloudflare MCP server**: under FDN-015 the executive may use it (any provisioning needs the founder's confirmation), and workers and reviewers may not. That is a harness rule, not OS isolation (R-0004 §4.2).
 
 | Resource | Section |
 | --- | --- |
 | workers.dev subdomain, Workers, D1, R2, resource tags, budget alerts | [Cloudflare](#cloudflare) |
 | Deploy token, publish keys | [Credentials](#credentials-and-rotation) |
-| Environment `production` | [GitHub](#github) |
+| State bucket, infra tokens, passphrase, one-time setup | [OpenTofu](#opentofu-applied-by-ci) |
+| Environments `production` and `infra` | [GitHub](#github) |
 | Flag key, billing limits, flags | [PostHog](#posthog) |
 | Domain and DNS | [Domain](#domain) |
 
 ## Cloudflare
+
+### Public identifiers
+
+The founder approved committing these on 2026-12-05. They are identifiers, not credentials. They also appear in `infra/inventory.json` and `infra/workers.tf`.
+
+| What | ID |
+| --- | --- |
+| Account "speck - prod" | `90528c07259eef641944362705203ac4` |
+| Worker `spectral-api` | `f2eda54220aa48578a0be2d9e2aa99de` |
+| Worker `spectral-view` | `f5e88f264d8b4041bd70e6d4c1c17e85` |
+
+The account also holds unrelated founder resources (for example the Workers `dan-wishlist` and three `stash-*`, and the R2 bucket `sst-state`). They are never imported, read or changed by this repository.
 
 ### Account workers.dev subdomain
 
@@ -31,7 +44,8 @@ Everything here was set up by hand (by the founder, or once by the executive thr
 | `spectral-api` | Code, settings and deploys belong to `workers/api/wrangler.jsonc` and `deploy.yml`, not to hand edits. The Worker itself was created by hand. |
 | `spectral-view` | Code, settings and deploys belong to `workers/view/wrangler.jsonc` and `deploy.yml`, not to hand edits. The Worker was created by hand (as a placeholder, replaced by the first deploy of Task B). `workers.dev` on, preview URLs off. |
 
-- **New Worker:** create it by name first (the per-Worker token scope needs it to exist), tag it, then add it to the deploy token's scope.
+- **New Worker:** create it by name first (the per-Worker token scope needs it to exist), tag it, then add it to the deploy token's scope. An agent PR then adds it to `infra/` (the CI token cannot create Workers).
+- OpenTofu declares only that these two exist. It ignores every setting, so Wrangler stays their only writer.
 
 ### D1 database
 
@@ -94,21 +108,103 @@ Everything here was set up by hand (by the founder, or once by the executive thr
 
 Adding or revoking an agent key is steps 1–3 with that label; revoking is removing the label.
 
+## OpenTofu (applied by CI)
+
+**The founder never runs `tofu`** (FDN-019). Agents run only `tofu fmt -check`, `tofu init -backend=false` and `tofu validate`. `.github/workflows/infra.yml` plans, checks the plan with `scripts/infra-gate` and applies it, on pushes to `main` that change `infra/`, `scripts/infra-*` or the workflow. The first run adopts the two Workers and changes neither.
+
+### One-time setup (founder, before the first merge)
+
+Do the steps in order. Paste secret values only at the prompts below: never into a file, a PR, an issue or a chat. Dashboard labels are from Cloudflare's documentation and have not been checked in a live dashboard; if a choice named here is not offered, stop and tell the executive rather than picking a broader one.
+
+**0. Check the targets.** In "speck - prod", open Workers & Pages and confirm the account ID and the Workers `spectral-api` and `spectral-view` match [Public identifiers](#public-identifiers). In Manage Account > Resource Tagging, confirm both carry `project=spectral-plane` (the executive's API read showed an empty `tags` field for both).
+*Why:* the first run adopts exactly these IDs.
+
+**1. Create the state bucket.** Dashboard, R2 object storage > Create bucket: name `spectral-iac-state`, location automatic (no jurisdiction), Standard class, public access left off. Tag it `project=spectral-plane`.
+*Why:* it holds the encrypted OpenTofu state between CI runs (FDN-020). OpenTofu does not manage it. Expected cost is $0 within R2's free allowance.
+
+**2. Create the bucket-scoped R2 token.** R2 object storage > Overview > Account Details > API Tokens > Manage > **Create Account API token**: name `spectral-iac-state`, permission **Object Read & Write**, applied to **the bucket `spectral-iac-state` only**, expiry 90 days. Keep the page open until step 4: the **Access Key ID** and **Secret Access Key** are shown once.
+*Why:* CI reads and writes the state. The bucket scope keeps this key away from every other bucket, including `sst-state`. Nothing checks the scope later, so check it now.
+
+**3. Create the Cloudflare infra token.** Manage Account > Account API Tokens > Create Token (custom): name `spectral-iac-apply`, expiry 90 days, and exactly these two permissions:
+- Workers role **Metadata Read-Only**, scope: the Workers **product** (all Workers);
+- Zone > DNS > **Edit**, zone resources: **`speck.page` only**.
+
+Nothing else. In particular **not** "Workers Scripts Read" (it also reads every Worker's source), no Editor or Admin role, no R2, D1 or token permission. Keep the value for step 4.
+*Why:* CI refreshes the two Workers, lists Worker names and, later, writes the `speck.page` DNS records. It still sees the settings and logs of every Worker in the account (R-0004 §4.3).
+
+**4. Create the `infra` environment and its secrets.** In a terminal with your own `gh` (repository admin):
+
+```sh
+repo=Danwakeem/spectral-plane
+gh api -X PUT "repos/$repo/environments/infra" --input - <<'JSON'
+{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}
+JSON
+gh api -X POST "repos/$repo/environments/infra/deployment-branch-policies" -f name=main -f type=branch
+
+# each command prompts for the value, so it stays out of shell history
+gh secret set INFRA_CLOUDFLARE_API_TOKEN    --env infra --repo "$repo"   # step 3
+gh secret set INFRA_STATE_ACCESS_KEY_ID     --env infra --repo "$repo"   # step 2
+gh secret set INFRA_STATE_SECRET_ACCESS_KEY --env infra --repo "$repo"   # step 2
+
+printf %s spectral-iac-state |
+  gh secret set INFRA_STATE_BUCKET --env infra --repo "$repo"
+printf %s https://90528c07259eef641944362705203ac4.r2.cloudflarestorage.com |
+  gh secret set INFRA_STATE_ENDPOINT --env infra --repo "$repo"
+```
+
+Do not add required reviewers.
+*Why:* only jobs running from `main` can read these secrets. Create the environment before merging: a job that names a missing environment creates an unprotected one.
+
+**5. Generate the state passphrase.** In the same terminal:
+
+```sh
+openssl rand -hex 32 | tr -d '\n' | gh secret set INFRA_STATE_PASSPHRASE --env infra --repo "$repo"
+```
+
+*Why:* it encrypts the state and plan files. It is generated locally and never shown. You need no copy: a lost passphrase is replaced as under "Rotate" below. It must stay hexadecimal.
+
+**Then check** that everything is in place, and tell the executive:
+
+```sh
+api=repos/Danwakeem/spectral-plane/environments
+scripts/infra-drift-github --secrets <(gh api $api/production/secrets) \
+  --infra-secrets <(gh api $api/infra/secrets)
+```
+
+It must end with `infra-drift-github: no drift`. The check reads the secret names from the workflow files, so before the merge run it from a checkout of the pull request's branch (`gh pr checkout <number>`).
+
+### Tokens, expiry and rotation
+
+| Credential | Created | Expires | Stored (environment `infra`) |
+| --- | --- | --- | --- |
+| `spectral-iac-apply` (Cloudflare) | unknown (record at setup) | 90 days after | `INFRA_CLOUDFLARE_API_TOKEN` |
+| `spectral-iac-state` (R2) | unknown (record at setup) | 90 days after | `INFRA_STATE_ACCESS_KEY_ID`, `INFRA_STATE_SECRET_ACCESS_KEY` |
+| State passphrase | at setup | never | `INFRA_STATE_PASSPHRASE` |
+
+An expired token makes the `infra` run fail before anything is applied.
+
+- **Rotate a token** (before expiry, or at once if it may have leaked; revoke first if leaked): create a new one exactly as in step 2 or 3, set its secrets as in step 4, revoke the old one, record the dates here. It is proven by the next `infra` run.
+- **Rotate or replace the passphrase:** run step 5 again, then delete the object `spectral-plane/infra.tfstate` in the bucket (dashboard). The next run rebuilds the state from the `import` blocks and changes nothing else.
+- **A run left the state locked** (it was killed): delete the object `spectral-plane/infra.tfstate.tflock` in the bucket, after checking that no `infra` run is in progress.
+- **A run was skipped** because `main` had moved: it is applied by the next merge that changes `infra/`, `scripts/infra-*` or the workflow.
+
 ## GitHub
 
 Repository `Danwakeem/spectral-plane`. The agents' bot has no administration permission, so only the founder changes these.
 
-### Environment `production`
+### Environments `production` and `infra`
 
-| Setting | Value |
-| --- | --- |
-| Environments | exactly one: `production` |
-| Deployment branches | "Selected branches and tags", exactly one rule: **`main`**, type **branch**. No tag rules. |
-| Required reviewers | none (R-0003 §8 decision 3: no human gate) |
-| Secret names | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `E2E_PUBLISH_KEY` |
+| Setting | `production` | `infra` |
+| --- | --- | --- |
+| Used by | `deploy.yml` | `infra.yml` |
+| Deployment branches | "Selected branches and tags", exactly one rule: **`main`**, type **branch**. No tag rules. | the same |
+| Required reviewers | none (R-0003 §8 decision 3: no human gate) | none |
+| Secret names | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `E2E_PUBLISH_KEY` | `INFRA_CLOUDFLARE_API_TOKEN`, `INFRA_STATE_ACCESS_KEY_ID`, `INFRA_STATE_SECRET_ACCESS_KEY`, `INFRA_STATE_BUCKET`, `INFRA_STATE_ENDPOINT`, `INFRA_STATE_PASSPHRASE` |
 
-- **Change:** repository Settings > Environments > `production`. Secrets: `gh secret set <NAME> --env production`. A new secret name must also be used by `deploy.yml` (and `scripts/deploy-guard`), or the drift check reports it.
-- **Never delete the environment** to reset it: its secrets and branch rule go with it, and a job that names a missing environment creates an unprotected one.
+There are exactly these two environments.
+
+- **Change:** repository Settings > Environments. Secrets: `gh secret set <NAME> --env <environment>`. A new secret name must also be used by that environment's workflow (and its guard), or the drift check reports it.
+- **Never delete an environment** to reset it: its secrets and branch rule go with it, and a job that names a missing environment creates an unprotected one.
 
 **Drift check** (needs the network, so it is on demand and not part of `ci-local`):
 
@@ -119,9 +215,12 @@ scripts/infra-drift-github   # agents and founder; no credential
 It exits 0 for no drift, 1 for drift or an unreadable answer, and **3 when everything it could read is right but the secret names were NOT CHECKED**. Without authentication GitHub does not list them, so 3 is the usual result for agents. The founder completes the check with their own `gh` (names only; the API never returns values):
 
 ```sh
-gh api repos/Danwakeem/spectral-plane/environments/production/secrets |
-  scripts/infra-drift-github --secrets -
+api=repos/Danwakeem/spectral-plane/environments
+scripts/infra-drift-github --secrets <(gh api $api/production/secrets) \
+  --infra-secrets <(gh api $api/infra/secrets)
 ```
+
+Until the `infra` environment exists, the check reports it as drift.
 
 This replaces only the settings read in R-0003 Task D criterion 4(a), not the rejected-run test 4(b).
 
@@ -160,4 +259,4 @@ Not managed by hand and not by IaC: agents use `scripts/agent-flags` (see `worke
 
 - `speck.page` (FDN-003): registered 2026-12-02 on Cloudflare Registrar in "speck - prod", about $10.20 a year. **Expires 2027-12-02.**
 - **Auto-renew: unknown.** Founder to check in the dashboard (Domain Registration).
-- **Not set up yet (Task D):** attaching it to `spectral-view` as a Custom Domain (a one-off dashboard step, R-0004 decision 8), and the anti-spoofing DNS records (`v=spf1 -all`, `_dmarc` `p=reject`, null MX). From Task D the DNS records move to OpenTofu; the Custom Domain, the optional `www` redirect rule and the rest of this file stay manual.
+- **Not set up yet (Task D):** attaching it to `spectral-view` as a Custom Domain (a one-off dashboard step, R-0004 decision 8), and the anti-spoofing DNS records (`v=spf1 -all`, `_dmarc` `p=reject`, null MX). A later Task D change declares the DNS records in OpenTofu; the Custom Domain and the optional `www` redirect rule stay manual. Before the first DNS record is applied, the founder confirms the zone's current records.

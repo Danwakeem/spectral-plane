@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# CI only (linux amd64): installs the pinned OpenTofu release, checking its
+# SHA-256 before unpacking it, and puts it on the PATH of later steps (R-0004 H3).
+# The sum is from the release's tofu_<version>_SHA256SUMS. To bump the version,
+# change both here and required_version in infra/versions.tf and infra-guard.
+set -u
+
+VERSION=1.13.11
+SHA256=a1a6709a90d0e83a8ad8108df9a1aeec7e9d33127670e5a4ccbe244125a79e44
+URL=https://github.com/opentofu/opentofu/releases/download/v$VERSION/tofu_${VERSION}_linux_amd64.tar.gz
+
+die() {
+  echo "infra-install-tofu: $*" >&2
+  exit 1
+}
+
+[ -n "${RUNNER_TEMP-}" ] && [ -n "${GITHUB_PATH-}" ] || die "RUNNER_TEMP and GITHUB_PATH are not set (this runs in CI)"
+dir=$RUNNER_TEMP/tofu-$VERSION
+archive=$RUNNER_TEMP/tofu.tar.gz
+curl -q --fail --silent --show-error --location --max-time 120 --proto '=https' --proto-redir '=https' \
+  --output "$archive" "$URL" || die "download failed: $URL"
+read -r sum _ < <(sha256sum "$archive") || die "cannot hash the download"
+[ "$sum" = "$SHA256" ] || die "checksum mismatch: got '$sum', want $SHA256"
+mkdir -p "$dir" || die "cannot create $dir"
+tar -xzf "$archive" -C "$dir" tofu || die "cannot unpack"
+echo "$dir" >>"$GITHUB_PATH"
+echo "infra-install-tofu: OpenTofu $VERSION installed"
