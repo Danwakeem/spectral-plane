@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Fails an infra run before anything is planned if the founder's one-time setup
+# (infra/MANUAL.md, "OpenTofu setup") is incomplete. infra.yml passes presence
+# flags, never secrets.
+set -u
+
+status=0
+for secret in INFRA_CLOUDFLARE_API_TOKEN INFRA_STATE_ACCESS_KEY_ID INFRA_STATE_SECRET_ACCESS_KEY \
+  INFRA_STATE_BUCKET INFRA_STATE_ENDPOINT INFRA_STATE_PASSPHRASE; do
+  flag=HAVE_$secret
+  if [ "${!flag-}" != true ]; then
+    echo "FAIL: the 'infra' environment secret $secret is missing (infra/MANUAL.md, OpenTofu setup)"
+    status=1
+  fi
+done
+[ "$status" -ne 0 ] || echo "infra-preflight: ok"
+exit "$status"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Read-only drift check of the GitHub 'production' environment (FDN-018,
-# R-0004 §2.3; see infra/MANUAL.md). It sends only unauthenticated GETs and
+# Read-only drift check of the GitHub 'production' and 'infra' environments
+# (FDN-018, FDN-019, R-0004 §2.3; see infra/MANUAL.md). It sends only unauthenticated GETs and
 # holds no credential, so it needs the network and the repository to be public.
 # Needs curl, jq, grep and sort.
 set -u
@@ -8,37 +8,41 @@ set -o pipefail
 
 REPO=Danwakeem/spectral-plane
 API="https://api.github.com/repos/$REPO"
-ENVIRONMENT=production
+# environment:the workflow that names its secrets
+ENVIRONMENTS='production:deploy.yml infra:infra.yml'
 BRANCH=main
 
 usage() {
   cat <<'EOF'
-Usage: infra-drift-github [--secrets FILE|-]
+Usage: infra-drift-github [--secrets FILE|-] [--infra-secrets FILE|-]
 
-Checks that the only GitHub environment is 'production', that its branch policy
-is custom with exactly 'main' (type branch), that it has no required reviewers,
-and that its secret names are the ones .github/workflows/deploy.yml uses.
+Checks that the only GitHub environments are 'production' and 'infra', that each
+has a custom branch policy with exactly 'main' (type branch) and no required
+reviewers, and that its secret names are the ones its workflow uses
+(.github/workflows/deploy.yml and infra.yml).
 
 GitHub does not show secret names without authentication (nor to the agents'
-bot). The founder checks them by passing the API's answer, which holds names and
+bot). The founder checks them by passing the API's answers, which hold names and
 dates but no values:
 
-  gh api repos/Danwakeem/spectral-plane/environments/production/secrets |
-    scripts/infra-drift-github --secrets -
+  api=repos/Danwakeem/spectral-plane/environments
+  scripts/infra-drift-github --secrets <(gh api $api/production/secrets) \
+    --infra-secrets <(gh api $api/infra/secrets)
 
 Exit codes: 0 everything checked, no drift
             1 drift, or something could not be read
             2 usage error
-            3 no drift found, but secret names NOT CHECKED
+            3 no drift found, but some secret names NOT CHECKED
 EOF
 }
 
-secrets_from=''
+secrets_production=''
+secrets_infra=''
 while [ $# -gt 0 ]; do
   case $1 in
-    --secrets)
+    --secrets | --infra-secrets)
       [ $# -ge 2 ] && [ -n "$2" ] || { usage >&2; exit 2; }
-      secrets_from=$2
+      if [ "$1" = --secrets ]; then secrets_production=$2; else secrets_infra=$2; fi
       shift 2
       ;;
     -h | --help)
@@ -59,7 +63,7 @@ for tool in curl grep jq sort; do
   }
 done
 here=$(cd "$(dirname "$0")" && pwd) || exit 1
-workflow="$here/../.github/workflows/deploy.yml"
+workflows="$here/../.github/workflows"
 
 failed=0
 unchecked=0
@@ -97,9 +101,9 @@ answer() {
 COMPLETE='def complete($list): if (.total_count | type) == "number" and ($list | type) == "array"
   and .total_count == ($list | length) then . else error("incomplete list") end;'
 
-# --- the environment ---
+# --- the environments ---
 
-check_environment() {
+check_environments() {
   local found
   get "environments?per_page=100"
   [ "$status" = 200 ] || {
@@ -108,13 +112,15 @@ check_environment() {
   }
   # One line per finding; the first line says the whole answer was understood.
   # shellcheck disable=SC2016
-  found=$(jq -rs --arg env "$ENVIRONMENT" "$COMPLETE"'
-    if length != 1 then error("not one JSON document") else .[0] end
+  found=$(jq -rs --arg expected "$ENVIRONMENTS" "$COMPLETE"'
+    ($expected | split(" ") | map(split(":")[0])) as $envs
+    | if length != 1 then error("not one JSON document") else .[0] end
     | complete(.environments)
     | [.environments[] | if (.name | type) == "string" then . else error("no name") end] as $all
     | "read",
-      ($all[] | select(.name != $env) | "unexpected environment \(.name | tojson)"),
-      ([$all[] | select(.name == $env)]
+      ($all[] | select(.name as $n | any($envs[]; . == $n) | not) | "unexpected environment \(.name | tojson)"),
+      ($envs[] as $env
+       | [$all[] | select(.name == $env)]
        | if length != 1 then "environment \($env) is missing"
          else .[0]
          | (if .deployment_branch_policy == {protected_branches: false, custom_branch_policies: true}
@@ -133,13 +139,14 @@ check_environment() {
   report "$found"
 }
 
-# --- its branch policy ---
+# --- their branch policies ---
 
+# check_branch_policy ENVIRONMENT
 check_branch_policy() {
-  local found
-  get "environments/$ENVIRONMENT/deployment-branch-policies?per_page=100"
+  local found environment=$1
+  get "environments/$environment/deployment-branch-policies?per_page=100"
   [ "$status" = 200 ] || {
-    unreadable "cannot read the branch policy of $ENVIRONMENT (HTTP $status)"
+    unreadable "cannot read the branch policy of $environment (HTTP $status)"
     return
   }
   # shellcheck disable=SC2016
@@ -147,9 +154,9 @@ check_branch_policy() {
     | [.branch_policies[] | {name, type}] as $rules
     | "read",
       (if $rules == [{name: "'"$BRANCH"'", type: "branch"}] then empty
-       else "branch policy must be exactly the branch '"$BRANCH"', found: \($rules | tojson)"
+       else "'"$environment"': branch policy must be exactly the branch '"$BRANCH"', found: \($rules | tojson)"
        end)' "$body") || {
-    unreadable "unexpected answer reading the branch policy"
+    unreadable "unexpected answer reading the branch policy of $environment"
     return
   }
   report "$found"
@@ -170,39 +177,41 @@ report() {
 
 # --- secret names ---
 
+# not_checked ENVIRONMENT WHY
 not_checked() {
-  echo "secret names: NOT CHECKED ($1; founder check, see --help)"
+  echo "secret names ($1): NOT CHECKED ($2; founder check, see --help)"
   unchecked=1
 }
 
+# check_secrets ENVIRONMENT WORKFLOW [FILE|-]
 check_secrets() {
-  local expected actual name json
-  expected=$(grep -v '^[[:space:]]*#' "$workflow" | grep -oE 'secrets\.[A-Za-z_][A-Za-z0-9_]*' |
+  local environment=$1 file=$2 from=${3-} expected actual name json
+  expected=$(grep -v '^[[:space:]]*#' "$workflows/$file" | grep -oE 'secrets\.[A-Za-z_][A-Za-z0-9_]*' |
     LC_ALL=C sort -u) || expected=''
   expected=${expected//secrets./}
   [ -n "$expected" ] || {
-    unreadable "found no secret names in $workflow"
+    unreadable "found no secret names in $file"
     return
   }
-  if [ -n "$secrets_from" ]; then
-    if [ "$secrets_from" = - ]; then
+  if [ -n "$from" ]; then
+    if [ "$from" = - ]; then
       json=$(cat)
     else
-      json=$(cat -- "$secrets_from") || {
-        unreadable "cannot read $secrets_from"
+      json=$(cat -- "$from") || {
+        unreadable "cannot read $from"
         return
       }
     fi
   else
-    get "environments/$ENVIRONMENT/secrets?per_page=100"
+    get "environments/$environment/secrets?per_page=100"
     case $status in
       200) json=$body ;;
       401 | 403)
-        not_checked "requires Environments read, HTTP $status"
+        not_checked "$environment" "requires Environments read, HTTP $status"
         return
         ;;
       *)
-        not_checked "HTTP $status"
+        not_checked "$environment" "HTTP $status"
         return
         ;;
     esac
@@ -216,29 +225,32 @@ check_secrets() {
   local ok=1
   for name in $expected; do
     [[ $'\n'"$actual"$'\n' == *$'\n'"$name"$'\n'* ]] || {
-      drift "secret $name, used by deploy.yml, is missing from $ENVIRONMENT"
+      drift "secret $name, used by $file, is missing from $environment"
       ok=0
     }
   done
   for name in $actual; do
     [[ $'\n'"$expected"$'\n' == *$'\n'"$name"$'\n'* ]] || {
-      drift "secret $name in $ENVIRONMENT is not used by deploy.yml"
+      drift "secret $name in $environment is not used by $file"
       ok=0
     }
   done
-  [ "$ok" -eq 0 ] || echo "secret names: checked ($(wc -w <<<"$expected" | tr -d ' '))"
+  [ "$ok" -eq 0 ] || echo "secret names ($environment): checked ($(wc -w <<<"$expected" | tr -d ' '))"
 }
 
-check_environment
-check_branch_policy
-check_secrets
+check_environments
+for pair in $ENVIRONMENTS; do
+  check_branch_policy "${pair%:*}"
+done
+check_secrets production deploy.yml "$secrets_production"
+check_secrets infra infra.yml "$secrets_infra"
 
 if [ "$failed" -ne 0 ]; then
   echo "infra-drift-github: FAIL"
   exit 1
 fi
 if [ "$unchecked" -ne 0 ]; then
-  echo "infra-drift-github: no drift in environment, branch policy and reviewers; secret names NOT CHECKED"
+  echo "infra-drift-github: no drift in environments, branch policies and reviewers; secret names NOT CHECKED"
   exit 3
 fi
 echo "infra-drift-github: no drift"

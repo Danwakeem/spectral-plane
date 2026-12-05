@@ -14,7 +14,7 @@ jobs:
       matrix:
         os: [ubuntu-latest] # Linux only (FDN-008); keep the matrix so the required check name stays "work-check (ubuntu-latest)"
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -25,6 +25,9 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
+
+      # Pinned and checksum-verified; no credential reaches this workflow.
+      - run: scripts/infra-install-tofu
 
       # All checks live in the script, so CI and local runs cannot drift.
       - name: Checks

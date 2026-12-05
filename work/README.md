@@ -103,7 +103,7 @@ Frontmatter support is limited to single-line `key: value` pairs (lists inline a
 
 Exit codes: 0 ok, 1 lint or contract-diff violations, 2 usage error (including no command, a missing `DIR` or an unknown `BASE_REF`). `board` does not validate; run `lint` for that.
 
-`scripts/infra-drift-github` is an on-demand, read-only check of the GitHub `production` environment ([`infra/MANUAL.md`](../infra/MANUAL.md)). It needs the network, so `ci-local` runs only its offline test. `scripts/shadowing.test.sh` fails if a function in any shell file under `scripts/` is named like a command; rename the function.
+`scripts/infra-drift-github` is an on-demand, read-only check of the GitHub `production` and `infra` environments ([`infra/MANUAL.md`](../infra/MANUAL.md)). It needs the network, so `ci-local` runs only its offline test. `scripts/shadowing.test.sh` fails if a function in any shell file under `scripts/` is named like a command; rename the function.
 
 The test suite's final count is a number of checks (assertions), not of test cases.
 
@@ -120,8 +120,13 @@ The test suite's final count is a number of checks (assertions), not of test cas
 7. `npm ci --ignore-scripts`, `npm run check`, `npm test` and `npm run test:browser` (Node version from `.nvmrc`; downloads packages and Playwright's Chromium; tests run in local `workerd` and Chromium with no Cloudflare credential).
 8. Every `.github/workflows/*.yml` and `*.yaml` file parses as YAML (Ruby's Psych: `ruby -ryaml`, present on macOS and the ubuntu runners). Syntax only: it does not check what GitHub accepts beyond that. N/A if there are no workflow files.
 
+9. `scripts/infra-guard`: the shape of `infra/` and of `.github/workflows/infra.yml`, and no `tofu` or `terraform` in any other workflow.
+10. `tofu fmt -check`, `tofu init -backend=false -lockfile=readonly` and `tofu validate` in `infra/` (a missing `tofu` is a failure; `init` downloads the locked provider; no credential). The gate's tests run in step 2.
+
+Steps 9 and 10 are N/A only in a tree with no `infra/versions.tf`, `infra/inventory.json` or `infra.yml`.
+
 Steps 6 and 7 are N/A only in a tree with no `package.json`, `packages/`, `workers/` or `deploy.yml`.
 
-A separate workflow, `.github/workflows/deploy.yml`, deploys pushes to `main` to production (see `workers/api/README.md`).
+A separate workflow, `.github/workflows/deploy.yml`, deploys pushes to `main` to production (see `workers/api/README.md`). Another, `.github/workflows/infra.yml`, plans, gates and applies `infra/` on pushes to `main` that change it ([`infra/MANUAL.md`](../infra/MANUAL.md)); agents never run `tofu plan` or `apply`.
 
 Without `--no-merge`, it merges `HEAD` into `--base` (default `origin/main`) in a temporary worktree and runs the same steps there. It tests committed changes only and does not fetch. The temporary checkout is removed on success, failure and interrupt; if it cannot be removed, the run fails.
