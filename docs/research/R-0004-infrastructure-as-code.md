@@ -186,7 +186,7 @@ Revisions 1–3 had the founder inject a token from a password manager and apply
 
 - **Why Metadata Read-Only.** Cloudflare maps the legacy "Workers Scripts Read" to **Content Read-Only**, which can read every Worker's source [V: https://developers.cloudflare.com/workers/authorization/workers/, retrieved 2026-12-05]. The provider lists "Workers Metadata Read-Only" among `cloudflare_worker`'s accepted permissions [V: worker.md v5.29.0]. That it suffices for refresh, import and the R0b listing is **[I]**, settled by the first run. It must be product-scoped: per-Worker grants could not show that a pending name is free.
 - **No write access to Workers.** Adoption only writes state. Creating or changing a Worker through IaC would need a new grant and a founder decision; Wrangler remains the deploy path.
-- C1's DNS Write is unused until the DNS records exist. FDN-019 includes it; the founder confirms the zone's record inventory before the first DNS change (§8.4 criterion 8).
+- C1's DNS Write is unused until the DNS records exist, but FDN-019 includes it from the start. So the founder confirms the `speck.page` record inventory **before creating C1** (§8.4 criterion 8; `infra/MANUAL.md` step 3), and again before re-creating it.
 
 **There is no C2:** GitHub is out of IaC scope (§2.3).
 
@@ -251,7 +251,7 @@ That blast radius, set against one rarely changing object, is why GitHub stays m
 | Option | Where | Secrets? | Cost under FDN-006 | Notes |
 | --- | --- | --- | --- | --- |
 | S1: local, encrypted | the applier's disk | none by construction | $0 | Superseded: CI has no persistent disk. |
-| **S2 (decided): R2, S3 backend** [V: https://developers.cloudflare.com/terraform/advanced-topics/remote-backend/] | bucket `spectral-iac-state` (suggested), key `spectral-plane/infra.tfstate`, R2 token limited to that bucket | none by construction (guard); `aes_gcm`/`pbkdf2`, `enforced = true` for state and plan | about $0.0000015/month gross; **$0** incremental within the free allowance [A; https://developers.cloudflare.com/r2/pricing/] | The founder creates the bucket and token (AP-025); the IaC does not manage them. Locking uses `use_lockfile` (S3 conditional writes) [V: OpenTofu s3 backend docs]; that R2 honours it is **[I]**. The workflow's concurrency group also serialises runs. |
+| **S2 (decided): R2, S3 backend** [V: https://developers.cloudflare.com/terraform/advanced-topics/remote-backend/] | bucket `spectral-iac-state` (suggested), key `spectral-plane/infra.tfstate`, R2 token limited to that bucket | none by construction (guard); `aes_gcm`/`pbkdf2`, `enforced = true` for state and plan | storage alone is about $0.0000015/month gross for an assumed 100 kB (decimal) at $0.015/GB-month; operations are billed separately. **$0** incremental only while the account has unused Standard free allowance, since billable usage is rounded up [A; https://developers.cloudflare.com/r2/pricing/] | The founder creates the bucket and token (AP-025); the IaC does not manage them. Locking uses `use_lockfile`: OpenTofu 1.13.11 sends `PutObject` with `If-None-Match: *` [V: backend `s3/client.go`, per T-0021 verification], which R2 documents as atomic [V: https://developers.cloudflare.com/r2/api/s3/api/]. End-to-end locking with this bucket and credential is **untested**. The workflow's concurrency group also serialises runs. |
 | S3: Pulumi Cloud Free | SaaS | encrypted secrets [I] | $0 (1 user) [V] | Pulumi only |
 | S4: Alchemy `Cloudflare.state()` | A Worker with a Durable Object and the Secrets Store [V: https://alchemy.run/state-store] | encrypted [V] | likely $0 [I] | **For this backend only:** a missing store is provisioned on the first `plan` outside CI; with `CI=true` it fails instead [V: state-store docs, per verification r1]. |
 
@@ -300,10 +300,10 @@ Under the proposed ambient-credential workflow it has **fewer executable inputs*
 
 1. **Spike** (done, T-0021): `tofu init -backend=false` and `tofu validate` work with no credential. `init` downloads the provider from the public registry.
 2. **Agent PR** (T-0021): `versions.tf` (OpenTofu 1.13.11, `cloudflare/cloudflare ~> 5.29` locked at 5.29.0, backend, encryption), two `cloudflare_worker` resources with the §3 `ignore_changes` list and `prevent_destroy`, permanent `import` blocks, `inventory.json`, guard, gate, tests and `infra.yml`. The founder approved committing the account and Worker IDs as public identifiers (2026-12-05).
-3. **Founder, once, before the merge:** the setup in `infra/MANUAL.md` (bucket, R2 token, Cloudflare token, `infra` environment, passphrase).
+3. **Founder, once, before the merge:** the setup in `infra/MANUAL.md` (bucket, R2 token, confirmation of the `speck.page` record inventory, then the Cloudflare token with DNS Write, `infra` environment, passphrase).
 4. **First run on `main`:** the state is empty, so it is in adopt mode. **Acceptance:** R0a passes; every resource change has `importing.id == import_id`, `actions` exactly `["no-op"]`, and `after.id == state_id`. Anything else fails and nothing is applied; the config or inventory is fixed to match reality, never the resource. The apply then writes state and changes no Worker.
 5. **Later Task D PRs.**
-   1. The founder confirms the `speck.page` record inventory (FDN-003 dedication).
+   1. The founder re-checks the `speck.page` records confirmed in step 3, so the DNS entries start from the zone as it is.
    2. The founder attaches the Custom Domain in the dashboard (decision 8).
    3. An agent PR adds the DNS records as `pending` entries with approved identities, and extends the guard to `cloudflare_dns_record`. The change-mode gate (rule 6 and R0b) proves each record is new.
    4. After a create, the next agent PR records its ID (`state_id`, `import_id`, `import` block). Until then the gate rejects every run, because state holds an ID the inventory lacks.
@@ -457,7 +457,9 @@ The rules above are the specification; where they name the founder's plan and ap
 | Rule 8 (freshness) | `scripts/fresh` plus a checkout of `github.sha` replaces the clean-tree check. | CI |
 | Rule 9 (override) | The gate implements `--allow-replace`, but the workflow never passes it and the guard fixes the command. A replacement needs a reviewed change to both. | no input may lift a rule |
 | Stricter: identity | Rule 5 also applies to `no-op`. `after.id` must be `state_id` for `no-op` and `update`. | catches a foreign object that plans as no-op |
-| Stricter: imports | `importing` requires exactly `["no-op"]` in **every** mode. | an import never modifies |
+| Stricter: imports | `importing` requires exactly `["no-op"]` and a **known** `after.id` equal to `state_id`, in every mode (rule 3 as specified allowed an unknown one; §8.3 does not for adoption). | an import never modifies and always proves its ID |
+| Stricter: approved targets | The account ID, each `ADDRESS=import_id` and any zone ID are also constants in `scripts/infra-gate`, checked by R0a, R0b and the plan. | inventory and HCL changed together must not cause a lookup |
+| Stricter: pagination | R0b rejects repeated or missing IDs and a `total_count` that changes between pages. | overlapping pages are not a complete list |
 | Stricter: completeness | Every inventory address must appear in the plan, once; errored, deferred, deposed, indexed and module objects reject. | an empty plan must not pass |
 | Stricter: state | Every resource in state must match an inventory `state_id`. | foreign objects in state |
 | Stricter: R0b | The listing must contain every inventoried Worker with its ID. | a token that cannot see them cannot prove absence |
@@ -465,7 +467,7 @@ The rules above are the specification; where they name the founder's plan and ap
 | R0b scope | Worker names, and DNS records of the zones named by DNS entries. Custom Domains are not listed (decision 8 (a)), so a pending one is rejected. | not managed |
 
 - **Inventory ID shapes** for `cloudflare_worker`: `import_id = <account_id>/<worker_id>` [V: worker.md v5.29.0 import syntax], `state_id = <worker_id>` [V: provider `resource.go`, per verification r2]. **Unconfirmed on a real plan** (criterion 7).
-- **Fixtures are synthetic**, written to the documented JSON format [V: https://opentofu.org/docs/internals/json-format/]. Assumed until the first real plan: that `resource_changes` lists every resource including no-ops; the `importing.id`, `after.id`, `before`/`after` identity and `after_unknown` shapes; and that `tofu show -json` on an absent state prints only `format_version`.
+- **Fixtures are synthetic**, written to the documented JSON format [V: https://opentofu.org/docs/internals/json-format/]. Assumed until the first real plan: that `resource_changes` lists every resource including no-ops; the `importing.id`, `after.id`, `before`/`after` identity and `after_unknown` shapes; and that `tofu show -json` on an absent state prints only `format_version` (OpenTofu's state serializer supports this [V: `jsonstate/state.go` v1.13.11, per T-0021 verification]; the remote backend is untested); and that the Worker and DNS list answers carry `result_info.total_count`, which the List Workers docs mark **optional** [per T-0021 verification]. Without it R0b fails closed.
 - **Criterion 5** (identity table against the provider's schema dump) is **open**: that command is denied to agents. The guard pins provider 5.29.0, so a bump needs a reviewed change.
 
 ### 8.5 `scripts/infra-guard` (Bash, static, in `ci-local`)

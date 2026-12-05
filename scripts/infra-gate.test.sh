@@ -4,8 +4,9 @@
 # rule rejecting the same fixture does not hide a missing one.
 #
 # Plans and states are synthetic, written to the documented 'tofu show -json'
-# format; no real plan exists yet. Every ID here is fake. The names of unrelated
-# resources are real ones the gate must never accept.
+# format; no real plan exists yet. Every ID and unrelated Worker name here is
+# made up. The fixtures run against a copy of the gate whose approved list holds
+# the fake IDs; the committed gate is checked against the repository at the end.
 # INFRA_GATE=PATH runs the suite against another copy (planted defects).
 # jq variables in single quotes are meant literally.
 # shellcheck disable=SC2016
@@ -13,7 +14,7 @@ set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(dirname "$HERE")
-GATE=${INFRA_GATE:-$HERE/infra-gate}
+SOURCE=${INFRA_GATE:-$HERE/infra-gate}
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/infra-gate-test.XXXXXX") || exit 1
 trap 'rm -rf "$TMP"' EXIT
 
@@ -24,8 +25,22 @@ FOREIGN=00000000000000000000000000000f0e
 ZONE=000000000000000000000000000020e1
 REC=00000000000000000000000000000dc1
 DOM=00000000000000000000000000000d01
-UNRELATED='dan-wishlist stash-production-apiscript-wvdxdmrm stash-danwakeem-apiscript-bckuzmur stash-dev-apiscript-enoefdff'
+UNRELATED='unrelated-worker-a unrelated-worker-b unrelated-worker-c unrelated-worker-d'
 A=cloudflare_worker.api
+
+# The copy under test: only the approved block differs.
+GATE=$TMP/infra-gate
+{
+  sed '/^# APPROVED-BEGIN$/,$d' "$SOURCE"
+  printf "APPROVED_ACCOUNT=%s\nAPPROVED_ZONES=%s\nAPPROVED_IMPORTS='\n" "$ACCT" "$ZONE"
+  printf '%s\n' "cloudflare_worker.api=$ACCT/$API" "cloudflare_worker.view=$ACCT/$VIEW" \
+    "cloudflare_dns_record.spf=$ZONE/$REC" "cloudflare_workers_custom_domain.apex=$ACCT/$DOM" "'"
+  sed '1,/^# APPROVED-END$/d' "$SOURCE"
+} >"$GATE"
+grep -q '^usage() {' "$GATE" && [ "$(grep -c "$ACCT" "$GATE")" -gt 0 ] || {
+  echo "FAIL: cannot make the copy of $SOURCE under test"
+  exit 1
+}
 
 passed=0
 failed=0
@@ -191,13 +206,13 @@ changing
 one '.change.actions = ["create","delete"]'
 refused "F3 replace, create first" "$R [rule1] actions [\"create\",\"delete\"]"
 changing
-one '.change.actions = ["update"] | .change.after.name = "dan-wishlist"'
+one '.change.actions = ["update"] | .change.after.name = "unrelated-worker-a"'
 refused "F4 rename a Worker" "$R [rule5] after.name differs"
 with_domain
 change_at cloudflare_workers_custom_domain.apex '.change.actions = ["update"] | .change.after.hostname = "www.speck.page"'
 refused "F5 change a Custom Domain hostname" "[rule5] after.hostname differs"
 with_domain
-change_at cloudflare_workers_custom_domain.apex '.change.actions = ["update"] | .change.after.service = "dan-wishlist"'
+change_at cloudflare_workers_custom_domain.apex '.change.actions = ["update"] | .change.after.service = "unrelated-worker-a"'
 refused "F5 change a Custom Domain service" "[rule5] after.service differs"
 with_record
 change_at cloudflare_dns_record.spf '.change.actions = ["update"] | .change.after.name = "www.speck.page"'
@@ -281,6 +296,22 @@ refused "F22 composite before.id" "$R [rule4] before.id"
 base
 one '.change.after.id = $foreign'
 refused "F23 imported id differs from state_id" "$R [rule3] the imported id"
+# Adoption proves the bare id: unknown, absent or null is not proof.
+for filter in 'del(.change.after.id) | .change.after_unknown.id = true' 'del(.change.after.id)' \
+  '.change.after.id = null' '.change.after_unknown.id = true'; do
+  base
+  one "$filter"
+  refused "adopt with no known imported id: $filter" "$R [rule3] the imported id"
+  changing
+  one ".change.importing = {id: \"\(\$acct)/\(\$api)\"} | $filter"
+  refused "change-mode import with no known id: $filter" "$R [rule3] the imported id"
+done
+# The after.id check of an object already in state, on its own.
+for action in no-op update; do
+  changing
+  one ".change.actions = [\"$action\"] | .change.after.id = \$foreign"
+  refused "$action whose after.id alone is foreign" "$R [rule4] after.id"
+done
 
 # r0a_case LABEL TEXT: runs r0a on $TMP/infra; TEXT empty means it must pass.
 r0a_case() {
@@ -314,7 +345,7 @@ for target in sst-state/default $UNRELATED; do
   r0a_case "F24 import block for $target" "[r0a] cloudflare_worker.api: import id differs"
 done
 config
-printf 'import {\n  to = cloudflare_worker.stash\n  id = "%s/stash-dev-apiscript-enoefdff"\n}\n' "$ACCT" >"$TMP/infra/more.tf"
+printf 'import {\n  to = cloudflare_worker.stash\n  id = "%s/unrelated-worker-d"\n}\n' "$ACCT" >"$TMP/infra/more.tf"
 r0a_case "R0a import to an unknown address" "which is not in the inventory"
 config
 edit "$TMP/inv.json" '."cloudflare_worker.api" = {pending: true, identity: ."cloudflare_worker.api".identity}'
@@ -341,7 +372,7 @@ changing
 one '.change.actions = ["create","delete"] | .change.before.id = $foreign | del(.change.after.id)'
 refused "F25 override with a foreign before.id" "$R [rule4] before.id" "$ALLOW"
 changing
-one '.change.actions = ["delete","create"] | .change.after.name = "dan-wishlist" | del(.change.after.id)'
+one '.change.actions = ["delete","create"] | .change.after.name = "unrelated-worker-a" | del(.change.after.id)'
 refused "F26 override renaming by replacement" "$R [rule5] after.name differs" "$ALLOW"
 changing
 one '.change.actions = ["delete"] | .change.after = null'
@@ -468,13 +499,30 @@ answer workers 1 200 "$(page_of 1 "$TWO")"
 edit "$TMP/inv.json" '."cloudflare_dns_record.dmarc" = {pending: true, identity: {zone_id: $zone, name: "_dmarc.speck.page", type: "TXT"}}'
 answer dns 1 403 '{"success":false}'
 r0b_fails "F33 DNS listing returns 403" "[r0b] cannot list DNS records"
-answer dns 1 200 "$(page_of 1 '[{"name":"_dmarc.speck.page","type":"TXT","content":"secret-value"}]')"
+answer dns 1 200 "$(page_of 1 '[{"id":"r1","name":"_dmarc.speck.page","type":"TXT","content":"secret-value"}]')"
 run_r0b
 if [ "$code" -eq 0 ] && [ "$(jq -c --arg z "$ZONE" '.dns[$z]' "$TMP/live.json")" = '[{"name":"_dmarc.speck.page","type":"TXT"}]' ]; then
   good
 else
   not_ok "R0b: lists DNS names and types of the inventory zones"
 fi
+# Pages that overlap reach total_count without showing every object.
+BOTH="[{\"id\":\"$API\",\"name\":\"spectral-api\"},{\"id\":\"$VIEW\",\"name\":\"spectral-view\"}]"
+stub_reset
+answer workers 1 200 "$(page_of 4 "$BOTH")"
+answer workers 2 200 "$(page_of 4 "$BOTH")"
+r0b_fails "R0b the same page twice" "repeated or missing ids"
+stub_reset
+answer workers 1 200 "$(page_of 3 "$BOTH")"
+answer workers 2 200 "$(page_of 3 "$ONE")"
+r0b_fails "R0b pages that overlap by one" "repeated or missing ids"
+stub_reset
+answer workers 1 200 "$(page_of 3 "$TWO")"
+answer workers 2 200 "$(page_of 2 "$ONE")"
+r0b_fails "R0b total_count changes between pages" "total_count changed"
+stub_reset
+answer workers 1 200 "$(page_of 1 '[{"name":"spectral-api"}]')"
+r0b_fails "R0b a Worker without an id" "repeated or missing ids"
 stub_reset
 TOKEN='' r0b_fails "R0b without a token" "CLOUDFLARE_API_TOKEN is not set"
 TOKEN=$'x"\nurl = "https://example.invalid' r0b_fails "R0b token that could inject curl options" "CLOUDFLARE_API_TOKEN is not set"
@@ -583,6 +631,31 @@ schema_case "a bucket" '."cloudflare_r2_bucket.state" = ."cloudflare_worker.api"
 schema_case "a record outside speck.page" '."cloudflare_dns_record.x" = {pending: true, identity: {zone_id: $zone, name: "example.com", type: "TXT"}}' "not in speck.page"
 schema_case "missing identity attribute" "del($V.identity.account_id)" "identity must have exactly"
 
+# --- the approved list: an inventory and config that agree are not enough ---
+V='."cloudflare_worker.api"'
+schema_case "unapproved Worker id" "$V |= (.state_id = \$foreign | .import_id = \"\(\$acct)/\(\$foreign)\")" \
+  "[approved] cloudflare_worker.api: import_id is not on the approved list"
+schema_case "approved ids under swapped addresses" \
+  '{"cloudflare_worker.api": ."cloudflare_worker.view", "cloudflare_worker.view": ."cloudflare_worker.api"}' \
+  "not on the approved list"
+schema_case "an unapproved account" '.[] |= (.identity.account_id = $foreign | .import_id = "\($foreign)/\(.state_id)")' \
+  "account_id is not the approved account"
+schema_case "a pending Worker in another account" \
+  '{"cloudflare_worker.new": {pending: true, identity: {account_id: $foreign, name: "spectral-new"}}}' \
+  "account_id is not the approved account"
+schema_case "an unapproved zone" \
+  '."cloudflare_dns_record.x" = {pending: true, identity: {zone_id: $foreign, name: "speck.page", type: "TXT"}}' \
+  "zone_id is not an approved zone"
+# matched but unapproved: inventory and import block agree on another Worker
+config
+edit "$TMP/inv.json" '."cloudflare_worker.api" |= (.state_id = $foreign | .import_id = "\($acct)/\($foreign)")'
+set_id "$ACCT/$API" "$ACCT/$FOREIGN"
+r0a_case "R0a matched but unapproved import" "[approved] cloudflare_worker.api"
+stub_reset
+edit "$TMP/inv.json" '.[] |= (.identity.account_id = $foreign | .import_id = "\($foreign)/\(.state_id)")'
+r0b_fails "R0b never lists an unapproved account" "[approved]"
+if [ ! -e "$STUB_DIR/args" ]; then good; else not_ok "R0b sent a request for an unapproved account"; fi
+
 # --- usage ---
 for args in '' 'plan' 'plan a b c' 'apply' 'plan a b c d --force'; do
   # shellcheck disable=SC2086 # one argument per word
@@ -591,10 +664,19 @@ for args in '' 'plan' 'plan a b c' 'apply' 'plan a b c d --force'; do
   if [ "$code" -eq 2 ]; then good; else not_ok "usage '$args' (exit $code)"; fi
 done
 
-# --- the committed inventory and config ---
-out=$("$BASH" "$GATE" r0a "$ROOT/infra/inventory.json" "$ROOT/infra" 2>&1)
+# --- the committed gate, inventory and config ---
+out=$("$BASH" "$SOURCE" r0a "$ROOT/infra/inventory.json" "$ROOT/infra" 2>&1)
 code=$?
 if [ "$code" -eq 0 ]; then good; else not_ok "the repository's inventory and import blocks (exit $code)"; fi
+# the fake approvals of the copy are not in the committed gate
+base
+out=$("$BASH" "$SOURCE" schema "$TMP/inv.json" 2>&1)
+code=$?
+if [ "$code" -eq 1 ] && [[ $out == *"[approved]"* ]]; then good; else not_ok "the committed gate rejects other IDs (exit $code)"; fi
+# the committed list is exactly what the repository imports
+listed=$(sed -n "/^APPROVED_IMPORTS='$/,/^'$/p" "$SOURCE" | sed '1d;$d' | sort)
+wanted=$(jq -r 'to_entries[] | select(.value.pending != true) | "\(.key)=\(.value.import_id)"' "$ROOT/infra/inventory.json" | sort)
+if [ "$listed" = "$wanted" ]; then good; else not_ok "approved list differs from the inventory: $listed"; fi
 
 echo "infra-gate.test: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

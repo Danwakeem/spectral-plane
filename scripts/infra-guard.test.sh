@@ -175,7 +175,7 @@ rejects "short ignore_changes" "needs the full ignore_changes list"
 fixture
 replace "$TF" '    prevent_destroy = true'$'\n' ''
 rejects "no prevent_destroy" "$TF: differs"
-for name in sst-state dan-wishlist stash-production-apiscript-wvdxdmrm stash-danwakeem-apiscript-bckuzmur stash-dev-apiscript-enoefdff; do
+for name in sst-state unrelated-worker-a unrelated-worker-b unrelated-worker-c unrelated-worker-d; do
   fixture
   replace "$TF" 'name       = "spectral-api"' "name       = \"$name\""
   rejects "config manages $name" "lacks the spectral- prefix"
@@ -198,8 +198,25 @@ rejects "inventory entry without config" "$TF: differs"
 regenerate
 passes "a pending Worker with its generated block"
 fixture
-inventory '."cloudflare_worker.api" |= (.state_id = "00000000000000000000000000000f0e" | .import_id = "\(.identity.account_id)/\(.state_id)")'
+replace "$TF" "id = \"$ACCT/" "id = \"$ACCT/0"
 rejects "import block differing from the inventory" "import id differs"
+
+# --- inventory and config changed together: the approved list decides ---
+OTHER_ID=11111111111111111111111111111111
+fixture
+inventory ".\"cloudflare_worker.api\" |= (.state_id = \"$OTHER_ID\" | .import_id = \"$ACCT/$OTHER_ID\")"
+regenerate
+rejects "a coordinated change of Worker id" "[approved] cloudflare_worker.api: import_id is not on the approved list"
+if out=$("$BASH" "$HERE/infra-gate" r0a "$INV" infra 2>&1) || [[ $out != *"[approved]"* ]]; then
+  not_ok "R0a rejects the coordinated change"
+else
+  good
+fi
+fixture
+inventory ".[] |= (.identity.account_id = \"$OTHER_ID\" | .import_id = \"$OTHER_ID/\(.state_id)\")"
+regenerate
+rejects "a coordinated change of account" "account_id is not the approved account"
+fixture
 fixture
 replace "$TF" 'name       = "spectral-api"' 'name       = "spectral-apj"'
 rejects "name differing from the inventory" "$TF: differs"

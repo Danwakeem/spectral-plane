@@ -11,6 +11,22 @@ set -o pipefail
 
 API=https://api.cloudflare.com/client/v4
 
+# APPROVED-BEGIN
+# The only targets CI may look up or import, pinned apart from inventory.json:
+# the provider reads an import target while planning, before any plan rule runs,
+# so an edit to the inventory and the HCL together must not be enough. Changing
+# this list is a change of what CI may read, and needs the founder's approval
+# (T-0021 contract, "Changes").
+APPROVED_ACCOUNT=90528c07259eef641944362705203ac4
+# ADDRESS=IMPORT_ID, one per line.
+APPROVED_IMPORTS='
+cloudflare_worker.api=90528c07259eef641944362705203ac4/f2eda54220aa48578a0be2d9e2aa99de
+cloudflare_worker.view=90528c07259eef641944362705203ac4/f5e88f264d8b4041bd70e6d4c1c17e85
+'
+# Zone ids DNS entries may name; none until the DNS records are added.
+APPROVED_ZONES=''
+# APPROVED-END
+
 usage() {
   cat <<'EOF'
 Usage:
@@ -102,14 +118,36 @@ def inventory_problems:
   end;
 '
 
+APPROVAL='
+def words: [splits("[ \n]+") | select(. != "")];
+def listed($list): . as $x | any($list[]; . == $x);
+($imports | words) as $ok_imports | ($zones | words) as $ok_zones
+| to_entries[] | .key as $a | .value as $e
+| (if ($e.identity | has("account_id")) and $e.identity.account_id != $account
+   then "\($a): account_id is not the approved account" else empty end),
+  (if ($e.identity | has("zone_id")) and ($e.identity.zone_id | listed($ok_zones) | not)
+   then "\($a): zone_id is not an approved zone" else empty end),
+  (if $e.pending != true and ("\($a)=\($e.import_id)" | listed($ok_imports) | not)
+   then "\($a): import_id is not on the approved list" else empty end)
+'
+
+# reject_all TAG PROBLEMS: rejects with one line per problem, if there are any.
+reject_all() {
+  local line
+  [ -n "$2" ] || return 0
+  while IFS= read -r line; do echo "infra-gate: REJECT: [$1] $line"; done <<<"$2"
+  exit 1
+}
+
+# check_schema INVENTORY: well formed, and naming only approved targets.
 check_schema() {
   local problems
   one_document "$1"
   problems=$(jq -r "$SCHEMA inventory_problems" "$1") || reject "[schema] cannot check $1"
-  [ -z "$problems" ] || {
-    while IFS= read -r line; do echo "infra-gate: REJECT: [schema] $line"; done <<<"$problems"
-    exit 1
-  }
+  reject_all schema "$problems"
+  problems=$(jq -r --arg account "$APPROVED_ACCOUNT" --arg imports "$APPROVED_IMPORTS" \
+    --arg zones "$APPROVED_ZONES" "$APPROVAL" "$1") || reject "[approved] cannot check $1"
+  reject_all approved "$problems"
 }
 
 # --- R0a: import blocks against the inventory, before 'tofu plan' ---
@@ -161,10 +199,7 @@ check_r0a() {
       ($inv | to_entries[] | select(.value.pending != true) | .key as $a
        | select([$blocks[] | select(.to == $a)] | length == 0) | "\($a): has no import block")
   ') || reject "[r0a] cannot compare the import blocks"
-  [ -z "$problems" ] || {
-    while IFS= read -r line; do echo "infra-gate: REJECT: [r0a] $line"; done <<<"$problems"
-    exit 1
-  }
+  reject_all r0a "$problems"
   echo "infra-gate: r0a ok"
 }
 
@@ -172,7 +207,7 @@ check_r0a() {
 
 # list_all PATH: every element of a paginated Cloudflare list, as one array.
 list_all() {
-  local path=$1 page=1 out status body all='[]' got total
+  local path=$1 page=1 out status body all='[]' got total first=''
   while [ "$page" -le 100 ]; do
     # The token reaches curl on stdin, never on its command line.
     out=$(printf 'header = "Authorization: Bearer %s"\n' "$CLOUDFLARE_API_TOKEN" |
@@ -193,7 +228,19 @@ list_all() {
       echo "listing ${path##*/}: unexpected answer (needs success, result and result_info.total_count)" >&2
       return 1
     }
+    [ -n "$first" ] || first=$total
+    [ "$total" = "$first" ] || {
+      echo "listing ${path##*/}: total_count changed between pages" >&2
+      return 1
+    }
     all=$(jq -c --argjson all "$all" '$all + .result' <<<"$body") || return 1
+    # total_count says something only about distinct objects: overlapping pages
+    # would reach it while others are never seen.
+    jq -e 'map(.id) as $ids | all($ids[]; type == "string" and . != "")
+      and ($ids | length) == ($ids | unique | length)' <<<"$all" >/dev/null 2>&1 || {
+      echo "listing ${path##*/}: repeated or missing ids (overlapping pages)" >&2
+      return 1
+    }
     got=$(jq 'length' <<<"$all") || return 1
     if [ "$got" -eq "$total" ]; then
       printf '%s\n' "$all"
@@ -284,8 +331,8 @@ $inv[0] as $inv | $state[0] as $state | $plan[0] as $plan | $listing[0] as $list
           (if $importing then
              (if $e.import_id != null and $c.importing.id == $e.import_id then empty
               else "[rule3] importing.id is not the inventory import_id" end),
-             (if unknown("id") or $c.after.id == null or $c.after.id == $e.state_id then empty
-              else "[rule3] the imported id (after.id) is not the inventory state_id" end),
+             (if (unknown("id") | not) and $c.after.id != null and $c.after.id == $e.state_id then empty
+              else "[rule3] the imported id (after.id) is unknown or is not the inventory state_id" end),
              (if $acts == ["no-op"] then empty else "[rule3] an import must be a no-op" end)
            else empty end),
 

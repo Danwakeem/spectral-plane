@@ -30,7 +30,7 @@ The founder approved committing these on 2026-12-05. They are identifiers, not c
 | Worker `spectral-api` | `f2eda54220aa48578a0be2d9e2aa99de` |
 | Worker `spectral-view` | `f5e88f264d8b4041bd70e6d4c1c17e85` |
 
-The account also holds unrelated founder resources (for example the Workers `dan-wishlist` and three `stash-*`, and the R2 bucket `sst-state`). They are never imported, read or changed by this repository.
+The account also holds unrelated founder resources (other Workers, and the R2 bucket `sst-state`). They are never imported, read or changed by this repository.
 
 ### Account workers.dev subdomain
 
@@ -45,6 +45,7 @@ The account also holds unrelated founder resources (for example the Workers `dan
 | `spectral-view` | Code, settings and deploys belong to `workers/view/wrangler.jsonc` and `deploy.yml`, not to hand edits. The Worker was created by hand (as a placeholder, replaced by the first deploy of Task B). `workers.dev` on, preview URLs off. |
 
 - **New Worker:** create it by name first (the per-Worker token scope needs it to exist), tag it, then add it to the deploy token's scope. An agent PR then adds it to `infra/` (the CI token cannot create Workers).
+- CI may look up or import only the IDs pinned in `scripts/infra-gate` ("APPROVED"), which are those above. Adding one needs the founder's approval and a change there.
 - OpenTofu declares only that these two exist. It ignores every setting, so Wrangler stays their only writer.
 
 ### D1 database
@@ -122,17 +123,22 @@ Do the steps in order. Paste secret values only at the prompts below: never into
 **1. Create the state bucket.** Dashboard, R2 object storage > Create bucket: name `spectral-iac-state`, location automatic (no jurisdiction), Standard class, public access left off. Tag it `project=spectral-plane`.
 *Why:* it holds the encrypted OpenTofu state between CI runs (FDN-020). OpenTofu does not manage it. Expected cost is $0 within R2's free allowance.
 
-**2. Create the bucket-scoped R2 token.** R2 object storage > Overview > Account Details > API Tokens > Manage > **Create Account API token**: name `spectral-iac-state`, permission **Object Read & Write**, applied to **the bucket `spectral-iac-state` only**, expiry 90 days. Keep the page open until step 4: the **Access Key ID** and **Secret Access Key** are shown once.
+**2. Create the bucket-scoped R2 token.** R2 object storage > Overview > Account Details > API Tokens > Manage > **Create Account API token**: name `spectral-iac-state`, permission **Object Read & Write**, applied to **the bucket `spectral-iac-state` only**, expiry 90 days. Keep the page open until step 5: the **Access Key ID** and **Secret Access Key** are shown once.
 *Why:* CI reads and writes the state. The bucket scope keeps this key away from every other bucket, including `sst-state`. Nothing checks the scope later, so check it now.
 
-**3. Create the Cloudflare infra token.** Manage Account > Account API Tokens > Create Token (custom): name `spectral-iac-apply`, expiry 90 days, and exactly these two permissions:
+**3. Confirm the `speck.page` records.** In the dashboard, open the zone `speck.page` > DNS > Records and review every record. Confirm to the executive that the zone holds only Spectral Plane records (it was empty at purchase), with the date. If you find a record you cannot account for, stop here: do not create the token in step 4.
+*Why:* the next step grants a token write access to every record in this zone. The zone is meant to be dedicated to Spectral Plane (FDN-003), and this is checked **before** the grant, not after (R-0004 §8.4).
+
+Records confirmed: unknown (record the date here).
+
+**4. Create the Cloudflare infra token.** Only after step 3. Manage Account > Account API Tokens > Create Token (custom): name `spectral-iac-apply`, expiry 90 days, and exactly these two permissions:
 - Workers role **Metadata Read-Only**, scope: the Workers **product** (all Workers);
 - Zone > DNS > **Edit**, zone resources: **`speck.page` only**.
 
-Nothing else. In particular **not** "Workers Scripts Read" (it also reads every Worker's source), no Editor or Admin role, no R2, D1 or token permission. Keep the value for step 4.
+Nothing else. In particular **not** "Workers Scripts Read" (it also reads every Worker's source), no Editor or Admin role, no R2, D1 or token permission. Keep the value for step 5.
 *Why:* CI refreshes the two Workers, lists Worker names and, later, writes the `speck.page` DNS records. It still sees the settings and logs of every Worker in the account (R-0004 §4.3).
 
-**4. Create the `infra` environment and its secrets.** In a terminal with your own `gh` (repository admin):
+**5. Create the `infra` environment and its secrets.** In a terminal with your own `gh` (repository admin):
 
 ```sh
 repo=Danwakeem/spectral-plane
@@ -142,7 +148,7 @@ JSON
 gh api -X POST "repos/$repo/environments/infra/deployment-branch-policies" -f name=main -f type=branch
 
 # each command prompts for the value, so it stays out of shell history
-gh secret set INFRA_CLOUDFLARE_API_TOKEN    --env infra --repo "$repo"   # step 3
+gh secret set INFRA_CLOUDFLARE_API_TOKEN    --env infra --repo "$repo"   # step 4
 gh secret set INFRA_STATE_ACCESS_KEY_ID     --env infra --repo "$repo"   # step 2
 gh secret set INFRA_STATE_SECRET_ACCESS_KEY --env infra --repo "$repo"   # step 2
 
@@ -155,7 +161,7 @@ printf %s https://90528c07259eef641944362705203ac4.r2.cloudflarestorage.com |
 Do not add required reviewers.
 *Why:* only jobs running from `main` can read these secrets. Create the environment before merging: a job that names a missing environment creates an unprotected one.
 
-**5. Generate the state passphrase.** In the same terminal:
+**6. Generate the state passphrase.** In the same terminal:
 
 ```sh
 openssl rand -hex 32 | tr -d '\n' | gh secret set INFRA_STATE_PASSPHRASE --env infra --repo "$repo"
@@ -183,8 +189,8 @@ It must end with `infra-drift-github: no drift`. The check reads the secret name
 
 An expired token makes the `infra` run fail before anything is applied.
 
-- **Rotate a token** (before expiry, or at once if it may have leaked; revoke first if leaked): create a new one exactly as in step 2 or 3, set its secrets as in step 4, revoke the old one, record the dates here. It is proven by the next `infra` run.
-- **Rotate or replace the passphrase:** run step 5 again, then delete the object `spectral-plane/infra.tfstate` in the bucket (dashboard). The next run rebuilds the state from the `import` blocks and changes nothing else.
+- **Rotate a token** (before expiry, or at once if it may have leaked; revoke first if leaked): create a new one exactly as in step 2 (R2) or step 4 (Cloudflare; repeat the step 3 check first), set its secrets as in step 5, revoke the old one, record the dates here. It is proven by the next `infra` run.
+- **Rotate or replace the passphrase:** run step 6 again, then delete the object `spectral-plane/infra.tfstate` in the bucket (dashboard). The next run rebuilds the state from the `import` blocks and changes nothing else. This works only while every managed object has an `import` block and its ID in `inventory.json`: check that no created object is still `pending` before deleting the state.
 - **A run left the state locked** (it was killed): delete the object `spectral-plane/infra.tfstate.tflock` in the bucket, after checking that no `infra` run is in progress.
 - **A run was skipped** because `main` had moved: it is applied by the next merge that changes `infra/`, `scripts/infra-*` or the workflow.
 
@@ -259,4 +265,4 @@ Not managed by hand and not by IaC: agents use `scripts/agent-flags` (see `worke
 
 - `speck.page` (FDN-003): registered 2026-12-02 on Cloudflare Registrar in "speck - prod", about $10.20 a year. **Expires 2027-12-02.**
 - **Auto-renew: unknown.** Founder to check in the dashboard (Domain Registration).
-- **Not set up yet (Task D):** attaching it to `spectral-view` as a Custom Domain (a one-off dashboard step, R-0004 decision 8), and the anti-spoofing DNS records (`v=spf1 -all`, `_dmarc` `p=reject`, null MX). A later Task D change declares the DNS records in OpenTofu; the Custom Domain and the optional `www` redirect rule stay manual. Before the first DNS record is applied, the founder confirms the zone's current records.
+- **Not set up yet (Task D):** attaching it to `spectral-view` as a Custom Domain (a one-off dashboard step, R-0004 decision 8), and the anti-spoofing DNS records (`v=spf1 -all`, `_dmarc` `p=reject`, null MX). A later Task D change declares the DNS records in OpenTofu; the Custom Domain and the optional `www` redirect rule stay manual. The founder confirms the zone's current records before the token that can write them is created ([setup step 3](#one-time-setup-founder-before-the-first-merge)).

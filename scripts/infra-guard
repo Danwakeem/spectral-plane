@@ -265,12 +265,13 @@ check_files() {
 
 check_inventory() {
   local out types
+  # An unreadable file is reported by the schema check below.
+  types=$(jq -r 'keys[] | select(startswith("cloudflare_worker.") | not)' infra/inventory.json 2>/dev/null)
+  [ -z "$types" ] || fail infra/inventory.json "resource type not allowed yet (only cloudflare_worker): $types"
   out=$("$BASH" "$HERE/infra-gate" schema infra/inventory.json 2>&1) || {
     fail infra/inventory.json "$out"
     return 1
   }
-  types=$(jq -r 'keys[] | select(startswith("cloudflare_worker.") | not)' infra/inventory.json)
-  [ -z "$types" ] || fail infra/inventory.json "resource type not allowed yet (only cloudflare_worker): $types"
 }
 
 check_config() {
