@@ -25,6 +25,20 @@ Files:
 | `infra/MANUAL.md`, `work/README.md`, `.gitignore` | docs; ignore `.terraform/` |
 | `contract.md` | the executive's "Changes" note (committed as received) and the status line |
 
+## Review round 1 (fail at `bfd82b8`) and fixes
+
+| Finding | Fix | Evidence |
+| --- | --- | --- |
+| **B1** inventory and HCL changed together could cause an unintended import read | `scripts/infra-gate` pins the approved account ID and each `ADDRESS=import_id` (and zone IDs: none yet) between `APPROVED-BEGIN`/`END`. The schema check, so R0a, R0b, the plan gate and `infra-guard`, rejects anything else. R0b sends no request for an unapproved account. | Matched-but-unapproved fixtures in both suites (coordinated Worker ID, swapped addresses, account, zone); a test that the committed list equals the committed inventory |
+| **B2** adoption passed with an unknown `after.id` | Rule 3 needs a known `after.id` equal to `state_id` for **every** import, including the change-mode import after a partial adoption | Unknown, absent and null fixtures in both modes |
+| **B3** repeated pages passed R0b | Every listed object needs an ID, IDs must be distinct, and `total_count` must not change between pages | The reviewer's same-page-twice case, a one-item overlap, a changing total, a missing ID |
+| **B4** known `after.id` of an existing object untested | Isolated change-mode `no-op` and `update` assertions | The reviewer's mutation now fails them |
+| **B5** DNS Write before the record confirmation | `MANUAL.md` setup step 3 confirms the `speck.page` records before step 4 creates the token; R-0004 §4.2 and §8.3 match | read |
+
+Also: unrelated Worker names replaced by made-up ones in tests and `MANUAL.md` (the contract note is left as it is); `work-check` timeout raised from 10 to 15 minutes; R-0004 states the R2 estimate's assumption and the lock and empty-state evidence; `MANUAL.md` says a passphrase reset needs a complete import inventory.
+
+The pinned list is a second copy in the same repository: it makes a target change a separate, visible diff, not one that review cannot miss.
+
 ## H1 spike
 
 - No `CLOUDFLARE_*`, `CF_*` or `TF_*` variable was set. The only matching names were `AWS_DEFAULT_REGION` and `AWS_REGION` (regions, not credentials). `~/.terraform.d` exists; I did not look inside it.
@@ -37,8 +51,8 @@ Files:
 ## Acceptance criteria
 
 1. **Credential-free checks.** `ci-local` steps 9 and 10, and step 2 for the gate tests. Local output below; PR CI runs the same script.
-2. **Gate fixtures.** F1–F33 and P1–P6 are named assertions in `scripts/infra-gate.test.sh` (F30 needs the Custom Domain type, which the gate knows and the guard forbids). Each rejection asserts its own rule tag. Also covered: mode from empty, absent-resource and populated states; unreadable states; `sst-state` and the four unrelated Workers as import IDs, addresses, names and live objects. Missing secrets are covered in `infra-guard.test.sh`. Planted defects are below.
-   - **Fixtures are synthetic.** Assumed until the first real plan: `resource_changes` includes no-ops; the shapes of `importing.id`, `after.id`, identity attributes and `after_unknown`; `tofu show -json` of an absent state printing only `format_version`; and the Cloudflare list answers carrying `result_info.total_count`.
+2. **Gate fixtures.** F1–F33 and P1–P6 are named assertions in `scripts/infra-gate.test.sh` (F30 needs the Custom Domain type, which the gate knows and the guard forbids). Each rejection asserts its own rule tag. Also covered: mode from empty, absent-resource and populated states; unreadable states; `sst-state` and four made-up unrelated Workers as import IDs, addresses, names and live objects. Missing secrets are covered in `infra-guard.test.sh`. Planted defects are below.
+   - **Fixtures are synthetic**, and run against a copy of the gate whose approved list holds fake IDs. Assumed until the first real plan: `resource_changes` includes no-ops; the shapes of `importing.id`, `after.id`, identity attributes and `after_unknown`; `tofu show -json` of an absent state printing only `format_version`; and the Cloudflare list answers carrying `result_info.total_count`.
 3. **Guard rejections.** `scripts/infra-guard.test.sh` covers a second workflow running OpenTofu, non-R2 and unencrypted backends, disallowed types, missing or short `ignore_changes`, a missing prefix, and config/inventory mismatches.
 4. **Workflow.** `infra-guard` holds the whole file byte for byte (comments aside), so each property is fixed: `apply` takes only `$RUNNER_TEMP/plan.tfplan`; every step after `fresh` has only the freshness condition, so any earlier failure stops it; no `always()`, `continue-on-error`, input or dispatch; the action is pinned to a commit and OpenTofu to a SHA-256; secrets are only the six `infra` ones. The plan output is discarded and nothing is uploaded. `deploy-guard` passes.
 5. **R-0004 revision 4:** §4.2 (credentials and the MCP server), §4.3 (reach and leak table; the state token's bucket scope is **verified as a capability** from Cloudflare's docs and **inferred** for the actual token), §4.4, §5, §8.1, §8.3, §8.4 adaptations, §8.5, §8.6. §9 is kept as the historical recommendation with superseded items marked.
@@ -69,7 +83,7 @@ Planting a defect: copy `scripts/infra-gate`, edit the copy, and run `INFRA_GATE
 
 ## Test output
 
-`scripts/ci-local` at `6e8e97b832425d4f81b6ca599f8c7e0f10551a77` (the implementation commit; this file was added after it):
+`scripts/ci-local` at `9c857bba6e332d8ecfd2b166b4336639a30b96f5` (round 1 fixes; only this file changed after it):
 
 ```text
 base:       25889e05d1fb1337c4caaaf367d5e28c8e1f6409
@@ -81,8 +95,8 @@ deploy-preflight.test: 10 passed, 0 failed
 deploy-rollback.test: 32 passed, 0 failed
 fresh.test: 8 passed, 0 failed
 infra-drift-github.test: 114 passed, 0 failed
-infra-gate.test: 155 passed, 0 failed
-infra-guard.test: 105 passed, 0 failed
+infra-gate.test: 179 passed, 0 failed
+infra-guard.test: 108 passed, 0 failed
 shadowing.test: 50 passed, 0 failed
 vendor-sdk.test: 60 passed, 0 failed
 work-check tests: 168 checks passed, 0 failed
@@ -99,38 +113,25 @@ PASS  10 OpenTofu (fmt, init -backend=false, validate)
 ci-local: PASS
 ```
 
-Planted defects, one at a time in a copy of the gate (output abridged to the failures):
+Planted defects, one at a time in a copy of the gate (`infra-gate.test`, passed/failed):
 
-```text
-== F1: delete allowed
-FAIL: F1 delete a Worker
-FAIL: F27 override with delete alone
-infra-gate.test: 153 passed, 2 failed
-== F12: no adopt-mode rule
-FAIL: F12 adopt mode: create            (the gate printed PASS, exit 0)
-FAIL: F13 adopt mode: update of an imported resource
-FAIL: F14 adopt mode: no importing
-infra-gate.test: 152 passed, 3 failed
-== F24: R0a ignores the id
-FAIL: F24 import block for sst-state/default
-FAIL: F24 import block for dan-wishlist  (and the three stash-* names)
-infra-gate.test: 150 passed, 5 failed
-== F33: failed listing read as empty
-FAIL: F33 listing returns 403
-FAIL: F33 no answer                      (and four R0b answer checks)
-infra-gate.test: 149 passed, 6 failed
-== rule4 removed (foreign ids)
-infra-gate.test: 151 passed, 4 failed    (F8 twice, F22, F25)
-== mode fixed to change
-infra-gate.test: 147 passed, 8 failed    (P1, P6, F12-F14, F19, empty state)
-```
+| Defect | Result | Failing assertions |
+| --- | --- | --- |
+| no approved-list check (B1) | 170/9 | the approved-list cases, including the matched-but-unapproved import |
+| unknown imported ID accepted (B2) | 171/8 | adopt and change-mode imports with no known ID |
+| overlapping pages accepted (B3) | 177/2 | same page twice; overlap by one |
+| change-mode `after.id` check removed (B4) | 177/2 | `no-op` and `update` whose `after.id` alone is foreign |
+| F1: delete allowed | 177/2 | F1, F27 |
+| F12: no adopt-mode rule | 176/3 | F12 (the gate printed PASS), F13, F14 |
+| F24: R0a ignores the ID | 174/5 | F24 for `sst-state` and the four made-up names |
+| F33: failed listing read as empty | 169/10 | F33 and the R0b answer cases |
 
 ## Only the first real CI run can confirm (record after merge)
 
 - [ ] `import_id` is `<account_id>/<worker_id>` and `state_id` is the bare Worker ID (`importing.id`, `after.id`) — §8.4 criterion 7. Both are from provider docs and source, **unconfirmed**.
 - [ ] The adopt plan is exactly `["no-op"]` for both Workers with this `ignore_changes` list. A diff on `name`, `account_id` or another attribute fails the run safely.
 - [ ] Workers **Metadata Read-Only** is enough to import, refresh and list `/accounts/{id}/workers/workers`.
-- [ ] That list answers with `result_info.total_count` and the same IDs as the inventory.
+- [ ] That list answers with `result_info.total_count` (**optional** in Cloudflare's docs; without it the run fails closed), without overlapping pages, and with the same IDs as the inventory.
 - [ ] R2 works with the backend settings and `use_lockfile`.
 - [ ] `tofu show -json` on the empty remote state is accepted as adopt mode.
 - [ ] The encryption merge through `TF_ENCRYPTION` works for `init`, `show`, `plan` and `apply`.
@@ -149,7 +150,9 @@ Each failure stops before `apply`, except a failure during `apply` itself, which
 - R0b proves absence only if the token sees all Workers. It checks that the known two are listed, which a narrower grant could also satisfy.
 - `tofu` and provider error messages go to public job logs.
 - Merge access is effective access to the infra token: the workflow runs repository scripts with it (R-0004 §4.2).
-- **Public names:** as instructed, the unrelated Worker names (`dan-wishlist`, three `stash-*`) now appear in this public repository (tests, `MANUAL.md`, the contract).
+- **Public names:** the real unrelated Worker names were pushed in the first commits of this branch and remain in the contract's "Changes" note and in the PR's commit history. Tests and docs now use made-up names.
+- The approved list covers targets named by the repository. A forged state (needs the R2 token and the passphrase) could still make `plan` refresh another ID before the gate rejects it.
+- Local only (reviewer's finding): `tofu validate` fails with `Unrecognized remote plugin message` under a very long `TMPDIR`.
 - Harness denials during the task: a shell command containing `tofu version`; a file-tool write to the session scratchpad; and a shell command that edited R-0004, apparently matched on text inside it. I did not retry them: scratch went to `$TMPDIR/spectral-plane/T-0021/`, and R-0004 was edited with the file edit tool, with `sed` only deleting superseded line ranges.
 
 ## Proposals
