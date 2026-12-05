@@ -44,7 +44,7 @@ The pinned list is a second copy in the same repository: it makes a target chang
 One finding remained, **B3**: distinct IDs did not prove that every row could be compared, so a row with no name or type counted as proof of absence. Fixed as a class (LES-005):
 
 - **One strict schema** in `scripts/infra-gate`, applied by R0b before it writes a listing and by the gate before it reads one. Required: the approved `account_id`; at least one Worker row, exactly `{id, name}`, with distinct IDs; per zone, rows exactly `{name, type}`; optionally `domains` rows, exactly `{hostname}`. Every value is present, of the right type, non-empty and without blanks. Unknown keys and shapes reject.
-- **Unusable values** are refused too: a DNS name not fully qualified within `speck.page` (a relative `www` would never collide) and a lower-case type. Worker names and hostnames now compare case-insensitively. Inventory DNS types must be upper case.
+- **Unusable values** are refused too: a DNS name not fully qualified within `speck.page` (a relative `www` would never collide) and a lower-case type. Worker names and hostnames now compare after `ascii_downcase`. Inventory DNS types must be upper case.
 - **Listed IDs** must be printable: a blank one had passed the pagination check.
 
 Generated tests in `scripts/infra-gate.test.sh`:
@@ -68,6 +68,26 @@ Writing these found one bug in my first attempt: a jq parameter named `keys` sha
 Planted defects (`infra-gate.test`, failures out of 421): R0b skips the schema 38; gate skips it 107; extra keys accepted 3; account not compared 8; empty Worker list 1; repeated ID 1; Worker id 7; Worker name 24; record name 27; record type 25; zone key 1; DNS rows 63; hostname 7; blank listed ID 1; B1 9; B2 8; B3 round 1 2; B4 2; F1 2; F12 3; F24 5; F33 4. None survives.
 
 Also from the review: `MANUAL.md` now distinguishes targeted lookups from the account-wide name listing.
+
+## Round 3 (final, fail at `da9f3fb`): executive disposition and fix
+
+B3 stayed open: the listing patterns used jq's `test(…; "i")`, which folds Unicode, so `ſpectral-new` and `_dmarc.specK.page` (Kelvin sign) passed the schema, while rule 6's `ascii_downcase` left them unchanged and never matched them. The executive settled it with a narrow fix and no fourth review round, so **this change has had no independent review**.
+
+- Every listing string the schema checks is first held to printable ASCII (code points 33–126) without any pattern.
+- `"i"` is gone. Names are matched as explicit ASCII classes against the `ascii_downcase`d value, which is what rule 6 compares. Types and zone IDs are matched as they are, as they are compared as they are.
+- Tests: the reviewer's two fixtures at R0b and the gate; `ſ`, U+212A, `ı`, `İ`, U+212B in 3 Worker-name and 5 DNS-name positions each at both stages, and in ids, types, hostnames, zone keys and the account id; mixed-case ASCII controls that still collide under rule 6.
+- On jq 1.7.1, only `ſ` and U+212A were actually accepted by the old matcher. The cases for the other three are regression coverage, not reproductions.
+
+| Check (`infra-gate.test`, 551 checks) | Result |
+| --- | --- |
+| fixed gate | 551 passed |
+| the original matcher (`da9f3fb`) | 33 failed, including all four reviewer-fixture assertions |
+| `"i"` back and the code-point guard removed | 39 failed |
+| `"i"` back, guard kept | 3 failed (lower-case type, upper-case zone ID); **Unicode cases still pass, because the guard alone rejects them** |
+| guard removed, no `"i"` | 12 failed |
+| the reviewer's round 3 augmented suite against the fixed gate | 431 passed, 0 failed |
+
+The inventory's own identity values are repository data and were not part of this fix: a Worker name there is checked only for its `spectral-` prefix. A later task that adds pending Workers could hold it to the same ASCII rule.
 
 ## H1 spike
 
@@ -113,7 +133,7 @@ Planting a defect: copy `scripts/infra-gate`, edit the copy, and run `INFRA_GATE
 
 ## Test output
 
-`scripts/ci-local` at `9ee805f38ae26648cefd54a7ab3087a50fb2c209` (round 2 fix; only this file changed after it):
+`scripts/ci-local` at `78c4689585e3e7ac714cd7fc58fbb92a2f9e3545` (post-round-3 fix; only this file changed after it):
 
 ```text
 base:       25889e05d1fb1337c4caaaf367d5e28c8e1f6409
@@ -125,7 +145,7 @@ deploy-preflight.test: 10 passed, 0 failed
 deploy-rollback.test: 32 passed, 0 failed
 fresh.test: 8 passed, 0 failed
 infra-drift-github.test: 114 passed, 0 failed
-infra-gate.test: 421 passed, 0 failed
+infra-gate.test: 551 passed, 0 failed
 infra-guard.test: 108 passed, 0 failed
 shadowing.test: 50 passed, 0 failed
 vendor-sdk.test: 60 passed, 0 failed
