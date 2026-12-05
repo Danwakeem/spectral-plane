@@ -39,6 +39,36 @@ Also: unrelated Worker names replaced by made-up ones in tests and `MANUAL.md` (
 
 The pinned list is a second copy in the same repository: it makes a target change a separate, visible diff, not one that review cannot miss.
 
+## Review round 2 (fail at `d4c316f`) and fix
+
+One finding remained, **B3**: distinct IDs did not prove that every row could be compared, so a row with no name or type counted as proof of absence. Fixed as a class (LES-005):
+
+- **One strict schema** in `scripts/infra-gate`, applied by R0b before it writes a listing and by the gate before it reads one. Required: the approved `account_id`; at least one Worker row, exactly `{id, name}`, with distinct IDs; per zone, rows exactly `{name, type}`; optionally `domains` rows, exactly `{hostname}`. Every value is present, of the right type, non-empty and without blanks. Unknown keys and shapes reject.
+- **Unusable values** are refused too: a DNS name not fully qualified within `speck.page` (a relative `www` would never collide) and a lower-case type. Worker names and hostnames now compare case-insensitively. Inventory DNS types must be upper case.
+- **Listed IDs** must be printable: a blank one had passed the pagination check.
+
+Generated tests in `scripts/infra-gate.test.sh`:
+
+| Set | Count | At |
+| --- | ---: | --- |
+| each listing field (10) × missing, null, number, boolean, array, object, empty, blank | 80 | gate. Two are not shape faults and are asserted as such: an unlisted zone is rejected by rule 6, and `domains` may be absent. |
+| extra keys, rows of other shapes, unusable values | 16 | gate |
+| each API field the listing is built from (`id`, `name`, DNS `id`, `name`, `type`) × the same 8 | 40 | R0b |
+| each envelope field (`success`, `result`, `result_info`, `total_count`) × 8, Worker and DNS answers | 64 | R0b |
+| other malformed rows and results | 7 | R0b |
+| the reviewer's 12 variants | 12 | R0b **and** gate |
+| well-formed controls: unchanged data passes; four collisions pass R0b and are rejected by rule 6 | 6 | both |
+
+`account_id`, `dns` and the zone keys are made by R0b itself, not read from the API, and R0b does not list Custom Domains, so those variants exist at the gate only. A rejected R0b leaves no listing, which the gate refuses.
+
+The reviewer's own diagnostic suite, run against the fixed gate: all 12 variants fail at R0b and the 3 controls reach the gate. Its older fixtures give four listing rows one ID, which the schema now rejects; with only that line changed it reports 179 passed, 0 failed.
+
+Writing these found one bug in my first attempt: a jq parameter named `keys` shadowed the builtin, so the exact-key check always passed. The extra-key tests caught it.
+
+Planted defects (`infra-gate.test`, failures out of 421): R0b skips the schema 38; gate skips it 107; extra keys accepted 3; account not compared 8; empty Worker list 1; repeated ID 1; Worker id 7; Worker name 24; record name 27; record type 25; zone key 1; DNS rows 63; hostname 7; blank listed ID 1; B1 9; B2 8; B3 round 1 2; B4 2; F1 2; F12 3; F24 5; F33 4. None survives.
+
+Also from the review: `MANUAL.md` now distinguishes targeted lookups from the account-wide name listing.
+
 ## H1 spike
 
 - No `CLOUDFLARE_*`, `CF_*` or `TF_*` variable was set. The only matching names were `AWS_DEFAULT_REGION` and `AWS_REGION` (regions, not credentials). `~/.terraform.d` exists; I did not look inside it.
@@ -56,7 +86,7 @@ The pinned list is a second copy in the same repository: it makes a target chang
 3. **Guard rejections.** `scripts/infra-guard.test.sh` covers a second workflow running OpenTofu, non-R2 and unencrypted backends, disallowed types, missing or short `ignore_changes`, a missing prefix, and config/inventory mismatches.
 4. **Workflow.** `infra-guard` holds the whole file byte for byte (comments aside), so each property is fixed: `apply` takes only `$RUNNER_TEMP/plan.tfplan`; every step after `fresh` has only the freshness condition, so any earlier failure stops it; no `always()`, `continue-on-error`, input or dispatch; the action is pinned to a commit and OpenTofu to a SHA-256; secrets are only the six `infra` ones. The plan output is discarded and nothing is uploaded. `deploy-guard` passes.
 5. **R-0004 revision 4:** §4.2 (credentials and the MCP server), §4.3 (reach and leak table; the state token's bucket scope is **verified as a capability** from Cloudflare's docs and **inferred** for the actual token), §4.4, §5, §8.1, §8.3, §8.4 adaptations, §8.5, §8.6. §9 is kept as the historical recommendation with superseded items marked.
-6. **`infra/MANUAL.md`:** steps 0–5, each with its purpose, then a drift check, rotation and recovery. See the limitation on dashboard labels.
+6. **`infra/MANUAL.md`:** steps 0–6, each with its purpose, then a drift check, rotation and recovery. See the limitation on dashboard labels.
 7. **First-run checklist:** below.
 
 ### Where I departed from R-0004
@@ -83,7 +113,7 @@ Planting a defect: copy `scripts/infra-gate`, edit the copy, and run `INFRA_GATE
 
 ## Test output
 
-`scripts/ci-local` at `9c857bba6e332d8ecfd2b166b4336639a30b96f5` (round 1 fixes; only this file changed after it):
+`scripts/ci-local` at `9ee805f38ae26648cefd54a7ab3087a50fb2c209` (round 2 fix; only this file changed after it):
 
 ```text
 base:       25889e05d1fb1337c4caaaf367d5e28c8e1f6409
@@ -95,7 +125,7 @@ deploy-preflight.test: 10 passed, 0 failed
 deploy-rollback.test: 32 passed, 0 failed
 fresh.test: 8 passed, 0 failed
 infra-drift-github.test: 114 passed, 0 failed
-infra-gate.test: 179 passed, 0 failed
+infra-gate.test: 421 passed, 0 failed
 infra-guard.test: 108 passed, 0 failed
 shadowing.test: 50 passed, 0 failed
 vendor-sdk.test: 60 passed, 0 failed
@@ -113,7 +143,7 @@ PASS  10 OpenTofu (fmt, init -backend=false, validate)
 ci-local: PASS
 ```
 
-Planted defects, one at a time in a copy of the gate (`infra-gate.test`, passed/failed):
+Planted defects as run at round 1 (`infra-gate.test` then had 179 checks; passed/failed):
 
 | Defect | Result | Failing assertions |
 | --- | --- | --- |
@@ -151,6 +181,7 @@ Each failure stops before `apply`, except a failure during `apply` itself, which
 - `tofu` and provider error messages go to public job logs.
 - Merge access is effective access to the infra token: the workflow runs repository scripts with it (R-0004 §4.2).
 - **Public names:** the real unrelated Worker names were pushed in the first commits of this branch and remain in the contract's "Changes" note and in the PR's commit history. Tests and docs now use made-up names.
+- The listing schema is strict on purpose: a Cloudflare answer with a name it does not expect (for example a Worker name outside letters, digits, `-` and `_`, or a non-ASCII DNS name) fails the run before anything is applied.
 - The approved list covers targets named by the repository. A forged state (needs the R2 token and the passphrase) could still make `plan` refresh another ID before the gate rejects it.
 - Local only (reviewer's finding): `tofu validate` fails with `Unrecognized remote plugin message` under a very long `TMPDIR`.
 - Harness denials during the task: a shell command containing `tofu version`; a file-tool write to the session scratchpad; and a shell command that edited R-0004, apparently matched on text inside it. I did not retry them: scratch went to `$TMPDIR/spectral-plane/T-0021/`, and R-0004 was edited with the file edit tool, with `sed` only deleting superseded line ranges.
