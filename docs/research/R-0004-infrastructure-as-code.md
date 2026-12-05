@@ -11,6 +11,17 @@ aps: [AP-001, AP-003, AP-012, AP-017, AP-024, AP-025]
 
 # R-0004 Infrastructure as code
 
+> **Decisions since this report (read first):**
+>
+> - **FDN-018 (2026-12-04)** approved the §9 recommendations: adopt OpenTofu at Task D, with a narrow scope.
+> - **FDN-019 (2026-12-05) amends the apply model: the founder never runs OpenTofu.**
+>   - A CI workflow on push to `main` runs plan, then `infra-gate`, then apply. Its token is narrow (DNS Write on `speck.page` plus read of the Workers) and lives only in a new `main`-restricted GitHub environment, mirroring `deploy.yml`.
+>   - Agents never hold that token and never run plan or apply locally. The H1 credential-free checks only are allowed.
+>   - The 1Password and `op run` founder flow (§8, `infra-plan`/`infra-apply`) is superseded.
+>   - Unchanged: the GitHub `production` environment stays manual, and the `speck.page` Custom Domain is attached manually by the founder (decision 8).
+>   - The Task D IaC task revises §4 (credentials and the leak table) and §8 to match.
+> - **No native Cloudflare OIDC** for API tokens was found (workers-sdk discussion #11434, a feature request). Revisit if Cloudflare adds it.
+
 ## Revision history
 
 | Rev | Change |
