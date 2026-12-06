@@ -1,7 +1,7 @@
 ---
 id: T-0023
 title: Declare the speck.page anti-spoofing DNS records in OpenTofu
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
