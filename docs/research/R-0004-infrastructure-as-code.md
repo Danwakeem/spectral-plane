@@ -4,7 +4,7 @@ task: T-0015
 title: Infrastructure as code for Cloudflare, GitHub and PostHog setup
 author: architect
 date: 2026-12-04
-revision: 4
+revision: 5
 status: research recommendation (informs founder decisions; is not a decision)
 aps: [AP-001, AP-003, AP-012, AP-017, AP-024, AP-025]
 ---
@@ -31,6 +31,7 @@ aps: [AP-001, AP-003, AP-012, AP-017, AP-024, AP-025]
 | 2 | Changes, each fixed as a class (LES-005) per the executive's rulings:<br>• **Reach:** every reach claim is now stated on three separate axes: what the IaC *manages*, what a credential reaches *directly*, and what it reaches *at runtime through bindings* (§4.3). Runtime reach was already accepted in R-0003 decision 1 and is not redesigned. DNS Write covers the whole `speck.page` zone, which is dedicated to Spectral Plane (FDN-003).<br>• **Plan gate:** now specified against the plan JSON `actions` arrays, `importing`, live-ID inventory and per-type identity attributes, with required failing fixtures (§8.4).<br>• **GitHub:** the Administration-write leak table is complete. The GitHub environment and its branch policy are **removed from IaC scope**: they stay manual, with a credential-free drift check run by agents. Credential C2 is gone.<br>• **Wording:** credential-free validation, not "offline"; "fewer executable inputs", not "only candidate"; the Alchemy bootstrap objection is scoped to the `Cloudflare.state()` backend; the ruleset import form is `zones/`; the redirect rule stays manual; Custom Domain permissions are an explicit Task D go/no-go; a C3 leak row is added; harness denies are distinguished from OS isolation. |
 | 3 | Final round (LES-007). Changes:<br>• **Task D credential reach:** the Custom Domain attach may need a **product-level** Workers permission (Editor, Admin or Scripts Write). If so, a token holding it can update, deploy, roll back and rename **every Worker in the account**, including the founder's unrelated Workers. This conditional case is now in the leak table (§4.3) and the founder decision, with options. **The recommendation changes:** the Custom Domain stays a one-off manual dashboard attach, and C1 at Task D gains only zone DNS Write (§2.1, §4.2, §8.3, §9).<br>• **infra-gate:** the inventory separates `import_id` (composite, for example `<account_id>/<worker_id>`) from `state_id` (bare), and each check compares the right one. Import blocks are checked against the inventory **before** `plan`. An override never lifts the identity or foreign-ID checks. Address moves are rejected. A pending create must match its founder-approved identity and prove its target does not exist: no matching live object in a pre-plan listing, and no address in prior state. New fixtures cover each gap, followed by "criteria for the implementation task" (§8.4).<br>• **GitHub drift check:** reports "secret names not checked" when unauthenticated access is denied (401), and leaves that part to the founder (§2.3). |
 | 4 | T-0021, for FDN-019 and FDN-020. CI applies and the founder never runs OpenTofu: §4 (credentials, reach and leaks, workflow), §5 (state in R2), §8.1, §8.3 and §8.6 are rewritten; §8.4 and §8.5 gain the adaptations made in the implementation. The harness's Cloudflare MCP server is recorded (§4.2). §1–§3, §6, §7 and §10 are as researched; where they describe a founder apply or local state, this revision supersedes them. §9 records what was decided. |
+| 5 | T-0023, the first resources CI creates: the three `speck.page` anti-spoofing records. Adaptations to §8.4 and §8.5, P2 narrowed, and Q2 answered (§10). |
 
 ## 0. Summary
 
@@ -318,7 +319,7 @@ Under the proposed ambient-credential workflow it has **fewer executable inputs*
    - The gate rejects any change whose address is not in the inventory, whose `importing.id` differs from `import_id`, or whose `before.id` differs from `state_id`.
    - A pending create must prove its target does not already exist (rule 6).
 2. **No destructive or identity-changing actions:** the gate rejects every `delete` in any position, `forget`, state moves and identity changes. A replacement override never lifts the ID or identity checks (§8.4).
-3. **Types and permissions:** only `cloudflare_worker` is allowed today. C1 cannot write Workers and has no R2, D1 or ruleset API permission, so a config that slipped past the guard would still fail at the API.
+3. **Types and permissions:** only `cloudflare_worker` and the three DNS records (§8.4) are allowed. C1 cannot write Workers and has no R2, D1 or ruleset API permission, so a config that slipped past the guard would still fail at the API.
 4. **Address-scoped model:** OpenTofu plans only for addresses in config and state. It has no enumerate-and-delete command [I].
 
 ### 8.4 `scripts/infra-gate` (Bash plus `jq` on `tofu show -json <plan>`)
@@ -427,7 +428,7 @@ Import IDs and state IDs are different strings. OpenTofu's `importing.id` is the
 | # | Fixture |
 | --- | --- |
 | P1 | adopt mode: every entry has `importing.id == import_id` (composite), `["no-op"]`, and `after.id == state_id` (bare) |
-| P2 | change mode: `["update"]` to a DNS record's `content`, with `before.id == state_id` and unchanged identity |
+| P2 | change mode: `["update"]` to a DNS record's `content`, with `before.id == state_id` and unchanged identity. Since revision 5 only an update **to the approved content** passes |
 | P3 | `["create"]` for a pending address, with identity matching and no live, state or inventory collision |
 | P4 | all `["no-op"]` with matching `state_id` |
 | P5 | `["create","delete"]` with `--allow-replace=<that address>:<reason>`, matching `before.id` and unchanged identity |
@@ -467,13 +468,26 @@ The rules above are the specification; where they name the founder's plan and ap
 | Stricter: inventory | One account; unique IDs and identities; Worker names `spectral-*`; DNS names within `speck.page`. | `sst-state` and unrelated Workers |
 | R0b scope | Worker names, and DNS records of the zones named by DNS entries. Custom Domains are not listed (decision 8 (a)), so a pending one is rejected. | not managed |
 
+#### DNS records (T-0023, revision 5)
+
+Three records, so that `speck.page` neither sends nor receives mail: a null MX (priority 0, content `.`), SPF `"v=spf1 -all"` and DMARC `"v=DMARC1; p=reject"`. The values and their use are in `infra/MANUAL.md`. All three start as `pending` entries (§8.3 step 5).
+
+| Area | Implemented | Why |
+| --- | --- | --- |
+| Approved zone | `speck.page` only (FDN-022). | one zone |
+| Stricter: approved records | `scripts/infra-gate` pins the three addresses with name and type (checked with the inventory), and in the plan each record's `after` `content`, `priority`, `ttl` (1), `proxied` (false) and `data` (none), all known, whatever the action. | identity does not cover a record's value |
+| Stricter: rule 6 | A CNAME or NS record at the name also counts as a collision. | it answers instead of, or excludes, the new record |
+| Provider forms (5.29.0) | `name` fully qualified; TXT `content` includes the quotes; null MX is `content = "."`, `priority = 0`; `ttl = 1`. Source read at tag v5.29.0: apart from CNAME targets, `content` is compared as an exact string, and `name` is rewritten only for short forms. | no drift on later plans |
+
+**Unconfirmed on a real run:** that the API accepts these forms and returns them unchanged.
+
 - **Inventory ID shapes** for `cloudflare_worker`: `import_id = <account_id>/<worker_id>` [V: worker.md v5.29.0 import syntax], `state_id = <worker_id>` [V: provider `resource.go`, per verification r2]. **Unconfirmed on a real plan** (criterion 7).
 - **Fixtures are synthetic**, written to the documented JSON format [V: https://opentofu.org/docs/internals/json-format/]. Assumed until the first real plan: that `resource_changes` lists every resource including no-ops; the `importing.id`, `after.id`, `before`/`after` identity and `after_unknown` shapes; and that `tofu show -json` on an absent state prints only `format_version` (OpenTofu's state serializer supports this [V: `jsonstate/state.go` v1.13.11, per T-0021 verification]; the remote backend is untested); and that the Worker and DNS list answers carry `result_info.total_count`, which the List Workers docs mark **optional** [per T-0021 verification]. Without it R0b fails closed.
 - **Criterion 5** (identity table against the provider's schema dump) is **open**: that command is denied to agents. The guard pins provider 5.29.0, so a bump needs a reviewed change.
 
 ### 8.5 `scripts/infra-guard` (Bash, static, in `ci-local`)
 
-**As implemented (T-0021):** the guard compares against a required shape, as `deploy-guard` does, instead of searching for forbidden patterns. `versions.tf` and `infra.yml` must match exactly, `workers.tf` must be what the inventory generates, `infra/` may hold no other file, and the lock file must lock only the Cloudflare provider at 5.29.0. The backend is `s3` (R2), which replaces `local` (FDN-020). Only `cloudflare_worker` is allowed; the DNS task adds `cloudflare_dns_record` with its zone rule. Exactly one workflow may run `tofu`; in all others the only allowed mention is the pinned install step, and `deploy-guard` applies the same rule. The list below is the original specification.
+**As implemented (T-0021):** the guard compares against a required shape, as `deploy-guard` does, instead of searching for forbidden patterns. `versions.tf` and `infra.yml` must match exactly, `workers.tf` must be what the inventory generates, `infra/` may hold no other file, and the lock file must lock only the Cloudflare provider at 5.29.0. The backend is `s3` (R2), which replaces `local` (FDN-020). Only `cloudflare_worker` was allowed; T-0023 added `cloudflare_dns_record`: the inventory must hold exactly the three records above, and `dns.tf` must be what the guard generates from them, values and `prevent_destroy` included. Exactly one workflow may run `tofu`; in all others the only allowed mention is the pinned install step, and `deploy-guard` applies the same rule. The list below is the original specification.
 
 It fails if `infra/`:
 
@@ -535,7 +549,7 @@ It fails if `infra/`:
   - credential-free `init` and `validate` (the spike);
   - a no-op import plan for `cloudflare_worker` with the `ignore_changes` list;
   - the Custom Domain's exact permission (R-0003 Q6). Decision 8 defaults to manual, so the recommendation does not depend on it;
-  - whether Wrangler deploys disturb a Custom Domain (R-0003 Q2);
+  - whether Wrangler deploys disturb a Custom Domain (R-0003 Q2). **Answered since (revision 5):** the attachment survived the deploy runs 47694703093 and 47707145621 on 2026-12-06;
   - the import-ID-to-state-ID shape on real plans (implementation criterion 7).
 
   All gate behaviour is a specification. The implementation task's criteria (§8.4) carry what is still open.
