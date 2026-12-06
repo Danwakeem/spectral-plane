@@ -13,7 +13,8 @@ const path = (p) => fileURLToPath(new URL(p, import.meta.url));
 let workers;
 
 beforeAll(async () => {
-  workers = await startWorkers({ outbound: posthog(() => false) });
+  // The origins the deployed configs name: smoke requires links and the CSP to name them.
+  workers = await startWorkers({ outbound: posthog(() => false), production: true });
 });
 afterAll(() => workers?.dispose());
 
@@ -30,7 +31,7 @@ function posthog(enabled, seen = []) {
 }
 
 async function withWorker(outbound, run) {
-  const instance = await startWorkers({ outbound });
+  const instance = await startWorkers({ outbound, production: true });
   try {
     return await run(instance.urls);
   } finally {
@@ -101,6 +102,9 @@ const SECURITY = [
   "permissions-policy",
 ];
 const unknown = (request) => request.url === `/a/${"0".repeat(26)}`;
+// The origin smoke requires, and the one the Workers had before Task D.
+const ORIGIN = "https://speck.page";
+const OLD_ORIGIN = "https://spectral-view.spectral-plane.workers.dev";
 
 async function expectFailure(mutations, message) {
   const { code, output } = await smokeAgainst(mutations);
@@ -140,7 +144,12 @@ describe("scripts/smoke", () => {
     ["a publish error", (r, q) => q.url === "/v1/artifacts" && q.headers.authorization && (r.status = 500), "HTTP publish: status 500"],
     ["a failing MCP tool", (r, q) => q.url === "/mcp" && q.headers.authorization && (r.body = r.body.replace('"isError":false', '"isError":true')), "MCP publish_artifact"],
     ["a placeholder Worker", (r) => (r.body = "Hello World"), "healthz"],
-    ["links on another viewer", (r) => (r.body = r.body.replaceAll("https://spectral-view.local.", "https://spectral-view.other.")), "view HTTP publish: the view URL is not on the deployed viewer"],
+    ["links on the old workers.dev viewer", (r) => (r.body = r.body.replaceAll(ORIGIN, OLD_ORIGIN)), "HTTP publish: unexpected response body"],
+    ["HTTP links on the old viewer only", (r, q) => q.url === "/v1/artifacts" && q.headers.authorization && (r.body = r.body.replaceAll(ORIGIN, OLD_ORIGIN)), "HTTP publish: unexpected response body"],
+    ["MCP links on the old viewer only", (r, q) => q.url === "/mcp" && q.headers.authorization && (r.body = r.body.replaceAll(ORIGIN, OLD_ORIGIN)), "MCP publish_artifact: unexpected response body"],
+    ["links on another viewer", (r) => (r.body = r.body.replaceAll(ORIGIN, "https://other.example")), "HTTP publish: unexpected response body"],
+    ["links on a look-alike of the origin", (r) => (r.body = r.body.replaceAll(ORIGIN, "https://speck.page.evil.example")), "HTTP publish: unexpected response body"],
+    ["links on a sub-domain of the origin", (r) => (r.body = r.body.replaceAll(ORIGIN, "https://www.speck.page")), "HTTP publish: unexpected response body"],
   ])("fails on %s without leaking secrets", async (_name, mutate, message) => {
     await expectFailure({ api: mutate }, message);
   });
@@ -148,6 +157,9 @@ describe("scripts/smoke", () => {
   it.each([
     ...SECURITY.map((name) => [`no ${name}`, (r) => delete r.headers[name], `header ${name} is missing or differs`]),
     ...SECURITY.map((name) => [`a changed ${name}`, (r) => (r.headers[name] += "x"), `header ${name} is missing or differs`]),
+    ["a CSP naming the old workers.dev origin", (r) => (r.headers["content-security-policy"] = r.headers["content-security-policy"].replaceAll(ORIGIN, OLD_ORIGIN)), "header content-security-policy"],
+    ["a CSP naming both origins", (r) => (r.headers["content-security-policy"] += ` ${OLD_ORIGIN}/_sdk/`), "header content-security-policy"],
+    ["a CSP whose script-src alone names the old origin", (r) => (r.headers["content-security-policy"] = r.headers["content-security-policy"].replace(`script-src 'unsafe-inline' ${ORIGIN}/_sdk/`, `script-src 'unsafe-inline' ${OLD_ORIGIN}/_sdk/`)), "header content-security-policy"],
     ["a weaker CSP", (r) => (r.headers["content-security-policy"] = r.headers["content-security-policy"].replace("connect-src 'none'", "connect-src *")), "header content-security-policy"],
     ["a second Cache-Control line", (r) => (r.headers["cache-control"] = ["no-store", "public"]), "header cache-control"],
     ["an ACAO header", (r) => (r.headers["access-control-allow-origin"] = "*"), "view HTTP publish: response carries a forbidden header"],
@@ -214,18 +226,59 @@ describe("scripts/smoke", () => {
 
   const API = "https://spectral-api.example-sub.workers.dev";
   const VIEW = "https://spectral-view.example-sub.workers.dev";
-  it.each([
-    ["another API host", ["https://evil.example"], [VIEW], "spectral-api"],
-    ["a look-alike API host", [`${API}.evil.example`], [VIEW], "spectral-api"],
-    ["no API deploy entry", [], [VIEW], "spectral-api"],
-    ["no viewer deploy entry", [API], [], "spectral-view"],
-    ["a look-alike viewer host", [API], [`${VIEW}.evil.example`], "spectral-view"],
-    ["two viewer URLs", [API], [VIEW, "https://spectral-view.other.workers.dev"], "spectral-view"],
-  ])("sends nothing anywhere given %s", async (_name, api, view, worker) => {
+  const entry = (worker_name, targets) => JSON.stringify({ type: "deploy", worker_name, targets });
+
+  // Deployed mode with a stand-in curl: the two public hosts are answered by the
+  // local Workers, and every request is logged with its host and whether it carries the key.
+  it("reaches the viewer at https://speck.page, the API at its workers.dev URL, and sends the key to the API only", async () => {
     const dir = await mkdtemp(`${tmpdir()}/smoke-output.`);
     const file = `${dir}/out.ndjson`;
-    const entry = (worker_name, targets) => JSON.stringify({ type: "deploy", worker_name, targets });
-    await writeFile(file, `${entry("spectral-api", api)}\n${entry("spectral-view", view)}\n`);
+    // The viewer's workers.dev entry is no longer needed, and is ignored if present.
+    await writeFile(file, `${entry("spectral-api", [API])}\n${entry("spectral-view", [VIEW])}\n`);
+    const real = await new Promise((resolve, reject) =>
+      execFile("sh", ["-c", "command -v curl"], (error, stdout) => (error ? reject(error) : resolve(stdout.trim()))),
+    );
+    const stub = [
+      "#!/bin/sh",
+      'url=; for a; do url=$a; done',
+      `case $url in`,
+      `  ${ORIGIN}*) kind=view; target=${workers.urls.view}\${url#${ORIGIN}} ;;`,
+      `  ${API}*) kind=api; target=${workers.urls.api}\${url#${API}} ;;`,
+      `  *) echo "other $url" >>'${dir}/calls'; exit 7 ;;`,
+      "esac",
+      "auth=no; for a; do case $a in @*) auth=yes ;; esac; done",
+      `echo "$kind $auth" >>'${dir}/calls'`,
+      "n=$#; i=0; for a; do i=$((i+1)); [ $i -eq $n ] && a=$target; set -- \"$@\" \"$a\"; done; shift $n",
+      `exec '${real}' "$@"`,
+    ].join("\n");
+    await writeFile(`${dir}/curl`, stub);
+    await chmod(`${dir}/curl`, 0o755);
+    try {
+      const { code, output } = await smoke(
+        { api: "", view: "" },
+        { PATH: `${dir}:${process.env.PATH}`, WRANGLER_OUTPUT_FILE_PATH: file },
+      );
+      expect(output).toContain("smoke: PASS");
+      expect(code).toBe(0);
+      const calls = (await readFile(`${dir}/calls`, "utf8")).trim().split("\n");
+      expect(calls.filter((call) => call.startsWith("other"))).toEqual([]);
+      expect(calls.filter((call) => call.startsWith("view")).length).toBeGreaterThan(5);
+      expect(calls.filter((call) => call.startsWith("view") && call !== "view no")).toEqual([]);
+      expect(calls.filter((call) => call === "api yes").length).toBeGreaterThan(3);
+    } finally {
+      await rm(dir, { recursive: true });
+    }
+  });
+
+  it.each([
+    ["another API host", ["https://evil.example"], "spectral-api"],
+    ["a look-alike API host", [`${API}.evil.example`], "spectral-api"],
+    ["no API deploy entry", [], "spectral-api"],
+    ["two API URLs", [API, "https://spectral-api.other.workers.dev"], "spectral-api"],
+  ])("sends nothing anywhere given %s", async (_name, api, worker) => {
+    const dir = await mkdtemp(`${tmpdir()}/smoke-output.`);
+    const file = `${dir}/out.ndjson`;
+    await writeFile(file, `${entry("spectral-api", api)}\n${entry("spectral-view", [VIEW])}\n`);
     // A stand-in curl, so that nothing can reach the network even if smoke is broken.
     await writeFile(`${dir}/curl`, `#!/bin/sh\necho "$@" >>'${dir}/curl-calls'\nexit 7\n`);
     await chmod(`${dir}/curl`, 0o755);
@@ -427,7 +480,7 @@ describe("feature flags in workerd with real outbound fetch", () => {
         cookie: "session=private",
         "user-agent": "private-agent/1",
         "x-forwarded-for": "203.0.113.9",
-        referer: "https://spectral-view.local.workers.dev/a/abcdefghijklmnopqrstuvwxyz",
+        referer: "https://speck.page/a/abcdefghijklmnopqrstuvwxyz",
       };
       const response = await fetch(`${url}/healthz?link=private`, { headers });
       expect(await response.json()).toEqual({ status: "ok", example: true });

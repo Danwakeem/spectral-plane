@@ -17,16 +17,14 @@ export async function context(request: Request, env: Env): Promise<PublishContex
     principal: await principalOf(request, env),
     store: artifactStore(env),
     now: new Date(),
-    viewBase: viewBase(request, env),
+    viewBase: viewBase(env),
   };
 }
 
-/** `spectral-api.<sub>.workers.dev` serves views from `spectral-view.<sub>.workers.dev` until Task D. */
-function viewBase(request: Request, env: Env): URL {
-  if (env.VIEW_BASE) return new URL(env.VIEW_BASE);
-  const url = new URL(request.url);
-  url.hostname = url.hostname.replace(/^spectral-api\./, "spectral-view.");
-  return new URL(url.origin);
+/** Links are built on the configured artifact origin only, never on the request's host. */
+function viewBase(env: Env): URL {
+  if (!env.VIEW_BASE) throw new Error("VIEW_BASE is not configured");
+  return new URL(env.VIEW_BASE);
 }
 
 /** Reads the whole body, or returns null once it exceeds the transport cap. */

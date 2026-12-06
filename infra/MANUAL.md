@@ -183,11 +183,11 @@ It must end with `infra-drift-github: no drift`. The check reads the secret name
 
 | Credential | Created | Expires | Stored (environment `infra`) |
 | --- | --- | --- | --- |
-| `spectral-iac-apply` (Cloudflare) | unknown (record at setup) | 90 days after | `INFRA_CLOUDFLARE_API_TOKEN` |
-| `spectral-iac-state` (R2) | unknown (record at setup) | 90 days after | `INFRA_STATE_ACCESS_KEY_ID`, `INFRA_STATE_SECRET_ACCESS_KEY` |
+| `spectral-iac-apply` (Cloudflare) | 2026-12-06 | **2027-03-06** | `INFRA_CLOUDFLARE_API_TOKEN` |
+| `spectral-state-token` (R2) | 2026-12-06 | **2027-12-06** | `INFRA_STATE_ACCESS_KEY_ID`, `INFRA_STATE_SECRET_ACCESS_KEY` |
 | State passphrase | at setup | never | `INFRA_STATE_PASSPHRASE` |
 
-An expired token makes the `infra` run fail before anything is applied.
+The R2 token is named `spectral-state-token` (not `spectral-iac-state`, the name step 2 suggests; that is the bucket's name). It is limited to the bucket `spectral-iac-state` and expires after a year, not after 90 days. An expired token makes the `infra` run fail before anything is applied.
 
 - **Rotate a token** (before expiry, or at once if it may have leaked; revoke first if leaked): create a new one exactly as in step 2 (R2) or step 4 (Cloudflare; repeat the step 3 check first), set its secrets as in step 5, revoke the old one, record the dates here. It is proven by the next `infra` run.
 - **Rotate or replace the passphrase:** run step 6 again, then delete the object `spectral-plane/infra.tfstate` in the bucket (dashboard). The next run rebuilds the state from the `import` blocks and changes nothing else. This works only while every managed object has an `import` block and its ID in `inventory.json`: check that no created object is still `pending` before deleting the state.
@@ -265,4 +265,5 @@ Not managed by hand and not by IaC: agents use `scripts/agent-flags` (see `worke
 
 - `speck.page` (FDN-003): registered 2026-12-02 on Cloudflare Registrar in "speck - prod", about $10.20 a year. **Expires 2027-12-02.**
 - **Auto-renew: unknown.** Founder to check in the dashboard (Domain Registration).
-- **Not set up yet (Task D):** attaching it to `spectral-view` as a Custom Domain (a one-off dashboard step, R-0004 decision 8), and the anti-spoofing DNS records (`v=spf1 -all`, `_dmarc` `p=reject`, null MX). A later Task D change declares the DNS records in OpenTofu; the Custom Domain and the optional `www` redirect rule stay manual. The founder confirms the zone's current records before the token that can write them is created ([setup step 3](#one-time-setup-founder-before-the-first-merge)).
+- **Custom Domain (attached 2026-12-06):** `speck.page` is attached to `spectral-view` (production, zone root) by hand in the dashboard (R-0004 decision 8). Before that the zone had **0 DNS records** (executive API read, 2026-12-06). Attaching it made Cloudflare create a **read-only, proxied `AAAA` record** for the domain. The Wrangler configs carry no `routes`, and a later deploy leaves the attachment alone (R-0003 Q2; checked after the first deploy that serves `https://speck.page`). Since T-0022 the viewer's `ARTIFACT_ORIGIN` and the API's `VIEW_BASE` are both `https://speck.page`; the API stays on `spectral-api.spectral-plane.workers.dev`. `workers.dev` stays on for the viewer.
+- **Not set up yet (Task D):** the anti-spoofing DNS records (`v=spf1 -all`, `_dmarc` `p=reject`, null MX). A later Task D change declares them in OpenTofu; the Custom Domain and the optional `www` redirect rule stay manual.

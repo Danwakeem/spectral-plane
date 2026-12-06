@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Smoke test of the deployed spectral-api and spectral-view (R-0003 §3.4, Tasks A
-# and B). The log never contains a response body, a view URL, a link id or the
-# publish key.
+# Smoke test of the deployed spectral-api and of spectral-view at
+# https://speck.page (R-0003 §3.4, Tasks A, B and D). The log never contains a
+# response body, a view URL, a link id or the publish key.
 #
 # Env: E2E_PUBLISH_KEY, and either WRANGLER_OUTPUT_FILE_PATH (written by the
 # deploy step) or, for tests, SMOKE_LOCAL_URL and SMOKE_LOCAL_VIEW_URL
-# (http://127.0.0.1:PORT).
+# (http://127.0.0.1:PORT; links and the CSP must still name https://speck.page).
 set -u
 
 die() {
@@ -15,7 +15,8 @@ die() {
 
 [ -n "${E2E_PUBLISH_KEY-}" ] || die "E2E_PUBLISH_KEY is not set"
 
-# deployed WORKER: its one workers.dev URL, as the deploy step reported it.
+# deployed WORKER: its one workers.dev URL, as the deploy step reported it. Only
+# the API is found this way; the viewer is reached at its Custom Domain.
 deployed() {
   local url
   url=$(jq -r --arg name "$1" 'select(.type == "deploy" and .worker_name == $name) | .targets[]?' \
@@ -24,21 +25,22 @@ deployed() {
   printf '%s\n' "$url"
 }
 
-# view: where the viewer is reached. view_origin: the origin its links and CSP name.
+# view_origin: the origin every link and the CSP must name, written out here so
+# that smoke does not trust either Worker's config (R-0003 Task D). view: where
+# the viewer is reached, which is that origin when deployed.
+view_origin=https://speck.page
 if [ -n "${SMOKE_LOCAL_URL-}" ]; then
   for url in "$SMOKE_LOCAL_URL" "${SMOKE_LOCAL_VIEW_URL-}"; do
     [[ $url =~ ^http://127\.0\.0\.1:[0-9]+$ ]] || die "SMOKE_LOCAL_URL and SMOKE_LOCAL_VIEW_URL must be loopback"
   done
   api=$SMOKE_LOCAL_URL
   view=$SMOKE_LOCAL_VIEW_URL
-  view_origin=https://spectral-view.local.workers.dev
 else
   [ -f "${WRANGLER_OUTPUT_FILE_PATH-}" ] || die "no wrangler output file"
   # The key is only ever sent to our own API Worker, and never to the viewer.
   # (die inside $(...) only leaves the subshell, so its message is repeated.)
   api=$(deployed spectral-api) || { echo "$api"; exit 1; }
-  view=$(deployed spectral-view) || { echo "$view"; exit 1; }
-  view_origin=$view
+  view=$view_origin
 fi
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/smoke.XXXXXX") || die "no temporary directory"
@@ -166,7 +168,7 @@ echo "smoke: flag spectral-example for e2e: $(flag_state)"
 # Evidence for the flag timeout, never judged: the whole request, flag evaluation included.
 echo "smoke: healthz as e2e took $(awk -v s="$elapsed" 'BEGIN { printf "%d", s * 1000 }') ms (includes flag evaluation)"
 
-view_url='^https://spectral-view\\.[a-z0-9-]+\\.workers\\.dev/a/[0-9a-z]{26}$'
+view_url="^${view_origin//./\\\\.}/a/[0-9a-z]{26}\$"
 json=(-H 'Content-Type: application/json')
 mcp=("${json[@]}" -H 'Accept: application/json, text/event-stream' -X POST)
 # Different bytes for each, so that a link serving the other one shows. Non-ASCII

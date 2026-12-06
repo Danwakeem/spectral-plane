@@ -55,10 +55,15 @@ async function bundle(worker, entry = `workers/${worker}/src/index.ts`) {
  * `apiScript` replaces spectral-api for fault injection; `entries` bundles another
  * entry file for a Worker.
  */
-export async function startWorkers({ outbound = () => new Response("no network", { status: 599 }), apiScript, entries = {} } = {}) {
+export async function startWorkers({ outbound = () => new Response("no network", { status: 599 }), apiScript, entries = {}, production = false } = {}) {
   let output = "";
   // Asset settings come from the real config, so a changed one changes the tests.
-  const { assets } = JSON.parse(await readFile(`${ROOT}workers/view/wrangler.jsonc`, "utf8"));
+  const { assets, vars: viewVars } = JSON.parse(await readFile(`${ROOT}workers/view/wrangler.jsonc`, "utf8"));
+  const { vars: apiVars } = JSON.parse(await readFile(`${ROOT}workers/api/wrangler.jsonc`, "utf8"));
+  // `production`: the origins the deployed configs name, so that the links and the
+  // CSP are the ones prod serves. Otherwise a local one, that no test depends on.
+  const viewBase = production ? apiVars.VIEW_BASE : VIEW_ORIGIN;
+  const artifactOrigin = production ? viewVars.ARTIFACT_ORIGIN : VIEW_ORIGIN;
   const shared = { modules: true, compatibilityDate: "2026-11-01", outboundService: outbound };
   const instance = new Miniflare(
     convertV4MiniflareOptions({
@@ -75,7 +80,7 @@ export async function startWorkers({ outbound = () => new Response("no network",
           r2Buckets: ["ARTIFACTS"],
           bindings: {
             PUBLISH_KEY_HASHES: JSON.stringify({ e2e: createHash("sha256").update(KEY).digest("hex") }),
-            VIEW_BASE: VIEW_ORIGIN,
+            VIEW_BASE: viewBase,
             POSTHOG_PROJECT_TOKEN: "phc_test",
           },
         },
@@ -84,7 +89,7 @@ export async function startWorkers({ outbound = () => new Response("no network",
           name: "spectral-view",
           script: await bundle("view", entries.view),
           unsafeDirectSockets: [{ port: 0 }],
-          bindings: { ARTIFACT_ORIGIN: VIEW_ORIGIN },
+          bindings: { ARTIFACT_ORIGIN: artifactOrigin },
           assets: {
             directory: `${ROOT}workers/view/${assets.directory}`,
             binding: assets.binding,

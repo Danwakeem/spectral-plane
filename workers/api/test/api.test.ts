@@ -5,7 +5,8 @@ import { call, count, env, headers, httpPublish, KEY, linkIdOf, migrate, rpc, to
 beforeAll(migrate);
 
 const HTML = "<!doctype html><title>x</title><p>héllo 🪐\r\n</p>";
-const VIEW_URL = /^https:\/\/spectral-view\.example\.workers\.dev\/a\/[0-9abcdefghjkmnpqrstvwxyz]{26}$/;
+// The deployed configuration's origin (workers/api/wrangler.jsonc), not one derived from the request host.
+const VIEW_URL = /^https:\/\/speck\.page\/a\/[0-9abcdefghjkmnpqrstvwxyz]{26}$/;
 
 describe("one capability core behind HTTP and MCP", () => {
   it("publishes over HTTP and reads the same artifact over MCP", async () => {

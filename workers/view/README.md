@@ -107,7 +107,9 @@ See R-0003 §1.5 for N2 and N3. The list is not exhaustive.
 | --- | --- | --- |
 | `API` | service binding | `spectral-api`, entrypoint `ViewResolver`. `spectral-api` must be deployed first. |
 | `ASSETS` | assets binding | `assets/`, with `html_handling: "none"` and `run_worker_first: true`. Read only by `sdkFile`. |
-| `ARTIFACT_ORIGIN` | var | This Worker's public origin, named in the CSP. Configured, never taken from the request. Task D changes it, together with `spectral-api`'s `VIEW_BASE`. |
+| `ARTIFACT_ORIGIN` | var | This Worker's public origin, named in the CSP. Configured, never taken from the request: `https://speck.page`, the Custom Domain attached by hand (no `routes` in the config; [`infra/MANUAL.md`](../../infra/MANUAL.md)). It must equal `spectral-api`'s `VIEW_BASE`; `scripts/deploy-guard` and `test/origin.test.mjs` fail if they differ. |
+
+**At the old address.** `workers_dev` stays on, so `https://spectral-view.spectral-plane.workers.dev` still answers with the same code and headers. But the CSP names only `https://speck.page/_sdk/`, so an artifact that loads the SDK by a relative path does **not** render its components there: the browser blocks the stylesheet and script, because they come from the old host (`browser-test/old-address.test.mjs`). Pages that load nothing from `/_sdk/` render normally. A link id works on both hosts, so the same artifact renders in full at `https://speck.page/a/<linkId>`. New links name `speck.page`; links issued before the switch name the old host.
 
 `preview_urls` is off. There are no D1, R2, KV or secret bindings; a test fails if one is added.
 
@@ -130,8 +132,10 @@ To try it by hand, run `npm run dev` (API) and `npm run dev:view` (viewer) in tw
 | `test/sdk.test.mjs` | the vendored files against the npm package, `/_sdk/` serving and routing, the pass-through, publish refusals |
 | `browser-test/sdk.test.mjs` | the SDK in Chromium under the sandbox CSP, and its failure without ACAO |
 | `test/security-headers.test.mjs` | the header function ignores extra arguments and reads no other global |
+| `test/origin.test.mjs` | `ARTIFACT_ORIGIN` equals `VIEW_BASE` in the configs; both Workers on those values: HTTP and MCP links on `https://speck.page`, a CSP naming `https://speck.page/_sdk/` and no `workers.dev` |
+| `browser-test/old-address.test.mjs` | an SDK artifact opened where the CSP names another origin (the old `workers.dev` address) loses its components; a plain page renders |
 | `browser-test/isolation.test.mjs` | the blocked channels (each with a control page that proves the attempt works without the headers), G1, G2, N1, N4 |
 
 ## Deploy
 
-By `.github/workflows/deploy.yml` only, after `spectral-api`, in the same step. `scripts/smoke` checks both published links, `HEAD`, an unknown link, one SDK file and two missing `/_sdk/` paths against the deployed viewer, and `scripts/deploy-rollback` rolls back every Worker that changed. See [`workers/api`](../api/README.md#deploy).
+By `.github/workflows/deploy.yml` only, after `spectral-api`, in the same step. `scripts/smoke` checks both published links, `HEAD`, an unknown link, one SDK file and two missing `/_sdk/` paths against the deployed viewer at `https://speck.page`, requires every link and the CSP to name that origin, and `scripts/deploy-rollback` rolls back every Worker that changed. See [`workers/api`](../api/README.md#deploy).

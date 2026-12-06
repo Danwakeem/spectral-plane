@@ -629,6 +629,22 @@ check_sdk_only_sources() {
   done <"$VIEW_ASSETS/_headers"
 }
 
+# --- one artifact origin (R-0003 Task D, T-0022) ---
+# The viewer names its origin in the CSP and the API builds links on it. Deployed
+# apart, they would issue links the CSP does not cover, so the two vars must be
+# the same bare https origin.
+check_artifact_origin() {
+  local api_config=workers/api/wrangler.jsonc view_config=$VIEW_CONFIG base origin
+  base=$(jq -r '.vars.VIEW_BASE // ""' "$api_config" 2>/dev/null)
+  origin=$(jq -r '.vars.ARTIFACT_ORIGIN // ""' "$view_config" 2>/dev/null)
+  if [[ ! $origin =~ ^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]]; then
+    fail "$view_config" "vars.ARTIFACT_ORIGIN must be a bare https origin (found: '$origin')"
+  fi
+  if [ "$base" != "$origin" ]; then
+    fail "$api_config" "vars.VIEW_BASE ('$base') must equal $view_config vars.ARTIFACT_ORIGIN ('$origin')"
+  fi
+}
+
 check_workflows
 configs=0
 checked=' '
@@ -659,6 +675,7 @@ while IFS= read -r f; do
 done <<<"$files"
 check_deploy_configs
 [ ! -e workers/view ] || check_view_assets
+[ ! -e workers/view ] || check_artifact_origin
 check_sdk_only_sources
 if [ -e "$HEADER_MODULE" ]; then
   check_header_closure

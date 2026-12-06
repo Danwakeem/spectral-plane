@@ -40,7 +40,7 @@ The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools
 | --- | --- | --- |
 | `PUBLISH_KEY_HASHES` | Worker secret | JSON object of key label to lowercase SHA-256 hex of the key, e.g. `{"agent:claude":"…","e2e":"…"}`. The label is recorded as `createdBy`. Missing or malformed means nobody can publish. Hash a key with `printf %s "$KEY" \| shasum -a 256`. Use long random keys. |
 | `POSTHOG_PROJECT_TOKEN` | var | PostHog's **public** project token, committed in `wrangler.jsonc`. Unset or empty: every flag is off. |
-| `VIEW_BASE` | var, optional | Artifact origin. Unset, `spectral-api.<sub>.workers.dev` becomes `spectral-view.<sub>.workers.dev`. |
+| `VIEW_BASE` | var, required | Artifact origin, `https://speck.page` in `wrangler.jsonc`. Every `viewUrl` is built on it, never on the request's host. It must equal the viewer's `ARTIFACT_ORIGIN`: `scripts/deploy-guard` fails if the two differ. Unset, requests that build a context fail. |
 
 A daily cron deletes artifacts created by the `e2e` label (smoke test data) once they are 24 hours old.
 

@@ -745,6 +745,29 @@ fixture
 module workers/api/src/x.ts 'h.set("Cache-Control", "no-store"); h.set("X-Content-Type-Options", "nosniff");'
 passes "headers both sets share"
 
+# --- one artifact origin in both Workers (T-0022) ---
+# The unmodified copy passes (above) with VIEW_BASE equal to ARTIFACT_ORIGIN.
+for filter in '.vars.VIEW_BASE = "https://spectral-view.spectral-plane.workers.dev"' '.vars.VIEW_BASE = "https://speck.page/"' \
+  '.vars.VIEW_BASE = "https://www.speck.page"' '.vars.VIEW_BASE = "http://speck.page"' 'del(.vars.VIEW_BASE)' '.vars.VIEW_BASE = ""'; do
+  fixture
+  jq "$filter" "$ROOT/$CONFIG" >"$CONFIG"
+  rejects "API config: $filter" "$CONFIG: vars.VIEW_BASE ("
+done
+for filter in '.vars.ARTIFACT_ORIGIN = "https://spectral-view.spectral-plane.workers.dev"' '.vars.ARTIFACT_ORIGIN = "https://speck.page/"'; do
+  fixture
+  jq "$filter" "$ROOT/$VIEW_CONFIG" >"$VIEW_CONFIG"
+  rejects "viewer config: $filter" "$CONFIG: vars.VIEW_BASE ("
+done
+for filter in 'del(.vars.ARTIFACT_ORIGIN)' '.vars.ARTIFACT_ORIGIN = "http://speck.page"' '.vars.ARTIFACT_ORIGIN = "https://speck.page/a"' '.vars.ARTIFACT_ORIGIN = "speck.page"'; do
+  fixture
+  jq "$filter" "$ROOT/$VIEW_CONFIG" >"$VIEW_CONFIG"
+  rejects "viewer config: $filter" "$VIEW_CONFIG: vars.ARTIFACT_ORIGIN must be a bare https origin"
+done
+fixture
+jq '.vars.ARTIFACT_ORIGIN = "https://example.org" | .' "$ROOT/$VIEW_CONFIG" >"$VIEW_CONFIG"
+jq '.vars.VIEW_BASE = "https://example.org"' "$ROOT/$CONFIG" >"$CONFIG"
+passes "a changed origin, changed in both"
+
 cd "$ROOT" || exit 1
 echo "deploy-guard.test: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]
