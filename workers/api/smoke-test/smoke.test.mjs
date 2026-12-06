@@ -52,6 +52,8 @@ function smoke(urls, env = {}) {
           SMOKE_LOCAL_URL: urls.api,
           SMOKE_LOCAL_VIEW_URL: urls.view,
           SMOKE_RETRY_SECONDS: "0",
+          // No stale waiting unless a test asks for it.
+          SMOKE_LOCAL_STALE_SECONDS: "0",
           ...env,
         },
       },
@@ -81,10 +83,10 @@ async function proxy(target, mutate) {
 }
 
 /** Runs smoke through proxies that alter API (`api`) and viewer (`view`) responses. */
-async function smokeAgainst({ api = () => {}, view = () => {} }) {
+async function smokeAgainst({ api = () => {}, view = () => {} }, env = {}) {
   const proxies = { api: await proxy(workers.urls.api, api), view: await proxy(workers.urls.view, view) };
   try {
-    return await smoke({ api: proxies.api.url, view: proxies.view.url });
+    return await smoke({ api: proxies.api.url, view: proxies.view.url }, env);
   } finally {
     for (const { server } of Object.values(proxies)) server.close();
   }
@@ -106,8 +108,8 @@ const unknown = (request) => request.url === `/a/${"0".repeat(26)}`;
 const ORIGIN = "https://speck.page";
 const OLD_ORIGIN = "https://spectral-view.spectral-plane.workers.dev";
 
-async function expectFailure(mutations, message) {
-  const { code, output } = await smokeAgainst(mutations);
+async function expectFailure(mutations, message, env) {
+  const { code, output } = await smokeAgainst(mutations, env);
   expect(output).toContain(message);
   expect(output).not.toContain("smoke: PASS");
   expect(code).toBe(1);
@@ -144,9 +146,9 @@ describe("scripts/smoke", () => {
     ["a publish error", (r, q) => q.url === "/v1/artifacts" && q.headers.authorization && (r.status = 500), "HTTP publish: status 500"],
     ["a failing MCP tool", (r, q) => q.url === "/mcp" && q.headers.authorization && (r.body = r.body.replace('"isError":false', '"isError":true')), "MCP publish_artifact"],
     ["a placeholder Worker", (r) => (r.body = "Hello World"), "healthz"],
-    ["links on the old workers.dev viewer", (r) => (r.body = r.body.replaceAll(ORIGIN, OLD_ORIGIN)), "HTTP publish: unexpected response body"],
-    ["HTTP links on the old viewer only", (r, q) => q.url === "/v1/artifacts" && q.headers.authorization && (r.body = r.body.replaceAll(ORIGIN, OLD_ORIGIN)), "HTTP publish: unexpected response body"],
-    ["MCP links on the old viewer only", (r, q) => q.url === "/mcp" && q.headers.authorization && (r.body = r.body.replaceAll(ORIGIN, OLD_ORIGIN)), "MCP publish_artifact: unexpected response body"],
+    ["links on the old workers.dev viewer", (r) => (r.body = r.body.replaceAll(ORIGIN, OLD_ORIGIN)), `HTTP publish: still names ${OLD_ORIGIN}`],
+    ["HTTP links on the old viewer only", (r, q) => q.url === "/v1/artifacts" && q.headers.authorization && (r.body = r.body.replaceAll(ORIGIN, OLD_ORIGIN)), `HTTP publish: still names ${OLD_ORIGIN}`],
+    ["MCP links on the old viewer only", (r, q) => q.url === "/mcp" && q.headers.authorization && (r.body = r.body.replaceAll(ORIGIN, OLD_ORIGIN)), `MCP publish: still names ${OLD_ORIGIN}`],
     ["links on another viewer", (r) => (r.body = r.body.replaceAll(ORIGIN, "https://other.example")), "HTTP publish: unexpected response body"],
     ["links on a look-alike of the origin", (r) => (r.body = r.body.replaceAll(ORIGIN, "https://speck.page.evil.example")), "HTTP publish: unexpected response body"],
     ["links on a sub-domain of the origin", (r) => (r.body = r.body.replaceAll(ORIGIN, "https://www.speck.page")), "HTTP publish: unexpected response body"],
@@ -157,7 +159,7 @@ describe("scripts/smoke", () => {
   it.each([
     ...SECURITY.map((name) => [`no ${name}`, (r) => delete r.headers[name], `header ${name} is missing or differs`]),
     ...SECURITY.map((name) => [`a changed ${name}`, (r) => (r.headers[name] += "x"), `header ${name} is missing or differs`]),
-    ["a CSP naming the old workers.dev origin", (r) => (r.headers["content-security-policy"] = r.headers["content-security-policy"].replaceAll(ORIGIN, OLD_ORIGIN)), "header content-security-policy"],
+    ["a CSP naming the old workers.dev origin", (r) => (r.headers["content-security-policy"] = r.headers["content-security-policy"].replaceAll(ORIGIN, OLD_ORIGIN)), `view HTTP publish: still names ${OLD_ORIGIN}`],
     ["a CSP naming both origins", (r) => (r.headers["content-security-policy"] += ` ${OLD_ORIGIN}/_sdk/`), "header content-security-policy"],
     ["a CSP whose script-src alone names the old origin", (r) => (r.headers["content-security-policy"] = r.headers["content-security-policy"].replace(`script-src 'unsafe-inline' ${ORIGIN}/_sdk/`, `script-src 'unsafe-inline' ${OLD_ORIGIN}/_sdk/`)), "header content-security-policy"],
     ["a weaker CSP", (r) => (r.headers["content-security-policy"] = r.headers["content-security-policy"].replace("connect-src 'none'", "connect-src *")), "header content-security-policy"],
@@ -176,35 +178,105 @@ describe("scripts/smoke", () => {
     await expectFailure({ view: mutate }, message);
   });
 
-  // A new version takes a moment to serve everywhere (T-0022): smoke waits, a
-  // bounded number of times, for links and the CSP to name the new origin.
-  const stale = (times, matches, mutate) => {
+  // T-0022: a deploy takes a moment to reach every request. Smoke waits for one
+  // answer only, a complete success naming the old origin, within one budget.
+  /** Alters the responses to the first `times` matching requests, and counts them all. */
+  const first = (times, matches, mutate) => {
     const seen = { count: 0 };
-    seen.mutate = (reply, request) => {
-      if (matches(request) && seen.count++ < times) mutate(reply);
+    seen.mutate = async (reply, request) => {
+      if (matches(request) && ++seen.count <= times) await mutate(reply);
     };
     return seen;
   };
+  const isHttp = (q) => q.method === "POST" && q.url === "/v1/artifacts" && Boolean(q.headers.authorization);
+  const isMcp = (q) => q.url === "/mcp" && Boolean(q.headers.authorization);
+  const isView = (q) => q.method === "GET" && /^\/a\/(?!0{26})/.test(q.url);
   const oldLink = (r) => (r.body = r.body.replaceAll(ORIGIN, OLD_ORIGIN));
   const oldCsp = (r) => (r.headers["content-security-policy"] = r.headers["content-security-policy"].replaceAll(ORIGIN, OLD_ORIGIN));
-  const WAITS = [
-    ["HTTP links", "api", (q) => q.url === "/v1/artifacts" && q.headers.authorization, oldLink, "HTTP publish: unexpected response body"],
-    ["MCP links", "api", (q) => q.url === "/mcp" && q.headers.authorization, oldLink, "MCP publish_artifact: unexpected response body"],
-    ["the CSP", "view", (q) => q.method === "GET" && q.url.startsWith("/a/"), oldCsp, "view HTTP publish: header content-security-policy"],
+  const BUDGET = { SMOKE_LOCAL_STALE_SECONDS: "30" };
+  const spent = (label, seconds) => `smoke: FAIL: ${label}: still names ${OLD_ORIGIN} after the ${seconds} s stale budget`;
+  const STALE = [
+    ["HTTP publish", "api", isHttp, oldLink],
+    ["MCP publish", "api", isMcp, oldLink],
+    ["view HTTP publish", "view", isView, oldCsp],
   ];
-  it.each(WAITS)("waits for %s to move to the new origin", async (_name, worker, matches, mutate) => {
-    const seen = stale(2, matches, mutate);
-    const { code, output } = await smokeAgainst({ [worker]: seen.mutate });
+
+  it.each(STALE)("waits for the %s to move off the old origin", async (_label, worker, matches, mutate) => {
+    const seen = first(2, matches, mutate);
+    const { code, output } = await smokeAgainst({ [worker]: seen.mutate }, BUDGET);
     expect(output).toContain("smoke: PASS");
     expect(code).toBe(0);
-    expect(seen.count).toBeGreaterThan(2);
+    // Two stale answers and the one accepted; the viewer then also serves the MCP link.
+    expect(seen.count).toBe(worker === "view" ? 4 : 3);
   });
 
-  it.each(WAITS)("gives up after 10 attempts on stale %s", async (_name, worker, matches, mutate, message) => {
-    const seen = stale(Infinity, matches, mutate);
-    await expectFailure({ [worker]: seen.mutate }, message);
-    // The CSP is read once more after the wait, by the check that fails.
-    expect(seen.count).toBe(worker === "view" ? 11 : 10);
+  it.each(STALE)("fails, naming the old origin, when the %s stays stale past the budget", async (label, worker, matches, mutate) => {
+    const seen = first(Infinity, matches, mutate);
+    await expectFailure({ [worker]: seen.mutate }, spent(label, 2), { SMOKE_LOCAL_STALE_SECONDS: "2", SMOKE_RETRY_SECONDS: "1" });
+    expect(seen.count).toBeGreaterThan(1);
+    expect(seen.count).toBeLessThan(5);
+  }, 30_000);
+
+  // HTTP is stale once, and its next answer takes longer than the whole budget,
+  // so nothing is left for the others. With a budget of its own, each would pass.
+  it.each(STALE.slice(1))("shares one budget: after waiting for HTTP, none is left for the %s", async (label, worker, matches, mutate) => {
+    let calls = 0;
+    const http = async (r, q) => {
+      if (!isHttp(q)) return;
+      if (calls++ === 0) return oldLink(r);
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    };
+    const later = first(1, matches, mutate);
+    const mutations =
+      worker === "api"
+        ? { api: async (r, q) => (await http(r, q), later.mutate(r, q)) }
+        : { api: http, view: later.mutate };
+    await expectFailure(mutations, spent(label, 2), { SMOKE_LOCAL_STALE_SECONDS: "2" });
+    expect(later.count).toBe(1);
+  }, 30_000);
+
+  const json = (change) => (r) => {
+    const event = r.body.startsWith("{") ? null : r.body.match(/^data: (\{.*\})$/m)[1];
+    const document = JSON.parse(event ?? r.body);
+    change(document);
+    r.body = event ? r.body.replace(event, () => JSON.stringify(document)) : JSON.stringify(document);
+  };
+  const oldBut = (change) => (r) => {
+    oldLink(r);
+    json(change)(r);
+  };
+  const onThirdHost = (r) => (r.body = r.body.replaceAll(ORIGIN, "https://third.example"));
+  const HTTP_BODY = "HTTP publish: unexpected response body";
+  const MCP_BODY = "MCP publish_artifact: unexpected response body";
+  const VIEW_CSP = "view HTTP publish: header content-security-policy";
+  // Each is judged on the first answer, although there is a budget to wait in.
+  // The next answer would be healthy, so a retry would pass the smoke.
+  it.each([
+    ["HTTP 201 with invalid JSON", isHttp, (r) => (r.body = "{"), HTTP_BODY],
+    ["HTTP 201 with a stale link and trailing junk", isHttp, (r) => (oldLink(r), (r.body += "x")), HTTP_BODY],
+    ["HTTP 201 with two stale documents", isHttp, (r) => (oldLink(r), (r.body += r.body)), HTTP_BODY],
+    ["HTTP 201 with a stale link and another version", isHttp, oldBut((d) => (d.version = 2)), HTTP_BODY],
+    ["HTTP 201 with a stale link and no artifactId", isHttp, oldBut((d) => delete d.artifactId), HTTP_BODY],
+    ["HTTP 201 with a short link on the old host", isHttp, oldBut((d) => (d.viewUrl = d.viewUrl.slice(0, -1))), HTTP_BODY],
+    ["HTTP 200 with a stale link", isHttp, (r) => (oldLink(r), (r.status = 200)), "HTTP publish: status 200"],
+    ["an HTTP 503", isHttp, (r) => (r.status = 503), "HTTP publish: status 503"],
+    ["an HTTP link on a third host", isHttp, onThirdHost, HTTP_BODY],
+    ["an MCP tool error", isMcp, (r) => (r.body = '{"jsonrpc":"2.0","id":1,"result":{"isError":true}}'), MCP_BODY],
+    ["an MCP JSON-RPC error", isMcp, (r) => (r.body = '{"jsonrpc":"2.0","id":1,"error":{"code":-32603}}'), MCP_BODY],
+    ["an MCP tool error carrying a stale link", isMcp, oldBut((d) => (d.result.isError = true)), MCP_BODY],
+    ["a JSON-RPC error beside a stale result", isMcp, oldBut((d) => (d.error = { code: 1 })), MCP_BODY],
+    ["a stale MCP result of another version", isMcp, oldBut((d) => (d.result.structuredContent.version = 2)), MCP_BODY],
+    ["an MCP link on a third host", isMcp, onThirdHost, MCP_BODY],
+    ["a view 500", isView, (r) => (r.status = 500), "view HTTP publish: status 500"],
+    ["a view 404", isView, (r) => (r.status = 404), "view HTTP publish: status 404"],
+    ["an old CSP with other bytes", isView, (r) => (oldCsp(r), (r.body += " ")), VIEW_CSP],
+    ["an old CSP with another header missing", isView, (r) => (oldCsp(r), delete r.headers["referrer-policy"]), VIEW_CSP],
+    ["a weakened old CSP", isView, (r) => (oldCsp(r), (r.headers["content-security-policy"] += "; x")), VIEW_CSP],
+    ["a CSP naming a third origin", isView, (r) => (r.headers["content-security-policy"] = r.headers["content-security-policy"].replaceAll(ORIGIN, "https://third.example")), VIEW_CSP],
+  ])("does not retry %s", async (_name, matches, mutate, message) => {
+    const seen = first(1, matches, mutate);
+    await expectFailure({ [matches === isView ? "view" : "api"]: seen.mutate }, `smoke: FAIL: ${message}`, BUDGET);
+    expect(seen.count).toBe(1);
   });
 
   const SDK_FILE = (q) => q.url === "/_sdk/@ui-sdk/web@0.1.0-beta.23/browser/web.js";
@@ -269,12 +341,20 @@ describe("scripts/smoke", () => {
     const real = await new Promise((resolve, reject) =>
       execFile("sh", ["-c", "command -v curl"], (error, stdout) => (error ? reject(error) : resolve(stdout.trim()))),
     );
+    // The API answers one publish with the old link: deployed mode must wait it
+    // out, although the loopback-only budget override (0 here) is set.
+    let publishes = 0;
+    const api = await proxy(workers.urls.api, (reply, request) => {
+      if (request.url === "/v1/artifacts" && request.headers.authorization && publishes++ === 0) {
+        reply.body = reply.body.replaceAll(ORIGIN, OLD_ORIGIN);
+      }
+    });
     const stub = [
       "#!/bin/sh",
       'url=; for a; do url=$a; done',
       `case $url in`,
       `  ${ORIGIN}*) kind=view; target=${workers.urls.view}\${url#${ORIGIN}} ;;`,
-      `  ${API}*) kind=api; target=${workers.urls.api}\${url#${API}} ;;`,
+      `  ${API}*) kind=api; target=${api.url}\${url#${API}} ;;`,
       `  *) echo "other $url" >>'${dir}/calls'; exit 7 ;;`,
       "esac",
       "auth=no; for a; do case $a in @*) auth=yes ;; esac; done",
@@ -296,7 +376,9 @@ describe("scripts/smoke", () => {
       expect(calls.filter((call) => call.startsWith("view")).length).toBeGreaterThan(5);
       expect(calls.filter((call) => call.startsWith("view") && call !== "view no")).toEqual([]);
       expect(calls.filter((call) => call === "api yes").length).toBeGreaterThan(3);
+      expect(publishes).toBe(2); // the stale answer and the one accepted
     } finally {
+      api.server.close();
       await rm(dir, { recursive: true });
     }
   });
@@ -338,7 +420,6 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
     "MCP publish",
     "HTTP publish without a key",
     "MCP publish without a key",
-    "view HTTP publish (retry loop)",
     "view HTTP publish",
     "view MCP publish",
     "view HEAD",
@@ -379,7 +460,7 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
     "fails on %s on the response to: %s",
     async (header, kind, n) => {
       const { api, view } = nth(n, header);
-      await expectFailure({ api, view }, `smoke: FAIL: ${kind.replace(" (retry loop)", "")}: response carries a forbidden header`);
+      await expectFailure({ api, view }, `smoke: FAIL: ${kind}: response carries a forbidden header`);
     },
   );
 

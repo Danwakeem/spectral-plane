@@ -138,4 +138,4 @@ To try it by hand, run `npm run dev` (API) and `npm run dev:view` (viewer) in tw
 
 ## Deploy
 
-By `.github/workflows/deploy.yml` only, after `spectral-api`, in the same step. `scripts/smoke` checks both published links, `HEAD`, an unknown link, one SDK file and two missing `/_sdk/` paths against the deployed viewer at `https://speck.page`, requires every link and the CSP to name that origin, and `scripts/deploy-rollback` rolls back every Worker that changed. See [`workers/api`](../api/README.md#deploy).
+By `.github/workflows/deploy.yml` only, after `spectral-api`, in the same step. `scripts/smoke` checks both published links, `HEAD`, an unknown link, one SDK file and two missing `/_sdk/` paths against the deployed viewer at `https://speck.page`, requires every link and the CSP to name that origin (waiting, for at most 60 seconds in total, only for an otherwise correct answer that still names the old `workers.dev` origin), and `scripts/deploy-rollback` rolls back every Worker that changed. See [`workers/api`](../api/README.md#deploy).

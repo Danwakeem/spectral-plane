@@ -56,4 +56,4 @@ Run the local suites and plant the criterion 2 and 3 defects. Check that a faile
 One PR, at most three review rounds (round 3 is final, LES-007). Stop and report if the switch needs a Cloudflare change or a token permission. If the post-merge deploy fails, report whether the rollback ran, and don't push a fix without the executive.
 
 ## Changes
-none
+- 2026-12-06 (executive, after review round 1): scope now includes two non-blocking review points. The smoke may wait, within a bound, for the new origin to appear in links and the CSP. Publishing refuses SDK URLs on the old viewer host, because the viewer's CSP would block them.

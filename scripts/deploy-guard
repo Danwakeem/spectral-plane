@@ -294,8 +294,9 @@ check_workflows() {
 # Config refusals and the spectral- name prefix (R-0003 §2, §3.4).
 check_wrangler_config() {
   local f=$1 problems
-  jq -e 'type == "object"' "$f" >/dev/null 2>&1 || {
-    fail "$f" "must be plain JSON (no comments or trailing commas) so it can be checked"
+  # -s: jq alone would read a second document that Wrangler rejects.
+  jq -es 'length == 1 and (.[0] | type == "object")' "$f" >/dev/null 2>&1 || {
+    fail "$f" "must be plain JSON, exactly one object (no comments, trailing commas or second document) so it can be checked"
     return
   }
   problems=$(jq -r '
@@ -629,27 +630,20 @@ check_sdk_only_sources() {
   done <"$VIEW_ASSETS/_headers"
 }
 
-# --- one artifact origin (R-0003 Task D, T-0022) ---
-# The viewer names its origin in the CSP and the API builds links on it. Both
-# vars must be the same bare https origin. All of it is judged by jq on the
-# parsed values: a shell variable would drop a trailing newline. \A and \z,
-# unlike ^ and $, allow nothing before or after.
+# --- the artifact origin (R-0003 Task D, T-0022) ---
+# There is one production origin. The viewer names it in the CSP and the API
+# builds links on it, so each var must be exactly this string. jq compares the
+# parsed value: a shell variable would drop a trailing newline. scripts/smoke
+# holds the same literal; deploy-guard.test.sh fails if the two differ.
+PRODUCTION_ORIGIN=https://speck.page
+# check_origin CONFIG VAR
+check_origin() {
+  jq -es --arg var "$2" --arg want "$PRODUCTION_ORIGIN" 'length == 1 and .[0].vars[$var] == $want' "$1" >/dev/null 2>&1 ||
+    fail "$1" "vars.$2 must be exactly \"$PRODUCTION_ORIGIN\""
+}
 check_artifact_origin() {
-  local problems line
-  problems=$(jq -rn --arg api_config workers/api/wrangler.jsonc --arg view_config "$VIEW_CONFIG" \
-    --slurpfile api workers/api/wrangler.jsonc --slurpfile view "$VIEW_CONFIG" '
-    def bare: type == "string" and test("\\Ahttps://[a-z0-9]([a-z0-9.-]*[a-z0-9])?\\z");
-    $api[0].vars.VIEW_BASE as $base | $view[0].vars.ARTIFACT_ORIGIN as $origin |
-    (if $origin | bare then empty
-      else "\($view_config): vars.ARTIFACT_ORIGIN must be a bare https origin (found: \($origin | tojson))" end),
-    (if $base | bare then empty
-      else "\($api_config): vars.VIEW_BASE must be a bare https origin (found: \($base | tojson))" end),
-    (if $base == $origin then empty
-      else "\($api_config): vars.VIEW_BASE (\($base | tojson)) must equal \($view_config) vars.ARTIFACT_ORIGIN (\($origin | tojson))" end)
-  ' 2>/dev/null) || problems="$VIEW_CONFIG: the artifact origin cannot be checked in both Worker configs"
-  while IFS= read -r line; do
-    [ -z "$line" ] || fail "${line%%: *}" "${line#*: }"
-  done <<<"$problems"
+  check_origin workers/api/wrangler.jsonc VIEW_BASE
+  check_origin "$VIEW_CONFIG" ARTIFACT_ORIGIN
 }
 
 check_workflows
