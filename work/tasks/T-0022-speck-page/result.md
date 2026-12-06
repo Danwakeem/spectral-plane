@@ -103,7 +103,7 @@ npm test                 Test Files 11 passed (11), Tests 696 passed (696)
 npm run test:browser     Test Files 4 passed (4), Tests 45 passed (45)
 bash scripts/deploy-guard.test.sh   deploy-guard.test: 498 passed, 0 failed
 scripts/deploy-guard     deploy-guard: ok (2 wrangler config(s))
-scripts/ci-local         (see the line below)
+scripts/ci-local         (head 1bdfbde): PASS 1,2,4,5,6,7,8,9,10; N/A 3 (bash 3.x, macOS opt-in)
 ```
 
 ## Only the merge can confirm (criterion 6)
