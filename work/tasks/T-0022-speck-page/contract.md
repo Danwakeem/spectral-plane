@@ -1,7 +1,7 @@
 ---
 id: T-0022
 title: Serve and link artifacts at https://speck.page (R-0003 Task D code)
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
