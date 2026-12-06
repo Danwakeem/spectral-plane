@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# The only way agents publish an artifact to Spectral Plane (R-0003 decision 6).
+# The key never enters argv or any environment, is passed to curl on stdin, only
+# to the host below, and is redacted from everything printed. A publish is sent
+# once: it is never retried. The API validates the title and HTML (AP-009).
+# Needs curl, env, find, iconv, jq, mktemp, od, rm and tr.
+set +xv # never trace a line that holds the key, even under 'bash -x'
+set +a
+set -u
+set -o pipefail
+
+URL=https://spectral-api.spectral-plane.workers.dev/v1/artifacts
+LINK='^https://speck\.page/a/[A-Za-z0-9_-]+$'
+KEY_DIR=${HOME-}/.config/spectral-plane
+KEY_FILE=$KEY_DIR/publish-key
+
+usage() {
+  cat <<'EOF'
+Usage: agent-publish --title TITLE FILE
+
+Publishes the HTML in FILE and prints the artifact ID and its link. The link
+cannot be recovered later. The publish key is read from
+~/.config/spectral-plane/publish-key (64 lowercase hex characters, mode 0600).
+
+Exit codes: 0 published, 1 nothing was published, 2 usage error,
+3 an artifact exists or may exist: do not just run it again.
+EOF
+}
+
+die() {
+  echo "agent-publish: $*" >&2
+  exit 1
+}
+
+if [ $# -eq 1 ] && { [ "$1" = --help ] || [ "$1" = -h ]; }; then
+  usage
+  exit 0
+fi
+if [ $# -ne 3 ] || [ "$1" != --title ]; then
+  usage >&2
+  exit 2
+fi
+title=$2
+file=$3
+
+for tool in curl env find iconv jq mktemp od rm tr; do
+  command -v "$tool" >/dev/null 2>&1 || die "$tool not found"
+done
+[ -f "$file" ] && [ -r "$file" ] || die "not a readable file: $file"
+# This script can read what an agent cannot: never publish a file from there.
+for secret in "$KEY_DIR"/* "$KEY_DIR"/.[!.]*; do
+  [ ! "$file" -ef "$secret" ] || die "refused: FILE is one of the credential files"
+done
+# jq would silently replace bytes that are not UTF-8.
+iconv -f UTF-8 -t UTF-8 <"$file" >/dev/null 2>&1 || die "refused: FILE is not valid UTF-8"
+
+# load_key: sets the caller's local $key, or exits.
+load_key() {
+  local +x exposed='' dump=''
+  [ -f "$KEY_FILE" ] || die "no key file (see --help)"
+  exposed=$(find -H "$KEY_FILE" -prune \( -perm -040 -o -perm -004 \) -print) || die "cannot check the key file's mode"
+  [ -z "$exposed" ] || die "refused: the key file is group- or world-readable (chmod 600 it)"
+  # Judged byte by byte: reading it into a variable would drop NULs and newlines.
+  dump=$(od -An -v -tx1 <"$KEY_FILE" | tr -d ' \n') || die "cannot read the key file"
+  [[ $dump =~ ^(3[0-9]|6[1-6]){64}(0a)?$ ]] ||
+    die "refused: the key file must hold exactly 64 lowercase hex characters"
+  key=$(<"$KEY_FILE")
+}
+
+redact() { printf '%s' "${1//"$key"/[redacted]}"; }
+
+unknown() {
+  printf 'agent-publish: %s\n' "$(redact "$1")" >&2
+  echo "agent-publish: the outcome is unknown: an artifact may exist. Not retried." >&2
+  exit 3
+}
+
+# Every variable that can hold the key (or a response echoing it) is a local with
+# the export attribute off, whatever the caller exported under the same name.
+main() {
+  local +x key='' content='' out='' status='' body='' id='' link='' error=''
+  load_key
+
+  request=$(mktemp "${TMPDIR:-/tmp}/agent-publish.XXXXXX") || die "cannot create a temporary file"
+  trap 'rm -f "$request"' EXIT
+  jq -n --arg title "$title" --rawfile html "$file" '{title: $title, html: $html}' >"$request" ||
+    die "cannot build the request"
+  content=$(<"$request")
+  [[ $content != *"$key"* ]] || die "refused: the title or FILE contains the publish key"
+
+  # env -i: curl inherits nothing (no proxy or CA override). -q first: no .curlrc,
+  # which could trace, retry or follow redirects. No --location, no --retry.
+  out=$(printf 'header = "Authorization: Bearer %s"\n' "$key" |
+    env -i PATH="$PATH" LC_ALL=C curl -q --config - --silent --show-error --max-time 60 --proto '=https' \
+      -X POST -H 'Content-Type: application/json' -A spectral-agent-publish \
+      --data-binary "@$request" -w '\n%{http_code}' "$URL" 2>&1) ||
+    unknown "request failed: $out"
+  status=${out##*$'\n'}
+  body=${out%$'\n'*}
+
+  if [[ $status =~ ^4[0-9][0-9]$ ]]; then
+    error=$(jq -r '.error | select((.code | type) == "string" and (.message | type) == "string")
+      | "\(.code): \(.message)"' <<<"$body" 2>/dev/null) || error=''
+    die "not published (HTTP $status): $(redact "${error:-no error from the API in the response}")"
+  fi
+  [ "$status" = 201 ] || unknown "the API answered HTTP $status (redirects are not followed)"
+
+  id=$(jq -r '.artifactId | strings' <<<"$body" 2>/dev/null) || id=''
+  link=$(jq -r '.viewUrl | strings' <<<"$body" 2>/dev/null) || link=''
+  [[ $id =~ ^[A-Za-z0-9-]+$ && -n $link ]] || unknown "the API answered HTTP 201 without an artifact ID and link"
+  if [[ ! $link =~ $LINK ]]; then
+    printf 'agent-publish: artifact %s was published, but its link is not on https://speck.page/a/ and is not shown\n' \
+      "$(redact "$id")" >&2
+    exit 3
+  fi
+  printf 'artifact: %s\nlink: %s\n' "$(redact "$id")" "$(redact "$link")"
+}
+
+main

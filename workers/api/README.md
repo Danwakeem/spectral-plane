@@ -34,6 +34,21 @@ The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools
 - Request bodies are capped at 6 MiB + 64 KiB (the largest valid `html`, fully JSON-escaped, plus room). A body padded beyond that is `too_large` even if its fields are valid.
 - No response carries `Access-Control-*` or `Set-Cookie`.
 
+**Publishing as an agent.** Agents publish with `scripts/agent-publish`, so the key never enters their context:
+
+```sh
+scripts/agent-publish --title "A title" page.html
+# artifact: <artifactId>
+# link: https://speck.page/a/<linkId>
+```
+
+- It reads the key from `~/.config/spectral-plane/publish-key`: exactly 64 lowercase hex characters, optionally one newline, and not group- or world-readable ([setup](../../infra/MANUAL.md#publish-keys-publish_key_hashes-and-e2e_publish_key)). The key goes to `curl` on stdin, only to this API, and is redacted from everything printed.
+- It follows no redirect, ignores `.curlrc` and proxy variables, and **never retries**. It prints no link that is not on `https://speck.page/a/`.
+- Exit `0` published; `1` nothing was published (a refusal by the script, or a `4xx`, shown as the API's code and message); `2` usage; `3` an artifact exists or may exist (timeout, `5xx`, redirect, unreadable answer, or a link on another origin). After `3`, don't simply run it again: that may publish a duplicate.
+- It refuses to publish a file from the credential folder, or a page containing the key. The page must be UTF-8; the title and HTML are otherwise judged by the API.
+
+Its tests (`scripts/agent-publish.test.sh`) stub `curl`.
+
 ## Configuration
 
 | Name | Kind | Meaning |
