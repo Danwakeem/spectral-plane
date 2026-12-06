@@ -130,7 +130,17 @@ bash scripts/deploy-guard.test.sh   deploy-guard.test: 535 passed, 0 failed
 scripts/deploy-guard     deploy-guard: ok (2 wrangler config(s))
 ```
 
-Planted defects and the merged-branch `ci-local` run: ROUND3_EVIDENCE
+After merging `origin/main` (head `42485a1`):
+
+```text
+npm run test:browser     Test Files 4 passed (4), Tests 45 passed (45)
+scripts/ci-local         PASS 1,2,4,5,6,7,8,9,10; N/A 3 (bash 3.x, macOS opt-in)
+```
+
+Planted defects, the new tests against the round 2 scripts (`8efb72b`):
+
+- **Guard:** 417 passed, 118 failed. It *accepted* a second document in each Worker config and in another config, and `https://127.1`, `https://256.0.0.1`, `https://example.org`, `https://www.speck.page` and the old origin set on both. The rest of the failures are the changed message.
+- **Smoke:** of the 29 retry and budget tests, 25 fail. These include the reviewer's cases (invalid JSON, MCP tool error and JSON-RPC error retried, error-then-healthy passing) and the shared budget.
 
 ## Only the merge can confirm (criterion 6)
 
