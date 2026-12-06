@@ -83,7 +83,7 @@
     // raw gh is denied above, and the bot has no administration permission.
     // FDN-023: external accounts are for the executive only. An MCP action is <server name>_<tool>, so a renamed server
     // silently escapes its rule: check these names against `opencode mcp list`. `browse` drives the founder's own
-    // Chrome, which is signed in to Cloudflare and GitHub.
+    // Chrome, with the founder's sign-ins (Cloudflare among them).
     { "action": "cloudflare_*", "resource": "*", "effect": "deny" },
     { "action": "cloudflare-api_*", "resource": "*", "effect": "deny" },
     { "action": "browse_*", "resource": "*", "effect": "deny" },
