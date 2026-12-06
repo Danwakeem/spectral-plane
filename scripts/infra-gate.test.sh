@@ -112,7 +112,7 @@ with_record() {
   add_resource cloudflare_dns_record.spf \
     '{import_id: "\($zone)/\($rec)", state_id: $rec, identity: {zone_id: $zone, name: "speck.page", type: "TXT"}}' \
     '{id: $rec, zone_id: $zone, name: "speck.page", type: "TXT", content: "\"v=spf1 -all\"", ttl: 1, proxied: false}'
-  edit "$TMP/listing.json" '.dns[$zone] = [{name: "speck.page", type: "TXT"}]'
+  edit "$TMP/listing.json" '.dns[$zone] = [{name: "speck.page", type: "TXT"}, {name: "speck.page", type: "AAAA"}]'
 }
 with_domain() {
   changing
@@ -128,7 +128,7 @@ add_pending() {
     | .change.after = $3 | .change.after_unknown = {id: true}]"
 }
 pending_record() {
-  edit "$TMP/listing.json" '.dns[$zone] = [{name: "www.speck.page", type: "TXT"}]'
+  edit "$TMP/listing.json" '.dns[$zone] = [{name: "www.speck.page", type: "TXT"}, {name: "speck.page", type: "AAAA"}]'
   add_pending cloudflare_dns_record.dmarc '{zone_id: $zone, name: "_dmarc.speck.page", type: "TXT"}' \
     '{zone_id: $zone, name: "_dmarc.speck.page", type: "TXT", content: "\"v=DMARC1; p=reject\"", ttl: 1, proxied: false}'
 }
@@ -621,7 +621,7 @@ api_answers() { # api_answers WORKERS_FILTER DNS_FILTER
   workers=$(jq -cn --arg api "$API" --arg view "$VIEW" --arg f "$FOREIGN" '
     [{id: $api, name: "spectral-api"}, {id: $view, name: "spectral-view"}, {id: $f, name: "unrelated-worker-a"}]
     | {success: true, result: ., result_info: {total_count: length}}' | jq -c "$1")
-  records=$(jq -cn '[{id: "r1", name: "www.speck.page", type: "TXT"}]
+  records=$(jq -cn '[{id: "r1", name: "www.speck.page", type: "TXT"}, {id: "r0", name: "speck.page", type: "AAAA"}]
     | {success: true, result: ., result_info: {total_count: length}}' | jq -c "$2")
   answer workers 1 200 "$workers"
   answer dns 1 200 "$records"
@@ -963,7 +963,7 @@ for r in "${RECORDS[@]}"; do
     change_at "$D.$r" ".change.actions = [\"update\"] | .change.after.$key = $value"
     refused "$r: update to $key $value" "$X [record] after.$key is not the approved value"
   done
-  for key in content priority ttl proxied; do
+  for key in content data priority ttl proxied; do
     three
     change_at "$D.$r" ".change.after_unknown.$key = true"
     refused "$r: $key unknown" "$X [record] after.$key is not the approved value"
@@ -986,7 +986,44 @@ for r in "${RECORDS[@]}"; do
   three
   edit "$TMP/listing.json" '.dns = {}'
   refused "$r: zone not listed" "$X [rule6] the zone was not listed"
+  # the value is checked even when nothing is to be done
+  changing
+  apex_only
+  recorded "${RECORDS[@]}"
+  change_at "$D.$r" '.change.before.content = "x" | .change.after.content = "x"'
+  refused "$r: no-op with another content" "$X [record] after.content is not the approved value"
 done
+
+# a CNAME or NS elsewhere in the zone is no collision
+three
+edit "$TMP/listing.json" '.dns[$zone] += [{name: "www.speck.page", type: "CNAME"}, {name: "sub.speck.page", type: "NS"},
+  {name: "x._dmarc.speck.page", type: "CNAME"}]'
+accepted "CNAME and NS at other names" change
+
+# one root dot is a spelling of the name; more are not a name
+for name in 'speck.page..' '_dmarc.speck.page..' 'speck.page...'; do
+  three
+  edit "$TMP/listing.json" ".dns[\$zone] += [{name: \"$name\", type: \"TXT\"}]"
+  refused "a listed name $name" "[listing] not an R0b listing"
+  r0b_refuses "DNS name $name" . ".result[0].name = \"$name\""
+done
+
+# the Custom Domain's AAAA must be seen, or an absent record proves nothing
+LACKS="[r0b] the DNS listing lacks the AAAA record at speck.page"
+for rows in '[]' '[{name: "www.speck.page", type: "AAAA"}]' '[{name: "speck.page", type: "A"}]' \
+  '[{name: "www.speck.page", type: "CNAME"}]'; do
+  three
+  edit "$TMP/listing.json" ".dns[\$zone] = $rows"
+  refused "creates with a DNS listing of $rows" "$LACKS"
+  changing
+  apex_only
+  recorded "${RECORDS[@]}"
+  edit "$TMP/listing.json" ".dns[\$zone] = $rows"
+  refused "no-ops with a DNS listing of $rows" "$LACKS"
+done
+three
+edit "$TMP/listing.json" '.dns[$zone] = [{name: "SPECK.page.", type: "AAAA"}]'
+accepted "the AAAA in another spelling" change
 
 # a fourth record, even with an approved value
 three
@@ -1062,6 +1099,31 @@ pending_one dmarc
 pending_one null_mx
 accepted "created but not in state, recovered by import" change
 
+# --- a managed record deleted in the dashboard (see infra/MANUAL.md) ---
+# The stored state still holds it; the refreshed plan would create it again.
+deleted() {
+  changing
+  apex_only
+  recorded "${RECORDS[@]}"
+  change_at "$D.spf" '.change.actions = ["create"] | .change.before = null | del(.change.after.id) | .change.after_unknown = {id: true}'
+}
+deleted
+refused "a deleted record is not recreated" "REJECT $D.spf: [rule6] create for an address that is not pending"
+# Making it pending again is not enough: the stored state still holds it.
+edit "$TMP/inv.json" ".[\"$D.spf\"] |= {pending: true, identity}"
+refused "made pending again, still in the stored state" "[state] \"$D.spf\" in state does not match"
+if [[ $out == *"[rule6] the address already exists in state"* ]]; then good; else not_ok "deleted and pending: rule6"; fi
+# The documented way back: recreated by hand, new id recorded, state object
+# deleted, so everything is imported again.
+base
+apex_only
+for r in "${RECORDS[@]}"; do
+  edit "$TMP/inv.json" ".[\"$D.$r\"] = {import_id: \"\(\$zone)/$(id_of "$r")\", state_id: \"$(id_of "$r")\", identity: $(identity_of "$r")}"
+  edit "$TMP/plan.json" "$JQ_WORKER .resource_changes += [entry(\"$D.$r\"; ($(values_of "$r") + {id: \"$(id_of "$r")\"}); [\"no-op\"])
+    | .change.importing = {id: \"\(\$zone)/$(id_of "$r")\"}]"
+done
+accepted "recreated, recorded and the state rebuilt: five imports" adopt
+
 # --- a listing shaped like the real one, through R0b to the gate ---
 # real_zone EXTRA_ROWS: the API's answers, the zone holding the Custom Domain's
 # read-only AAAA as Cloudflare lists it.
@@ -1091,6 +1153,14 @@ cp "$TMP/live.json" "$TMP/r0b.json"
 three
 cp "$TMP/r0b.json" "$TMP/listing.json"
 accepted "the real-shaped listing passes the listing schema and the three creates" change
+# An empty but successful answer gets through R0b and not through the gate.
+real_zone '[]'
+answer dns 1 200 "$(page_of 0 '[]')"
+run_r0b
+cp "$TMP/live.json" "$TMP/r0b.json"
+three
+cp "$TMP/r0b.json" "$TMP/listing.json"
+refused "an empty DNS answer" "[r0b] the DNS listing lacks the AAAA record at speck.page"
 real_zone '[{id: "r2", name: "_dmarc.speck.page", type: "TXT", content: "\"v=DMARC1; p=none\""}]'
 run_r0b
 cp "$TMP/live.json" "$TMP/r0b.json"

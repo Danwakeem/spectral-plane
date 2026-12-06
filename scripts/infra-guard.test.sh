@@ -40,6 +40,11 @@ fixture() {
   cp "$ROOT/$INV" "$ROOT/$TF" "$ROOT/$DNS" "$ROOT/$VERSIONS" "$ROOT/$LOCK" "$ROOT/infra/MANUAL.md" "$TMP/repo/infra/"
   cd "$TMP/repo" || exit 1
   git init --quiet
+  # Every fixture starts with the DNS records pending, whether or not their ids
+  # have been recorded since: no test may depend on that. The committed files as
+  # they are, are checked at the end.
+  jq '.[] |= if .identity.zone_id then {pending: true, identity} else . end' "$ROOT/$INV" >"$INV"
+  "$BASH" "$HERE/infra-guard" --dns "$INV" >"$DNS"
 }
 
 # replace FILE FROM TO: literal replacement of the first match; a fixture that
@@ -290,7 +295,6 @@ follow_up() {
   rm -rf "$TMP/scripts" && mkdir "$TMP/scripts"
   cp "$GUARD" "$TMP/scripts/infra-guard"
   grep -v "^$D\." "$HERE/infra-gate" >"$TMP/scripts/infra-gate"
-  inventory ".[] |= if .identity.zone_id then {pending: true, identity} else . end"
   for r in "$@"; do
     n=$((n + 1))
     id=$(printf '%031d%d' 0 "$n")

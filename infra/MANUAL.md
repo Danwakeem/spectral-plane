@@ -46,7 +46,7 @@ The account also holds unrelated founder resources (other Workers, and the R2 bu
 | `spectral-view` | Code, settings and deploys belong to `workers/view/wrangler.jsonc` and `deploy.yml`, not to hand edits. The Worker was created by hand (as a placeholder, replaced by the first deploy of Task B). `workers.dev` on, preview URLs off. |
 
 - **New Worker:** create it by name first (the per-Worker token scope needs it to exist), tag it, then add it to the deploy token's scope. An agent PR then adds it to `infra/` (the CI token cannot create Workers).
-- CI may look up by ID, or import, only the IDs pinned in `scripts/infra-gate` ("APPROVED"), which are those above. Adding one needs the founder's approval and a change there.
+- CI may look up by ID, or import, only the IDs pinned in `scripts/infra-gate` ("APPROVED"), which are those above and, once recorded, the three [DNS records](#dns-records-managed-by-opentofu). Adding one needs a change there and approval: under FDN-022 the executive may approve Spectral Plane's own targets within approved scope, recorded in the task contract; the founder approves anything else.
 - OpenTofu declares only that these two exist. It ignores every setting, so Wrangler stays their only writer.
 
 ### D1 database
@@ -279,11 +279,12 @@ Not managed by hand and not by IaC: agents use `scripts/agent-flags` (see `worke
 | `spf` | `speck.page` | TXT | `"v=spf1 -all"` |
 | `dmarc` | `_dmarc.speck.page` | TXT | `"v=DMARC1; p=reject"` |
 
-- **Do not edit them in the dashboard.** The next `infra` run would put the value back.
+- **Do not edit or delete them in the dashboard.** The next `infra` run puts an edited value back; a deleted record is **not** recreated (below). Runs happen only on merges that change `infra/`, `scripts/infra-*` or the workflow.
+- **Every `infra` run needs the Custom Domain's `AAAA` at `speck.page` in the zone's record list.** Without it the gate treats the list as incomplete and rejects (`[r0b] the DNS listing lacks the AAAA record …`). If the Custom Domain was detached, attach it again.
 - **Changing a value, or adding a record,** means changing `scripts/infra-guard` (`DNS_RECORDS`), `scripts/infra-gate` (`APPROVED_RECORDS`), `inventory.json` and `dns.tf` in one reviewed change. Anything that sends or receives mail for the domain needs this first.
 - **Check what the world sees:** `dig +short MX speck.page`, `dig +short TXT speck.page`, `dig +short TXT _dmarc.speck.page`.
 
-**Record the IDs after the first apply (follow-up PR).** Right after the run that creates the records, the state holds IDs the inventory lacks, so **every later `infra` run is rejected** (`[state] … does not match an inventory state_id`) until this is merged. The executive reads each record's ID from Cloudflare (zone `speck.page`, DNS records; match name and type, never the `AAAA`) and supplies them. For each record, with `<id>` its 32-digit ID and `<zone>` = `1f1f3c43f6985ef5408b3439a07d11b3`:
+**Record the IDs after the first apply (follow-up PR).** Right after the run that creates the records, the state holds IDs the inventory lacks, so **every later `infra` run is rejected** (`[state] … does not match an inventory state_id`) until this is merged. The executive reads each record's ID from Cloudflare (zone `speck.page`, DNS records; match name and type, never the `AAAA`), approves them as import targets (FDN-022) in the follow-up's task contract, and supplies them. For each record, with `<id>` its 32-digit ID and `<zone>` = `1f1f3c43f6985ef5408b3439a07d11b3`:
 
 1. `infra/inventory.json`: replace `"pending": true` with the two ID fields, leaving `identity` as it is:
    `"import_id": "<zone>/<id>", "state_id": "<id>",`
@@ -300,3 +301,11 @@ The run after that merge must show all five resources `["no-op"]`. An `["update"
 3. The next run is a no-op for the recorded ones and creates the rest.
 
 The same steps cover a record that exists at Cloudflare but is missing from the state (the run is rejected with `[rule6] a DNS record with this name and type already exists`): with its ID recorded, the next run imports it. If that import is rejected with `[rule3] an import must be a no-op`, the live record differs from `dns.tf`; compare the two and fix the written form. A run killed mid-apply may also leave a [state lock](#tokens-expiry-and-rotation).
+
+**If a managed record was deleted in the dashboard.** The run is rejected (`[rule6] create for an address that is not pending`), or fails at `plan` on its `import` block. Marking it `pending` again does **not** work: the stored state still holds the old record, so the gate rejects it. Instead:
+
+1. The founder, or the executive with the founder's confirmation, creates the record again in the dashboard exactly as in the table above (TXT content with its quotes, DNS only, TTL Auto).
+2. A PR replaces the old ID with the new one in `inventory.json` and `APPROVED_IMPORTS`, and regenerates `dns.tf` (steps 1 to 4 above). Every other record must be recorded too, none `pending`.
+3. Before merging it, delete the state object `spectral-plane/infra.tfstate` in the bucket, after checking that no `infra` run is in progress. The run then rebuilds the state: all five resources `["no-op"]` imports.
+
+This follows the gate's rules as tested with synthetic plans; it has not been tried for real.

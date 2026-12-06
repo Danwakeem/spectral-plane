@@ -477,6 +477,7 @@ Three records, so that `speck.page` neither sends nor receives mail: a null MX (
 | Approved zone | `speck.page` only (FDN-022). | one zone |
 | Stricter: approved records | `scripts/infra-gate` pins the three addresses with name and type (checked with the inventory), and in the plan each record's `after` `content`, `priority`, `ttl` (1), `proxied` (false) and `data` (none), all known, whatever the action. | identity does not cover a record's value |
 | Stricter: rule 6 | A CNAME or NS record at the name also counts as a collision. | it answers instead of, or excludes, the new record |
+| Stricter: DNS completeness | While the inventory holds DNS entries, the listing of their zone must contain the Custom Domain's `AAAA` at `speck.page`, for creates and no-ops alike. | an empty or partial list proves no absence, as with the known Workers |
 | Provider forms (5.29.0) | `name` fully qualified; TXT `content` includes the quotes; null MX is `content = "."`, `priority = 0`; `ttl = 1`. Source read at tag v5.29.0: apart from CNAME targets, `content` is compared as an exact string, and `name` is rewritten only for short forms. | no drift on later plans |
 
 **Unconfirmed on a real run:** that the API accepts these forms and returns them unchanged.

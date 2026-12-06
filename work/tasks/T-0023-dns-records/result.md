@@ -107,6 +107,23 @@ ci-local: PASS
 - `infra/MANUAL.md` setup step 3 still reads "Records confirmed: unknown": no founder confirmation date was ever recorded. I left it.
 - The listing validation that the contract asks the reviewer to examine is unchanged by this task. The only change near it is rule 6's CNAME/NS branch.
 
+## Review round 1 (fail on `b5921eb`): what changed
+
+The sections above describe round 1; counts there are as of `49580d3`.
+
+- **Blocker, fixed.** `infra-guard.test.sh` depended on the live inventory's `pending` records. Every fixture now resets them to `pending` itself; the committed files as they are, are still checked at the end. **Class check:** in scratch copies, the documented edit (inventory, `APPROVED_IMPORTS`, regenerated `dns.tf`) with made-up IDs, for none and each of the 7 non-empty subsets:
+
+  ```
+  ok   (none) … ok   dmarc+null_mx+spf   (8 lines, each:)
+  infra-guard: ok; infra-gate: r0a ok; infra-gate.test: 731 passed, 0 failed; infra-guard.test: 138 passed, 0 failed
+  failed: 0 of 8
+  ```
+
+- **Empty DNS listing.** The gate now requires the Custom Domain's `AAAA` at `speck.page` in the listing of every zone the DNS entries name, for creates and no-ops (`[r0b] the DNS listing lacks …`). Consequence: if the Custom Domain is detached, infra runs are rejected until it is attached again. R-0004 and `MANUAL.md` say so.
+- **Test gaps.** Tests added for several trailing dots, an unknown `data`, the value check on a no-op, and CNAME/NS at other names. Planting each of the four, and three variants of the `AAAA` rule, fails the gate suite (7 of 7 caught). The 8 guard mutations were rerun after the fixture change: all caught.
+- **Deleted records.** Documented in `MANUAL.md`, but **not** the way the review suggested: making the record `pending` again is still rejected, because the gate reads the stored state, which holds the old record (`[state]` and `[rule6]`). The documented way is to recreate it by hand, record the new ID and delete the state object so the next run imports everything. Synthetic plans cover the rejection, the dead end and the recovery; none of it has been tried for real, including what OpenTofu does at `plan` with an `import` block for a deleted record.
+- **Approval notes** in `scripts/infra-gate` and `MANUAL.md` now state FDN-022.
+
 ## Proposals
 
-none
+- Recovering a deleted record needs a hand-made record and a state deletion. If that should be something CI can do alone, it needs a reviewed gate change, in a separate task.

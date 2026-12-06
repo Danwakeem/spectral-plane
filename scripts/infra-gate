@@ -15,8 +15,9 @@ API=https://api.cloudflare.com/client/v4
 # The only targets CI may look up or import, pinned apart from inventory.json:
 # the provider reads an import target while planning, before any plan rule runs,
 # so an edit to the inventory and the HCL together must not be enough. Changing
-# this list is a change of what CI may read, and needs the founder's approval
-# (T-0021 contract, "Changes").
+# this list is a change of what CI may read. Under FDN-022 the executive may
+# approve Spectral Plane's own targets within approved scope, recorded in the
+# task contract; the founder approves anything else.
 APPROVED_ACCOUNT=90528c07259eef641944362705203ac4
 # ADDRESS=IMPORT_ID, one per line.
 APPROVED_IMPORTS='
@@ -468,6 +469,11 @@ $inv[0] as $inv | $state[0] as $state | $plan[0] as $plan | $listing[0] as $list
     ($inv | to_entries[] | select(.key | startswith("cloudflare_worker.")) | select(.value.state_id != null) | .value as $e
      | select(any($listing.workers[]; .id == $e.state_id and .name == $e.identity.name) | not)
      | "[r0b] the listing lacks the existing Worker \($e.identity.name)"),
+    # Likewise for DNS: speck.page always holds the Custom Domain record, so a
+    # listing without it is empty or partial and proves no absence.
+    ([$inv | to_entries[] | select(.key | startswith("cloudflare_dns_record.")) | .value.identity.zone_id] | unique[] as $z
+     | select(any(($listing.dns[$z] // [])[]; (.name | ascii_downcase | rtrimstr(".")) == "speck.page" and .type == "AAAA") | not)
+     | "[r0b] the DNS listing lacks the AAAA record at speck.page that the Custom Domain keeps there"),
     (if $overriding and $mode == "adopt" then "[rule9] --allow-replace is not available in adopt mode" else empty end),
     (if $overriding and $mode == "change"
         and (any($rows[]; .address == $override and (.actions | one_of($replacements))) | not)
