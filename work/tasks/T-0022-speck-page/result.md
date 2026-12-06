@@ -20,11 +20,11 @@ Newly published artifacts now get `https://speck.page/a/<linkId>`, the viewer's 
 | `workers/view/test/origin.test.mjs` (new) | config equality; HTTP and MCP publish links; the CSP on a served link. |
 | `workers/api/smoke-test/smoke.test.mjs` | smoke runs against the production origins; old-origin and look-alike cases; a deployed-mode run with a stand-in curl. |
 | `workers/api/test/api.test.ts`, `workers/view/test/view.test.mjs` | expect `https://speck.page` (the API tests run under the real `wrangler.jsonc` vars). |
-| `scripts/deploy-guard.test.sh` | 13 new fixture cases for the origin check. |
+| `scripts/deploy-guard.test.sh` | fixture cases for the origin check (rewritten in round 2). |
 | `workers/view/browser-test/old-address.test.mjs` (new) | what an SDK artifact does at the old address (see below). |
 | `workers/api/README.md`, `workers/view/README.md`, `infra/MANUAL.md`, `docs/research/R-0003-…md` | updated (below). |
 
-Other places that named the old viewer origin: the publish validation of SDK URLs and the tool descriptions are origin-independent (they check the `/_sdk/@ui-sdk/web@<version>/` path, never a host), so they needed no change. `scripts/deploy-rollback`, `deploy.yml` and the guard's canonical workflow shape did not name the viewer's URL and are unchanged. The test-only `VIEW_ORIGIN` (`spectral-view.local.workers.dev`) in the other viewer tests is a local stand-in that nothing depends on, and I left it.
+Other places that named the old viewer origin: the tool descriptions are origin-independent. The publish validation of SDK URLs checks the path on any host; since round 2 it also refuses an SDK URL on the old viewer host (below). `scripts/deploy-rollback`, `deploy.yml` and the guard's canonical workflow shape did not name the viewer's URL and are unchanged. The test-only `VIEW_ORIGIN` (`spectral-view.local.workers.dev`) in the other viewer tests is a local stand-in that nothing depends on, and I left it.
 
 ## What still works at the old address (scope item 4)
 
@@ -34,14 +34,14 @@ Other places that named the old viewer origin: the publish validation of SDK URL
 - A page that loads nothing from `/_sdk/` renders normally there (same test file).
 - A link id is the same on both hosts, so the artifact renders in full at `https://speck.page/a/<linkId>`.
 - Links issued before this change name the old host. Opening them there gives the degraded SDK behaviour above; their id works at `speck.page`. I have not checked how many such links exist (the dogfood artifact, if one exists, is the executive's).
-- I did not test an artifact that names `https://speck.page/_sdk/` by an absolute URL, and make no claim about it.
+- **An absolute `https://speck.page/_sdk/…` URL renders on both hosts.** Evidence from review round 1 (`verification.md`, "Absolute SDK URLs"), not from my runs: in a scratch Chromium test the reviewer published artifacts with absolute CSS and module URLs and routed both origins to the local viewer; the `speck.page` URL loaded both and defined `ui-switch` on documents reached at either origin, and the `workers.dev` URL was blocked by the CSP on both. Since round 2, publishing refuses the latter.
 
 ## Acceptance criteria
 
 | # | Evidence |
 | --- | --- |
 | 1 | `workers/view/test/origin.test.mjs`: "publishes over HTTP with a link on https://speck.page", "publishes over MCP …", and "serves a published link, whose CSP names https://speck.page/_sdk/ and no workers.dev origin" (all four CSP origins are exactly `https://speck.page/_sdk/`). Both Workers run on the values read from the real configs. `workers/api/test/api.test.ts` ("publishes over HTTP …", "publishes over MCP …") asserts the same under the real `wrangler.jsonc` vars. |
-| 2 | `origin.test.mjs` "is the same in spectral-api (VIEW_BASE) and spectral-view (ARTIFACT_ORIGIN)", and `scripts/deploy-guard` with 13 cases in `deploy-guard.test.sh`. **Planted:** `VIEW_BASE` set to the old origin in `workers/api/wrangler.jsonc` failed `origin.test.mjs` (3 tests), `api.test.ts` (2), `smoke.test.mjs` (139) and `deploy-guard` ("vars.VIEW_BASE ('…workers.dev') must equal … ('https://speck.page')"). The file was then restored. |
+| 2 | `origin.test.mjs` "is the same in spectral-api (VIEW_BASE) and spectral-view (ARTIFACT_ORIGIN)", and `scripts/deploy-guard` with the origin cases in `deploy-guard.test.sh` (see round 2). **Planted:** `VIEW_BASE` set to the old origin in `workers/api/wrangler.jsonc` failed `origin.test.mjs` (3 tests), `api.test.ts` (2), `smoke.test.mjs` (139) and `deploy-guard` ("vars.VIEW_BASE ('…workers.dev') must equal … ('https://speck.page')"). The file was then restored. |
 | 3 | `smoke.test.mjs`, "scripts/smoke": a link on the old origin (all links; HTTP only; MCP only), on another host, on a look-alike (`speck.page.evil.example`) and on a subdomain each fail (`unexpected response body`). A CSP naming the old origin, both origins, or the old origin in `script-src` alone fails (`header content-security-policy is missing or differs`). Existing coverage: `Access-Control-*` outside `/_sdk/` and `Set-Cookie` on every response smoke fetches, one fixture for each of the 15 requests × 6 header names ("scripts/smoke checks every response for forbidden headers"), and the `/_sdk/` exemption table (`judges %s with %s`). |
 | 4 | Existing: `scripts/deploy-rollback.test.sh`, cases (a) lines 127–135, (b) 137–148, (c) 150–157. Unchanged by this PR. |
 | 5 | `scripts/ci-local` and CI, see below. |
@@ -64,7 +64,20 @@ Other places that named the old viewer origin: the publish validation of SDK URL
 
 The first deploy changes the origin of both Workers. `deploy` deploys `spectral-api` then `spectral-view` in one step, and `smoke` runs after both. Smoke fails if either side still names the old origin: links on the old origin fail the link check, and a viewer with the old CSP fails the header check (both tested above, each side alone). A failed smoke runs the `rollback` step, which is unchanged and still rolls both Workers back, viewer first (`deploy-rollback.test.sh` (a)–(c)). Smoke also reaches the viewer only at `speck.page`, so it cannot be satisfied by the `workers.dev` host serving the new code while `speck.page` serves an old version.
 
-One thing I cannot check locally: whether `https://speck.page` serves the new viewer version as soon as `wrangler deploy` finishes. Smoke retries `/healthz` and the first view request up to 10 times, 3 seconds apart, as before.
+One thing I cannot check locally: whether `https://speck.page` serves the new viewer version as soon as `wrangler deploy` finishes. Smoke waits, at most 10 attempts 3 seconds apart each, for `/healthz`, for each publish to return a link on `speck.page`, and for the first view to send the CSP naming it (round 2). Later requests are not retried.
+
+## Review round 1 (fail at `4ad2869`) and fixes
+
+| Finding | Fix | Evidence |
+| --- | --- | --- |
+| **B1** the guard accepted `ARTIFACT_ORIGIN` with a trailing newline, because `$(…)` strips it before the comparison; the viewer then answers 500 | `check_artifact_origin` is now one `jq` program over the parsed values: both must be strings, match `\Ahttps://…\z` in full, and be equal. Bash only sees jq's messages, with values shown as JSON. | `deploy-guard.test.sh`: 19 malformed values (trailing newline and CRLF, leading newline and space, trailing space and tab, embedded newline, two lines, trailing slash, path, `http`, no scheme, empty, number, boolean, null, array, object, missing), each on the viewer only, the API only and both; plus well-formed but different values and a control. **Against the old guard** (`git archive 4ad2869` with the new test script): 458 passed, 40 failed. 4 are the defect (`guard passed a violation` for the trailing newline: viewer only, API only, both ×2 assertions); the other 36 are the API-side message, which the old guard did not have (it refused those values). |
+| Propagation lag could roll back a good deploy (suggestion) | `scripts/smoke`: a publish that **succeeds** with a link elsewhere is retried (bounded, as the other waits are); the first view waits for the CSP to name `speck.page`, not just for any CSP. Errors are not retried, and every response is still checked for forbidden headers. | `smoke.test.mjs`: "waits for %s to move to the new origin" and "gives up after 10 attempts on stale %s" (HTTP links, MCP links, CSP). All 6 fail with the round 1 `scripts/smoke`. |
+| Absolute SDK URLs on the old host pass publish but are blocked (suggestion) | `sdk.ts` refuses `spectral-view.spectral-plane.workers.dev/_sdk/` (`old_origin`), with its own error message. It is a help to publishers, like the rest of that check, not a security control. | `sdk.test.mjs`: 5 spellings refused over HTTP and MCP; the `speck.page` URL and a link to an artifact on the old host are accepted. Removing the rule fails the 5. |
+| `MANUAL.md` stated attachment survival as fact (suggestion) | now **pending verification** (Q2) | read |
+
+Not taken: `curl --disable` (the smoke runs on a fresh CI runner with no curl config), and a deploy version marker (below).
+
+Trade-off to check: a retried publish creates an extra `[e2e]` artifact for each stale answer, at most 9 per transport, only during a rollout.
 
 ## How to verify
 
@@ -82,13 +95,15 @@ To plant the criterion 2 defect: set `vars.VIEW_BASE` in `workers/api/wrangler.j
 
 ## Test output
 
+Round 2:
+
 ```text
 npm run check            tsc: no errors
-npm test                 Test Files 11 passed (11), Tests 683 passed (683)
+npm test                 Test Files 11 passed (11), Tests 696 passed (696)
 npm run test:browser     Test Files 4 passed (4), Tests 45 passed (45)
-bash scripts/deploy-guard.test.sh   deploy-guard.test: 430 passed, 0 failed
+bash scripts/deploy-guard.test.sh   deploy-guard.test: 498 passed, 0 failed
 scripts/deploy-guard     deploy-guard: ok (2 wrangler config(s))
-scripts/ci-local (head 3940e03): PASS 1,2,4,5,6,7,8,9,10; N/A 3 (bash 3.x, macOS opt-in)
+scripts/ci-local         (see the line below)
 ```
 
 ## Only the merge can confirm (criterion 6)
@@ -98,6 +113,8 @@ scripts/ci-local (head 3940e03): PASS 1,2,4,5,6,7,8,9,10; N/A 3 (bash 3.x, macOS
 
 ## Limitations
 
+- Smoke checks behaviour (links, headers, bytes), not a version ID: another viewer version that behaves the same would pass (review round 1).
+- Only the first publish per transport and the first view wait for the new version. A later request served by an old version would still fail the smoke and roll back.
 - `spectral-api` still serves on `workers.dev` (decision 5), and `VIEW_BASE` has no per-environment value because there is one environment.
 - The deployed-mode smoke test redirects the two public hosts to local Workers with a stand-in curl. It proves which hosts smoke addresses and where the key goes, not that Cloudflare routes `speck.page` to the viewer.
 - `infra/MANUAL.md` records the facts the executive supplied (Custom Domain, `AAAA`, 0 records before, both token dates). I did not verify any of them (no Cloudflare access). I also noted that the R2 token's name differs from the name step 2 suggests; step 2 itself is unchanged.

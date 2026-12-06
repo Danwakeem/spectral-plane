@@ -180,7 +180,17 @@ mcp_publish="{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":
 # The MCP reply is either JSON or one server-sent event.
 mcp_body() { sed -n 's/^data: //;/^{/p' "$tmp/body" >"$tmp/mcp"; }
 
-request "HTTP publish" yes /v1/artifacts "${json[@]}" -X POST --data "$publish"
+# stale_link STATUS FILTER FILE: a publish that succeeded with a link elsewhere,
+# as an API still on the previous version answers. Only that is waited out.
+stale_link() {
+  [ "$status" = "$1" ] && ! jq -e "$2 | test(\"$view_url\")" "$3" >/dev/null 2>&1
+}
+
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+  request "HTTP publish" yes /v1/artifacts "${json[@]}" -X POST --data "$publish"
+  stale_link 201 .viewUrl "$tmp/body" || break
+  [ "$attempt" = 10 ] || sleep "${SMOKE_RETRY_SECONDS:-3}"
+done
 want "HTTP publish" 201
 check "HTTP publish" ".version == 1 and (.viewUrl | test(\"$view_url\"))"
 http_link=$(jq -r .viewUrl "$tmp/body")
@@ -191,9 +201,13 @@ request "HTTP get" yes "/v1/artifacts/$id"
 want "HTTP get" 200
 check "HTTP get returns metadata and no view URL" '.createdBy == "e2e" and (has("viewUrl") | not) and (tostring | contains("/a/") | not)'
 
-request "MCP publish" yes /mcp "${mcp[@]}" --data "$mcp_publish"
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+  request "MCP publish" yes /mcp "${mcp[@]}" --data "$mcp_publish"
+  mcp_body
+  stale_link 200 .result.structuredContent.viewUrl "$tmp/mcp" || break
+  [ "$attempt" = 10 ] || sleep "${SMOKE_RETRY_SECONDS:-3}"
+done
 want "MCP publish" 200
-mcp_body
 check "MCP publish_artifact" ".result.isError == false and (.result.structuredContent.viewUrl | test(\"$view_url\"))" "$tmp/mcp"
 mcp_link=$(jq -r .result.structuredContent.viewUrl "$tmp/mcp")
 
@@ -245,7 +259,8 @@ printf '%s' "$mcp_html" >"$tmp/want-mcp"
 # The new versions can take a few seconds to serve; wait for them, then no retries.
 for attempt in 1 2 3 4 5 6 7 8 9 10; do
   view_request "view HTTP publish" "$http_path"
-  [ "$status" = 200 ] && grep -qi '^content-security-policy:' "$tmp/headers" && break
+  # The previous version sends a CSP naming its own origin, so wait for this one.
+  [ "$status" = 200 ] && grep -i '^content-security-policy:' "$tmp/headers" | grep -qF -- "$sdk" && break
   [ "$attempt" = 10 ] || sleep "${SMOKE_RETRY_SECONDS:-3}"
 done
 

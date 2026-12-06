@@ -186,7 +186,10 @@ function refersToUnlistedFile(html: string): boolean {
 // URL parsers drop tabs and newlines wherever they are.
 const unbroken = (text: string) => text.replace(/[\t\n\r]/g, "");
 
-export type SdkRefusal = "reference" | "decode_limit";
+export type SdkRefusal = "reference" | "decode_limit" | "old_origin";
+// The viewer's address before speck.page: still reachable, but its CSP does not
+// allow SDK files from it, so a URL naming it would never load.
+const OLD_ORIGIN_SDK = /spectral-view\.spectral-plane\.workers\.dev\.?(?::\d*)?\/_sdk\//i;
 export const SDK_DECODE_ROUNDS = MAX_ROUNDS;
 
 /** Why publishing must be refused for what the HTML says about the SDK, or null. */
@@ -195,6 +198,7 @@ export function sdkRefusal(html: string): SdkRefusal | null {
   // Encoded too deeply to read: refused rather than guessed at.
   if (text === null) return "decode_limit";
   if ([slashes(text), slashes(unbroken(text))].some(refused)) return "reference";
+  if (OLD_ORIGIN_SDK.test(slashes(unbroken(text)))) return "old_origin";
   // Resolve what a browser is given (character references read once, nothing
   // percent-decoded), and what a server might read (all decoded). Repeated
   // slashes are kept (a browser) and collapsed (a server).

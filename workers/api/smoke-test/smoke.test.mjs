@@ -176,6 +176,37 @@ describe("scripts/smoke", () => {
     await expectFailure({ view: mutate }, message);
   });
 
+  // A new version takes a moment to serve everywhere (T-0022): smoke waits, a
+  // bounded number of times, for links and the CSP to name the new origin.
+  const stale = (times, matches, mutate) => {
+    const seen = { count: 0 };
+    seen.mutate = (reply, request) => {
+      if (matches(request) && seen.count++ < times) mutate(reply);
+    };
+    return seen;
+  };
+  const oldLink = (r) => (r.body = r.body.replaceAll(ORIGIN, OLD_ORIGIN));
+  const oldCsp = (r) => (r.headers["content-security-policy"] = r.headers["content-security-policy"].replaceAll(ORIGIN, OLD_ORIGIN));
+  const WAITS = [
+    ["HTTP links", "api", (q) => q.url === "/v1/artifacts" && q.headers.authorization, oldLink, "HTTP publish: unexpected response body"],
+    ["MCP links", "api", (q) => q.url === "/mcp" && q.headers.authorization, oldLink, "MCP publish_artifact: unexpected response body"],
+    ["the CSP", "view", (q) => q.method === "GET" && q.url.startsWith("/a/"), oldCsp, "view HTTP publish: header content-security-policy"],
+  ];
+  it.each(WAITS)("waits for %s to move to the new origin", async (_name, worker, matches, mutate) => {
+    const seen = stale(2, matches, mutate);
+    const { code, output } = await smokeAgainst({ [worker]: seen.mutate });
+    expect(output).toContain("smoke: PASS");
+    expect(code).toBe(0);
+    expect(seen.count).toBeGreaterThan(2);
+  });
+
+  it.each(WAITS)("gives up after 10 attempts on stale %s", async (_name, worker, matches, mutate, message) => {
+    const seen = stale(Infinity, matches, mutate);
+    await expectFailure({ [worker]: seen.mutate }, message);
+    // The CSP is read once more after the wait, by the check that fails.
+    expect(seen.count).toBe(worker === "view" ? 11 : 10);
+  });
+
   const SDK_FILE = (q) => q.url === "/_sdk/@ui-sdk/web@0.1.0-beta.23/browser/web.js";
   const ENCODED = (q) => q.url.startsWith("/_sdk/%40");
   const UNKNOWN_SDK = (q) => q.url === "/_sdk/unknown.js";

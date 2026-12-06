@@ -747,25 +747,42 @@ passes "headers both sets share"
 
 # --- one artifact origin in both Workers (T-0022) ---
 # The unmodified copy passes (above) with VIEW_BASE equal to ARTIFACT_ORIGIN.
-for filter in '.vars.VIEW_BASE = "https://spectral-view.spectral-plane.workers.dev"' '.vars.VIEW_BASE = "https://speck.page/"' \
-  '.vars.VIEW_BASE = "https://www.speck.page"' '.vars.VIEW_BASE = "http://speck.page"' 'del(.vars.VIEW_BASE)' '.vars.VIEW_BASE = ""'; do
+BAD_API="$CONFIG: vars.VIEW_BASE must be a bare https origin"
+BAD_VIEW="$VIEW_CONFIG: vars.ARTIFACT_ORIGIN must be a bare https origin"
+DIFFER="$CONFIG: vars.VIEW_BASE ("
+# set_origin CONFIG VAR FILTER: apply a jq filter to one var of one config.
+set_origin() { jq ".vars.$2 $3" "$ROOT/$1" >"$1"; }
+
+# Every malformed value is refused on the viewer only, the API only and both
+# (where the two are equal, so only the shape check can refuse it).
+for value in '= "https://speck.page\n"' '= "https://speck.page\r\n"' '= "\nhttps://speck.page"' '= " https://speck.page"' \
+  '= "https://speck.page "' '= "https://speck.page\t"' '= "https://speck\n.page"' '= "https://speck.page\nhttps://speck.page"' \
+  '= "https://speck.page/"' '= "https://speck.page/a"' '= "http://speck.page"' '= "speck.page"' '= ""' \
+  '= 1' '= true' '= null' '= ["https://speck.page"]' '= {"origin": "https://speck.page"}' '|= empty'; do
   fixture
-  jq "$filter" "$ROOT/$CONFIG" >"$CONFIG"
-  rejects "API config: $filter" "$CONFIG: vars.VIEW_BASE ("
+  set_origin "$VIEW_CONFIG" ARTIFACT_ORIGIN "$value"
+  rejects "viewer only $value" "$BAD_VIEW"
+  fixture
+  set_origin "$CONFIG" VIEW_BASE "$value"
+  rejects "API only $value" "$BAD_API"
+  fixture
+  set_origin "$VIEW_CONFIG" ARTIFACT_ORIGIN "$value"
+  set_origin "$CONFIG" VIEW_BASE "$value"
+  rejects "both, viewer $value" "$BAD_VIEW"
+  rejects "both, API $value" "$BAD_API"
 done
-for filter in '.vars.ARTIFACT_ORIGIN = "https://spectral-view.spectral-plane.workers.dev"' '.vars.ARTIFACT_ORIGIN = "https://speck.page/"'; do
+# Well-formed but different.
+for other in https://spectral-view.spectral-plane.workers.dev https://www.speck.page; do
   fixture
-  jq "$filter" "$ROOT/$VIEW_CONFIG" >"$VIEW_CONFIG"
-  rejects "viewer config: $filter" "$CONFIG: vars.VIEW_BASE ("
-done
-for filter in 'del(.vars.ARTIFACT_ORIGIN)' '.vars.ARTIFACT_ORIGIN = "http://speck.page"' '.vars.ARTIFACT_ORIGIN = "https://speck.page/a"' '.vars.ARTIFACT_ORIGIN = "speck.page"'; do
+  set_origin "$CONFIG" VIEW_BASE "= \"$other\""
+  rejects "API names $other" "$DIFFER"
   fixture
-  jq "$filter" "$ROOT/$VIEW_CONFIG" >"$VIEW_CONFIG"
-  rejects "viewer config: $filter" "$VIEW_CONFIG: vars.ARTIFACT_ORIGIN must be a bare https origin"
+  set_origin "$VIEW_CONFIG" ARTIFACT_ORIGIN "= \"$other\""
+  rejects "viewer names $other" "$DIFFER"
 done
 fixture
-jq '.vars.ARTIFACT_ORIGIN = "https://example.org" | .' "$ROOT/$VIEW_CONFIG" >"$VIEW_CONFIG"
-jq '.vars.VIEW_BASE = "https://example.org"' "$ROOT/$CONFIG" >"$CONFIG"
+set_origin "$VIEW_CONFIG" ARTIFACT_ORIGIN '= "https://example.org"'
+set_origin "$CONFIG" VIEW_BASE '= "https://example.org"'
 passes "a changed origin, changed in both"
 
 cd "$ROOT" || exit 1

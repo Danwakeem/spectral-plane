@@ -630,19 +630,26 @@ check_sdk_only_sources() {
 }
 
 # --- one artifact origin (R-0003 Task D, T-0022) ---
-# The viewer names its origin in the CSP and the API builds links on it. Deployed
-# apart, they would issue links the CSP does not cover, so the two vars must be
-# the same bare https origin.
+# The viewer names its origin in the CSP and the API builds links on it. Both
+# vars must be the same bare https origin. All of it is judged by jq on the
+# parsed values: a shell variable would drop a trailing newline. \A and \z,
+# unlike ^ and $, allow nothing before or after.
 check_artifact_origin() {
-  local api_config=workers/api/wrangler.jsonc view_config=$VIEW_CONFIG base origin
-  base=$(jq -r '.vars.VIEW_BASE // ""' "$api_config" 2>/dev/null)
-  origin=$(jq -r '.vars.ARTIFACT_ORIGIN // ""' "$view_config" 2>/dev/null)
-  if [[ ! $origin =~ ^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]]; then
-    fail "$view_config" "vars.ARTIFACT_ORIGIN must be a bare https origin (found: '$origin')"
-  fi
-  if [ "$base" != "$origin" ]; then
-    fail "$api_config" "vars.VIEW_BASE ('$base') must equal $view_config vars.ARTIFACT_ORIGIN ('$origin')"
-  fi
+  local problems line
+  problems=$(jq -rn --arg api_config workers/api/wrangler.jsonc --arg view_config "$VIEW_CONFIG" \
+    --slurpfile api workers/api/wrangler.jsonc --slurpfile view "$VIEW_CONFIG" '
+    def bare: type == "string" and test("\\Ahttps://[a-z0-9]([a-z0-9.-]*[a-z0-9])?\\z");
+    $api[0].vars.VIEW_BASE as $base | $view[0].vars.ARTIFACT_ORIGIN as $origin |
+    (if $origin | bare then empty
+      else "\($view_config): vars.ARTIFACT_ORIGIN must be a bare https origin (found: \($origin | tojson))" end),
+    (if $base | bare then empty
+      else "\($api_config): vars.VIEW_BASE must be a bare https origin (found: \($base | tojson))" end),
+    (if $base == $origin then empty
+      else "\($api_config): vars.VIEW_BASE (\($base | tojson)) must equal \($view_config) vars.ARTIFACT_ORIGIN (\($origin | tojson))" end)
+  ' 2>/dev/null) || problems="$VIEW_CONFIG: the artifact origin cannot be checked in both Worker configs"
+  while IFS= read -r line; do
+    [ -z "$line" ] || fail "${line%%: *}" "${line#*: }"
+  done <<<"$problems"
 }
 
 check_workflows
