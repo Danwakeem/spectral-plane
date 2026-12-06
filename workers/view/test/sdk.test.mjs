@@ -742,6 +742,29 @@ describe("publish allows under /_sdk/ only the vendored files", () => {
     expect(performance.now() - started).toBeLessThan(10_000);
   }, 120_000);
 
+  // T-0022: the viewer's old address passes the path rules, but its CSP blocks it.
+  const OLD = "spectral-view.spectral-plane.workers.dev";
+  it.each([
+    ["an https URL", `https://${OLD}${FILE}`],
+    ["a protocol-relative URL", `//${OLD}${FILE}`],
+    ["another case and the default port", `https://${OLD.toUpperCase()}:443${FILE}`],
+    ["a trailing dot", `https://${OLD}.${FILE}`],
+    ["a percent-encoded dot", `https://${OLD.replace(".", "%2E")}${FILE}`],
+  ])("rejects the SDK on the old viewer host, written as %s, on both", async (_name, src) => {
+    const [status, message, isError, mcpMessage] = await publish(script(src));
+    expect([status, isError]).toEqual([400, true]);
+    expect(message).toContain(`from ${OLD}, which the viewer blocks. Use a path without a host, starting /_sdk/.`);
+    expect(mcpMessage).toBe(message);
+  });
+
+  it.each([
+    ["on https://speck.page", script(`https://speck.page${FILE}`)],
+    ["as a link to an artifact on the old host", `<a href="https://${OLD}/a/abc">old</a><script src="${FILE}"></script>`],
+  ])("accepts the served SDK %s", async (_name, html) => {
+    const [status, , isError] = await publish(html);
+    expect([status, isError]).toEqual([201, false]);
+  });
+
   const DEEP = `%${"25".repeat(8)}41`;
   it.each([
     ["percent-escapes", `<p>${DEEP}</p>`],

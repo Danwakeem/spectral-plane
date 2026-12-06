@@ -745,6 +745,59 @@ fixture
 module workers/api/src/x.ts 'h.set("Cache-Control", "no-store"); h.set("X-Content-Type-Options", "nosniff");'
 passes "headers both sets share"
 
+# --- the artifact origin in both Workers (T-0022) ---
+# The unmodified copy passes (above) with both vars on the production origin.
+BAD_API="$CONFIG: vars.VIEW_BASE must be exactly \"https://speck.page\""
+BAD_VIEW="$VIEW_CONFIG: vars.ARTIFACT_ORIGIN must be exactly \"https://speck.page\""
+# set_origin CONFIG VAR FILTER: apply a jq filter to one var of one config.
+set_origin() { jq ".vars.$2 $3" "$ROOT/$1" >"$1"; }
+
+# Every other value is refused on the viewer only, the API only and both (where
+# the two are equal, so only the comparison with the literal can refuse it).
+for value in '= "https://speck.page\n"' '= "https://speck.page\r\n"' '= "\nhttps://speck.page"' '= " https://speck.page"' \
+  '= "https://speck.page "' '= "https://speck.page\t"' '= "https://speck\n.page"' '= "https://speck.page\nhttps://speck.page"' \
+  '= "https://speck.page\u0000"' '= "https://speck.page/"' '= "https://speck.page/a"' '= "https://speck.page:443"' \
+  '= "HTTPS://SPECK.PAGE"' '= "http://speck.page"' '= "speck.page"' '= ""' \
+  '= "https://256.0.0.1"' '= "https://127.1"' '= "https://example.org"' '= "https://www.speck.page"' \
+  '= "https://spectral-view.spectral-plane.workers.dev"' \
+  '= 1' '= true' '= null' '= ["https://speck.page"]' '= {"origin": "https://speck.page"}' '|= empty'; do
+  fixture
+  set_origin "$VIEW_CONFIG" ARTIFACT_ORIGIN "$value"
+  rejects "viewer only $value" "$BAD_VIEW"
+  fixture
+  set_origin "$CONFIG" VIEW_BASE "$value"
+  rejects "API only $value" "$BAD_API"
+  fixture
+  set_origin "$VIEW_CONFIG" ARTIFACT_ORIGIN "$value"
+  set_origin "$CONFIG" VIEW_BASE "$value"
+  rejects "both, viewer $value" "$BAD_VIEW"
+  rejects "both, API $value" "$BAD_API"
+done
+
+# A second JSON document, in either Worker's config or any other.
+ONE_OBJECT='must be plain JSON, exactly one object'
+for config in "$CONFIG" "$VIEW_CONFIG"; do
+  for second in "$(cat "$ROOT/$config")" "$(jq '.vars.VIEW_BASE = "https://example.org"' "$ROOT/$config")" '{}' '1'; do
+    fixture
+    printf '%s\n' "$second" >>"$config"
+    rejects "$config with a second document" "$config: $ONE_OBJECT"
+  done
+done
+fixture
+mkdir -p experiments
+printf '%s\n%s\n' '{"name": "spectral-x"}' '{"name": "spectral-y"}' >experiments/wrangler.json
+rejects "another config with a second document" "experiments/wrangler.json: $ONE_OBJECT"
+
+# The guard and the smoke each write the origin out; they must say the same.
+guard_origin=$(sed -n 's/^PRODUCTION_ORIGIN=//p' "$HERE/deploy-guard")
+smoke_origin=$(sed -n 's/^view_origin=//p' "$HERE/smoke")
+if [ -n "$guard_origin" ] && [ "$guard_origin" = "$smoke_origin" ]; then
+  passed=$((passed + 1))
+else
+  out="deploy-guard: $guard_origin"$'\n'"smoke: $smoke_origin"
+  not_ok "deploy-guard and smoke name the same origin"
+fi
+
 cd "$ROOT" || exit 1
 echo "deploy-guard.test: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

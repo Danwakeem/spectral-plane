@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Smoke test of the deployed spectral-api and spectral-view (R-0003 §3.4, Tasks A
-# and B). The log never contains a response body, a view URL, a link id or the
-# publish key.
+# Smoke test of the deployed spectral-api and of spectral-view at
+# https://speck.page (R-0003 §3.4, Tasks A, B and D). The log never contains a
+# response body, a view URL, a link id or the publish key.
 #
 # Env: E2E_PUBLISH_KEY, and either WRANGLER_OUTPUT_FILE_PATH (written by the
 # deploy step) or, for tests, SMOKE_LOCAL_URL and SMOKE_LOCAL_VIEW_URL
-# (http://127.0.0.1:PORT).
+# (http://127.0.0.1:PORT; links and the CSP must still name https://speck.page).
 set -u
 
 die() {
@@ -15,7 +15,8 @@ die() {
 
 [ -n "${E2E_PUBLISH_KEY-}" ] || die "E2E_PUBLISH_KEY is not set"
 
-# deployed WORKER: its one workers.dev URL, as the deploy step reported it.
+# deployed WORKER: its one workers.dev URL, as the deploy step reported it. Only
+# the API is found this way; the viewer is reached at its Custom Domain.
 deployed() {
   local url
   url=$(jq -r --arg name "$1" 'select(.type == "deploy" and .worker_name == $name) | .targets[]?' \
@@ -24,21 +25,27 @@ deployed() {
   printf '%s\n' "$url"
 }
 
-# view: where the viewer is reached. view_origin: the origin its links and CSP name.
+# view_origin: the origin every link and the CSP must name, written out here so
+# that smoke does not trust either Worker's config (R-0003 Task D). view: where
+# the viewer is reached, which is that origin when deployed.
+view_origin=https://speck.page
+# The viewer's address before it, which a version still being replaced names.
+old_origin=https://spectral-view.spectral-plane.workers.dev
+# Seconds, in total, to wait for such versions (overridable in loopback tests only).
+stale_budget=60
 if [ -n "${SMOKE_LOCAL_URL-}" ]; then
   for url in "$SMOKE_LOCAL_URL" "${SMOKE_LOCAL_VIEW_URL-}"; do
     [[ $url =~ ^http://127\.0\.0\.1:[0-9]+$ ]] || die "SMOKE_LOCAL_URL and SMOKE_LOCAL_VIEW_URL must be loopback"
   done
   api=$SMOKE_LOCAL_URL
   view=$SMOKE_LOCAL_VIEW_URL
-  view_origin=https://spectral-view.local.workers.dev
+  stale_budget=${SMOKE_LOCAL_STALE_SECONDS:-$stale_budget}
 else
   [ -f "${WRANGLER_OUTPUT_FILE_PATH-}" ] || die "no wrangler output file"
   # The key is only ever sent to our own API Worker, and never to the viewer.
   # (die inside $(...) only leaves the subshell, so its message is repeated.)
   api=$(deployed spectral-api) || { echo "$api"; exit 1; }
-  view=$(deployed spectral-view) || { echo "$view"; exit 1; }
-  view_origin=$view
+  view=$view_origin
 fi
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/smoke.XXXXXX") || die "no temporary directory"
@@ -166,7 +173,6 @@ echo "smoke: flag spectral-example for e2e: $(flag_state)"
 # Evidence for the flag timeout, never judged: the whole request, flag evaluation included.
 echo "smoke: healthz as e2e took $(awk -v s="$elapsed" 'BEGIN { printf "%d", s * 1000 }') ms (includes flag evaluation)"
 
-view_url='^https://spectral-view\\.[a-z0-9-]+\\.workers\\.dev/a/[0-9a-z]{26}$'
 json=(-H 'Content-Type: application/json')
 mcp=("${json[@]}" -H 'Accept: application/json, text/event-stream' -X POST)
 # Different bytes for each, so that a link serving the other one shows. Non-ASCII
@@ -178,21 +184,54 @@ mcp_publish="{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":
 # The MCP reply is either JSON or one server-sent event.
 mcp_body() { sed -n 's/^data: //;/^{/p' "$tmp/body" >"$tmp/mcp"; }
 
-request "HTTP publish" yes /v1/artifacts "${json[@]}" -X POST --data "$publish"
+# published ORIGIN RESULT FILE: FILE is one JSON document in which RESULT (a jq
+# filter) is a whole successful publish with its link on ORIGIN.
+published() {
+  jq -es --arg link "$1/a/" 'length == 1 and (.[0] | '"$2"' |
+    .version == 1 and
+    (.artifactId | type == "string" and test("\\A[0-9a-f-]{36}\\z")) and
+    (.viewUrl | type == "string" and startswith($link) and (ltrimstr($link) | test("\\A[0-9a-z]{26}\\z"))))' \
+    "$3" >/dev/null 2>&1
+}
+http_result='.'
+# Gives nothing, so fails, on a JSON-RPC error or a tool error.
+mcp_result='select((has("error") | not) and .result.isError == false) | .result.structuredContent'
+
+# A deploy takes a moment to reach every request. The one answer waited for is a
+# complete success that names the old origin; anything else is judged at once.
+# All such waits share one deadline, set by the first.
+stale_deadline=''
+# wait_stale LABEL: one wait, or the end of the budget.
+wait_stale() {
+  [ -n "$stale_deadline" ] || stale_deadline=$((SECONDS + stale_budget))
+  [ "$SECONDS" -lt "$stale_deadline" ] || die "$1: still names $old_origin after the $stale_budget s stale budget"
+  sleep "${SMOKE_RETRY_SECONDS:-3}"
+}
+
+while :; do
+  request "HTTP publish" yes /v1/artifacts "${json[@]}" -X POST --data "$publish"
+  { [ "$status" = 201 ] && published "$old_origin" "$http_result" "$tmp/body"; } || break
+  wait_stale "HTTP publish"
+done
 want "HTTP publish" 201
-check "HTTP publish" ".version == 1 and (.viewUrl | test(\"$view_url\"))"
+published "$view_origin" "$http_result" "$tmp/body" || die "HTTP publish: unexpected response body"
+echo "smoke: ok: HTTP publish"
 http_link=$(jq -r .viewUrl "$tmp/body")
 id=$(jq -r .artifactId "$tmp/body")
-[[ $id =~ ^[0-9a-f-]{36}$ ]] || die "HTTP publish: bad artifactId"
 
 request "HTTP get" yes "/v1/artifacts/$id"
 want "HTTP get" 200
 check "HTTP get returns metadata and no view URL" '.createdBy == "e2e" and (has("viewUrl") | not) and (tostring | contains("/a/") | not)'
 
-request "MCP publish" yes /mcp "${mcp[@]}" --data "$mcp_publish"
+while :; do
+  request "MCP publish" yes /mcp "${mcp[@]}" --data "$mcp_publish"
+  mcp_body
+  { [ "$status" = 200 ] && published "$old_origin" "$mcp_result" "$tmp/mcp"; } || break
+  wait_stale "MCP publish"
+done
 want "MCP publish" 200
-mcp_body
-check "MCP publish_artifact" ".result.isError == false and (.result.structuredContent.viewUrl | test(\"$view_url\"))" "$tmp/mcp"
+published "$view_origin" "$mcp_result" "$tmp/mcp" || die "MCP publish_artifact: unexpected response body"
+echo "smoke: ok: MCP publish_artifact"
 mcp_link=$(jq -r .result.structuredContent.viewUrl "$tmp/mcp")
 
 request "HTTP publish without a key" no /v1/artifacts "${json[@]}" -X POST --data "$publish"
@@ -213,13 +252,15 @@ view_request() {
   fetch "$label" "$view" "$path" "$@"
 }
 
-# header_is LABEL "name: value": that header exactly once with exactly that value.
-header_is() {
-  local name got
-  name=${2%%:*}
-  got=$(grep -i "^$name:" "$tmp/headers" | tr -d '\r')
-  [ -n "$got" ] && [ "${got#*: }" = "${2#*: }" ] || die "$1: header $name is missing or differs"
+# header_matches "name: value": that header exactly once with exactly that value.
+header_matches() {
+  local got
+  got=$(grep -i "^${1%%:*}:" "$tmp/headers" | tr -d '\r')
+  [ -n "$got" ] && [ "${got#*: }" = "${1#*: }" ]
 }
+
+# header_is LABEL "name: value"
+header_is() { header_matches "$2" || die "$1: header ${2%%:*} is missing or differs"; }
 
 # view_headers LABEL: the whole security header set.
 view_headers() {
@@ -240,23 +281,34 @@ mcp_path=$(link_path "view MCP publish" "$mcp_link") || { echo "$mcp_path"; exit
 printf '%s' "$http_html" >"$tmp/want-http"
 printf '%s' "$mcp_html" >"$tmp/want-mcp"
 
-# The new versions can take a few seconds to serve; wait for them, then no retries.
-for attempt in 1 2 3 4 5 6 7 8 9 10; do
-  view_request "view HTTP publish" "$http_path"
-  [ "$status" = 200 ] && grep -qi '^content-security-policy:' "$tmp/headers" && break
-  [ "$attempt" = 10 ] || sleep "${SMOKE_RETRY_SECONDS:-3}"
-done
+# stale_view FILE: the response is right in every way (200, the published bytes,
+# the whole header set) except that the CSP's SDK source is on the old origin.
+stale_view() {
+  local line
+  [ "$status" = 200 ] && cmp -s "$tmp/body" "$1" || return 1
+  for line in "${security_headers[@]}"; do
+    header_matches "${line//"$sdk"/"$old_origin/_sdk/"}" || return 1
+  done
+}
 
-# view_artifact LABEL PATH FILE: 200, exactly the published bytes, the header set.
-view_artifact() {
-  view_request "$1" "$2"
+# judge_artifact LABEL FILE: the response in hand is 200, exactly the published
+# bytes, with the header set.
+judge_artifact() {
   want "$1" 200
   view_headers "$1"
-  cmp -s "$tmp/body" "$3" || die "$1: body differs from the published bytes"
+  cmp -s "$tmp/body" "$2" || die "$1: body differs from the published bytes"
   echo "smoke: ok: $1: 200, published bytes, header set"
 }
-view_artifact "view HTTP publish" "$http_path" "$tmp/want-http"
-view_artifact "view MCP publish" "$mcp_path" "$tmp/want-mcp"
+
+# The response judged is the one that ended the wait, never a later one.
+while :; do
+  view_request "view HTTP publish" "$http_path"
+  stale_view "$tmp/want-http" || break
+  wait_stale "view HTTP publish"
+done
+judge_artifact "view HTTP publish" "$tmp/want-http"
+view_request "view MCP publish" "$mcp_path"
+judge_artifact "view MCP publish" "$tmp/want-mcp"
 
 view_request "view HEAD" "$http_path" --head
 want "view HEAD" 200

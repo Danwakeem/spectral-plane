@@ -718,7 +718,7 @@ Acceptance criteria, each as a test:
    - (c) **G1 probe by navigation.** The artifact navigates itself (`location = <API origin>/__probe`, with a test-only probe route or a recording proxy in front of the API). The test asserts the request **arrived** with no `Authorization` header and no `Cookie` header, and that the API treated it as unauthenticated (401 on an authenticated route). A blocked `fetch` cannot prove anonymous arrival, which is why the probe is a navigation.
    - (d) **WebRTC (N4) is pinned:** an `RTCPeerConnection` with a data channel to a local STUN/TURN sink. The test records whether the browser blocked it under `webrtc 'block'` and asserts that recorded outcome, so a change is noticed. It does not assert a guarantee.
    - (e) **Navigation behaviour is pinned (N1):** a script `location` change and a meta refresh *do* reach the sink. The test asserts this so that any browser or policy change is noticed, and it records the outcome in the test name.
-4. **Smoke extended:** `deploy.yml`'s smoke step now covers the view path. Both published links return 200 with the published bytes and the exact header set; HEAD and an unknown `/a/…` also carry the header set. After merge, it runs against `spectral-view.<prodsub>.workers.dev`.
+4. **Smoke extended:** `deploy.yml`'s smoke step now covers the view path. Both published links return 200 with the published bytes and the exact header set; HEAD and an unknown `/a/…` also carry the header set. After merge, it ran against `spectral-view.<prodsub>.workers.dev`; since T-0022 it runs against `https://speck.page` (the API is still reached at its `workers.dev` URL).
 
 **Task C: self-hosted SDK.**
 
@@ -737,7 +737,7 @@ Acceptance criteria:
 Scope:
 
 - Founder: attaching `speck.page` to `spectral-view`, and the anti-spoofing DNS records.
-- The smoke step and the view URLs switch to `https://speck.page`.
+- The smoke step and the view URLs switch to `https://speck.page`. (T-0022: `ARTIFACT_ORIGIN` and `VIEW_BASE` are both set to it in the Wrangler configs, `scripts/deploy-guard` fails if they differ, and `scripts/smoke` requires every link and the CSP to name it. The Custom Domain was attached 2026-12-06; `workers_dev` stays on, but an SDK artifact does not render its components at the old address, because the CSP names only `speck.page`.)
 
 Acceptance criteria:
 
@@ -745,7 +745,7 @@ Acceptance criteria:
 2. A second prod deploy leaves the Custom Domain attached (Q2).
 3. The prod secret is never present in the local environment or files.
 4. **The environment restriction is verified without using the prod secret:**
-   - (a) `scripts/agent-gh api repos/Danwakeem/spectral-plane/environments/production` and its `deployment-branch-policies` show a custom branch policy whose only rule is `main` (type branch, no tags), and no required reviewers. No other environment exists.
+   - (a) `scripts/agent-gh api repos/Danwakeem/spectral-plane/environments/production` and its `deployment-branch-policies` show a custom branch policy whose only rule is `main` (type branch, no tags), and no required reviewers. *(Superseded by FDN-019: the GitHub environment `infra` also exists, with the same `main`-only branch policy. Check both; `scripts/infra-drift-github` does.)*
    - (b) A run from a non-`main` ref that names `environment: production`, put on a throwaway branch by a test PR and never merged, is rejected by the branch policy before any step runs.
 5. **Both Workers restored after a partial failure, proven with local fixtures** (no deliberate production break). `scripts/deploy-rollback.test.sh` with a stubbed `wrangler` covers three cases:
    - (a) `api` deployed and `view` failed: `api` is rolled back, and `view`, unchanged, is not touched;

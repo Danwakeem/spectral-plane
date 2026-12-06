@@ -73,6 +73,13 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
         `still changing after the decode limit of ${SDK_DECODE_ROUNDS} rounds. Encode that text less deeply.`,
     );
   }
+  if (refusal === "old_origin") {
+    return fail(
+      "invalid_request",
+      "html loads @ui-sdk/web from spectral-view.spectral-plane.workers.dev, which the viewer blocks. " +
+        "Use a path without a host, starting /_sdk/.",
+    );
+  }
   if (refusal) {
     const supported = SDK_VERSIONS.map((v) => `@ui-sdk/web@${v} (from /_sdk/@ui-sdk/web@${v}/browser/)`).join(", ");
     return fail(

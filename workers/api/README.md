@@ -28,7 +28,7 @@ The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools
 | `GET /v1/artifacts/{artifactId}` | | `200 {"artifactId","title","version","createdAt","createdBy","link":{"createdAt","revokedAt"}}` |
 | `POST /mcp` | MCP Streamable HTTP, stateless | tools `publish_artifact`, `get_artifact` |
 
-- `title`: 1 to 200 code points after trimming. `html`: non-empty, at most 1,048,576 UTF-8 bytes, stored unchanged. Any mention of `@ui-sdk/web` or `/_sdk/` that does not name the served version followed by a slash is refused (`invalid_request`), over HTTP and MCP, after decoding; URLs built by script are not checked (the viewer's CSP is the control); see [the viewer](../view/README.md#the-ui-sdk-_sdk).
+- `title`: 1 to 200 code points after trimming. `html`: non-empty, at most 1,048,576 UTF-8 bytes, stored unchanged. Any mention of `@ui-sdk/web` or `/_sdk/` that does not name the served version followed by a slash is refused (`invalid_request`), over HTTP and MCP, after decoding; An SDK URL naming the viewer's old host, `spectral-view.spectral-plane.workers.dev`, is refused too, because the CSP would block it. URLs built by script are not checked (the viewer's CSP is the control); see [the viewer](../view/README.md#the-ui-sdk-_sdk).
 - `viewUrl` is returned **once**. Only the link id's SHA-256 is stored, so it cannot be recovered; publish again if it is lost.
 - Errors are `{"error":{"code","message"}}`: `invalid_request` 400, `unauthorized` 401, `not_found` 404, `too_large` 413. MCP tools return the same object with `isError: true`.
 - Request bodies are capped at 6 MiB + 64 KiB (the largest valid `html`, fully JSON-escaped, plus room). A body padded beyond that is `too_large` even if its fields are valid.
@@ -40,7 +40,7 @@ The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools
 | --- | --- | --- |
 | `PUBLISH_KEY_HASHES` | Worker secret | JSON object of key label to lowercase SHA-256 hex of the key, e.g. `{"agent:claude":"…","e2e":"…"}`. The label is recorded as `createdBy`. Missing or malformed means nobody can publish. Hash a key with `printf %s "$KEY" \| shasum -a 256`. Use long random keys. |
 | `POSTHOG_PROJECT_TOKEN` | var | PostHog's **public** project token, committed in `wrangler.jsonc`. Unset or empty: every flag is off. |
-| `VIEW_BASE` | var, optional | Artifact origin. Unset, `spectral-api.<sub>.workers.dev` becomes `spectral-view.<sub>.workers.dev`. |
+| `VIEW_BASE` | var, required | Artifact origin, `https://speck.page` in `wrangler.jsonc`. Every `viewUrl` is built on it, never on the request's host. It must equal the viewer's `ARTIFACT_ORIGIN`: `scripts/deploy-guard` fails if the two differ. Unset, requests that build a context fail. |
 
 A daily cron deletes artifacts created by the `e2e` label (smoke test data) once they are 24 hours old.
 
