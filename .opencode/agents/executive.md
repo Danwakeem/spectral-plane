@@ -26,7 +26,13 @@ permissions:
   - action: posthog_*
     resource: "*"
     effect: allow
+  - action: cloudflare_*
+    resource: "*"
+    effect: allow
   - action: cloudflare-api_*
+    resource: "*"
+    effect: allow
+  - action: browse_*
     resource: "*"
     effect: allow
 ---
