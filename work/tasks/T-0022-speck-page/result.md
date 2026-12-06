@@ -85,7 +85,7 @@ To plant the criterion 2 defect: set `vars.VIEW_BASE` in `workers/api/wrangler.j
 ```text
 npm run check            tsc: no errors
 npm test                 Test Files 11 passed (11), Tests 683 passed (683)
-npm run test:browser     Test Files 4 passed (4), Tests 45 passed (45)   (before old-address.test.mjs was counted separately: it is one of the 4 files)
+npm run test:browser     Test Files 4 passed (4), Tests 45 passed (45)
 bash scripts/deploy-guard.test.sh   deploy-guard.test: 430 passed, 0 failed
 scripts/deploy-guard     deploy-guard: ok (2 wrangler config(s))
 scripts/ci-local (head 3940e03): PASS 1,2,4,5,6,7,8,9,10; N/A 3 (bash 3.x, macOS opt-in)
