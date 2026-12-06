@@ -9,3 +9,6 @@ experiments/*/private/
 .env*
 .wrangler/
 node_modules/
+
+# OpenTofu working directory (providers; written by init)
+.terraform/

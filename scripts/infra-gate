@@ -1,0 +1,500 @@
+#!/usr/bin/env bash
+# The gate between 'tofu plan' and 'tofu apply' (R-0004 §8.4; FDN-019, FDN-020).
+# Only .github/workflows/infra.yml applies a plan, and only after this passes.
+# Anything it cannot read or does not understand is a rejection. It prints
+# addresses, actions and attribute names, never attribute values.
+# Needs jq, awk, and curl for 'r0b'.
+# jq variables in single quotes are meant literally.
+# shellcheck disable=SC2016
+set -u
+set -o pipefail
+
+API=https://api.cloudflare.com/client/v4
+
+# APPROVED-BEGIN
+# The only targets CI may look up or import, pinned apart from inventory.json:
+# the provider reads an import target while planning, before any plan rule runs,
+# so an edit to the inventory and the HCL together must not be enough. Changing
+# this list is a change of what CI may read, and needs the founder's approval
+# (T-0021 contract, "Changes").
+APPROVED_ACCOUNT=90528c07259eef641944362705203ac4
+# ADDRESS=IMPORT_ID, one per line.
+APPROVED_IMPORTS='
+cloudflare_worker.api=90528c07259eef641944362705203ac4/f2eda54220aa48578a0be2d9e2aa99de
+cloudflare_worker.view=90528c07259eef641944362705203ac4/f5e88f264d8b4041bd70e6d4c1c17e85
+'
+# Zone ids DNS entries may name; none until the DNS records are added.
+APPROVED_ZONES=''
+# APPROVED-END
+
+usage() {
+  cat <<'EOF'
+Usage:
+  infra-gate schema INVENTORY
+      Check infra/inventory.json.
+  infra-gate r0a INVENTORY INFRA_DIR
+      Before planning: every import block matches the inventory exactly.
+  infra-gate r0b INVENTORY LISTING_OUT
+      List what a pending create could collide with (needs CLOUDFLARE_API_TOKEN).
+  infra-gate plan INVENTORY STATE_JSON PLAN_JSON LISTING [--allow-replace=ADDRESS:REASON]
+      Judge 'tofu show -json PLAN'. STATE_JSON is 'tofu show -json' (the current
+      state): no managed resource means adopt mode, otherwise change mode.
+      The workflow never passes --allow-replace.
+
+Exit codes: 0 pass, 1 rejected or unreadable, 2 usage error
+EOF
+}
+
+die_usage() {
+  usage >&2
+  exit 2
+}
+
+reject() {
+  echo "infra-gate: REJECT: $*"
+  exit 1
+}
+
+command -v jq >/dev/null 2>&1 || reject "jq not found"
+
+# one_document FILE: the file holds exactly one JSON object.
+one_document() {
+  [ -f "$1" ] || reject "cannot read $1"
+  jq -es 'length == 1 and (.[0] | type) == "object"' "$1" >/dev/null 2>&1 ||
+    reject "$1 is not exactly one JSON object"
+}
+
+# --- inventory schema ---
+
+SCHEMA='
+def identity_attrs: {
+  cloudflare_worker: ["account_id", "name"],
+  cloudflare_dns_record: ["name", "type", "zone_id"],
+  cloudflare_workers_custom_domain: ["account_id", "environment", "hostname", "service", "zone_id"]
+};
+def hex32: type == "string" and test("\\A[0-9a-f]{32}\\z");
+def kind: split(".")[0];
+def parent($type; $identity): if $type == "cloudflare_dns_record" then $identity.zone_id else $identity.account_id end;
+def entry_problems($address; $e):
+  ($address | kind) as $type
+  | if ($address | test("\\A[a-z_]+\\.[a-z][a-z0-9_]*\\z") | not) or (identity_attrs[$type] == null)
+    then "\($address): unknown address or resource type"
+    elif ($e | type) != "object" then "\($address): not an object"
+    elif ($e | keys) != ["identity", "import_id", "state_id"] and (($e | keys) != ["identity", "pending"] or $e.pending != true)
+    then "\($address): needs either import_id, state_id and identity, or pending: true and identity (never both, never neither)"
+    elif ($e.identity | type) != "object" or ($e.identity | keys) != identity_attrs[$type]
+    then "\($address): identity must have exactly \(identity_attrs[$type] | join(", "))"
+    elif ([$e.identity[] | type == "string" and . != ""] | all | not)
+    then "\($address): identity values must be non-empty strings"
+    else
+      (if $e.identity | has("account_id") then
+         if $e.identity.account_id | hex32 then empty else "\($address): account_id is not a 32-digit hex id (placeholder?)" end
+       else empty end),
+      (if $e.identity | has("zone_id") then
+         if $e.identity.zone_id | hex32 then empty else "\($address): zone_id is not a 32-digit hex id (placeholder?)" end
+       else empty end),
+      (if $type == "cloudflare_worker" and ($e.identity.name | startswith("spectral-") | not)
+       then "\($address): name lacks the spectral- prefix" else empty end),
+      (if $type == "cloudflare_dns_record" and ($e.identity.type | test("\\A[A-Z][A-Z0-9]*\\z") | not)
+       then "\($address): type must be an upper-case record type" else empty end),
+      (if $type == "cloudflare_dns_record" and ($e.identity.name | test("\\A([a-z0-9_-]+\\.)*speck\\.page\\z") | not)
+       then "\($address): name is not in speck.page" else empty end),
+      (if $e.pending == true then empty
+       else
+         (if ($e.state_id | type) == "string" and ($e.state_id | test(if $type == "cloudflare_workers_custom_domain" then "\\A[0-9a-f-]{32,}\\z" else "\\A[0-9a-f]{32}\\z" end))
+          then empty else "\($address): state_id is not an id (placeholder?)" end),
+         (if $e.import_id == "\(parent($type; $e.identity))/\($e.state_id)"
+          then empty else "\($address): import_id must be <account or zone id>/<state_id>" end)
+       end)
+    end;
+def duplicates(f): [.[] | f | select(. != null)] | group_by(.) | map(select(length > 1)) | length > 0;
+def inventory_problems:
+  if type != "object" or length == 0 then "the inventory must be a non-empty object"
+  else
+    (to_entries[] | entry_problems(.key; .value)),
+    (if [.[] | objects | .identity | objects | .account_id | strings] | unique | length > 1
+     then "entries name more than one account" else empty end),
+    (if duplicates(.state_id?) or duplicates(.import_id?) then "two entries share a state_id or import_id" else empty end),
+    (if [to_entries[] | [(.key | kind), .value.identity?]] | group_by(.) | map(select(length > 1)) | length > 0
+     then "two entries share an identity" else empty end)
+  end;
+'
+
+APPROVAL='
+def words: [splits("[ \n]+") | select(. != "")];
+def listed($list): . as $x | any($list[]; . == $x);
+($imports | words) as $ok_imports | ($zones | words) as $ok_zones
+| to_entries[] | .key as $a | .value as $e
+| (if ($e.identity | has("account_id")) and $e.identity.account_id != $account
+   then "\($a): account_id is not the approved account" else empty end),
+  (if ($e.identity | has("zone_id")) and ($e.identity.zone_id | listed($ok_zones) | not)
+   then "\($a): zone_id is not an approved zone" else empty end),
+  (if $e.pending != true and ("\($a)=\($e.import_id)" | listed($ok_imports) | not)
+   then "\($a): import_id is not on the approved list" else empty end)
+'
+
+# reject_all TAG PROBLEMS: rejects with one line per problem, if there are any.
+reject_all() {
+  local line
+  [ -n "$2" ] || return 0
+  while IFS= read -r line; do echo "infra-gate: REJECT: [$1] $line"; done <<<"$2"
+  exit 1
+}
+
+# check_schema INVENTORY: well formed, and naming only approved targets.
+check_schema() {
+  local problems
+  one_document "$1"
+  problems=$(jq -r "$SCHEMA inventory_problems" "$1") || reject "[schema] cannot check $1"
+  reject_all schema "$problems"
+  problems=$(jq -r --arg account "$APPROVED_ACCOUNT" --arg imports "$APPROVED_IMPORTS" \
+    --arg zones "$APPROVED_ZONES" "$APPROVAL" "$1") || reject "[approved] cannot check $1"
+  reject_all approved "$problems"
+}
+
+# --- R0a: import blocks against the inventory, before 'tofu plan' ---
+
+# import_pairs FILE: prints "ADDRESS<TAB>ID" for each import block. Only the
+# canonical four-line block is understood; any other use of the word fails.
+import_pairs() {
+  awk '
+    function bad(why) { printf "%s:%d: %s\n", FILENAME, NR, why > "/dev/stderr"; failed = 1; exit 1 }
+    index($0, "/*") || index($0, "<<") { bad("block comments and heredocs are not allowed") }
+    /^[ \t]*(#|\/\/)/ { next }
+    state == 0 && $0 == "import {" { state = 1; next }
+    state == 1 { if ($0 !~ /^  to += [a-z_]+\.[a-z0-9_]+$/) bad("expected: to = ADDRESS"); to = $3; state = 2; next }
+    state == 2 {
+      if ($0 !~ /^  id += "[^"\\]*"$/) bad("expected: id = \"ID\"")
+      id = $0; sub(/^[^"]*"/, "", id); sub(/"$/, "", id); state = 3; next
+    }
+    state == 3 { if ($0 != "}") bad("expected: }"); print to "\t" id; state = 0; next }
+    /(^|[^A-Za-z0-9_])import([^A-Za-z0-9_]|$)/ { bad("unrecognised use of import") }
+    END { if (!failed && state != 0) { print FILENAME ": unterminated import block" > "/dev/stderr"; exit 1 } }
+  ' "$1"
+}
+
+check_r0a() {
+  local inventory=$1 dir=$2 f pairs='' out problems
+  check_schema "$inventory"
+  [ -d "$dir" ] || reject "[r0a] $dir is not a directory"
+  for f in "$dir"/*.tofu "$dir"/*.json "$dir"/.*.tf "$dir"/.*.tofu; do
+    [ -e "$f" ] || continue
+    case ${f##*/} in
+      inventory.json) ;;
+      *) reject "[r0a] $f: only .tf files may configure OpenTofu" ;;
+    esac
+  done
+  for f in "$dir"/*.tf; do
+    [ -f "$f" ] || reject "[r0a] no .tf files in $dir"
+    out=$(import_pairs "$f") || reject "[r0a] cannot read the import blocks of $f"
+    [ -z "$out" ] || pairs+=$out$'\n'
+  done
+  problems=$(jq -rn --slurpfile inv "$inventory" --arg pairs "$pairs" '
+    $inv[0] as $inv
+    | [$pairs | split("\n")[] | select(. != "") | split("\t") | {to: .[0], id: .[1]}] as $blocks
+    | ($blocks[] | . as $b
+       | if $inv[$b.to] == null then "import targets \($b.to), which is not in the inventory"
+         elif $inv[$b.to].pending == true then "import targets the pending address \($b.to)"
+         elif $inv[$b.to].import_id != $b.id then "\($b.to): import id differs from the inventory import_id"
+         else empty end),
+      ($blocks | group_by(.to)[] | select(length > 1) | "\(.[0].to): more than one import block"),
+      ($inv | to_entries[] | select(.value.pending != true) | .key as $a
+       | select([$blocks[] | select(.to == $a)] | length == 0) | "\($a): has no import block")
+  ') || reject "[r0a] cannot compare the import blocks"
+  reject_all r0a "$problems"
+  echo "infra-gate: r0a ok"
+}
+
+# --- the listing's schema ---
+
+# "No collision" is only proof of absence if every row can be compared, so a
+# listing is used only if all of it has exactly this shape. R0b checks it before
+# publishing a listing, and the gate again before reading one:
+#   {account_id, workers: [{id, name}, ...at least one], dns: {zone_id: [{name, type}]},
+#    domains?: [{hostname}]}
+# DNS names must be fully qualified (a relative one would never match).
+LISTING='
+# Every string is first held to printable ASCII, by code point and not by a
+# pattern. A name is then matched after ascii_downcase, exactly as rule 6
+# compares it; a type and a zone id are compared as they are. Never match
+# case-insensitively: that admits characters (a long s, the Kelvin sign) which
+# ascii_downcase leaves alone, so such a name would never collide.
+def ascii: type == "string" and . != "" and all(explode[]; . >= 33 and . <= 126);
+def exact($re): ascii and test($re);
+def folded($re): ascii and (ascii_downcase | test($re));
+# (A parameter named "keys" would shadow the builtin and compare with itself.)
+def shaped($want): type == "object" and keys == $want;
+def worker_row: shaped(["id", "name"]) and (.id | ascii) and (.name | folded("\\A[a-z0-9_-]+\\z"));
+def record_row: shaped(["name", "type"]) and (.name | folded("\\A([a-z0-9_*-]+\\.)*speck\\.page\\.?\\z"))
+  and (.type | exact("\\A[A-Z][A-Z0-9]*\\z"));
+def domain_row: shaped(["hostname"]) and (.hostname | ascii);
+def rows(f): type == "array" and all(.[]; f);
+if type != "object" or (keys - ["domains"]) != ["account_id", "dns", "workers"]
+then "needs exactly account_id, workers and dns (and optionally domains)"
+else
+  (if .account_id == $account then empty else "account_id is not the approved account" end),
+  (if (.workers | rows(worker_row)) and (.workers | length) > 0 then
+     if [.workers[].id] | length == (unique | length) then empty else "workers: repeated id" end
+   else "workers: needs at least one row, each exactly a non-empty id and name" end),
+  (if (.dns | type) == "object"
+      and all(.dns | to_entries[]; (.key | exact("\\A[0-9a-f]{32}\\z")) and (.value | rows(record_row)))
+   then empty else "dns: needs zone ids, each with rows of exactly a full name in speck.page and a type" end),
+  (if has("domains") and (.domains | rows(domain_row) | not)
+   then "domains: needs rows of exactly a non-empty hostname" else empty end)
+end
+'
+
+# check_listing JSON_TEXT
+check_listing() {
+  local problems
+  problems=$(jq -rs --arg account "$APPROVED_ACCOUNT" \
+    'if length != 1 then "not exactly one JSON document" else .[0] | '"$LISTING"' end' <<<"$1" 2>/dev/null) ||
+    reject "[listing] not an R0b listing: cannot check it"
+  [ -z "$problems" ] || reject "[listing] not an R0b listing: ${problems//$'\n'/; }"
+}
+
+# --- R0b: the live listing. Any failure rejects; nothing is assumed absent. ---
+
+# list_all PATH: every element of a paginated Cloudflare list, as one array.
+list_all() {
+  local path=$1 page=1 out status body all='[]' got total first=''
+  while [ "$page" -le 100 ]; do
+    # The token reaches curl on stdin, never on its command line.
+    out=$(printf 'header = "Authorization: Bearer %s"\n' "$CLOUDFLARE_API_TOKEN" |
+      curl -q --config - --silent --show-error --max-time 30 --proto '=https' \
+        -w '\n%{http_code}' "$API/$path?per_page=100&page=$page") || {
+      echo "listing ${path##*/}: no answer" >&2
+      return 1
+    }
+    status=${out##*$'\n'}
+    body=${out%$'\n'*}
+    [ "$status" = 200 ] || {
+      echo "listing ${path##*/}: HTTP $status" >&2
+      return 1
+    }
+    total=$(jq -rs 'if length == 1 and .[0].success == true and (.[0].result | type) == "array"
+      and (.[0].result_info.total_count | type) == "number" then .[0].result_info.total_count
+      else error("bad") end' <<<"$body" 2>/dev/null) || {
+      echo "listing ${path##*/}: unexpected answer (needs success, result and result_info.total_count)" >&2
+      return 1
+    }
+    [ -n "$first" ] || first=$total
+    [ "$total" = "$first" ] || {
+      echo "listing ${path##*/}: total_count changed between pages" >&2
+      return 1
+    }
+    all=$(jq -c --argjson all "$all" '$all + .result' <<<"$body") || return 1
+    # total_count says something only about distinct objects: overlapping pages
+    # would reach it while others are never seen.
+    jq -e 'map(.id) as $ids | all($ids[]; type == "string" and test("\\A[!-~]+\\z"))
+      and ($ids | length) == ($ids | unique | length)' <<<"$all" >/dev/null 2>&1 || {
+      echo "listing ${path##*/}: repeated or missing ids (overlapping pages)" >&2
+      return 1
+    }
+    got=$(jq 'length' <<<"$all") || return 1
+    if [ "$got" -eq "$total" ]; then
+      printf '%s\n' "$all"
+      return 0
+    fi
+    [ "$got" -lt "$total" ] && [ "$(jq '.result | length' <<<"$body")" -gt 0 ] || {
+      echo "listing ${path##*/}: incomplete list" >&2
+      return 1
+    }
+    page=$((page + 1))
+  done
+  echo "listing ${path##*/}: too many pages" >&2
+  return 1
+}
+
+check_r0b() {
+  local inventory=$1 out=$2 account workers zones zone records listing dns='{}'
+  rm -f -- "$out" || reject "[r0b] cannot remove an old listing"
+  check_schema "$inventory"
+  command -v curl >/dev/null 2>&1 || reject "[r0b] curl not found"
+  [[ ${CLOUDFLARE_API_TOKEN-} =~ ^[A-Za-z0-9_-]+$ ]] || reject "[r0b] CLOUDFLARE_API_TOKEN is not set (or is not a token)"
+  account=$(jq -r '[.[].identity.account_id | strings] | unique | if length == 1 then .[0] else error("account") end' \
+    "$inventory") || reject "[r0b] the inventory names no single account"
+  workers=$(list_all "accounts/$account/workers/workers") || reject "[r0b] cannot list the account's Workers"
+  zones=$(jq -r '[to_entries[] | select(.key | startswith("cloudflare_dns_record.")) | .value.identity.zone_id] | unique[]' \
+    "$inventory") || reject "[r0b] cannot read the zones"
+  for zone in $zones; do
+    records=$(list_all "zones/$zone/dns_records") || reject "[r0b] cannot list DNS records"
+    dns=$(jq -c --arg z "$zone" --argjson r "$records" '.[$z] = [$r[] | {name, type}]' <<<"$dns") ||
+      reject "[r0b] unexpected DNS record"
+  done
+  listing=$(jq -n --arg a "$account" --argjson w "$workers" --argjson dns "$dns" \
+    '{account_id: $a, workers: [$w[] | {id, name}], dns: $dns}') || reject "[r0b] cannot build the listing"
+  # Written only once every row has been checked.
+  check_listing "$listing"
+  printf '%s\n' "$listing" >"$out" || reject "[r0b] cannot write the listing"
+  echo "infra-gate: r0b ok"
+}
+
+# --- the plan rules (R-0004 §8.4) ---
+
+RULES='
+def one_of($list): . as $x | any($list[]; . == $x);
+def resources($where):
+  if . == null then []
+  elif (.root_module | type) != "object" or (.root_module | has("child_modules")) then error("\($where): unexpected shape")
+  else .root_module.resources // [] | if type == "array" then . else error("\($where): unexpected shape") end
+  end;
+
+$inv[0] as $inv | $state[0] as $state | $plan[0] as $plan | $listing[0] as $listing
+| (if ($state.format_version | type) == "string" and ($state.format_version | startswith("1."))
+      and (($state | keys) - ["checks", "format_version", "terraform_version", "values"]) == []
+   then $state.values | resources("state") else error("state: not the output of tofu show -json") end) as $current
+| (if ($current | length) == 0 then "adopt" else "change" end) as $mode
+| (if ($plan.format_version | type) == "string" and ($plan.format_version | startswith("1."))
+      and ($plan.resource_changes | type) == "array"
+   then $plan.resource_changes else error("plan: not a tofu show -json plan with resource_changes") end) as $changes
+| ($plan.prior_state.values | resources("prior_state")) as $prior
+| ($override != "") as $overriding
+| [["delete", "create"], ["create", "delete"]] as $replacements
+
+# one change -> {address, actions, importing, changed, problems}
+| def judge:
+    . as $rc
+    | .address as $a
+    | $inv[$a] as $e
+    | .change as $c
+    | $c.actions as $acts
+    | ($c | has("importing")) as $importing
+    | ($mode == "change" and $overriding and $a == $override and ($acts | one_of($replacements))) as $overridden
+    | ($a | split(".")[0]) as $type
+    | def unknown($k): ($c.after_unknown // {}) | if type == "object" then (.[$k] // false) != false else . != false end;
+    {address: $a, actions: $acts, importing: $importing,
+     changed: (if ($c.before | type) == "object" and ($c.after | type) == "object"
+               then [($c.before + $c.after | keys[]) | select($c.before[.] != $c.after[.])] else [] end),
+     problems: [
+       (if ($acts | one_of([["no-op"], ["update"], ["create"]])) or $overridden then empty
+        else "[rule1] actions \($acts | tojson) are not allowed" end),
+       (if $e == null then "[rule2] address is not in the inventory"
+        else
+          (if $rc.mode == "managed" then empty else "[rule2] mode is not managed" end),
+          (if $rc.provider_name == "registry.opentofu.org/cloudflare/cloudflare" then empty
+           else "[rule2] provider is not cloudflare/cloudflare" end),
+          (if $rc | has("previous_address") then "[rule2] state moves (previous_address) are not allowed" else empty end),
+          (if ($rc | has("deposed") or has("index") or has("module_address")) or "\($rc.type).\($rc.name)" != $a
+           then "[rule2] deposed, indexed, module or mislabelled object" else empty end),
+
+          (if $importing then
+             (if $e.import_id != null and $c.importing.id == $e.import_id then empty
+              else "[rule3] importing.id is not the inventory import_id" end),
+             (if (unknown("id") | not) and $c.after.id != null and $c.after.id == $e.state_id then empty
+              else "[rule3] the imported id (after.id) is unknown or is not the inventory state_id" end),
+             (if $acts == ["no-op"] then empty else "[rule3] an import must be a no-op" end)
+           else empty end),
+
+          (if $e.state_id != null and $acts != ["create"] then
+             (if $c.before.id == $e.state_id then empty else "[rule4] before.id is not the inventory state_id" end),
+             (if ($acts | one_of([["no-op"], ["update"]])) and (unknown("id") | not) and $c.after.id != $e.state_id
+              then "[rule4] after.id is not the inventory state_id" else empty end)
+           else empty end),
+
+          ($e.identity | to_entries[] | .key as $k | .value as $v
+           | (if $acts != ["create"] and $c.before[$k] != $v then "[rule5] before.\($k) differs from the inventory identity" else empty end),
+             (if unknown($k) then "[rule5] after.\($k) is unknown"
+              elif $c.after[$k] != $v then "[rule5] after.\($k) differs from the inventory identity"
+              else empty end)),
+
+          (if $acts == ["create"] then
+             (if $e.pending == true then empty else "[rule6] create for an address that is not pending" end),
+             (if any(($prior + $current)[]; .address == $a) then "[rule6] the address already exists in state" else empty end),
+             (if $type == "cloudflare_worker" then
+                if $listing.account_id != $e.identity.account_id then "[rule6] the listing is for another account"
+                elif any($listing.workers[]; (.name | ascii_downcase) == ($e.identity.name | ascii_downcase)) then "[rule6] a Worker with this name already exists"
+                else empty end
+              elif $type == "cloudflare_dns_record" then
+                ($listing.dns[$e.identity.zone_id]) as $records
+                | if ($records | type) != "array" then "[rule6] the zone was not listed"
+                  elif any($records[]; (.name | ascii_downcase | rtrimstr(".")) == ($e.identity.name | ascii_downcase)
+                       and .type == $e.identity.type) then "[rule6] a DNS record with this name and type already exists"
+                  else empty end
+              elif ($listing.domains | type) != "array" then "[rule6] Custom Domains were not listed"
+              elif any($listing.domains[]; (.hostname | ascii_downcase | rtrimstr(".")) == ($e.identity.hostname | ascii_downcase))
+              then "[rule6] the hostname is already attached"
+              else empty end)
+           else empty end)
+        end),
+       (if $mode == "adopt" and (($importing | not) or $acts != ["no-op"])
+        then "[rule7] adopt mode allows only imports that are exactly no-op" else empty end)
+     ]};
+
+[$changes[] | judge] as $rows
+| [ (if $plan.errored == true then "[plan] the plan is marked errored" else empty end),
+    (if ($plan.deferred_changes // []) != [] then "[plan] the plan has deferred changes" else empty end),
+    ($rows | group_by(.address)[] | select(length > 1) | "[rule2] \(.[0].address | tojson) appears more than once"),
+    (($inv | keys)[] | . as $a | select(any($rows[]; .address == $a) | not)
+     | "[plan] \($a) is in the inventory but not in the plan"),
+    ($current[] | . as $r
+     | if $inv[$r.address].state_id != null and $r.mode == "managed" and $r.values.id == $inv[$r.address].state_id
+          and ($r | has("deposed_key") | not)
+       then empty
+       # A pending create that was applied before its id reached the inventory.
+       else "[state] \($r.address | tojson) in state does not match an inventory state_id" end),
+    # The token must see the Workers we know exist, or "absent" means nothing.
+    ($inv | to_entries[] | select(.key | startswith("cloudflare_worker.")) | select(.value.state_id != null) | .value as $e
+     | select(any($listing.workers[]; .id == $e.state_id and .name == $e.identity.name) | not)
+     | "[r0b] the listing lacks the existing Worker \($e.identity.name)"),
+    (if $overriding and $mode == "adopt" then "[rule9] --allow-replace is not available in adopt mode" else empty end),
+    (if $overriding and $mode == "change"
+        and (any($rows[]; .address == $override and (.actions | one_of($replacements))) | not)
+     then "[rule9] --allow-replace names an address that is not being replaced" else empty end)
+  ] as $global
+| (($global | length) == 0 and all($rows[]; .problems == [])) as $ok
+| (if $ok then "PASS" else "REJECT" end),
+  "### infra-gate: \(if $ok then "PASS" else "REJECT" end) (\($mode) mode)",
+  "",
+  "| Address | Actions | Import | Changed attributes | Verdict |",
+  "| --- | --- | --- | --- | --- |",
+  ($rows[] | "| \(.address) | \(.actions | tojson) | \(if .importing then "yes" else "no" end) | \(.changed | join(", ")) | \(if .problems == [] then "ok" else "REJECT" end) |"),
+  "",
+  (if $overriding then "Override: --allow-replace=\($override): \($reason)" else empty end),
+  ($rows[] | .address as $a | .problems[] | "- REJECT \($a): \(.)"),
+  ($global[] | "- REJECT \(.)")
+'
+
+check_plan() {
+  local inventory=$1 state=$2 plan=$3 listing=$4 override=${5-} address='' reason='' out
+  if [ -n "$override" ]; then
+    [[ $override =~ ^--allow-replace=([A-Za-z0-9_.]+):(.+)$ ]] || die_usage
+    address=${BASH_REMATCH[1]}
+    reason=${BASH_REMATCH[2]}
+  fi
+  check_schema "$inventory"
+  one_document "$state"
+  one_document "$plan"
+  [ -f "$listing" ] || reject "[r0b] there is no live listing: R0b did not succeed"
+  one_document "$listing"
+  check_listing "$(cat -- "$listing")"
+  out=$(jq -rn --slurpfile inv "$inventory" --slurpfile state "$state" --slurpfile plan "$plan" \
+    --slurpfile listing "$listing" --arg override "$address" --arg reason "$reason" "$RULES" 2>&1) ||
+    reject "cannot judge the plan: ${out%%$'\n'*}"
+  printf '%s\n' "${out#*$'\n'}"
+  # Only an explicit PASS passes.
+  [ "${out%%$'\n'*}" = PASS ]
+}
+
+case ${1-} in
+  schema)
+    [ $# -eq 2 ] || die_usage
+    check_schema "$2"
+    echo "infra-gate: inventory ok"
+    ;;
+  r0a)
+    [ $# -eq 3 ] || die_usage
+    check_r0a "$2" "$3"
+    ;;
+  r0b)
+    [ $# -eq 3 ] || die_usage
+    check_r0b "$2" "$3"
+    ;;
+  plan)
+    [ $# -eq 5 ] || [ $# -eq 6 ] || die_usage
+    shift
+    check_plan "$@" || exit 1
+    ;;
+  -h | --help) usage ;;
+  *) die_usage ;;
+esac

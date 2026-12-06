@@ -271,6 +271,20 @@ parse_workflows() {
   return "$status"
 }
 
+infra_present() {
+  [ -e infra/versions.tf ] || [ -e infra/inventory.json ] || [ -e .github/workflows/infra.yml ]
+}
+
+# Credential-free validation only (R-0004 H1): never plan, apply, import or state.
+tofu_checks() {
+  command -v tofu >/dev/null 2>&1 || {
+    echo "tofu not found on PATH (install: brew install opentofu; CI: scripts/infra-install-tofu)"
+    return 1
+  }
+  (cd infra && tofu fmt -check -diff && tofu init -backend=false -input=false -lockfile=readonly -no-color &&
+    tofu validate -no-color)
+}
+
 node_checks() {
   command -v npm >/dev/null 2>&1 || {
     echo "npm not found on PATH (install the Node.js version in .nvmrc)"
@@ -303,6 +317,14 @@ if workflows_present; then
 else
   echo
   record N/A "8 workflow YAML"
+fi
+if infra_present; then
+  step "9 infra guard" bash scripts/infra-guard
+  step "10 OpenTofu (fmt, init -backend=false, validate)" tofu_checks
+else
+  echo
+  record N/A "9 infra guard"
+  record N/A "10 OpenTofu (fmt, init -backend=false, validate)"
 fi
 
 echo

@@ -9,6 +9,7 @@
 set -u
 
 [ $# -le 1 ] || { echo "usage: deploy-guard [REPOSITORY_ROOT]" >&2; exit 2; }
+HERE=$(cd "$(dirname "$0")" && pwd) || exit 2
 cd "${1:-.}" || exit 2
 ROOT=$(pwd -P)
 command -v jq >/dev/null 2>&1 || { echo "deploy-guard: jq not found"; exit 1; }
@@ -248,6 +249,16 @@ check_time_budget() {
     fail "$f" "time budget: steps through smoke plus rollback cap $total min, plus $MARGIN_MINUTES min margin, exceeds the job's $job min"
 }
 
+# OpenTofu: infra-guard holds the shape of infra.yml, the only workflow that may
+# run it, and refuses it in every other workflow (T-0021).
+check_tofu() {
+  local out
+  out=$("$BASH" "$HERE/infra-guard" --workflow "$1" 2>&1) || {
+    printf '%s\n' "$out"
+    status=1
+  }
+}
+
 # Other workflows get no environment, secret or deploy command at all.
 check_other_workflow() {
   local f=$1 word
@@ -270,8 +281,11 @@ check_workflows() {
       seen=1
       check_deploy_workflow "$f"
       check_time_budget "$f"
+    elif [ "$f" = .github/workflows/infra.yml ]; then
+      check_tofu "$f"
     else
       check_other_workflow "$f"
+      check_tofu "$f"
     fi
   done
   [ "$seen" -eq 1 ] || fail .github/workflows/deploy.yml "missing"
