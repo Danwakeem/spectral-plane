@@ -29,7 +29,7 @@ deployed() {
 # that smoke does not trust either Worker's config (R-0003 Task D). view: where
 # the viewer is reached, which is that origin when deployed.
 view_origin=https://speck.page
-# Seconds, in total, to wait for a viewer version still being replaced
+# Seconds the readiness gate waits for a viewer version still being replaced
 # (overridable in loopback tests only).
 stale_budget=60
 if [ -n "${SMOKE_LOCAL_URL-}" ]; then
@@ -271,35 +271,6 @@ judge_artifact() {
   echo "smoke: ok: $1: 200, published bytes, header set"
 }
 
-# A deploy takes a moment to reach every request. The one answer waited for is
-# the previous viewer version's: the expected status and the whole header set,
-# except that Cache-Control lacks no-transform. All such waits share one
-# deadline, set by the first.
-previous_version() {
-  local line
-  for line in "${security_headers[@]}"; do
-    header_matches "${line/%, no-transform/}" || return 1
-  done
-}
-stale_deadline=''
-# view_current LABEL STATUS BYTES PATH [curl args...]: view_request until the
-# answer is not the previous version's. A previous version's answer must also be
-# exactly BYTES (a file) to be waited for, unless BYTES is -. The response judged
-# is the one that ended the wait, never a later one.
-view_current() {
-  local label=$1 code=$2 bytes=$3 path=$4
-  shift 4
-  while :; do
-    view_request "$label" "$path" "$@"
-    { [ "$status" = "$code" ] && previous_version; } || break
-    [ "$bytes" = - ] || cmp -s "$tmp/body" "$bytes" || break
-    [ -n "$stale_deadline" ] || stale_deadline=$((SECONDS + stale_budget))
-    [ "$SECONDS" -lt "$stale_deadline" ] ||
-      die "$label: Cache-Control still lacks no-transform after the $stale_budget s stale budget"
-    sleep "${SMOKE_RETRY_SECONDS:-3}"
-  done
-}
-
 # What Chromium sends on a navigation. Cloudflare rewrites a page for such a
 # request and not for curl's own: Accept naming text/html is what triggered it
 # (T-0026).
@@ -312,20 +283,48 @@ navigation=(
   -H 'Sec-Fetch-User: ?1'
 )
 
-view_current "view HTTP publish" 200 "$tmp/want-http" "$http_path"
+# The readiness gate (T-0026). A deploy takes a moment to reach every request, so
+# before judging the viewer, poll one plain view until 3 answers in a row come
+# from the new version. The one answer waited for is the previous version's:
+# right in every way, except that Cache-Control is plain no-store. Anything else
+# fails at once. Nothing after the gate waits or asks again.
+previous_version() {
+  local line
+  for line in "${security_headers[@]}"; do
+    header_matches "${line/%, no-transform/}" || return 1
+  done
+}
+ready=0
+deadline=$((SECONDS + stale_budget))
+while [ "$ready" -lt 3 ]; do
+  view_request "viewer ready" "$http_path"
+  want "viewer ready" 200
+  cmp -s "$tmp/body" "$tmp/want-http" || die "viewer ready: body differs from the published bytes"
+  if previous_version; then
+    ready=0
+    [ "$SECONDS" -lt "$deadline" ] ||
+      die "viewer ready: no 3 responses in a row with no-transform within the $stale_budget s stale budget"
+  else
+    view_headers "viewer ready"
+    ready=$((ready + 1))
+  fi
+  [ "$ready" -ge 3 ] || sleep "${SMOKE_RETRY_SECONDS:-3}"
+done
+echo "smoke: ok: viewer ready"
+
+view_request "view HTTP publish" "$http_path"
 judge_artifact "view HTTP publish" "$tmp/want-http"
-# The previous version's page may arrive altered, so its bytes are not compared.
-view_current "view as a browser" 200 - "$http_path" "${navigation[@]}"
+view_request "view as a browser" "$http_path" "${navigation[@]}"
 judge_artifact "view as a browser" "$tmp/want-http" ": the page was altered on the way"
-view_current "view MCP publish" 200 "$tmp/want-mcp" "$mcp_path"
+view_request "view MCP publish" "$mcp_path"
 judge_artifact "view MCP publish" "$tmp/want-mcp"
 
-view_current "view HEAD" 200 - "$http_path" --head
+view_request "view HEAD" "$http_path" --head
 want "view HEAD" 200
 view_headers "view HEAD"
 echo "smoke: ok: view HEAD: 200, header set"
 
-view_current "view unknown link" 404 - /a/00000000000000000000000000
+view_request "view unknown link" /a/00000000000000000000000000
 want "view unknown link" 404
 view_headers "view unknown link"
 if grep -q 'smoke' "$tmp/body"; then die "view unknown link: body carries artifact bytes"; fi
@@ -346,12 +345,7 @@ no_location() {
   if grep -qiE '^location:' "$tmp/headers"; then die "$1: has a Location header"; fi
 }
 
-# The retries cover a previous version, without the file, still being served.
-for attempt in 1 2 3 4 5 6 7 8 9 10; do
-  view_request "sdk file" "$sdk_file"
-  [ "$status" = 200 ] && break
-  [ "$attempt" = 10 ] || sleep "${SMOKE_RETRY_SECONDS:-3}"
-done
+view_request "sdk file" "$sdk_file"
 want "sdk file" 200
 for line in "${sdk_headers[@]}"; do
   header_is "sdk file" "$line"
@@ -364,7 +358,7 @@ echo "smoke: ok: sdk file: 200, vendored bytes, _headers set"
 
 # sdk_missing LABEL PATH: the viewer's own 404, without CORS or a redirect.
 sdk_missing() {
-  view_current "$1" 404 - "$2"
+  view_request "$1" "$2"
   want "$1" 404
   view_headers "$1"
   if grep -qiE '^access-control-' "$tmp/headers" || sdk_only_header "$tmp/headers"; then

@@ -160,17 +160,17 @@ describe("scripts/smoke", () => {
   it.each([
     ...SECURITY.map((name) => [`no ${name}`, (r) => delete r.headers[name], `header ${name} is missing or differs`]),
     ...SECURITY.map((name) => [`a changed ${name}`, (r) => (r.headers[name] += "x"), `header ${name} is missing or differs`]),
-    ["a CSP naming the old workers.dev origin", (r) => (r.headers["content-security-policy"] = r.headers["content-security-policy"].replaceAll(ORIGIN, OLD_ORIGIN)), "view HTTP publish: header content-security-policy"],
+    ["a CSP naming the old workers.dev origin", (r) => (r.headers["content-security-policy"] = r.headers["content-security-policy"].replaceAll(ORIGIN, OLD_ORIGIN)), "viewer ready: header content-security-policy"],
     ["a CSP naming both origins", (r) => (r.headers["content-security-policy"] += ` ${OLD_ORIGIN}/_sdk/`), "header content-security-policy"],
     ["a CSP whose script-src alone names the old origin", (r) => (r.headers["content-security-policy"] = r.headers["content-security-policy"].replace(`script-src 'unsafe-inline' ${ORIGIN}/_sdk/`, `script-src 'unsafe-inline' ${OLD_ORIGIN}/_sdk/`)), "header content-security-policy"],
     ["a weaker CSP", (r) => (r.headers["content-security-policy"] = r.headers["content-security-policy"].replace("connect-src 'none'", "connect-src *")), "header content-security-policy"],
     ["a second Cache-Control line", (r) => (r.headers["cache-control"] = ["no-store", "public"]), "header cache-control"],
-    ["an ACAO header", (r) => (r.headers["access-control-allow-origin"] = "*"), "view HTTP publish: response carries a forbidden header"],
-    ["a cookie", (r) => (r.headers["set-cookie"] = "a=1"), "view HTTP publish: response carries a forbidden header"],
+    ["an ACAO header", (r) => (r.headers["access-control-allow-origin"] = "*"), "viewer ready: response carries a forbidden header"],
+    ["a cookie", (r) => (r.headers["set-cookie"] = "a=1"), "viewer ready: response carries a forbidden header"],
     ["a cookie on the 404 only", (r, q) => unknown(q) && (r.headers["set-cookie"] = "a=1"), "view unknown link: response carries a forbidden header"],
     ["changed bytes", (r, q) => q.method === "GET" && (r.body += " "), "body differs"],
-    ["a server error", (r) => (r.status = 500), "view HTTP publish: status 500"],
-    ["the placeholder Worker", (r) => Object.assign(r, { status: 200, headers: {}, body: "Hello World" }), "view HTTP publish: header content-security-policy"],
+    ["a server error", (r) => (r.status = 500), "viewer ready: status 500"],
+    ["the placeholder Worker", (r) => Object.assign(r, { status: 200, headers: {}, body: "Hello World" }), "viewer ready: body differs"],
     ["a HEAD without the headers", (r, q) => q.method === "HEAD" && delete r.headers["referrer-policy"], "view HEAD: header referrer-policy"],
     ["a 404 without the headers", (r, q) => unknown(q) && delete r.headers["x-robots-tag"], "view unknown link: header x-robots-tag"],
     ["an unknown link answering 200", (r, q) => unknown(q) && (r.status = 200), "view unknown link: status 200"],
@@ -206,8 +206,8 @@ describe("scripts/smoke", () => {
     expect(seen[0]).toMatchObject({ "sec-fetch-dest": "document", "sec-fetch-mode": "navigate", "sec-fetch-site": "none", "sec-fetch-user": "?1" });
   });
 
-  // A deploy takes a moment to reach every request. Smoke waits for one answer
-  // only, the previous version's (Cache-Control without no-transform), within one budget.
+  // A deploy takes a moment to reach every request. One gate, before any viewer
+  // check, waits for the previous version (right but for Cache-Control: no-store).
   /** Alters the responses to the first `times` matching requests, and counts them all. */
   const first = (times, matches, mutate) => {
     const seen = { count: 0 };
@@ -222,67 +222,122 @@ describe("scripts/smoke", () => {
   const oldLink = (r) => (r.body = r.body.replaceAll(ORIGIN, OLD_ORIGIN));
   const oldCache = (r) => (r.headers["cache-control"] = "no-store");
   const BUDGET = { SMOKE_LOCAL_STALE_SECONDS: "30" };
-  const spent = (label, seconds) => `smoke: FAIL: ${label}: Cache-Control still lacks no-transform after the ${seconds} s stale budget`;
-  const plain = (q) => isView(q) && !asBrowser(q);
-  // The second artifact a run views; each run has its own proxy server.
-  const httpViews = new WeakMap();
-  function isMcpView(q) {
-    if (!plain(q)) return false;
-    if (!httpViews.has(q.socket.server)) httpViews.set(q.socket.server, q.url);
-    return q.url !== httpViews.get(q.socket.server);
-  }
-  // Every request whose answer carries the viewer's header set; `total` is how
-  // often smoke asks for a match when none is stale.
-  const STALE = [
-    ["view HTTP publish", plain, oldCache, 2],
-    ["view as a browser", asBrowser, (r) => (oldCache(r), inject(r)), 1],
-    ["view MCP publish", isMcpView, oldCache, 1],
-    ["view HEAD", (q) => q.method === "HEAD", oldCache, 1],
-    ["view unknown link", unknown, oldCache, 1],
-    ["sdk encoded path", (q) => q.url.startsWith("/_sdk/%40"), oldCache, 1],
-    ["sdk unknown file", (q) => q.url === "/_sdk/unknown.js", oldCache, 1],
-  ];
+  const SPENT = (seconds) => `smoke: FAIL: viewer ready: no 3 responses in a row with no-transform within the ${seconds} s stale budget`;
+  /** Answers viewer response `n` (0-based) as the previous version where `old(n)`, and records each request. */
+  const versions = (old) => {
+    const seen = [];
+    const view = (r, q) => {
+      if (old(seen.length)) oldCache(r);
+      seen.push({ method: q.method, url: q.url, browser: asBrowser(q) });
+    };
+    return { seen, view };
+  };
 
-  it.each(STALE)("waits for the previous viewer version to stop answering: %s", async (_label, matches, mutate, total) => {
-    const seen = first(2, matches, mutate);
-    const { code, output } = await smokeAgainst({ view: seen.mutate }, BUDGET);
+  it.each([
+    ["at once", [], 3],
+    ["after two old answers", [0, 1], 5],
+    ["only after 3 new answers in a row", [0, 3], 7],
+    ["after an old answer that follows two new ones", [2], 6],
+  ])("opens the gate %s", async (_name, old, polls) => {
+    const { seen, view } = versions((n) => old.includes(n));
+    const { code, output } = await smokeAgainst({ view }, BUDGET);
+    expect(output).toContain("smoke: ok: viewer ready");
     expect(output).toContain("smoke: PASS");
     expect(code).toBe(0);
-    expect(seen.count).toBe(total + 2);
+    // The gate polls the plain view of the HTTP artifact and nothing else; the
+    // first check then asks for it once, and the browser view follows.
+    const http = { method: "GET", url: seen[0].url, browser: false };
+    expect(seen.slice(0, polls + 1)).toEqual(Array(polls + 1).fill(http));
+    expect(seen[polls + 1]).toEqual({ ...http, browser: true });
   });
 
-  it.each(STALE)("fails when the header still lacks no-transform past the budget: %s", async (label, matches, mutate) => {
-    const seen = first(Infinity, matches, mutate);
-    await expectFailure({ view: seen.mutate }, spent(label, 2), { SMOKE_LOCAL_STALE_SECONDS: "2", SMOKE_RETRY_SECONDS: "1" });
-    expect(seen.count).toBeGreaterThan(1);
-    expect(seen.count).toBeLessThan(5);
+  it.each([
+    ["every answer is old", () => true],
+    ["every third answer is old", (n) => n % 3 === 2],
+  ])("fails when the budget runs out while %s", async (_name, old) => {
+    const { seen, view } = versions(old);
+    await expectFailure({ view }, SPENT(2), { SMOKE_LOCAL_STALE_SECONDS: "2", SMOKE_RETRY_SECONDS: "1" });
+    expect(seen.length).toBeGreaterThan(1);
+    expect(seen.length).toBeLessThan(7);
+    expect(new Set(seen.map((q) => q.url)).size).toBe(1);
   }, 30_000);
 
-  // The first view is stale once, and its next answer takes longer than the whole
-  // budget, so nothing is left. With a budget of its own, the browser view would pass.
-  it("shares one budget between the waits", async () => {
-    let calls = 0;
-    const later = first(1, asBrowser, oldCache);
-    const view = async (r, q) => {
-      await later.mutate(r, q);
-      if (!plain(q)) return;
-      if (calls++ === 0) return oldCache(r);
-      if (calls === 2) await new Promise((resolve) => setTimeout(resolve, 3000));
-    };
-    await expectFailure({ view }, spent("view as a browser", 2), { SMOKE_LOCAL_STALE_SECONDS: "2" });
-    expect(later.count).toBe(1);
-  }, 30_000);
+  // Each is the previous version's answer with one more thing wrong, once.
+  it.each([
+    ["an altered body", (r) => (r.body += " "), "body differs from the published bytes"],
+    ["a cookie", (r) => (r.headers["set-cookie"] = "a=1"), "response carries a forbidden header"],
+    ["an ACAO header", (r) => (r.headers["access-control-allow-origin"] = "*"), "response carries a forbidden header"],
+    ["an SDK-only header", (r) => (r.headers["cross-origin-resource-policy"] = "cross-origin"), "response carries a forbidden header"],
+    ["status 503", (r) => (r.status = 503), "status 503, want 200"],
+    ["status 404", (r) => (r.status = 404), "status 404, want 200"],
+    ["another header missing", (r) => delete r.headers["referrer-policy"], "header referrer-policy is missing or differs"],
+  ].flatMap((row) => [0, 2].map((at) => [...row, at])))(
+    "does not wait for an old answer with %s (poll %#)",
+    async (_name, wrong, message, at) => {
+      let n = 0;
+      const view = (r) => {
+        if (n <= at) oldCache(r);
+        if (n++ === at) wrong(r);
+      };
+      await expectFailure({ view }, `smoke: FAIL: viewer ready: ${message}`, BUDGET);
+      expect(n).toBe(at + 1);
+    },
+  );
 
-  // Once the budget is used up, a page altered by the new version is still called altered.
-  it("fails on a browser view that is altered after the previous version is gone", async () => {
-    let calls = 0;
-    const view = (r, q) => {
-      if (!asBrowser(q)) return;
-      inject(r);
-      if (calls++ === 0) oldCache(r);
+  // After the gate every viewer request is asked once. Found by position (the
+  // request count test below pins the list), so that one added to smoke is covered.
+  const AFTER_GATE = [
+    "view HTTP publish",
+    "view as a browser",
+    "view MCP publish",
+    "view HEAD",
+    "view unknown link",
+    "sdk file",
+    "sdk encoded path",
+    "sdk unknown file",
+  ];
+  const WRONG = [
+    ["nothing else wrong", () => {}],
+    ["a cookie", (r) => (r.headers["set-cookie"] = "a=1")],
+    ["an ACAO header", (r) => (r.headers["access-control-allow-origin"] = "null")],
+    ["a Location", (r) => (r.headers.location = "/x")],
+    ["status 503", (r) => (r.status = 503)],
+    ["another body", (r) => (r.body = "<p>smoke mcp</p>")],
+  ];
+  /** Spoils viewer response `at` alone: every other one, a repeat included, is healthy. */
+  const spoil = (at, wrong) => {
+    const seen = { count: 0 };
+    seen.view = (r) => {
+      if (seen.count++ === at) wrong(r);
     };
-    await expectFailure({ view }, `smoke: FAIL: ${ALTERED}`, BUDGET);
-    expect(calls).toBe(2);
+    return seen;
+  };
+
+  it("asks the viewer 3 times for the gate and then once per check", async () => {
+    const seen = spoil(-1);
+    expect((await smokeAgainst({ view: seen.view })).code).toBe(0);
+    expect(seen.count).toBe(3 + AFTER_GATE.length);
+  });
+
+  it.each(AFTER_GATE.flatMap((label, i) => WRONG.map(([name, wrong]) => [label, name, 3 + i, wrong])))(
+    "judges %s once: old Cache-Control with %s fails",
+    async (label, _name, at, wrong) => {
+      const seen = spoil(at, (r) => (oldCache(r), wrong(r)));
+      await expectFailure({ view: seen.view }, `smoke: FAIL: ${label}: `, BUDGET);
+      expect(seen.count).toBe(at + 1);
+    },
+  );
+
+  // Review round 1: each of these passed, because the bad answer was retried away.
+  it.each([
+    ["an unknown link with artifact bytes", unknown, (r) => (r.body = "<p>smoke mcp</p>"), "view unknown link"],
+    ["a missing SDK path with ACAO", (q) => q.url === "/_sdk/unknown.js", (r) => (r.headers["access-control-allow-origin"] = "*"), "sdk unknown file"],
+    ["a missing SDK path with a Location", (q) => q.url === "/_sdk/unknown.js", (r) => (r.headers.location = "/x"), "sdk unknown file"],
+    ["an encoded SDK path with ACAO", (q) => q.url.startsWith("/_sdk/%40"), (r) => (r.headers["access-control-allow-origin"] = "*"), "sdk encoded path"],
+  ])("fails on %s and the old Cache-Control, although the next answer is healthy", async (_name, matches, wrong, label) => {
+    const seen = first(1, matches, (r) => (oldCache(r), wrong(r)));
+    await expectFailure({ view: seen.mutate }, `smoke: FAIL: ${label}: `, BUDGET);
+    expect(seen.count).toBe(1);
   });
 
   const json = (change) => (r) => {
@@ -298,8 +353,8 @@ describe("scripts/smoke", () => {
   const onThirdHost = (r) => (r.body = r.body.replaceAll(ORIGIN, "https://third.example"));
   const HTTP_BODY = "HTTP publish: unexpected response body";
   const MCP_BODY = "MCP publish_artifact: unexpected response body";
-  const VIEW_CSP = "view HTTP publish: header content-security-policy";
-  const VIEW_CACHE = "view HTTP publish: header cache-control";
+  const VIEW_CSP = "viewer ready: header content-security-policy";
+  const VIEW_CACHE = "viewer ready: header cache-control";
   // Each is judged on the first answer, although there is a budget to wait in.
   // The next answer would be healthy, so a retry would pass the smoke.
   it.each([
@@ -318,13 +373,13 @@ describe("scripts/smoke", () => {
     ["a JSON-RPC error beside a stale result", isMcp, oldBut((d) => (d.error = { code: 1 })), MCP_BODY],
     ["a stale MCP result of another version", isMcp, oldBut((d) => (d.result.structuredContent.version = 2)), MCP_BODY],
     ["an MCP link on a third host", isMcp, onThirdHost, MCP_BODY],
-    ["a view 500", isView, (r) => (r.status = 500), "view HTTP publish: status 500"],
-    ["a view 404", isView, (r) => (r.status = 404), "view HTTP publish: status 404"],
+    ["a view 500", isView, (r) => (r.status = 500), "viewer ready: status 500"],
+    ["a view 404", isView, (r) => (r.status = 404), "viewer ready: status 404"],
     ["a link on the old host", isHttp, oldLink, HTTP_BODY],
-    ["the old Cache-Control with other bytes", isView, (r) => (oldCache(r), (r.body += " ")), VIEW_CACHE],
-    ["the old Cache-Control with another header missing", isView, (r) => (oldCache(r), delete r.headers["referrer-policy"]), "view HTTP publish: header referrer-policy"],
+    ["the old Cache-Control with other bytes", isView, (r) => (oldCache(r), (r.body += " ")), "viewer ready: body differs"],
+    ["the old Cache-Control with another header missing", isView, (r) => (oldCache(r), delete r.headers["referrer-policy"]), "viewer ready: header referrer-policy"],
     ["the old Cache-Control with a weakened CSP", isView, (r) => (oldCache(r), (r.headers["content-security-policy"] += "; x")), VIEW_CSP],
-    ["the old Cache-Control on another status", isView, (r) => (oldCache(r), (r.status = 500)), "view HTTP publish: status 500"],
+    ["the old Cache-Control on another status", isView, (r) => (oldCache(r), (r.status = 500)), "viewer ready: status 500"],
     ["no-store dropped", isView, (r) => (r.headers["cache-control"] = "no-transform"), VIEW_CACHE],
     ["a weaker Cache-Control", isView, (r) => (r.headers["cache-control"] = "no-transform, max-age=60"), VIEW_CACHE],
     ["a missing Cache-Control", isView, (r) => delete r.headers["cache-control"], VIEW_CACHE],
@@ -430,7 +485,7 @@ describe("scripts/smoke", () => {
       expect(calls.filter((call) => call.startsWith("view")).length).toBeGreaterThan(5);
       expect(calls.filter((call) => call.startsWith("view") && call !== "view no")).toEqual([]);
       expect(calls.filter((call) => call === "api yes").length).toBeGreaterThan(3);
-      expect(views).toBeGreaterThan(4); // the stale answer was asked for again
+      expect(views).toBe(9); // the gate (one old answer, then 3), and five checks
     } finally {
       view.server.close();
       await rm(dir, { recursive: true });
@@ -474,6 +529,9 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
     "MCP publish",
     "HTTP publish without a key",
     "MCP publish without a key",
+    "viewer ready",
+    "viewer ready",
+    "viewer ready",
     "view HTTP publish",
     "view as a browser",
     "view MCP publish",
@@ -522,7 +580,7 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
   // Responses smoke retries past are still responses.
   it.each([
     ["healthz", "api", (q) => q.url === "/healthz"],
-    ["view HTTP publish", "view", (q) => q.url.startsWith("/a/")],
+    ["viewer ready", "view", (q) => q.url.startsWith("/a/")],
   ])("fails on a forbidden header on a failed attempt at %s", async (label, worker, matches) => {
     let first = true;
     await expectFailure(
@@ -542,7 +600,7 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
   it.each([
     ["CORP on an API response", "api", (q) => q.url === "/healthz", "cross-origin-resource-policy", "cross-origin", "healthz"],
     ["CORP on a viewer 404", "view", (q) => unknown(q), "cross-origin-resource-policy", "cross-origin", "view unknown link"],
-    ["CORP on a /a/ 200", "view", (q) => q.method === "GET" && /^\/a\/(?!0{26})/.test(q.url), "cross-origin-resource-policy", "same-site", "view HTTP publish"],
+    ["CORP on a /a/ 200", "view", (q) => q.method === "GET" && /^\/a\/(?!0{26})/.test(q.url), "cross-origin-resource-policy", "same-site", "viewer ready"],
     ["the public cache lifetime on the API", "api", (q) => q.url === "/healthz", "cache-control", "public, max-age=31536000, immutable", "healthz"],
     ["the file sandbox on the API", "api", (q) => q.url === "/healthz", "content-security-policy", "sandbox; default-src 'none'", "healthz"],
     ["CORP on a missing SDK path", "view", (q) => q.url === "/_sdk/unknown.js", "cross-origin-resource-policy", "cross-origin", "sdk unknown file"],
