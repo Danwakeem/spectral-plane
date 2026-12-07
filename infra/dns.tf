@@ -15,6 +15,11 @@ resource "cloudflare_dns_record" "dmarc" {
   }
 }
 
+import {
+  to = cloudflare_dns_record.dmarc
+  id = "1f1f3c43f6985ef5408b3439a07d11b3/a7fbc740c6434044a669783093ea8d3c"
+}
+
 resource "cloudflare_dns_record" "null_mx" {
   zone_id  = "1f1f3c43f6985ef5408b3439a07d11b3"
   name     = "speck.page"
@@ -29,6 +34,11 @@ resource "cloudflare_dns_record" "null_mx" {
   }
 }
 
+import {
+  to = cloudflare_dns_record.null_mx
+  id = "1f1f3c43f6985ef5408b3439a07d11b3/5ad1fa2e07d011a7ef43b9c51a654bc1"
+}
+
 resource "cloudflare_dns_record" "spf" {
   zone_id = "1f1f3c43f6985ef5408b3439a07d11b3"
   name    = "speck.page"
@@ -40,4 +50,9 @@ resource "cloudflare_dns_record" "spf" {
   lifecycle {
     prevent_destroy = true
   }
+}
+
+import {
+  to = cloudflare_dns_record.spf
+  id = "1f1f3c43f6985ef5408b3439a07d11b3/987bbd4fa38e53b7fc86bee476c800b0"
 }

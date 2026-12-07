@@ -10,15 +10,18 @@
     "identity": { "account_id": "90528c07259eef641944362705203ac4", "name": "spectral-view" }
   },
   "cloudflare_dns_record.dmarc": {
-    "pending": true,
+    "import_id": "1f1f3c43f6985ef5408b3439a07d11b3/a7fbc740c6434044a669783093ea8d3c",
+    "state_id": "a7fbc740c6434044a669783093ea8d3c",
     "identity": { "zone_id": "1f1f3c43f6985ef5408b3439a07d11b3", "name": "_dmarc.speck.page", "type": "TXT" }
   },
   "cloudflare_dns_record.null_mx": {
-    "pending": true,
+    "import_id": "1f1f3c43f6985ef5408b3439a07d11b3/5ad1fa2e07d011a7ef43b9c51a654bc1",
+    "state_id": "5ad1fa2e07d011a7ef43b9c51a654bc1",
     "identity": { "zone_id": "1f1f3c43f6985ef5408b3439a07d11b3", "name": "speck.page", "type": "MX" }
   },
   "cloudflare_dns_record.spf": {
-    "pending": true,
+    "import_id": "1f1f3c43f6985ef5408b3439a07d11b3/987bbd4fa38e53b7fc86bee476c800b0",
+    "state_id": "987bbd4fa38e53b7fc86bee476c800b0",
     "identity": { "zone_id": "1f1f3c43f6985ef5408b3439a07d11b3", "name": "speck.page", "type": "TXT" }
   }
 }

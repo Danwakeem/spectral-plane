@@ -46,7 +46,7 @@ The account also holds unrelated founder resources (other Workers, and the R2 bu
 | `spectral-view` | Code, settings and deploys belong to `workers/view/wrangler.jsonc` and `deploy.yml`, not to hand edits. The Worker was created by hand (as a placeholder, replaced by the first deploy of Task B). `workers.dev` on, preview URLs off. |
 
 - **New Worker:** create it by name first (the per-Worker token scope needs it to exist), tag it, then add it to the deploy token's scope. An agent PR then adds it to `infra/` (the CI token cannot create Workers).
-- CI may look up by ID, or import, only the IDs pinned in `scripts/infra-gate` ("APPROVED"), which are those above and, once recorded, the three [DNS records](#dns-records-managed-by-opentofu). Adding one needs a change there and approval: under FDN-022 the executive may approve Spectral Plane's own targets within approved scope, recorded in the task contract; the founder approves anything else.
+- CI may look up by ID, or import, only the IDs pinned in `scripts/infra-gate` ("APPROVED"), which are those above and the three [DNS records](#dns-records-managed-by-opentofu). Adding one needs a change there and approval: under FDN-022 the executive may approve Spectral Plane's own targets within approved scope, recorded in the task contract; the founder approves anything else.
 - OpenTofu declares only that these two exist. It ignores every setting, so Wrangler stays their only writer.
 
 ### D1 database
@@ -271,7 +271,7 @@ Not managed by hand and not by IaC: agents use `scripts/agent-flags` (see `worke
 
 ### DNS records (managed by OpenTofu)
 
-`speck.page` neither sends nor receives email. `infra/dns.tf` declares three records, all DNS-only with automatic TTL:
+`speck.page` neither sends nor receives email. `infra/dns.tf` declares three records, all DNS-only with automatic TTL. They **exist**: CI created them on 2026-12-07 (infra run 47910688723), and their IDs are recorded in `inventory.json` (T-0025).
 
 | Address (`cloudflare_dns_record.…`) | Name | Type | Content |
 | --- | --- | --- | --- |
@@ -284,7 +284,7 @@ Not managed by hand and not by IaC: agents use `scripts/agent-flags` (see `worke
 - **Changing a value, or adding a record,** means changing `scripts/infra-guard` (`DNS_RECORDS`), `scripts/infra-gate` (`APPROVED_RECORDS`), `inventory.json` and `dns.tf` in one reviewed change. Anything that sends or receives mail for the domain needs this first.
 - **Check what the world sees:** `dig +short MX speck.page`, `dig +short TXT speck.page`, `dig +short TXT _dmarc.speck.page`.
 
-**Record the IDs after the first apply (follow-up PR).** Right after the run that creates the records, the state holds IDs the inventory lacks, so **every later `infra` run is rejected** (`[state] … does not match an inventory state_id`) until this is merged. The executive reads each record's ID from Cloudflare (zone `speck.page`, DNS records; match name and type, never the `AAAA`), approves them as import targets (FDN-022) in the follow-up's task contract, and supplies them. For each record, with `<id>` its 32-digit ID and `<zone>` = `1f1f3c43f6985ef5408b3439a07d11b3`:
+**Recording a record's ID.** Done for all three (T-0025); the recoveries below use the same steps. Right after a run that creates a record, the state holds IDs the inventory lacks, so **every later `infra` run is rejected** (`[state] … does not match an inventory state_id`) until a follow-up PR with this edit is merged. The executive reads each record's ID from Cloudflare (zone `speck.page`, DNS records; match name and type, never the `AAAA`), approves them as import targets (FDN-022) in the follow-up's task contract, and supplies them. For each record, with `<id>` its 32-digit ID and `<zone>` = `1f1f3c43f6985ef5408b3439a07d11b3`:
 
 1. `infra/inventory.json`: replace `"pending": true` with the two ID fields, leaving `identity` as it is:
    `"import_id": "<zone>/<id>", "state_id": "<id>",`
