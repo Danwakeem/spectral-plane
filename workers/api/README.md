@@ -42,10 +42,11 @@ scripts/agent-publish --title "A title" page.html
 # link: https://speck.page/a/<linkId>
 ```
 
-- It reads the key from `~/.config/spectral-plane/publish-key`: exactly 64 lowercase hex characters, optionally one newline, and not group- or world-readable ([setup](../../infra/MANUAL.md#publish-keys-publish_key_hashes-and-e2e_publish_key)). The key goes to `curl` on stdin, only to this API, and is redacted from everything printed.
-- It follows no redirect, ignores `.curlrc` and proxy variables, and **never retries**. It prints no link that is not on `https://speck.page/a/`.
-- Exit `0` published; `1` nothing was published (a refusal by the script, or a `4xx`, shown as the API's code and message); `2` usage; `3` an artifact exists or may exist (timeout, `5xx`, redirect, unreadable answer, or a link on another origin). After `3`, don't simply run it again: that may publish a duplicate.
-- It refuses to publish a file from the credential folder, or a page containing the key. The page must be UTF-8; the title and HTML are otherwise judged by the API.
+- It reads the key from `~/.config/spectral-plane/publish-key`: exactly 64 lowercase hex characters, optionally one newline, and not group- or world-readable ([setup](../../infra/MANUAL.md#publish-keys-publish_key_hashes-and-e2e_publish_key)). The key goes to `curl` on stdin, only to this API.
+- It follows no redirect, ignores `.curlrc` and proxy variables, and **never retries**.
+- **No response body is printed.** The only response text shown is an artifact ID and a `https://speck.page/a/` link in their exact formats, and the API's error code and message. The message is withheld if it holds the key (in any letter case), 16 characters of it in a row, or its base64 form; the code is shown only if it is lowercase letters and `_`. Other encodings of the key are not detected.
+- Exit `0` published; `1` nothing was published (a refusal by the script, or a `4xx`); `2` usage; `3` an artifact exists or may exist (timeout, `5xx`, redirect, unreadable answer, or an unusable link). After `3`, don't simply run it again: that may publish a duplicate.
+- `FILE` must be a regular file (not under `/dev` or `/proc`) holding UTF-8, and is read once. It is refused if its bytes equal those of a file **directly in** the credential folder (subfolders are not checked), or if it or the title contains the key. This stops mistakes; it is not a sandbox. The title and HTML are otherwise judged by the API.
 
 Its tests (`scripts/agent-publish.test.sh`) stub `curl`.
 

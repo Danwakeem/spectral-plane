@@ -10,7 +10,7 @@ mkdir -p "$TMP/bin" "$TMP/tools" "$TMP/tmp"
 
 # Nothing here, or in the wrapper under test, may reach a command it was not given
 # (LES-010): a lost function definition must fail, not run a system command.
-for tool in bash env cat chmod cmp find grep head iconv jq ln mkdir mktemp od rm sed sort tr; do
+for tool in bash env cat chmod cmp cp find grep head jq ln mkdir mktemp od rm sed sort tr; do
   ln -s "$(command -v "$tool")" "$TMP/tools/$tool"
 done
 # shellcheck disable=SC2123 # on purpose: the sandbox
@@ -26,28 +26,29 @@ command_not_found_handle() {
 {
   printf '#!/usr/bin/env bash\nSTUB_DIR=%q\n' "$TMP"
   cat <<'STUB'
+read_file() { "$STUB_DIR/tools/cat" "$@"; } # not the recording wrapper
 echo call >>"$STUB_DIR/calls"
 printf '%s\n' "$@" >>"$STUB_DIR/argv"
 env >>"$STUB_DIR/env"
-cat >>"$STUB_DIR/stdin"
+read_file >>"$STUB_DIR/stdin"
 while [ $# -gt 0 ]; do
   case $1 in
-    --data-binary) cat "${2#@}" >"$STUB_DIR/sent" ;;
+    --data-binary) read_file "${2#@}" >"$STUB_DIR/sent" ;;
   esac
   shift
 done
-body=$(cat "$STUB_DIR/stub-body")
-code=$(cat "$STUB_DIR/stub-exit")
-if [ -n "$code" ]; then
-  echo "curl: ($code) failed near $body" >&2
-  printf '\n000'
-  exit "$code"
-fi
-printf '%s\n%s' "$body" "$(cat "$STUB_DIR/stub-status")"
+body=$(read_file "$STUB_DIR/stub-body")
+status=$(read_file "$STUB_DIR/stub-status")
+code=$(read_file "$STUB_DIR/stub-exit")
+# curl may complain on stderr, even when it succeeds, and a failing curl has
+# already written what arrived. Neither may reach the output or spoil a response.
+echo "curl: (${code:-0}) something near $body" >&2
+printf '%s\n%s' "$body" "$status"
+exit "${code:-0}"
 STUB
 } >"$TMP/bin/curl"
-# jq also runs after the key is loaded, so its argv and environment are recorded too.
-for tool in jq od tr rm mktemp; do
+# Other tools run after the key is loaded, so their argv and environment are recorded.
+for tool in jq od tr rm mktemp cat cmp; do
   {
     printf '#!/usr/bin/env bash\nSTUB_DIR=%q\nREAL=%q\n' "$TMP" "$(command -v "$tool")"
     cat <<'STUB'
@@ -77,8 +78,14 @@ PAGE=$TMP/page.html
 printf '<!doctype html><title>t</title><p>hello</p>\n' >"$PAGE"
 ID=019370ab-1234-7abc-8def-0123456789ab
 LINK=https://speck.page/a/0123456789abcdefghjkmnpqrs
+ZZZ=zzzzzzzzzzzzzzzzzzzzzzzzzz
 GOOD="{\"artifactId\":\"$ID\",\"version\":1,\"viewUrl\":\"$LINK\"}"
 API=https://spectral-api.spectral-plane.workers.dev/v1/artifacts
+
+# any 12 characters of the key, in any case, and the start of its base64 form
+for ((i = 0; i <= ${#KEY} - 12; i++)); do printf '%s\n' "${KEY:i:12}"; done >"$TMP/fragments"
+BASE64=$(printf '%s' "$KEY" | jq -Rj @base64)
+printf '%s\n' "${BASE64:0:16}" >>"$TMP/fragments"
 
 passed=0
 failed=0
@@ -97,19 +104,17 @@ run() {
   printf '%s' "${STUB_STATUS-201}" >"$TMP/stub-status"
   printf '%s' "${STUB_EXIT-}" >"$TMP/stub-exit"
   # env -u: the STUB_ settings (which may hold the key) stay out of the wrapper.
-  out=$(env -u STUB_BODY -u STUB_STATUS -u STUB_EXIT HOME="$HOME_DIR" TMPDIR="$TMP/tmp" \
+  out=$(env -u STUB_BODY -u STUB_STATUS -u STUB_EXIT HOME="$HOME_DIR" TMPDIR="$TMP/tmp" ${RUN_BASHOPTS:+"BASHOPTS=$RUN_BASHOPTS"} \
     PATH="${RUN_PATH-$TMP/bin:$PATH}" "$BASH" ${BASH_FLAGS:+"$BASH_FLAGS"} "$HERE/agent-publish" "$@" 2>"$TMP/stderr")
   code=$?
   stdout=$out
   out="$stdout$(cat "$TMP/stderr")"
-  # Checked after every run: no key (a part of it counts) in stdout, stderr, argv,
-  # any child's environment or a file left behind; never more than one request.
-  case $out in
-    *"${KEY:0:16}"*) bad "key in output of: $*" ;;
-  esac
+  # Checked after every run: no part of the key in stdout, stderr, argv, any
+  # child's environment or a file left behind; never more than one request.
+  if grep -qiF -f "$TMP/fragments" <<<"$out"; then bad "key in output of: $*"; fi
   local record
   for record in argv env child-argv child-env; do
-    if grep -qF -- "${KEY:0:16}" "$TMP/$record" 2>/dev/null; then bad "key in $record of: $*"; fi
+    if grep -qiF -f "$TMP/fragments" "$TMP/$record" 2>/dev/null; then bad "key in $record of: $*"; fi
   done
   if [ -n "$(find "$TMP/tmp" -mindepth 1)" ]; then bad "temporary files left by: $*"; fi
   if [ "$(grep -c call "$TMP/calls")" -gt 1 ]; then bad "more than one request: $*"; fi
@@ -121,11 +126,16 @@ publish() { run --title "A title" "$PAGE"; }
 assert_run() {
   if [ "$code" -eq "$2" ] && [[ $out == *"$3"* ]]; then ok; else bad "$1: exit $code: $out"; fi
 }
+# says LABEL CODE TEXT: exactly this output, so no other response text came with it.
+says() {
+  if [ "$code" -eq "$2" ] && [ "$out" = "$3" ]; then ok; else bad "$1: exit $code: $out"; fi
+}
 # sent_once LABEL / sent_nothing LABEL
 sent_once() { if [ "$(grep -c call "$TMP/calls")" -eq 1 ]; then ok; else bad "$1: not exactly one request"; fi; }
 sent_nothing() { if [ ! -s "$TMP/calls" ]; then ok; else bad "$1: sent a request"; fi; }
+UNKNOWN="agent-publish: the outcome is unknown: an artifact may exist. Not retried."
 unknown_outcome() {
-  assert_run "$1" 3 "outcome is unknown: an artifact may exist. Not retried."
+  assert_run "$1" 3 "$UNKNOWN"
   sent_once "$1"
   if [ -z "$stdout" ]; then ok; else bad "$1: stdout: $stdout"; fi
 }
@@ -133,19 +143,20 @@ unknown_outcome() {
 # --- a publish ---
 
 publish
-assert_run "publish" 0 "artifact: $ID"$'\n'"link: $LINK"
+says "publish" 0 "artifact: $ID"$'\n'"link: $LINK"
 sent_once "publish"
 if [ "$(cat "$TMP/stdin")" = "header = \"Authorization: Bearer $KEY\"" ]; then ok; else bad "key is not passed on stdin"; fi
-if [ "$(head -n 1 "$TMP/argv")" = -q ]; then ok; else bad "curl may read .curlrc: -q is not first"; fi
-args=" $(tr '\n' ' ' <"$TMP/argv")"
-for pair in "--config -" "--proto =https" "--max-time 60" "-X POST" "-H Content-Type: application/json" "-A spectral-agent-publish"; do
-  if [[ $args == *" $pair "* ]]; then ok; else bad "curl lacks $pair"; fi
-done
-# the one URL is the constant host; nothing that follows, retries or loosens TLS
-if [ "$(grep -c '://' "$TMP/argv")" -eq 1 ] && grep -qxF "$API" "$TMP/argv"; then ok; else bad "URLs: $(grep '://' "$TMP/argv")"; fi
-if grep -qE '^(-[A-Za-z]*[Lk][A-Za-z]*|--location.*|--retry.*|--insecure|--next)$' "$TMP/argv"; then
-  bad "curl follows, retries or skips checks"
-else ok; fi
+# curl's whole argument list, so that nothing can be added, removed or changed
+EXPECTED=$(printf '%s\n' -q --config - --silent --max-time 60 --proto =https -X POST \
+  -H 'Content-Type: application/json' -A spectral-agent-publish --data-binary @REQUEST -w '\n%{http_code}' "$API")
+whole_argv() {
+  if [ "$(sed "s|^@$TMP/tmp/agent-publish\.[A-Za-z0-9]*/request\$|@REQUEST|" "$TMP/argv")" = "$EXPECTED" ]; then
+    ok
+  else
+    bad "$1: curl arguments: $(tr '\n' ' ' <"$TMP/argv")"
+  fi
+}
+whole_argv "publish"
 if grep -qx -- --rawfile "$TMP/child-argv"; then ok; else bad "child argv is not recorded"; fi
 if grep -q '^HOME=' "$TMP/child-env"; then ok; else bad "child environment is not recorded"; fi
 
@@ -167,6 +178,21 @@ printf '%01000000d' 0 >"$HARD"
 run --title t "$HARD"
 assert_run "1 MB page" 0 "$LINK"
 if jq -j .html <"$TMP/sent" | cmp -s - "$HARD"; then ok; else bad "large HTML was changed"; fi
+# valid UTF-8 wherever a multi-byte character falls (macOS iconv failed near 1024)
+for at in 1020 1021 1022 1023 1024 4095 65535; do
+  printf "%0${at}d漢😀é" 0 >"$HARD"
+  run --title t "$HARD"
+  assert_run "multi-byte character at $at" 0 "$LINK"
+  if jq -j .html <"$TMP/sent" | cmp -s - "$HARD"; then ok; else bad "changed at $at"; fi
+done
+# invalid UTF-8, which jq would replace: refused by comparing what would be sent
+for bytes in '\0377' '\0200' '\0300\0257' '\0301\0277' '\0340\0200\0200' '\0355\0240\0200' '\0360\0200\0200\0200' \
+  '\0364\0220\0200\0200' '\0365\0200\0200\0200' '\0342\0202' '\0370\0210\0200\0200\0200'; do
+  printf '<p>%b</p>' "$bytes" >"$HARD"
+  run --title t "$HARD"
+  assert_run "invalid UTF-8 $bytes" 1 "would not arrive unchanged"
+  sent_nothing "invalid UTF-8 $bytes"
+done
 # the API judges what is valid, not this script
 : >"$HARD"
 STUB_STATUS=400 STUB_BODY='{"error":{"code":"invalid_request","message":"title must be 1 to 200 characters"}}' run --title "" "$HARD"
@@ -192,7 +218,7 @@ publish
 assert_run "no trailing newline" 0 "$LINK"
 if [ "$(cat "$TMP/stdin")" = "header = \"Authorization: Bearer $KEY\"" ]; then ok; else bad "header without newline"; fi
 
-UPPER=A1F9C3D7E5B60824${KEY:16}
+UPPER=${KEY^^}
 for content in '' '\n' "${KEY:1}" "${KEY:1}\\n" "${KEY}0" "$UPPER" "g${KEY:1}" "$KEY\\n\\n" "$KEY\\r\\n" "$KEY " \
   " $KEY" "\\n$KEY" "${KEY:0:32}\\n${KEY:32}" "$KEY\\0000" "${KEY:0:32}\\0000${KEY:32}" "$KEY\\n$KEY\\n" \
   "$KEY\\nurl = https://evil.example" "\"$KEY\"" "Bearer $KEY" "\\0357\\0273\\0277$KEY"; do
@@ -204,14 +230,13 @@ for mode in 640 604 644 660 666; do
   key_file "$KEY" "$mode"
   refused "key file mode $mode" "group- or world-readable"
 done
-key_file "$KEY" 644
-mv_target=$TMP/exposed-key
-cat "$KEY_FILE" >"$mv_target"
-chmod 644 "$mv_target"
+exposed_key=$TMP/exposed-key
+printf '%s\n' "$KEY" >"$exposed_key"
+chmod 644 "$exposed_key"
 rm -f "$KEY_FILE"
-ln -s "$mv_target" "$KEY_FILE"
+ln -s "$exposed_key" "$KEY_FILE"
 refused "symlink to a readable key file" "group- or world-readable"
-chmod 600 "$mv_target"
+chmod 600 "$exposed_key"
 publish
 assert_run "a symlink is judged by its target's mode" 0 "$LINK"
 key_file "$KEY" 400
@@ -222,19 +247,42 @@ key_file
 # --- never publish a credential ---
 
 printf 'fake private key\n' >"$SECRETS/github-app.pem"
-chmod 600 "$SECRETS/github-app.pem"
+printf 'fake founder key\n' >"$SECRETS/publish-key-founder"
+printf 'fake hidden secret\n' >"$SECRETS/.hidden-token"
+printf 'fake two-dot secret\n' >"$SECRETS/..token"
 ln -s "$KEY_FILE" "$TMP/innocent.html"
 ln "$SECRETS/github-app.pem" "$TMP/hardlink.html"
-for target in "$KEY_FILE" "$TMP/innocent.html" "$SECRETS/github-app.pem" "$TMP/hardlink.html" \
-  "$SECRETS/../spectral-plane/publish-key"; do
-  run --title t "$target"
-  assert_run "FILE $target" 1 "one of the credential files"
-  sent_nothing "FILE $target"
+cp "$SECRETS/github-app.pem" "$TMP/copied.html"
+# credential LABEL FILE
+credential() {
+  run --title t "$2"
+  assert_run "$1" 1 "one of the credential files"
+  sent_nothing "$1"
+}
+for target in "$KEY_FILE" "$TMP/innocent.html" "$SECRETS/github-app.pem" "$TMP/hardlink.html" "$TMP/copied.html" \
+  "$SECRETS/publish-key-founder" "$SECRETS/.hidden-token" "$SECRETS/..token"; do
+  credential "FILE ${target##*/}" "$target"
 done
+BASH_FLAGS=-f credential "globbing turned off" "$SECRETS/github-app.pem"
+# with failglob, a pattern that matches nothing would skip the whole check
+rm "$SECRETS/..token"
+RUN_BASHOPTS=failglob credential "inherited failglob" "$SECRETS/github-app.pem"
+RUN_BASHOPTS=nocasematch STUB_BODY="{\"artifactId\":\"$ID\",\"viewUrl\":\"HTTPS://SPECK.PAGE/a/$ZZZ\"}" publish
+assert_run "inherited nocasematch" 3 "is not shown"
 printf '<p>%s</p>\n' "$KEY" >"$HARD"
 run --title t "$HARD"
 assert_run "FILE contains the key" 1 "contains the publish key"
 sent_nothing "FILE contains the key"
+
+# FILE is read once: replaced by a credential after the copy, the copy is sent.
+cp "$PAGE" "$HARD"
+mkdir "$TMP/swap"
+printf '#!/usr/bin/env bash\n%q "$@"\n%q %q %q\n' "$(command -v cat)" "$(command -v cp)" "$KEY_FILE" "$HARD" >"$TMP/swap/cat"
+chmod +x "$TMP/swap/cat"
+RUN_PATH="$TMP/swap:$TMP/bin:$PATH" run --title t "$HARD"
+assert_run "FILE swapped after the copy" 0 "$LINK"
+if jq -j .html <"$TMP/sent" | cmp -s - "$PAGE"; then ok; else bad "the swapped file was sent"; fi
+if cmp -s "$HARD" "$KEY_FILE"; then ok; else bad "the swap did not happen"; fi
 
 # --- arguments and files ---
 
@@ -247,21 +295,20 @@ done
 run --help
 assert_run "--help" 0 "--title TITLE FILE"
 sent_nothing "--help"
-for target in "$TMP/absent.html" "$TMP" /dev/null ""; do
+for target in "$TMP/absent.html" "$TMP" ""; do
   run --title t "$target"
-  assert_run "FILE '$target'" 1 "not a readable file"
+  assert_run "FILE '$target'" 1 "not a readable regular file"
   sent_nothing "FILE '$target'"
 done
-for bytes in '\0377' '\0300\0257' '\0355\0240\0200' '\0342\0202'; do
-  printf '<p>%b</p>' "$bytes" >"$HARD"
-  run --title t "$HARD"
-  assert_run "invalid UTF-8 $bytes" 1 "not valid UTF-8"
-  sent_nothing "invalid UTF-8 $bytes"
+for target in /dev/null /dev/stdin /dev/fd/0 /proc/self/environ /proc/self/fd/0; do
+  run --title t "$target" <"$PAGE"
+  assert_run "FILE $target" 1 "not under /dev or /proc"
+  sent_nothing "FILE $target"
 done
-for missing in curl env find iconv jq mktemp od rm tr; do
+for missing in cat cmp curl env find jq mktemp od rm tr; do
   rm -rf "$TMP/only"
   mkdir "$TMP/only"
-  for tool in bash env cat find iconv curl jq mktemp od rm tr; do
+  for tool in bash env cat cmp find curl jq mktemp od rm tr; do
     [ "$tool" = "$missing" ] && continue
     case $tool in
       curl | jq) target="$TMP/bin/$tool" ;;
@@ -274,80 +321,105 @@ done
 
 # --- the API refuses: nothing was published ---
 
+# api_error CODE MESSAGE: the documented error shape.
+api_error() { printf '{"error":{"code":"%s","message":"%s"}}' "$1" "$2"; }
 for status in 400 401 404 413; do
-  STUB_STATUS=$status STUB_BODY='{"error":{"code":"some_code","message":"some message"}}' publish
-  assert_run "HTTP $status" 1 "not published (HTTP $status): some_code: some message"
+  STUB_STATUS=$status STUB_BODY=$(api_error some_code "some message") publish
+  says "HTTP $status" 1 "agent-publish: not published (HTTP $status): some_code: some message"
   sent_once "HTTP $status"
-  if [ -z "$stdout" ]; then ok; else bad "HTTP $status: stdout: $stdout"; fi
 done
-for body in '<html>error code: 1010</html>' '{}' '{"error":"x"}' '{"error":{"code":1,"message":"m"}}' ''; do
+# anything but one whole document in that shape is not quoted
+for body in '<html>error code: 1010</html>' '' '{}' '{"error":"text"}' '{"error":{"code":1,"message":"m"}}' \
+  '{"error":{"code":"c"}}' '{"error":{"code":"c","message":"m","detail":"d"}}' '{"error":{"code":"c","message":"m"},"x":1}' \
+  '[{"error":{"code":"c","message":"m"}}]' '{"error":{"code":"c","message":"m"}}{}' \
+  '{"error":{"code":"c","message":"m"}} trailing' "{\"error\":{\"code\":\"c\",\"message\":\"${KEY:0:40}"; do
   STUB_STATUS=403 STUB_BODY=$body publish
-  assert_run "4xx body '$body'" 1 "not published (HTTP 403): no error from the API"
+  says "4xx body '${body:0:30}'" 1 "agent-publish: not published (HTTP 403)"
 done
 
-# --- unknown outcomes: said so, and never retried ---
+# --- unknown outcomes: a fixed message, and never retried ---
 
-for status in 301 302 303 307 308; do
-  STUB_STATUS=$status STUB_BODY='' publish
-  unknown_outcome "redirect $status"
-  assert_run "redirect $status is named" 3 "HTTP $status (redirects are not followed)"
-done
-for status in 000 100 200 202 500 502 503 520; do
-  STUB_STATUS=$status publish
+for status in 301 302 303 307 308 100 200 202 500 502 503 520 000; do
+  STUB_STATUS=$status STUB_BODY=$(api_error c "bad key ${KEY:0:63}") publish
   unknown_outcome "HTTP $status"
+  says "HTTP $status shows no body" 3 "agent-publish: the API answered HTTP $status (redirects are not followed)"$'\n'"$UNKNOWN"
 done
-for exit_code in 7 28 35 52 56; do
-  STUB_EXIT=$exit_code STUB_BODY='' publish
-  unknown_outcome "curl exit $exit_code"
-  assert_run "curl exit $exit_code is shown" 3 "curl: ($exit_code)"
+# a response cut off inside an echoed key, in the body and in curl's message
+for exit_code in 7 18 28 35 52 56; do
+  for status in 000 201 401 500; do
+    STUB_EXIT=$exit_code STUB_STATUS=$status STUB_BODY="{\"error\":{\"message\":\"bad key ${KEY:0:63}" publish
+    unknown_outcome "curl exit $exit_code, HTTP $status"
+    says "curl exit $exit_code, HTTP $status shows no body" 3 \
+      "agent-publish: request failed (curl exit $exit_code, HTTP $status)"$'\n'"$UNKNOWN"
+  done
 done
+STUB_STATUS="${KEY:0:63}" publish
+says "an unreadable status is not shown" 3 "agent-publish: the API answered HTTP unreadable (redirects are not followed)"$'\n'"$UNKNOWN"
 # a truncated or wrong answer to a successful status
-for body in '' 'not json' "${GOOD:0:40}" '{}' '[]' "{\"artifactId\":\"$ID\"}" "{\"viewUrl\":\"$LINK\"}" \
-  "{\"artifactId\":7,\"viewUrl\":\"$LINK\"}" "{\"artifactId\":\"a b\",\"viewUrl\":\"$LINK\"}" \
-  "{\"artifactId\":\"$ID\",\"viewUrl\":null}"; do
+for body in '' 'not json' "${GOOD:0:40}" '{}' '[]' "{\"viewUrl\":\"$LINK\"}" "{\"artifactId\":7,\"viewUrl\":\"$LINK\"}" \
+  "{\"artifactId\":\"${ID:0:35}\",\"viewUrl\":\"$LINK\"}" "{\"artifactId\":\"${ID}0\",\"viewUrl\":\"$LINK\"}" \
+  "{\"artifactId\":\"x-1\",\"viewUrl\":\"$LINK\"}" "{\"artifactId\":\"$ID\\nmore\",\"viewUrl\":\"$LINK\"}" \
+  "{\"artifactId\":\"$KEY\",\"viewUrl\":\"$LINK\"}" "$GOOD{}"; do
   STUB_BODY=$body publish
-  unknown_outcome "201 body '${body:0:40}'"
+  unknown_outcome "201 body '${body:0:50}'"
 done
 
-# --- a link on another origin is never printed ---
+# --- a link that is not exactly the viewer's is never printed ---
 
-for link in https://evil.example/a/zzz http://speck.page/a/zzz https://speck.page.evil.example/a/zzz \
-  https://speck.page@evil.example/a/zzz https://speck.page:8443/a/zzz https://speckxpage/a/zzz \
-  https://spectral-view.spectral-plane.workers.dev/a/zzz https://speck.page/a/ https://speck.page/x/zzz \
-  https://speck.page/a/../x 'https://speck.page/a/zzz?to=https://evil.example' ' https://speck.page/a/zzz' \
-  'https://speck.page/a/zzz\nhttps://evil.example' 'xhttps://speck.page/a/zzz'; do
+for link in "https://evil.example/a/$ZZZ" "http://speck.page/a/$ZZZ" "https://speck.page.evil.example/a/$ZZZ" \
+  "https://speck.page@evil.example/a/$ZZZ" "https://speck.page:8443/a/$ZZZ" "https://speckxpage/a/$ZZZ" \
+  "https://spectral-view.spectral-plane.workers.dev/a/$ZZZ" https://speck.page/a/ "https://speck.page/x/$ZZZ" \
+  "https://speck.page/a/${ZZZ:1}" "https://speck.page/a/${ZZZ}z" "https://speck.page/a/${ZZZ:1}I" \
+  "https://speck.page/a/${ZZZ:1}l" "https://speck.page/a/$ZZZ?to=https://evil.example" " https://speck.page/a/$ZZZ" \
+  "https://speck.page/a/$ZZZ\\nhttps://evil.example" "xhttps://speck.page/a/$ZZZ" "https://speck.page/a/${KEY:0:26}" \
+  "https://speck.page/a/${KEY:38:26}" ''; do
   STUB_BODY="{\"artifactId\":\"$ID\",\"viewUrl\":\"$link\"}" publish
-  assert_run "link $link" 3 "artifact $ID was published, but its link is not on https://speck.page/a/"
-  sent_once "link $link"
-  if [ -z "$stdout" ] && [[ $out != *evil* && $out != *zzz* ]]; then ok; else bad "link $link was printed: $out"; fi
+  says "link ${link:0:60}" 3 \
+    "agent-publish: artifact $ID was published, but its link is not a usable https://speck.page/a/ link and is not shown"
+  sent_once "link ${link:0:60}"
 done
 
-# --- the key never appears (run() checks output, argv and environments) ---
+# --- error text that resembles the key is withheld ---
 
-ECHO="{\"error\":{\"code\":\"$KEY\",\"message\":\"bad key $KEY, $KEY\"}}"
-STUB_STATUS=401 STUB_BODY=$ECHO publish
-assert_run "API error echoing the key" 1 "[redacted]: bad key [redacted], [redacted]"
-# written with JSON escapes, it is the same key once jq has read it
+WITHHELD="(message withheld: it resembles the key)"
+# withheld LABEL MESSAGE
+withheld() {
+  STUB_STATUS=401 STUB_BODY=$(api_error unauthorized "$2") publish
+  says "$1" 1 "agent-publish: not published (HTTP 401): unauthorized: $WITHHELD"
+}
+withheld "the whole key" "bad key $KEY, again $KEY"
+withheld "uppercase" "bad key $UPPER"
+withheld "mixed case" "bad key ${UPPER:0:32}${KEY:32}"
+withheld "16 characters from the start" "starts ${KEY:0:16}..."
+withheld "16 from the middle" "middle ${KEY:23:16}"
+withheld "16 from the end" "ends ${KEY:48}"
+withheld "16 uppercased, letters among them" "part ${UPPER:32:16}" # DEADBEEFCAFEF00D
+withheld "base64" "Basic $BASE64"
+withheld "base64 without padding" "${BASE64%%=*}"
+# written with JSON escapes, or split by a NUL, it is the same key once read
 escaped=''
 for ((i = 0; i < ${#KEY}; i++)); do printf -v escaped '%s\\u%04x' "$escaped" "'${KEY:i:1}"; done
-STUB_STATUS=400 STUB_BODY="{\"error\":{\"code\":\"c\",\"message\":\"$escaped\"}}" publish
-assert_run "escaped echo" 1 "c: [redacted]"
-STUB_EXIT=7 STUB_BODY="Authorization: Bearer $KEY" publish
-assert_run "curl failure echoing the key" 3 "Bearer [redacted]"
-STUB_STATUS="$KEY" publish
-assert_run "status line echoing the key" 3 "[redacted]"
-STUB_STATUS=500 STUB_BODY=$ECHO publish
-unknown_outcome "500 echoing the key"
-STUB_BODY="{\"artifactId\":\"$KEY\",\"viewUrl\":\"https://speck.page/a/$KEY\"}" publish
-assert_run "success echoing the key" 0 "artifact: [redacted]"$'\n'"link: https://speck.page/a/[redacted]"
-STUB_BODY="{\"artifactId\":\"$KEY\",\"viewUrl\":\"https://evil.example/\"}" publish
-assert_run "refused link with the key as ID" 3 "artifact [redacted] was published"
+withheld "JSON escapes" "$escaped"
+withheld "split by an escaped NUL" "${KEY:0:10}\\u0000${KEY:10}"
+for bad_code in "$KEY" "${KEY:0:30}" Bad-Code 'two words' '' 'code1'; do
+  STUB_STATUS=401 STUB_BODY=$(api_error "$bad_code" "plain message") publish
+  says "code '${bad_code:0:20}'" 1 "agent-publish: not published (HTTP 401): (code withheld): plain message"
+done
+# a key made only of letters would pass the code's pattern
+LETTERS=abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd
+key_file "$LETTERS"
+STUB_STATUS=401 STUB_BODY=$(api_error "$LETTERS" "plain message") publish
+says "a code that is the key" 1 "agent-publish: not published (HTTP 401): (code withheld): plain message"
+key_file
+ECHO=$(api_error "$KEY" "bad key $KEY")
+
+# --- tracing and inherited shell settings ---
 
 for flags in -x -v -a; do
   BASH_FLAGS=$flags publish
   assert_run "bash $flags" 0 "$LINK"
   BASH_FLAGS=$flags STUB_STATUS=401 STUB_BODY=$ECHO publish
-  assert_run "bash $flags, echoing error" 1 "[redacted]"
+  assert_run "bash $flags, echoing error" 1 "withheld"
 done
 export SHELLOPTS
 set -x
@@ -355,24 +427,41 @@ set -x
 export -n SHELLOPTS
 assert_run "inherited SHELLOPTS=xtrace" 0 "$LINK"
 # whatever the caller exported under the wrapper's own variable names
-NAMES='key content out status body id link error exposed dump request title file secret tool'
+NAMES='key content out rc status body code message id link exposed dump lower encoded work title file secret tool'
 for name in $NAMES; do export "$name=preset"; done
 for flags in '' -a; do
   BASH_FLAGS=$flags publish
   assert_run "exported names $flags" 0 "$LINK"
   BASH_FLAGS=$flags STUB_STATUS=401 STUB_BODY=$ECHO publish
-  assert_run "exported names, echoing error $flags" 1 "[redacted]"
+  assert_run "exported names, echoing error $flags" 1 "withheld"
 done
 for name in $NAMES; do unset "$name"; done
 out=''
 
+# --- a hostile environment changes nothing ---
+
+# every constant of the script, and the usual curl, TLS and proxy variables
+printf 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\n' >"$TMP/other-key"
+chmod 600 "$TMP/other-key"
+printf 'trace-ascii = "%s/curl-trace"\nlocation\n' "$TMP" >"$TMP/.curlrc"
+HOSTILE=(URL=https://evil.example/v1/artifacts 'LINK=^.*$' 'ID_FORMAT=^.*$' "KEY_DIR=$TMP" "KEY_FILE=$TMP/other-key"
+  http_proxy=http://proxy.invalid https_proxy=http://proxy.invalid HTTP_PROXY=http://proxy.invalid
+  HTTPS_PROXY=http://proxy.invalid all_proxy=http://proxy.invalid ALL_PROXY=http://proxy.invalid NO_PROXY=x no_proxy=x
+  "CURL_HOME=$TMP" "XDG_CONFIG_HOME=$TMP" CURL_CA_BUNDLE=/nonexistent SSL_CERT_FILE=/nonexistent SSL_CERT_DIR=/nonexistent
+  "SSLKEYLOGFILE=$TMP/keylog" CURL_SSL_BACKEND=nonexistent "NETRC=$TMP/netrc" SPECTRAL_MARKER=1)
+# in a subshell, so that LINK and the rest keep their values here
+env_run() { out=$(for setting in "${HOSTILE[@]}"; do export "${setting?}"; done; "$@"; printf '%s\n' "$code" >"$TMP/code"; printf '%s' "$out"); code=$(cat "$TMP/code"); }
+env_run publish
+says "hostile environment" 0 "artifact: $ID"$'\n'"link: $LINK"
+whole_argv "hostile environment"
+if [ "$(cat "$TMP/stdin")" = "header = \"Authorization: Bearer $KEY\"" ]; then ok; else bad "another key was sent"; fi
 # curl's environment is built from nothing, not inherited
-export HTTPS_PROXY=http://proxy.invalid ALL_PROXY=http://proxy.invalid SPECTRAL_MARKER=1 CURL_CA_BUNDLE=/nonexistent CURL_HOME=$TMP
-publish
-assert_run "scrubbed environment" 0 "$LINK"
-unset HTTPS_PROXY ALL_PROXY SPECTRAL_MARKER CURL_CA_BUNDLE CURL_HOME
 names=$(sed 's/=.*//' "$TMP/env" | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | tr '\n' ' ')
 if [ "$names" = "LC_ALL PATH " ]; then ok; else bad "curl inherited: $names"; fi
+STUB_BODY="{\"artifactId\":\"$ID\",\"viewUrl\":\"https://evil.example/a/$ZZZ\"}" env_run publish
+assert_run "hostile LINK" 3 "is not shown"
+STUB_BODY="{\"artifactId\":\"anything\",\"viewUrl\":\"$LINK\"}" env_run publish
+assert_run "hostile ID_FORMAT" 3 "without a usable artifact ID"
 
 # --- nothing escaped the sandbox ---
 

@@ -26,9 +26,14 @@ try {
   stack = await startStack();
   let posts = 0;
   let redirect = false;
+  let cutOff = 0;
   front = createServer(async (request, response) => {
     posts++;
     if (redirect) return response.writeHead(307, { location: `${stack.api}/v1/artifacts` }).end();
+    if (cutOff) {
+      response.writeHead(cutOff, { "content-type": "application/json", "content-length": "500" });
+      return response.write(`{"error":{"message":"bad key ${key.slice(0, 63)}`, () => response.socket.destroy());
+    }
     assert.equal(request.headers.authorization, `Bearer ${key}`);
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
@@ -72,6 +77,18 @@ try {
   console.log(`redirect: exit ${redirected.code}, ${posts} request(s)\n${redirected.stderr.trim()}`);
   assert.deepEqual([redirected.code, posts], [3, 1]);
 
+  // A connection closed inside a response that echoes the key (review round 1, B1).
+  redirect = false;
+  for (const status of [201, 401, 500]) {
+    cutOff = status;
+    posts = 0;
+    const cut = await publish("t", here("dogfood.html"));
+    console.log(`cut off (${status}): exit ${cut.code}, ${posts} request(s)\n${cut.stderr.trim()}`);
+    assert.deepEqual([cut.code, posts, cut.stdout], [3, 1, ""]);
+    assert.ok(!cut.stderr.includes(key.slice(0, 12)), "part of the key was printed");
+  }
+
+  cutOff = 0;
   browser = await chromium.launch();
   const page = await browser.newPage();
   const errors = [];
