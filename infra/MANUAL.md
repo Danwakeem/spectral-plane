@@ -99,16 +99,42 @@ The account also holds unrelated founder resources (other Workers, and the R2 bu
 - `PUBLISH_KEY_HASHES` is a **Worker secret** on `spectral-api`: one JSON object of key label to lowercase SHA-256 hex, e.g. `{"e2e":"<64 hex>","agent:<name>":"<64 hex>"}`. A missing or malformed value means nobody can publish.
 - `E2E_PUBLISH_KEY` is the **plaintext** e2e key, a secret of the GitHub environment `production`, used by `scripts/smoke`. Its hash must be the `e2e` entry above.
 - Neither can be read back.
+- Labels in use: `e2e`, `agent:claude` and `founder`.
+- Three files in `~/.config/spectral-plane/` on the founder's machine go with these (all `chmod 600`; none is ever committed):
+  - `publish-key`: the **plaintext** key agents publish with, label `agent:claude`, read only by `scripts/agent-publish`. 64 lowercase hex characters, optionally followed by one newline.
+  - `publish-key-founder`: the founder's own **plaintext** key, label `founder`.
+  - `publish-key-hashes.json`: the local copy of the full `PUBLISH_KEY_HASHES` object (hashes only), so that one label can be changed without regenerating the others.
+
+**Changing the secret.** The value is replaced as a whole, so every change goes through the hash file:
+
+1. Edit `publish-key-hashes.json` so that it holds **every label in use**. A label left out stops working; without `e2e` the next deploy fails its smoke and rolls back.
+2. **First use, or a missing hash:** the stored value cannot be read back. If the file does not exist yet, or you do not have a label's hash, regenerate that label's key (below). Create all the hashes before pasting anything.
+3. Check the file. This must print `true`:
+
+   ```sh
+   jq -es 'length == 1 and (.[0] | type == "object" and has("e2e") and all(.[]; type == "string" and test("\\A[0-9a-f]{64}\\z")))' ~/.config/spectral-plane/publish-key-hashes.json
+   ```
+
+   It does not know which other labels you need: also compare `jq keys` on the file with the labels in use.
+4. Dashboard, Workers & Pages > `spectral-api` > Settings > Variables and Secrets: set the secret `PUBLISH_KEY_HASHES` to the whole contents of the file.
+
+`shasum` prints the hash followed by ` -` (two spaces and a dash). Only the 64 hex characters go in the file.
+
+**Create or replace the agents' key** (founder, in a private terminal; for `founder`, use `publish-key-founder` and that label):
+
+1. `(umask 077; openssl rand -hex 32 > ~/.config/spectral-plane/publish-key)`, then `chmod 600` the file (the mask does not change an existing file's mode).
+2. Hash it without the newline: `tr -d '\n' < ~/.config/spectral-plane/publish-key | shasum -a 256`.
+3. Put the hash under `agent:claude` in the hash file, then follow **Changing the secret**.
 
 **Regenerate the e2e key** (the two sides must match, or the smoke gets 401 and the deploy rolls back):
 
 1. In a private terminal: `KEY=$(openssl rand -hex 32)`
-2. Hash it: `printf %s "$KEY" | shasum -a 256` (the 64 hex characters, without the trailing ` -`). `printf %s` matters: a newline changes the hash.
-3. Dashboard, Workers & Pages > `spectral-api` > Settings > Variables and Secrets: set the secret `PUBLISH_KEY_HASHES` to the JSON object with the new `e2e` hash. The value is replaced as a whole, so **include every other label's hash** (from your password manager, or regenerate those keys too).
+2. Hash it: `printf %s "$KEY" | shasum -a 256` (without the trailing ` -`). `printf %s` matters: a newline changes the hash.
+3. Put the hash under `e2e` in the hash file, then follow **Changing the secret**.
 4. `printf %s "$KEY" | gh secret set E2E_PUBLISH_KEY --env production --repo Danwakeem/spectral-plane`
 5. `unset KEY`, then re-run the latest `deploy` run of `main`. The smoke must pass.
 
-Adding or revoking an agent key is steps 1–3 with that label; revoking is removing the label.
+**Add another key:** as for the agents' key, under a new label. **Revoke:** remove the label from the hash file, then follow **Changing the secret**.
 
 ## OpenTofu (applied by CI)
 
