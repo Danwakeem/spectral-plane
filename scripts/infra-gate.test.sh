@@ -1021,6 +1021,11 @@ for rows in '[]' '[{name: "www.speck.page", type: "AAAA"}]' '[{name: "speck.page
   edit "$TMP/listing.json" ".dns[\$zone] = $rows"
   refused "no-ops with a DNS listing of $rows" "$LACKS"
 done
+changing
+apex_only
+recorded "${RECORDS[@]}"
+edit "$TMP/listing.json" '.dns = {}'
+refused "no-ops with the zone missing from the listing" "$LACKS"
 three
 edit "$TMP/listing.json" '.dns[$zone] = [{name: "SPECK.page.", type: "AAAA"}]'
 accepted "the AAAA in another spelling" change

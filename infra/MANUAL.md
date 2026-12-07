@@ -304,7 +304,7 @@ The same steps cover a record that exists at Cloudflare but is missing from the 
 
 **If a managed record was deleted in the dashboard.** The run is rejected (`[rule6] create for an address that is not pending`), or fails at `plan` on its `import` block. Marking it `pending` again does **not** work: the stored state still holds the old record, so the gate rejects it. Instead:
 
-1. The founder, or the executive with the founder's confirmation, creates the record again in the dashboard exactly as in the table above (TXT content with its quotes, DNS only, TTL Auto).
+1. First confirm that the record is really gone: no record with that name and type is in the zone (the gate does not look for duplicates of records already recorded). Then the founder, or the executive with the founder's confirmation, creates the record again in the dashboard exactly as in the table above (TXT content with its quotes, DNS only, TTL Auto).
 2. A PR replaces the old ID with the new one in `inventory.json` and `APPROVED_IMPORTS`, and regenerates `dns.tf` (steps 1 to 4 above). Every other record must be recorded too, none `pending`.
 3. Before merging it, delete the state object `spectral-plane/infra.tfstate` in the bucket, after checking that no `infra` run is in progress. The run then rebuilds the state: all five resources `["no-op"]` imports.
 
