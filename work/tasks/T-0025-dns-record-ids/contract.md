@@ -1,7 +1,7 @@
 ---
 id: T-0025
 title: Record the IDs of the three speck.page DNS records
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: none
