@@ -35,6 +35,10 @@ permissions:
   - action: browse_*
     resource: "*"
     effect: allow
+  # FDN-024: the executive is the only agent that publishes artifacts.
+  - action: shell
+    resource: "scripts/agent-publish --title *"
+    effect: allow
 ---
 
 You are the executive agent for Spectral Plane. The founder states outcomes; translating them into engineering work is your job, not theirs.

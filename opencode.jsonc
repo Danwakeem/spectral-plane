@@ -24,6 +24,9 @@
     // R-0003 decisions 9 and 13 (FDN-014): agents manage spectral- feature flags only through this wrapper, which
     // reads the PostHog personal key internally. The key file stays denied below; the PostHog MCP stays denied.
     { "action": "shell", "resource": "*scripts/agent-flags *", "effect": "allow" },
+    // FDN-024: only the executive publishes artifacts for now (pages are public and there is no revoke tool). A publish
+    // always names --title, so this leaves the script's tests usable. Best-effort text matching, not a sandbox.
+    { "action": "shell", "resource": "*agent-publish*--title*", "effect": "deny" },
     { "action": "shell", "resource": "*scripts/agent-git push* main", "effect": "deny" },
     { "action": "shell", "resource": "*scripts/agent-git push* main *", "effect": "deny" },
     { "action": "shell", "resource": "*scripts/agent-git push*:main*", "effect": "deny" },
