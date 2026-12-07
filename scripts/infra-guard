@@ -5,7 +5,8 @@
 #
 # Like deploy-guard, it compares against a required shape instead of searching
 # for bad patterns: versions.tf and infra.yml must match exactly, and workers.tf
-# must be what inventory.json generates. Change them together with this file.
+# and dns.tf must be what inventory.json generates. Change them together with
+# this file.
 # GitHub expressions are matched literally.
 # shellcheck disable=SC2016
 set -u
@@ -19,13 +20,22 @@ PROVIDER=registry.opentofu.org/cloudflare/cloudflare
 PROVIDER_VERSION=5.29.0
 # The only line by which another workflow may mention OpenTofu.
 INSTALL_LINE='run: scripts/infra-install-tofu'
-FILES='.terraform.lock.hcl MANUAL.md inventory.json versions.tf workers.tf'
+FILES='.terraform.lock.hcl MANUAL.md dns.tf inventory.json versions.tf workers.tf'
+# The only DNS records there may be (T-0023), by resource label: the domain
+# neither sends nor receives mail. The inventory must hold exactly these, and
+# dns.tf must say exactly this. scripts/infra-gate pins the same values.
+DNS_RECORDS='{
+  "dmarc": {"name": "_dmarc.speck.page", "type": "TXT", "content": "\"v=DMARC1; p=reject\""},
+  "null_mx": {"name": "speck.page", "type": "MX", "content": ".", "priority": 0},
+  "spf": {"name": "speck.page", "type": "TXT", "content": "\"v=spf1 -all\""}
+}'
 
 usage() {
   cat <<'EOF'
 Usage: infra-guard [REPOSITORY_ROOT]     check infra/ and the workflows
        infra-guard --workflow FILE       check one workflow (path relative to the root)
        infra-guard --workers INVENTORY   print the workers.tf that INVENTORY requires
+       infra-guard --dns INVENTORY       print the dns.tf that INVENTORY requires
 EOF
 }
 
@@ -99,6 +109,41 @@ workers_tf() {
           "  id = \($e.import_id | tojson)",
           "}"
         end))
+  ' "$1"
+}
+
+# dns_tf INVENTORY: the three records, with the inventory's zone and import IDs.
+dns_tf() {
+  jq -r --argjson records "$DNS_RECORDS" '
+    . as $inv
+    | "# Generated from inventory.json: print it with scripts/infra-guard --dns.",
+      "# speck.page neither sends nor receives mail (R-0003 Task D). The apex AAAA",
+      "# belongs to the Custom Domain and is not managed here (R-0004 decision 8).",
+      ($records | to_entries | sort_by(.key)[]
+       | .key as $label | .value as $r | ($inv["cloudflare_dns_record.\($label)"]) as $e
+       | select($e != null)
+       | def line($k; $v): "  \($k)\(" " * ((if $r | has("priority") then 8 else 7 end) - ($k | length))) = \($v)";
+         "",
+         "resource \"cloudflare_dns_record\" \($label | tojson) {",
+         line("zone_id"; $e.identity.zone_id | tojson),
+         line("name"; $r.name | tojson),
+         line("type"; $r.type | tojson),
+         line("content"; $r.content | tojson),
+         (if $r | has("priority") then line("priority"; $r.priority) else empty end),
+         line("ttl"; 1),
+         line("proxied"; false),
+         "",
+         "  lifecycle {",
+         "    prevent_destroy = true",
+         "  }",
+         "}",
+         (if $e.pending == true then empty else
+            "",
+            "import {",
+            "  to = cloudflare_dns_record.\($label)",
+            "  id = \($e.import_id | tojson)",
+            "}"
+          end))
   ' "$1"
 }
 
@@ -266,8 +311,13 @@ check_files() {
 check_inventory() {
   local out types
   # An unreadable file is reported by the schema check below.
-  types=$(jq -r 'keys[] | select(startswith("cloudflare_worker.") | not)' infra/inventory.json 2>/dev/null)
-  [ -z "$types" ] || fail infra/inventory.json "resource type not allowed yet (only cloudflare_worker): $types"
+  types=$(jq -r 'keys[] | select(test("\\Acloudflare_(worker|dns_record)\\.") | not)' infra/inventory.json 2>/dev/null)
+  [ -z "$types" ] || fail infra/inventory.json "resource type not allowed (only cloudflare_worker and cloudflare_dns_record): $types"
+  jq -e --argjson records "$DNS_RECORDS" '
+    [to_entries[] | select(.key | startswith("cloudflare_dns_record."))
+     | {key: (.key | ltrimstr("cloudflare_dns_record.")), value: {name: .value.identity.name, type: .value.identity.type}}]
+    | from_entries == ($records | map_values({name, type}))' infra/inventory.json >/dev/null 2>&1 ||
+    fail infra/inventory.json "the DNS entries must be exactly the three approved records (address, name and type)"
   out=$("$BASH" "$HERE/infra-gate" schema infra/inventory.json 2>&1) || {
     fail infra/inventory.json "$out"
     return 1
@@ -279,8 +329,8 @@ check_config() {
   for f in infra/*.tf; do
     while IFS= read -r line; do
       [[ $line =~ ^[[:space:]]*(resource|data|module)[[:space:]] ]] || continue
-      [[ $line =~ ^resource\ \"cloudflare_worker\" ]] ||
-        fail "$f" "block or resource type not allowed (only cloudflare_worker): ${line%\{}"
+      [[ $line =~ ^resource\ \"cloudflare_(worker|dns_record)\" ]] ||
+        fail "$f" "block or resource type not allowed (only cloudflare_worker and cloudflare_dns_record): ${line%\{}"
     done < <(hcl "$f")
   done
   grep -qE '^[[:space:]]*backend "s3" \{$' infra/versions.tf || fail infra/versions.tf "the backend must be s3 (the R2 state bucket)"
@@ -293,6 +343,9 @@ check_config() {
     fail infra/workers.tf "every cloudflare_worker needs the full ignore_changes list (R-0004 §3)"
   differs infra/versions.tf "$(canonical_versions)" "$(hcl infra/versions.tf)"
   differs infra/workers.tf "$(workers_tf infra/inventory.json)" "$(cat infra/workers.tf)"
+  [ "$(grep -c '^resource "cloudflare_dns_record"' infra/dns.tf)" = "$(grep -cx '    prevent_destroy = true' infra/dns.tf)" ] ||
+    fail infra/dns.tf "every cloudflare_dns_record needs prevent_destroy"
+  differs infra/dns.tf "$(dns_tf infra/inventory.json)" "$(cat infra/dns.tf)"
 }
 
 check_lock() {
@@ -329,6 +382,11 @@ case ${1-} in
   --workers)
     [ $# -eq 2 ] && [ -f "$2" ] || { usage >&2; exit 2; }
     workers_tf "$2"
+    exit
+    ;;
+  --dns)
+    [ $# -eq 2 ] && [ -f "$2" ] || { usage >&2; exit 2; }
+    dns_tf "$2"
     exit
     ;;
   -h | --help)

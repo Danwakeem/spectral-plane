@@ -18,6 +18,7 @@ OTHER=.github/workflows/work-check.yml
 INV=infra/inventory.json
 TF=infra/workers.tf
 VERSIONS=infra/versions.tf
+DNS=infra/dns.tf
 LOCK=infra/.terraform.lock.hcl
 ACCT=$(jq -r '."cloudflare_worker.api".identity.account_id' "$ROOT/$INV")
 
@@ -36,9 +37,14 @@ fixture() {
   rm -rf "$TMP/repo"
   mkdir -p "$TMP/repo/.github/workflows" "$TMP/repo/infra"
   cp "$ROOT/$WF" "$ROOT/$OTHER" "$ROOT/.github/workflows/deploy.yml" "$TMP/repo/.github/workflows/"
-  cp "$ROOT/$INV" "$ROOT/$TF" "$ROOT/$VERSIONS" "$ROOT/$LOCK" "$ROOT/infra/MANUAL.md" "$TMP/repo/infra/"
+  cp "$ROOT/$INV" "$ROOT/$TF" "$ROOT/$DNS" "$ROOT/$VERSIONS" "$ROOT/$LOCK" "$ROOT/infra/MANUAL.md" "$TMP/repo/infra/"
   cd "$TMP/repo" || exit 1
   git init --quiet
+  # Every fixture starts with the DNS records pending, whether or not their ids
+  # have been recorded since: no test may depend on that. The committed files as
+  # they are, are checked at the end.
+  jq '.[] |= if .identity.zone_id then {pending: true, identity} else . end' "$ROOT/$INV" >"$INV"
+  "$BASH" "$HERE/infra-guard" --dns "$INV" >"$DNS"
 }
 
 # replace FILE FROM TO: literal replacement of the first match; a fixture that
@@ -155,11 +161,11 @@ rejects "another provider source" "$VERSIONS: differs"
 
 # --- resource types ---
 for block in 'resource "cloudflare_r2_bucket" "state" {' 'resource "cloudflare_d1_database" "x" {' \
-  'resource "cloudflare_dns_record" "x" {' 'resource "cloudflare_workers_script" "x" {' \
+  'resource "cloudflare_workers_custom_domain" "x" {' 'resource "cloudflare_workers_script" "x" {' \
   'data "external" "x" {' 'data "cloudflare_workers" "all" {' 'module "x" {'; do
   fixture
   printf '\n%s\n}\n' "$block" >>"$TF"
-  rejects "$block" "not allowed (only cloudflare_worker)"
+  rejects "$block" "not allowed (only cloudflare_worker and cloudflare_dns_record)"
 done
 fixture
 replace "$TF" '    prevent_destroy = true' '    prevent_destroy = true'$'\n''  }'$'\n''  provisioner "local-exec" {'
@@ -213,7 +219,7 @@ else
   good
 fi
 fixture
-inventory ".[] |= (.identity.account_id = \"$OTHER_ID\" | .import_id = \"$OTHER_ID/\(.state_id)\")"
+inventory ".[] |= if .identity.zone_id then . else (.identity.account_id = \"$OTHER_ID\" | .import_id = \"$OTHER_ID/\(.state_id)\") end"
 regenerate
 rejects "a coordinated change of account" "account_id is not the approved account"
 fixture
@@ -223,9 +229,93 @@ rejects "name differing from the inventory" "$TF: differs"
 fixture
 printf '\nimport {\n  to = cloudflare_worker.api\n  id = "%s/sst-state"\n}\n' "$ACCT" >>"$TF"
 rejects "a second import block" "import id differs"
+# --- the three DNS records (T-0023) ---
+D=cloudflare_dns_record
+ZONE=1f1f3c43f6985ef5408b3439a07d11b3
+dns_regenerate() { "$BASH" "$GUARD" --dns "$INV" >"$DNS"; }
+# hcl_edit LABEL FROM TO: dns.tf alone says something else.
+hcl_edit() {
+  fixture
+  replace "$DNS" "$2" "$3"
+  rejects "dns.tf: $1" "$DNS: differs from its required content"
+}
+hcl_edit "a softer SPF" 'v=spf1 -all' 'v=spf1 ~all'
+hcl_edit "an SPF that allows a sender" 'v=spf1 -all' 'v=spf1 include:example.com -all'
+hcl_edit "unquoted TXT" '"\"v=spf1 -all\""' '"v=spf1 -all"'
+hcl_edit "DMARC p=none" 'p=reject' 'p=none'
+hcl_edit "a DMARC reporting address" 'p=reject' 'p=reject; rua=mailto:a@example.com'
+hcl_edit "a real mail server" 'content  = "."' 'content  = "mail.example.com"'
+hcl_edit "another priority" 'priority = 0' 'priority = 10'
+hcl_edit "another ttl" 'ttl     = 1' 'ttl     = 300'
+hcl_edit "proxied" 'proxied = false' 'proxied = true'
+hcl_edit "another name" 'name    = "_dmarc.speck.page"' 'name    = "www.speck.page"'
+hcl_edit "another type" 'type    = "TXT"' 'type    = "AAAA"'
+hcl_edit "another zone" "$ZONE" 11111111111111111111111111111111
+hcl_edit "an extra attribute" '  ttl     = 1' '  ttl     = 1'$'\n''  comment = "x"'
+hcl_edit "ignored changes" '    prevent_destroy = true' '    prevent_destroy = true'$'\n''    ignore_changes  = [content]'
 fixture
-inventory '."cloudflare_dns_record.spf" = {pending: true, identity: {zone_id: "000000000000000000000000000020e1", name: "speck.page", type: "TXT"}}'
-rejects "a DNS record before its task" "resource type not allowed yet"
+replace "$DNS" '    prevent_destroy = true'$'\n' ''
+rejects "a record without prevent_destroy" "every cloudflare_dns_record needs prevent_destroy"
+fixture
+printf '\nresource "%s" "apex" {\n  zone_id = "%s"\n  name    = "speck.page"\n  type    = "AAAA"\n  content = "100::"\n  ttl     = 1\n  proxied = true\n}\n' "$D" "$ZONE" >>"$DNS"
+rejects "an AAAA added to dns.tf" "$DNS: differs"
+fixture
+printf '\nresource "%s" "x" {\n}\n' "$D" >>"$TF"
+rejects "a record declared in workers.tf" "$TF: differs"
+fixture
+rm "$DNS"
+rejects "no dns.tf" "$DNS: missing"
+
+# inventory and dns.tf changed together
+together() { # together LABEL INVENTORY_FILTER MESSAGE
+  fixture
+  inventory "$2"
+  dns_regenerate
+  rejects "$1" "$3"
+}
+THREE="the DNS entries must be exactly the three approved records"
+together "a record removed" "del(.\"$D.spf\")" "$THREE"
+together "all records removed" "with_entries(select(.key | startswith(\"$D.\") | not))" "$THREE"
+together "a fourth record" ".\"$D.apex\" = {pending: true, identity: {zone_id: \"$ZONE\", name: \"speck.page\", type: \"AAAA\"}}" "$THREE"
+together "an address renamed" ".\"$D.mail\" = .\"$D.spf\" | del(.\"$D.spf\")" "$THREE"
+together "another name" ".\"$D.dmarc\".identity.name = \"www.speck.page\"" "$THREE"
+together "another type" ".\"$D.spf\".identity.type = \"AAAA\"" "$THREE"
+together "another zone" ".\"$D.spf\".identity.zone_id = \"11111111111111111111111111111111\"" "zone_id is not an approved zone"
+together "an import id nobody approved" ".\"$D.spf\" |= {import_id: \"$ZONE/22222222222222222222222222222222\", state_id: \"22222222222222222222222222222222\", identity}" \
+  "[approved] $D.spf: import_id is not on the approved list"
+together "a Custom Domain" '."cloudflare_workers_custom_domain.apex" = {pending: true, identity: {account_id: "'"$ACCT"'", zone_id: "'"$ZONE"'", hostname: "speck.page", service: "spectral-view", environment: "production"}}' \
+  "resource type not allowed"
+
+# --- the follow-up of infra/MANUAL.md, rehearsed with made-up record ids ---
+# follow_up LABEL...: in a copy of the scripts, records those ids in the
+# inventory, dns.tf and the gate's approved list. The guard is not edited.
+follow_up() {
+  local r id n=0
+  fixture
+  rm -rf "$TMP/scripts" && mkdir "$TMP/scripts"
+  cp "$GUARD" "$TMP/scripts/infra-guard"
+  grep -v "^$D\." "$HERE/infra-gate" >"$TMP/scripts/infra-gate"
+  for r in "$@"; do
+    n=$((n + 1))
+    id=$(printf '%031d%d' 0 "$n")
+    inventory ".\"$D.$r\" |= {import_id: \"$ZONE/$id\", state_id: \"$id\", identity}"
+    replace "$TMP/scripts/infra-gate" "APPROVED_IMPORTS='"$'\n' "APPROVED_IMPORTS='"$'\n'"$D.$r=$ZONE/$id"$'\n'
+  done
+  "$BASH" "$TMP/scripts/infra-guard" --dns "$INV" >"$DNS"
+}
+for set in 'dmarc null_mx spf' 'spf' 'null_mx dmarc'; do
+  # shellcheck disable=SC2086 # one label per word
+  follow_up $set
+  if out=$("$BASH" "$TMP/scripts/infra-guard" . 2>&1) &&
+    [ "$(grep -c '^import {$' "$DNS")" = "$(wc -w <<<"$set" | tr -d ' ')" ]; then
+    good
+  else
+    not_ok "follow-up for $set passes the guard"
+  fi
+done
+follow_up dmarc null_mx spf
+replace "$DNS" "id = \"$ZONE/" "id = \"$ZONE/9"
+if ! out=$("$BASH" "$TMP/scripts/infra-guard" . 2>&1) && [[ $out == *"import id differs"* ]]; then good; else not_ok "follow-up with a wrong import block"; fi
 
 # --- files ---
 for extra in extra.tf main.tofu override.tf.json terraform.tfvars x.auto.tfvars sub/main.tf; do

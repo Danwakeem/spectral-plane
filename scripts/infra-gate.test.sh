@@ -24,6 +24,8 @@ VIEW=00000000000000000000000000000b1e
 FOREIGN=00000000000000000000000000000f0e
 ZONE=000000000000000000000000000020e1
 REC=00000000000000000000000000000dc1
+REC_MX=00000000000000000000000000000dc2
+REC_DMARC=00000000000000000000000000000dc3
 DOM=00000000000000000000000000000d01
 UNRELATED='unrelated-worker-a unrelated-worker-b unrelated-worker-c unrelated-worker-d'
 A=cloudflare_worker.api
@@ -34,7 +36,8 @@ GATE=$TMP/infra-gate
   sed '/^# APPROVED-BEGIN$/,$d' "$SOURCE"
   printf "APPROVED_ACCOUNT=%s\nAPPROVED_ZONES=%s\nAPPROVED_IMPORTS='\n" "$ACCT" "$ZONE"
   printf '%s\n' "cloudflare_worker.api=$ACCT/$API" "cloudflare_worker.view=$ACCT/$VIEW" \
-    "cloudflare_dns_record.spf=$ZONE/$REC" "cloudflare_workers_custom_domain.apex=$ACCT/$DOM" "'"
+    "cloudflare_dns_record.spf=$ZONE/$REC" "cloudflare_dns_record.null_mx=$ZONE/$REC_MX" \
+    "cloudflare_dns_record.dmarc=$ZONE/$REC_DMARC" "cloudflare_workers_custom_domain.apex=$ACCT/$DOM" "'"
   sed '1,/^# APPROVED-END$/d' "$SOURCE"
 } >"$GATE"
 grep -q '^usage() {' "$GATE" && [ "$(grep -c "$ACCT" "$GATE")" -gt 0 ] || {
@@ -108,8 +111,8 @@ with_record() {
   changing
   add_resource cloudflare_dns_record.spf \
     '{import_id: "\($zone)/\($rec)", state_id: $rec, identity: {zone_id: $zone, name: "speck.page", type: "TXT"}}' \
-    '{id: $rec, zone_id: $zone, name: "speck.page", type: "TXT", content: "v=spf1 -all"}'
-  edit "$TMP/listing.json" '.dns[$zone] = [{name: "speck.page", type: "TXT"}]'
+    '{id: $rec, zone_id: $zone, name: "speck.page", type: "TXT", content: "\"v=spf1 -all\"", ttl: 1, proxied: false}'
+  edit "$TMP/listing.json" '.dns[$zone] = [{name: "speck.page", type: "TXT"}, {name: "speck.page", type: "AAAA"}]'
 }
 with_domain() {
   changing
@@ -125,9 +128,9 @@ add_pending() {
     | .change.after = $3 | .change.after_unknown = {id: true}]"
 }
 pending_record() {
-  edit "$TMP/listing.json" '.dns[$zone] = [{name: "www.speck.page", type: "TXT"}]'
+  edit "$TMP/listing.json" '.dns[$zone] = [{name: "www.speck.page", type: "TXT"}, {name: "speck.page", type: "AAAA"}]'
   add_pending cloudflare_dns_record.dmarc '{zone_id: $zone, name: "_dmarc.speck.page", type: "TXT"}' \
-    '{zone_id: $zone, name: "_dmarc.speck.page", type: "TXT", content: "v=DMARC1; p=reject"}'
+    '{zone_id: $zone, name: "_dmarc.speck.page", type: "TXT", content: "\"v=DMARC1; p=reject\"", ttl: 1, proxied: false}'
 }
 pending_domain() {
   changing
@@ -175,8 +178,8 @@ ALLOW="--allow-replace=$A:founder approved"
 base
 accepted "P1 adopt: composite importing.id, no-op, bare after.id" adopt
 with_record
-change_at cloudflare_dns_record.spf '.change.actions = ["update"] | .change.after.content = "v=spf1 ~all"'
-accepted "P2 change: update of a DNS record content" change
+change_at cloudflare_dns_record.spf '.change.actions = ["update"] | .change.before.content = "\"v=spf1 ~all\""'
+accepted "P2 change: update restoring a DNS record's approved content" change
 if [[ $out == *'| cloudflare_dns_record.spf | ["update"] | no | content | ok |'* ]] && [[ $out != *spf1* ]]; then
   good
 else
@@ -618,7 +621,7 @@ api_answers() { # api_answers WORKERS_FILTER DNS_FILTER
   workers=$(jq -cn --arg api "$API" --arg view "$VIEW" --arg f "$FOREIGN" '
     [{id: $api, name: "spectral-api"}, {id: $view, name: "spectral-view"}, {id: $f, name: "unrelated-worker-a"}]
     | {success: true, result: ., result_info: {total_count: length}}' | jq -c "$1")
-  records=$(jq -cn '[{id: "r1", name: "www.speck.page", type: "TXT"}]
+  records=$(jq -cn '[{id: "r1", name: "www.speck.page", type: "TXT"}, {id: "r0", name: "speck.page", type: "AAAA"}]
     | {success: true, result: ., result_info: {total_count: length}}' | jq -c "$2")
   answer workers 1 200 "$workers"
   answer dns 1 200 "$records"
@@ -888,6 +891,288 @@ edit "$TMP/inv.json" '.[] |= (.identity.account_id = $foreign | .import_id = "\(
 r0b_fails "R0b never lists an unapproved account" "[approved]"
 if [ ! -e "$STUB_DIR/args" ]; then good; else not_ok "R0b sent a request for an unapproved account"; fi
 
+# --- T-0023: the three speck.page records ---
+
+# What each record must be in a plan; JSON, with $zone.
+SPF='{zone_id: $zone, name: "speck.page", type: "TXT", content: "\"v=spf1 -all\"", priority: null, ttl: 1, proxied: false, data: null}'
+NULL_MX='{zone_id: $zone, name: "speck.page", type: "MX", content: ".", priority: 0, ttl: 1, proxied: false, data: null}'
+DMARC='{zone_id: $zone, name: "_dmarc.speck.page", type: "TXT", content: "\"v=DMARC1; p=reject\"", priority: null, ttl: 1, proxied: false, data: null}'
+RECORDS=(dmarc null_mx spf)
+D=cloudflare_dns_record
+values_of() { case $1 in spf) echo "$SPF" ;; null_mx) echo "$NULL_MX" ;; dmarc) echo "$DMARC" ;; esac; }
+id_of() { case $1 in spf) echo "$REC" ;; null_mx) echo "$REC_MX" ;; dmarc) echo "$REC_DMARC" ;; esac; }
+identity_of() { echo "($(values_of "$1") | {zone_id, name, type})"; }
+
+# The zone as it really is: only the Custom Domain's AAAA.
+apex_only() { edit "$TMP/listing.json" '.dns[$zone] = [{name: "speck.page", type: "AAAA"}]'; }
+pending_one() { add_pending "$D.$1" "$(identity_of "$1")" "$(values_of "$1")"; }
+three() {
+  changing
+  apex_only
+  local r
+  for r in "${RECORDS[@]}"; do pending_one "$r"; done
+}
+# recorded LABEL...: those records as they are after the follow-up (or an
+# apply plus the follow-up): ids in the inventory, in state, planned no-op.
+recorded() {
+  local r
+  for r in "$@"; do
+    add_resource "$D.$r" "{import_id: \"\(\$zone)/$(id_of "$r")\", state_id: \"$(id_of "$r")\", identity: $(identity_of "$r")}" \
+      "($(values_of "$r") + {id: \"$(id_of "$r")\"})"
+  done
+}
+
+three
+accepted "T-0023 three creates with both Workers no-op" change
+if [ "$(grep -c '^| cloudflare_dns_record\..* | \["create"\] | no | .* | ok |$' <<<"$out")" = 3 ] &&
+  [ "$(grep -c '^| cloudflare_worker\..* | \["no-op"\] | no | .* | ok |$' <<<"$out")" = 2 ] &&
+  [ "$(grep -c '^| cloudflare_' <<<"$out")" = 5 ] && [[ $out != *spf1* ]]; then
+  good
+else
+  not_ok "T-0023 summary: exactly three creates, two no-ops, no values"
+fi
+
+for r in "${RECORDS[@]}"; do
+  X="REJECT $D.$r:"
+  # another zone: in the plan only, and agreed between inventory and plan
+  three
+  change_at "$D.$r" '.change.after.zone_id = $foreign'
+  refused "$r: planned in another zone" "$X [rule5] after.zone_id differs"
+  edit "$TMP/inv.json" ".[\"$D.$r\"].identity.zone_id = \$foreign"
+  refused "$r: inventory and plan in another zone" "[approved] $D.$r: zone_id is not an approved zone"
+  # another name or type
+  for change in 'name|"www.speck.page"' 'name|"mail.speck.page"' 'type|"AAAA"' 'type|"CNAME"'; do
+    IFS='|' read -r key value <<<"$change"
+    three
+    change_at "$D.$r" ".change.after.$key = $value"
+    refused "$r: planned with $key $value" "$X [rule5] after.$key differs"
+    edit "$TMP/inv.json" ".[\"$D.$r\"].identity.$key = $value"
+    refused "$r: inventory and plan with $key $value" "[approved] $D.$r: not one of the approved DNS records"
+  done
+  # another value: on create, and as an update of the recorded record
+  for change in 'content|"\"v=spf1 +all\""' 'content|"v=spf1 -all"' 'content|"\"v=DMARC1; p=none\""' \
+    'content|"\"v=DMARC1; p=reject; rua=mailto:a@example.com\""' 'content|"mail.example.com"' 'content|null' \
+    'priority|10' 'priority|1' 'ttl|300' 'proxied|true' 'data|{"target": "mail.example.com"}'; do
+    IFS='|' read -r key value <<<"$change"
+    three
+    change_at "$D.$r" ".change.after.$key = $value"
+    refused "$r: create with $key $value" "$X [record] after.$key is not the approved value"
+    changing
+    apex_only
+    recorded "${RECORDS[@]}"
+    change_at "$D.$r" ".change.actions = [\"update\"] | .change.after.$key = $value"
+    refused "$r: update to $key $value" "$X [record] after.$key is not the approved value"
+  done
+  for key in content data priority ttl proxied; do
+    three
+    change_at "$D.$r" ".change.after_unknown.$key = true"
+    refused "$r: $key unknown" "$X [record] after.$key is not the approved value"
+  done
+  # collisions in the live listing, and only at this record's name
+  row=$(case $r in spf) echo '"speck.page", type: "TXT"' ;; null_mx) echo '"speck.page", type: "MX"' ;;
+    dmarc) echo '"_dmarc.speck.page", type: "TXT"' ;; esac)
+  three
+  edit "$TMP/listing.json" ".dns[\$zone] += [{name: $row}]"
+  refused "$r: already in the zone" "$X [rule6] a DNS record with this name and type already exists"
+  if [ "$(grep -c '\[rule6\]' <<<"$out")" = 1 ]; then good; else not_ok "$r: only its own record collides"; fi
+  name=$(case $r in dmarc) echo _dmarc.speck.page ;; *) echo speck.page ;; esac)
+  for type in CNAME NS; do
+    for listed in "$name" "${name^^}."; do
+      three
+      edit "$TMP/listing.json" ".dns[\$zone] += [{name: \"$listed\", type: \"$type\"}]"
+      refused "$r: a $type at $listed" "$X [rule6] a CNAME or NS record already holds this name"
+    done
+  done
+  three
+  edit "$TMP/listing.json" '.dns = {}'
+  refused "$r: zone not listed" "$X [rule6] the zone was not listed"
+  # the value is checked even when nothing is to be done
+  changing
+  apex_only
+  recorded "${RECORDS[@]}"
+  change_at "$D.$r" '.change.before.content = "x" | .change.after.content = "x"'
+  refused "$r: no-op with another content" "$X [record] after.content is not the approved value"
+done
+
+# a CNAME or NS elsewhere in the zone is no collision
+three
+edit "$TMP/listing.json" '.dns[$zone] += [{name: "www.speck.page", type: "CNAME"}, {name: "sub.speck.page", type: "NS"},
+  {name: "x._dmarc.speck.page", type: "CNAME"}]'
+accepted "CNAME and NS at other names" change
+
+# one root dot is a spelling of the name; more are not a name
+for name in 'speck.page..' '_dmarc.speck.page..' 'speck.page...'; do
+  three
+  edit "$TMP/listing.json" ".dns[\$zone] += [{name: \"$name\", type: \"TXT\"}]"
+  refused "a listed name $name" "[listing] not an R0b listing"
+  r0b_refuses "DNS name $name" . ".result[0].name = \"$name\""
+done
+
+# the Custom Domain's AAAA must be seen, or an absent record proves nothing
+LACKS="[r0b] the DNS listing lacks the AAAA record at speck.page"
+for rows in '[]' '[{name: "www.speck.page", type: "AAAA"}]' '[{name: "speck.page", type: "A"}]' \
+  '[{name: "www.speck.page", type: "CNAME"}]'; do
+  three
+  edit "$TMP/listing.json" ".dns[\$zone] = $rows"
+  refused "creates with a DNS listing of $rows" "$LACKS"
+  changing
+  apex_only
+  recorded "${RECORDS[@]}"
+  edit "$TMP/listing.json" ".dns[\$zone] = $rows"
+  refused "no-ops with a DNS listing of $rows" "$LACKS"
+done
+changing
+apex_only
+recorded "${RECORDS[@]}"
+edit "$TMP/listing.json" '.dns = {}'
+refused "no-ops with the zone missing from the listing" "$LACKS"
+three
+edit "$TMP/listing.json" '.dns[$zone] = [{name: "SPECK.page.", type: "AAAA"}]'
+accepted "the AAAA in another spelling" change
+
+# a fourth record, even with an approved value
+three
+add_pending "$D.second_spf" "($(identity_of spf) | .name = \"www.speck.page\")" "($SPF | .name = \"www.speck.page\")"
+refused "a fourth record in inventory and plan" "[approved] $D.second_spf: not one of the approved DNS records"
+three
+edit "$TMP/plan.json" "$JQ_WORKER .resource_changes += [entry(\"$D.www\"; null; [\"create\"]) | .change.after = ($SPF | .name = \"www.speck.page\")]"
+refused "a fourth record in the plan only" "REJECT $D.www: [rule2] address is not in the inventory"
+
+# the Custom Domain's AAAA: never created, adopted, changed, replaced or deleted
+AAAA='{zone_id: $zone, name: "speck.page", type: "AAAA", content: "100::", priority: null, ttl: 1, proxied: true, data: null}'
+three
+add_pending "$D.apex" '{zone_id: $zone, name: "speck.page", type: "AAAA"}' "$AAAA"
+refused "an AAAA at the apex" "[approved] $D.apex: not one of the approved DNS records"
+three
+edit "$TMP/inv.json" ".[\"$D.spf\"].identity.type = \"AAAA\""
+change_at "$D.spf" ".change.after = $AAAA"
+refused "an AAAA under the SPF address" "[approved] $D.spf: not one of the approved DNS records"
+for action in no-op update delete; do
+  three
+  edit "$TMP/plan.json" "$JQ_WORKER .resource_changes += [entry(\"$D.apex\"; ($AAAA + {id: \$foreign}); [\"$action\"])]"
+  refused "$action of the AAAA outside the inventory" "REJECT $D.apex: [rule2] address is not in the inventory"
+done
+# an approved import id that turned out to be the AAAA's: a replacement or update
+changing
+apex_only
+recorded "${RECORDS[@]}"
+change_at "$D.spf" ".change.actions = [\"delete\",\"create\"] | .change.before = ($AAAA + {id: \"$REC\"})"
+refused "a record that would replace the AAAA" "REJECT $D.spf: [rule1] actions"
+if [[ $out == *"REJECT $D.spf: [rule5] before.type differs"* ]]; then good; else not_ok "replacing the AAAA: before.type"; fi
+refused "a replacement override does not lift it" "REJECT $D.spf: [rule5] before.type differs" "--allow-replace=$D.spf:x"
+change_at "$D.spf" '.change.actions = ["update"] | .change.importing = {id: "\($zone)/\($rec)"}'
+refused "an import of the AAAA that would rewrite it" "REJECT $D.spf: [rule3] an import must be a no-op"
+
+# --- after the first apply (see infra/MANUAL.md) ---
+# applied LABEL...: in state, but the inventory still says pending.
+applied() {
+  local r
+  three
+  for r in "$@"; do
+    change_at "$D.$r" ".change.actions = [\"no-op\"] | .change.after.id = \"$(id_of "$r")\" | .change.before = .change.after | .change.after_unknown = {}"
+    edit "$TMP/state.json" "$JQ_WORKER .values.root_module.resources += [{address: \"$D.$r\", mode: \"managed\", values: ($(values_of "$r") + {id: \"$(id_of "$r")\"})}]"
+  done
+}
+applied "${RECORDS[@]}"
+refused "after the apply, before the follow-up" "[state] \"$D.spf\" in state does not match"
+applied spf
+refused "after a partial apply" "[state] \"$D.spf\" in state does not match"
+changing
+apex_only
+edit "$TMP/listing.json" '.dns[$zone] += [{name: "speck.page", type: "TXT"}, {name: "speck.page", type: "MX"}, {name: "_dmarc.speck.page", type: "TXT"}]'
+recorded "${RECORDS[@]}"
+accepted "after the follow-up: all no-op" change
+# partial apply, recovered: the created one is recorded, the others are created
+changing
+apex_only
+edit "$TMP/listing.json" '.dns[$zone] += [{name: "speck.page", type: "TXT"}]'
+recorded spf
+pending_one dmarc
+pending_one null_mx
+accepted "partial apply recovered: one no-op, two creates" change
+# created at Cloudflare but missing from state: collision, then import
+three
+edit "$TMP/listing.json" '.dns[$zone] += [{name: "speck.page", type: "TXT"}]'
+refused "created but not in state" "REJECT $D.spf: [rule6] a DNS record with this name and type already exists"
+changing
+apex_only
+edit "$TMP/listing.json" '.dns[$zone] += [{name: "speck.page", type: "TXT"}]'
+add_resource "$D.spf" "{import_id: \"\(\$zone)/\(\$rec)\", state_id: \$rec, identity: $(identity_of spf)}" "($SPF + {id: \$rec})"
+edit "$TMP/state.json" "del(.values.root_module.resources[] | select(.address == \"$D.spf\"))"
+change_at "$D.spf" '.change.importing = {id: "\($zone)/\($rec)"}'
+pending_one dmarc
+pending_one null_mx
+accepted "created but not in state, recovered by import" change
+
+# --- a managed record deleted in the dashboard (see infra/MANUAL.md) ---
+# The stored state still holds it; the refreshed plan would create it again.
+deleted() {
+  changing
+  apex_only
+  recorded "${RECORDS[@]}"
+  change_at "$D.spf" '.change.actions = ["create"] | .change.before = null | del(.change.after.id) | .change.after_unknown = {id: true}'
+}
+deleted
+refused "a deleted record is not recreated" "REJECT $D.spf: [rule6] create for an address that is not pending"
+# Making it pending again is not enough: the stored state still holds it.
+edit "$TMP/inv.json" ".[\"$D.spf\"] |= {pending: true, identity}"
+refused "made pending again, still in the stored state" "[state] \"$D.spf\" in state does not match"
+if [[ $out == *"[rule6] the address already exists in state"* ]]; then good; else not_ok "deleted and pending: rule6"; fi
+# The documented way back: recreated by hand, new id recorded, state object
+# deleted, so everything is imported again.
+base
+apex_only
+for r in "${RECORDS[@]}"; do
+  edit "$TMP/inv.json" ".[\"$D.$r\"] = {import_id: \"\(\$zone)/$(id_of "$r")\", state_id: \"$(id_of "$r")\", identity: $(identity_of "$r")}"
+  edit "$TMP/plan.json" "$JQ_WORKER .resource_changes += [entry(\"$D.$r\"; ($(values_of "$r") + {id: \"$(id_of "$r")\"}); [\"no-op\"])
+    | .change.importing = {id: \"\(\$zone)/$(id_of "$r")\"}]"
+done
+accepted "recreated, recorded and the state rebuilt: five imports" adopt
+
+# --- a listing shaped like the real one, through R0b to the gate ---
+# real_zone EXTRA_ROWS: the API's answers, the zone holding the Custom Domain's
+# read-only AAAA as Cloudflare lists it.
+real_zone() {
+  local records r
+  stub_reset
+  for r in "${RECORDS[@]}"; do
+    edit "$TMP/inv.json" ".[\"$D.$r\"] = {pending: true, identity: $(identity_of "$r")}"
+  done
+  records=$(jq -cn --arg zone "$ZONE" '[{id: "0123456789abcdef0123456789abcdef", zone_id: $zone, zone_name: "speck.page",
+    name: "speck.page", type: "AAAA", content: "100::", proxiable: true, proxied: true, ttl: 1, locked: false,
+    settings: {}, meta: {read_only: true, origin_worker_id: "x"}, comment: null, tags: [],
+    created_on: "2026-12-06T00:00:00.000000Z", modified_on: "2026-12-06T00:00:00.000000Z"}] + '"$1"'
+    | {success: true, errors: [], messages: [], result: ., result_info: {page: 1, per_page: 100, count: length, total_count: length, total_pages: 1}}')
+  answer workers 1 200 "$(page_of 2 "$BOTH_WORKERS")"
+  answer dns 1 200 "$records"
+}
+BOTH_WORKERS="[{\"id\":\"$API\",\"name\":\"spectral-api\"},{\"id\":\"$VIEW\",\"name\":\"spectral-view\"}]"
+real_zone '[]'
+run_r0b
+if [ "$code" -eq 0 ] && [ "$(jq -c --arg z "$ZONE" '.dns[$z]' "$TMP/live.json")" = '[{"name":"speck.page","type":"AAAA"}]' ]; then
+  good
+else
+  not_ok "R0b accepts the zone with the Custom Domain's AAAA"
+fi
+cp "$TMP/live.json" "$TMP/r0b.json"
+three
+cp "$TMP/r0b.json" "$TMP/listing.json"
+accepted "the real-shaped listing passes the listing schema and the three creates" change
+# An empty but successful answer gets through R0b and not through the gate.
+real_zone '[]'
+answer dns 1 200 "$(page_of 0 '[]')"
+run_r0b
+cp "$TMP/live.json" "$TMP/r0b.json"
+three
+cp "$TMP/r0b.json" "$TMP/listing.json"
+refused "an empty DNS answer" "[r0b] the DNS listing lacks the AAAA record at speck.page"
+real_zone '[{id: "r2", name: "_dmarc.speck.page", type: "TXT", content: "\"v=DMARC1; p=none\""}]'
+run_r0b
+cp "$TMP/live.json" "$TMP/r0b.json"
+three
+cp "$TMP/r0b.json" "$TMP/listing.json"
+refused "a DMARC record found by R0b" "REJECT $D.dmarc: [rule6] a DNS record with this name and type already exists"
+
 # --- usage ---
 for args in '' 'plan' 'plan a b c' 'apply' 'plan a b c d --force'; do
   # shellcheck disable=SC2086 # one argument per word
@@ -909,6 +1194,43 @@ if [ "$code" -eq 1 ] && [[ $out == *"[approved]"* ]]; then good; else not_ok "th
 listed=$(sed -n "/^APPROVED_IMPORTS='$/,/^'$/p" "$SOURCE" | sed '1d;$d' | sort)
 wanted=$(jq -r 'to_entries[] | select(.value.pending != true) | "\(.key)=\(.value.import_id)"' "$ROOT/infra/inventory.json" | sort)
 if [ "$listed" = "$wanted" ]; then good; else not_ok "approved list differs from the inventory: $listed"; fi
+
+# --- the committed zone, records and HCL, with the committed gate ---
+SPECK=1f1f3c43f6985ef5408b3439a07d11b3
+if [ "$(sed -n 's/^APPROVED_ZONES=//p' "$SOURCE")" = "$SPECK" ]; then good; else not_ok "the only approved zone is speck.page"; fi
+# hcl_records: {address: values} as infra/dns.tf declares them.
+hcl_records() {
+  awk '
+    /^resource "cloudflare_dns_record" / { name = $3; gsub(/"/, "", name); sep = ""; printf "%s{\"cloudflare_dns_record.%s\": {", "", name; on = 1; next }
+    on && /^  [a-z_]+ += / { key = $1; value = $0; sub(/^[^=]*= /, "", value); printf "%s\"%s\": %s", sep, key, value; sep = ", "; next }
+    on && /^}$/ { print "}}"; on = 0 }
+  ' "$ROOT/infra/dns.tf" | jq -s add
+}
+# The committed inventory as before the first apply, whether or not the ids have
+# been recorded since.
+jq '.[] |= if .identity.zone_id then {pending: true, identity} else . end' "$ROOT/infra/inventory.json" >"$TMP/inv.json"
+echo '{"format_version":"1.0"}' >"$TMP/state.json"
+jq -n --slurpfile inv "$TMP/inv.json" --argjson records "$(hcl_records)" '
+  def worker($a): $inv[0][$a] as $e | {account_id: $e.identity.account_id, id: $e.state_id, name: $e.identity.name};
+  def entry($a; $actions; $before; $after): {address: $a, mode: "managed", type: ($a | split(".")[0]), name: ($a | split(".")[1]),
+    provider_name: "registry.opentofu.org/cloudflare/cloudflare",
+    change: {actions: $actions, before: $before, after: $after, after_unknown: (if $before then {} else {id: true} end)}};
+  {format_version: "1.2", resource_changes: (
+    [("cloudflare_worker.api", "cloudflare_worker.view") as $a | entry($a; ["no-op"]; worker($a); worker($a))]
+    + [$records | to_entries[] | entry(.key; ["create"]; null; .value)])}' >"$TMP/plan.json"
+jq '{format_version: "1.0", values: {root_module: {resources: [.resource_changes[] | select(.change.before) | {address, mode, values: .change.before}]}}}' \
+  "$TMP/plan.json" >"$TMP/state.json"
+jq -n --slurpfile inv "$TMP/inv.json" --arg zone "$SPECK" '
+  [$inv[0] | to_entries[] | select(.key | startswith("cloudflare_worker.")) | .value] as $workers
+  | {account_id: $workers[0].identity.account_id, workers: [$workers[] | {id: .state_id, name: .identity.name}],
+     dns: {($zone): [{name: "speck.page", type: "AAAA"}]}}' >"$TMP/listing.json"
+out=$("$BASH" "$SOURCE" plan "$TMP/inv.json" "$TMP/state.json" "$TMP/plan.json" "$TMP/listing.json" 2>&1)
+code=$?
+if [ "$code" -eq 0 ] && [ "$(grep -c '| \["create"\] |.*| ok |$' <<<"$out")" = 3 ]; then
+  good
+else
+  not_ok "the committed gate passes the three creates that infra/dns.tf declares (exit $code)"
+fi
 
 echo "infra-gate.test: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]
