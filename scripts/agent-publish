@@ -8,6 +8,7 @@
 # Needs cat, cmp, curl, env, find, jq, mktemp, od, rm and tr.
 set +xv # never trace a line that holds the key, even under 'bash -x'
 set +a
+set +e # a failed request must reach 'unknown', even under an inherited errexit
 set +f # the credential files are found by globbing, whatever the caller set
 shopt -u failglob nocasematch # either can be inherited through BASHOPTS
 set -u

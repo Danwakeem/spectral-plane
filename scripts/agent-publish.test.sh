@@ -33,7 +33,13 @@ env >>"$STUB_DIR/env"
 read_file >>"$STUB_DIR/stdin"
 while [ $# -gt 0 ]; do
   case $1 in
-    --data-binary) read_file "${2#@}" >"$STUB_DIR/sent" ;;
+    --data-binary)
+      read_file "${2#@}" >"$STUB_DIR/sent"
+      # the directory holding the request, and again if its mode is exactly 700
+      dir=${2#@}
+      printf '%s\n' "${dir%/*}" >"$STUB_DIR/request-dir"
+      find "${dir%/*}" -prune -type d -perm 700 >"$STUB_DIR/private-dir"
+      ;;
   esac
   shift
 done
@@ -98,13 +104,14 @@ bad() {
 out='' code=0 stdout=''
 # run ARGS...: with a fresh call log. Callers set STUB_*, BASH_FLAGS and RUN_PATH.
 run() {
-  rm -f "$TMP"/{argv,env,stdin,sent,calls,child-argv,child-env}
+  rm -f "$TMP"/{argv,env,stdin,sent,calls,child-argv,child-env,request-dir,private-dir}
   : >"$TMP/calls"
   printf '%s' "${STUB_BODY-$GOOD}" >"$TMP/stub-body"
   printf '%s' "${STUB_STATUS-201}" >"$TMP/stub-status"
   printf '%s' "${STUB_EXIT-}" >"$TMP/stub-exit"
   # env -u: the STUB_ settings (which may hold the key) stay out of the wrapper.
   out=$(env -u STUB_BODY -u STUB_STATUS -u STUB_EXIT HOME="$HOME_DIR" TMPDIR="$TMP/tmp" ${RUN_BASHOPTS:+"BASHOPTS=$RUN_BASHOPTS"} \
+    ${RUN_SHELLOPTS:+"SHELLOPTS=$RUN_SHELLOPTS"} \
     PATH="${RUN_PATH-$TMP/bin:$PATH}" "$BASH" ${BASH_FLAGS:+"$BASH_FLAGS"} "$HERE/agent-publish" "$@" 2>"$TMP/stderr")
   code=$?
   stdout=$out
@@ -159,6 +166,18 @@ whole_argv() {
 whole_argv "publish"
 if grep -qx -- --rawfile "$TMP/child-argv"; then ok; else bad "child argv is not recorded"; fi
 if grep -q '^HOME=' "$TMP/child-env"; then ok; else bad "child environment is not recorded"; fi
+
+# The page and request sit in a private directory of the run's own, under TMPDIR,
+# even with an open umask: never a fixed folder that others share.
+mask=$(umask)
+umask 000
+publish
+first=$(cat "$TMP/request-dir")
+publish
+umask "$mask"
+second=$(cat "$TMP/request-dir")
+if [[ $second == "$TMP/tmp/"?* ]] && [ "$(cat "$TMP/private-dir")" = "$second" ]; then ok; else bad "request directory is not private: $second"; fi
+if [ "$first" != "$second" ]; then ok; else bad "runs share a request directory: $first"; fi
 
 # HTML with quotes, newlines, backslashes, non-ASCII, a BOM, CR, NUL and no final
 # newline is sent byte for byte, and so is the title.
@@ -353,6 +372,11 @@ for exit_code in 7 18 28 35 52 56; do
       "agent-publish: request failed (curl exit $exit_code, HTTP $status)"$'\n'"$UNKNOWN"
   done
 done
+# an inherited errexit must not end the run before it says the outcome is unknown
+STUB_EXIT=18 STUB_STATUS=401 BASH_FLAGS=-e publish
+says "bash -e, curl fails" 3 "agent-publish: request failed (curl exit 18, HTTP 401)"$'\n'"$UNKNOWN"
+STUB_EXIT=52 STUB_STATUS=000 RUN_SHELLOPTS=errexit publish
+says "inherited SHELLOPTS=errexit, curl fails" 3 "agent-publish: request failed (curl exit 52, HTTP 000)"$'\n'"$UNKNOWN"
 STUB_STATUS="${KEY:0:63}" publish
 says "an unreadable status is not shown" 3 "agent-publish: the API answered HTTP unreadable (redirects are not followed)"$'\n'"$UNKNOWN"
 # a truncated or wrong answer to a successful status
