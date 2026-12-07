@@ -15,17 +15,32 @@ API=https://api.cloudflare.com/client/v4
 # The only targets CI may look up or import, pinned apart from inventory.json:
 # the provider reads an import target while planning, before any plan rule runs,
 # so an edit to the inventory and the HCL together must not be enough. Changing
-# this list is a change of what CI may read, and needs the founder's approval
-# (T-0021 contract, "Changes").
+# this list is a change of what CI may read. Under FDN-022 the executive may
+# approve Spectral Plane's own targets within approved scope, recorded in the
+# task contract; the founder approves anything else.
 APPROVED_ACCOUNT=90528c07259eef641944362705203ac4
 # ADDRESS=IMPORT_ID, one per line.
 APPROVED_IMPORTS='
 cloudflare_worker.api=90528c07259eef641944362705203ac4/f2eda54220aa48578a0be2d9e2aa99de
 cloudflare_worker.view=90528c07259eef641944362705203ac4/f5e88f264d8b4041bd70e6d4c1c17e85
 '
-# Zone ids DNS entries may name; none until the DNS records are added.
-APPROVED_ZONES=''
+# Zone ids DNS entries may name: speck.page only (FDN-022, T-0023).
+APPROVED_ZONES=1f1f3c43f6985ef5408b3439a07d11b3
 # APPROVED-END
+
+# The only DNS records that may exist in a plan, by address (T-0023). Identity
+# (inventory.json) does not cover a record's value, so the value is pinned here:
+# the domain neither sends nor receives mail. scripts/infra-guard pins the same
+# values in the HCL; change both together. Outside the block above so that the
+# tests run against these real values.
+APPROVED_RECORDS='{
+  "cloudflare_dns_record.dmarc":
+    {"name": "_dmarc.speck.page", "type": "TXT", "content": "\"v=DMARC1; p=reject\"", "priority": null},
+  "cloudflare_dns_record.null_mx":
+    {"name": "speck.page", "type": "MX", "content": ".", "priority": 0},
+  "cloudflare_dns_record.spf":
+    {"name": "speck.page", "type": "TXT", "content": "\"v=spf1 -all\"", "priority": null}
+}'
 
 usage() {
   cat <<'EOF'
@@ -129,6 +144,9 @@ def listed($list): . as $x | any($list[]; . == $x);
    then "\($a): account_id is not the approved account" else empty end),
   (if ($e.identity | has("zone_id")) and ($e.identity.zone_id | listed($ok_zones) | not)
    then "\($a): zone_id is not an approved zone" else empty end),
+  (if ($a | startswith("cloudflare_dns_record."))
+      and ($records[$a] == null or $records[$a].name != $e.identity.name or $records[$a].type != $e.identity.type)
+   then "\($a): not one of the approved DNS records (address, name and type)" else empty end),
   (if $e.pending != true and ("\($a)=\($e.import_id)" | listed($ok_imports) | not)
    then "\($a): import_id is not on the approved list" else empty end)
 '
@@ -148,7 +166,8 @@ check_schema() {
   problems=$(jq -r "$SCHEMA inventory_problems" "$1") || reject "[schema] cannot check $1"
   reject_all schema "$problems"
   problems=$(jq -r --arg account "$APPROVED_ACCOUNT" --arg imports "$APPROVED_IMPORTS" \
-    --arg zones "$APPROVED_ZONES" "$APPROVAL" "$1") || reject "[approved] cannot check $1"
+    --arg zones "$APPROVED_ZONES" --argjson records "$APPROVED_RECORDS" "$APPROVAL" "$1") ||
+    reject "[approved] cannot check $1"
   reject_all approved "$problems"
 }
 
@@ -398,6 +417,15 @@ $inv[0] as $inv | $state[0] as $state | $plan[0] as $plan | $listing[0] as $list
               elif $c.after[$k] != $v then "[rule5] after.\($k) differs from the inventory identity"
               else empty end)),
 
+          # What the record would say after the apply, whatever the action.
+          (if $type == "cloudflare_dns_record" and ($c.after | type) == "object" then
+             $records[$a] as $pin
+             | {content: $pin.content, data: null, priority: $pin.priority, proxied: false, ttl: 1}
+             | to_entries[] | .key as $k | .value as $v
+             | if (unknown($k) | not) and $c.after[$k] == $v then empty
+               else "[record] after.\($k) is not the approved value" end
+           else empty end),
+
           (if $acts == ["create"] then
              (if $e.pending == true then empty else "[rule6] create for an address that is not pending" end),
              (if any(($prior + $current)[]; .address == $a) then "[rule6] the address already exists in state" else empty end),
@@ -406,10 +434,14 @@ $inv[0] as $inv | $state[0] as $state | $plan[0] as $plan | $listing[0] as $list
                 elif any($listing.workers[]; (.name | ascii_downcase) == ($e.identity.name | ascii_downcase)) then "[rule6] a Worker with this name already exists"
                 else empty end
               elif $type == "cloudflare_dns_record" then
-                ($listing.dns[$e.identity.zone_id]) as $records
-                | if ($records | type) != "array" then "[rule6] the zone was not listed"
-                  elif any($records[]; (.name | ascii_downcase | rtrimstr(".")) == ($e.identity.name | ascii_downcase)
+                ($listing.dns[$e.identity.zone_id]) as $live
+                | if ($live | type) != "array" then "[rule6] the zone was not listed"
+                  elif any($live[]; (.name | ascii_downcase | rtrimstr(".")) == ($e.identity.name | ascii_downcase)
                        and .type == $e.identity.type) then "[rule6] a DNS record with this name and type already exists"
+                  # An alias or a delegation at the name answers instead of, or
+                  # excludes, the new record.
+                  elif any($live[]; (.name | ascii_downcase | rtrimstr(".")) == ($e.identity.name | ascii_downcase)
+                       and (.type == "CNAME" or .type == "NS")) then "[rule6] a CNAME or NS record already holds this name"
                   else empty end
               elif ($listing.domains | type) != "array" then "[rule6] Custom Domains were not listed"
               elif any($listing.domains[]; (.hostname | ascii_downcase | rtrimstr(".")) == ($e.identity.hostname | ascii_downcase))
@@ -437,6 +469,11 @@ $inv[0] as $inv | $state[0] as $state | $plan[0] as $plan | $listing[0] as $list
     ($inv | to_entries[] | select(.key | startswith("cloudflare_worker.")) | select(.value.state_id != null) | .value as $e
      | select(any($listing.workers[]; .id == $e.state_id and .name == $e.identity.name) | not)
      | "[r0b] the listing lacks the existing Worker \($e.identity.name)"),
+    # Likewise for DNS: speck.page always holds the Custom Domain record, so a
+    # listing without it is empty or partial and proves no absence.
+    ([$inv | to_entries[] | select(.key | startswith("cloudflare_dns_record.")) | .value.identity.zone_id] | unique[] as $z
+     | select(any(($listing.dns[$z] // [])[]; (.name | ascii_downcase | rtrimstr(".")) == "speck.page" and .type == "AAAA") | not)
+     | "[r0b] the DNS listing lacks the AAAA record at speck.page that the Custom Domain keeps there"),
     (if $overriding and $mode == "adopt" then "[rule9] --allow-replace is not available in adopt mode" else empty end),
     (if $overriding and $mode == "change"
         and (any($rows[]; .address == $override and (.actions | one_of($replacements))) | not)
@@ -469,7 +506,8 @@ check_plan() {
   one_document "$listing"
   check_listing "$(cat -- "$listing")"
   out=$(jq -rn --slurpfile inv "$inventory" --slurpfile state "$state" --slurpfile plan "$plan" \
-    --slurpfile listing "$listing" --arg override "$address" --arg reason "$reason" "$RULES" 2>&1) ||
+    --slurpfile listing "$listing" --arg override "$address" --arg reason "$reason" \
+    --argjson records "$APPROVED_RECORDS" "$RULES" 2>&1) ||
     reject "cannot judge the plan: ${out%%$'\n'*}"
   printf '%s\n' "${out#*$'\n'}"
   # Only an explicit PASS passes.

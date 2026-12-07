@@ -8,5 +8,17 @@
     "import_id": "90528c07259eef641944362705203ac4/f5e88f264d8b4041bd70e6d4c1c17e85",
     "state_id": "f5e88f264d8b4041bd70e6d4c1c17e85",
     "identity": { "account_id": "90528c07259eef641944362705203ac4", "name": "spectral-view" }
+  },
+  "cloudflare_dns_record.dmarc": {
+    "pending": true,
+    "identity": { "zone_id": "1f1f3c43f6985ef5408b3439a07d11b3", "name": "_dmarc.speck.page", "type": "TXT" }
+  },
+  "cloudflare_dns_record.null_mx": {
+    "pending": true,
+    "identity": { "zone_id": "1f1f3c43f6985ef5408b3439a07d11b3", "name": "speck.page", "type": "MX" }
+  },
+  "cloudflare_dns_record.spf": {
+    "pending": true,
+    "identity": { "zone_id": "1f1f3c43f6985ef5408b3439a07d11b3", "name": "speck.page", "type": "TXT" }
   }
 }

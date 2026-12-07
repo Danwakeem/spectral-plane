@@ -1,6 +1,6 @@
 # Manually managed resources
 
-Everything here was set up by hand (by the founder, or once by the executive through the API) and is not applied by any pipeline, with one exception: the **existence** of the two Workers is declared in OpenTofu and applied by CI ([OpenTofu](#opentofu-applied-by-ci); FDN-018, FDN-019, R-0004 §3).
+Everything here was set up by hand (by the founder, or once by the executive through the API) and is not applied by any pipeline, with two exceptions declared in OpenTofu and applied by CI: the **existence** of the two Workers, and the three [anti-spoofing DNS records](#dns-records-managed-by-opentofu) of `speck.page` ([OpenTofu](#opentofu-applied-by-ci); FDN-018, FDN-019, R-0004 §3).
 
 **Never write a secret value in this file, a PR, an issue or a chat.** The repository is public.
 
@@ -22,13 +22,14 @@ Everything here was set up by hand (by the founder, or once by the executive thr
 
 ### Public identifiers
 
-The founder approved committing these on 2026-12-05. They are identifiers, not credentials. They also appear in `infra/inventory.json` and `infra/workers.tf`.
+The founder approved committing these on 2026-12-05. They are identifiers, not credentials. They also appear in `infra/inventory.json`, `infra/workers.tf` and `infra/dns.tf`.
 
 | What | ID |
 | --- | --- |
 | Account "speck - prod" | `90528c07259eef641944362705203ac4` |
 | Worker `spectral-api` | `f2eda54220aa48578a0be2d9e2aa99de` |
 | Worker `spectral-view` | `f5e88f264d8b4041bd70e6d4c1c17e85` |
+| Zone `speck.page` | `1f1f3c43f6985ef5408b3439a07d11b3` |
 
 The account also holds unrelated founder resources (other Workers, and the R2 bucket `sst-state`). They are never imported, looked up one by one or changed by this repository. CI's collision check does list **every** Worker in the account and keeps each one's ID and name for the run.
 
@@ -45,7 +46,7 @@ The account also holds unrelated founder resources (other Workers, and the R2 bu
 | `spectral-view` | Code, settings and deploys belong to `workers/view/wrangler.jsonc` and `deploy.yml`, not to hand edits. The Worker was created by hand (as a placeholder, replaced by the first deploy of Task B). `workers.dev` on, preview URLs off. |
 
 - **New Worker:** create it by name first (the per-Worker token scope needs it to exist), tag it, then add it to the deploy token's scope. An agent PR then adds it to `infra/` (the CI token cannot create Workers).
-- CI may look up by ID, or import, only the IDs pinned in `scripts/infra-gate` ("APPROVED"), which are those above. Adding one needs the founder's approval and a change there.
+- CI may look up by ID, or import, only the IDs pinned in `scripts/infra-gate` ("APPROVED"), which are those above and, once recorded, the three [DNS records](#dns-records-managed-by-opentofu). Adding one needs a change there and approval: under FDN-022 the executive may approve Spectral Plane's own targets within approved scope, recorded in the task contract; the founder approves anything else.
 - OpenTofu declares only that these two exist. It ignores every setting, so Wrangler stays their only writer.
 
 ### D1 database
@@ -111,7 +112,7 @@ Adding or revoking an agent key is steps 1–3 with that label; revoking is remo
 
 ## OpenTofu (applied by CI)
 
-**The founder never runs `tofu`** (FDN-019). Agents run only `tofu fmt -check`, `tofu init -backend=false` and `tofu validate`. `.github/workflows/infra.yml` plans, checks the plan with `scripts/infra-gate` and applies it, on pushes to `main` that change `infra/`, `scripts/infra-*` or the workflow. The first run adopts the two Workers and changes neither.
+**The founder never runs `tofu`** (FDN-019). Agents run only `tofu fmt -check`, `tofu init -backend=false` and `tofu validate`. `.github/workflows/infra.yml` plans, checks the plan with `scripts/infra-gate` and applies it, on pushes to `main` that change `infra/`, `scripts/infra-*` or the workflow. The first run adopted the two Workers and changed neither.
 
 ### One-time setup (founder, before the first merge)
 
@@ -265,5 +266,46 @@ Not managed by hand and not by IaC: agents use `scripts/agent-flags` (see `worke
 
 - `speck.page` (FDN-003): registered 2026-12-02 on Cloudflare Registrar in "speck - prod", about $10.20 a year. **Expires 2027-12-02.**
 - **Auto-renew: unknown.** Founder to check in the dashboard (Domain Registration).
-- **Custom Domain (attached 2026-12-06):** `speck.page` is attached to `spectral-view` (production, zone root) by hand in the dashboard (R-0004 decision 8). Before that the zone had **0 DNS records** (executive API read, 2026-12-06). Attaching it made Cloudflare create a **read-only, proxied `AAAA` record** for the domain. The Wrangler configs carry no `routes`. Whether a deploy leaves the attachment alone (R-0003 Q2) is **pending verification**: check after the first deploy that serves `https://speck.page`. Since T-0022 the viewer's `ARTIFACT_ORIGIN` and the API's `VIEW_BASE` are both `https://speck.page`; the API stays on `spectral-api.spectral-plane.workers.dev`. `workers.dev` stays on for the viewer.
-- **Not set up yet (Task D):** the anti-spoofing DNS records (`v=spf1 -all`, `_dmarc` `p=reject`, null MX). A later Task D change declares them in OpenTofu; the Custom Domain and the optional `www` redirect rule stay manual.
+- **Custom Domain (attached 2026-12-06):** `speck.page` is attached to `spectral-view` (production, zone root) by hand in the dashboard (R-0004 decision 8). Before that the zone had **0 DNS records** (executive API read, 2026-12-06). Attaching it made Cloudflare create a **read-only, proxied `AAAA` record** for the domain; OpenTofu neither declares nor changes it. The Wrangler configs carry no `routes`. **Deploys leave the attachment in place** (R-0003 Q2): it survived the deploy runs 47694703093 and 47707145621 on 2026-12-06. Since T-0022 the viewer's `ARTIFACT_ORIGIN` and the API's `VIEW_BASE` are both `https://speck.page`; the API stays on `spectral-api.spectral-plane.workers.dev`. `workers.dev` stays on for the viewer.
+- **`www`:** not set up. A redirect rule, if ever added, stays manual.
+
+### DNS records (managed by OpenTofu)
+
+`speck.page` neither sends nor receives email. `infra/dns.tf` declares three records, all DNS-only with automatic TTL:
+
+| Address (`cloudflare_dns_record.…`) | Name | Type | Content |
+| --- | --- | --- | --- |
+| `null_mx` | `speck.page` | MX, priority 0 | `.` (null MX, RFC 7505) |
+| `spf` | `speck.page` | TXT | `"v=spf1 -all"` |
+| `dmarc` | `_dmarc.speck.page` | TXT | `"v=DMARC1; p=reject"` |
+
+- **Do not edit or delete them in the dashboard.** The next `infra` run puts an edited value back; a deleted record is **not** recreated (below). Runs happen only on merges that change `infra/`, `scripts/infra-*` or the workflow.
+- **Every `infra` run needs the Custom Domain's `AAAA` at `speck.page` in the zone's record list.** Without it the gate treats the list as incomplete and rejects (`[r0b] the DNS listing lacks the AAAA record …`). If the Custom Domain was detached, attach it again.
+- **Changing a value, or adding a record,** means changing `scripts/infra-guard` (`DNS_RECORDS`), `scripts/infra-gate` (`APPROVED_RECORDS`), `inventory.json` and `dns.tf` in one reviewed change. Anything that sends or receives mail for the domain needs this first.
+- **Check what the world sees:** `dig +short MX speck.page`, `dig +short TXT speck.page`, `dig +short TXT _dmarc.speck.page`.
+
+**Record the IDs after the first apply (follow-up PR).** Right after the run that creates the records, the state holds IDs the inventory lacks, so **every later `infra` run is rejected** (`[state] … does not match an inventory state_id`) until this is merged. The executive reads each record's ID from Cloudflare (zone `speck.page`, DNS records; match name and type, never the `AAAA`), approves them as import targets (FDN-022) in the follow-up's task contract, and supplies them. For each record, with `<id>` its 32-digit ID and `<zone>` = `1f1f3c43f6985ef5408b3439a07d11b3`:
+
+1. `infra/inventory.json`: replace `"pending": true` with the two ID fields, leaving `identity` as it is:
+   `"import_id": "<zone>/<id>", "state_id": "<id>",`
+2. `scripts/infra-gate`: add the line `cloudflare_dns_record.<label>=<zone>/<id>` inside `APPROVED_IMPORTS`.
+3. Regenerate the file, which adds the `import` blocks: `scripts/infra-guard --dns infra/inventory.json >infra/dns.tf`
+4. Check: `scripts/infra-guard`, `bash scripts/infra-gate.test.sh` and `bash scripts/infra-guard.test.sh`.
+
+The run after that merge must show all five resources `["no-op"]`. An `["update"]` there means Cloudflare returns a value in another form than `dns.tf` writes it: fix the written form, do not leave it updating on every run.
+
+**If the apply created only some records and then failed.** Nothing is deleted or recreated by hand.
+
+1. **See it:** the `apply` step's log names what was created (`Creation complete … [id=…]`) and what failed. Compare with the zone's records in the dashboard.
+2. **Record what exists** with the four steps above, for those records only; the others stay `pending`. If the cause of the failure is in the configuration, fix it in the same PR.
+3. The next run is a no-op for the recorded ones and creates the rest.
+
+The same steps cover a record that exists at Cloudflare but is missing from the state (the run is rejected with `[rule6] a DNS record with this name and type already exists`): with its ID recorded, the next run imports it. If that import is rejected with `[rule3] an import must be a no-op`, the live record differs from `dns.tf`; compare the two and fix the written form. A run killed mid-apply may also leave a [state lock](#tokens-expiry-and-rotation).
+
+**If a managed record was deleted in the dashboard.** The run is rejected (`[rule6] create for an address that is not pending`), or fails at `plan` on its `import` block. Marking it `pending` again does **not** work: the stored state still holds the old record, so the gate rejects it. Instead:
+
+1. The founder, or the executive with the founder's confirmation, creates the record again in the dashboard exactly as in the table above (TXT content with its quotes, DNS only, TTL Auto).
+2. A PR replaces the old ID with the new one in `inventory.json` and `APPROVED_IMPORTS`, and regenerates `dns.tf` (steps 1 to 4 above). Every other record must be recorded too, none `pending`.
+3. Before merging it, delete the state object `spectral-plane/infra.tfstate` in the bucket, after checking that no `infra` run is in progress. The run then rebuilds the state: all five resources `["no-op"]` imports.
+
+This follows the gate's rules as tested with synthetic plans; it has not been tried for real.
