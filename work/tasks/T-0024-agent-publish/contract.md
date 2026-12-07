@@ -1,7 +1,7 @@
 ---
 id: T-0024
 title: Add scripts/agent-publish so agents can publish artifacts without seeing the key
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

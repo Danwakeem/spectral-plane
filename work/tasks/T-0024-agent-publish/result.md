@@ -29,6 +29,15 @@ Behavior beyond the contract's list:
 
 Suggestions: S1 and S2 are stated in the README (other encodings not detected; only files directly in the folder). `set +f`, the single copy, dotfile and `..name` tests, a whole-key-fragment leak check (any 12 characters) and the regular-file note are in.
 
+## After the round 2 verdict (not independently re-reviewed)
+Round 2 passed with notes at `af59767`. The reviewer's three follow-ups were made afterwards, in `7b2427e`. **No reviewer has verified that commit**; the executive said it will check the diff.
+
+- **N1, inherited `errexit`:** `set +e` at the top. Tests run a failing `curl` under `bash -e` and under `SHELLOPTS=errexit`; without the line both fail (`exit 18`, `exit 52`, no message).
+- **N2:** the API README says an interrupted run has an unknown outcome.
+- **N3, private temporary folder:** a test, with `umask 000`, requires the request's folder to be mode 700, under `TMPDIR` and different between runs. A planted fixed folder fails it, with or without mode 700.
+
+`agent-publish.test: 478 passed, 0 failed`. The three planted defects above were run by hand; `mutate.sh` was not changed or re-run, so its figure below is for `af59767`. The script is now 153 lines. CI status for the final head is on the PR.
+
 ## Acceptance criteria
 1. **No key in argv, environment, stdout or stderr.** After every run, the suite looks for any 12 characters of the key, in any case, and its base64 form, in stdout, stderr, the argv and environment of `curl`, `jq`, `od`, `tr`, `rm`, `mktemp`, `cat` and `cmp`, and checks for leftover temporary files. Cases include `bash -x`, `-v`, `-a`, inherited `SHELLOPTS=xtrace`, and exported variables with the script's own names.
 2. **Cases.** Missing, directory, malformed and too-permissive key files; redirects; links off the exact format; `4xx` in and out of the API's shape; truncated and wrong `201` bodies; `curl` timeouts and other failures; HTML with quotes, backslashes, CR/LF, NUL, BOM, non-ASCII, no final newline and 1 MB, compared byte for byte. Any run with more than one request fails.
