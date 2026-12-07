@@ -29,9 +29,8 @@ deployed() {
 # that smoke does not trust either Worker's config (R-0003 Task D). view: where
 # the viewer is reached, which is that origin when deployed.
 view_origin=https://speck.page
-# The viewer's address before it, which a version still being replaced names.
-old_origin=https://spectral-view.spectral-plane.workers.dev
-# Seconds, in total, to wait for such versions (overridable in loopback tests only).
+# Seconds, in total, to wait for a viewer version still being replaced
+# (overridable in loopback tests only).
 stale_budget=60
 if [ -n "${SMOKE_LOCAL_URL-}" ]; then
   for url in "$SMOKE_LOCAL_URL" "${SMOKE_LOCAL_VIEW_URL-}"; do
@@ -59,7 +58,7 @@ security_headers=(
   "referrer-policy: no-referrer"
   "x-content-type-options: nosniff"
   "x-robots-tag: noindex, nofollow"
-  "cache-control: no-store"
+  "cache-control: no-store, no-transform"
   "cross-origin-opener-policy: same-origin"
   "permissions-policy: camera=(), microphone=(), geolocation=(), usb=(), payment=(), clipboard-read=()"
 )
@@ -176,8 +175,9 @@ echo "smoke: healthz as e2e took $(awk -v s="$elapsed" 'BEGIN { printf "%d", s *
 json=(-H 'Content-Type: application/json')
 mcp=("${json[@]}" -H 'Accept: application/json, text/event-stream' -X POST)
 # Different bytes for each, so that a link serving the other one shows. Non-ASCII
-# in the first, so that a re-encoding shows too.
-http_html='<!doctype html><meta charset=utf-8><p>smoke http é</p>'
+# in the first, so that a re-encoding shows too. The first is a complete document:
+# Cloudflare adds its script only to HTML with a body.
+http_html='<!doctype html><html><head><meta charset=utf-8><title>smoke</title></head><body><p>smoke http é</p></body></html>'
 mcp_html='<!doctype html><p>smoke mcp</p>'
 publish="{\"title\":\"[e2e] smoke http\",\"html\":\"$http_html\"}"
 mcp_publish="{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"publish_artifact\",\"arguments\":{\"title\":\"[e2e] smoke mcp\",\"html\":\"$mcp_html\"}}}"
@@ -197,22 +197,7 @@ http_result='.'
 # Gives nothing, so fails, on a JSON-RPC error or a tool error.
 mcp_result='select((has("error") | not) and .result.isError == false) | .result.structuredContent'
 
-# A deploy takes a moment to reach every request. The one answer waited for is a
-# complete success that names the old origin; anything else is judged at once.
-# All such waits share one deadline, set by the first.
-stale_deadline=''
-# wait_stale LABEL: one wait, or the end of the budget.
-wait_stale() {
-  [ -n "$stale_deadline" ] || stale_deadline=$((SECONDS + stale_budget))
-  [ "$SECONDS" -lt "$stale_deadline" ] || die "$1: still names $old_origin after the $stale_budget s stale budget"
-  sleep "${SMOKE_RETRY_SECONDS:-3}"
-}
-
-while :; do
-  request "HTTP publish" yes /v1/artifacts "${json[@]}" -X POST --data "$publish"
-  { [ "$status" = 201 ] && published "$old_origin" "$http_result" "$tmp/body"; } || break
-  wait_stale "HTTP publish"
-done
+request "HTTP publish" yes /v1/artifacts "${json[@]}" -X POST --data "$publish"
 want "HTTP publish" 201
 published "$view_origin" "$http_result" "$tmp/body" || die "HTTP publish: unexpected response body"
 echo "smoke: ok: HTTP publish"
@@ -223,12 +208,8 @@ request "HTTP get" yes "/v1/artifacts/$id"
 want "HTTP get" 200
 check "HTTP get returns metadata and no view URL" '.createdBy == "e2e" and (has("viewUrl") | not) and (tostring | contains("/a/") | not)'
 
-while :; do
-  request "MCP publish" yes /mcp "${mcp[@]}" --data "$mcp_publish"
-  mcp_body
-  { [ "$status" = 200 ] && published "$old_origin" "$mcp_result" "$tmp/mcp"; } || break
-  wait_stale "MCP publish"
-done
+request "MCP publish" yes /mcp "${mcp[@]}" --data "$mcp_publish"
+mcp_body
 want "MCP publish" 200
 published "$view_origin" "$mcp_result" "$tmp/mcp" || die "MCP publish_artifact: unexpected response body"
 echo "smoke: ok: MCP publish_artifact"
@@ -281,41 +262,70 @@ mcp_path=$(link_path "view MCP publish" "$mcp_link") || { echo "$mcp_path"; exit
 printf '%s' "$http_html" >"$tmp/want-http"
 printf '%s' "$mcp_html" >"$tmp/want-mcp"
 
-# stale_view FILE: the response is right in every way (200, the published bytes,
-# the whole header set) except that the CSP's SDK source is on the old origin.
-stale_view() {
-  local line
-  [ "$status" = 200 ] && cmp -s "$tmp/body" "$1" || return 1
-  for line in "${security_headers[@]}"; do
-    header_matches "${line//"$sdk"/"$old_origin/_sdk/"}" || return 1
-  done
-}
-
-# judge_artifact LABEL FILE: the response in hand is 200, exactly the published
-# bytes, with the header set.
+# judge_artifact LABEL FILE [NOTE]: the response in hand is 200, exactly the
+# published bytes, with the header set. NOTE ends the message if the bytes differ.
 judge_artifact() {
   want "$1" 200
   view_headers "$1"
-  cmp -s "$tmp/body" "$2" || die "$1: body differs from the published bytes"
+  cmp -s "$tmp/body" "$2" || die "$1: body differs from the published bytes${3-}"
   echo "smoke: ok: $1: 200, published bytes, header set"
 }
 
-# The response judged is the one that ended the wait, never a later one.
-while :; do
-  view_request "view HTTP publish" "$http_path"
-  stale_view "$tmp/want-http" || break
-  wait_stale "view HTTP publish"
-done
+# A deploy takes a moment to reach every request. The one answer waited for is
+# the previous viewer version's: the expected status and the whole header set,
+# except that Cache-Control lacks no-transform. All such waits share one
+# deadline, set by the first.
+previous_version() {
+  local line
+  for line in "${security_headers[@]}"; do
+    header_matches "${line/%, no-transform/}" || return 1
+  done
+}
+stale_deadline=''
+# view_current LABEL STATUS BYTES PATH [curl args...]: view_request until the
+# answer is not the previous version's. A previous version's answer must also be
+# exactly BYTES (a file) to be waited for, unless BYTES is -. The response judged
+# is the one that ended the wait, never a later one.
+view_current() {
+  local label=$1 code=$2 bytes=$3 path=$4
+  shift 4
+  while :; do
+    view_request "$label" "$path" "$@"
+    { [ "$status" = "$code" ] && previous_version; } || break
+    [ "$bytes" = - ] || cmp -s "$tmp/body" "$bytes" || break
+    [ -n "$stale_deadline" ] || stale_deadline=$((SECONDS + stale_budget))
+    [ "$SECONDS" -lt "$stale_deadline" ] ||
+      die "$label: Cache-Control still lacks no-transform after the $stale_budget s stale budget"
+    sleep "${SMOKE_RETRY_SECONDS:-3}"
+  done
+}
+
+# What Chromium sends on a navigation. Cloudflare rewrites a page for such a
+# request and not for curl's own: Accept naming text/html is what triggered it
+# (T-0026).
+navigation=(
+  -A 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36'
+  -H 'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8'
+  -H 'Sec-Fetch-Dest: document'
+  -H 'Sec-Fetch-Mode: navigate'
+  -H 'Sec-Fetch-Site: none'
+  -H 'Sec-Fetch-User: ?1'
+)
+
+view_current "view HTTP publish" 200 "$tmp/want-http" "$http_path"
 judge_artifact "view HTTP publish" "$tmp/want-http"
-view_request "view MCP publish" "$mcp_path"
+# The previous version's page may arrive altered, so its bytes are not compared.
+view_current "view as a browser" 200 - "$http_path" "${navigation[@]}"
+judge_artifact "view as a browser" "$tmp/want-http" ": the page was altered on the way"
+view_current "view MCP publish" 200 "$tmp/want-mcp" "$mcp_path"
 judge_artifact "view MCP publish" "$tmp/want-mcp"
 
-view_request "view HEAD" "$http_path" --head
+view_current "view HEAD" 200 - "$http_path" --head
 want "view HEAD" 200
 view_headers "view HEAD"
 echo "smoke: ok: view HEAD: 200, header set"
 
-view_request "view unknown link" /a/00000000000000000000000000
+view_current "view unknown link" 404 - /a/00000000000000000000000000
 want "view unknown link" 404
 view_headers "view unknown link"
 if grep -q 'smoke' "$tmp/body"; then die "view unknown link: body carries artifact bytes"; fi
@@ -354,7 +364,7 @@ echo "smoke: ok: sdk file: 200, vendored bytes, _headers set"
 
 # sdk_missing LABEL PATH: the viewer's own 404, without CORS or a redirect.
 sdk_missing() {
-  view_request "$1" "$2"
+  view_current "$1" 404 - "$2"
   want "$1" 404
   view_headers "$1"
   if grep -qiE '^access-control-' "$tmp/headers" || sdk_only_header "$tmp/headers"; then

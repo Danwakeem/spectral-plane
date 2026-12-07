@@ -18,7 +18,7 @@ const securityHeaders = (origin) => ({
   "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff",
   "x-robots-tag": "noindex, nofollow",
-  "cache-control": "no-store",
+  "cache-control": "no-store, no-transform",
   "cross-origin-opener-policy": "same-origin",
   "permissions-policy": "camera=(), microphone=(), geolocation=(), usb=(), payment=(), clipboard-read=()",
 });
