@@ -61,6 +61,13 @@ N/A  3 lint and tests (/bin/bash 3.x)
 ci-local: PASS
 ```
 
+**Two local runs afterwards failed on timeouts, on a heavily loaded machine** (load average 30 to 49, with another task's guard tests running):
+
+- `ci-local` at `911014b`: everything passed except one browser test, `browser-test/log-guard.test.mjs`, which exceeded its 120 s limit (44 of 45 passed).
+- `npm run test:browser` alone, same head: all 45 tests passed, but the `afterAll` of `browser-test/isolation.test.mjs` exceeded its 10 s limit, so the command failed.
+
+Between `8d99aff` and `911014b` only one assertion in `workers/view/test/log-guard.test.mjs` and the task records changed. CI runs the same `ci-local` steps and passed both runs on `911014b` ([push](https://github.com/Danwakeem/spectral-plane/actions/runs/48158048618), [pull request](https://github.com/Danwakeem/spectral-plane/actions/runs/48158079381)).
+
 The tests were also run against deliberately broken code, each restored afterwards:
 
 | Break | Tests that failed |
