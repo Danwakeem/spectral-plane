@@ -8,7 +8,7 @@ The artifact origin (R-0003 §1). Published HTML is untrusted, so it is served b
 | --- | --- |
 | `GET`/`HEAD /a/<linkId>`, known and not revoked | `200`, the published bytes as `text/html; charset=utf-8` |
 | `GET`/`HEAD /a/<linkId>`, unknown, revoked or malformed | `404 Not found` (one identical answer) |
-| `GET`/`HEAD /robots.txt` | `200`, `Disallow: /` |
+| `GET`/`HEAD /robots.txt` | `200`; link-preview bots may fetch `/a/`, everything else is disallowed ([R-0003 §1.4](../../docs/research/R-0003-init003-increment1-design.md)) |
 | `GET`/`HEAD` exactly a vendored SDK file | `200`, from the asset directory, with the [SDK headers](#the-ui-sdk-_sdk) |
 | `GET`/`HEAD` anything else | `404 Not found` |
 | Any other method | `405 Method not allowed`, `Allow: GET, HEAD` |
@@ -133,6 +133,7 @@ To try it by hand, run `npm run dev` (API) and `npm run dev:view` (viewer) in tw
 | `test/view.test.mjs` | headers on every path and failure, routing, bindings, logs, flag-state matrix |
 | `test/sdk.test.mjs` | the vendored files against the npm package, `/_sdk/` serving and routing, the pass-through, publish refusals |
 | `browser-test/sdk.test.mjs` | the SDK in Chromium under the sandbox CSP, and its failure without ACAO |
+| `test/robots.test.mjs` | `robots.txt` under the RFC 9309 matching rules: preview bots reach `/a/` only, everyone else nothing |
 | `test/security-headers.test.mjs` | the header function ignores extra arguments and reads no other global |
 | `test/origin.test.mjs` | `ARTIFACT_ORIGIN` equals `VIEW_BASE` in the configs; both Workers on those values: HTTP and MCP links on `https://speck.page`, a CSP naming `https://speck.page/_sdk/` and no `workers.dev` |
 | `browser-test/old-address.test.mjs` | an SDK artifact opened where the CSP names another origin (the old `workers.dev` address) loses its components; a plain page renders |
@@ -140,4 +141,4 @@ To try it by hand, run `npm run dev` (API) and `npm run dev:view` (viewer) in tw
 
 ## Deploy
 
-By `.github/workflows/deploy.yml` only, after `spectral-api`, in the same step. `scripts/smoke` checks both published links (one also with a browser's navigation headers, which must get exactly the published bytes), `HEAD`, an unknown link, one SDK file and two missing `/_sdk/` paths against the deployed viewer at `https://speck.page`, and requires every link and the CSP to name that origin. Before those checks, one readiness gate polls the plain view of one artifact until 3 answers in a row carry the new `Cache-Control`, for at most 60 seconds; it waits only for an answer that is right except that `Cache-Control` is plain `no-store`. After the gate each request is made once, so a request still answered by an old version fails the smoke, and `scripts/deploy-rollback` rolls back every Worker that changed. See [`workers/api`](../api/README.md#deploy).
+By `.github/workflows/deploy.yml` only, after `spectral-api`, in the same step. `scripts/smoke` checks both published links (one also with a browser's navigation headers, which must get exactly the published bytes), `HEAD`, an unknown link, the exact `robots.txt`, one SDK file and two missing `/_sdk/` paths against the deployed viewer at `https://speck.page`, and requires every link and the CSP to name that origin. Before those checks, one readiness gate polls the plain view of one artifact until 3 answers in a row carry the new `Cache-Control`, for at most 60 seconds; it waits only for an answer that is right except that `Cache-Control` is plain `no-store`. After the gate each request is made once, so a request still answered by an old version fails the smoke, and `scripts/deploy-rollback` rolls back every Worker that changed. See [`workers/api`](../api/README.md#deploy).

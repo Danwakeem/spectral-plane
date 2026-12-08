@@ -1,4 +1,4 @@
-import { getArtifact, publishArtifact, type Result } from "@spectral/core";
+import { getArtifact, publishArtifact, SHARE_METADATA_EXAMPLE, type Result } from "@spectral/core";
 import { logEvent } from "@spectral/core/log";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
@@ -34,7 +34,10 @@ function server(request: Request, env: Env): McpServer {
     "publish_artifact",
     {
       description:
-        "Publish a single-file HTML artifact. Returns its viewUrl once; it cannot be retrieved later.",
+        "Publish a single-file HTML artifact. Returns its viewUrl once; it cannot be retrieved later. " +
+        "The html must have share metadata, for the preview when the link is shared: a non-blank title, " +
+        "description, og:title and og:description. Put them in <head>, early in the document. For example:\n" +
+        SHARE_METADATA_EXAMPLE,
       inputSchema: advertised({
         title: "1 to 200 characters",
         html: "The complete HTML document, at most 1 MiB of UTF-8",

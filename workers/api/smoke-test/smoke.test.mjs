@@ -131,9 +131,23 @@ describe("scripts/smoke", () => {
       "smoke: ok: sdk encoded path: 404, header set, no redirect",
       "smoke: ok: sdk unknown file: 404, header set, no redirect",
     ]);
+    expect(output).toContain("smoke: ok: robots.txt: preview bots may fetch /a/, others nothing");
     expect(output).toContain("smoke: PASS");
     expect(code).toBe(0);
     for (const secret of NO_SECRETS) expect(output).not.toMatch(secret);
+  });
+
+  const robots = (q) => q.url === "/robots.txt";
+  it.each([
+    ["the robots.txt from before preview bots", () => "User-agent: *\nDisallow: /\n"],
+    ["a preview bot allowed everywhere", (body) => body.replace("Allow: /a/", "Allow: /")],
+    ["everyone allowed", (body) => body.replace("User-agent: *\nDisallow: /", "User-agent: *\nDisallow:")],
+    ["a preview bot missing", (body) => body.replace("User-agent: Discordbot\n", "")],
+  ])("fails on %s", async (_name, change) => {
+    await expectFailure(
+      { view: (r, q) => robots(q) && (r.body = change(r.body)) },
+      "robots.txt: body differs from the expected rules",
+    );
   });
 
   it.each([
@@ -292,6 +306,7 @@ describe("scripts/smoke", () => {
     "view MCP publish",
     "view HEAD",
     "view unknown link",
+    "robots.txt",
     "sdk file",
     "sdk encoded path",
     "sdk unknown file",
@@ -537,6 +552,7 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
     "view MCP publish",
     "view HEAD",
     "view unknown link",
+    "robots.txt",
     "sdk file",
     "sdk encoded path",
     "sdk unknown file",

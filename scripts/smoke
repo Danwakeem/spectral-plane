@@ -177,8 +177,10 @@ mcp=("${json[@]}" -H 'Accept: application/json, text/event-stream' -X POST)
 # Different bytes for each, so that a link serving the other one shows. Non-ASCII
 # in the first, so that a re-encoding shows too. The first is a complete document:
 # Cloudflare adds its script only to HTML with a body.
-http_html='<!doctype html><html><head><meta charset=utf-8><title>smoke</title></head><body><p>smoke http é</p></body></html>'
-mcp_html='<!doctype html><p>smoke mcp</p>'
+# The share metadata publishing requires, unquoted so that it needs no escaping.
+share='<title>smoke</title><meta name=description content=smoke><meta property=og:title content=smoke><meta property=og:description content=smoke>'
+http_html="<!doctype html><html><head><meta charset=utf-8>$share</head><body><p>smoke http é</p></body></html>"
+mcp_html="<!doctype html>$share<p>smoke mcp</p>"
 publish="{\"title\":\"[e2e] smoke http\",\"html\":\"$http_html\"}"
 mcp_publish="{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"publish_artifact\",\"arguments\":{\"title\":\"[e2e] smoke mcp\",\"html\":\"$mcp_html\"}}}"
 # The MCP reply is either JSON or one server-sent event.
@@ -329,6 +331,17 @@ want "view unknown link" 404
 view_headers "view unknown link"
 if grep -q 'smoke' "$tmp/body"; then die "view unknown link: body carries artifact bytes"; fi
 echo "smoke: ok: view unknown link: 404, header set"
+
+# Link-preview bots may fetch artifacts and nothing else; written out here so
+# that smoke does not trust the Worker's own text (FDN-028).
+printf 'User-agent: %s\n' Slackbot-LinkExpanding Twitterbot facebookexternalhit WhatsApp LinkedInBot \
+  Discordbot TelegramBot >"$tmp/want-robots"
+printf 'Allow: /a/\nDisallow: /\n\nUser-agent: *\nDisallow: /\n' >>"$tmp/want-robots"
+view_request "robots.txt" /robots.txt
+want "robots.txt" 200
+view_headers "robots.txt"
+cmp -s "$tmp/body" "$tmp/want-robots" || die "robots.txt: body differs from the expected rules"
+echo "smoke: ok: robots.txt: preview bots may fetch /a/, others nothing"
 
 # --- the self-hosted UI SDK (R-0003 §4, Task C) ---
 sdk_file=/_sdk/@ui-sdk/web@0.1.0-beta.23/browser/web.js

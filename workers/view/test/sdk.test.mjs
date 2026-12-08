@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SDK_VERSIONS, sdkRefusal } from "../../../packages/core/src/sdk.ts";
 import { SDK_FILES } from "../../../packages/core/src/sdk-files.ts";
 import viewer from "../src/index.ts";
-import { KEY, startWorkers, VIEW_ORIGIN } from "./workers.mjs";
+import { KEY, META, startWorkers, VIEW_ORIGIN } from "./workers.mjs";
 
 const path = (p) => fileURLToPath(new URL(p, import.meta.url));
 const ASSETS = path("../assets");
@@ -227,7 +227,7 @@ describe("/_sdk/ serving", () => {
   });
 
   it("sends ACAO on /_sdk/ files only", async () => {
-    const link = await workers.publish("<p>x</p>");
+    const link = await workers.publish(`${META}<p>x</p>`);
     for (const target of [`/a/${link}`, "/a/x", "/", "/robots.txt", "/_sdk/x.js"]) {
       const response = await send(workers.urls.view, "GET", target, { Origin: "null" });
       expect(response.headers["access-control-allow-origin"], target).toBeUndefined();
@@ -317,11 +317,11 @@ describe("the asset pass-through", () => {
 describe("publishing refuses SDK versions that are not served (HTTP and MCP)", () => {
   const auth = { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json" };
   const http = async (html) => {
-    const response = await fetch(`${workers.urls.api}/v1/artifacts`, { method: "POST", headers: auth, body: JSON.stringify({ title: "sdk", html }) });
+    const response = await fetch(`${workers.urls.api}/v1/artifacts`, { method: "POST", headers: auth, body: JSON.stringify({ title: "sdk", html: META + html }) });
     return { status: response.status, body: await response.json() };
   };
   const mcp = async (html) => {
-    const params = { name: "publish_artifact", arguments: { title: "sdk", html } };
+    const params = { name: "publish_artifact", arguments: { title: "sdk", html: META + html } };
     const response = await fetch(`${workers.urls.api}/mcp`, {
       method: "POST",
       headers: { ...auth, Accept: "application/json, text/event-stream" },
@@ -487,7 +487,7 @@ describe("the publish check reads encoded references", () => {
 describe("encoded references are refused over HTTP and MCP", () => {
   const auth = { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json" };
   const publish = async (html) => {
-    const params = { name: "publish_artifact", arguments: { title: "enc", html } };
+    const params = { name: "publish_artifact", arguments: { title: "enc", html: META + html } };
     const [http, mcp] = await Promise.all([
       fetch(`${workers.urls.api}/v1/artifacts`, { method: "POST", headers: auth, body: JSON.stringify(params.arguments) }),
       fetch(`${workers.urls.api}/mcp`, {
@@ -543,7 +543,7 @@ describe("dot segments after any segment content", () => {
     "refuses %s over HTTP and MCP",
     async (_name, src) => {
       const auth = { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json" };
-      const args = { title: "dots", html: attribute(src) };
+      const args = { title: "dots", html: META + attribute(src) };
       const http = await fetch(`${workers.urls.api}/v1/artifacts`, { method: "POST", headers: auth, body: JSON.stringify(args) });
       const mcp = await fetch(`${workers.urls.api}/mcp`, {
         method: "POST",
@@ -608,7 +608,7 @@ describe("publish allows under /_sdk/ only the vendored files", () => {
   const auth = { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json" };
   /** [HTTP status, HTTP message, MCP isError, MCP message] for one document. */
   async function publish(html) {
-    const args = { title: "exact", html };
+    const args = { title: "exact", html: META + html };
     const http = await fetch(`${workers.urls.api}/v1/artifacts`, { method: "POST", headers: auth, body: JSON.stringify(args) });
     const mcp = await fetch(`${workers.urls.api}/mcp`, {
       method: "POST",

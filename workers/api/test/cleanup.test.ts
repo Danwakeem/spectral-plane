@@ -3,7 +3,7 @@ import { publishArtifact } from "@spectral/core";
 import { beforeAll, expect, it } from "vitest";
 import worker from "../src/index";
 import { artifactStore } from "../src/store";
-import { count, env, migrate } from "./helpers";
+import { count, env, META, migrate } from "./helpers";
 
 beforeAll(migrate);
 
@@ -13,7 +13,7 @@ const DAY_MS = 24 * 3_600_000;
 
 async function publishAged(label: string, ageMs: number): Promise<string> {
   const result = await publishArtifact(
-    { title: `[e2e] ${label}`, html: "x" },
+    { title: `[e2e] ${label}`, html: META },
     {
       principal: { label },
       store: artifactStore(env),

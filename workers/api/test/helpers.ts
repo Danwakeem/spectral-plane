@@ -8,6 +8,10 @@ export const env = baseEnv as unknown as Env & { TEST_MIGRATIONS: D1Migration[];
 export const ORIGIN = "https://spectral-api.example.workers.dev";
 export const KEY = "test-publish-key";
 
+/** The share metadata publishing requires, to put before a test page. */
+export const META =
+  '<title>t</title><meta name="description" content="d"><meta property="og:title" content="t"><meta property="og:description" content="d">';
+
 export const migrate = () => applyD1Migrations(env.DB, env.TEST_MIGRATIONS);
 
 /** Every request in the suite goes through here, so criterion 4 is checked on every response. */

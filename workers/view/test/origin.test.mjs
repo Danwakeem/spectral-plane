@@ -2,7 +2,7 @@
 // configs, and both Workers started with exactly those values.
 import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { KEY, startWorkers } from "./workers.mjs";
+import { KEY, META, startWorkers } from "./workers.mjs";
 
 const ORIGIN = "https://speck.page";
 const config = async (worker) => JSON.parse(await readFile(new URL(`../../${worker}/wrangler.jsonc`, import.meta.url), "utf8"));
@@ -48,7 +48,7 @@ describe("both Workers under the production configuration", () => {
         jsonrpc: "2.0",
         id: 1,
         method: "tools/call",
-        params: { name: "publish_artifact", arguments: { title: "origin mcp", html: "<p>origin mcp</p>" } },
+        params: { name: "publish_artifact", arguments: { title: "origin mcp", html: `${META}<p>origin mcp</p>` } },
       }),
     });
     const text = await response.text();
@@ -59,7 +59,7 @@ describe("both Workers under the production configuration", () => {
     const response = await fetch(`${workers.urls.api}/v1/artifacts`, {
       method: "POST",
       headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ title: "origin http", html: "<p>origin http</p>" }),
+      body: JSON.stringify({ title: "origin http", html: `${META}<p>origin http</p>` }),
     });
     expect(response.status).toBe(201);
     expect((await response.json()).viewUrl).toMatch(LINK);

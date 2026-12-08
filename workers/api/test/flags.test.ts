@@ -9,7 +9,7 @@ import {
   isFlagEnabled,
   resetFlags,
 } from "../src/flags";
-import { call, env, headers, httpPublish, KEY, migrate, tool } from "./helpers";
+import { call, env, headers, httpPublish, KEY, META, migrate, tool } from "./helpers";
 
 type Stub = (url: string, init: RequestInit) => Response | Promise<Response>;
 
@@ -331,7 +331,7 @@ describe("flags cannot change security or authorization (criterion 3, API)", () 
   }
 
   async function observe(artifactId: string) {
-    const publish = { title: "t", html: "<p>x</p>" };
+    const publish = { title: "t", html: `${META}<p>x</p>` };
     const get = async (path: string, key: string | null) => snapshot(await call(path, { headers: headers(key) }));
     const health = await call("/healthz", { headers: headers("e2e-publish-key") });
     const refusal = await tool("publish_artifact", publish, null);
@@ -350,7 +350,7 @@ describe("flags cannot change security or authorization (criterion 3, API)", () 
   }
 
   it("is identical with the flag on, off, PostHog unavailable and quota-limited", async () => {
-    const { artifactId } = (await (await httpPublish({ title: "t", html: "<p>x</p>" })).json()) as {
+    const { artifactId } = (await (await httpPublish({ title: "t", html: `${META}<p>x</p>` })).json()) as {
       artifactId: string;
     };
     const observed: Record<string, Omit<Awaited<ReturnType<typeof observe>>, "example">> = {};
