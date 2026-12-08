@@ -28,6 +28,7 @@ aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
 | 6.3 | T-0019 (Task C): Cloudflare's asset serving answers differently encoded paths with `307` whatever `html_handling` says, so the viewer Worker now runs first and serves an exact list of vendored files (§4). SDK requests therefore count as Worker requests (§6). |
 | 6.4 | T-0020: §8 decision 8 records the chosen `workers.dev` subdomain, and Q3 is closed (DIS-009). |
 | 6.5 | T-0026: Cloudflare's proxy added a script to artifact pages on `speck.page`. The viewer now sends `Cache-Control: no-store, no-transform`, and the smoke views an artifact as a browser does (§1.5). |
+| 6.6 | T-0028 (FDN-028): publishing requires share metadata, and robots.txt lets link-preview bots fetch `/a/` (§1.4). |
 
 ## 0. Summary
 
@@ -80,7 +81,7 @@ It sends no `Access-Control-Allow-Origin` and no `Set-Cookie` on any response.
 
 - `GET|HEAD /a/{linkId}`: the artifact.
 - `GET|HEAD /_sdk/...`: static assets.
-- `GET|HEAD /robots.txt`: `Disallow: /`.
+- `GET|HEAD /robots.txt`: link-preview bots may fetch `/a/`; everything else is disallowed (§1.4, T-0028).
 - Any other method: 405.
 - Any other path: 404.
 
@@ -162,6 +163,21 @@ CREATE TABLE links     (link_hash TEXT PRIMARY KEY, artifact_id TEXT NOT NULL RE
   - Leave Workers invocation and request logging off for `spectral-view` unless the founder accepts that Cloudflare-side logs may hold capability URLs [I].
 - **Lookup:** unknown, revoked and malformed ids all return the same 404 (§1.5 invariant).
 - **Headers:** `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow` and `Cache-Control: no-store, no-transform` keep links out of referrers, indexes and shared caches.
+- **Link previews (FDN-028, T-0028):**
+  - **Publish rule:** the head of the published HTML must have a non-empty `<title>`, `<meta name="description">`, `<meta property="og:title">` and `<meta property="og:description">`. The core refuses a page without them, over HTTP and MCP. The publisher writes them: the platform still injects nothing (decision 7). It helps publishers and is not a security control.
+  - **robots.txt:** the bots below may fetch `/a/` and nothing else. Everyone else stays disallowed, and `X-Robots-Tag` is unchanged. A shared link's page is fetched by the app it was shared in; the link stays unguessable.
+
+    | Token | What the bot's operator documents (retrieved 2026-12-07) |
+    | --- | --- |
+    | `Slackbot-LinkExpanding` | Token documented. "We do not currently honor robots.txt files", so the rule changes nothing today [V: https://api.slack.com/robots]. |
+    | `facebookexternalhit` | Token documented. robots.txt applies, but it "might bypass robots.txt when performing security or integrity checks" [V: https://developers.facebook.com/docs/sharing/webmasters/web-crawlers]. |
+    | `Twitterbot` | Token documented, and it "respects Google's robots.txt specification" [V, archived copy of 2023-12-31, because the live page is gone: http://web.archive.org/web/20231231224701id_/https://developer.twitter.com/en/docs/twitter-for-websites/cards/guides/getting-started]. |
+    | `WhatsApp` | User agent `WhatsApp/2.x.x.x A\|I\|N` documented [V: https://developers.facebook.com/docs/whatsapp/link-previews]. Nothing on robots.txt: **unverified**. |
+    | `LinkedInBot` | The token appears in LinkedIn's own robots.txt [V: https://www.linkedin.com/robots.txt]. No statement that the bot obeys robots.txt was found: **unverified**. |
+    | `Discordbot` | No first-party documentation found: token and behaviour **unverified** (third-party reports only). |
+    | `TelegramBot` | No first-party documentation found: token and behaviour **unverified** (third-party reports only). |
+
+  - Not tested: what any of these apps actually shows for an artifact link, including whether `noindex` affects its preview.
 
 ### 1.5 API origin and artifact origin: what is guaranteed
 

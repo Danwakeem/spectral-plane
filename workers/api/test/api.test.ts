@@ -1,10 +1,10 @@
 import { sha256Hex } from "@spectral/core";
 import { beforeAll, describe, expect, it } from "vitest";
-import { call, count, env, headers, httpPublish, KEY, linkIdOf, migrate, rpc, tool } from "./helpers";
+import { call, count, env, headers, httpPublish, KEY, linkIdOf, META, migrate, rpc, tool } from "./helpers";
 
 beforeAll(migrate);
 
-const HTML = "<!doctype html><title>x</title><p>héllo 🪐\r\n</p>";
+const HTML = `<!doctype html>${META}<p>héllo 🪐\r\n</p>`;
 // The deployed configuration's origin (workers/api/wrangler.jsonc), not one derived from the request host.
 const VIEW_URL = /^https:\/\/speck\.page\/a\/[0-9abcdefghjkmnpqrstvwxyz]{26}$/;
 
@@ -58,12 +58,18 @@ describe("one capability core behind HTTP and MCP", () => {
 
 // T-0004 validation edge cases (limits per R-0003 §1.2), identical through both adapters.
 const MiB = 1_048_576;
+/** A publishable page of exactly `bytes` UTF-8 bytes, padded with `fill`. */
+const sized = (bytes: number, fill: string) => {
+  const room = bytes - META.length;
+  const each = new TextEncoder().encode(fill).byteLength;
+  return META + fill.repeat(Math.floor(room / each)) + "a".repeat(room % each);
+};
 const accepted: [string, { title: string; html: string }][] = [
-  ["200 code points of astral title", { title: "🪐".repeat(200), html: "x" }],
-  ["200 characters plus surrounding space", { title: `  ${"a".repeat(200)}\n`, html: "x" }],
-  ["html of exactly 1 MiB", { title: "t", html: "a".repeat(MiB) }],
-  ["multibyte html of exactly 1 MiB", { title: "t", html: "é".repeat(MiB / 2) }],
-  ["html that is six times larger once JSON-escaped", { title: "t", html: "\u0001".repeat(MiB) }],
+  ["200 code points of astral title", { title: "🪐".repeat(200), html: META }],
+  ["200 characters plus surrounding space", { title: `  ${"a".repeat(200)}\n`, html: META }],
+  ["html of exactly 1 MiB", { title: "t", html: sized(MiB, "a") }],
+  ["multibyte html of exactly 1 MiB", { title: "t", html: sized(MiB, "é") }],
+  ["html that is six times larger once JSON-escaped", { title: "t", html: sized(MiB, "\u0001") }],
 ];
 const rejected: [string, unknown, string][] = [
   ["missing title", { html: "x" }, "invalid_request"],
@@ -140,7 +146,7 @@ describe("authorization", () => {
 
   it.each(badKeys)("refuses %s with 401 or isError, storing nothing", async (_name, key) => {
     const bad = key === "HASH" ? await sha256Hex(KEY) : key;
-    const { artifactId } = await (await httpPublish({ title: "t", html: "x" })).json<any>();
+    const { artifactId } = await (await httpPublish({ title: "t", html: META })).json<any>();
     const before = await count("artifacts");
 
     const publish = await httpPublish({ title: "t", html: "x" }, bad);
@@ -188,7 +194,7 @@ describe("no CORS and no cookies on any API response (call() asserts it)", () =>
 
 describe("link secrecy", () => {
   it("returns viewUrl only from publish and stores only the link hash", async () => {
-    const published = await (await httpPublish({ title: "secret", html: "x" })).json<any>();
+    const published = await (await httpPublish({ title: "secret", html: META })).json<any>();
     const linkId = linkIdOf(published.viewUrl);
 
     const http = await (await call(`/v1/artifacts/${published.artifactId}`, { headers: headers(KEY) })).text();

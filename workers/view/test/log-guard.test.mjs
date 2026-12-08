@@ -1,7 +1,7 @@
 // The runtime logging control, in workerd, through each Worker's real entry.
 import { describe, expect, it } from "vitest";
 import { newLinkId } from "../../../packages/core/src/ids.ts";
-import { bundleSource, startWorkers } from "./workers.mjs";
+import { bundleSource, META, startWorkers } from "./workers.mjs";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 400));
 const lines = (output) => output.split("\n").filter(Boolean);
@@ -14,7 +14,7 @@ describe("log-guard", () => {
     try {
       const secret = newLinkId();
       // A publish (API fetch), then a view (viewer fetch and API RPC).
-      const published = await workers.publish("<p>x</p>");
+      const published = await workers.publish(`${META}<p>x</p>`);
       await fetch(`${workers.urls.api}/healthz`, { headers: { "x-secret": secret } });
       const response = await fetch(`${workers.urls.view}/a/${secret}`);
       expect(response.status).toBe(404);

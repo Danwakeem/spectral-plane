@@ -7,6 +7,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { getPlatformProxy } from "wrangler";
+import { META } from "../test/workers.mjs";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 export const KEY = "browser-test-key";
@@ -111,7 +112,8 @@ export async function startStack({ entries = {}, artifactOrigin } = {}) {
       const response = await fetch(`${api}/v1/artifacts`, {
         method: "POST",
         headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ title: "browser test", html }),
+        // With the share metadata publishing requires, after the doctype so that the page's mode is unchanged.
+        body: JSON.stringify({ title: "browser test", html: html.replace(/^(?:<!doctype html>)?/i, (doctype) => doctype + META) }),
       });
       if (response.status !== 201) throw new Error(`publish: ${response.status} ${await response.text()}`);
       return (await response.json()).viewUrl;

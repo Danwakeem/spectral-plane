@@ -41,12 +41,33 @@ function text(body: string, status: number, headers: Record<string, string> = {}
   return new Response(body, { status, headers: { "Content-Type": "text/plain; charset=utf-8", ...headers } });
 }
 
+// Search engines and other crawlers get nothing. The bots that build a preview
+// when someone shares a link may fetch artifacts, and nothing else (FDN-028;
+// sources and what is unverified in R-0003 §1.4). Every response but the SDK
+// files still says "X-Robots-Tag: noindex, nofollow". "Allow" comes first for
+// parsers that stop at the first rule that matches.
+const PREVIEW_BOTS = [
+  "Slackbot-LinkExpanding",
+  "Twitterbot",
+  "facebookexternalhit",
+  "WhatsApp",
+  "LinkedInBot",
+  "Discordbot",
+  "TelegramBot",
+];
+const ROBOTS_TXT = `${PREVIEW_BOTS.map((bot) => `User-agent: ${bot}\n`).join("")}Allow: /a/
+Disallow: /
+
+User-agent: *
+Disallow: /
+`;
+
 async function route(request: Request, env: Env): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return text("Method not allowed\n", 405, { Allow: "GET, HEAD" });
   }
   const { pathname } = new URL(request.url);
-  if (pathname === "/robots.txt") return text("User-agent: *\nDisallow: /\n", 200);
+  if (pathname === "/robots.txt") return text(ROBOTS_TXT, 200);
   const linkId = /^\/a\/([^/]+)$/.exec(pathname)?.[1];
   const html = linkId ? await env.API.resolve(linkId) : null;
   if (!html) return text("Not found\n", 404);

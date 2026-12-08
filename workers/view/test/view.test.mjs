@@ -6,7 +6,7 @@ import { request as httpRequest } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { newLinkId } from "../../../packages/core/src/ids.ts";
 import viewer from "../src/index.ts";
-import { bundleSource, KEY, startWorkers, VIEW_ORIGIN } from "./workers.mjs";
+import { bundleSource, KEY, META, startWorkers, VIEW_ORIGIN } from "./workers.mjs";
 
 // R-0003 §1.5, written out here so the test does not trust the code's constants.
 const securityHeaders = (origin) => ({
@@ -27,7 +27,7 @@ const TEXT = "text/plain; charset=utf-8";
 const HTML = "text/html; charset=utf-8";
 const TRANSPORT = ["date", "connection", "keep-alive", "content-length", "transfer-encoding"];
 // Non-ASCII, a NUL and a script, to show bytes are passed through unchanged.
-const PAGE = "<!doctype html><meta charset=utf-8><p>héllo 👋 \0 artifact-body-marker</p><script>1</script>";
+const PAGE = `<!doctype html><meta charset=utf-8>${META}<p>héllo 👋 \0 artifact-body-marker</p><script>1</script>`;
 
 const forbidden = (headers) => Object.keys(headers).filter((h) => h.startsWith("access-control-") || h === "set-cookie");
 
@@ -131,11 +131,12 @@ describe("criterion 1: every response carries the exact header set", () => {
     }
   });
 
-  it("serves a robots.txt that disallows everything", async () => {
+  // What the rules allow is judged in robots.test.mjs.
+  it("serves robots.txt with the header set", async () => {
     const response = await view("GET", "/robots.txt");
     expect(response.status).toBe(200);
     exactly(response.headers, TEXT);
-    expect(response.body).toBe("User-agent: *\nDisallow: /\n");
+    expect(response.body).toContain("User-agent: *\nDisallow: /\n");
   });
 
   it("takes the CSP origin from configuration, whatever the request says", async () => {
@@ -228,7 +229,8 @@ describe("criterion 2: routing and bindings", () => {
   });
 
   it("follows a link's pinned version, else the artifact's current version", async () => {
-    const id = await workers.publish("<p>version 1</p>");
+    const first = `${META}<p>version 1</p>`;
+    const id = await workers.publish(first);
     const { artifact_id: artifactId } = await workers.db
       .prepare("SELECT artifact_id FROM links WHERE link_hash = ?")
       .bind(hashOf(id))
@@ -241,11 +243,11 @@ describe("criterion 2: routing and bindings", () => {
     ]);
     expect((await view("GET", `/a/${id}`)).body).toBe("<p>version 2</p>");
     await workers.db.prepare("UPDATE links SET pinned_version = 1 WHERE link_hash = ?").bind(hashOf(id)).run();
-    expect((await view("GET", `/a/${id}`)).body).toBe("<p>version 1</p>");
+    expect((await view("GET", `/a/${id}`)).body).toBe(first);
   });
 
   it("passes the largest publishable artifact through the binding unchanged", async () => {
-    const html = "<p>" + "a".repeat(1_048_576 - 3);
+    const html = `${META}<p>` + "a".repeat(1_048_576 - META.length - 3);
     const response = await view("GET", `/a/${await workers.publish(html)}`);
     expect(response.status).toBe(200);
     expect(response.body === html).toBe(true);
@@ -265,7 +267,7 @@ describe("contract criterion 4: no log line carries a link id, in either Worker"
       await send(logged.urls.api, "GET", `/a/${valid}`);
       // The other adapter's publish, and a read with the key.
       const auth = { Authorization: `Bearer ${KEY}` };
-      const params = { name: "publish_artifact", arguments: { title: "log", html: "x" } };
+      const params = { name: "publish_artifact", arguments: { title: "log", html: META } };
       const mcp = await fetch(`${logged.urls.api}/mcp`, {
         method: "POST",
         headers: { ...auth, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
@@ -312,10 +314,10 @@ describe("contract criterion 4: no log line carries a link id, in either Worker"
         return JSON.parse(text.startsWith("{") ? text : /^data: (.*)$/m.exec(text)[1]).result;
       };
 
-      const published = await post(`${logged.urls.api}/v1/artifacts`, "application/json", { title: "over HTTP", html: "x" });
+      const published = await post(`${logged.urls.api}/v1/artifacts`, "application/json", { title: "over HTTP", html: META });
       expect(published.status).toBe(201);
       expect(await lines()).toEqual(['log {"event":"publish","status":201}']);
-      const viaMcp = await tool("publish_artifact", { title: "over MCP", html: "y" });
+      const viaMcp = await tool("publish_artifact", { title: "over MCP", html: `${META}y` });
       expect(viaMcp.isError).toBe(false);
       expect(await lines()).toEqual(['log {"event":"publish","status":200}']);
 

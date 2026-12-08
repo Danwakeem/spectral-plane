@@ -28,6 +28,13 @@ Publishes the HTML in FILE (a regular UTF-8 file) and prints the artifact ID and
 its link. The link cannot be recovered later. The publish key is read from
 ~/.config/spectral-plane/publish-key (64 lowercase hex characters, mode 0600).
 
+The API refuses a page without share metadata, which makes the preview when its
+link is shared. Put these in <head>, early in the document, with your own text:
+  <title>Q3 launch plan</title>
+  <meta name="description" content="Dates, owners and open risks for the Q3 launch.">
+  <meta property="og:title" content="Q3 launch plan">
+  <meta property="og:description" content="Dates, owners and open risks for the Q3 launch.">
+
 Exit codes: 0 published, 1 nothing was published, 2 usage error,
 3 an artifact exists or may exist: do not just run it again.
 EOF

@@ -12,6 +12,10 @@ export const KEY = "view-test-key";
 export const VIEW_ORIGIN = "https://spectral-view.local.workers.dev";
 export const API_ORIGIN = "https://spectral-api.local.workers.dev";
 
+/** The share metadata publishing requires, to put before a test page. */
+export const META =
+  '<title>t</title><meta name="description" content="d"><meta property="og:title" content="t"><meta property="og:description" content="d">';
+
 const options = {
   bundle: true,
   format: "esm",

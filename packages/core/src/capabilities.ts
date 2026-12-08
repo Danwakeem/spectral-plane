@@ -1,5 +1,6 @@
 import type { AgentPrincipal } from "./auth";
 import { newLinkId, sha256Hex, uuidv7 } from "./ids";
+import { shareMetadataRefusal } from "./share-metadata";
 import { SDK_DECODE_ROUNDS, SDK_VERSIONS, sdkRefusal } from "./sdk";
 import type { ArtifactRecord, ArtifactStore } from "./store";
 
@@ -90,6 +91,9 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
         "URLs built by script are not checked here: the viewer blocks other sources.",
     );
   }
+
+  const unshareable = await shareMetadataRefusal(html);
+  if (unshareable) return fail("invalid_request", unshareable);
 
   const artifactId = uuidv7(ctx.now);
   const linkId = newLinkId();

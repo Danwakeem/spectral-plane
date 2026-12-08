@@ -27,7 +27,7 @@ const MAX_ROUNDS = 5;
 const character = (code: number, original: string) => (code <= 0x10ffff ? String.fromCodePoint(code) : original);
 
 /** One pass over the HTML character references, as an HTML parser makes. */
-const dereferenced = (html: string) =>
+export const dereferenced = (html: string) =>
   html.replace(REFERENCE, (all, hex?: string, decimal?: string, name?: string) => {
     if (hex) return character(parseInt(hex, 16), all);
     if (decimal) return character(Number(decimal), all);

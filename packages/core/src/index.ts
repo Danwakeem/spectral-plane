@@ -4,5 +4,6 @@ export { authenticate, type AgentPrincipal } from "./auth";
 export { getArtifact, publishArtifact, viewArtifact, MAX_HTML_BYTES, MAX_TITLE_CODE_POINTS } from "./capabilities";
 export type * from "./capabilities";
 export { SDK_VERSIONS } from "./sdk";
+export { SHARE_METADATA_EXAMPLE } from "./share-metadata";
 export { sha256Hex, newLinkId, uuidv7 } from "./ids";
 export type { ArtifactStore, ArtifactRecord, NewArtifact } from "./store";

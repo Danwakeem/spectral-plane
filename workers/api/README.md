@@ -29,10 +29,26 @@ The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools
 | `POST /mcp` | MCP Streamable HTTP, stateless | tools `publish_artifact`, `get_artifact` |
 
 - `title`: 1 to 200 code points after trimming. `html`: non-empty, at most 1,048,576 UTF-8 bytes, stored unchanged. Any mention of `@ui-sdk/web` or `/_sdk/` that does not name the served version followed by a slash is refused (`invalid_request`), over HTTP and MCP, after decoding; An SDK URL naming the viewer's old host, `spectral-view.spectral-plane.workers.dev`, is refused too, because the CSP would block it. URLs built by script are not checked (the viewer's CSP is the control); see [the viewer](../view/README.md#the-ui-sdk-_sdk).
+- `html` must have **share metadata** (below), over HTTP and MCP.
 - `viewUrl` is returned **once**. Only the link id's SHA-256 is stored, so it cannot be recovered; publish again if it is lost.
 - Errors are `{"error":{"code","message"}}`: `invalid_request` 400, `unauthorized` 401, `not_found` 404, `too_large` 413. MCP tools return the same object with `isError: true`.
 - Request bodies are capped at 6 MiB + 64 KiB (the largest valid `html`, fully JSON-escaped, plus room). A body padded beyond that is `too_large` even if its fields are valid.
 - No response carries `Access-Control-*` or `Set-Cookie`.
+
+**Share metadata.** A page needs these four in its head, each non-empty after trimming, so that a shared link previews with a title and description. The platform injects nothing into artifacts, so write them yourself, early in the document (WhatsApp [reads only the first 300 KB](https://developers.facebook.com/docs/whatsapp/link-previews)):
+
+```html
+<title>Q3 launch plan</title>
+<meta name="description" content="Dates, owners and open risks for the Q3 launch.">
+<meta property="og:title" content="Q3 launch plan">
+<meta property="og:description" content="Dates, owners and open risks for the Q3 launch.">
+```
+
+- The refusal (`invalid_request`) lists every missing one and the tags to add.
+- Read as a browser reads it: tags in comments, scripts, styles, `<template>`, `<noscript>` or the body don't count, and the first of each is the one judged.
+- `og:title` and `og:description` need `property=`; `description` needs `name=`. No maximum length: apps cut long text to fit.
+- This helps publishers; it is not a security control. A stray end tag such as `</body>` inside the head is not noticed.
+- No `og:image` yet: the platform cannot host one for an artifact.
 
 **Publishing as an agent.** Agents publish with `scripts/agent-publish`, so the key never enters their context:
 

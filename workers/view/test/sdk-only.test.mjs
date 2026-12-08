@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { newLinkId } from "../../../packages/core/src/ids.ts";
 import { SDK_FILES } from "../../../packages/core/src/sdk-files.ts";
 import { sdkLeaks, sdkOnly } from "./sdk-only.ts";
-import { KEY, startWorkers } from "./workers.mjs";
+import { KEY, META, startWorkers } from "./workers.mjs";
 
 const rules = sdkOnly(await readFile(new URL("../assets/_headers", import.meta.url), "utf8"));
 const leaks = (headers) => sdkLeaks(Object.entries(headers), rules);
@@ -71,9 +71,9 @@ describe("every route and status of both Workers", () => {
   }
 
   it("on the API and the viewer, success and failure", async () => {
-    const link = await workers.publish("<p>x</p>");
+    const link = await workers.publish(`${META}<p>x</p>`);
     const auth = { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" };
-    const publish = JSON.stringify({ title: "t", html: "x" });
+    const publish = JSON.stringify({ title: "t", html: META });
     const published = await fetch(`${workers.urls.api}/v1/artifacts`, { method: "POST", headers: auth, body: publish });
     const { artifactId } = await published.json();
     expect(sdkLeaks(published.headers, rules)).toEqual([]);
