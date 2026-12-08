@@ -161,7 +161,7 @@ ALTER TABLE versions ADD COLUMN title TEXT;
   - `linkId` is 130 bits from `crypto.getRandomValues`, written as 26 characters of lowercase Crockford base32.
   - The URL is `https://<artifact-origin>/a/<linkId>`.
   - The internal `artifactId` (UUIDv7) never appears in public URLs.
-- **Only `SHA-256(linkId)` is stored.** The plaintext link exists in exactly one place: the publish response.
+- **Only `SHA-256(linkId)` is stored.** The platform writes the plaintext link in exactly one place: the publish response. It can also arrive from outside: in the body of a lookup (below), which is not kept, and in a title or HTML where the publisher wrote it, which is stored and returned as written.
   - `publishArtifact` mints the link inside the same D1 batch and returns `viewUrl` once.
   - `getArtifact` returns metadata and link status (created and revoked timestamps), **never a URL**. The server cannot reconstruct one.
   - `getArtifact` also **accepts** a link, in a request body only: it hashes the link ID and looks it up, revoked or not (R-0005 §3.1). It repeats no link, and `readArtifact` returns the stored HTML, including any link the publisher wrote in it.
@@ -429,7 +429,7 @@ This table covers the one deploy token (`spectral-prod-deploy`, "speck - prod").
   8. **`deploy_start`:** writes `started=true` to `$GITHUB_OUTPUT` and makes no wrangler call. Same `if`. It is a separate step so that the marker exists before the first deploy call, without relying on outputs from a step that later fails [I: avoids depending on output handling for failed steps].
   9. **`deploy`:** `wrangler deploy` for `api`, then `view`. Same `if`.
   10. **`smoke`: smoke/e2e against prod**, with a descriptive User-Agent (Browser Integrity Check, §2). Same `if`:
-     - `GET /healthz`, then wait, for at most 60 seconds, for 3 answers in a row naming the API version this run deployed (T-0032);
+     - `GET /healthz`: wait, for at most 60 seconds, for 3 answers in a row to the `e2e` key and then one to a guest, all naming the API version this run deployed (T-0032);
      - publish over **HTTP** and over **MCP** (`publish_artifact`) with `E2E_PUBLISH_KEY`, getting a `viewUrl` each time;
      - find one page by its link and read its bytes back, over HTTP and over MCP (T-0032);
      - fetch both view URLs: 200, the published bytes, and exactly the §1.5 security header set;

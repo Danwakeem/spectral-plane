@@ -30,7 +30,7 @@ deployed() {
 # that smoke does not trust either Worker's config (R-0003 Task D). view: where
 # the viewer is reached, which is that origin when deployed.
 view_origin=https://speck.page
-# Seconds each readiness gate waits for a Worker version still being replaced
+# Seconds each readiness gate may take while a Worker version is being replaced
 # (overridable in loopback tests only).
 stale_budget=60
 if [ -n "${SMOKE_LOCAL_URL-}" ]; then
@@ -158,48 +158,94 @@ check() {
   echo "smoke: ok: $1"
 }
 
-# A new version can take a few seconds to serve; wait for it, then no retries.
-for attempt in 1 2 3 4 5 6 7 8 9 10; do
-  request healthz no /healthz
-  [ "$status" = 200 ] && jq -e '.status == "ok"' "$tmp/body" >/dev/null 2>&1 && break
-  [ "$attempt" = 10 ] || sleep "${SMOKE_RETRY_SECONDS:-3}"
-done
-want healthz 200
-check healthz '.status == "ok"'
+# --- readiness gates ---
+# Each gate has one deadline, and its requests, its pauses and the answer that
+# would open it all have to fit inside.
+retry_ms=$(awk -v s="${SMOKE_RETRY_SECONDS:-3}" 'BEGIN { printf "%d", s * 1000 }')
+# Milliseconds since the epoch (Bash 5; the separator follows the locale).
+clock_ms() {
+  local micro=${EPOCHREALTIME//[!0-9]/}
+  echo $((micro / 1000))
+}
+# in_seconds MS: as curl and sleep take it.
+in_seconds() { printf '%d.%03d' $(($1 / 1000)) $(($1 % 1000)); }
+# gate_start COMPLAINT
+gate_start() {
+  gate_complaint=$1
+  gate_deadline=$(($(clock_ms) + stale_budget * 1000))
+}
+# gate_left: sets $left, the milliseconds to the deadline; fails if there are none.
+gate_left() {
+  left=$((gate_deadline - $(clock_ms)))
+  [ "$left" -gt 0 ] || die "$gate_complaint within the $stale_budget s stale budget"
+}
+# gate_limit: sets $limit, curl's arguments that end a request at the deadline.
+gate_limit() {
+  gate_left
+  limit=(--max-time "$(in_seconds $((left < 20000 ? left : 20000)))")
+}
+gate_pause() {
+  gate_left
+  sleep "$(in_seconds $((retry_ms < left ? retry_ms : left)))"
+}
 
 # The flag-gated value (R-0003 Task E) is reported, never judged: either is a pass.
 flag_state() {
   if jq -e '.example == true' "$tmp/body" >/dev/null 2>&1; then echo on; else echo off; fi
 }
-echo "smoke: flag spectral-example for guest: $(flag_state)"
+
+# api_probe LABEL AUTH(yes|no): one /healthz. Sets $answer: new (the version this
+# run deployed), old (healthy, but another version or none) or unhealthy. A new
+# version can take a few seconds to serve, so up to 9 unhealthy answers are asked
+# again until the first healthy one; after that, one fails at once.
+healthy=no
+unhealthy=0
+api_probe() {
+  local label=$1 auth=$2 args=()
+  [ "$auth" = no ] || args=(-H "@$tmp/auth")
+  gate_limit
+  fetch "$label" "$api" /healthz ${args[@]+"${args[@]}"} "${limit[@]}"
+  gate_left # an answer after the deadline is too late, whatever it says
+  [ "$status" != none ] || die "$label: request failed"
+  answer=unhealthy
+  if [ "$status" = 200 ] && jq -e '.status == "ok"' "$tmp/body" >/dev/null 2>&1; then
+    healthy=yes
+    answer=old
+    ! jq -e --arg version "$version" '.version == $version' "$tmp/body" >/dev/null 2>&1 || answer=new
+  else
+    unhealthy=$((unhealthy + 1))
+    if [ "$healthy" = yes ] || [ "$unhealthy" -ge 10 ]; then
+      want "$label" 200
+      die "$label: unexpected response body"
+    fi
+  fi
+}
 
 # The API gate (R-0005 §10 Task A). The previous API version is healthy too, so
-# before judging the API, poll until 3 answers in a row come from the version this
-# run deployed. The one answer waited for is a healthy one that names another
-# version, or none (from before versions were reported). Anything else fails at
-# once.
+# only the version tells them apart. Ask /healthz as e2e until 3 answers in a row
+# name the version this run deployed, then once as a guest, which must name it
+# too. Any answer naming another version, or none, starts the count again. This
+# shows what these requests reached, not that no old instance is left.
 ready=0
-deadline=$((SECONDS + stale_budget))
-while [ "$ready" -lt 3 ]; do
-  request "API version" no /healthz
-  want "API version" 200
-  jq -e '.status == "ok"' "$tmp/body" >/dev/null 2>&1 || die "API version: unexpected response body"
-  if jq -e --arg version "$version" '.version == $version' "$tmp/body" >/dev/null 2>&1; then
-    ready=$((ready + 1))
-  else
+gate_start "API version: no 3 responses in a row from the deployed version"
+while :; do
+  api_probe "API version" yes
+  if [ "$answer" = new ]; then ready=$((ready + 1)); else ready=0; fi
+  if [ "$ready" -ge 3 ]; then
+    e2e_flag=$(flag_state)
+    e2e_ms=$(awk -v s="$elapsed" 'BEGIN { printf "%d", s * 1000 }')
+    api_probe healthz no
+    [ "$answer" != new ] || break
     ready=0
-    [ "$SECONDS" -lt "$deadline" ] ||
-      die "API version: no 3 responses in a row from the deployed version within the $stale_budget s stale budget"
   fi
-  [ "$ready" -ge 3 ] || sleep "${SMOKE_RETRY_SECONDS:-3}"
+  gate_pause
 done
-echo "smoke: ok: API version: the deployed one"
-request "healthz as e2e" yes /healthz
-want "healthz as e2e" 200
-check "healthz as e2e" '.status == "ok"'
-echo "smoke: flag spectral-example for e2e: $(flag_state)"
+echo "smoke: ok: healthz"
+echo "smoke: ok: API version: the deployed one answered 3 times in a row as e2e, then once as a guest"
+echo "smoke: flag spectral-example for guest: $(flag_state)"
+echo "smoke: flag spectral-example for e2e: $e2e_flag"
 # Evidence for the flag timeout, never judged: the whole request, flag evaluation included.
-echo "smoke: healthz as e2e took $(awk -v s="$elapsed" 'BEGIN { printf "%d", s * 1000 }') ms (includes flag evaluation)"
+echo "smoke: healthz as e2e took $e2e_ms ms (includes flag evaluation)"
 
 json=(-H 'Content-Type: application/json')
 mcp=("${json[@]}" -H 'Accept: application/json, text/event-stream' -X POST)
@@ -356,20 +402,21 @@ previous_version() {
   done
 }
 ready=0
-deadline=$((SECONDS + stale_budget))
-while [ "$ready" -lt 3 ]; do
-  view_request "viewer ready" "$http_path"
+gate_start "viewer ready: no 3 responses in a row with no-transform"
+while :; do
+  gate_limit
+  view_request "viewer ready" "$http_path" "${limit[@]}"
+  gate_left
   want "viewer ready" 200
   cmp -s "$tmp/body" "$tmp/want-http" || die "viewer ready: body differs from the published bytes"
   if previous_version; then
     ready=0
-    [ "$SECONDS" -lt "$deadline" ] ||
-      die "viewer ready: no 3 responses in a row with no-transform within the $stale_budget s stale budget"
   else
     view_headers "viewer ready"
     ready=$((ready + 1))
   fi
-  [ "$ready" -ge 3 ] || sleep "${SMOKE_RETRY_SECONDS:-3}"
+  [ "$ready" -lt 3 ] || break
+  gate_pause
 done
 echo "smoke: ok: viewer ready"
 

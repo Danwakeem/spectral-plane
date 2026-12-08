@@ -115,6 +115,81 @@ describe("a page published by one key is found and read by another", () => {
   });
 });
 
+describe("a link must be written as one", () => {
+  let page: Page;
+  beforeAll(async () => {
+    page = await publish("Written", META);
+  });
+
+  // `~` stands for the link id of a page that exists, so each is refused for its form alone.
+  it.each([
+    ["a space for a host", "https:// /a/~"],
+    ["a space in the host", "https://speck page/a/~"],
+    ["no host", "https:///a/~"],
+    ["a leading space", " https://speck.page/a/~"],
+    ["a trailing space", "https://speck.page/a/~ "],
+    ["a trailing newline", "https://speck.page/a/~\n"],
+    ["a newline after the query", "https://speck.page/a/~?x\n"],
+    ["a leading newline", "\nhttps://speck.page/a/~"],
+    ["a tab in the scheme", "ht\ttps://speck.page/a/~"],
+    ["a tab in the host", "https://speck\t.page/a/~"],
+    ["a newline in the path", "https://speck.page/a/\n~"],
+    ["backslashes", "https:\\\\speck.page\\a\\~"],
+    ["a backslash in the path", "https://speck.page/a\\~"],
+    ["one slash", "https:/speck.page/a/~"],
+    ["no slashes", "https:speck.page/a/~"],
+    ["three slashes", "https:///speck.page/a/~"],
+    ["no scheme", "speck.page/a/~"],
+    ["no scheme, two slashes", "//speck.page/a/~"],
+    ["a path alone", "/a/~"],
+    ["http", "http://speck.page/a/~"],
+    ["another scheme", "blob:https://speck.page/a/~"],
+    ["a user name", "https://someone@speck.page/a/~"],
+    ["a user name and password", "https://someone:secret@speck.page/a/~"],
+    ["an empty user name", "https://@speck.page/a/~"],
+    ["the default port", "https://speck.page:443/a/~"],
+    ["an empty port", "https://speck.page:/a/~"],
+    ["a port that is no number", "https://speck.page:x/a/~"],
+    ["a percent-encoded host", "https://speck%2epage/a/~"],
+    ["a non-ASCII host", "https://spéck.page/a/~"],
+    ["a soft hyphen in the host", "https://spe\u00adck.page/a/~"],
+    ["a Kelvin sign in the host", "https://spec\u212a.page/a/~"],
+    ["a shortened IP address", "https://127.1/a/~"],
+    ["a dot segment", "https://speck.page/x/../a/~"],
+    ["an encoded dot segment", "https://speck.page/%2e/a/~"],
+    ["a doubled slash", "https://speck.page//a/~"],
+    ["a trailing slash", "https://speck.page/a/~/"],
+    ["an encoded query mark", "https://speck.page/a/~%3Fx"],
+    ["a space around the bare id", " ~"],
+  ])("refuses %s, over both adapters", async (_name, form) => {
+    const link = form.replace("~", page.linkId);
+    const response = await lookup({ link });
+    expect([response.status, await response.json()]).toEqual([
+      404,
+      { error: { code: "not_found", message: "no such artifact" } },
+    ]);
+    const result = await tool("get_artifact", { link });
+    expect([result.isError, result.structuredContent.error.code]).toEqual([true, "not_found"]);
+  });
+
+  it.each([
+    ["the bare id", "~"],
+    ["the viewer's host", "https://speck.page/a/~"],
+    ["the old host", `${OLD_HOST}/a/~`],
+    ["any other host", "https://other.example/a/~"],
+    ["another port", "https://speck.page:8443/a/~"],
+    ["capitals in the scheme and host", "HTTPS://Speck.Page/a/~"],
+    ["a query", "https://speck.page/a/~?utm_source=chat&x=a b"],
+    ["a fragment", "https://speck.page/a/~#a part"],
+    ["an empty query", "https://speck.page/a/~?"],
+  ])("accepts %s, over both adapters", async (_name, form) => {
+    const link = form.replace("~", page.linkId);
+    const response = await lookup({ link });
+    expect([response.status, (await response.json<any>()).artifactId]).toEqual([200, page.artifactId]);
+    expect((await tool("get_artifact", { link })).structuredContent.artifactId).toBe(page.artifactId);
+  });
+});
+
 describe("history", () => {
   /** Adds versions as a later increment will, all sharing version 1's file. */
   async function addVersions(artifactId: string, from: number, to: number, title: string | null) {

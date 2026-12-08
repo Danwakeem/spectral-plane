@@ -41,8 +41,6 @@ export interface ArtifactContent {
 
 /** The link ids newLinkId() mints: 26 lowercase Crockford base32 characters. */
 const LINK_ID = /^[0-9a-hjkmnp-tv-z]{26}$/;
-/** A link as an agent may give it: the bare link id, or an https address of any host ending /a/<linkId>. */
-const LINK = /^(?:([0-9a-hjkmnp-tv-z]{26})|https:\/\/[^/?#]+\/a\/([0-9a-hjkmnp-tv-z]{26})(?:[?#].*)?)$/;
 /** The shape of uuidv7(). Anything else is unknown without asking the store. */
 const ARTIFACT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -145,8 +143,27 @@ export async function getArtifact(input: unknown, ctx: Context): Promise<Result<
 }
 
 async function artifactIdByLink(link: string, store: ArtifactStore): Promise<string | null> {
-  const match = LINK.exec(link);
-  return match ? store.findByLink(await sha256Hex((match[1] ?? match[2])!)) : null;
+  const linkId = linkIdIn(link);
+  return linkId === null ? null : store.findByLink(await sha256Hex(linkId));
+}
+
+/**
+ * The link id in a link as an agent may give it (R-0005 §3.1): the bare id, or
+ * `https://<any host>/a/<linkId>`, with any query or fragment. The URL parser
+ * repairs a lot (spaces, tabs, newlines, backslashes, missing slashes, user
+ * info, dot segments, odd hosts); a link it had to repair is refused, so the
+ * text before the query must be what it parsed, ignoring only ASCII case in the
+ * scheme and host.
+ */
+function linkIdIn(link: string): string | null {
+  if (LINK_ID.test(link)) return link;
+  if (!URL.canParse(link)) return null;
+  const url = new URL(link);
+  const linkId = url.pathname.slice("/a/".length);
+  if (url.protocol !== "https:" || !url.pathname.startsWith("/a/") || !LINK_ID.test(linkId)) return null;
+  const parsed = url.origin + url.pathname;
+  const written = link.slice(0, parsed.length).replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+  return written === parsed && /^(?:[?#].*)?$/.test(link.slice(parsed.length)) ? linkId : null;
 }
 
 /** The html of one version, exactly as it was published. */

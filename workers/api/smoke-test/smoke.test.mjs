@@ -53,8 +53,6 @@ function smoke(urls, env = {}) {
           SMOKE_LOCAL_VIEW_URL: urls.view,
           SMOKE_LOCAL_VERSION: VERSION,
           SMOKE_RETRY_SECONDS: "0",
-          // No stale waiting unless a test asks for it.
-          SMOKE_LOCAL_STALE_SECONDS: "0",
           ...env,
         },
       },
@@ -163,7 +161,7 @@ describe("scripts/smoke", () => {
     ["a view URL in metadata", (r, q) => q.method === "GET" && q.url.startsWith("/v1/artifacts/") && (r.body = r.body.replace("{", '{"viewUrl":"x",')), "no view URL"],
     ["a publish error", (r, q) => q.url === "/v1/artifacts" && q.headers.authorization && (r.status = 500), "HTTP publish: status 500"],
     ["a failing MCP tool", (r, q) => q.url === "/mcp" && q.headers.authorization && (r.body = r.body.replace('"isError":false', '"isError":true')), "MCP publish_artifact"],
-    ["a placeholder Worker", (r) => (r.body = "Hello World"), "healthz"],
+    ["a placeholder Worker", (r) => (r.body = "Hello World"), "API version: unexpected response body"],
     ["links on the old workers.dev viewer", (r) => (r.body = r.body.replaceAll(ORIGIN, OLD_ORIGIN)), "HTTP publish: unexpected response body"],
     ["HTTP links on the old viewer only", (r, q) => q.url === "/v1/artifacts" && q.headers.authorization && (r.body = r.body.replaceAll(ORIGIN, OLD_ORIGIN)), "HTTP publish: unexpected response body"],
     ["MCP links on the old viewer only", (r, q) => q.url === "/mcp" && q.headers.authorization && (r.body = r.body.replaceAll(ORIGIN, OLD_ORIGIN)), "MCP publish_artifact: unexpected response body"],
@@ -273,11 +271,27 @@ describe("scripts/smoke", () => {
     ["every third answer is old", (n) => n % 3 === 2],
   ])("fails when the budget runs out while %s", async (_name, old) => {
     const { seen, view } = versions(old);
-    await expectFailure({ view }, SPENT(2), { SMOKE_LOCAL_STALE_SECONDS: "2", SMOKE_RETRY_SECONDS: "1" });
+    // The pauses count in the API gate too: its two need 2 of the 5 seconds.
+    await expectFailure({ view }, SPENT(5), { SMOKE_LOCAL_STALE_SECONDS: "5", SMOKE_RETRY_SECONDS: "1" });
     expect(seen.length).toBeGreaterThan(1);
     expect(seen.length).toBeLessThan(7);
     expect(new Set(seen.map((q) => q.url)).size).toBe(1);
   }, 30_000);
+
+  const later = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  it.each([
+    ["the third new answer arrives after the limit", 8000],
+    ["a request does not answer, at the limit and not at curl's own 20 seconds", 25_000],
+  ])("fails when %s", async (_name, delay) => {
+    let n = 0;
+    const view = async () => {
+      if (n++ === 2) await later(delay);
+    };
+    const started = Date.now();
+    await expectFailure({ view }, SPENT(5), { SMOKE_LOCAL_STALE_SECONDS: "5" });
+    expect(n).toBe(3);
+    expect(Date.now() - started).toBeLessThan(20_000);
+  }, 60_000);
 
   // Each is the previous version's answer with one more thing wrong, once.
   it.each([
@@ -474,9 +488,10 @@ describe("scripts/smoke", () => {
     // The viewer answers once as the previous version: deployed mode must wait it
     // out, although the loopback-only budget override (0 here) is set.
     // So does the API: its first answer to the version gate names an older version.
-    let health = 0;
+    const health = [];
     const api = await proxy(workers.urls.api, (reply, request) => {
-      if (request.url === "/healthz" && !request.headers.authorization && health++ === 1) {
+      if (request.url !== "/healthz") return;
+      if (health.push(request.headers.authorization ? "e2e" : "guest") === 1) {
         reply.body = reply.body.replace(VERSION, OTHER_VERSION);
       }
     });
@@ -502,7 +517,7 @@ describe("scripts/smoke", () => {
     try {
       const { code, output } = await smoke(
         { api: "", view: "" },
-        { PATH: `${dir}:${process.env.PATH}`, WRANGLER_OUTPUT_FILE_PATH: file },
+        { PATH: `${dir}:${process.env.PATH}`, WRANGLER_OUTPUT_FILE_PATH: file, SMOKE_LOCAL_STALE_SECONDS: "0" },
       );
       expect(output).toContain("smoke: PASS");
       expect(code).toBe(0);
@@ -512,7 +527,7 @@ describe("scripts/smoke", () => {
       expect(calls.filter((call) => call.startsWith("view") && call !== "view no")).toEqual([]);
       expect(calls.filter((call) => call === "api yes").length).toBeGreaterThan(3);
       expect(views).toBe(9); // the gate (one old answer, then 3), and five checks
-      expect(health).toBe(5); // without a key: liveness, then the version gate (one old answer, then 3)
+      expect(health).toEqual(["e2e", "e2e", "e2e", "e2e", "guest"]); // one old answer, 3 new, and the guest
     } finally {
       api.server.close();
       view.server.close();
@@ -575,54 +590,108 @@ describe("scripts/smoke", () => {
 
 // R-0005 Task A: the previous API version is healthy too, so only its version
 // tells it apart.
-describe("scripts/smoke waits for the API version it deployed", () => {
+// Several of these wait out a budget of seconds, more than the default test limit allows.
+describe("scripts/smoke waits for the API version it deployed", { timeout: 30_000 }, () => {
   const SPENT = "smoke: FAIL: API version: no 3 responses in a row from the deployed version within the";
   const previous = {
     "another version": (r) => (r.body = r.body.replace(VERSION, OTHER_VERSION)),
     "no version, as before this change": (r) => (r.body = '{"status":"ok"}'),
   };
 
-  /** Answers gate request `n` (0-based) as the old version where `old(n)`; records every API request. */
-  function gate(old, change) {
-    const seen = { gate: 0, requests: [] };
-    let liveness = true;
-    seen.api = (reply, request) => {
+  /**
+   * Alters /healthz answers: `old(n)` for the nth as e2e, `oldGuest(n)` for the
+   * nth as a guest. Records every API request.
+   */
+  function gate(old, change, oldGuest = () => false) {
+    const seen = { e2e: 0, guest: 0, requests: [] };
+    seen.api = async (reply, request) => {
       seen.requests.push(`${request.method} ${request.url}`);
-      if (request.url !== "/healthz" || request.headers.authorization) return;
-      if (liveness) liveness = false;
-      else if (old(seen.gate++)) change(reply);
+      if (request.url !== "/healthz") return;
+      if (request.headers.authorization) {
+        if (old(seen.e2e++)) await change(reply);
+      } else if (oldGuest(seen.guest++)) await change(reply);
     };
     return seen;
   }
+  const onlyHealthz = (seen) => expect(seen.requests.filter((request) => request !== "GET /healthz")).toEqual([]);
 
   it.each(Object.entries(previous))("waits out %s, then wants 3 new answers in a row", async (_name, change) => {
     // Two old, two new, one old: the count starts again.
     const seen = gate((n) => n < 2 || n === 4, change);
-    const { code, output } = await smokeAgainst({ api: seen.api }, { SMOKE_LOCAL_STALE_SECONDS: "30" });
-    expect(output).toContain("smoke: ok: API version: the deployed one");
+    const { code, output } = await smokeAgainst({ api: seen.api });
+    expect(output).toContain("smoke: ok: API version: the deployed one answered 3 times in a row as e2e");
     expect(output).toContain("smoke: PASS");
     expect(code).toBe(0);
-    expect(seen.gate).toBe(8);
+    expect([seen.e2e, seen.guest]).toEqual([8, 1]);
+    // Nothing asks about health again once the gate is open.
+    expect(seen.requests.lastIndexOf("GET /healthz")).toBe(8);
   });
 
-  it.each(Object.entries(previous))("fails after the limit on %s, having judged nothing", async (_name, change) => {
-    const seen = gate(() => true, change);
+  it.each(Object.entries(previous))("goes back to waiting when the guest gets %s", async (_name, change) => {
+    const seen = gate(() => false, change, (n) => n === 0);
+    const { code, output } = await smokeAgainst({ api: seen.api });
+    expect(output).toContain("smoke: PASS");
+    expect(code).toBe(0);
+    expect([seen.e2e, seen.guest]).toEqual([6, 2]);
+  });
+
+  const BUDGET = { SMOKE_LOCAL_STALE_SECONDS: "3" };
+  it.each(
+    Object.entries(previous).flatMap(([name, change]) => [
+      [`${name} for e2e, though the guest gets the new one`, change, () => true, () => false],
+      [`${name} for the guest, though e2e gets the new one`, change, () => false, () => true],
+    ]),
+  )("fails after the limit on %s, having judged nothing", async (_name, change, old, oldGuest) => {
+    const seen = gate(old, change, oldGuest);
     const started = Date.now();
-    const { code, output } = await smokeAgainst({ api: seen.api }, { SMOKE_LOCAL_STALE_SECONDS: "2" });
-    expect(output).toContain(`${SPENT} 2 s stale budget`);
+    const { code, output } = await smokeAgainst({ api: seen.api }, BUDGET);
+    expect(output).toContain(`${SPENT} 3 s stale budget`);
     expect(output).not.toContain("smoke: PASS");
     expect(code).toBe(1);
     // It did wait, asked again meanwhile, and went no further.
-    expect(Date.now() - started).toBeGreaterThanOrEqual(1000);
-    expect(seen.gate).toBeGreaterThan(1);
-    expect(seen.requests.filter((request) => request !== "GET /healthz")).toEqual([]);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(2000);
+    expect(seen.e2e).toBeGreaterThan(1);
+    onlyHealthz(seen);
   });
 
   it("fails against an old version for good: the expected id is another one", async () => {
-    const { code, output } = await smoke(workers.urls, { SMOKE_LOCAL_VERSION: OTHER_VERSION });
-    expect(output).toContain(`${SPENT} 0 s stale budget`);
+    const { code, output } = await smoke(workers.urls, { SMOKE_LOCAL_VERSION: OTHER_VERSION, ...BUDGET });
+    expect(output).toContain(`${SPENT} 3 s stale budget`);
     expect(code).toBe(1);
   });
+
+  it("does not accept 3 new answers that took longer than the limit, pauses included", async () => {
+    const seen = gate(() => false);
+    const { code, output } = await smokeAgainst(
+      { api: seen.api },
+      { SMOKE_LOCAL_STALE_SECONDS: "1", SMOKE_RETRY_SECONDS: "1.2" },
+    );
+    expect(output).toContain(`${SPENT} 1 s stale budget`);
+    expect(code).toBe(1);
+    expect(seen.e2e).toBeLessThan(3);
+    onlyHealthz(seen);
+  });
+
+  const later = (ms) => () => new Promise((resolve) => setTimeout(resolve, ms));
+  it.each([
+    ["the third new answer", (n) => n === 2, () => false],
+    ["the guest's new answer", () => false, () => true],
+  ])("does not accept %s when it arrives after the limit", async (_name, old, oldGuest) => {
+    const seen = gate(old, later(8000), oldGuest);
+    const { code, output } = await smokeAgainst({ api: seen.api }, { SMOKE_LOCAL_STALE_SECONDS: "5" });
+    expect(output).toContain(`${SPENT} 5 s stale budget`);
+    expect(code).toBe(1);
+    onlyHealthz(seen);
+  });
+
+  it("stops a request that does not answer at the limit, not at curl's own 20 seconds", async () => {
+    const seen = gate(() => true, later(25_000));
+    const started = Date.now();
+    const { code, output } = await smokeAgainst({ api: seen.api }, { SMOKE_LOCAL_STALE_SECONDS: "1" });
+    expect(Date.now() - started).toBeLessThan(15_000);
+    expect(output).toContain(`${SPENT} 1 s stale budget`);
+    expect(code).toBe(1);
+  }, 60_000);
 
   it("limits the wait to 60 seconds when deployed", async () => {
     const source = await readFile(path("../../../scripts/smoke"), "utf8");
@@ -630,14 +699,25 @@ describe("scripts/smoke waits for the API version it deployed", () => {
     expect(source.match(/stale_budget=.*/g)).toEqual(["stale_budget=60", "stale_budget=${SMOKE_LOCAL_STALE_SECONDS:-$stale_budget}"]);
   });
 
+  it("asks again while a new version does not serve yet", async () => {
+    const seen = gate((n) => n < 3, (r) => (r.status = 503));
+    const { code, output } = await smokeAgainst({ api: seen.api });
+    expect(output).toContain("smoke: PASS");
+    expect(code).toBe(0);
+    expect(seen.e2e).toBe(6);
+  });
+
   it.each([
-    ["a 500", (r) => (r.status = 500), "API version: status 500"],
-    ["a 503", (r) => (r.status = 503), "API version: status 503"],
-    ["another body", (r) => (r.body = "Hello World"), "API version: unexpected response body"],
-  ])("does not wait out %s", async (_name, change, message) => {
-    const seen = gate((n) => n === 0, change);
-    await expectFailure({ api: seen.api }, `smoke: FAIL: ${message}`, { SMOKE_LOCAL_STALE_SECONDS: "30" });
-    expect(seen.gate).toBe(1);
+    ["a 500", (r) => (r.status = 500), "status 500"],
+    ["a 503", (r) => (r.status = 503), "status 503"],
+    ["another body", (r) => (r.body = "Hello World"), "unexpected response body"],
+  ])("does not wait out %s after a healthy answer", async (_name, change, message) => {
+    const seen = gate((n) => n === 1, change);
+    await expectFailure({ api: seen.api }, `smoke: FAIL: API version: ${message}`);
+    expect(seen.e2e).toBe(2);
+    const guest = gate(() => false, change, () => true);
+    await expectFailure({ api: guest.api }, `smoke: FAIL: healthz: ${message}`);
+    expect(guest.guest).toBe(1);
   });
 });
 
@@ -695,11 +775,10 @@ describe("scripts/smoke finds its page by link and reads it back", () => {
 // added to smoke is covered or the count below fails.
 describe("scripts/smoke checks every response for forbidden headers", () => {
   const KINDS = [
+    "API version",
+    "API version",
+    "API version",
     "healthz",
-    "API version",
-    "API version",
-    "API version",
-    "healthz as e2e",
     "HTTP publish",
     "HTTP get",
     "HTTP find by link",
@@ -760,7 +839,7 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
 
   // Responses smoke retries past are still responses.
   it.each([
-    ["healthz", "api", (q) => q.url === "/healthz"],
+    ["API version", "api", (q) => q.url === "/healthz"],
     ["viewer ready", "view", (q) => q.url.startsWith("/a/")],
   ])("fails on a forbidden header on a failed attempt at %s", async (label, worker, matches) => {
     let first = true;
@@ -779,11 +858,11 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
 
   // The reviewer's cases, and the values only /_sdk/ may give a shared header.
   it.each([
-    ["CORP on an API response", "api", (q) => q.url === "/healthz", "cross-origin-resource-policy", "cross-origin", "healthz"],
+    ["CORP on an API response", "api", (q) => q.url === "/healthz", "cross-origin-resource-policy", "cross-origin", "API version"],
     ["CORP on a viewer 404", "view", (q) => unknown(q), "cross-origin-resource-policy", "cross-origin", "view unknown link"],
     ["CORP on a /a/ 200", "view", (q) => q.method === "GET" && /^\/a\/(?!0{26})/.test(q.url), "cross-origin-resource-policy", "same-site", "viewer ready"],
-    ["the public cache lifetime on the API", "api", (q) => q.url === "/healthz", "cache-control", "public, max-age=31536000, immutable", "healthz"],
-    ["the file sandbox on the API", "api", (q) => q.url === "/healthz", "content-security-policy", "sandbox; default-src 'none'", "healthz"],
+    ["the public cache lifetime on the API", "api", (q) => q.url === "/healthz", "cache-control", "public, max-age=31536000, immutable", "API version"],
+    ["the file sandbox on the API", "api", (q) => q.url === "/healthz", "content-security-policy", "sandbox; default-src 'none'", "API version"],
     ["CORP on a missing SDK path", "view", (q) => q.url === "/_sdk/unknown.js", "cross-origin-resource-policy", "cross-origin", "sdk unknown file"],
   ])("fails on %s", async (_name, worker, matches, header, value, label) => {
     await expectFailure(
