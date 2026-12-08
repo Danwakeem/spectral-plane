@@ -34,11 +34,15 @@ function world() {
   return { db, r2: new Map([["artifacts/a/v1.html", "one"]]), puts: 0 };
 }
 
+/** One transaction. Gives each statement's returned rows if it has RETURNING, else its number of changes. */
 const batch = (w, statements) => {
   w.db.exec("BEGIN");
-  const changes = statements.map(([sql, params]) => w.db.prepare(sql).run(params).changes);
+  const results = statements.map(([sql, params]) => {
+    const statement = w.db.prepare(sql);
+    return /\bRETURNING\b/.test(sql) ? statement.all(params) : statement.run(params).changes;
+  });
   w.db.exec("COMMIT");
-  return changes;
+  return results;
 };
 
 // --- the proposed statements ---
@@ -63,7 +67,7 @@ const REPLAY = `SELECT 1 FROM versions saved JOIN versions base
    AND saved.sha256 = :sha AND saved.created_by = :by AND saved.title = COALESCE(:title, base.title)`;
 
 const TAKE_DOWN = [
-  "INSERT INTO takedowns (artifact_id, created_at, created_by) VALUES (:id, :at, :by)",
+  "INSERT INTO takedowns (artifact_id, created_at, created_by) VALUES (:id, :at, :by) RETURNING id",
   "UPDATE links SET revoked_at = :at WHERE artifact_id = :id",
 ];
 const LATEST = "(SELECT MAX(id) FROM takedowns WHERE artifact_id = :id)";
@@ -100,13 +104,22 @@ function* revise(w, log, { html, by, base = 1, title = null, sharedKey = false }
   }
   log.push({ html, by, ...(w.db.prepare(REPLAY).get(pick(REPLAY, p)) ? { replay: base + 1 } : { conflict: true }) });
 }
-function* takeDown(w, log, { by, at }) {
-  run(w, TAKE_DOWN, { id: "a", at, by });
-  log.push({ down: w.db.prepare("SELECT MAX(id) AS id FROM takedowns").get().id });
+function* takeDown(w, log, { by, at, lateMax = false }) {
+  const [[own]] = run(w, TAKE_DOWN, { id: "a", at, by });
+  log.push({ down: by });
+  yield; // the receipt is on its way, and others can act
+  return lateMax ? w.db.prepare("SELECT MAX(id) AS id FROM takedowns WHERE artifact_id = 'a'").get().id : own.id;
 }
 function* putBack(w, log, { by, takedown }) {
-  run(w, PUT_BACK, { id: "a", at: "t9", by, takedown });
-  log.push({ putBack: takedown });
+  const restored = run(w, PUT_BACK, { id: "a", at: "t9", by, takedown })[1] > 0;
+  log.push({ putBack: takedown, by, answer: restored ? "ok" : "conflict" });
+}
+/** Takes the page down, waits for the receipt, then undoes the take-down the receipt names. */
+function* takeDownThenUndo(w, log, options) {
+  const takedown = yield* takeDown(w, log, options);
+  log.push({ receipt: takedown, by: options.by });
+  yield;
+  yield* putBack(w, log, { by: options.by, takedown });
 }
 
 /** Runs `check` on the end state of every ordering of the requests' steps. */
@@ -194,7 +207,11 @@ n = everyOrder(
     [putBack, { by: "agent:a", takedown: 1 }],
     [takeDown, { by: "agent:b", at: "t1" }],
   ],
-  (w) => assert.equal(view(w), null),
+  (w, log) => {
+    assert.equal(view(w), null);
+    const second = log.findIndex((r) => r.down);
+    log.forEach((r, i) => r.putBack && assert.equal(r.answer, i < second ? "ok" : "conflict"));
+  },
   (w) => run(w, TAKE_DOWN, { id: "a", at: "t1", by: "agent:a" }),
 );
 const w = world();
@@ -210,3 +227,33 @@ for (const table of ["links", "versions"]) w.db.exec(`DELETE FROM ${table} WHERE
 w.db.exec("DELETE FROM artifacts WHERE id = 'a'");
 for (const table of ["images", "takedowns"]) assert.equal(w.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n, 0);
 console.log("ok 6: increment 1's clean-up deletes an artifact that has take-downs and images");
+
+// 7. A's receipt arrives late, and B takes the page down at any moment. The receipt names A's own take-down, so if B's
+// came after it and before A's undo, the undo is a conflict and the page stays hidden.
+const lateReceipt = (lateMax, check) =>
+  everyOrder([[takeDownThenUndo, { by: "agent:a", at: "t1", lateMax }], [takeDown, { by: "agent:b", at: "t1" }]], (w, log) => {
+    const at = (test) => log.findIndex(test);
+    const undo = log.find((r) => r.putBack);
+    const a = at((r) => r.down === "agent:a");
+    const b = at((r) => r.down === "agent:b");
+    check(w, log, { undo, bFirst: b < a, stale: a < b && b < log.indexOf(undo) });
+  });
+let stale = 0;
+n = lateReceipt(false, (w, log, { undo, bFirst, stale: isStale }) => {
+  const { receipt } = log.find((r) => r.receipt);
+  assert.equal(w.db.prepare("SELECT created_by FROM takedowns WHERE id = ?").get(receipt).created_by, "agent:a");
+  assert.equal(undo.answer, isStale ? "conflict" : "ok");
+  // Only when A's take-down is the latest of all does its undo show the page.
+  assert.equal(view(w), bFirst ? "one" : null);
+  if (isStale) stale++;
+});
+assert.ok(stale > 0);
+console.log(`ok 7: late receipt, ${n} orderings: in the ${stale} where B's take-down came between, conflict and still hidden`);
+
+// 8. The control: a receipt read afterwards with MAX(id) can name B's take-down, and A's undo then shows the page.
+let exposed = 0;
+n = lateReceipt(true, (w, _log, { stale: isStale }) => {
+  if (isStale && view(w) !== null) exposed++;
+});
+assert.ok(exposed > 0);
+console.log(`ok 8: control with a later MAX(id): ${exposed} of ${n} orderings show a page that B had taken down`);
