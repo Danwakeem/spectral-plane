@@ -204,7 +204,24 @@ Other checks:
 
 ### `ci-local`
 
-Not yet recorded.
+`TMPDIR=/tmp scripts/ci-local` on the Mac, base `origin/main` at `77a4026`:
+
+```text
+deploy-guard.test: running 533 cases, 8 at a time (14 CPUs)
+deploy-guard.test: 535 passed, 0 failed
+== summary (head cb2935b1f0f11dd6fb9cde8c92dc1acc1834b749) ==
+PASS  1 lint (default bash)
+PASS  2 tests (default bash)
+N/A  3 lint and tests (/bin/bash 3.x)
+PASS  4 shellcheck
+PASS  5 contract-diff
+PASS  6 deploy guard
+PASS  7 node (npm ci, check, test)
+PASS  8 workflow YAML
+PASS  9 infra guard
+PASS  10 OpenTofu (fmt, init -backend=false, validate)
+ci-local: PASS
+```
 
 ## CI timings
 
