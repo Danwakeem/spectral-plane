@@ -44,6 +44,41 @@ ok 6: increment 1's clean-up deletes an artifact that has take-downs and images
 
 Check 3 is the control: it shows the problem with increment 1's file names.
 
+## Handoff (checkpoint, 2026-12-08)
+
+Work paused here at the executive's request, for new agent tooling and a fresh executive session. This section is for an agent that hasn't seen the earlier conversation.
+
+**Finished:** the report (all sections), the local model, this file, and [PR #50](https://github.com/Danwakeem/spectral-plane/pull/50), with status `in-review`. CI passed on `efda2e3`. The commit that adds this section changes only this file and R-0005 (the FDN-030 note in §11), and its CI run was not waited for.
+
+**Still open:** the independent review, which hasn't started, so there is no `verification.md`. The six founder decisions. Q1 to Q3 in R-0005 §12. No build task has a contract yet.
+
+**Choices, and why:**
+
+| Choice | Why | Where |
+| --- | --- | --- |
+| `baseVersion` is required and checked inside the D1 transaction | A check before the write can race | §3.3 |
+| Random file names for new versions | With `v<n>.html`, the refused agent's file can replace the winner's | §3.3 |
+| A retry is recognised by same bytes, author and title | No idempotency key to create or store | §3.4 |
+| Pages are found by link, and there is no list | A person has the link; a list would help someone with a stolen key | §3.2 |
+| The `e2e` key and the other keys can't touch each other's pages | That key is in CI, and the nightly clean-up deletes its pages | §4 |
+| Restore adds a version that points to the old file | Version numbers never go down, and nothing is copied | §5.2 |
+| Take-down sets `links.revoked_at`, with no new column on `artifacts` | Code already live respects it, so a rollback can't show the page | §2, §6 |
+| Take-downs are numbered | A late "put back" can't undo a newer take-down | §6.2 |
+| New tables use `ON DELETE CASCADE` | Otherwise the old clean-up fails after a rollback | §6.2 |
+| An image is added to a page that already exists | No images without a page, and no clean-up for them | §7.2 |
+| Flags on updating and adding images only | Reading is harmless, and take-down must work when PostHog doesn't | §6.3, §10 |
+
+**Sources already checked (2026-12-08):** Cloudflare's pages on D1 (`batch()`, limits, pricing, read replication, foreign keys, Time Travel, conditional updates, retries), R2 (consistency, pricing), Workers (limits, pricing, version metadata), cache control and Browser Run (limits, pricing, screenshots); WhatsApp's and LinkedIn's link preview pages; and Wrangler 4.170.0's deploy output type. R-0005 links the ones it relies on.
+
+**Next steps, in order:**
+
+1. Confirm that CI is green on the PR's head.
+2. The executive sends the reviewer (contract, "Reviewer definition of done"; at most three rounds).
+3. The assignee fixes any findings in this worktree and branch, `t-0029-increment2-design`, and asks for another review.
+4. After a passing verdict relayed by the executive: commit `verification.md` unchanged, set the status to `done`, push, wait for green, and merge as in `work/README.md`, "Delivery". Don't merge before that.
+5. The executive takes the six decisions to the founder, then writes the contract for Task A from R-0005 §10. The harness rules of decision 2 must be in place before Task C merges.
+6. The executive removes the scratch folder with `scripts/clean-scratch T-0029`. It holds only edit helpers and the PR text.
+
 ## Limitations and follow-ups
 
 - The model uses SQLite and a map, not D1 and R2. Build tasks B and D repeat the important cases in the Workers runtime.

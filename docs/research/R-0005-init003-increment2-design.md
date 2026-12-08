@@ -527,6 +527,16 @@ Once each has been at 100 for a week without trouble: delete the checks, make th
 - **Sending only the changed part of a page:** possible later without changing anything stored.
 - **Erasing by API, new links for a page, and limits per key:** later, if needed.
 
+### Pages with shared state come next (FDN-030)
+
+The founder decided (FDN-030) that the design for stateful pages follows increment 2, and that it must serve both a private action inbox for the founder and the wish list. It is out of scope here. I checked that this design doesn't make it harder [I]:
+
+- **The artifact ID stays the same** through updates, restores, take-downs and any future links. State can belong to it, so updating a page needn't reset what people entered.
+- **Versions hold only the page.** Restoring an old version wouldn't turn back its state. An older page may then meet newer state, which that design has to handle.
+- **Taking down hides the page through its links.** State will need the same check, and §6.4's erasing steps will need to cover it.
+- **"Any of our keys" (decision 1) is about today's pages.** The private inbox needs its own answer to who may read and change it. Nothing here settles that, and option A can be narrowed later.
+- **The viewer's isolation is unchanged.** Pages still can't call anything, so how a page reaches its state is fully open. R-0003 decision 7 already says to revisit the accepted risks first.
+
 ## 12. Open questions
 
 | # | Question | How it gets settled |
