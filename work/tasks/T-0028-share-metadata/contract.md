@@ -1,7 +1,7 @@
 ---
 id: T-0028
 title: Require share metadata when publishing, and let link-preview bots read it
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
