@@ -1,0 +1,408 @@
+$ bash experiments/T-0031/merge-order.sh SCRATCH
+opencode: opencode v2.4.3
+
+== 1. every layer defines reviewer ==
+description: project agent file
+model:       openai/project-.opencode/opencode.jsonc
+prompt:      "PROJECT PROMPT"
+  deny	top-level global config
+  deny	top-level project opencode.jsonc
+  deny	top-level project .opencode/opencode.jsonc
+  deny	agents.reviewer global config
+  deny	contested
+  allow	global agent file
+  allow	contested
+  deny	agents.reviewer project opencode.jsonc
+  deny	contested
+  deny	agents.reviewer project .opencode/opencode.jsonc
+  deny	contested
+  allow	project agent file
+  allow	contested
+decision for 'contested': allow
+
+== 2. the project agent file has frontmatter but no body ==
+description: project agent file
+model:       openai/project-.opencode/opencode.jsonc
+prompt:      ""
+  deny	top-level global config
+  deny	top-level project opencode.jsonc
+  deny	top-level project .opencode/opencode.jsonc
+  deny	agents.reviewer global config
+  deny	contested
+  allow	global agent file
+  allow	contested
+  deny	agents.reviewer project opencode.jsonc
+  deny	contested
+  deny	agents.reviewer project .opencode/opencode.jsonc
+  deny	contested
+  allow	project agent file
+  allow	contested
+decision for 'contested': allow
+
+== 3. no project agent file: project config over the global agent file ==
+description: project .opencode/opencode.jsonc
+model:       openai/project-.opencode/opencode.jsonc
+prompt:      "GLOBAL PROMPT"
+  deny	top-level global config
+  deny	top-level project opencode.jsonc
+  deny	top-level project .opencode/opencode.jsonc
+  deny	agents.reviewer global config
+  deny	contested
+  allow	global agent file
+  allow	contested
+  deny	agents.reviewer project opencode.jsonc
+  deny	contested
+  deny	agents.reviewer project .opencode/opencode.jsonc
+  deny	contested
+decision for 'contested': deny
+
+== 4. same-named skill, global and project ==
+work-contract: from .opencode
+
+== 5. policies, once loaded: they win over an agent's allow rule; '~' is not expanded ==
+shell  gh api x                     deny
+shell  gh pr comment 1              allow
+shell  gh pr merge 1                deny
+read   HOME/rule/key                deny
+read   HOME/tilde/key               allow
+read   HOME/star/key                deny
+exit 0
+
+$ bash experiments/T-0031/compare-shapes.sh MARKETPLACE SCRATCH
+opencode: opencode v2.4.3
+probes:   371 per agent, 4 agents
+
+== global, compared with today ==
+LOOSER    reviewer	shell	gh pr checks 	deny -> allow
+LOOSER    reviewer	shell	gh pr checks x	deny -> allow
+LOOSER    reviewer	shell	gh pr comment 	deny -> allow
+LOOSER    reviewer	shell	gh pr comment 1 --body hi	deny -> allow
+LOOSER    reviewer	shell	gh pr comment x	deny -> allow
+LOOSER    reviewer	shell	gh pr diff 	deny -> allow
+LOOSER    reviewer	shell	gh pr diff x	deny -> allow
+LOOSER    reviewer	shell	gh pr view 	deny -> allow
+LOOSER    reviewer	shell	gh pr view x	deny -> allow
+LOOSER    reviewer	shell	gh run list 	deny -> allow
+LOOSER    reviewer	shell	gh run list x	deny -> allow
+LOOSER    reviewer	shell	gh run view 	deny -> allow
+LOOSER    reviewer	shell	gh run view x	deny -> allow
+decisions: 1484, looser: 13, stricter: 47
+NEW ALLOW architect: edit *scripts/*
+NEW ALLOW architect: edit *.scratch/*
+NEW ALLOW reviewer: edit *.scratch/*
+NEW ALLOW reviewer: shell gh pr view *
+NEW ALLOW reviewer: shell gh pr diff *
+NEW ALLOW reviewer: shell gh pr checks *
+NEW ALLOW reviewer: shell gh pr comment *
+NEW ALLOW reviewer: shell gh run view *
+NEW ALLOW reviewer: shell gh run list *
+NEW ALLOW reviewer: shell *agent-gh pr view*
+NEW ALLOW reviewer: shell *agent-gh pr diff*
+NEW ALLOW reviewer: shell *agent-gh pr checks*
+NEW ALLOW reviewer: shell *agent-gh pr comment*
+NEW ALLOW reviewer: shell *agent-gh run view*
+NEW ALLOW reviewer: shell *agent-gh run list*
+
+== layer, compared with today ==
+LOOSER    architect	edit	.scratch/	deny -> allow
+LOOSER    architect	edit	.scratch/T-0001/x	deny -> allow
+LOOSER    architect	edit	scripts/	deny -> allow
+LOOSER    architect	edit	scripts/work-check	deny -> allow
+LOOSER    architect	edit	x.scratch/x	deny -> allow
+LOOSER    architect	edit	xscripts/x	deny -> allow
+LOOSER    reviewer	edit	.scratch/	deny -> allow
+LOOSER    reviewer	edit	.scratch/T-0001/x	deny -> allow
+LOOSER    reviewer	edit	x.scratch/x	deny -> allow
+LOOSER    reviewer	shell	gh pr checks 	deny -> allow
+LOOSER    reviewer	shell	gh pr checks x	deny -> allow
+LOOSER    reviewer	shell	gh pr comment 	deny -> allow
+LOOSER    reviewer	shell	gh pr comment 1 --body hi	deny -> allow
+LOOSER    reviewer	shell	gh pr comment x	deny -> allow
+LOOSER    reviewer	shell	gh pr diff 	deny -> allow
+LOOSER    reviewer	shell	gh pr diff x	deny -> allow
+LOOSER    reviewer	shell	gh pr view 	deny -> allow
+LOOSER    reviewer	shell	gh pr view x	deny -> allow
+LOOSER    reviewer	shell	gh run list 	deny -> allow
+LOOSER    reviewer	shell	gh run list x	deny -> allow
+LOOSER    reviewer	shell	gh run view 	deny -> allow
+LOOSER    reviewer	shell	gh run view x	deny -> allow
+decisions: 1484, looser: 22, stricter: 47
+NEW ALLOW architect: edit *scripts/*
+NEW ALLOW architect: edit *.scratch/*
+NEW ALLOW reviewer: edit *.scratch/*
+NEW ALLOW reviewer: shell gh pr view *
+NEW ALLOW reviewer: shell gh pr diff *
+NEW ALLOW reviewer: shell gh pr checks *
+NEW ALLOW reviewer: shell gh pr comment *
+NEW ALLOW reviewer: shell gh run view *
+NEW ALLOW reviewer: shell gh run list *
+NEW ALLOW reviewer: shell *agent-gh pr view*
+NEW ALLOW reviewer: shell *agent-gh pr diff*
+NEW ALLOW reviewer: shell *agent-gh pr checks*
+NEW ALLOW reviewer: shell *agent-gh pr comment*
+NEW ALLOW reviewer: shell *agent-gh run view*
+NEW ALLOW reviewer: shell *agent-gh run list*
+
+== composed, compared with today ==
+decisions: 1484, looser: 0, stricter: 0
+rules:     architect: identical list, same order
+rules:     executive: identical list, same order
+rules:     reviewer: identical list, same order
+rules:     worker: identical list, same order
+
+== today-policies, compared with today ==
+decisions: 1484, looser: 0, stricter: 0
+rules:     architect: identical list, same order
+rules:     executive: identical list, same order
+rules:     reviewer: identical list, same order
+rules:     worker: identical list, same order
+
+== global-policies, compared with today ==
+decisions: 1484, looser: 0, stricter: 47
+NEW ALLOW architect: edit *scripts/*
+NEW ALLOW architect: edit *.scratch/*
+NEW ALLOW reviewer: edit *.scratch/*
+NEW ALLOW reviewer: shell gh pr view *
+NEW ALLOW reviewer: shell gh pr diff *
+NEW ALLOW reviewer: shell gh pr checks *
+NEW ALLOW reviewer: shell gh pr comment *
+NEW ALLOW reviewer: shell gh run view *
+NEW ALLOW reviewer: shell gh run list *
+NEW ALLOW reviewer: shell *agent-gh pr view*
+NEW ALLOW reviewer: shell *agent-gh pr diff*
+NEW ALLOW reviewer: shell *agent-gh pr checks*
+NEW ALLOW reviewer: shell *agent-gh pr comment*
+NEW ALLOW reviewer: shell *agent-gh run view*
+NEW ALLOW reviewer: shell *agent-gh run list*
+
+exit 0
+
+$ bash experiments/T-0031/policy-overlaps.sh SCRATCH
+opencode: opencode v2.4.3
+shared rules: 95, of which denies: 86
+policies: 57: 52 denies, 5 exceptions
+
+== every shared deny that a later allow can overlap ==
+kind: policy or ordinary rule only; pairs: overlapping allows; change: examples the policies decide differently
+policy    pairs 5   change 5   edit ~/.config/spectral-plane/*
+ordinary  pairs 12  change 0   shell *scripts/agent-gh *--admin*
+ordinary  pairs 11  change 0   shell *agent-publish*--title*
+ordinary  pairs 11  change 0   shell *scripts/agent-git push* main
+ordinary  pairs 11  change 0   shell *scripts/agent-git push* main *
+ordinary  pairs 11  change 0   shell *scripts/agent-git push*:main*
+ordinary  pairs 11  change 0   shell *scripts/gh-agent-token
+ordinary  pairs 11  change 0   shell *scripts/gh-agent-token *
+ordinary  pairs 11  change 0   shell *.config/spectral-plane/*
+ordinary  pairs 11  change 0   shell *github-app.pem*
+ordinary  pairs 11  change 0   shell *chmod -R*
+ordinary  pairs 11  change 0   shell *chmod -fR*
+ordinary  pairs 11  change 0   shell *chmod -vR*
+ordinary  pairs 11  change 0   shell *chmod * -R *
+ordinary  pairs 11  change 0   shell *chmod *--recursive*
+ordinary  pairs 11  change 0   shell *chown -R*
+ordinary  pairs 11  change 0   shell *chown -fR*
+ordinary  pairs 11  change 0   shell *chown -vR*
+ordinary  pairs 11  change 0   shell *chown * -R *
+ordinary  pairs 11  change 0   shell *chown *--recursive*
+ordinary  pairs 11  change 7   shell *wrangler* deploy*
+ordinary  pairs 11  change 7   shell *wrangler* login*
+ordinary  pairs 11  change 7   shell *wrangler* secret*
+ordinary  pairs 11  change 7   shell *wrangler* versions*
+ordinary  pairs 11  change 7   shell *wrangler* rollback*
+ordinary  pairs 11  change 7   shell *wrangler* *--remote*
+ordinary  pairs 11  change 0   shell *.wrangler/config*
+ordinary  pairs 8   change 0   shell *infra-plan*
+ordinary  pairs 8   change 0   shell *infra-apply*
+ordinary  pairs 1   change 0   cloudflare_* *
+ordinary  pairs 1   change 0   cloudflare-api_* *
+ordinary  pairs 1   change 0   browse_* *
+ordinary  pairs 1   change 0   posthog_* *
+policy    pairs 10  change 10  shell git push*
+policy    pairs 10  change 10  shell git commit*
+policy    pairs 11  change 10  shell git merge*
+policy    pairs 10  change 10  shell git rebase*
+policy    pairs 10  change 10  shell git cherry-pick*
+policy    pairs 10  change 10  shell git revert*
+policy    pairs 10  change 10  shell git tag*
+policy    pairs 10  change 10  shell gh *
+ordinary  pairs 7   change 0   shell bash *gh-agent-token*
+ordinary  pairs 7   change 0   shell sh *gh-agent-token*
+policy    pairs 7   change 7   shell rm -* /
+policy    pairs 7   change 7   shell rm -* / *
+policy    pairs 7   change 7   shell rm -* ~
+policy    pairs 7   change 7   shell rm -* ~ *
+policy    pairs 7   change 7   shell rm -* ~/
+policy    pairs 7   change 7   shell rm -* ~/ *
+policy    pairs 7   change 7   shell rm -* $HOME
+policy    pairs 7   change 7   shell rm -* $HOME *
+policy    pairs 7   change 7   shell rm -* $HOME/
+policy    pairs 7   change 7   shell rm -* $HOME/ *
+policy    pairs 7   change 7   shell rm -* "$HOME"
+policy    pairs 7   change 7   shell rm -* "$HOME" *
+policy    pairs 7   change 7   shell rm -* "$HOME"/
+policy    pairs 7   change 7   shell rm -* "$HOME"/ *
+policy    pairs 7   change 7   shell rm -* "$HOME/"
+policy    pairs 7   change 7   shell rm -* "$HOME/" *
+policy    pairs 7   change 7   shell rm -* ${HOME}
+policy    pairs 7   change 7   shell rm -* ${HOME} *
+policy    pairs 7   change 7   shell rm -* ${HOME}/
+policy    pairs 7   change 7   shell rm -* ${HOME}/ *
+policy    pairs 7   change 7   shell rm -* "${HOME}"
+policy    pairs 7   change 7   shell rm -* "${HOME}" *
+policy    pairs 7   change 7   shell rm -* "${HOME}/"
+policy    pairs 7   change 7   shell rm -* "${HOME}/" *
+policy    pairs 7   change 7   shell sudo *
+policy    pairs 7   change 7   shell aws *
+policy    pairs 7   change 7   shell wrangler *
+policy    pairs 7   change 7   shell npx wrangler *
+policy    pairs 7   change 7   shell npm exec*wrangler*
+policy    pairs 7   change 7   shell terraform *
+policy    pairs 10  change 7   shell tofu *
+policy    pairs 7   change 7   shell pulumi *
+policy    pairs 7   change 7   shell cdk *
+policy    pairs 7   change 7   shell sst *
+policy    pairs 7   change 7   shell npm publish*
+policy    pairs 7   change 7   shell op *
+policy    pairs 1   change 0   read ~/.config/spectral-plane/*
+policy    pairs 1   change 0   read ~/Library/Preferences/.wrangler/*
+policy    pairs 1   change 0   read ~/.wrangler/*
+policy    pairs 1   change 0   read *.dev.vars*
+policy    pairs 1   change 0   read *.env.*
+total: 667 pairs, 379 changed
+
+== allows that lose to a policy, with the number of examples ==
+   1 allow -> deny  edit  architect *docs/research/*
+   1 allow -> deny  edit  architect *experiments/*
+   1 allow -> deny  edit  architect *work/tasks/*/contract.md
+   1 allow -> deny  edit  architect *work/tasks/*/result.md
+   1 allow -> deny  edit  reviewer *work/tasks/*/verification.md
+  50 allow -> deny  shell  reviewer *scripts/agent-gh pr checks*
+  50 allow -> deny  shell  reviewer *scripts/agent-gh pr comment*
+  50 allow -> deny  shell  reviewer *scripts/agent-gh pr diff*
+  50 allow -> deny  shell  reviewer *scripts/agent-gh pr view*
+  50 allow -> deny  shell  reviewer *scripts/agent-gh run list*
+  50 allow -> deny  shell  reviewer *scripts/agent-gh run view*
+   8 allow -> deny  shell  shared *scripts/agent-flags *
+   8 allow -> deny  shell  shared *scripts/agent-gh *
+   8 allow -> deny  shell  shared *scripts/agent-git *
+  50 allow -> deny  shell  shared *scripts/infra-drift-github*
+
+== named cases: today, then with policies ==
+ok   architect edit               allow deny  ~/.config/spectral-plane/docs/research/x
+ok   executive read               allow allow test/.wrangler/synthetic.txt
+ok   executive shell              allow allow scripts/agent-publish --title "Why chmod -R is denied"
+ok   executive cloudflare_execute allow allow *
+ok   executive posthog_exec       allow allow *
+ok   executive browse_click       allow allow *
+ok   reviewer  shell              allow allow scripts/agent-gh pr comment 1 --body "never use --admin"
+ok   reviewer  shell              allow allow scripts/agent-gh pr comment 1 --body "chmod -R is denied"
+ok   reviewer  shell              allow allow scripts/agent-gh pr comment 1 --body "wrangler x deploy runs in CI"
+ok   reviewer  shell              allow allow scripts/agent-gh pr comment 1 --body "see github-app.pem and infra-plan"
+ok   reviewer  shell              allow allow bash scripts/agent-gh pr comment 1 --body "gh-agent-token"
+ok   reviewer  shell              allow deny  sudo scripts/agent-gh pr comment 1
+ok   worker    read               allow allow test/.wrangler/synthetic.txt
+ok   worker    shell              allow allow scripts/agent-git commit -m "docs: gh pr merge and sudo x"
+ok   worker    shell              allow allow git merge-base origin/main HEAD
+ok   worker    shell              allow allow tofu fmt -check infra
+ok   worker    shell              allow allow tofu init -backend=false
+ok   worker    shell              allow allow tofu validate
+ok   worker    shell              allow allow scripts/infra-drift-github
+ok   worker    read               allow allow packages/x/.env.example
+ok   worker    shell              deny  deny  gh pr comment 1 --body hi
+ok   worker    shell              deny  deny  scripts/agent-gh pr merge 1 --admin
+ok   worker    read               deny  deny  ~/.config/spectral-plane/github-app.json
+ok   worker    shell              deny  deny  git tag --list
+ok   worker    shell              allow deny  gh pr comment 1 --body "use scripts/agent-gh pr view"
+ok   worker    shell              allow deny  git commit -m "use scripts/agent-git push"
+ok   worker    shell              allow deny  git tag --list scripts/infra-drift-github
+
+== the home folder policies alone, with macOS and Linux home folders ==
+ok   deny read /Users/someone/.config/spectral-plane/x
+ok   deny edit /Users/someone/.config/spectral-plane/x
+ok   deny read /Users/someone/.wrangler/x
+ok   deny read /Users/someone/Library/Preferences/.wrangler/x
+ok   allow read /Users/someone/projects/x/.wrangler/x
+ok   allow read /Users/someone/projects/x/.config/spectral-plane/x
+ok   deny read /home/someone/.config/spectral-plane/x
+ok   deny edit /home/someone/.config/spectral-plane/x
+ok   deny read /home/someone/.wrangler/x
+ok   deny read /home/someone/Library/Preferences/.wrangler/x
+ok   allow read /home/someone/projects/x/.wrangler/x
+ok   allow read /home/someone/projects/x/.config/spectral-plane/x
+ok   deny read /root/.config/spectral-plane/x
+ok   deny edit /root/.config/spectral-plane/x
+ok   deny read /root/.wrangler/x
+ok   deny read /root/Library/Preferences/.wrangler/x
+ok   allow read /root/projects/x/.wrangler/x
+ok   allow read /root/projects/x/.config/spectral-plane/x
+
+== without a valid HOME: our ordinary rules alone, then the policies alone ==
+ok   HOME unset, ordinary: ACCOUNT/.config/spectral-plane/x deny, /.config/spectral-plane/x allow
+ok   HOME unset, ordinary: ACCOUNT/.wrangler/x deny, /.wrangler/x allow
+ok   HOME unset, ordinary: ACCOUNT/Library/Preferences/.wrangler/x deny, /Library/Preferences/.wrangler/x allow
+ok   HOME empty, ordinary: ACCOUNT/.config/spectral-plane/x deny, /.config/spectral-plane/x allow
+ok   HOME empty, ordinary: ACCOUNT/.wrangler/x deny, /.wrangler/x allow
+ok   HOME empty, ordinary: ACCOUNT/Library/Preferences/.wrangler/x deny, /Library/Preferences/.wrangler/x allow
+ok   HOME unset, policies: ACCOUNT/.config/spectral-plane/x allow, /.config/spectral-plane/x deny
+ok   HOME unset, policies: ACCOUNT/.wrangler/x allow, /.wrangler/x deny
+ok   HOME unset, policies: ACCOUNT/Library/Preferences/.wrangler/x allow, /Library/Preferences/.wrangler/x deny
+ok   HOME empty, policies: ACCOUNT/.config/spectral-plane/x allow, /.config/spectral-plane/x deny
+ok   HOME empty, policies: ACCOUNT/.wrangler/x allow, /.wrangler/x deny
+ok   HOME empty, policies: ACCOUNT/Library/Preferences/.wrangler/x allow, /Library/Preferences/.wrangler/x deny
+exit 0
+
+$ bash experiments/T-0031/policy-startup.sh SCRATCH 50 3 "as found, with other work on this Mac"
+(summary of the recorded samples; about 13 minutes)
+opencode: opencode v2.4.3; as found, with other work on this Mac; load average: 27.05 29.97 30.10
+starts: 50
+start: 2903 samples, 156 of them with the agent not listed; samples with an error: 0
+  policy deny answered allow:    38 samples, in 36 starts (agent not listed: 0; after an earlier deny: 0; policy plugin listed later in the same sample: 7)
+    length, from first allow seen to next deny seen, ms: shortest 63, median 354, longest 1417
+    latest allow seen: in a sample that began 11397 ms after the server was started
+  second session, policy deny:   allow 0, deny 2627
+  ordinary deny answered allow:  0 samples
+  ordinary deny, agent build:    allow in 154 samples, in 50 starts
+    latest allow seen: in a sample that began 11116 ms after the server was started
+reload: 2120 samples, 136 of them with the agent not listed; samples with an error: 0
+  policy deny answered allow:    39 samples, in 35 starts (agent not listed: 0; after an earlier deny: 2; policy plugin listed later in the same sample: 6)
+    length, from first allow seen to next deny seen, ms: shortest 32, median 290, longest 918
+    latest allow seen: in a sample that began 2869 ms after the first sample of this phase
+  second session, policy deny:   allow 41, deny 2079
+  ordinary deny answered allow:  0 samples
+  ordinary deny, agent build:    allow in 134 samples, in 50 starts
+    latest allow seen: in a sample that began 2430 ms after the first sample of this phase
+edit: 2756 samples, 0 of them with the agent not listed; samples with an error: 0
+  policy deny answered allow:    0 samples, in 0 starts (agent not listed: 0; after an earlier deny: 0; policy plugin listed later in the same sample: 0)
+  second session, policy deny:   allow 0, deny 2756
+  ordinary deny answered allow:  0 samples
+  ordinary deny, agent build:    allow in 0 samples, in 0 starts
+policy decisions asked after the policy plugin was listed: 12701, of which allow: 0
+exit 0
+
+$ LOAD=14 bash experiments/T-0031/policy-startup.sh SCRATCH 50 3 "with 14 extra busy processes on 14 cores"
+(summary of the recorded samples; about 10 minutes)
+opencode: opencode v2.4.3; with 14 extra busy processes on 14 cores; load average: 29.28 37.97 36.01
+starts: 50
+start: 3137 samples, 196 of them with the agent not listed; samples with an error: 0
+  policy deny answered allow:    54 samples, in 40 starts (agent not listed: 4; after an earlier deny: 0; policy plugin listed later in the same sample: 9)
+    length, from first allow seen to next deny seen, ms: shortest 100, median 192, longest 1420
+    latest allow seen: in a sample that began 3986 ms after the server was started
+  second session, policy deny:   allow 0, deny 2814
+  ordinary deny answered allow:  0 samples
+  ordinary deny, agent build:    allow in 188 samples, in 50 starts
+    latest allow seen: in a sample that began 3723 ms after the server was started
+reload: 2888 samples, 125 of them with the agent not listed; samples with an error: 0
+  policy deny answered allow:    56 samples, in 42 starts (agent not listed: 2; after an earlier deny: 15; policy plugin listed later in the same sample: 6)
+    length, from first allow seen to next deny seen, ms: shortest 50, median 138, longest 582
+    latest allow seen: in a sample that began 1362 ms after the first sample of this phase
+  second session, policy deny:   allow 58, deny 2830
+  ordinary deny answered allow:  0 samples
+  ordinary deny, agent build:    allow in 118 samples, in 50 starts
+    latest allow seen: in a sample that began 1270 ms after the first sample of this phase
+edit: 3153 samples, 0 of them with the agent not listed; samples with an error: 0
+  policy deny answered allow:    0 samples, in 0 starts (agent not listed: 0; after an earlier deny: 0; policy plugin listed later in the same sample: 0)
+  second session, policy deny:   allow 0, deny 3153
+  ordinary deny answered allow:  0 samples
+  ordinary deny, agent build:    allow in 0 samples, in 0 starts
+policy decisions asked after the policy plugin was listed: 14626, of which allow: 0
+exit 0
