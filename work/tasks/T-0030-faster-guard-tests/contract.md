@@ -1,0 +1,48 @@
+---
+id: T-0030
+title: Make the deploy-guard tests much faster without weakening them
+status: in-progress
+objective: INIT-003
+assignee: worker
+reviewer: reviewer
+aps: [AP-003, AP-011, AP-017]
+---
+
+## Objective
+`scripts/deploy-guard.test.sh` takes a small fraction of its current time in CI, while every violation it catches today is still caught.
+
+## Rationale
+The delivery dashboard (T-0027) measured the latest successful CI run on `main` at 9 min 01 s, of which this one file took about 246 s (45%). Every change waits for it, twice per PR. The founder approved this task on 2026-12-08.
+
+## Relevant decisions
+- AP-011: optimize development feedback loops. AP-017: fast tests with meaningful behavioural confidence.
+- `scripts/deploy-guard` is the check that keeps `deploy.yml`, the Wrangler configs and the served assets in their reviewed shape. `deploy.yml` runs it before every deploy, so it must stay at least as strict.
+- FDN-008: Bash 5, POSIX utilities, `git` and `jq`.
+
+## Scope
+1. **Measure first:** where the time goes, per call of the guard and per fixture, on this Mac and from CI logs. Put the numbers in `result.md`.
+2. Make it faster by whichever of these the measurements support: fewer processes inside the guard, cheaper fixtures, or running independent cases in parallel. Prefer the simplest change that gets most of the gain.
+3. If another shell suite shares the same cause and the same fix is trivial there, apply it. Otherwise list it as a follow-up.
+
+## Non-goals
+No case removed or merged away to save time, no change in what the guard accepts or rejects, no sampling, no caching of results between runs, no change to CI triggers, and no rewrite in another language.
+
+## Acceptance criteria
+1. The suite's time in GitHub CI falls by at least 60%, comparing several runs before and after because run-to-run variation is large. If that isn't reachable without breaking a non-goal, stop and report what is.
+2. Every existing case still runs, shown by comparing the list of case labels before and after. The count of checks doesn't fall.
+3. **Equivalence:** if the guard itself changes, run the old and the new guard on every fixture and show the same verdict and message for each.
+4. Planted defects in the guard that the old suite catches are caught by the new one. Choose at least 30, spread over its rules.
+5. A failure in any case, including one in a parallel worker, makes the suite fail and prints the case's label and output. Runs are deterministic.
+6. `scripts/ci-local` passes on macOS, and CI is green.
+
+## Dependencies
+None.
+
+## Reviewer definition of done
+Compare the case lists, replay the equivalence check and plant your own defects. Try to make a failing case go unnoticed: a crashed or killed worker, an empty case list, or output lost between processes. Blocking: any lost case, any changed verdict, or a way for the suite to pass without running everything.
+
+## Budget / stopping condition
+One PR, at most three review rounds (LES-007). Merge only after the executive relays a passing verdict.
+
+## Changes
+none
