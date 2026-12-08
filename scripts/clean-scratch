@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Remove one task's scratch folder, $TMPDIR/spectral-plane/T-NNNN, and nothing
+# else (FDN-025). It takes a task ID, never a path. Agents may not change
+# permissions recursively themselves: one such command once hit a home folder.
+set -euo pipefail
+
+die() {
+  echo "clean-scratch: $*" >&2
+  exit 1
+}
+
+[ $# -eq 1 ] && [[ $1 =~ ^T-[0-9]{4}$ ]] || die "usage: clean-scratch T-NNNN (a task ID, not a path)"
+# Plain names only, and $PWD instead of $(pwd): $(...) strips a trailing newline,
+# which would name another folder.
+plain='^/[A-Za-z0-9._/+-]+$'
+[[ ${TMPDIR-} =~ $plain ]] || die "TMPDIR is not set to a plain absolute path"
+cd -P -- "$TMPDIR" || die "TMPDIR is not a usable folder"
+[[ $PWD =~ $plain ]] || die "TMPDIR does not resolve to a plain absolute path"
+base=${PWD%/}/spectral-plane
+target=$base/$1
+
+[ ! -L "$base" ] || die "refusing a symbolic link: $base"
+if [ -e "$base" ]; then
+  [ -d "$base" ] && [ -w "$base" ] && [ -x "$base" ] || die "cannot use $base"
+fi
+[ ! -L "$target" ] || die "refusing a symbolic link: $target"
+if [ ! -e "$target" ]; then
+  echo "clean-scratch: nothing at $target"
+  exit 0
+fi
+[ -d "$target" ] || die "not a folder: $target"
+
+# Work from inside the checked folder, so that the path is not looked up again.
+# find follows no symbolic link and, with -xdev, enters no other file system.
+# Out of scope: a trusted TMPDIR is assumed, and a mount at or inside the task's
+# folder (a Linux bind mount, for example) is not detected. Agents mount nothing.
+# Only folders need permissions for their contents to be removed.
+chmod u+rwx "$target"
+cd -P -- "$target"
+[ "$PWD" = "$target" ] || die "$target is not where it should be"
+find . -xdev -type d -exec chmod u+rwx {} \;
+find . -xdev -depth ! -name . -delete
+cd /
+rmdir -- "$target"
+echo "clean-scratch: removed $target"
