@@ -260,6 +260,15 @@ New suite, with the judging logic from before review round 1:
 | 48153449886 | `2af0410` | push | 112.2 s | 128.4 s | 0.87 |
 | 48153458160 | `2af0410` | pull_request | 67.6 s | 94.5 s | 0.72 |
 
+With the judging fix of review round 1 (head `9ea78c1`), which adds a `cksum` per case in the worker and in the parent:
+
+| Run | Event | deploy-guard | Other suites | Ratio |
+| --- | --- | --- | --- | --- |
+| 48176658498 | push | 84.6 s | 104.4 s | 0.81 |
+| 48176668342 | pull_request | 90.3 s | 107.8 s | 0.84 |
+
+Two runs are too few for a new median, but both are within the earlier range and under 94 s.
+
 Old suite, from other branches and `main` on the same afternoon:
 
 | Run | deploy-guard | Other suites | Ratio |
