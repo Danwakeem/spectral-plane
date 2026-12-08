@@ -66,7 +66,7 @@ async function inHead(html: string): Promise<Map<string, string>> {
               }
             }
           }
-          if (tag === "title" && !found.has("title")) title = "";
+          if (tag === "title") title = "";
         }
         if (HAS_CONTENT.has(tag)) {
           depth++;
