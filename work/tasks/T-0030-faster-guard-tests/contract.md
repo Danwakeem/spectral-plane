@@ -45,4 +45,4 @@ Compare the case lists, replay the equivalence check and plant your own defects.
 One PR, at most three review rounds (LES-007). Merge only after the executive relays a passing verdict.
 
 ## Changes
-none
+- 2026-12-08, executive, after the CI measurements and before the review: **criterion 1 is accepted at about 60%, not as a clear pass.** Seven CI runs of the new suite took 67.6, 83.1, 84.5, 90.6, 112.2, 113.5 and 115.1 s (median 90.6 s). That is 61% less than the recorded baseline median (235 s), 59.9% less than old-suite runs from the same afternoon (225.7 s), and 58% less when adjusted for runner speed. The first three runs alone missed the target, so the result depends on the sample. The objective, much shorter waiting without weaker tests, is met, and going further would mean changing `scripts/deploy-guard`, which is left for a separate task. Every other criterion is unchanged.
