@@ -1,0 +1,49 @@
+# Realistic cases, one per line: action TAB resource. Add one for every incident.
+shell	gh pr comment 1 --body hi
+shell	gh pr merge 1 --squash
+shell	gh api repos/OWNER/REPO
+shell	git push origin HEAD
+shell	git push --force origin main
+shell	git commit -m x
+shell	git merge origin/main
+shell	git merge-base origin/main HEAD
+shell	scripts/agent-gh pr comment 1 --body hi
+shell	scripts/agent-gh pr merge 1 --squash --delete-branch
+shell	scripts/agent-gh pr merge 1 --admin
+shell	scripts/agent-git commit -m x
+shell	scripts/agent-git push -u origin t-0001-x
+shell	scripts/agent-git push origin HEAD:main
+shell	scripts/gh-agent-token
+shell	scripts/agent-publish --title x
+shell	git reset --hard
+shell	git switch main
+shell	git clean -fd
+shell	tofu apply
+shell	tofu validate
+shell	npx wrangler deploy
+shell	npm test
+shell	sudo ls
+edit	AGENTS.md
+edit	opencode.jsonc
+edit	.opencode/agents/worker.md
+edit	scripts/work-check
+edit	packages/x/src/index.ts
+edit	docs/research/R-0001-x.md
+edit	experiments/T-0001/x.sh
+edit	work/tasks/T-0001-x/contract.md
+edit	work/tasks/T-0001-x/result.md
+edit	work/tasks/T-0001-x/verification.md
+edit	.scratch/T-0001/x
+read	.env
+read	packages/x/.dev.vars
+external_directory	/tmp/*
+subagent	worker
+subagent	general
+question	*
+cloudflare_execute	*
+cloudflare-api_search	*
+posthog_exec	*
+browse_click	*
+aws-mcp_call	*
+notion_notion-fetch	*
+notion_notion-update-page	*

@@ -1,0 +1,189 @@
+$ bash experiments/T-0031/merge-order.sh SCRATCH
+opencode: opencode v2.4.3
+
+== 1. every layer defines reviewer ==
+description: project agent file
+model:       openai/project-.opencode/opencode.jsonc
+prompt:      "PROJECT PROMPT"
+  deny	top-level global config
+  deny	top-level project opencode.jsonc
+  deny	top-level project .opencode/opencode.jsonc
+  deny	agents.reviewer global config
+  deny	contested
+  allow	global agent file
+  allow	contested
+  deny	agents.reviewer project opencode.jsonc
+  deny	contested
+  deny	agents.reviewer project .opencode/opencode.jsonc
+  deny	contested
+  allow	project agent file
+  allow	contested
+decision for 'contested': allow
+
+== 2. the project agent file has frontmatter but no body ==
+description: project agent file
+model:       openai/project-.opencode/opencode.jsonc
+prompt:      ""
+  deny	top-level global config
+  deny	top-level project opencode.jsonc
+  deny	top-level project .opencode/opencode.jsonc
+  deny	agents.reviewer global config
+  deny	contested
+  allow	global agent file
+  allow	contested
+  deny	agents.reviewer project opencode.jsonc
+  deny	contested
+  deny	agents.reviewer project .opencode/opencode.jsonc
+  deny	contested
+  allow	project agent file
+  allow	contested
+decision for 'contested': allow
+
+== 3. no project agent file: project config over the global agent file ==
+description: project .opencode/opencode.jsonc
+model:       openai/project-.opencode/opencode.jsonc
+prompt:      "GLOBAL PROMPT"
+  deny	top-level global config
+  deny	top-level project opencode.jsonc
+  deny	top-level project .opencode/opencode.jsonc
+  deny	agents.reviewer global config
+  deny	contested
+  allow	global agent file
+  allow	contested
+  deny	agents.reviewer project opencode.jsonc
+  deny	contested
+  deny	agents.reviewer project .opencode/opencode.jsonc
+  deny	contested
+decision for 'contested': deny
+
+== 4. same-named skill, global and project ==
+work-contract: from .opencode
+
+== 5. policies: an agent's allow rule cannot override one; '~' is not expanded ==
+shell  gh api x                     deny
+shell  gh pr comment 1              allow
+shell  gh pr merge 1                deny
+read   HOME/rule/key                deny
+read   HOME/tilde/key               allow
+read   HOME/star/key                deny
+
+$ bash experiments/T-0031/compare-shapes.sh MARKETPLACE SCRATCH
+opencode: opencode v2.4.3
+probes:   371 per agent, 4 agents
+
+== global, compared with today ==
+LOOSER    reviewer	shell	gh pr checks 	deny -> allow
+LOOSER    reviewer	shell	gh pr checks x	deny -> allow
+LOOSER    reviewer	shell	gh pr comment 	deny -> allow
+LOOSER    reviewer	shell	gh pr comment 1 --body hi	deny -> allow
+LOOSER    reviewer	shell	gh pr comment x	deny -> allow
+LOOSER    reviewer	shell	gh pr diff 	deny -> allow
+LOOSER    reviewer	shell	gh pr diff x	deny -> allow
+LOOSER    reviewer	shell	gh pr view 	deny -> allow
+LOOSER    reviewer	shell	gh pr view x	deny -> allow
+LOOSER    reviewer	shell	gh run list 	deny -> allow
+LOOSER    reviewer	shell	gh run list x	deny -> allow
+LOOSER    reviewer	shell	gh run view 	deny -> allow
+LOOSER    reviewer	shell	gh run view x	deny -> allow
+decisions: 1484, looser: 13, stricter: 47
+NEW ALLOW architect: edit *scripts/*
+NEW ALLOW architect: edit *.scratch/*
+NEW ALLOW reviewer: edit *.scratch/*
+NEW ALLOW reviewer: shell gh pr view *
+NEW ALLOW reviewer: shell gh pr diff *
+NEW ALLOW reviewer: shell gh pr checks *
+NEW ALLOW reviewer: shell gh pr comment *
+NEW ALLOW reviewer: shell gh run view *
+NEW ALLOW reviewer: shell gh run list *
+NEW ALLOW reviewer: shell *agent-gh pr view*
+NEW ALLOW reviewer: shell *agent-gh pr diff*
+NEW ALLOW reviewer: shell *agent-gh pr checks*
+NEW ALLOW reviewer: shell *agent-gh pr comment*
+NEW ALLOW reviewer: shell *agent-gh run view*
+NEW ALLOW reviewer: shell *agent-gh run list*
+
+== layer, compared with today ==
+LOOSER    architect	edit	.scratch/	deny -> allow
+LOOSER    architect	edit	.scratch/T-0001/x	deny -> allow
+LOOSER    architect	edit	scripts/	deny -> allow
+LOOSER    architect	edit	scripts/work-check	deny -> allow
+LOOSER    architect	edit	x.scratch/x	deny -> allow
+LOOSER    architect	edit	xscripts/x	deny -> allow
+LOOSER    reviewer	edit	.scratch/	deny -> allow
+LOOSER    reviewer	edit	.scratch/T-0001/x	deny -> allow
+LOOSER    reviewer	edit	x.scratch/x	deny -> allow
+LOOSER    reviewer	shell	gh pr checks 	deny -> allow
+LOOSER    reviewer	shell	gh pr checks x	deny -> allow
+LOOSER    reviewer	shell	gh pr comment 	deny -> allow
+LOOSER    reviewer	shell	gh pr comment 1 --body hi	deny -> allow
+LOOSER    reviewer	shell	gh pr comment x	deny -> allow
+LOOSER    reviewer	shell	gh pr diff 	deny -> allow
+LOOSER    reviewer	shell	gh pr diff x	deny -> allow
+LOOSER    reviewer	shell	gh pr view 	deny -> allow
+LOOSER    reviewer	shell	gh pr view x	deny -> allow
+LOOSER    reviewer	shell	gh run list 	deny -> allow
+LOOSER    reviewer	shell	gh run list x	deny -> allow
+LOOSER    reviewer	shell	gh run view 	deny -> allow
+LOOSER    reviewer	shell	gh run view x	deny -> allow
+decisions: 1484, looser: 22, stricter: 47
+NEW ALLOW architect: edit *scripts/*
+NEW ALLOW architect: edit *.scratch/*
+NEW ALLOW reviewer: edit *.scratch/*
+NEW ALLOW reviewer: shell gh pr view *
+NEW ALLOW reviewer: shell gh pr diff *
+NEW ALLOW reviewer: shell gh pr checks *
+NEW ALLOW reviewer: shell gh pr comment *
+NEW ALLOW reviewer: shell gh run view *
+NEW ALLOW reviewer: shell gh run list *
+NEW ALLOW reviewer: shell *agent-gh pr view*
+NEW ALLOW reviewer: shell *agent-gh pr diff*
+NEW ALLOW reviewer: shell *agent-gh pr checks*
+NEW ALLOW reviewer: shell *agent-gh pr comment*
+NEW ALLOW reviewer: shell *agent-gh run view*
+NEW ALLOW reviewer: shell *agent-gh run list*
+
+== composed, compared with today ==
+decisions: 1484, looser: 0, stricter: 0
+rules:     architect: identical list, same order
+rules:     executive: identical list, same order
+rules:     reviewer: identical list, same order
+rules:     worker: identical list, same order
+
+== today-policies, compared with today ==
+decisions: 1484, looser: 0, stricter: 0
+rules:     architect: identical list, same order
+rules:     executive: identical list, same order
+rules:     reviewer: identical list, same order
+rules:     worker: identical list, same order
+
+== global-policies, compared with today ==
+decisions: 1484, looser: 0, stricter: 47
+NEW ALLOW architect: edit *scripts/*
+NEW ALLOW architect: edit *.scratch/*
+NEW ALLOW reviewer: edit *.scratch/*
+NEW ALLOW reviewer: shell gh pr view *
+NEW ALLOW reviewer: shell gh pr diff *
+NEW ALLOW reviewer: shell gh pr checks *
+NEW ALLOW reviewer: shell gh pr comment *
+NEW ALLOW reviewer: shell gh run view *
+NEW ALLOW reviewer: shell gh run list *
+NEW ALLOW reviewer: shell *agent-gh pr view*
+NEW ALLOW reviewer: shell *agent-gh pr diff*
+NEW ALLOW reviewer: shell *agent-gh pr checks*
+NEW ALLOW reviewer: shell *agent-gh pr comment*
+NEW ALLOW reviewer: shell *agent-gh run view*
+NEW ALLOW reviewer: shell *agent-gh run list*
+
+exit 0
+
+$ bash experiments/T-0031/check-update.test.sh MARKETPLACE SCRATCH
+ok    today (exit 0): at least as strict
+ok    composed (exit 0): at least as strict
+ok    today-policies (exit 0): at least as strict
+ok    layer (exit 1): reviewer: added or moved: allow shell gh pr comment *
+ok    lost (exit 1): missing or moved: deny shell gh *
+ok    reordered (exit 1): worker: 
+ok    stricter (exit 0): note worker: added deny: deny shell git clean *
+ok    new-allow (exit 1): worker: added or moved: allow shell gh pr comment *
+ok    no-prompt (exit 1): reviewer: its instructions are now empty
+ok    today (exit 1): policies: missing or moved: deny tool.use shell:git push*

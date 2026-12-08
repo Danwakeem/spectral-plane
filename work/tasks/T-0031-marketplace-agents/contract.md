@@ -1,7 +1,7 @@
 ---
 id: T-0031
 title: Recommend how to use the marketplace engineering team without losing this project's rules
-status: in-progress
+status: in-review
 objective: INIT-001
 assignee: architect
 reviewer: reviewer
