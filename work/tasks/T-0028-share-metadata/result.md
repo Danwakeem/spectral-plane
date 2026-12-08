@@ -79,12 +79,12 @@ npm test && npm run test:browser
 scripts/agent-git fetch origin && TMPDIR=/tmp scripts/ci-local
 ```
 
-`scripts/ci-local` at `6ec040e` on base `f823e59` (only this record changed after it; its one warning was the reviewer's uncommitted `verification.md`):
+`scripts/ci-local` at `8e93eac` merged into `1ea04c1` (only this record changed after it; its one warning was the reviewer's uncommitted `verification.md`):
 
 ```text
 agent-publish.test: 478 passed, 0 failed
  Test Files  14 passed (14)
-      Tests  920 passed (920)
+      Tests  926 passed (926)
  Test Files  4 passed (4)
       Tests  45 passed (45)
 PASS  1 lint (default bash)
