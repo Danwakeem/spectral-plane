@@ -1,7 +1,7 @@
 // Publishing requires share metadata (FDN-028), the same over HTTP and MCP.
 import { SHARE_METADATA_EXAMPLE } from "@spectral/core";
 import { beforeAll, describe, expect, it } from "vitest";
-import { shareMetadataRefusal } from "../../../packages/core/src/share-metadata";
+import { SHARE_CHUNK_BYTES, shareMetadataRefusal } from "../../../packages/core/src/share-metadata";
 import { count, httpPublish, migrate, rpc, tool } from "./helpers";
 
 beforeAll(migrate);
@@ -139,25 +139,76 @@ describe("ordinary valid HTML is accepted", () => {
       `a self-closing SVG <${tag}/> in a head template`,
       `<!doctype html><html><head><template><svg><${tag}/></svg></template>${ALL}</head><body></body></html>`,
     ]),
-    ["markup a streaming parser gives up on, after the tags", `${ALL}<body><select><xmp></xmp></select>`],
   ])("accepts %s", async (_what, html) => {
     await accepted(html);
   });
+});
 
-  // 4096 bytes in: where a reference split between two reads once mattered.
-  it.each(["&#32;", "&#x20;", "&Tab;", "&NewLine;", "&nbsp;"])(
-    "accepts %s at every offset around 4 KiB",
-    async (reference) => {
-      for (let at = 4096 - reference.length; at <= 4097; at++) {
-        const doctype = "<!doctype html>\n";
-        const before = doctype + " ".repeat(at - doctype.length) + reference;
-        const inTitle = `<!--${"x".repeat(at - 14)}--><title>${reference}T</title>`;
-        for (const html of [before + ALL, inTitle + ALL.replace(TAGS["<title>"], "")]) {
-          expect(await shareMetadataRefusal(html), `${reference} at ${at}`).toBeNull();
-        }
-      }
-    },
-  );
+// The runtime's parser gives up on these, with the tags still unread.
+describe("a page the parser cannot finish is accepted", () => {
+  const inHead = (markup: string, tags = ALL) => `<!doctype html><html><head>${markup}${tags}</head><body></body></html>`;
+
+  it.each<[string, string]>([
+    ["a valid select with noscript", inHead("<template><select><noscript></noscript><option>Default</option></select></template>")],
+    [
+      "a valid customizable select with an SVG title",
+      inHead("<template><select><button><selectedcontent></selectedcontent></button><option><svg><title>Icon</title></svg>One</option></select></template>"),
+    ],
+    ["invalid markup, though it has no tags at all", "<select><xmp></xmp></select><p>x</p>"],
+    ["markup it gives up on past the first chunk", `<p>${"x".repeat(3 * SHARE_CHUNK_BYTES)}</p><select><xmp></xmp></select>`],
+  ])("with %s", async (_what, html) => {
+    await accepted(html);
+  });
+});
+
+describe("a complete page larger than a chunk", () => {
+  const LONG = "x".repeat(3 * SHARE_CHUNK_BYTES);
+
+  it.each<[string, string]>([
+    ["much text", `<p>${LONG}</p>`],
+    ["a long comment", `<!--${LONG}-->`],
+    ["a long attribute", `<img src="data:,${"x".repeat(1_000_000)}">`],
+    ["an unclosed script", `<script>${LONG}`],
+  ])("is still refused for a missing tag, with %s", async (_what, rest) => {
+    await refused(`${ALL.replace(TAGS['<meta property="og:title">'], "")}${rest}`, ['<meta property="og:title">']);
+  });
+
+  it("finds tags at its far end", async () => {
+    await accepted(`<p>${LONG}</p>${ALL}`);
+  });
+});
+
+// Every place a chunk can end, inside the tags and their character references.
+describe("tags and references split between chunks", () => {
+  const SPLIT = [
+    '<title>&nbsp;&#32;&#x54;</title>',
+    '<meta name="descr&#105;ption" content="&#32;&#x44;">',
+    '<meta property="og&colon;title" content="&nbsp;é 🪐">',
+    '<meta property="og:description" content="&Tab;OD">',
+  ].join("");
+  const BLANK = SPLIT.replace("&#x54;", "&#x20;&NewLine;&nbsp;").replace("&Tab;OD", "&Tab;&#160;");
+
+  /** `tags` with the end of a chunk after each of its bytes in turn. */
+  function* everyOffset(tags: string) {
+    const length = new TextEncoder().encode(tags).byteLength;
+    for (let into = 0; into <= length; into++) {
+      yield [into, `<!--${"x".repeat(SHARE_CHUNK_BYTES - into - 7)}-->${tags}`] as const;
+    }
+  }
+
+  it("reads them", async () => {
+    for (const [into, html] of everyOffset(SPLIT)) {
+      expect(await shareMetadataRefusal(html), `split ${into} bytes in`).toBeNull();
+    }
+  });
+
+  it("sees that blank ones are blank", async () => {
+    for (const [into, html] of everyOffset(BLANK)) {
+      expect(await shareMetadataRefusal(html), `split ${into} bytes in`).toContain(
+        'Missing or blank: <title>, <meta property="og:description">. ',
+      );
+    }
+  });
 });
 
 // Generous: these take about 10 ms, and a JavaScript call for every element of
@@ -169,6 +220,8 @@ describe("the check is quick on a page near the size limit", () => {
     ["many small elements", ALL + MANY],
     ["many small elements before the tags", MANY + ALL],
     ["a huge template", `<head><template>${MANY}</template>${ALL}</head>`],
+    // Each label is a call into JavaScript, so this is quick only if reading stops.
+    ["the tags first and then a drawing of labelled groups", `${ALL}<svg>${"<g><title>x</title></g>".repeat(45_000)}</svg>`],
   ])("with %s", async (_what, html) => {
     // workerd's clock moves only across I/O or a timer.
     await scheduler.wait(1);

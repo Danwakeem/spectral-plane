@@ -30,20 +30,36 @@ export const SHARE_METADATA_EXAMPLE = REQUIRED.map(([, , example]) => example).j
 // Whether a whole value says anything; "&nbsp;" is a space that sdk.ts has no need to know.
 const blank = (raw: string) => dereferenced(raw.replace(/&nbsp;?/g, " ")).trim() === "";
 
-/** The required things the page has with something in them. */
-async function present(html: string): Promise<Set<string>> {
+/** The size of the pieces the page is read in. */
+export const SHARE_CHUNK_BYTES = 4096;
+
+/**
+ * The required things the page has with something in them, or null if the parser
+ * could not finish it. Reading stops once it has them all.
+ */
+async function present(html: string): Promise<Set<string> | null> {
   const found = new Set<string>();
-  const titles: string[] = [];
-  let collecting = false;
-  const rewriter = new HTMLRewriter()
+  // The text so far of the page's <title> being read.
+  let title: string | null = null;
+  const bytes = new TextEncoder().encode(html);
+  let sent = 0;
+  const source = new ReadableStream({
+    pull(controller) {
+      if (sent >= bytes.length) controller.close();
+      else controller.enqueue(bytes.slice(sent, (sent += SHARE_CHUNK_BYTES)));
+    },
+  });
+  const read = new HTMLRewriter()
     .on("title", {
       element(element) {
         // An SVG's <title> names a drawing, not the page.
-        collecting = element.namespaceURI === "http://www.w3.org/1999/xhtml";
-        if (collecting) titles.push("");
+        title = element.namespaceURI === "http://www.w3.org/1999/xhtml" ? "" : null;
       },
-      text({ text }) {
-        if (collecting) titles[titles.length - 1] += text;
+      text({ text, lastInTextNode }) {
+        if (title === null) return;
+        title += text;
+        // Judged only whole: "&nb" would look like something.
+        if (lastInTextNode && !blank(title)) found.add("title");
       },
     })
     .on("meta", {
@@ -54,20 +70,28 @@ async function present(html: string): Promise<Set<string>> {
           if (value !== null) found.add(`${attribute}=${dereferenced(value).toLowerCase()}`);
         }
       },
-    });
+    })
+    .transform(new Response(source))
+    .body!.getReader();
   try {
-    await rewriter.transform(new Response(html)).arrayBuffer();
+    while (!(await read.read()).done) {
+      if (REQUIRED.every(([key]) => found.has(key))) {
+        await read.cancel();
+        break;
+      }
+    }
   } catch {
-    // HTMLRewriter gives up on a little invalid markup (such as <select><xmp>):
-    // judge what was read up to there.
+    // HTMLRewriter gives up on some markup, valid <select> content included. The
+    // rest is unread, so nothing can be called missing.
+    return null;
   }
-  if (titles.some((title) => !blank(title))) found.add("title");
   return found;
 }
 
 /** Why publishing must be refused for the page's share metadata, or null. */
 export async function shareMetadataRefusal(html: string): Promise<string | null> {
   const found = await present(html);
+  if (found === null) return null;
   const missing = REQUIRED.filter(([key]) => !found.has(key));
   if (missing.length === 0) return null;
   return (
