@@ -53,6 +53,11 @@ def chart(columns; top; unit; summary):
 | ($o.by_day | map(.n) | max) as $top_d
 | ($now.total_lines - $now.lines.product) as $not_product
 
+# What a chat shows for a shared link.
+| "How Spectral Plane ships: review rounds, CI time and DORA" as $share_title
+| ("A reviewed change goes through a median of \($p.rounds_median) review rounds, and the latest CI run took \($now.s | dur). "
+   + "See where that time goes and how fast changes reach production, as of \($m.as_of | date) \($m.as_of[0:4]).") as $share
+
 | "<!doctype html>
 <html lang=\"en\">
 <head>
@@ -60,6 +65,11 @@ def chart(columns; top; unit; summary):
 <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
 <meta name=\"color-scheme\" content=\"light dark\">
 <title>Spectral Plane delivery metrics</title>
+<meta name=\"description\" content=\"\($share | h)\">
+<meta property=\"og:title\" content=\"\($share_title | h)\">
+<meta property=\"og:description\" content=\"\($share | h)\">
+<meta property=\"og:type\" content=\"website\">
+<meta name=\"twitter:card\" content=\"summary\">
 <link rel=\"icon\" href=\"data:,\">
 <style>
   :root { --bg: #fbfbfa; --card: #fff; --text: #1b1c1e; --dim: #5d6066; --line: #e2e2df; --a: #2f6fb2; --b: #d9822b; --c: #9a9ca1; --d: #4a9a72; --bad: #b3362c; --good: #2c7a4b; --link: #1f5d9c; }

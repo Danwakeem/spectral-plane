@@ -51,6 +51,8 @@ try {
           return cell.textContent.trim();
         }),
         gaps: document.querySelectorAll(".chart .col.gap").length,
+        share: Object.fromEntries([...document.querySelectorAll("meta[content]")].map((e) =>
+          [e.getAttribute("property") ?? e.getAttribute("name"), e.content])),
         barLines: Math.max(...[...document.querySelectorAll(".bar > div")].map((e) => Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)))),
         figureLines: Math.max(...[...document.querySelectorAll(".value")].map((e) => Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)))),
         spilling: [...document.querySelectorAll("main *:not(.scroll)")]
@@ -68,6 +70,10 @@ try {
       assert.ok(seen.verdicts.length > 0);
       for (const verdict of seen.verdicts) assert.match(verdict, /^(Round \d+: (fail|pass)\. ?)+$/);
       assert.equal(seen.gaps, 1, "the merge without a CI job is not drawn as a gap");
+      assert.ok(seen.share["og:title"]);
+      assert.equal(seen.share["og:description"], seen.share.description);
+      assert.deepEqual([seen.share["og:type"], seen.share["twitter:card"]], ["website", "summary"]);
+      assert.deepEqual(["og:image", "og:url", "twitter:image"].filter((k) => k in seen.share), []);
       console.log(`${name} ${width}px ${colorScheme}: no errors, 1 request, no sideways scroll, ${seen.bars} chart segments, ${seen.scrolling} table(s) scroll in their box, ${ignored.length} expected webrtc message(s)`);
       if (shots) await page.screenshot({ path: `${shots}/${name}-${colorScheme}.png`, fullPage: true });
       await context.close();

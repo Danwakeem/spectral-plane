@@ -88,6 +88,8 @@ ci-local: PASS
 
 Also: plain words for PR, CI, DORA, median and smoke test; verdict marks read as "Round N: fail" or "pass"; table boxes named, focusable and shaded where they scroll; the medians under the PR table read 1 h 27 min and 1 min 00 s.
 
+**Added at the founder's request (relayed by the executive):** link-preview tags in the page head (`description`, `og:title`, `og:description`, `og:type`, `twitter:card`; no image or `og:url`). The numbers in the description come from the same `metrics.jq` values as the page. `local-check.mjs` asserts the tags; how a chat app actually renders them is not tested, since nothing is published.
+
 **Data.** Same cutoff. The snapshot gained one field, `main[].files_id` (a fingerprint of the measured folders, from local git), so that "unchanged files" is checked rather than inferred from line counts. I re-ran `collect.sh` against my cached API answers: no new GitHub data, and nothing else in `data.json` changed.
 
 ## Experience report
