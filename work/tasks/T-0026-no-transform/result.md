@@ -108,6 +108,11 @@ Planted in the new gate:
 - The gate is not a guarantee that every location serves the new version.
 - Observed, not changed: Cloudflare also adds `report-to` and `nel` response headers on `speck.page` (network error logging, `success_fraction` 0). They don't alter the bytes, but they ask browsers to report failed requests to Cloudflare.
 
+## Review suggestions left for a follow-up (verification round 2)
+
+- **60-second wording:** narrow "right except" in `workers/view/README.md` to the fields the smoke validates, and describe 60 seconds as the stale-response cutoff, not a hard cap on the gate.
+- **`Content-Type` check:** the smoke does not check the media type (`text/html; charset=utf-8`), so an old-header gate poll with a wrong one is waited for. Consider pinning it. Not a round 2 regression.
+
 ## Proposals
 
 - If uncompressed transfer matters later, the viewer could compress responses itself. Not proposed now.

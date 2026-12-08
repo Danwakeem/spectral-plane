@@ -1,7 +1,7 @@
 ---
 id: T-0026
 title: Stop Cloudflare from altering artifact pages on speck.page
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
