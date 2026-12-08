@@ -1,0 +1,141 @@
+ok    control (exit 0)
+        deploy-guard.test: 535 passed, 0 failed
+ok    odd-bytes (exit 0)
+        deploy-guard.test: 535 passed, 0 failed
+ok    violation-accepted (exit 1)
+        FAIL: another config with a second document: guard passed a violation
+        deploy-guard.test: 534 passed, 1 failed
+ok    status-oversized (exit 1)
+        FAIL: worker 4 wrote a malformed record
+        FAIL: another config with a second document: 0 results, expected 1
+        FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
+ok    status-256 (exit 1)
+        FAIL: worker 4 wrote a malformed record
+        FAIL: another config with a second document: 0 results, expected 1
+        FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
+ok    status-negative (exit 1)
+        FAIL: worker 4 wrote a malformed record
+        FAIL: another config with a second document: 0 results, expected 1
+        FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
+ok    status-empty (exit 1)
+        FAIL: worker 4 wrote a malformed record
+        FAIL: another config with a second document: 0 results, expected 1
+        FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
+ok    status-non-numeric (exit 1)
+        FAIL: worker 4 wrote a malformed record
+        FAIL: another config with a second document: 0 results, expected 1
+        FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
+ok    status-zero-padded (exit 1)
+        FAIL: worker 4 wrote a malformed record
+        FAIL: another config with a second document: 0 results, expected 1
+        FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
+ok    status-changed (exit 1)
+        FAIL: another config with a second document: its status or output differs from what the worker recorded
+        deploy-guard.test: 534 passed, 1 failed
+ok    record-missing (exit 1)
+        FAIL: another config with a second document: 0 results, expected 1
+        deploy-guard.test: 534 passed, 1 failed
+ok    record-three-fields (exit 1)
+        FAIL: worker 4 wrote a malformed record
+        FAIL: another config with a second document: 0 results, expected 1
+        FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
+ok    record-extra-field (exit 1)
+        FAIL: worker 4 wrote a malformed record
+        FAIL: another config with a second document: 0 results, expected 1
+        FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
+ok    record-bad-checksum (exit 1)
+        FAIL: worker 4 wrote a malformed record
+        FAIL: another config with a second document: 0 results, expected 1
+        FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
+ok    record-duplicated (exit 1)
+        FAIL: another config with a second document: 2 results, expected 1
+        deploy-guard.test: 534 passed, 1 failed
+ok    record-unfinished (exit 1)
+        FAIL: worker 2 left an unfinished record
+        FAIL: workers/view/wrangler.jsonc with a second document: 0 results, expected 1
+        FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
+ok    record-stray-text (exit 1)
+        FAIL: worker 0 wrote a malformed record
+        FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
+        deploy-guard.test: 535 passed, 2 failed
+ok    record-blank-line (exit 1)
+        FAIL: worker 0 wrote a malformed record
+        FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
+        deploy-guard.test: 535 passed, 2 failed
+ok    record-unknown-case (exit 1)
+        FAIL: a result for case 9999, which does not exist
+        FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
+        deploy-guard.test: 535 passed, 2 failed
+ok    forbidden-message (exit 1)
+        FAIL: job limit 37 is within budget: output has 'time budget'
+        deploy-guard.test: 534 passed, 1 failed
+ok    output-first-line-only (exit 1)
+        FAIL: job limit 37 is within budget: its status or output differs from what the worker recorded
+        deploy-guard.test: 534 passed, 1 failed
+ok    output-empty (exit 1)
+        FAIL: job limit 37 is within budget: its status or output differs from what the worker recorded
+        deploy-guard.test: 534 passed, 1 failed
+ok    output-half (exit 1)
+        FAIL: job limit 37 is within budget: its status or output differs from what the worker recorded
+        deploy-guard.test: 534 passed, 1 failed
+ok    output-last-byte (exit 1)
+        FAIL: job limit 37 is within budget: its status or output differs from what the worker recorded
+        deploy-guard.test: 534 passed, 1 failed
+ok    output-same-length (exit 1)
+        FAIL: job limit 37 is within budget: its status or output differs from what the worker recorded
+        deploy-guard.test: 534 passed, 1 failed
+ok    output-missing (exit 1)
+        FAIL: job limit 37 is within budget: its output is missing
+        deploy-guard.test: 534 passed, 1 failed
+ok    output-of-pass-missing (exit 1)
+        FAIL: unmodified copy: its output is missing
+        deploy-guard.test: 534 passed, 1 failed
+ok    wrong-message (exit 1)
+        FAIL: job limit 37 differs from the required header: output lacks 'NOT WHAT THE GUARD SAYS'
+        deploy-guard.test: 534 passed, 1 failed
+ok    passing-case-fails (exit 1)
+        FAIL: unmodified copy: should pass
+        deploy-guard.test: 534 passed, 1 failed
+ok    worker-sigkill (exit 1)
+        FAIL: worker 3 stopped early (exit 137)
+        FAIL: wrangler.json with build: 0 results, expected 1
+        FAIL: wrangler.jsonc with routes: 0 results, expected 1
+ok    worker-sigterm (exit 1)
+        FAIL: worker 3 stopped early (exit 143)
+        FAIL: wrangler.json with build: 0 results, expected 1
+        FAIL: wrangler.jsonc with routes: 0 results, expected 1
+ok    worker-exit0 (exit 1)
+        FAIL: both, viewer = true: 0 results, expected 1
+        FAIL: both, viewer = ["https://speck.page"]: 0 results, expected 1
+        FAIL: both, viewer |= empty: 0 results, expected 1
+ok    worker-exit1 (exit 1)
+        FAIL: worker 2 stopped early (exit 1)
+        FAIL: both, viewer = true: 0 results, expected 1
+        FAIL: both, viewer = ["https://speck.page"]: 0 results, expected 1
+ok    workers-all-return (exit 1)
+        FAIL: unmodified copy: 0 results, expected 1
+        FAIL: script wrangler deploy: 0 results, expected 1
+        FAIL: script wrangler versions upload: 0 results, expected 1
+ok    fixture-gone (exit 1)
+        FAIL: ungated setup-node: the guard did not run to completion (exit 125)
+        deploy-guard.test: 534 passed, 1 failed
+ok    guard-signal (exit 1)
+        FAIL: another config with a second document: the guard did not run to completion (exit 137)
+        deploy-guard.test: 534 passed, 1 failed
+ok    emptied-loop (exit 1)
+        FAIL: 527 checks ran, expected 535 (EXPECTED_CHECKS)
+        deploy-guard.test: 527 passed, 1 failed
+ok    skipped-case (exit 1)
+        FAIL: 534 checks ran, expected 535 (EXPECTED_CHECKS)
+        deploy-guard.test: 534 passed, 1 failed
+ok    extra-case (exit 1)
+        FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
+        deploy-guard.test: 536 passed, 1 failed
+ok    nothing-queued (exit 1)
+        FAIL: 2 checks ran, expected 535 (EXPECTED_CHECKS)
+        deploy-guard.test: 2 passed, 1 failed
+ok    fixture-edit-misses (exit 1)
+        FAIL: fixture: 'no such text' not found in .github/workflows/deploy.yml
+        FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
+        deploy-guard.test: 535 passed, 2 failed
+faults: 41 of 41 behaved as expected
