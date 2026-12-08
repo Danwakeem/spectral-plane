@@ -160,8 +160,8 @@ describe("ordinary valid HTML is accepted", () => {
   );
 });
 
-// Generous: these take tens of milliseconds, and a JavaScript call for every
-// element of such a page takes over a second.
+// Generous: these take about 10 ms, and a JavaScript call for every element of
+// such a page takes over 350 ms (over a second with its text).
 describe("the check is quick on a page near the size limit", () => {
   const MANY = "<i>x</i>".repeat(130_000);
 
@@ -175,7 +175,7 @@ describe("the check is quick on a page near the size limit", () => {
     const from = Date.now();
     expect(await shareMetadataRefusal(html)).toBeNull();
     await scheduler.wait(1);
-    expect(Date.now() - from).toBeLessThan(500);
+    expect(Date.now() - from).toBeLessThan(200);
   });
 });
 
