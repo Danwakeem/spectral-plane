@@ -30,7 +30,7 @@ Reference principles by AP ID (e.g. "per AP-017"). Your task contract quotes the
 - Prefer deterministic scripts over repeated reasoning for anything that will recur (AP-017).
 - Tests must exercise meaningful behavior; no trivial or coverage-only tests (AP-017).
 - Keep `README.md` and docs accurate when behavior changes.
-- Scratch files: create them only under `$TMPDIR/spectral-plane/<task-id>/` (for example `mkdir -p "$TMPDIR/spectral-plane/T-0007" && mktemp -d "$TMPDIR/spectral-plane/T-0007/fix.XXXXXX"`), never as bare `mktemp -d`. Clean up with `chmod -R u+rwx` before `rm -rf`. The executive removes a task's scratch root at close-out (LES-006).
+- Scratch files: create them only under `$TMPDIR/spectral-plane/<task-id>/` (for example `mkdir -p "$TMPDIR/spectral-plane/T-0007" && mktemp -d "$TMPDIR/spectral-plane/T-0007/fix.XXXXXX"`), never as bare `mktemp -d`. Remove a task's scratch root only with `scripts/clean-scratch T-NNNN` (your task's ID), as its own command. Recursive `chmod` and `chown` are denied (FDN-025). The executive removes a task's scratch root at close-out (LES-006).
 
 ## Repository tooling
 
