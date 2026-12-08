@@ -196,7 +196,9 @@ git log --first-parent --reverse --format='%H %ct' "$head_sha" | while read -r s
   { git grep -c -I -e '' "$sha" -- workers packages scripts infra .github/workflows || [ $? -eq 1 ]; } |
     awk -F: -v sha="$sha" -v ct="$ct" "$categorize"'
       { c = category($2); if (c != "") n[c] += $3 }
-      END { printf "%s %s %d %d %d %d %d\n", sha, ct, n["product"], n["product_tests"], n["scripts"], n["script_tests"], n["infra"] }'
+      END { printf "%s %s %d %d %d %d %d", sha, ct, n["product"], n["product_tests"], n["scripts"], n["script_tests"], n["infra"] }'
+  # A fingerprint of the measured folders: equal means none of their files changed.
+  printf ' %s\n' "$(git ls-tree -r "$sha" -- workers packages scripts infra .github/workflows | git hash-object --stdin)"
 done >"$cache/loc.txt"
 
 # Did the commit change anything the two Workers are built from?
@@ -212,7 +214,7 @@ jq -Rn --rawfile w "$cache/worker.txt" '
   | [ inputs | split(" ")
       | { sha: .[0], at: (.[1] | tonumber | todateiso8601), changes_workers: $worker[.[0]],
           lines: { product: (.[2] | tonumber), product_tests: (.[3] | tonumber), scripts: (.[4] | tonumber),
-                   script_tests: (.[5] | tonumber), infra: (.[6] | tonumber) } } ]' "$cache/loc.txt" >"$cache/main.out"
+                   script_tests: (.[5] | tonumber), infra: (.[6] | tonumber) }, files_id: .[7] } ]' "$cache/loc.txt" >"$cache/main.out"
 
 jq -n --arg as_of "$as_of" \
   --slurpfile prs "$cache/prs.out" --slurpfile runs "$cache/runlist.out" --slurpfile jobs "$cache/jobs.out" \

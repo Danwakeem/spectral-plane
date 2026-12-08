@@ -41,7 +41,16 @@ try {
         text: document.body.innerText,
         // Layout, measured: the narrowest title column, the tallest bar-row cell
         // and tile figure in lines, and any block wider than the box it is in.
-        titleColumn: Math.min(...[...document.querySelectorAll("table")].slice(0, 2).map((t) => t.rows[1].cells[0].getBoundingClientRect().width)),
+        titleColumn: Math.min(...["Reviewed pull requests", "Runs at least a minute slower"].map((name) =>
+          document.querySelector(`[aria-label^="${name}"] table`).rows[1].cells[0].getBoundingClientRect().width)),
+        unnamedBoxes: [...document.querySelectorAll(".scroll")].filter((e) => !e.getAttribute("aria-label") || e.tabIndex !== 0).length,
+        // What a screen reader gets for the verdict cells: the marks are hidden from it.
+        verdicts: [...document.querySelectorAll('[aria-label^="Reviewed pull requests"] tbody tr')].map((row) => {
+          const cell = row.cells[1].cloneNode(true);
+          cell.querySelectorAll('[aria-hidden="true"]').forEach((e) => e.remove());
+          return cell.textContent.trim();
+        }),
+        gaps: document.querySelectorAll(".chart .col.gap").length,
         barLines: Math.max(...[...document.querySelectorAll(".bar > div")].map((e) => Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)))),
         figureLines: Math.max(...[...document.querySelectorAll(".value")].map((e) => Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)))),
         spilling: [...document.querySelectorAll("main *:not(.scroll)")]
@@ -55,6 +64,10 @@ try {
       assert.equal(seen.flatCharts, 0, "a chart has no height");
       assert.ok(seen.bars > 100, `only ${seen.bars} visible chart segments`);
       assert.doesNotMatch(seen.text, /\b(null|NaN|undefined|Infinity)\b/);
+      assert.equal(seen.unnamedBoxes, 0, "a table box has no name or cannot take focus");
+      assert.ok(seen.verdicts.length > 0);
+      for (const verdict of seen.verdicts) assert.match(verdict, /^(Round \d+: (fail|pass)\. ?)+$/);
+      assert.equal(seen.gaps, 1, "the merge without a CI job is not drawn as a gap");
       console.log(`${name} ${width}px ${colorScheme}: no errors, 1 request, no sideways scroll, ${seen.bars} chart segments, ${seen.scrolling} table(s) scroll in their box, ${ignored.length} expected webrtc message(s)`);
       if (shots) await page.screenshot({ path: `${shots}/${name}-${colorScheme}.png`, fullPage: true });
       await context.close();

@@ -59,7 +59,10 @@ def round1: . * 10 | round / 10;
         to_open: secs($p.commits[0].at; $p.created),
         to_merge: secs($p.created; $p.merged),
         to_live: secs($p.merged; $r.completed) } ] as $lead
-| (secs($good[0].completed; $d.as_of) / 86400) as $deploy_days
+# One window for all four DORA measures: from the start of the first release
+# attempt to the snapshot. Every release, failure and lead time falls inside it.
+| $releases[0].started as $from
+| (secs($from; $d.as_of) / 86400) as $deploy_days
 
 # --- CI ---
 | [ $d.jobs[] | . + { r: $run[.run | tostring] } | select(.r.workflow == $ci) ] as $ci_jobs
@@ -74,17 +77,37 @@ def round1: . * 10 | round / 10;
         logged: ($log != null), shell: $shell, node: $node,
         guard: ([ $log.suites[]? | select(.suite == "deploy-guard") | .s ] | add // 0),
         checks: (if $log then ([ $log.suites[].checks ] | add // 0) + ($log.vitest | add // 0) else null end),
-        lines: $m.lines, total_lines: ([ $m.lines[] ] | add) } ]
-  | sort_by(.at) as $series
+        lines: $m.lines, total_lines: ([ $m.lines[] ] | add),
+        pos: $pos[.r.sha], files_id: $m.files_id,
+        steps: [ $log.steps[]?.step ], files: [ $log.suites[]?.suite ], vitest: ($log.vitest // []) } ]
+  | sort_by(.pos) as $series
+# Merges since the first measured one that have no successful CI job on main.
+| [ $d.main | to_entries[] | .key as $i | .value as $v | $pr_of[$v.sha] as $p
+    | select($p and $i >= $series[0].pos and (any($series[]; .pos == $i) | not))
+    | { pos: $i, pr: $p.n, lines: $v.lines, total_lines: ([ $v.lines[] ] | add),
+        released: any($good[]; .sha == $v.sha),
+        jobs: ([ $ci_jobs[] | select(.r.sha == $v.sha and .r.branch == "main") ] | length) } ] as $missing
+# What each measured run did that no earlier one had done.
+| (reduce ($series[] | select(.logged)) as $x ({ steps: [], files: [], kinds: 0, out: [] };
+     ($x.steps - .steps) as $steps
+     | ($x.files - .files) as $files
+     | .kinds as $had
+     | (if ($steps + $files | length) > 0 or ($x.vitest | length) > $had then
+          .out += [ { pr: $x.pr, steps: $steps, files: $files,
+                      vitest: [ range($had; $x.vitest | length) as $k
+                                | { kind: ["product tests", "browser tests"][$k], n: $x.vitest[$k] } ] } ]
+        else . end)
+     | .steps += $steps | .files += $files | .kinds = ([ $had, ($x.vitest | length) ] | max))
+   | .out) as $added
 | $series[-1] as $now
 | ($d.ci_logs[([ $ci_jobs[] | select(.r.branch == "main" and .r.event == "push" and $d.ci_logs[.id | tostring]) ]
                | max_by(.started) | .id | tostring)]) as $last_log
-# Runner noise: consecutive merges that left every line count unchanged.
+# Observed variation: neighbouring measured merges whose measured files are identical.
 | (reduce $series[] as $x ([];
-     if length > 0 and .[-1][-1].lines == $x.lines then .[-1] += [ $x ] else . + [ [ $x ] ] end)
-   | map(select(length > 1 and .[0].logged and .[0].total_lines > 0)
+     if length > 0 and .[-1][-1].files_id == $x.files_id then .[-1] += [ $x ] else . + [ [ $x ] ] end)
+   | map(select(length > 1)
          | { prs: map(.pr), min: (map(.s) | min), max: (map(.s) | max) })
-   | map(select(.min > 60)) | max_by(.max - .min)) as $noise
+   | max_by(.max - .min)) as $variation
 
 | {
   as_of: $d.as_of,
@@ -108,19 +131,23 @@ def round1: . * 10 | round / 10;
     commits_median_unreviewed: ($unreviewed | map(.commits) | median),
     pushes_after_open_median_reviewed: ($reviewed | map(.pushes_after_open | values) | median),
     pushes_known_reviewed: ($reviewed | map(.pushes_after_open | values) | length),
-    hours_open_median_reviewed: ($reviewed | map(.hours_open) | median),
-    minutes_open_median_unreviewed: ([ $d.prs[] | .n as $n | select(any($unreviewed[]; .n == $n))
-      | secs(.created; .merged) ] | median / 60 | round1),
+    seconds_open_median_reviewed: ([ $d.prs[] | .n as $n | select(any($reviewed[]; .n == $n))
+      | secs(.created; .merged) ] | median),
+    seconds_open_median_unreviewed: ([ $d.prs[] | .n as $n | select(any($unreviewed[]; .n == $n))
+      | secs(.created; .merged) ] | median),
     list: $prs
   },
   dora: {
-    first_release: $good[0].completed,
+    window_start: $from,
+    distinct_commits: ($good | map(.sha) | unique | length),
     days: ($deploy_days | round1),
     releases_ok: ($good | length),
     per_day: (($good | length) / $deploy_days | round1),
     releases_with_worker_changes: ($shipped | map(select(.changed)) | length),
-    by_day: ($good | group_by(.completed[0:10])
-             | map({ day: .[0].completed[0:10], n: length })),
+    by_day: [ range(($from[0:10] + "T00:00:00Z" | fromdateiso8601);
+                    ($d.as_of | fromdateiso8601); 86400) | todateiso8601[0:10] as $day
+      | { day: $day, n: ($good | map(select(.completed[0:10] == $day)) | length),
+          failed: ($bad | map(select(.completed[0:10] == $day)) | length) } ],
     releases_with_worker_changes_by_day: ($shipped | map(select(.changed)) | group_by(.at[0:10])
              | map({ key: .[0].at[0:10], value: length }) | from_entries),
     lead: {
@@ -142,6 +169,8 @@ def round1: . * 10 | round / 10;
           until_next_good: secs($f.completed; $next.completed) } ],
     stopped_before_release: ($deploy_jobs | map(select(.released | not)) | length),
     invalid_workflow_runs: ([ $d.runs[] | select(.workflow == $deploy) | .id as $id
+                              | select(any($d.jobs[]; .run == $id) | not) ] | length),
+    invalid_workflow_runs_before_window: ([ $d.runs[] | select(.workflow == $deploy and .created < $from) | .id as $id
                               | select(any($d.jobs[]; .run == $id) | not) ] | length)
   },
   ci: {
@@ -153,13 +182,16 @@ def round1: . * 10 | round / 10;
       | ([ $d.ci_logs | to_entries | sort_by(.key | tonumber)[] | .value.suites[] | select(.suite == $name) ] | .[0]) as $first
       | . + { first_s: $first.s, first_checks: $first.checks } ],
     latest_vitest: $last_log.vitest,
-    noise: $noise,
+    variation: $variation,
+    missing: $missing,
+    added: $added,
+    shell_files: { first: ($added[0].files | length), now: ($now.files | length) },
     jumps: [ range(1; $series | length) as $i | $series[$i - 1] as $a | $series[$i] as $b
              | select($b.s - $a.s >= 60)
              | { pr: $b.pr, title: $b.title, from: $a.s, to: $b.s,
                  lines: ($b.total_lines - $a.total_lines),
                  guard: ($b.guard - $a.guard | round), node: ($b.node - $a.node | round),
-                 noise: (($b.s - $a.s) / $a.s <= ($noise.max - $noise.min) / $noise.min) } ],
+                 within_variation: (($b.s - $a.s) <= ($variation.max - $variation.min)) } ],
     jobs: ($ci_jobs | length),
     jobs_failed: ($ci_jobs | map(select(.conclusion == "failure")) | length),
     jobs_failed_on_abandoned: ([ $d.prs[] | select((.merged | not) and .closed) | .branch ] as $gone
