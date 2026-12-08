@@ -18,7 +18,9 @@ Holding the link id is the whole authorization.
 
 ## Security headers
 
-**Every** response the Worker generates (that is, all but the SDK files it passes through) carries the R-0003 §1.5 set: the CSP (`sandbox allow-scripts; default-src 'none'; …`), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Robots-Tag: noindex, nofollow`, `Cache-Control: no-store`, `Cross-Origin-Opener-Policy: same-origin` and the `Permissions-Policy`. None of these carries `Access-Control-*`, and no response at all carries `Set-Cookie`. Non-200 bodies are fixed text.
+**Every** response the Worker generates (that is, all but the SDK files it passes through) carries the R-0003 §1.5 set: the CSP (`sandbox allow-scripts; default-src 'none'; …`), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Robots-Tag: noindex, nofollow`, `Cache-Control: no-store, no-transform`, `Cross-Origin-Opener-Policy: same-origin` and the `Permissions-Policy`. None of these carries `Access-Control-*`, and no response at all carries `Set-Cookie`. Non-200 bodies are fixed text.
+
+`no-transform` tells Cloudflare's proxy not to rewrite the page: without it, the proxy added a Web Analytics script to artifacts requested by browsers (R-0003 §1.5). Do not remove it. It also turns off edge compression for these responses.
 
 Rules for changing this code:
 
@@ -138,4 +140,4 @@ To try it by hand, run `npm run dev` (API) and `npm run dev:view` (viewer) in tw
 
 ## Deploy
 
-By `.github/workflows/deploy.yml` only, after `spectral-api`, in the same step. `scripts/smoke` checks both published links, `HEAD`, an unknown link, one SDK file and two missing `/_sdk/` paths against the deployed viewer at `https://speck.page`, requires every link and the CSP to name that origin (waiting, for at most 60 seconds in total, only for an otherwise correct answer that still names the old `workers.dev` origin), and `scripts/deploy-rollback` rolls back every Worker that changed. See [`workers/api`](../api/README.md#deploy).
+By `.github/workflows/deploy.yml` only, after `spectral-api`, in the same step. `scripts/smoke` checks both published links (one also with a browser's navigation headers, which must get exactly the published bytes), `HEAD`, an unknown link, one SDK file and two missing `/_sdk/` paths against the deployed viewer at `https://speck.page`, and requires every link and the CSP to name that origin. Before those checks, one readiness gate polls the plain view of one artifact until 3 answers in a row carry the new `Cache-Control`, for at most 60 seconds; it waits only for an answer that is right except that `Cache-Control` is plain `no-store`. After the gate each request is made once, so a request still answered by an old version fails the smoke, and `scripts/deploy-rollback` rolls back every Worker that changed. See [`workers/api`](../api/README.md#deploy).

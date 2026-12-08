@@ -48,7 +48,7 @@ function send(base, method, target, headers = {}) {
 function isViewer404(response, what) {
   expect(response.status, what).toBe(404);
   expect(response.headers["content-security-policy"], what).toContain(VIEW_CSP_START);
-  expect(response.headers["cache-control"], what).toBe("no-store");
+  expect(response.headers["cache-control"], what).toBe("no-store, no-transform");
   expect(response.headers["x-robots-tag"], what).toBe("noindex, nofollow");
   expect(response.headers.location, what).toBeUndefined();
   expect(Object.keys(response.headers).filter((h) => h.startsWith("access-control-")), what).toEqual([]);

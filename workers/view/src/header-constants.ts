@@ -26,7 +26,8 @@ export const SECURITY_HEADERS: [string, string][] = [
   ["Referrer-Policy", "no-referrer"],
   ["X-Content-Type-Options", "nosniff"],
   ["X-Robots-Tag", "noindex, nofollow"],
-  ["Cache-Control", "no-store"],
+  // no-transform: Cloudflare's proxy must not rewrite an artifact (R-0003 section 1.5).
+  ["Cache-Control", "no-store, no-transform"],
   ["Cross-Origin-Opener-Policy", "same-origin"],
   ["Permissions-Policy", "camera=(), microphone=(), geolocation=(), usb=(), payment=(), clipboard-read=()"],
 ];
