@@ -142,4 +142,28 @@ allow read $h/projects/x/.config/spectral-plane/x
 EOF
   server_stop
 done
+
+echo
+echo "== without a valid HOME: our ordinary rules alone, then the policies alone =="
+# ACCOUNT is the home folder of the account, which OpenCode falls back to.
+account=$(env -u HOME bash -c 'echo ~')
+config_json | jq '{permissions, agents: {worker: {mode: "subagent"}}}' >"$work/ordinary.json"
+config_json | with_policies | jq '{policies, agents: {worker: {mode: "subagent"}}}' >"$work/policies.json"
+while read -r mode layer want_account want_root; do
+  cp "$work/$layer.json" "$work/home-test/opencode.jsonc"
+  SERVER_HOME=$mode server_start "$home" "$work/home-test" worker
+  session=$(session_new worker)
+  for f in .config/spectral-plane/x .wrangler/x Library/Preferences/.wrangler/x; do
+    got="$(decide "$session" worker read "$account/$f") $(decide "$session" worker read "/$f")"
+    mark="ok  "
+    if [ "$got" != "$want_account $want_root" ]; then mark=FAIL failed=1; fi
+    echo "$mark HOME $mode, $layer: ACCOUNT/$f ${got% *}, /$f ${got#* }"
+  done
+  server_stop
+done <<EOF
+unset ordinary deny allow
+empty ordinary deny allow
+unset policies allow deny
+empty policies allow deny
+EOF
 exit "$failed"

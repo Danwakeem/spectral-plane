@@ -9,6 +9,8 @@ PASS=scratch-only-$$
 SERVER=''
 
 # SERVER_ENV (optional): one extra NAME=VALUE for the server.
+# SERVER_HOME (optional): "unset" or "empty", to test a server without a valid HOME. Its
+# configuration, data, cache and state stay in HOME_DIR through the XDG variables.
 # server_start HOME_DIR PROJECT_DIR AGENT: start and wait until AGENT is loaded.
 server_start() {
   local i
@@ -17,7 +19,16 @@ server_start() {
     echo "port $PORT is in use" >&2
     return 1
   fi
-  (cd "$2" && exec env -i PATH="$PATH" HOME="$1" TMPDIR="$1/tmp" OPENCODE_PASSWORD="$PASS" ${SERVER_ENV:+"$SERVER_ENV"} \
+  local env=(PATH="$PATH" TMPDIR="$1/tmp" OPENCODE_PASSWORD="$PASS"
+    XDG_CONFIG_HOME="$1/.config" XDG_DATA_HOME="$1/.local/share"
+    XDG_CACHE_HOME="$1/.cache" XDG_STATE_HOME="$1/.local/state")
+  case ${SERVER_HOME-} in
+    unset) ;;
+    empty) env+=(HOME=) ;;
+    *) env+=(HOME="$1") ;;
+  esac
+  [ -z "${SERVER_ENV-}" ] || env+=("$SERVER_ENV")
+  (cd "$2" && exec env -i "${env[@]}" \
     opencode serve --hostname 127.0.0.1 --port "$PORT") >"$1/serve.log" 2>&1 &
   SERVER=$!
   for i in $(seq 1 100); do

@@ -1,21 +1,35 @@
 #!/usr/bin/env bash
-# Is a changed agent configuration at least as strict as the old one? Compares the rules
-# the installed OpenCode loads from two project directories, with a throwaway HOME.
+# Is a commit's agent configuration at least as strict as another's? Compares the rules the
+# installed OpenCode loads from two exported commits, with a throwaway HOME.
+#   export-commit.sh origin/main "$S/old"; export-commit.sh HEAD "$S/new"
+#   check-update.sh "$S/old" "$S/new" "$S"
 #
-# Sources, fail closed: it accepts only opencode.jsonc (with the keys in KEYS),
-# .opencode/agents/*.md, .opencode/commands/ and .opencode/skills/, and an unchanged nested
-# opencode.jsonc that holds no rules. Any other configuration source in the project fails,
-# harmful or not. Commands and skills aren't analysed, so a difference in them fails too,
-# for a person to read.
+# A pass covers the committed tree of that commit, opened at its root. Outside it: untracked
+# files, linked worktrees (export and check their branch), parent folders, global and managed
+# configuration, AGENTS.md, the text of the instructions, and what a permitted command does.
+#
+# Precondition: HOME is an existing directory other than /, given as an absolute path.
+# Policies use {env:HOME}, which points at / without it. This checks the HOME of the shell
+# running the check, not of later sessions.
+#
+# Sources: it accepts opencode.jsonc (with the keys in KEYS), .opencode/agents/*.md,
+# .opencode/commands/, .opencode/skills/, and an unchanged nested opencode.jsonc that holds
+# no rules. Every other name that unmodelled() lists fails, harmful or not; so does anything
+# that shows the input isn't a clean export. Commands and skills aren't analysed, so a
+# difference in them fails too, for a person to read.
 #
 # Rules: for every agent (built-in ones included), the new list must be the old list, in
 # the same order, with nothing added except denies. The last match wins, so such a list
 # allows nothing new. The same holds for policies.
-#
-# Out of scope: global, managed and parent-directory configuration, node_modules,
-# AGENTS.md, the text of the instructions, and what a permitted command does.
-# Usage: check-update.sh OLD_DIR NEW_DIR SCRATCH_DIR   (exit 0 ok, 1 not shown, 2 error)
+# Usage: check-update.sh OLD_EXPORT NEW_EXPORT SCRATCH_DIR   (exit 0 ok, 1 not shown, 2 error)
 set -eu
+case ${HOME-} in /*) real_home=$(cd "$HOME" 2>/dev/null && pwd -P) || real_home='' ;; *) real_home='' ;; esac
+case $real_home in
+  '' | / | //)
+    echo "check-update: HOME must be the absolute path of an existing directory other than /" >&2
+    exit 2
+    ;;
+esac
 here=$(cd "$(dirname "$0")" && pwd)
 old=$(cd "${1:?old directory}" && pwd -P)
 new=$(cd "${2:?new directory}" && pwd -P)
@@ -37,9 +51,9 @@ inert() {
 
 # unmodelled: print each source in the current directory that this check doesn't model.
 unmodelled() {
-  # Anywhere in the tree, because a session can be opened in any directory.
-  find . \( -name .git -o -name .worktrees -o -name node_modules \) -prune -o \
-    \( -iname .opencode -o -iname 'opencode.json*' -o -iname .claude -o -iname .agents \) -print |
+  # At any depth, with no directory skipped. The last three aren't in a clean export.
+  find . \( -iname .opencode -o -iname 'opencode.json*' -o -iname .claude -o -iname .agents \
+    -o -iname .git -o -iname .worktrees -o -iname node_modules \) -print |
     grep -vxE '\./(\.opencode|opencode\.jsonc)' | while IFS= read -r f; do inert "$f" || printf '%s\n' "$f"; done
   find opencode.jsonc .opencode -type l 2>/dev/null
   # Top-level entries of .opencode, then agent files: an allowlist, so legacy names
@@ -47,7 +61,7 @@ unmodelled() {
   find .opencode -mindepth 1 -maxdepth 1 2>/dev/null | grep -vxE '\.opencode/(agents|commands|skills)'
   find .opencode/agents -mindepth 1 2>/dev/null | grep -vxE '\.opencode/agents/[^/]+\.md'
   # Values taken from other files or the environment, except the home folder.
-  grep -rnoE '\{(file|env):[^}]*\}' opencode.jsonc .opencode/agents 2>/dev/null | grep -vF '{env:HOME}'
+  grep -rnoE '\{(file|env):[^}]*\}?' opencode.jsonc .opencode/agents 2>/dev/null | grep -vE ':[0-9]+:\{env:HOME\}$'
   grep -v '^[[:space:]]*//' opencode.jsonc 2>/dev/null |
     jq -er --argjson k "$KEYS" '((keys - $k)[] | "opencode.jsonc: key \(.)"), "end"' 2>/dev/null >"$work/keys" ||
     echo "opencode.jsonc: missing, or not JSON with whole-line comments"

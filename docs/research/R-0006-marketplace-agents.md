@@ -14,8 +14,8 @@ What we found by testing:
 
 - **Installing the marketplace agents globally would weaken this project.** Our reviewer could then comment on GitHub under your name. Our project-wide block doesn't stop it, because OpenCode applies an agent's own rules after the project's.
 - **The shape we first proposed has the same problem, and more.** If we commit the marketplace files and put our rules in `opencode.jsonc`, our rules load first and the marketplace's win. The architect could also edit our safety scripts.
-- **Sharing only the instructions loses nothing.** The permissions OpenCode loads are identical to today's, rule for rule.
-- **OpenCode has a stronger kind of block, called a policy, that no agent rule can undo.** We don't use it yet. It closes the raw GitHub problem whatever else we decide.
+- **Sharing only the instructions keeps our permissions.** The rules OpenCode loads for our four agents are identical to today's. How well agents work with the new text is untested.
+- **OpenCode has a stronger kind of block, called a policy, which an agent's own rules don't override.** We don't use it yet. In our tests it blocked the raw GitHub commands that the marketplace reviewer would otherwise gain.
 
 **Recommendation, in order:**
 
@@ -31,7 +31,7 @@ What we found by testing:
 
 ## 1. What was tested, and how
 
-The scripts are in `experiments/T-0031/`, and their full output is in `output.txt`. They start a private OpenCode server with a throwaway home folder. They read our real configuration and the plugin's real agent files, and ask OpenCode for its own decisions through its API. No model is called and nothing is installed.
+The scripts are in `experiments/T-0031/`, and their full output is in `output.txt`. They start a private OpenCode server with throwaway home, configuration and data folders. (One test deliberately leaves `HOME` unset or empty; its configuration and data folders are still throwaway.) They read our real configuration and the plugin's real agent files, and ask OpenCode for its own decisions through its API. No model is called and nothing is installed.
 
 ```bash
 M=<marketplace checkout at d117f87>; S="$TMPDIR/spectral-plane/T-0031"
@@ -58,12 +58,13 @@ Limits: the API decides on the text it is given. In real use OpenCode first spli
 
 Consequences:
 
-- **No project configuration loads after the project agent file.** A "thin layer applied last" can't live in `opencode.jsonc` if the agents are committed as files.
-- **Any agent rule beats our top-level rules.** That includes rules in a globally installed file.
+- **Of the six sources above, the project agent file loads last.** So a "thin layer applied last" doesn't work in `opencode.jsonc` if the agents are committed as files.
+- **Where an agent's rule and a top-level rule match the same thing, the agent's wins.** That includes a rule in a globally installed agent file.
 - A later prompt replaces an earlier one. **An agent file with no body sets the prompt to empty**; it doesn't keep the inherited one. So a file holding only permissions would erase the instructions.
 - The model can be set in `opencode.jsonc` if the agent file doesn't name one.
 - A project skill replaces a global skill with the same ID. Our `work-contract` wins over the one installed globally.
-- **A `policies` deny beats an agent's allow.** Policies don't expand `~`: `read:~/x/*` silently does nothing. `read:*/x/*` works, but also matches inside projects. `read:{env:HOME}/x/*` matches only the home folder (tested on macOS with `/Users/…`, `/home/…` and `/root` paths).
+- **A `policies` deny beats an agent's allow.** Policies don't expand `~`: `read:~/x/*` silently does nothing. `read:*/x/*` works, but also matches inside projects. `read:{env:HOME}/x/*` matched the home folder and not a project inside it (tested on macOS with `/Users/…`, `/home/…` and `/root` paths).
+- **`{env:HOME}` needs a valid `HOME`.** If `HOME` is unset or empty, the policy becomes `read:/x/*`: it guards the root folder and not the home folder. Our ordinary `~` rules stay in place. In the same situation they still denied reads in the account's home folder, because OpenCode looks that folder up itself (tested with `HOME` unset and empty, on macOS). So the second lock is lost for home folders, and the first one held.
 - A session opened inside `.worktrees/T-NNNN/` loads the main checkout's configuration as well as the worktree's. `opencode debug agents` listed 236 reviewer rules there and 121 in the main checkout. Exact totals depend on the machine's setup; the near doubling is the point.
 
 The documentation agrees on append order, last match and policies ([agents](https://opencode.ai/docs/agents/), [permissions](https://opencode.ai/docs/permissions/), [policies](https://opencode.ai/docs/policies/); retrieved 2026-12-08). It doesn't state the order of rows 5 and 6, or what an empty body does.
@@ -78,13 +79,13 @@ The documentation agrees on append order, last match and policies ([agents](http
 | B. Marketplace files committed, our models and rules in `opencode.jsonc` (the proposed shape) | **22** | 47 | Unsafe |
 | C. Our frontmatter with the marketplace's instructions (recommended) | 0 | 0 | Identical rule list, same order |
 | D. Today, plus policies | 0 | 0 | No change in these probes. A targeted test finds the intended changes (section 5) |
-| E. Shape A, plus policies | 0 | 47 | The policies close what A opened |
+| E. Shape A, plus policies | 0 | 47 | The probes that A loosened are denied again |
 
-The counts are of probes, several per rule, so read them as "some" or "none". What became looser:
+The counts are of probes, several per rule, so read them as "some" or "none found". What became looser:
 
-- **Reviewer, A and B:** raw `gh pr view`, `diff`, `checks`, `comment`, and `gh run view`, `list`. These use the founder's identity (FDN-007).
+- **Reviewer, A and B:** raw `gh pr view`, `diff`, `checks`, `comment`, and `gh run view`, `list`. On this computer these would use the founder's identity (FDN-007).
 - **Architect, B:** editing `*scripts/*`, which includes `work-check`, `deploy-guard` and `infra-guard`; and `*.scratch/*`.
-- **Reviewer, B:** editing `*.scratch/*`. This is harmless, but it is a change.
+- **Reviewer, B:** editing `*.scratch/*`. This is a small change, but a change.
 
 ### Is the proposed shape right?
 
@@ -93,9 +94,9 @@ The counts are of probes, several per rule, so read them as "some" or "none". Wh
 | Marketplace agents as a shared base | Right for instructions, wrong for permissions |
 | Committed here, updated by PR | Right. A global install would change every project at once, with no review |
 | Project knowledge in `AGENTS.md` | Right, and mostly true already. Role-specific lines need a short project section in the agent file |
-| Models and permissions in a thin layer applied last | Not possible in `opencode.jsonc` (section 2). The layer has to be in the agent file itself |
+| Models and permissions in a thin layer applied last | Doesn't work in `opencode.jsonc` with committed agent files (section 2). We recommend putting the layer in the agent file itself |
 
-The plugin's installer can't do this today. **Verified** in a scratch clone: it refuses to replace our four files, and after one rule was added to an installed file, `update` stopped with a conflict.
+The plugin's installer has no option for a project layer at this commit. **Verified** in scratch: without overrides it refused to replace our four files, and after one rule was added to an installed file, `update` stopped with a conflict.
 
 ### Shape C in detail
 
@@ -105,7 +106,7 @@ Each `.opencode/agents/<role>.md` is built from three parts:
 2. **The marketplace's instructions**, copied word for word from a pinned commit. The generated "Boundaries" section is left out, because it describes the marketplace's permissions, including the raw `gh` ones.
 3. **A short "This project" section**: AP and FDN references, scratch folders, `--repo` on merges, and Notion where it applies.
 
-A small script builds the files, and CI checks that the committed files match. `shapes.sh` has a working prototype of the build.
+A small script would build the files, and CI would check that the committed files match. `shapes.sh` has a working prototype of the build.
 
 The shared instructions expect things we don't have yet:
 
@@ -129,7 +130,7 @@ This is a reasonable choice. Our files work, are short, and name our rules direc
 | Executive instructions | **Keep ours** for now | Theirs reads records from files we keep in Notion |
 | Their permissions | **Keep ours**, pick some denies | Section 5 |
 | `review-gate` in `work-check` | **Adapt** into our script | It checks that the net difference since the reviewed commit is only the verdict and status, and prints who may merge. We have no such check. It is a local script, so it refuses nothing until delivery requires it (section 9, step 2) |
-| Their `work-check` as a whole | **Skip** | **Verified:** it fails all 29 of our contracts, which have `aps:` and not `decisions:`. Existing contracts can't be edited |
+| Their `work-check` as a whole | **Skip** | **Verified:** it fails all 29 of our contracts, which have `aps:` and not `decisions:`. Our `contract-diff` check allows changes only to an existing contract's `status:` line |
 | `reviewed_head` and `model` in `verification.md` | **Adopt** | Needed by the gate. It also records FDN-002's different model families |
 | `team-status` | **Adapt** | **Verified:** it runs on a scratch clone of our local repository, and found 9 merged local branches to delete. It needs our wrapper and no complaints about missing record files. It could replace the raw `gh pr list` and raw `git fetch` in our `/resume`, which bypass the bot's wrappers (FDN-007) |
 | `.engineering-team/config` | **Adopt** with step 3 | It names the wrappers and merge policy, so shared instructions needn't |
@@ -139,11 +140,13 @@ This is a reasonable choice. Our files work, are short, and name our rules direc
 | Skills `engineering-team-resume` and `-setup` | **Skip** here | Installed globally, so our agents see them. Resume points at files we don't have; setup would scaffold a second system. Hide both in this project |
 | Handoff and log files | **Open** | Section 7 |
 | Claude Code guard hook and Codex profiles | **Skip** for now | We run OpenCode. In Codex the plugin's own report calls its agent rules "prompt-only" |
-| `github-agent-identity` | **Keep ours** | The three wrappers are the same code with names filled in. Nothing to gain |
+| `github-agent-identity` | **Keep ours** | The three wrappers are the same code with names filled in (compared with `diff`), so there is no reason to switch |
 
 ## 5. Our safety rules, and what survives
 
-We rely on 148 rules: 95 in `opencode.jsonc` and 53 in the four agent files. **Under shape C all 148 survive, in the same order** (verified: identical lists). The other columns show what would happen otherwise.
+We rely on 148 rules: 95 in `opencode.jsonc` and 53 in the four agent files. **Under shape C all 148 survive, in the same order** (verified: identical lists). Columns A and B show what would happen otherwise: "kept" means that no probe became looser, and "weakened" that at least one did.
+
+The tables name what each rule is for. Shell rules match command text and aren't a sandbox, so they can miss a harmful command and block a harmless one: `git tag --list` only reads, and is denied today and with policies.
 
 ### Project-wide rules (95)
 
@@ -155,11 +158,11 @@ We rely on 148 rules: 95 in `opencode.jsonc` and 53 in the four agent files. **U
 | No `--admin`; no push to `main` (3 forms) | 4 | kept | kept | 0: matches text in comments |
 | Publishing denied (FDN-024) | 1 | kept | kept | 0: the executive may |
 | Token script never run directly | 4 | kept | kept | 0: matches text in comments |
-| App key and token cache unreadable | 4 | kept | kept | 2 (`read`, `edit`) |
+| App key and token cache: no `read`, `edit` or mention in a shell command | 4 | kept | kept | 2 (`read`, `edit`) |
 | Deleting the home folder or disk (FDN-026) | 24 | kept | kept | 24 |
 | `sudo` | 1 | kept | kept | 1 |
 | Recursive `chmod` and `chown` (FDN-025) | 10 | kept | kept | 0: matches text in comments |
-| `aws`, and Wrangler in all its forms | 10 | kept | kept | 4 that start with a program name |
+| `aws`, and nine Wrangler patterns | 10 | kept | kept | 4 that start with a program name |
 | Wrangler credentials and `.dev.vars` | 4 | kept | kept | 3 (`read`) |
 | Terraform, OpenTofu, Pulumi, CDK, SST, `npm publish` | 6 | kept | kept | 6 |
 | Allowed OpenTofu checks (3), and the GitHub drift check (1) | 4 | kept | kept | 3 exceptions |
@@ -176,14 +179,14 @@ We rely on 148 rules: 95 in `opencode.jsonc` and 53 in the four agent files. **U
 - **4 external-tool denies** (Cloudflare twice, browser, PostHog). A policy applies to every agent, and the executive may use these.
 - **4 allows for our scripts**, which the policies don't need.
 
-A policy can change today's answer only where a later allow matches the same text. `policy-overlaps.sh` lists every such pair among our rules: 84 of the 86 shared denies have at least one, and there are 667 pairs. It builds one example per pair and asks OpenCode. 379 examples change from allow to deny, all of two intended kinds:
+Given a valid `HOME`, each policy deny copies an ordinary deny, so it should change today's answer only where a later allow matches the same text. `policy-overlaps.sh` compares each of the 86 shared denies with each later allow in our 148 rules. It finds 667 overlapping pairs, involving 84 of the denies. (It doesn't model one special case: a pattern ending in a space and `*` also matches the bare command.) It builds one example per pair and asks OpenCode. 379 examples change from allow to deny, all of two intended kinds:
 
-1. **A command that starts with a forbidden program and mentions an allowed script.** Example: `gh pr comment 1 --body "use scripts/agent-gh pr view"`. **This is a hole today:** our allow for the wrapper matches the mention, so the raw command is allowed. The policies close it.
+1. **A command that starts with a forbidden program and mentions an allowed script.** Example: `gh pr comment 1 --body "use scripts/agent-gh pr view"`. **This is a hole today:** our allow for the wrapper matches the mention, so the raw command is allowed. With the policies, each example of this kind was denied.
 2. **An edit inside the App key folder** whose path also matches something the architect or reviewer may edit, such as `…/docs/research/x`.
 
-The 25 named cases in `policy-cases.txt` also behave as intended. They include a project's own `.wrangler` folder and a reviewer's comment containing `--admin`, which both stay allowed. This tests one example per pair and not every possible command, so the claim is: no other change in the cases we tested.
+The 27 named cases in `policy-cases.txt` also behave as intended. They include a project's own `.wrangler` folder and a reviewer's comment containing `--admin`, which both stay allowed. This tests one example per pair and not every possible command, so the claim is: no other change in the cases we tested.
 
-An agent's allow can still beat the ordinary-only denies, as it can today. The update check below guards those.
+An agent's allow can still beat the ordinary-only denies, as it can today. The update check below reports a new allow in the files it covers.
 
 ### Per-agent rules (53)
 
@@ -210,16 +213,27 @@ An agent's allow can still beat the ordinary-only denies, as it can today. The u
 
 ### The check to run before any update
 
-`check-update.sh OLD_DIR NEW_DIR SCRATCH` works in two stages:
+The check compares clean exports of two commits:
 
-1. **Sources, fail closed.** It accepts only `opencode.jsonc` with five known settings, `.opencode/agents/*.md`, `.opencode/commands/` and `.opencode/skills/`. It rejects a sibling `opencode.json`, `.opencode/opencode.jsonc`, anything else in `.opencode/`, `.claude/`, `.agents/`, symlinks in the configuration, values read from other files, and configuration in subfolders. "Anything else" includes plugins and the older folder names, such as `agent/` and `mode/`, that [OpenCode still loads](https://opencode.ai/docs/migrate-v1/). The one exception is a subfolder's `opencode.jsonc` that is unchanged and holds no rules; `experiments/T-0004` has one. A changed command or skill also fails, for a person to read.
-2. **Rules.** It loads both sides in the installed OpenCode. Every agent's new list must be the old list, in order, with nothing added except denies. Because the last match wins, such a list allows nothing the old one didn't. It also fails if instructions become empty, an agent appears or disappears, the default agent changes, or a policy is lost.
+```bash
+old=$(mktemp -d "$S/old.XXXXXX"); new=$(mktemp -d "$S/new.XXXXXX")
+bash experiments/T-0031/export-commit.sh origin/main "$old/tree"
+bash experiments/T-0031/export-commit.sh HEAD "$new/tree"
+bash experiments/T-0031/check-update.sh "$old/tree" "$new/tree" "$S"
+```
 
-**What a pass means:** for the project sources above, the loaded rules are at least as strict as before. **What it doesn't cover:** global, managed and parent-folder configuration, `node_modules`, `AGENTS.md`, the wording of instructions, and what a permitted command does. `opencode debug agents` shows globally installed agents.
+It first refuses to run unless `HOME` is the absolute path of an existing folder other than `/`. Then:
 
-Its test passes 25 cases. They include the recommended shape (pass), the proposed shape (fail), lost, moved and added rules, an older-style file that loosens the executive, one that adds an agent, a sibling `opencode.json`, and this repository against itself (pass).
+1. **Sources.** In the project root it accepts `opencode.jsonc` with five known settings, and `agents/*.md`, `commands/` and `skills/` inside `.opencode/`. Other entries in `.opencode/` fail, which covers plugins and the older folder names, such as `agent/` and `mode/`, that [OpenCode still loads](https://opencode.ai/docs/migrate-v1/). These names fail wherever else they appear in the tree: `opencode.json*`, `.opencode`, `.claude` and `.agents`. So do `.git`, `.worktrees` and `node_modules`, which a clean export doesn't have. No folder is skipped. Symlinks in the configuration fail, as do `{file:…}` and `{env:…}` values other than `{env:HOME}`. One exception passes: a subfolder's `opencode.jsonc` that is the same on both sides and holds no rules, as in `experiments/T-0004`. A changed command or skill also fails, for a person to read.
+2. **Rules.** It loads both sides in the installed OpenCode. Each agent's new list must be the old list, in order, with nothing added except denies. Because the last match wins, such a list allows nothing the old one didn't. It also fails if instructions become empty, an agent appears or disappears, the default agent changes, or a policy is lost.
 
-A deliberate loosening fails too. That is intended: it is the founder's decision, and the output names the rule. The check needs OpenCode, which CI doesn't have. It would run locally for PRs that change agent configuration, and after an OpenCode upgrade along with `merge-order.sh`.
+**What a pass covers:** the committed tree of that commit, opened at its root. Its loaded rules are at least as strict as the old commit's. **What is outside it:** untracked files, linked worktrees, parent folders, global and managed configuration, `AGENTS.md`, the wording of instructions, what a permitted command does, and the `HOME` of later sessions. To check a worktree's branch, export that branch. `opencode debug agents` shows globally installed agents.
+
+The export script reads the commit through git's index. `git archive` would leave out files that the commit marks `export-ignore`, so a commit could hide configuration from the check.
+
+Its test passes 44 cases. They include the recommended shape (pass), the proposed shape (fail), lost, moved and added rules, older-style agent files, a sibling `opencode.json`, configuration inside `.worktrees` and a nested `node_modules`, a file hidden with `export-ignore`, six invalid values of `HOME`, and this repository's own commit against itself (pass).
+
+A deliberate loosening of these rules fails too. That is intended: it is the founder's decision, and the output names the rule. The check needs OpenCode, which CI doesn't have. It would run locally for PRs that change agent configuration, and after an OpenCode upgrade along with `merge-order.sh`.
 
 ## 6. Fixes worth making in the marketplace
 
@@ -229,13 +243,13 @@ Most useful first. All are for the marketplace repository, and none was made.
 2. **Remove the reviewer's raw `gh` allows when a project uses the identity wrappers.** They undo the deny that the marketplace's own `github-agent-identity` plugin tells projects to add. *Verified.*
 3. **Recommend `policies` for project-wide safety rules.** The setup skill says to put them in `permissions`, where an agent's allow beats them. *Verified.*
 4. **Narrow the architect's `*scripts/*` edit permission.** It covers the scripts that enforce the process.
-5. **Fix `team-status` with the identity wrapper.** It runs `fetch --prune`, which `agent-git` refuses, so it always reports stale state. *Verified with our wrapper, which is the same code.*
+5. **Fix `team-status` with the identity wrapper.** It runs `fetch --prune`, which `agent-git` refuses. From its code, it would then warn that its state may be stale. *The refusal is verified with our wrapper, which is the same code; the warning is inferred.*
 6. **Add `--repo` to the worker's merge command.** Without it `gh` also touches local git, which our `work/README.md` avoids. *Inferred, not tested.*
 7. **Update the identity plugin's example rules.** They lack our `git merge-base` exception (FDN-029) and the `github-app.pem` deny. Its test script also has a function named `reset`, which hides a system command; we renamed ours.
 
 ## 7. Records: could its files help replace Notion?
 
-Partly. The format is good: a short handoff that is overwritten, a log, one file per decision, and a list of open questions. `team-status` and the resume skill read it without Notion, from any tool. The obstacle is that **this repository is public**, and git history keeps anything committed by mistake.
+Partly. The format is good: a short handoff that is overwritten, a log, one file per decision, and a list of open questions. `team-status` and the resume skill are written to read it without Notion and from different tools. The obstacle is that **this repository is public**, and git history keeps anything committed by mistake.
 
 | Option | For | Against |
 | --- | --- | --- |
@@ -244,17 +258,19 @@ Partly. The format is good: a short handoff that is overwritten, a log, one file
 | 3. A separate private repository for records | Private, versioned, readable by any tool | A second repository; the bot has access to this one only, so the founder would have to extend it |
 | 4. Make this repository private | Simplest structure | Changes the project's public nature; founder only. Effects on GitHub limits and features weren't checked |
 
-Nothing in steps 1 to 3 depends on this choice, except moving the executive to shared instructions. To settle it, take the last five handoffs and count how many lines could have been public.
+In the migration plan (section 9), only step 5, the executive, waits for this choice. To settle it, take the last five handoffs and count how many lines could have been public.
 
 ## 8. Founder decisions
 
 | # | Decision | Recommendation |
 | --- | --- | --- |
-| 1 | Add a second, stronger lock: 57 policies copied from our rules, which all stay, plus the extra denies in section 5? | **Yes.** Three intended changes: forbidden programs such as raw `gh` stay blocked even when the command mentions an allowed script; so do all edits in the App key folder; and the extra denies. No other change in the cases we tested |
+| 1 | Add a second, stronger lock: 57 policies copied from our rules, which all stay, plus the extra denies in section 5? | **Yes**, on computers where `HOME` is set correctly (section 2). Intended changes: a command starting with a forbidden program is blocked even if it mentions an allowed script; an edit in the App key folder is blocked even if its path matches something the agent may edit; and the extra denies. No other change in the cases we tested. See the example below |
 | 2 | Until then, keep the marketplace *agents* uninstalled on this computer? And hide its two global setup and resume skills in this project? | **Yes** to both |
 | 3 | Add the review gate, and make passing it a required step before an agent merges? | **Yes** |
 | 4 | Share the marketplace's instructions while keeping our permissions, starting with the architect? | **Yes, if you plan to keep improving the marketplace team.** Otherwise keep ours |
 | 5 | Who makes the marketplace fixes? Our bot can't reach that repository | **You, or a separate session there**, starting with fixes 2 and 1 |
+
+**Decision 1, before and after.** Today `gh pr comment 1 --body "use scripts/agent-gh pr view"` is allowed, because it mentions our wrapper, and it would post as you. With the policies it is blocked. The reviewer's `scripts/agent-gh pr comment 1 --body "never use --admin"` posts as the bot, and is allowed before and after.
 
 Moving records out of Notion (section 7) isn't needed now. I suggest deciding it separately.
 
@@ -264,7 +280,7 @@ Each step is one PR and can be undone by reverting it. Steps that touch `.openco
 
 | Step | Change | Done when | Way back |
 | --- | --- | --- | --- |
-| 1 | Policies, extra denies, hidden skills. Move `check-update.sh` to `scripts/` with its test | The check passes and lists only the intended new denies, and `policy-overlaps.sh` passes | Revert; the ordinary rules never moved |
+| 1 | **First confirm the precondition:** `HOME`, in the environment that starts OpenCode, is the absolute path of an existing folder other than `/`. Then policies, extra denies, hidden skills. Move `check-update.sh` and `export-commit.sh` to `scripts/` with their test | `GET /api/config` shows the home policies with the real home folder. The check passes and lists only the intended new denies, and `policy-overlaps.sh` passes | Revert; the ordinary rules never moved |
 | 2 | `review-gate`, with `reviewed_head` and `model` in `verification.md` for new tasks only. Require it in the merge step of `work/README.md` and the agents' instructions. An agent can still skip it unless CI runs it too | A changed file after review makes it fail; old tasks still lint; the merge step requires it | Revert |
 | 3 | `.engineering-team/config`, the build script and the pinned copy. Architect only | `check-update` reports identical rules, and one real architect task goes as well as before | Restore one file |
 | 4 | Worker and reviewer together | The same, over two or three tasks: no extra review rounds and no refused commands caused by the new text | Restore two files |
@@ -272,12 +288,12 @@ Each step is one PR and can be undone by reverting it. Steps that touch `.openco
 
 **Stop after step 3** if the architect's "This project" section has to contradict the shared text, or grows to about half its length. That would show the instructions aren't really shared.
 
-**Cost to maintain (assumptions, not measurements).** The build script should be about 60 lines of Bash. An update is one PR: change the pinned commit, rebuild, run the check, read the text diff. Reading matters, because instructions from another repository guide our agents and no permission check covers them. We choose when to update, and skipping one is safe.
+**Cost to maintain (assumptions, not measurements).** The build script should be about 60 lines of Bash. An update is one PR: change the pinned commit, rebuild, run the check, read the text diff. Reading matters, because instructions from another repository guide our agents and the update check doesn't judge them. We choose when to update; skipping an update changes nothing here.
 
 ## 10. Not tested
 
 - How well agents work with the shared instructions. Step 3 tests that on a real task.
 - OpenCode's splitting of compound shell commands, in combination with policies.
-- The home-folder policies on a Linux machine. Linux paths were tested, but on macOS.
+- The home-folder policies, and the ordinary `~` rules without `HOME`, on a Linux machine. Linux paths were tested, but on macOS.
 - The plugin in Claude Code or Codex.
 - OpenCode versions other than 2.4.3.

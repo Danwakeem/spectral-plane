@@ -22,8 +22,11 @@ executive	browse_click	*	allow	allow
 worker	shell	gh pr comment 1 --body hi	deny	deny
 worker	shell	scripts/agent-gh pr merge 1 --admin	deny	deny
 worker	read	~/.config/spectral-plane/github-app.json	deny	deny
+# The rules match command text, so a read-only form is denied too, today and with policies.
+worker	shell	git tag --list	deny	deny
 # Intended changes: a forbidden program whose arguments name an allowed script, and the key folder.
 worker	shell	gh pr comment 1 --body "use scripts/agent-gh pr view"	allow	deny
 worker	shell	git commit -m "use scripts/agent-git push"	allow	deny
+worker	shell	git tag --list scripts/infra-drift-github	allow	deny
 reviewer	shell	sudo scripts/agent-gh pr comment 1	allow	deny
 architect	edit	~/.config/spectral-plane/docs/research/x	allow	deny
