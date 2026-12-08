@@ -6,7 +6,9 @@
 # in order, each case builds its own fixture and 'passes' or 'rejects' queues
 # it. Then the workers run the guard on the queue and only record what it did.
 # Last, this shell judges every queued case in order: each needs exactly one
-# result, and the total must be EXPECTED_CHECKS.
+# well-formed result whose checksum matches, and the total must be
+# EXPECTED_CHECKS. This catches lost and damaged results, not a worker that
+# makes up a consistent one.
 # GitHub expressions are matched literally.
 # shellcheck disable=SC2016
 set -u
@@ -108,24 +110,34 @@ passes() { queue passes "$1"; }
 # rejects LABEL MESSAGE [ABSENT]: the guard fails, says MESSAGE and not ABSENT.
 rejects() { queue rejects "$@"; }
 
+# checksum STATUS OUTPUT: what a worker records about a run, and the parent
+# compares with what it reads.
+checksum() { printf '%s\n%s' "$1" "$2" | cksum; }
+
 # run_worker N: every workers-th case from N. It judges nothing. 125 means the
-# guard was never started.
+# guard was never started. Its record is 'INDEX STATUS CRC SIZE'.
 run_worker() {
-  local i
+  local i status output
   for ((i = $1; i < ${#labels[@]}; i += workers)); do
-    (cd "${dirs[i]}" || exit 125; exec "$BASH" "$HERE/deploy-guard" .) >"$TMP/out/$i" 2>&1
-    echo "$i $?" >>"$TMP/reports/$1"
+    output=$({ cd "${dirs[i]}" || exit 125; exec "$BASH" "$HERE/deploy-guard" .; } 2>&1)
+    status=$?
+    printf '%s' "$output" >"$TMP/out/$i"
+    echo "$i $status $(checksum "$status" "$output")" >>"$TMP/reports/$1"
   done
 }
 
-# judge I STATUS: the verdict on one case, from what its worker recorded.
+# An exit status from 0 to 124: the guard ran to its own end.
+COMPLETED='^([0-9]|[1-9][0-9]|1[01][0-9]|12[0-4])$'
+
+# judge I STATUS: the verdict on one case. STATUS is compared only as text, so
+# no failed comparison can lead to a pass.
 judge() {
   local label=${labels[$1]} want=${wanted[$1]} absent=${unwanted[$1]}
-  if [ "$2" -ge 125 ]; then
+  if [[ ! $2 =~ $COMPLETED ]]; then
     not_ok "$label: the guard did not run to completion (exit $2)"
   elif [ "${kinds[$1]}" = passes ]; then
-    if [ "$2" -eq 0 ]; then passed=$((passed + 1)); else not_ok "$label: should pass"; fi
-  elif [ "$2" -eq 0 ]; then
+    if [ "$2" = 0 ]; then passed=$((passed + 1)); else not_ok "$label: should pass"; fi
+  elif [ "$2" = 0 ]; then
     not_ok "$label: guard passed a violation"
   elif [[ $out != *"$want"* ]]; then
     not_ok "$label: output lacks '$want'"
@@ -137,7 +149,11 @@ judge() {
 }
 
 run_queued() {
-  local cpus w i status pids=() reports=() statuses=()
+  local cpus w i status line pids=() reports=() statuses=() sums=()
+  # A whole record: a case number, an exit status from 0 to 255 and cksum's two
+  # numbers, none zero-padded.
+  local number='(0|[1-9][0-9]{0,9})'
+  local record="^(0|[1-9][0-9]{0,3}) ([0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]) ($number $number)\$"
   cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null)
   [[ $cpus =~ ^[1-9][0-9]{0,3}$ ]] || cpus=1
   workers=$((cpus < MAX_WORKERS ? cpus : MAX_WORKERS))
@@ -157,19 +173,36 @@ run_queued() {
 
   for w in "${!pids[@]}"; do
     [ -f "$TMP/reports/$w" ] || continue
-    while read -r i status; do
-      [[ $i =~ ^[0-9]+$ && $status =~ ^[0-9]+$ ]] || continue
-      reports[i]=$((${reports[i]-0} + 1))
-      statuses[i]=$status
+    while IFS= read -r line; do
+      if [[ $line =~ $record ]]; then
+        i=${BASH_REMATCH[1]}
+        reports[i]=$((${reports[i]-0} + 1))
+        statuses[i]=${BASH_REMATCH[2]}
+        sums[i]=${BASH_REMATCH[3]}
+      else
+        out=$line
+        not_ok "worker $w wrote a malformed record"
+      fi
     done <"$TMP/reports/$w"
+    # What is left over had no newline: it was cut off.
+    out=$line
+    [ -z "$line" ] || not_ok "worker $w left an unfinished record"
+  done
+  for i in "${!reports[@]}"; do
+    out=''
+    [ -n "${labels[i]+set}" ] || not_ok "a result for case $i, which does not exist"
   done
   for i in "${!labels[@]}"; do
     out=''
     [ ! -f "$TMP/out/$i" ] || out=$(<"$TMP/out/$i")
-    if [ "${reports[i]-0}" -eq 1 ]; then
-      judge "$i" "${statuses[i]}"
-    else
+    if [ "${reports[i]-0}" != 1 ]; then
       not_ok "${labels[i]}: ${reports[i]-0} results, expected 1"
+    elif [ ! -f "$TMP/out/$i" ]; then
+      not_ok "${labels[i]}: its output is missing"
+    elif [ "$(checksum "${statuses[i]}" "$out")" != "${sums[i]}" ]; then
+      not_ok "${labels[i]}: its status or output differs from what the worker recorded"
+    else
+      judge "$i" "${statuses[i]}"
     fi
   done
 }

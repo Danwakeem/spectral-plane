@@ -40,6 +40,9 @@ MARGIN_MINUTES=0
 budget-ignores-rollback
  || [ "$id" = rollback ]; then total
 ; then total
+budget-misfires-at-37
+[ $((total + MARGIN_MINUTES)) -le "$job" ] ||
+[ $((total + MARGIN_MINUTES)) -le "$job" ] && [ "$job" != 37 ] ||
 secrets-in-other-workflow
 for word in environment wrangler secrets deploy-rollback; do
 for word in environment wrangler deploy-rollback; do

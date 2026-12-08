@@ -9,6 +9,7 @@
 # origin/main), so replay this before the task merges. Needs bash 5, git, jq and
 # what the suites need. The report is SCRATCH/report.txt.
 # REPORT_ONLY=1 classifies the logs of an earlier run in SCRATCH again.
+# ONLY='name name' plants only those defects (and the control).
 #
 # defects.txt holds three lines per defect: name, text in the guard, replacement.
 # A defect is VALID if the old suite catches it for the planted reason: it runs
@@ -75,6 +76,7 @@ run_one control &
 running=1
 while IFS= read -r name && IFS= read -r from && IFS= read -r to; do
   [[ $name =~ ^[a-z0-9-]+$ ]] || die "bad defect name: $name"
+  [ -z "${ONLY-}" ] || [[ " $ONLY " == *" $name "* ]] || continue
   # The text must occur exactly once, change the guard and leave valid syntax.
   if [[ $guard != *"$from"* ]]; then
     invalid_plants+=("$name: text not found")
