@@ -21,9 +21,9 @@ What we found by testing:
 
 1. Add policies for the clearest of the things no agent may ever do. All our ordinary rules stay. Do this even if we adopt nothing else.
 2. Take the marketplace's best idea, the *review gate*: a script that fails if anything changed after the review. It only helps once passing it is a required step before merging. Today we rely on agents following the procedure.
-3. Share the instructions, one agent at a time, starting with the architect. Keep the executive ours while its records are in Notion.
+3. Later, share the instructions, one agent at a time, starting with the architect. **This waits:** there is no automatic check yet that a marketplace update leaves our rules as strict as before, and a separate task must build one first. Keep the executive ours while its records are in Notion.
 
-**What we gain:** one place to improve how the team works, a safer merge, and instructions intended to be portable to Claude Code and Codex (not tested here). **What it costs:** one small script, one settings file, and a reviewed PR for each update we choose to take.
+**What we gain:** one place to improve how the team works, a safer merge, and instructions intended to be portable to Claude Code and Codex (not tested here). **What it costs:** building the update check, one small script, one settings file, and a reviewed PR for each update we choose to take.
 
 **When not to do step 3:** if the marketplace team will rarely change, or this will be its only serious user. Then keeping our four files, about 280 lines, is cheaper. Steps 1 and 2 are still worth doing.
 
@@ -38,7 +38,6 @@ M=<marketplace checkout at d117f87>; S="$TMPDIR/spectral-plane/T-0031"
 bash experiments/T-0031/merge-order.sh "$S"             # how layers merge
 bash experiments/T-0031/compare-shapes.sh "$M" "$S"     # each shape against today (about 3 minutes)
 bash experiments/T-0031/policy-overlaps.sh "$S"         # where policies could change today's access
-bash experiments/T-0031/check-update.test.sh "$M" "$S"  # the update check, with planted mistakes
 ```
 
 Limits: the API decides on the text it is given. In real use OpenCode first splits a shell command into parts, and that step wasn't exercised. No agent was run with the shared instructions, so their effect on quality is **untested**.
@@ -64,7 +63,7 @@ Consequences:
 - The model can be set in `opencode.jsonc` if the agent file doesn't name one.
 - A project skill replaces a global skill with the same ID. Our `work-contract` wins over the one installed globally.
 - **A `policies` deny beats an agent's allow.** Policies don't expand `~`: `read:~/x/*` silently does nothing. `read:*/x/*` works, but also matches inside projects. `read:{env:HOME}/x/*` matched the home folder and not a project inside it (tested on macOS with `/Users/…`, `/home/…` and `/root` paths).
-- **`{env:HOME}` needs a valid `HOME`.** If `HOME` is unset or empty, the policy becomes `read:/x/*`: it guards the root folder and not the home folder. Our ordinary `~` rules stay in place. In the same situation they still denied reads in the account's home folder, because OpenCode looks that folder up itself (tested with `HOME` unset and empty, on macOS). So the second lock is lost for home folders, and the first one held.
+- **`{env:HOME}` needs a valid `HOME`.** If `HOME` is unset or empty, the policy becomes `read:/x/*`: it guards the root folder and not the home folder. Our ordinary `~` rules stay in place. In the same situation they still denied reads in the account's home folder, because OpenCode looks that folder up itself (tested with `HOME` unset and empty, on macOS). So the second lock is lost for home folders, and the first one held. A `HOME` that names an existing but wrong folder would also point the policies at the wrong place, so checking that the folder exists isn't enough: compare it with the account's real home folder.
 - A session opened inside `.worktrees/T-NNNN/` loads the main checkout's configuration as well as the worktree's. `opencode debug agents` listed 236 reviewer rules there and 121 in the main checkout. Exact totals depend on the machine's setup; the near doubling is the point.
 
 The documentation agrees on append order, last match and policies ([agents](https://opencode.ai/docs/agents/), [permissions](https://opencode.ai/docs/permissions/), [policies](https://opencode.ai/docs/policies/); retrieved 2026-12-08). It doesn't state the order of rows 5 and 6, or what an empty body does.
@@ -186,7 +185,7 @@ Given a valid `HOME`, each policy deny copies an ordinary deny, so it should cha
 
 The 27 named cases in `policy-cases.txt` also behave as intended. They include a project's own `.wrangler` folder and a reviewer's comment containing `--admin`, which both stay allowed. This tests one example per pair and not every possible command, so the claim is: no other change in the cases we tested.
 
-An agent's allow can still beat the ordinary-only denies, as it can today. The update check below reports a new allow in the files it covers.
+An agent's allow can still beat the ordinary-only denies, as it can today. No automatic check reports a new allow, so a person has to read changes to the agent files.
 
 ### Per-agent rules (53)
 
@@ -211,29 +210,23 @@ An agent's allow can still beat the ordinary-only denies, as it can today. The u
 - **Worker:** edits to `opencode.json`, `CLAUDE.md`, `.claude/`, `.codex/` and `.engineering-team/`. Without these, a worker can add a *second* configuration file beside the protected one. That is a gap today.
 - **Not** the reviewer's "nothing outside the project". Our scratch folder is outside the project, and the reviewer uses it.
 
-### The check to run before any update
+### There is no automatic check for marketplace updates yet
 
-The check compares clean exports of two commits:
+Nothing today tells us automatically that an update leaves our rules as strict as before. We built a check in this task, and it was removed: in each of three review rounds it could be made to pass a change it should have stopped. It becomes its own task, with its own threat model, and must be finished before we take any marketplace instructions (section 9, step 3).
 
-```bash
-old=$(mktemp -d "$S/old.XXXXXX"); new=$(mktemp -d "$S/new.XXXXXX")
-bash experiments/T-0031/export-commit.sh origin/main "$old/tree"
-bash experiments/T-0031/export-commit.sh HEAD "$new/tree"
-bash experiments/T-0031/check-update.sh "$old/tree" "$new/tree" "$S"
-```
+### What the future check must handle
 
-It first refuses to run unless `HOME` is the absolute path of an existing folder other than `/`. Then:
+These are the ways the check was fooled, or would have been:
 
-1. **Sources.** In the project root it accepts `opencode.jsonc` with five known settings, and `agents/*.md`, `commands/` and `skills/` inside `.opencode/`. Other entries in `.opencode/` fail, which covers plugins and the older folder names, such as `agent/` and `mode/`, that [OpenCode still loads](https://opencode.ai/docs/migrate-v1/). These names fail wherever else they appear in the tree: `opencode.json*`, `.opencode`, `.claude` and `.agents`. So do `.git`, `.worktrees` and `node_modules`, which a clean export doesn't have. No folder is skipped. Symlinks in the configuration fail, as do `{file:…}` and `{env:…}` values other than `{env:HOME}`. One exception passes: a subfolder's `opencode.jsonc` that is the same on both sides and holds no rules, as in `experiments/T-0004`. A changed command or skill also fails, for a person to read.
-2. **Rules.** It loads both sides in the installed OpenCode. Each agent's new list must be the old list, in order, with nothing added except denies. Because the last match wins, such a list allows nothing the old one didn't. It also fails if instructions become empty, an agent appears or disappears, the default agent changes, or a policy is lost.
+- **Older folder names** that OpenCode still loads, such as `.opencode/agent/`.
+- **A second configuration file** beside the first: `opencode.json` next to `opencode.jsonc`.
+- **Folders skipped by name**, such as `.worktrees` and `node_modules`, with configuration inside.
+- **`export-ignore`**, which makes `git archive` leave out committed files.
+- **Checkout attributes**, such as `working-tree-encoding`, which change a file's content when Git writes it out. An untracked `.gitattributes` was enough.
+- **Symlinks with `core.symlinks=false`**, which Git writes out as ordinary files.
+- **An invalid `HOME`**, which points the home-folder policies at the root folder. Checking that `HOME` is an existing folder doesn't show that it is the right one.
 
-**What a pass covers:** the committed tree of that commit, opened at its root. Its loaded rules are at least as strict as the old commit's. **What is outside it:** untracked files, linked worktrees, parent folders, global and managed configuration, `AGENTS.md`, the wording of instructions, what a permitted command does, and the `HOME` of later sessions. To check a worktree's branch, export that branch. `opencode debug agents` shows globally installed agents.
-
-The export script reads the commit through git's index. `git archive` would leave out files that the commit marks `export-ignore`, so a commit could hide configuration from the check.
-
-Its test passes 44 cases. They include the recommended shape (pass), the proposed shape (fail), lost, moved and added rules, older-style agent files, a sibling `opencode.json`, configuration inside `.worktrees` and a nested `node_modules`, a file hidden with `export-ignore`, six invalid values of `HOME`, and this repository's own commit against itself (pass).
-
-A deliberate loosening of these rules fails too. That is intended: it is the founder's decision, and the output names the rule. The check needs OpenCode, which CI doesn't have. It would run locally for PRs that change agent configuration, and after an OpenCode upgrade along with `merge-order.sh`.
+One idea, **untested**: read the committed file contents and modes directly from Git, without writing the files out first.
 
 ## 6. Fixes worth making in the marketplace
 
@@ -264,10 +257,10 @@ In the migration plan (section 9), only step 5, the executive, waits for this ch
 
 | # | Decision | Recommendation |
 | --- | --- | --- |
-| 1 | Add a second, stronger lock: 57 policies copied from our rules, which all stay, plus the extra denies in section 5? | **Yes**, on computers where `HOME` is set correctly (section 2). Intended changes: a command starting with a forbidden program is blocked even if it mentions an allowed script; an edit in the App key folder is blocked even if its path matches something the agent may edit; and the extra denies. No other change in the cases we tested. See the example below |
-| 2 | Until then, keep the marketplace *agents* uninstalled on this computer? And hide its two global setup and resume skills in this project? | **Yes** to both |
+| 1 | Add a second, stronger lock: 57 policies copied from our rules, which all stay, plus the extra denies in section 5? | **Yes**, on computers where `HOME` is the account's real home folder (section 2). Intended changes: a command starting with a forbidden program is blocked even if it mentions an allowed script; an edit in the App key folder is blocked even if its path matches something the agent may edit; and the extra denies. No other change in the cases we tested. See the example below |
+| 2 | Keep the marketplace *agents* uninstalled on this computer, at least until the policies are in place? And hide its two global setup and resume skills in this project? | **Yes** to both |
 | 3 | Add the review gate, and make passing it a required step before an agent merges? | **Yes** |
-| 4 | Share the marketplace's instructions while keeping our permissions, starting with the architect? | **Yes, if you plan to keep improving the marketplace team.** Otherwise keep ours |
+| 4 | Share the marketplace's instructions while keeping our permissions, starting with the architect? | **Yes, but not yet, and only if you plan to keep improving the marketplace team.** It waits until a separate task has built an automatic check for marketplace updates. Otherwise keep ours |
 | 5 | Who makes the marketplace fixes? Our bot can't reach that repository | **You, or a separate session there**, starting with fixes 2 and 1 |
 
 **Decision 1, before and after.** Today `gh pr comment 1 --body "use scripts/agent-gh pr view"` is allowed, because it mentions our wrapper, and it would post as you. With the policies it is blocked. The reviewer's `scripts/agent-gh pr comment 1 --body "never use --admin"` posts as the bot, and is allowed before and after.
@@ -280,15 +273,15 @@ Each step is one PR and can be undone by reverting it. Steps that touch `.openco
 
 | Step | Change | Done when | Way back |
 | --- | --- | --- | --- |
-| 1 | **First confirm the precondition:** `HOME`, in the environment that starts OpenCode, is the absolute path of an existing folder other than `/`. Then policies, extra denies, hidden skills. Move `check-update.sh` and `export-commit.sh` to `scripts/` with their test | `GET /api/config` shows the home policies with the real home folder. The check passes and lists only the intended new denies, and `policy-overlaps.sh` passes | Revert; the ordinary rules never moved |
-| 2 | `review-gate`, with `reviewed_head` and `model` in `verification.md` for new tasks only. Require it in the merge step of `work/README.md` and the agents' instructions. An agent can still skip it unless CI runs it too | A changed file after review makes it fail; old tasks still lint; the merge step requires it | Revert |
-| 3 | `.engineering-team/config`, the build script and the pinned copy. Architect only | `check-update` reports identical rules, and one real architect task goes as well as before | Restore one file |
+| 1 | **First confirm the precondition:** `HOME`, in the environment that starts OpenCode, is the account's real home folder, not only a folder that exists. Then policies, extra denies, hidden skills | `policy-overlaps.sh` passes on the rules before the change, and the PR's policies are the ones it tested. `GET /api/config` shows the home policies with the real home folder. The extra denies and the rest of the diff are read by the reviewer; an automatic comparison of the whole configuration is open | Revert; the ordinary rules never moved |
+| 2 | `review-gate`, with `reviewed_head` and `model` in `verification.md` for new tasks only. Require it in the merge step of `work/README.md` and the agents' instructions. An agent can still skip it unless CI runs it too | The gate's own tests show that a changed file after review makes it fail; old tasks still lint; the merge step requires it. The reviewer reads the changes to the agents' instructions | Revert |
+| 3 | **Waits until a separate task has built the update check (section 5).** Then `.engineering-team/config`, the build script and the pinned copy. Architect only | That check passes, and one real architect task goes as well as before | Restore one file |
 | 4 | Worker and reviewer together | The same, over two or three tasks: no extra review rounds and no refused commands caused by the new text | Restore two files |
 | 5 | Executive, only after the records decision | A fresh session resumes correctly | Restore one file |
 
 **Stop after step 3** if the architect's "This project" section has to contradict the shared text, or grows to about half its length. That would show the instructions aren't really shared.
 
-**Cost to maintain (assumptions, not measurements).** The build script should be about 60 lines of Bash. An update is one PR: change the pinned commit, rebuild, run the check, read the text diff. Reading matters, because instructions from another repository guide our agents and the update check doesn't judge them. We choose when to update; skipping an update changes nothing here.
+**Cost to maintain (assumptions, not measurements).** The build script should be about 60 lines of Bash. The cost of the future update check isn't estimated. Once it exists, an update is one PR: change the pinned commit, rebuild, run the check, read the text diff. Reading matters, because instructions from another repository guide our agents, and a check of rules doesn't judge their wording. We choose when to update; skipping an update changes nothing here.
 
 ## 10. Not tested
 
