@@ -1,0 +1,138 @@
+tabs-allowed
+if grep -q "$(printf '[\t\r]')" "$f"; then
+if false; then
+header-unchecked
+[ "$(uncommented "$f" | awk '/^      - /{exit} {print}')" = "$(canonical_header)" ] ||
+true ||
+step-order-unchecked
+[ "${ids% }" = "$STEPS" ] || fail
+true || fail
+smoke-gate-not-required
+deploy_start | deploy | smoke)
+deploy_start | deploy)
+rollback-condition-unchecked
+printf '%s\n' "$block" | grep -qxF "        $ROLLBACK_IF" ||
+true ||
+rollback-command-unchecked
+grep -q 'run: scripts/deploy-rollback rollback ' ||
+grep -q 'run: ' ||
+continue-on-error-allowed
+grep -q 'continue-on-error'; then
+grep -q 'continue-on-errorX'; then
+failure-fn-allowed
+(always|failure)
+(always)
+deploy-start-wrangler-allowed
+grep -q wrangler; then fail "$f" "step 'deploy_start'
+grep -q wranglerX; then fail "$f" "step 'deploy_start'
+checkout-pin-unchecked
+grep -qxF '          ref: ${{ github.sha }}'
+grep -q ''
+or-masking-allowed
+grep -qE '\|\||set \+e|
+grep -qE 'set \+e|
+step-definition-unchecked
+[ "$block" = "$want" ] || fail
+true || fail
+budget-no-margin
+MARGIN_MINUTES=2
+MARGIN_MINUTES=0
+budget-ignores-rollback
+ || [ "$id" = rollback ]; then total
+; then total
+secrets-in-other-workflow
+for word in environment wrangler secrets deploy-rollback; do
+for word in environment wrangler deploy-rollback; do
+reusable-workflow-allowed
+grep -qE 'uses:.*\.github/'
+grep -qE 'uses:.*\.githubX/'
+workflow-run-allowed
+for word in pull_request_target workflow_run; do
+for word in pull_request_target; do
+u-escape-allowed
+([xuU][0-9a-fA-F]|
+([xU][0-9a-fA-F]|
+infra-guard-ignored
+"$HERE/infra-guard" --workflow "$1" 2>&1) || {
+"$HERE/infra-guard" --workflow "$1" 2>&1) || true || {
+missing-deploy-yml-allowed
+[ "$seen" -eq 1 ] || fail
+true || fail
+second-document-allowed
+jq -es 'length == 1 and (.[0] | type == "object")'
+jq -es 'length >= 1 and (.[0] | type == "object")'
+build-setting-allowed
+select(. == "build" or . == "routes"
+select(. == "routes"
+name-prefix-unchecked
+(.name | prefixed("name")),
+(.name | empty),
+preview-bucket-unchecked
+.preview_bucket_name | prefixed("R2 preview_bucket_name"))
+.preview_bucket_name | empty)
+name-flag-allowed
+DEV_FLAGS=' --port 
+DEV_FLAGS=' --name --port 
+unlisted-config-allowed
+if ! grep -qxF -- "$path" <<<"$files"; then
+if false; then
+rollback-pair-unchecked
+*deploy-rollback*)
+*deploy-rollbackX*)
+login-script-allowed
+|rollback|login|publish|
+|rollback|publish|
+quoted-wrangler-hidden
+bare=${value//[\"\'\\]/}
+bare=$value
+header-allowlist-unchecked
+if [[ " $HEADER_ALLOWLIST " != *" $target "* ]]; then
+if false; then
+header-backslash-allowed
+if grep -qF -- "$BACKSLASH" "$f"; then
+if false; then
+header-sibling-allowed
+[ ! -e "$sibling" ] || fail
+true || fail
+header-use-unchecked
+grep -q 'withSecurityHeaders' "$f" || return 0
+return 0
+first-import-unchecked
+if [ "$first" != "$FIRST_IMPORT" ]; then
+if false; then
+console-alias-unchecked
+ and .alias.console == $to'
+'
+console-word-allowed
+grep -qwF 'console' "$1"
+grep -qwF 'consoleX' "$1"
+site-setting-allowed
+select(. == "assets" or . == "site")
+select(. == "assets")
+asset-symlink-allowed
+if [ -L "$entry" ]; then
+if false; then
+html-asset-allowed
+*.map | LICENSE | NOTICE) ;;
+*.map | *.html | LICENSE | NOTICE) ;;
+asset-headers-unchecked
+canonical_asset_headers | cmp -s - "$VIEW_ASSETS/_headers" ||
+true ||
+sdk-header-case-sensitive
+if grep -qiF -- "$text" "$f"
+if grep -qF -- "$text" "$f"
+origin-prefix-only
+.[0].vars[$var] == $want'
+(.[0].vars[$var] | tostring | startswith($want))'
+dev-vars-suffix-allowed
+ | */.dev.vars.*)
+)
+toml-allowed
+*/wrangler.toml)
+*/wrangler.tomlX)
+no-config-allowed
+[ "$configs" -gt 0 ] || fail
+true || fail
+missing-header-module-allowed
+elif [ -e workers/view ]; then
+elif false; then
