@@ -47,6 +47,7 @@ The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools
 - The refusal (`invalid_request`) lists every missing one and the tags to add.
 - Publishing checks that each tag is there, not where: one non-blank copy anywhere counts. Tags in comments, and in the text of scripts, styles, `<noscript>`, `<textarea>` and the like, don't count, nor does the `<title>` of an SVG. Blank means only whitespace, including numeric references and `&nbsp;`.
 - `og:title` and `og:description` need `property=`; `description` needs `name=`. No maximum length: apps cut long text to fit.
+- **A page the parser can't finish reading is accepted.** The runtime's `HTMLRewriter` gives up on some markup, including a few valid things inside `<select>`; a page is refused only when all of it was read and a tag is missing or blank. Reading stops once all four are found.
 - This helps publishers; it is not a security control. A tag outside `<head>` publishes, but a preview app may not read it.
 - No `og:image` yet: the platform cannot host one for an artifact.
 
