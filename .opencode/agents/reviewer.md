@@ -53,6 +53,15 @@ permissions:
   - action: shell
     resource: "git restore*"
     effect: deny
+  - action: shell
+    resource: "git reset*"
+    effect: deny
+  - action: shell
+    resource: "git switch*"
+    effect: deny
+  - action: shell
+    resource: "git clean*"
+    effect: deny
   - action: notion_*
     resource: "*"
     effect: deny
