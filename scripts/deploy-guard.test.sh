@@ -7,8 +7,8 @@
 # it. Then the workers run the guard on the queue and only record what it did.
 # Last, this shell judges every queued case in order: each needs exactly one
 # well-formed result whose checksum matches, and the total must be
-# EXPECTED_CHECKS. This catches lost and damaged results, not a worker that
-# makes up a consistent one.
+# EXPECTED_CHECKS. This catches results that are lost, damaged or misfiled by
+# accident, not ones forged to be consistent.
 # GitHub expressions are matched literally.
 # shellcheck disable=SC2016
 set -u
@@ -91,7 +91,7 @@ drop_gate() { replace "$DEPLOY" "      - id: $1"$'\n'"$GATE"$'\n' "      - id: $
 
 kinds=()
 labels=()
-dirs=()
+entries=()
 wanted=()
 unwanted=()
 # The guard runs later, on the fixture as it is now. Leaving it keeps later
@@ -99,7 +99,7 @@ unwanted=()
 queue() { # queue KIND LABEL [MESSAGE [ABSENT]]
   kinds+=("$1")
   labels+=("$2")
-  dirs+=("$repo")
+  entries+=("${#entries[@]}:$repo") # unique, also when cases share a fixture
   wanted+=("${3-}")
   unwanted+=("${4-}")
   cd "$TMP/queued" || exit 1
@@ -110,19 +110,21 @@ passes() { queue passes "$1"; }
 # rejects LABEL MESSAGE [ABSENT]: the guard fails, says MESSAGE and not ABSENT.
 rejects() { queue rejects "$@"; }
 
-# checksum STATUS OUTPUT: what a worker records about a run, and the parent
-# compares with what it reads.
-checksum() { printf '%s\n%s' "$1" "$2" | cksum; }
+# checksum STATUS ENTRY <OUTPUT: what a worker records about the queue entry it
+# ran, and the parent recomputes for the case it judges, so that a result filed
+# under another case does not match.
+checksum() { { printf '%s\n%s\n' "$1" "$2"; cat; } | cksum; }
 
 # run_worker N: every workers-th case from N. It judges nothing. 125 means the
 # guard was never started. Its record is 'INDEX STATUS CRC SIZE'.
 run_worker() {
-  local i status output
+  local i entry status output
   for ((i = $1; i < ${#labels[@]}; i += workers)); do
-    output=$({ cd "${dirs[i]}" || exit 125; exec "$BASH" "$HERE/deploy-guard" .; } 2>&1)
+    entry=${entries[i]}
+    output=$({ cd "${entry#*:}" || exit 125; exec "$BASH" "$HERE/deploy-guard" .; } 2>&1)
     status=$?
     printf '%s' "$output" >"$TMP/out/$i"
-    echo "$i $status $(checksum "$status" "$output")" >>"$TMP/reports/$1"
+    echo "$i $status $(printf '%s' "$output" | checksum "$status" "$entry")" >>"$TMP/reports/$1"
   done
 }
 
@@ -149,7 +151,7 @@ judge() {
 }
 
 run_queued() {
-  local cpus w i status line pids=() reports=() statuses=() sums=()
+  local cpus w i status line report pids=() reports=() statuses=() sums=()
   # A whole record: a case number, an exit status from 0 to 255 and cksum's two
   # numbers, none zero-padded.
   local number='(0|[1-9][0-9]{0,9})'
@@ -172,7 +174,18 @@ run_queued() {
   trap - HUP INT TERM
 
   for w in "${!pids[@]}"; do
-    [ -f "$TMP/reports/$w" ] || continue
+    report=$TMP/reports/$w
+    [ -f "$report" ] || continue
+    # As bytes first: 'read' drops NULs, and a cut record has no newline.
+    out=''
+    # shellcheck disable=SC2094 # both sides only read the report
+    if ! LC_ALL=C tr -cd '0-9 \n' <"$report" | cmp -s - "$report"; then
+      not_ok "worker $w's report has bytes that no record has"
+      continue
+    elif [ -s "$report" ] && ! [ "$(tail -c 1 "$report" | wc -l)" -eq 1 ]; then
+      not_ok "worker $w left an unfinished record"
+      continue
+    fi
     while IFS= read -r line; do
       if [[ $line =~ $record ]]; then
         i=${BASH_REMATCH[1]}
@@ -183,10 +196,7 @@ run_queued() {
         out=$line
         not_ok "worker $w wrote a malformed record"
       fi
-    done <"$TMP/reports/$w"
-    # What is left over had no newline: it was cut off.
-    out=$line
-    [ -z "$line" ] || not_ok "worker $w left an unfinished record"
+    done <"$report"
   done
   for i in "${!reports[@]}"; do
     out=''
@@ -199,8 +209,8 @@ run_queued() {
       not_ok "${labels[i]}: ${reports[i]-0} results, expected 1"
     elif [ ! -f "$TMP/out/$i" ]; then
       not_ok "${labels[i]}: its output is missing"
-    elif [ "$(checksum "${statuses[i]}" "$out")" != "${sums[i]}" ]; then
-      not_ok "${labels[i]}: its status or output differs from what the worker recorded"
+    elif [ "$(checksum "${statuses[i]}" "${entries[i]}" <"$TMP/out/$i")" != "${sums[i]}" ]; then
+      not_ok "${labels[i]}: its result differs from what the worker recorded, or is another case's"
     else
       judge "$i" "${statuses[i]}"
     fi

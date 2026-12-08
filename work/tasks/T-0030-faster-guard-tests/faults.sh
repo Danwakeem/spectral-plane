@@ -90,8 +90,23 @@ output_is() {
 }
 cut_to() { output_is "dd if=\"\$f\" of=\"\$f.t\" bs=1 count=\$(($1)) 2>/dev/null && mv \"\$f.t\" \"\$f\""; }
 
-DIFFERS='its status or output differs from what the worker recorded'
+DIFFERS="its result differs from what the worker recorded, or is another case's"
+BYTES='report has bytes that no record has'
 loop='  for ((i = $1; i < ${#labels[@]}; i += workers)); do'
+
+# exchange GAP [T U]: two cases GAP apart swap their expected messages, so each
+# now fails unless it is given the other's result. The files out/$T and out/$U
+# hold their own results (default: $t and $u).
+exchange() {
+  printf '%s' 'at "ungated setup-node"; u=$((t + '"$1"'))
+  [ "${kinds[u]}" = rejects ] && [[ $(<"$TMP/out/'"${2:-\$t}"'") != *"${wanted[u]}"* && $(<"$TMP/out/'"${3:-\$u}"'") != *"${wanted[t]}"* ]] || exit 99
+  x=${wanted[t]}; wanted[t]=${wanted[u]}; wanted[u]=$x'
+}
+# Both results, whole and genuine, change places.
+SWAP='mv "$TMP/out/$t" "$TMP/out/x"; mv "$TMP/out/$u" "$TMP/out/$t"; mv "$TMP/out/x" "$TMP/out/$u"
+  for k in $(printf "%s\n" $((t % workers)) $((u % workers)) | sort -u); do
+    awk -v t="$t" -v u="$u" '\''$1 == t { $1 = u; print; next } $1 == u { $1 = t } { print }'\'' "$TMP/reports/$k" >"$TMP/reports/$k.t" && mv "$TMP/reports/$k.t" "$TMP/reports/$k"
+  done'
 
 # Each sets what it breaks; 'want' lines must all appear in the log.
 inject() {
@@ -105,21 +120,38 @@ inject() {
     violation-accepted) accepts_violation; want="FAIL: $V: guard passed a violation" ;;
     status-oversized) status_is 99999999999999999999999999; want="FAIL: $V: 0 results"$'\n''wrote a malformed record' ;;
     status-256) status_is 256; want="FAIL: $V: 0 results"$'\n''wrote a malformed record' ;;
-    status-negative) status_is -1; want="FAIL: $V: 0 results"$'\n''wrote a malformed record' ;;
+    status-negative) status_is -1; want="FAIL: $V: 0 results"$'\n'"$BYTES" ;;
     status-empty) status_is ''; want="FAIL: $V: 0 results"$'\n''wrote a malformed record' ;;
-    status-non-numeric) status_is nope; want="FAIL: $V: 0 results"$'\n''wrote a malformed record' ;;
+    status-non-numeric) status_is nope; want="FAIL: $V: 0 results"$'\n'"$BYTES" ;;
     status-zero-padded) status_is 01; want="FAIL: $V: 0 results"$'\n''wrote a malformed record' ;;
     status-changed) status_is 1; want="FAIL: $V: $DIFFERS" ;;
 
     record-missing) record_is 'next'; want="FAIL: $V: 0 results" ;;
     record-three-fields) record_is 'print $1, $2, $3; next'; want="FAIL: $V: 0 results"$'\n''wrote a malformed record' ;;
     record-extra-field) record_is '$0 = $0 " 7"'; want="FAIL: $V: 0 results"$'\n''wrote a malformed record' ;;
-    record-bad-checksum) record_is '$3 = "x"'; want="FAIL: $V: 0 results"$'\n''wrote a malformed record' ;;
+    record-bad-checksum) record_is '$3 = "x"'; want="FAIL: $V: 0 results"$'\n'"$BYTES" ;;
     record-duplicated) record_is 'print'; want="FAIL: $V: 2 results" ;;
     record-unfinished)
       after_workers 'printf "%s" "$(cat "$TMP/reports/2")" >"$TMP/reports/2"'
       want='FAIL: worker 2 left an unfinished record'$'\n'': 0 results, expected 1' ;;
-    record-stray-text) after_workers 'echo junk >>"$TMP/reports/0"'; want='FAIL: worker 0 wrote a malformed record' ;;
+    record-stray-text) after_workers 'echo junk >>"$TMP/reports/0"'; want="FAIL: worker 0's $BYTES" ;;
+    record-nul-inside) # in a good result: read would drop the NUL and accept it
+      after_workers 'at "another config with a second document"
+  while read -r a rest; do if [ "$a" = "$t" ]; then printf "%s\0 %s\n" "$a" "$rest"; else echo "$a $rest"; fi; done <"$r" >"$r.t" && mv "$r.t" "$r"'
+      want="FAIL: $V: 0 results"$'\n'"$BYTES" ;;
+    record-nul-tail) after_workers 'printf "\0" >>"$TMP/reports/0"'; want="FAIL: worker 0's $BYTES" ;;
+
+    expectations-exchanged) # what the swaps below start from
+      after_workers "$(exchange workers)"; want="FAIL: ungated setup-node: output lacks" ;;
+    swapped-one-worker) after_workers "$(exchange workers)"$'\n'"$SWAP"; want="FAIL: ungated setup-node: $DIFFERS" ;;
+    swapped-two-workers) after_workers "$(exchange 1)"$'\n'"$SWAP"; want="FAIL: ungated setup-node: $DIFFERS" ;;
+    misfiled-by-worker) # it runs the right fixtures and files them crosswise
+      in_suite '    printf '\''%s'\'' "$output" >"$TMP/out/$i"' '    local dest=$i
+    [ "${labels[i]}" != "ungated setup-node" ] || dest=$((i + workers))
+    [ "$i" -lt "$workers" ] || [ "${labels[i - workers]}" != "ungated setup-node" ] || dest=$((i - workers))
+    printf '\''%s'\'' "$output" >"$TMP/out/$dest"'
+      in_suite 'echo "$i $status ' 'echo "$dest $status '
+      after_workers "$(exchange workers '$u' '$t')"; want="FAIL: ungated setup-node: $DIFFERS" ;;
     record-blank-line) after_workers 'echo >>"$TMP/reports/0"'; want='FAIL: worker 0 wrote a malformed record' ;;
     record-unknown-case) after_workers 'echo "9999 0 1 1" >>"$TMP/reports/0"'; want='FAIL: a result for case 9999, which does not exist' ;;
 
@@ -133,6 +165,9 @@ inject() {
     output-half) cut_to 'size / 2'; want="FAIL: $B: $DIFFERS" ;;
     output-last-byte) cut_to 'size - 1'; want="FAIL: $B: $DIFFERS" ;;
     output-same-length) output_is 'new=$(sed "s/time budget/time bxdget/" "$f"); printf "%s" "$new" >"$f"; [ "$(wc -c <"$f")" -eq "$size" ] || exit 99'; want="FAIL: $B: $DIFFERS" ;;
+    # Added to a good result, bytes that $(...) drops.
+    output-nul-added) after_workers 'at "job limit 37 is within budget"; printf "\0" >>"$f"'; want="FAIL: $B: $DIFFERS" ;;
+    output-newline-added) after_workers 'at "job limit 37 is within budget"; echo >>"$f"'; want="FAIL: $B: $DIFFERS" ;;
     output-missing) output_is 'rm "$f"'; want="FAIL: $B: its output is missing" ;;
     output-of-pass-missing) after_workers 'at "unmodified copy"; rm "$f"'; want='FAIL: unmodified copy: its output is missing' ;;
 
@@ -148,7 +183,7 @@ inject() {
     worker-exit1) in_suite "$loop" "$loop"$'\n''    [ "$1" -ne 2 ] || [ "$i" -lt 500 ] || exit 1'; want='FAIL: worker 2 stopped early (exit 1)'$'\n'': 0 results, expected 1' ;;
     workers-all-return) in_suite "$loop" '  return 0'$'\n'"$loop"; want='FAIL: unmodified copy: 0 results, expected 1' ;;
     fixture-gone)
-      in_suite '  trap '\''kill' '  rm -rf "${dirs[41]}"'$'\n''  trap '\''kill'
+      in_suite '  trap '\''kill' '  rm -rf "${entries[41]#*:}"'$'\n''  trap '\''kill'
       want='the guard did not run to completion (exit 125)' ;;
     guard-signal)
       wrap_guard 'if grep -q spectral-y experiments/wrangler.json 2>/dev/null; then
@@ -168,6 +203,8 @@ real "$@"'
 all='control odd-bytes violation-accepted status-oversized status-256 status-negative status-empty
 status-non-numeric status-zero-padded status-changed record-missing record-three-fields record-extra-field
 record-bad-checksum record-duplicated record-unfinished record-stray-text record-blank-line record-unknown-case
+record-nul-inside record-nul-tail expectations-exchanged swapped-one-worker swapped-two-workers misfiled-by-worker
+output-nul-added output-newline-added
 forbidden-message output-first-line-only output-empty output-half output-last-byte output-same-length
 output-missing output-of-pass-missing wrong-message passing-case-fails worker-sigkill worker-sigterm
 worker-exit0 worker-exit1 workers-all-return fixture-gone guard-signal emptied-loop skipped-case extra-case
