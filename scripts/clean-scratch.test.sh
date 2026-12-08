@@ -3,7 +3,7 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 SCRIPT=${CLEAN_SCRATCH:-$HERE/clean-scratch}
-TMP=$(mktemp -d) || exit 1
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/clean-scratch.XXXXXX") && TMP=$(cd -P "$TMP" && pwd -P) || exit 1
 trap 'find "$TMP" -type d -exec chmod u+rwx {} \; ; rm -rf "$TMP"' EXIT
 pass=0 fail=0
 check() { # LABEL COMMAND...
@@ -38,6 +38,41 @@ check "a sibling task is kept" test -f "$TMP/t/spectral-plane/T-0002/file"
 check "a linked folder is kept, with its mode" mode "$TMP/outside/dir" 500
 check "a hard-linked file keeps its mode" mode "$TMP/outside/dir/file" 400
 check "a missing target is fine" run T-0001
+
+fresh
+chmod 000 "$TMP/t/spectral-plane/T-0001"
+check "removes a locked task folder" run T-0001
+check "the locked task folder is gone" gone "$TMP/t/spectral-plane/T-0001"
+
+fresh
+chmod 000 "$TMP/t/spectral-plane"
+locked_base() { ! run T-0001; }
+check "a locked base folder is an error, not 'nothing there'" locked_base
+chmod 700 "$TMP/t/spectral-plane"
+check "the task under a locked base folder is kept" test -f "$TMP/t/spectral-plane/T-0001/keep"
+
+fresh
+odd=$TMP/t/spectral-plane/T-0001
+touch "$odd/-rf" "$odd/a b" "$odd/"$'new\nline' "$odd/.hidden" "$odd/*"
+check "removes odd file names" run T-0001
+check "odd file names are gone" gone "$odd"
+check "a sibling survives odd file names" test -f "$TMP/t/spectral-plane/T-0002/file"
+
+# $(...) strips a final newline: "t\n" must not become "t".
+fresh
+mkdir -p "$TMP/t"$'\n'"/spectral-plane/T-0001"
+newline() { ! TMPDIR="$TMP/t"$'\n' "$BASH" "$SCRIPT" T-0001 >/dev/null 2>&1; }
+check "refuses a TMPDIR ending in a newline" newline
+ln -s "$TMP/t"$'\n' "$TMP/to-newline"
+linked_newline() { ! TMPDIR="$TMP/to-newline" "$BASH" "$SCRIPT" T-0001 >/dev/null 2>&1; }
+check "refuses a TMPDIR that resolves to one" linked_newline
+check "the folder without the newline is kept" test -f "$TMP/t/spectral-plane/T-0001/keep"
+relative() { ! (cd "$TMP" && TMPDIR=t "$BASH" "$SCRIPT" T-0001 >/dev/null 2>&1); }
+check "refuses a relative TMPDIR" relative
+
+touch "$TMP/t/spectral-plane/T-0004"
+check "refuses a file" refused T-0004
+check "the file is kept" test -f "$TMP/t/spectral-plane/T-0004"
 
 fresh
 for arg in '' . .. / T-1 T-00011 t-0001 T-0001/ T-0001/.. ../T-0001 'T-*' '*' "$TMP/outside" "$TMP/t/spectral-plane/T-0001" $'T-0001\n/'; do
