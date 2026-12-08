@@ -55,8 +55,8 @@ def chart(columns; top; unit; summary):
 
 # What a chat shows for a shared link.
 | "How Spectral Plane ships: review rounds, CI time and DORA" as $share_title
-| ("A reviewed change goes through a median of \($p.rounds_median) review rounds, and the latest CI run took \($now.s | dur). "
-   + "See where that time goes and how fast changes reach production, as of \($m.as_of | date) \($m.as_of[0:4]).") as $share
+| ("A reviewed change goes through a median of \($p.rounds_median) review rounds. "
+   + "On the main branch, the latest successful run of the automatic checks took \($now.s | dur) (as of \($m.as_of | date) \($m.as_of[0:4])).") as $share
 
 | "<!doctype html>
 <html lang=\"en\">
@@ -127,7 +127,7 @@ def chart(columns; top; unit; summary):
 <ul>
 <li><strong>Iterations:</strong> a pull request (PR, one proposed change) that gets reviewed typically goes through <strong>\($p.rounds_median) review rounds</strong> (the median; up to \($p.rounds_max)). Only \($p.first_pass) of \($p.reviewed) passed the first time.</li>
 <li><strong>CI time</strong> (the automatic checks run on each change): a run on <code>main</code> took <strong>\($c.first.s | dur) at first and \($now.s | dur) now</strong>. <strong>These are not the same checks.</strong> At first CI checked the task records, ran one test file and linted the shell scripts. Now it also tests the product, drives a browser, validates infrastructure and runs \($c.shell_files.now) test files for the repository’s own tooling. The code grew from \($c.first.total_lines | thousands) to \($now.total_lines | thousands) lines.</li>
-<li><strong>Where it goes:</strong> \(pct($now.shell; $now.s))% of the latest run is shell tests of repository tooling. One file, the <code>\($slowest.suite)</code> tests, is \(pct($slowest.s; $now.s))% of that run.</li>
+<li><strong>Where it goes:</strong> \(pct($now.shell; $now.s))% of the latest successful run on <code>main</code> is shell tests of repository tooling. One file, the <code>\($slowest.suite)</code> tests, is \(pct($slowest.s; $now.s))% of that run.</li>
 <li><strong>Delivery</strong>, over the \($o.days) days from the first release attempt (\($o.window_start | moment)): \($o.per_day) releases a day that passed the smoke test (an automatic check of the live service); a median of \($o.lead.median | mins) from first commit to live; \($o.failed) failed release of \($o.attempts_released). Only failures that test saw are counted.</li>
 </ul>
 </section>
@@ -164,7 +164,7 @@ def chart(columns; top; unit; summary):
         parts: [ ["a", .shell], ["b", .node], ["c", ([.s - .shell - .node, 0] | max)] ] }
       else { tip: "#\(.pr): no CI job, so no time", gap: true, parts: [] } end ];
   $top_s; ["\($top_s / 60) min", "\($top_s / 120) min"];
-  "CI time per merge, rising from \($c.first.s | dur) to \($now.s | dur)"))
+  "CI time per merge to main, rising from \($c.first.s | dur) to \($now.s | dur)"))
 \($xaxis)
 <h3>Lines of code after the same merges</h3>
 \(legend([["d", "product"], ["b", "product tests"], ["c", "scripts, CI and infrastructure"], ["a", "script tests"]]))
@@ -173,14 +173,14 @@ def chart(columns; top; unit; summary):
   $top_l; ["\($top_l / 1000)k", "\($top_l / 2000)k"];
   "Lines of code per merge, rising to \($now.total_lines | thousands)"))
 \($xaxis)
-<p>Today the product is <strong>\($now.lines.product | thousands) lines</strong>. The other \($not_product | thousands) are its tests (\($now.lines.product_tests | thousands)), the scripts that guard and operate the repository (\($now.lines.scripts | thousands)), their tests (\($now.lines.script_tests | thousands)) and CI and infrastructure files (\($now.lines.infra)). The latest run made \($now.checks | thousands) checks.</p>
+<p>Today the product is <strong>\($now.lines.product | thousands) lines</strong>. The other \($not_product | thousands) are its tests (\($now.lines.product_tests | thousands)), the scripts that guard and operate the repository (\($now.lines.scripts | thousands)), their tests (\($now.lines.script_tests | thousands)) and CI and infrastructure files (\($now.lines.infra)). The latest successful run on <code>main</code> made \($now.checks | thousands) checks.</p>
 
 <h3>What was added to CI</h3>
 <p>The first measured run (\($c.first.pr | pr)) checked the task records, ran one test file for that checker and linted the shell scripts. The table shows, from the first run with per-step logs onwards, which merges added kinds of work or test files. Existing test files also gained checks along the way.</p>
 \(table("Work added to CI"; ["Merge", "Added"];
   [ $c.added | to_entries[] | .key as $i | .value
     | [ (.pr | pr),
-        ([ (if $i == 0 then "first per-step log: " else empty end),
+        ([ (if $i == 0 then "baseline, much of it already running (first per-step log): " else empty end),
            ([ (.steps[] | sub("^[0-9]+ "; "") | "step “\(h)”"),
               (.vitest[] | "\(.n) \(.kind)"),
               (if (.files | length) > 0 then "test file\(if (.files | length) > 1 then "s" else "" end) \(.files | map("<code>\(h)</code>") | join(", "))" else empty end) ]
@@ -193,17 +193,17 @@ def chart(columns; top; unit; summary):
       "\(.from | dur) → \(.to | dur)", (.lines | thousands),
       "\(if .guard >= 0 then "+" else "" end)\(.guard) s", "\(if .node > 0 then "+\(.node)" elif .node < 0 then .node else 0 end) s" ] ]))
 
-<h3>Slowest shell test files in the latest run</h3>
+<h3>Slowest shell test files in the latest successful run on <code>main</code></h3>
 \(table("Slowest shell test files"; ["Test file", "Now", "Checks now", "First measured"];
   [ $c.latest_suites[0:6][] | [ "<code>\(.suite | h)</code>", "\(.s) s", .checks, "\(.first_s) s, \(.first_checks) checks" ] ]))
-<p class=\"dim\">The product tests (\($c.latest_vitest[0]) tests plus \($c.latest_vitest[1]) in a browser) take \($now.node | dur) of the run, including installing packages. Time per file is the gap between the lines each file prints in the log, so it is close rather than exact.</p>
+<p class=\"dim\">The product tests (\($c.latest_vitest[0]) tests plus \($c.latest_vitest[1]) in a browser) take \($now.node | dur) of that run on <code>main</code>, including installing packages. Time per file is the gap between the lines each file prints in the log, so it is close rather than exact.</p>
 <p>In total, \($c.jobs) CI jobs used about \($c.runner_minutes | thousands) minutes of GitHub’s machines. Of those, \($c.pull_request_minutes) minutes were spent on jobs triggered by pull requests; the rest on jobs triggered by pushes. \($c.jobs_failed) jobs failed (\($c.jobs_failed_on_abandoned) of them on a PR opened to fail on purpose). The minutes leave out \($c.cancelled) cancelled macOS jobs that never really ran.</p>
 
 <h2 id=\"dora\">The four DORA measures</h2>
 <p>DORA is a common set of four measures of how well software gets delivered. <strong>All four cover one window: \($o.days) days, from the first release attempt (\($o.window_start | moment)) to the snapshot (\($m.as_of | moment)).</strong> That is too little to rank against industry benchmarks, and this page does not try.</p>
 <div class=\"tiles\">
 \(tile("\($o.per_day) / day"; "Deployment frequency"; "\($o.releases_ok) release attempts passed the smoke test in \($o.days) days (\($o.distinct_commits) different commits). Documentation and tooling changes release too: only \($o.releases_with_worker_changes) of the \($o.releases_ok) changed what the product runs."))
-\(tile($o.lead.median | mins; "Lead time for changes"; "Median of the \($o.lead.n) PRs that went live in the window: first commit on the PR to a passing release that holds it. For the \($o.lead.workers_n) that changed the product: \($o.lead.workers_median | mins)."))
+\(tile($o.lead.median | mins; "Lead time for changes"; "Median of the \($o.lead.n) PRs merged since the release workflow was introduced (including the one that introduced it), all live in the window: first commit on the PR to a passing release that holds it. For the \($o.lead.workers_n) that changed the product: \($o.lead.workers_median | mins)."))
 \(tile("\($o.failure_rate)%"; "Change failure rate"; "\($o.failed) of the \($o.attempts_released) release attempts in the window failed its smoke test. Problems the smoke test missed are not counted."))
 \(tile("\($o.recovery[0].job_seconds) s"; "Failed release recovery"; "One case only. This is the whole job: release, failed test and automatic rollback. The change itself went live \($o.recovery[0].until_next_good | mins) later."))
 </div>

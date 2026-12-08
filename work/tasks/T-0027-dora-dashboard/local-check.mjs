@@ -72,6 +72,7 @@ try {
       assert.equal(seen.gaps, 1, "the merge without a CI job is not drawn as a gap");
       assert.ok(seen.share["og:title"]);
       assert.equal(seen.share["og:description"], seen.share.description);
+      assert.match(seen.share.description, /On the main branch, the latest successful run/);
       assert.deepEqual([seen.share["og:type"], seen.share["twitter:card"]], ["website", "summary"]);
       assert.deepEqual(["og:image", "og:url", "twitter:image"].filter((k) => k in seen.share), []);
       console.log(`${name} ${width}px ${colorScheme}: no errors, 1 request, no sideways scroll, ${seen.bars} chart segments, ${seen.scrolling} table(s) scroll in their box, ${ignored.length} expected webrtc message(s)`);

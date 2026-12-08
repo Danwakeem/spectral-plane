@@ -90,6 +90,8 @@ Also: plain words for PR, CI, DORA, median and smoke test; verdict marks read as
 
 **Added at the founder's request (relayed by the executive):** link-preview tags in the page head (`description`, `og:title`, `og:description`, `og:type`, `twitter:card`; no image or `og:url`). The numbers in the description come from the same `metrics.jq` values as the page. `local-check.mjs` asserts the tags; how a chat app actually renders them is not tested, since nothing is published.
 
+**Review round 2 (one blocker).** The share description gave the CI time without saying it was a run on `main`. Both description tags now say so, in two sentences, and every mention of the "latest run" in the page body says `main` too. Also taken: the first row of the "added to CI" table is marked as a baseline, and the lead-time card says which PRs count. Same snapshot; no number changed.
+
 **Data.** Same cutoff. The snapshot gained one field, `main[].files_id` (a fingerprint of the measured folders, from local git), so that "unchanged files" is checked rather than inferred from line counts. I re-ran `collect.sh` against my cached API answers: no new GitHub data, and nothing else in `data.json` changed.
 
 ## Experience report
@@ -135,7 +137,7 @@ Also: plain words for PR, CI, DORA, median and smoke test; verdict marks read as
 
 Not decisions.
 
-1. Look at `deploy-guard.test.sh`: it is nearly half of the latest CI run.
+1. Look at `deploy-guard.test.sh`: it is nearly half of the latest CI run on `main`.
 2. Consider whether CI needs both the `push` and `pull_request` triggers on PR branches. They are not strictly duplicates: the pull request run checks the merge with `main`.
 3. Give review verdicts a fixed first line (for example `Verdict: fail, round 2`).
 4. Make the publish check's error name the text it matched.
