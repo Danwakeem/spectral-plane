@@ -2,11 +2,8 @@
 // (FDN-028). The platform injects nothing into artifacts, so publishing requires
 // the publisher to have written it. A help to publishers, not a security control.
 //
-// The HTML is tokenized by the runtime's HTMLRewriter, so comments and the text
-// of scripts, styles and titles are never read as tags. It builds no tree, so
-// where the head ends is decided here, as the HTML parser does: at the first
-// element or text that cannot be in a head. A meta after </head> but before any
-// of those is still moved into the head by a browser, and counts.
+// Each tag counts wherever it is. The runtime's HTMLRewriter never reads tags in
+// comments or in the text of scripts, styles and other raw-text elements.
 // No maximum lengths: apps cut long text to fit, each differently, and the whole
 // page is already capped.
 
@@ -30,94 +27,52 @@ const REQUIRED = [
 /** The documented example: every required tag. */
 export const SHARE_METADATA_EXAMPLE = REQUIRED.map(([, , example]) => example).join("\n");
 
-const IN_HEAD = new Set(
-  "html head base basefont bgsound link meta title style script noscript noframes template".split(" "),
-);
-/** Of those, the ones with content of their own: nothing in it is the head's. */
-const HAS_CONTENT = new Set("title style script noscript noframes template".split(" "));
+// Whether a whole value says anything; "&nbsp;" is a space that sdk.ts has no need to know.
+const blank = (raw: string) => dereferenced(raw.replace(/&nbsp;?/g, " ")).trim() === "";
 
-// Character references, including the spaces that sdk.ts has no need to know.
-const read = (raw: string) => dereferenced(raw.replace(/&(?:nbsp;?|(?:NonBreakingSpace|ensp|emsp|thinsp);)/g, " "));
-
-const PIECE = 4096;
-
-/** The first of each required thing the head has, as the text a reader sees. */
-async function inHead(html: string): Promise<Map<string, string>> {
-  const found = new Map<string, string>();
-  const record = (key: string, value: string) => found.has(key) || found.set(key, value);
-  let ended = false;
-  let depth = 0;
-  let title: string | null = null;
+/** The required things the page has with something in them. */
+async function present(html: string): Promise<Set<string>> {
+  const found = new Set<string>();
+  const titles: string[] = [];
+  let collecting = false;
   const rewriter = new HTMLRewriter()
-    .on("*", {
+    .on("title", {
       element(element) {
-        if (ended) return;
-        const tag = element.tagName.toLowerCase();
-        if (depth === 0) {
-          if (!IN_HEAD.has(tag)) {
-            ended = true;
-            return;
-          }
-          if (tag === "meta") {
-            for (const attribute of ["name", "property"]) {
-              const value = element.getAttribute(attribute);
-              if (value !== null) {
-                record(`${attribute}=${read(value).toLowerCase()}`, read(element.getAttribute("content") ?? ""));
-              }
-            }
-          }
-          if (tag === "title") title = "";
-        }
-        if (HAS_CONTENT.has(tag)) {
-          depth++;
-          element.onEndTag(() => {
-            depth--;
-            if (tag === "title" && title !== null) {
-              record("title", read(title));
-              title = null;
-            }
-          });
-        }
+        // An SVG's <title> names a drawing, not the page.
+        collecting = element.namespaceURI === "http://www.w3.org/1999/xhtml";
+        if (collecting) titles.push("");
+      },
+      text({ text }) {
+        if (collecting) titles[titles.length - 1] += text;
       },
     })
-    .onDocument({
-      text({ text }) {
-        if (ended) return;
-        if (title !== null) title += text;
-        // Anything but ASCII whitespace ends a head; "&nbsp;" is not that.
-        else if (depth === 0 && !/^[\t\n\f\r ]*$/.test(dereferenced(text))) ended = true;
+    .on("meta", {
+      element(element) {
+        if (blank(element.getAttribute("content") ?? "")) return;
+        for (const attribute of ["name", "property"]) {
+          const value = element.getAttribute(attribute);
+          if (value !== null) found.add(`${attribute}=${dereferenced(value).toLowerCase()}`);
+        }
       },
     });
-  // Fed in pieces, and no further than the head: a handler call for every element
-  // of a large page would cost far more than the rest of publishing. (The encoder
-  // keeps a byte order mark; the rewriter must not see one, as it is not text.)
-  const bytes = new TextEncoder().encode(html);
-  let sent = html.charCodeAt(0) === 0xfeff ? 3 : 0;
-  const source = new ReadableStream({
-    pull(controller) {
-      if (ended || sent >= bytes.length) controller.close();
-      else controller.enqueue(bytes.slice(sent, (sent += PIECE)));
-    },
-  });
   try {
-    await rewriter.transform(new Response(source)).arrayBuffer();
+    await rewriter.transform(new Response(html)).arrayBuffer();
   } catch {
-    // HTMLRewriter gives up on markup it cannot tokenize without a tree (such as
-    // <select><xmp>). That is body markup: judge what was read up to there.
+    // HTMLRewriter gives up on a little invalid markup (such as <select><xmp>):
+    // judge what was read up to there.
   }
-  // A <title> never closed takes the rest of the document with it.
-  if (title !== null) record("title", read(title));
+  if (titles.some((title) => !blank(title))) found.add("title");
   return found;
 }
 
 /** Why publishing must be refused for the page's share metadata, or null. */
 export async function shareMetadataRefusal(html: string): Promise<string | null> {
-  const found = await inHead(html);
-  const missing = REQUIRED.filter(([key]) => !found.get(key)?.trim());
+  const found = await present(html);
+  const missing = REQUIRED.filter(([key]) => !found.has(key));
   if (missing.length === 0) return null;
   return (
     "html lacks share metadata, which makes the preview when its link is shared. " +
-    `Missing or empty in <head>: ${missing.map(([, name]) => name).join(", ")}. ` +
-    `Add inside <head>, with your own text:\n${missing.map(([, , example]) => example).join("\n")}`
+    `Missing or blank: ${missing.map(([, name]) => name).join(", ")}. ` +
+    `Add or fill in these tags in <head>, with your own text:\n${missing.map(([, , example]) => example).join("\n")}`
   );
 }

@@ -1,6 +1,7 @@
 // Publishing requires share metadata (FDN-028), the same over HTTP and MCP.
 import { SHARE_METADATA_EXAMPLE } from "@spectral/core";
 import { beforeAll, describe, expect, it } from "vitest";
+import { shareMetadataRefusal } from "../../../packages/core/src/share-metadata";
 import { count, httpPublish, migrate, rpc, tool } from "./helpers";
 
 beforeAll(migrate);
@@ -15,26 +16,26 @@ type Name = keyof typeof TAGS;
 const NAMES = Object.keys(TAGS) as Name[];
 const ALL = Object.values(TAGS).join("");
 
-/** A whole document whose head has every tag but `name`, which `where` places. */
-function without(name: Name, where: { head?: string; body?: string } = {}) {
+/** A whole document with every tag but `name`, plus `extra` in its head. */
+function without(name: Name, extra = "") {
   const head = NAMES.filter((n) => n !== name).map((n) => TAGS[n]).join("\n");
-  return `<!doctype html><html><head>${head}\n${where.head ?? ""}</head><body><p>x</p>${where.body ?? ""}</body></html>`;
+  return `<!doctype html><html><head>${head}\n${extra}</head><body><p>x</p></body></html>`;
 }
 
-const empty = (name: Name, value: string) =>
+const valued = (name: Name, value: string) =>
   name === "<title>" ? `<title>${value}</title>` : TAGS[name].replace(/content="[^"]*"/, `content="${value}"`);
 
-const PLACES: [string, (name: Name) => string][] = [
+const NOT_COUNTED: [string, (name: Name) => string][] = [
   ["missing", (n) => without(n)],
-  ["empty", (n) => without(n, { head: empty(n, "") })],
-  ["only blanks", (n) => without(n, { head: empty(n, " \n\t ") })],
-  ["only blank character references", (n) => without(n, { head: empty(n, "&#32;&nbsp;&#xA0;&Tab;&nbsp") })],
-  ["only in a comment", (n) => without(n, { head: `<!-- ${TAGS[n]} -->` })],
-  ["only in a script", (n) => without(n, { head: `<script>const tag = '${TAGS[n]}';</script>` })],
-  ["only in a style", (n) => without(n, { head: `<style>/* ${TAGS[n]} */</style>` })],
-  ["only in a template", (n) => without(n, { head: `<template>${TAGS[n]}</template>` })],
-  ["only in a noscript", (n) => without(n, { head: `<noscript>${TAGS[n]}</noscript>` })],
-  ["only in the body", (n) => without(n, { body: TAGS[n] })],
+  ["empty", (n) => without(n, valued(n, ""))],
+  ["only blanks", (n) => without(n, valued(n, " \n\t "))],
+  ["only blank character references", (n) => without(n, valued(n, "&#32;&nbsp;&#xA0;&#9;&Tab;&nbsp"))],
+  ["only blank copies", (n) => without(n, valued(n, "") + valued(n, " "))],
+  ["only in a comment", (n) => without(n, `<!-- ${TAGS[n]} -->`)],
+  ["only in a script", (n) => without(n, `<script>const tag = '${TAGS[n]}';</script>`)],
+  ["only in a style", (n) => without(n, `<style>/* ${TAGS[n]} */</style>`)],
+  ["only in a noscript", (n) => without(n, `<noscript>${TAGS[n]}</noscript>`)],
+  ["only in a textarea", (n) => without(n, `</head><body><textarea>${TAGS[n]}</textarea>`)],
 ];
 
 async function both(html: string) {
@@ -45,6 +46,8 @@ async function both(html: string) {
   return { status: response.status, viaHttp, viaMcp };
 }
 
+const SHOWN = "Add or fill in these tags in <head>, with your own text:\n";
+
 async function refused(html: string, missing: Name[]) {
   const before = await count("artifacts");
   const { status, viaHttp, viaMcp } = await both(html);
@@ -53,8 +56,8 @@ async function refused(html: string, missing: Name[]) {
   expect(viaMcp.isError).toBe(true);
   expect(viaMcp.structuredContent).toEqual(viaHttp);
   // Exactly the missing ones are listed, and each is shown as a tag to add.
-  const [listed, shown] = viaHttp.error.message.split("Add inside <head>, with your own text:\n");
-  expect(listed).toContain(`Missing or empty in <head>: ${missing.join(", ")}. `);
+  const [listed, shown] = viaHttp.error.message.split(SHOWN);
+  expect(listed).toContain(`Missing or blank: ${missing.join(", ")}. `);
   expect(shown.split("\n")).toHaveLength(missing.length);
   for (const name of missing) expect(shown).toContain(name.slice(0, -1));
   expect(await count("artifacts")).toBe(before);
@@ -67,8 +70,15 @@ async function accepted(html: string) {
 }
 
 describe.each(NAMES)("%s", (name) => {
-  it.each(PLACES)("is refused when %s", async (_where, page) => {
+  it.each(NOT_COUNTED)("is refused when %s", async (_where, page) => {
     await refused(page(name), [name]);
+  });
+
+  it("counts wherever else it is, and one copy with something in it is enough", async () => {
+    await accepted(without(name, `</head><body><p>x</p>${TAGS[name]}`));
+    await accepted(without(name, `<template>${TAGS[name]}</template>`));
+    await accepted(without(name, valued(name, "") + TAGS[name]));
+    await accepted(without(name, TAGS[name] + valued(name, "")));
   });
 });
 
@@ -79,17 +89,19 @@ describe("refusals", () => {
   });
 
   it.each<[string, string, Name[]]>([
-    ["tags after text has started the body", `Hello ${ALL}`, NAMES],
-    ["tags after an element that cannot be in a head", `<head><div></div>${ALL}</head>`, NAMES],
-    ["tags after a non-breaking space, which is text", `<head>&nbsp;${ALL}`, NAMES],
-    ["an SVG title in the body", `${ALL.replace(TAGS["<title>"], "")}<body><svg><title>icon</title></svg>`, ["<title>"]],
-    ["an empty first title before a full one", `<title></title>${ALL}`, ["<title>"]],
+    ["only SVG titles", `${ALL.replace(TAGS["<title>"], "")}<svg><title>icon</title><g><title>part</title></g></svg>`, ["<title>"]],
     ["og: tags written with name=", ALL.replaceAll("property=", "name="), ['<meta property="og:title">', '<meta property="og:description">']],
-    ["content in another attribute", `${ALL.replaceAll("content=", "value=")}`, NAMES.slice(1)],
+    ["content in another attribute", ALL.replaceAll("content=", "value="), NAMES.slice(1)],
     ["an unclosed comment before the tags", `<!-- ${ALL}`, NAMES],
     ["an unclosed title, which swallows the rest", `<title>T ${ALL.replace(TAGS["<title>"], "")}`, NAMES.slice(1)],
   ])("refuses %s", async (_what, html, missing) => {
     await refused(html, missing);
+  });
+
+  it("is repaired by adding the tags it shows, even beside blank ones", async () => {
+    const blank = `<title> </title>${NAMES.slice(1).map((n) => valued(n, "")).join("")}`;
+    const { viaHttp } = await both(blank);
+    await accepted(blank + viaHttp.error.message.split(SHOWN)[1]);
   });
 });
 
@@ -105,7 +117,6 @@ describe("ordinary valid HTML is accepted", () => {
   it.each<[string, string]>([
     ["a whole document", PAGE],
     ["no html, head or body tags", `<!doctype html>${ALL}<p>x</p>`],
-    ["only the tags", ALL],
     [
       "content first, single quotes, no quotes, self-closing",
       `<title>T</title><meta content='D' name=description /><meta content=OT property=og:title><meta content="OD" property='og:description'/>`,
@@ -119,42 +130,52 @@ describe("ordinary valid HTML is accepted", () => {
       `<title>&amp;</title><meta name="descr&#105;ption" content="&quot;D&quot;"><meta property="og&colon;title" content="&#x1FA90;"><meta property="og&#58;description" content="caf&eacute;">`,
     ],
     ["multibyte text", ALL.replaceAll(/>T<|"D"|"OT"|"OD"/g, (m) => (m === ">T<" ? ">🪐<" : '"é 🪐"'))],
-    ["a byte order mark", `\uFEFF${PAGE}`],
+    ["a byte order mark", String.fromCharCode(0xfeff) + PAGE],
     ["CRLF line endings", PAGE.replaceAll("\n", "\r\n")],
-    ["a comment before the doctype", `<!-- made by a tool -->\n${PAGE}`],
-    [
-      "other head elements around the tags",
-      `<head><meta charset=utf-8><base target=_blank><link rel=icon href="data:,"><style>p > a { color: red }</style><script>if (1 < 2) document.title = "</p>";</script><noscript><link rel=stylesheet href="data:,"></noscript><template><div>x</div></template>${ALL}</head>`,
-    ],
-    ["tags between </head> and <body>, where a browser moves them into the head", `<html><head></head>${ALL}<body></body></html>`],
     ["markup in the title, which is text there", ALL.replace(">T<", "><b>T</b><")],
+    ["a title after an SVG's own", `<svg><title>icon</title></svg><svg/>${ALL}`],
     ["long values", ALL.replace('"D"', `"${"d".repeat(5000)}"`)],
-    ["duplicates after the first", `${ALL}<meta name="description" content="">`],
-    ["markup a streaming parser finds ambiguous", `${ALL}<body><select><xmp></xmp></select><table><svg><style></style></svg></table>`],
-    ["a large page", `${ALL}${"<i>x</i>".repeat(100_000)}`],
+    ...["title", "style", "script"].map((tag): [string, string] => [
+      `a self-closing SVG <${tag}/> in a head template`,
+      `<!doctype html><html><head><template><svg><${tag}/></svg></template>${ALL}</head><body></body></html>`,
+    ]),
+    ["markup a streaming parser gives up on, after the tags", `${ALL}<body><select><xmp></xmp></select>`],
   ])("accepts %s", async (_what, html) => {
     await accepted(html);
   });
+
+  // 4096 bytes in: where a reference split between two reads once mattered.
+  it.each(["&#32;", "&#x20;", "&Tab;", "&NewLine;", "&nbsp;"])(
+    "accepts %s at every offset around 4 KiB",
+    async (reference) => {
+      for (let at = 4096 - reference.length; at <= 4097; at++) {
+        const doctype = "<!doctype html>\n";
+        const before = doctype + " ".repeat(at - doctype.length) + reference;
+        const inTitle = `<!--${"x".repeat(at - 14)}--><title>${reference}T</title>`;
+        for (const html of [before + ALL, inTitle + ALL.replace(TAGS["<title>"], "")]) {
+          expect(await shareMetadataRefusal(html), `${reference} at ${at}`).toBeNull();
+        }
+      }
+    },
+  );
 });
 
-// The head is fed to the parser in 4096-byte pieces.
-describe("a head longer than one piece", () => {
-  it("accepts metadata after a large inline style", async () => {
-    await accepted(`<head><style>${"a{}".repeat(100_000)}</style>${ALL}</head>`);
-  });
+// Generous: these take tens of milliseconds, and a JavaScript call for every
+// element of such a page takes over a second.
+describe("the check is quick on a page near the size limit", () => {
+  const MANY = "<i>x</i>".repeat(130_000);
 
-  it("accepts metadata split at every point between two pieces", async () => {
-    const tags = `<title>é &amp; 🪐</title>${ALL.replace(TAGS["<title>"], "").replace('"D"', '"&#x1FA90;"')}`;
-    const length = new TextEncoder().encode(tags).byteLength;
-    for (let before = 4096 - length; before <= 4096; before++) {
-      const html = `<!--${"x".repeat(before - 7)}-->${tags}`;
-      const response = await httpPublish({ title: "split", html });
-      expect(response.status, `${before} bytes before`).toBe(201);
-    }
-  }, 30_000);
-
-  it("still refuses what is only in the body, far past the first piece", async () => {
-    await refused(`<head>${TAGS["<title>"]}</head><body>${"<p>x</p>".repeat(2000)}${ALL}`, NAMES.slice(1));
+  it.each<[string, string]>([
+    ["many small elements", ALL + MANY],
+    ["many small elements before the tags", MANY + ALL],
+    ["a huge template", `<head><template>${MANY}</template>${ALL}</head>`],
+  ])("with %s", async (_what, html) => {
+    // workerd's clock moves only across I/O or a timer.
+    await scheduler.wait(1);
+    const from = Date.now();
+    expect(await shareMetadataRefusal(html)).toBeNull();
+    await scheduler.wait(1);
+    expect(Date.now() - from).toBeLessThan(500);
   });
 });
 

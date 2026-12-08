@@ -164,8 +164,8 @@ CREATE TABLE links     (link_hash TEXT PRIMARY KEY, artifact_id TEXT NOT NULL RE
 - **Lookup:** unknown, revoked and malformed ids all return the same 404 (§1.5 invariant).
 - **Headers:** `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow` and `Cache-Control: no-store, no-transform` keep links out of referrers, indexes and shared caches.
 - **Link previews (FDN-028, T-0028):**
-  - **Publish rule:** the head of the published HTML must have a non-empty `<title>`, `<meta name="description">`, `<meta property="og:title">` and `<meta property="og:description">`. The core refuses a page without them, over HTTP and MCP. The publisher writes them: the platform still injects nothing (decision 7). It helps publishers and is not a security control.
-  - **robots.txt:** the bots below may fetch `/a/` and nothing else. Everyone else stays disallowed, and `X-Robots-Tag` is unchanged. A shared link's page is fetched by the app it was shared in; the link stays unguessable.
+  - **Publish rule:** the published HTML must have a non-blank `<title>`, `<meta name="description">`, `<meta property="og:title">` and `<meta property="og:description">`. One non-blank copy of each anywhere is enough: tags in comments, in raw text such as scripts and styles, and an SVG's `<title>` don't count. Position is not checked, because deciding where the head ends without a document tree refused valid pages and was slow; authors are told to put the tags in `<head>`. The core refuses a page without them, over HTTP and MCP. The publisher writes them: the platform still injects nothing (decision 7). It helps publishers and is not a security control.
+  - **robots.txt:** the bots below may fetch `/a/` and nothing else. Everyone else stays disallowed, and `X-Robots-Tag` is unchanged (every response but the vendored SDK files has it). A shared link's page is fetched by the app it was shared in; the link stays unguessable.
 
     | Token | What the bot's operator documents (retrieved 2026-12-07) |
     | --- | --- |

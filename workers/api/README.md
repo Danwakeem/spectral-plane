@@ -35,7 +35,7 @@ The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools
 - Request bodies are capped at 6 MiB + 64 KiB (the largest valid `html`, fully JSON-escaped, plus room). A body padded beyond that is `too_large` even if its fields are valid.
 - No response carries `Access-Control-*` or `Set-Cookie`.
 
-**Share metadata.** A page needs these four in its head, each non-empty after trimming, so that a shared link previews with a title and description. The platform injects nothing into artifacts, so write them yourself, early in the document (WhatsApp [reads only the first 300 KB](https://developers.facebook.com/docs/whatsapp/link-previews)):
+**Share metadata.** A page needs these four, each non-blank, so that a shared link previews with a title and description. The platform injects nothing into artifacts, so write them yourself. They belong in `<head>`, early in the document (WhatsApp [reads only the first 300 KB](https://developers.facebook.com/docs/whatsapp/link-previews)):
 
 ```html
 <title>Q3 launch plan</title>
@@ -45,9 +45,9 @@ The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools
 ```
 
 - The refusal (`invalid_request`) lists every missing one and the tags to add.
-- Read as a browser reads it: tags in comments, scripts, styles, `<template>`, `<noscript>` or the body don't count, and the first of each is the one judged.
+- Publishing checks that each tag is there, not where: one non-blank copy anywhere counts. Tags in comments, and in the text of scripts, styles, `<noscript>`, `<textarea>` and the like, don't count, nor does the `<title>` of an SVG. Blank means only whitespace, including numeric references and `&nbsp;`.
 - `og:title` and `og:description` need `property=`; `description` needs `name=`. No maximum length: apps cut long text to fit.
-- This helps publishers; it is not a security control. A stray end tag such as `</body>` inside the head is not noticed.
+- This helps publishers; it is not a security control. A tag outside `<head>` publishes, but a preview app may not read it.
 - No `og:image` yet: the platform cannot host one for an artifact.
 
 **Publishing as an agent.** Agents publish with `scripts/agent-publish`, so the key never enters their context:

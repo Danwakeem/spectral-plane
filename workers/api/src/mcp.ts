@@ -35,8 +35,8 @@ function server(request: Request, env: Env): McpServer {
     {
       description:
         "Publish a single-file HTML artifact. Returns its viewUrl once; it cannot be retrieved later. " +
-        "The html must have share metadata, for the preview when the link is shared: a non-empty title, " +
-        "description, og:title and og:description inside <head>, early in the document. For example:\n" +
+        "The html must have share metadata, for the preview when the link is shared: a non-blank title, " +
+        "description, og:title and og:description. Put them in <head>, early in the document. For example:\n" +
         SHARE_METADATA_EXAMPLE,
       inputSchema: advertised({
         title: "1 to 200 characters",
