@@ -7,7 +7,7 @@ Two worker sessions: the first wrote the change and checkpointed it, the second 
 
 ## Summary
 
-`scripts/deploy-guard.test.sh` now runs its guard calls in parallel. On a 14-CPU Mac it takes 53 to 56 s, down from 260 s, with 535 passed and 0 failed both times. `scripts/deploy-guard` is unchanged. CI timings are below.
+`scripts/deploy-guard.test.sh` now runs its guard calls in parallel. On a 14-CPU Mac it takes 53 to 56 s, down from 260 s, with 535 passed and 0 failed both times. `scripts/deploy-guard` is unchanged. **In CI the suite takes a median 113.5 s against 235 s before, which misses the 60% target;** see "CI timings" for the numbers and a proposal.
 
 ## Baseline
 
@@ -77,7 +77,7 @@ Two cases needed small edits:
 
 | # | State |
 | --- | --- |
-| 1. 60% faster in CI | See "CI timings" |
+| 1. 60% faster in CI | **Not met:** about 50 to 58%. See "CI timings" |
 | 2. Every case still runs | 535 checks before and after; ordered labels match, with one expected added line |
 | 3. Equivalence | Not required, as the guard is unchanged. Done anyway for the fixtures |
 | 4. At least 30 planted defects | 38 valid defects, each caught by both suites |
@@ -225,7 +225,54 @@ ci-local: PASS
 
 ## CI timings
 
-Not yet recorded.
+**Criterion 1 is not met: the cut is about 50 to 58%, short of 60%.**
+
+The runners have 4 CPUs (`running 533 cases, 4 at a time (4 CPUs)`). "Other suites" is the time between the summary lines of all the other shell suites in the same log. They are unchanged, so they show how fast that runner was.
+
+New suite:
+
+| Run | Head | Event | deploy-guard | Other suites | Ratio |
+| --- | --- | --- | --- | --- | --- |
+| 48070789573 | `cd48181` | push | 83.1 s | 107.8 s | 0.77 |
+| 48149783927 | `027f7a4` | push | 113.5 s | 131.1 s | 0.87 |
+| 48149794105 | `027f7a4` | pull_request | 115.1 s | 139.2 s | 0.83 |
+
+Old suite, from other branches and `main` on the same afternoon:
+
+| Run | deploy-guard | Other suites | Ratio |
+| --- | --- | --- | --- |
+| 48146673163 | 214.3 s | 109.9 s | 1.95 |
+| 48146666878 | 161.2 s | 87.1 s | 1.85 |
+| 48139922395 | 191.9 s | 98.0 s | 1.96 |
+| 48139886306 | 253.1 s | 128.1 s | 1.98 |
+| 48135612894 | 225.7 s | 125.0 s | 1.81 |
+| 48133300940 | 214.2 s | 112.5 s | 1.90 |
+| 48133285801 | 272.0 s | 138.3 s | 1.97 |
+| 48130524091 | 251.6 s | 128.9 s | 1.95 |
+| 48130510275 | 229.3 s | 117.8 s | 1.95 |
+
+| Comparison (medians) | Before | After | Cut |
+| --- | --- | --- | --- |
+| Against the baseline above (10 runs) | 235 s | 113.5 s | 52% |
+| Against the same afternoon (9 runs) | 225.7 s | 113.5 s | 50% |
+| Ratio to the other suites, which removes runner speed | 1.95 | 0.83 | 58% |
+
+Only three runs of the new suite exist. The agents' GitHub App may not rerun a workflow. The ratio varies little between runs, so more samples are unlikely to move the result past 60%.
+
+The Mac gains more (about 4.7 times) than CI (about 2.4 times by the ratio) because it has more CPUs.
+
+### Proposal (needs the executive's decision; nothing changed yet)
+
+Cut process creation in `check_deploy_workflow` and `check_time_budget` in `scripts/deploy-guard`:
+
+- Read the uncommented `deploy.yml` once and split it into step blocks in the shell, instead of running `grep | awk` for each of 12 steps in each of the two functions.
+- Replace the per-block `printf | grep` pipelines with `[[ ]]` matches.
+
+Expected effect, **estimated, not measured**: the two functions are 199 ms of a 422 ms profiled guard run on the Mac. Meeting the target needs about 20% off the guard phase on the slower runs (113.5 s to under 94 s). Removing most of those 199 ms would be roughly 35 to 40%, or about 75 s in CI.
+
+Cost: this changes the check that runs before every deploy, so criterion 3 applies (same verdict and message on every fixture; the recording stand-in above does that), and the planted defects for those two functions need new text. Whole-line and fixed-string `grep` matches must be translated exactly.
+
+Alternatives that leave the guard alone, neither measured: more workers than CPUs (the load is CPU-bound process creation, so little gain is expected), and building fixtures while workers run (saves at most the 6 s that building takes, not enough alone). The other choice is to accept about 50 to 58% and change criterion 1.
 
 ## How to verify
 
@@ -263,8 +310,9 @@ TMPDIR=/tmp bash scripts/deploy-guard.test.sh  101.97s user 247.70s system 657% 
 
 - The shell scanner refused two harmless profiling commands as "dynamic-execution": one used `eval`, one set `PS4` for tracing.
 - A harmless command was refused with only `Permission denied: shell`. It wrote the defect list from a heredoc. The executive found the cause: `opencode.jsonc` denies shell text matching `*wrangler* deploy*` and `*wrangler* secret*`, to stop remote Wrangler commands, and the defect text contains such strings as data. The worker stopped and reported it. On the executive's instruction the files were then written with the file tool and committed, and the runner is run by path. No rule changed.
+- `scripts/agent-gh run rerun 48149783927 --repo Danwakeem/spectral-plane` was refused by GitHub: `Resource not accessible by integration`. The App has no permission to rerun workflows.
 - The file tools can't write under `$TMPDIR`, so scratch files there are created from the shell.
 
 ## Proposals
 
-none
+The guard change under "CI timings", or a changed criterion 1.
