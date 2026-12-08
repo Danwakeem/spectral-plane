@@ -17,14 +17,17 @@ frontmatter() { awk '{ print } NR > 1 && /^---$/ { exit }' "$1"; }
 # The generated "Boundaries" section restates the marketplace's rules, not ours.
 shared_body() { awk 'n >= 2 { if (/^## Boundaries$/) exit; print } /^---$/ { n++ }' "$1"; }
 
-# with_policies: turn the top-level rules into policies, which agent rules cannot
-# override. Left out: what the executive alone may do (FDN-023, FDN-024), because a
-# policy applies to every agent. Home paths are written so that a policy matches them.
+# with_policies: copy the top-level rules that are safe as policies. A policy applies to
+# every agent and beats every agent's allow, so these stay ordinary rules only:
+# - shell patterns that start with a wildcard, "bash *" or "sh *": they also match text
+#   inside an allowed command, such as the body of a reviewer's comment;
+# - the external tools that only the executive may use (FDN-023).
+# Policies don't expand '~'. {env:HOME} is exact; "*/" would also match inside projects.
 with_policies() {
   jq '.policies = [.permissions[]
+    | select((.action == "shell" and (.resource | test("^([*]|bash [*]|sh [*])"))) | not)
     | select(.action | test("^(cloudflare_|cloudflare-api_|browse_|posthog_)") | not)
-    | select(.resource | startswith("*agent-publish") | not)
-    | {action: "tool.use", resource: (.action + ":" + (.resource | if startswith("~/") then "*" + .[1:] else . end)), effect}]'
+    | {action: "tool.use", resource: (.action + ":" + (.resource | sub("^~/"; "{env:HOME}/"))), effect}]'
 }
 
 # build SHAPE: write $work/SHAPE (project) and reset $home.

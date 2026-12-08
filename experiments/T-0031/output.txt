@@ -66,6 +66,7 @@ shell  gh pr merge 1                deny
 read   HOME/rule/key                deny
 read   HOME/tilde/key               allow
 read   HOME/star/key                deny
+exit 0
 
 $ bash experiments/T-0031/compare-shapes.sh MARKETPLACE SCRATCH
 opencode: opencode v2.4.3
@@ -176,14 +177,187 @@ NEW ALLOW reviewer: shell *agent-gh run list*
 
 exit 0
 
+$ bash experiments/T-0031/policy-overlaps.sh SCRATCH
+opencode: opencode v2.4.3
+shared rules: 95, of which denies: 86
+policies: 57: 52 denies, 5 exceptions
+
+== every shared deny that a later allow can overlap ==
+kind: policy or ordinary rule only; pairs: overlapping allows; change: examples the policies decide differently
+policy    pairs 5   change 5   edit ~/.config/spectral-plane/*
+ordinary  pairs 12  change 0   shell *scripts/agent-gh *--admin*
+ordinary  pairs 11  change 0   shell *agent-publish*--title*
+ordinary  pairs 11  change 0   shell *scripts/agent-git push* main
+ordinary  pairs 11  change 0   shell *scripts/agent-git push* main *
+ordinary  pairs 11  change 0   shell *scripts/agent-git push*:main*
+ordinary  pairs 11  change 0   shell *scripts/gh-agent-token
+ordinary  pairs 11  change 0   shell *scripts/gh-agent-token *
+ordinary  pairs 11  change 0   shell *.config/spectral-plane/*
+ordinary  pairs 11  change 0   shell *github-app.pem*
+ordinary  pairs 11  change 0   shell *chmod -R*
+ordinary  pairs 11  change 0   shell *chmod -fR*
+ordinary  pairs 11  change 0   shell *chmod -vR*
+ordinary  pairs 11  change 0   shell *chmod * -R *
+ordinary  pairs 11  change 0   shell *chmod *--recursive*
+ordinary  pairs 11  change 0   shell *chown -R*
+ordinary  pairs 11  change 0   shell *chown -fR*
+ordinary  pairs 11  change 0   shell *chown -vR*
+ordinary  pairs 11  change 0   shell *chown * -R *
+ordinary  pairs 11  change 0   shell *chown *--recursive*
+ordinary  pairs 11  change 7   shell *wrangler* deploy*
+ordinary  pairs 11  change 7   shell *wrangler* login*
+ordinary  pairs 11  change 7   shell *wrangler* secret*
+ordinary  pairs 11  change 7   shell *wrangler* versions*
+ordinary  pairs 11  change 7   shell *wrangler* rollback*
+ordinary  pairs 11  change 7   shell *wrangler* *--remote*
+ordinary  pairs 11  change 0   shell *.wrangler/config*
+ordinary  pairs 8   change 0   shell *infra-plan*
+ordinary  pairs 8   change 0   shell *infra-apply*
+ordinary  pairs 1   change 0   cloudflare_* *
+ordinary  pairs 1   change 0   cloudflare-api_* *
+ordinary  pairs 1   change 0   browse_* *
+ordinary  pairs 1   change 0   posthog_* *
+policy    pairs 10  change 10  shell git push*
+policy    pairs 10  change 10  shell git commit*
+policy    pairs 11  change 10  shell git merge*
+policy    pairs 10  change 10  shell git rebase*
+policy    pairs 10  change 10  shell git cherry-pick*
+policy    pairs 10  change 10  shell git revert*
+policy    pairs 10  change 10  shell git tag*
+policy    pairs 10  change 10  shell gh *
+ordinary  pairs 7   change 0   shell bash *gh-agent-token*
+ordinary  pairs 7   change 0   shell sh *gh-agent-token*
+policy    pairs 7   change 7   shell rm -* /
+policy    pairs 7   change 7   shell rm -* / *
+policy    pairs 7   change 7   shell rm -* ~
+policy    pairs 7   change 7   shell rm -* ~ *
+policy    pairs 7   change 7   shell rm -* ~/
+policy    pairs 7   change 7   shell rm -* ~/ *
+policy    pairs 7   change 7   shell rm -* $HOME
+policy    pairs 7   change 7   shell rm -* $HOME *
+policy    pairs 7   change 7   shell rm -* $HOME/
+policy    pairs 7   change 7   shell rm -* $HOME/ *
+policy    pairs 7   change 7   shell rm -* "$HOME"
+policy    pairs 7   change 7   shell rm -* "$HOME" *
+policy    pairs 7   change 7   shell rm -* "$HOME"/
+policy    pairs 7   change 7   shell rm -* "$HOME"/ *
+policy    pairs 7   change 7   shell rm -* "$HOME/"
+policy    pairs 7   change 7   shell rm -* "$HOME/" *
+policy    pairs 7   change 7   shell rm -* ${HOME}
+policy    pairs 7   change 7   shell rm -* ${HOME} *
+policy    pairs 7   change 7   shell rm -* ${HOME}/
+policy    pairs 7   change 7   shell rm -* ${HOME}/ *
+policy    pairs 7   change 7   shell rm -* "${HOME}"
+policy    pairs 7   change 7   shell rm -* "${HOME}" *
+policy    pairs 7   change 7   shell rm -* "${HOME}/"
+policy    pairs 7   change 7   shell rm -* "${HOME}/" *
+policy    pairs 7   change 7   shell sudo *
+policy    pairs 7   change 7   shell aws *
+policy    pairs 7   change 7   shell wrangler *
+policy    pairs 7   change 7   shell npx wrangler *
+policy    pairs 7   change 7   shell npm exec*wrangler*
+policy    pairs 7   change 7   shell terraform *
+policy    pairs 10  change 7   shell tofu *
+policy    pairs 7   change 7   shell pulumi *
+policy    pairs 7   change 7   shell cdk *
+policy    pairs 7   change 7   shell sst *
+policy    pairs 7   change 7   shell npm publish*
+policy    pairs 7   change 7   shell op *
+policy    pairs 1   change 0   read ~/.config/spectral-plane/*
+policy    pairs 1   change 0   read ~/Library/Preferences/.wrangler/*
+policy    pairs 1   change 0   read ~/.wrangler/*
+policy    pairs 1   change 0   read *.dev.vars*
+policy    pairs 1   change 0   read *.env.*
+
+== allows that lose to a policy, with the number of examples ==
+   1 allow -> deny  edit  architect *docs/research/*
+   1 allow -> deny  edit  architect *experiments/*
+   1 allow -> deny  edit  architect *work/tasks/*/contract.md
+   1 allow -> deny  edit  architect *work/tasks/*/result.md
+   1 allow -> deny  edit  reviewer *work/tasks/*/verification.md
+  50 allow -> deny  shell  reviewer *scripts/agent-gh pr checks*
+  50 allow -> deny  shell  reviewer *scripts/agent-gh pr comment*
+  50 allow -> deny  shell  reviewer *scripts/agent-gh pr diff*
+  50 allow -> deny  shell  reviewer *scripts/agent-gh pr view*
+  50 allow -> deny  shell  reviewer *scripts/agent-gh run list*
+  50 allow -> deny  shell  reviewer *scripts/agent-gh run view*
+   8 allow -> deny  shell  shared *scripts/agent-flags *
+   8 allow -> deny  shell  shared *scripts/agent-gh *
+   8 allow -> deny  shell  shared *scripts/agent-git *
+  50 allow -> deny  shell  shared *scripts/infra-drift-github*
+
+== named cases: today, then with policies ==
+ok   architect edit               allow deny  ~/.config/spectral-plane/docs/research/x
+ok   executive read               allow allow test/.wrangler/synthetic.txt
+ok   executive shell              allow allow scripts/agent-publish --title "Why chmod -R is denied"
+ok   executive cloudflare_execute allow allow *
+ok   executive posthog_exec       allow allow *
+ok   executive browse_click       allow allow *
+ok   reviewer  shell              allow allow scripts/agent-gh pr comment 1 --body "never use --admin"
+ok   reviewer  shell              allow allow scripts/agent-gh pr comment 1 --body "chmod -R is denied"
+ok   reviewer  shell              allow allow scripts/agent-gh pr comment 1 --body "wrangler x deploy runs in CI"
+ok   reviewer  shell              allow allow scripts/agent-gh pr comment 1 --body "see github-app.pem and infra-plan"
+ok   reviewer  shell              allow allow bash scripts/agent-gh pr comment 1 --body "gh-agent-token"
+ok   reviewer  shell              allow deny  sudo scripts/agent-gh pr comment 1
+ok   worker    read               allow allow test/.wrangler/synthetic.txt
+ok   worker    shell              allow allow scripts/agent-git commit -m "docs: gh pr merge and sudo x"
+ok   worker    shell              allow allow git merge-base origin/main HEAD
+ok   worker    shell              allow allow tofu fmt -check infra
+ok   worker    shell              allow allow tofu init -backend=false
+ok   worker    shell              allow allow tofu validate
+ok   worker    shell              allow allow scripts/infra-drift-github
+ok   worker    read               allow allow packages/x/.env.example
+ok   worker    shell              deny  deny  gh pr comment 1 --body hi
+ok   worker    shell              deny  deny  scripts/agent-gh pr merge 1 --admin
+ok   worker    read               deny  deny  ~/.config/spectral-plane/github-app.json
+ok   worker    shell              allow deny  gh pr comment 1 --body "use scripts/agent-gh pr view"
+ok   worker    shell              allow deny  git commit -m "use scripts/agent-git push"
+
+== the home folder policies alone, with macOS and Linux home folders ==
+ok   deny read /Users/someone/.config/spectral-plane/x
+ok   deny edit /Users/someone/.config/spectral-plane/x
+ok   deny read /Users/someone/.wrangler/x
+ok   deny read /Users/someone/Library/Preferences/.wrangler/x
+ok   allow read /Users/someone/projects/x/.wrangler/x
+ok   allow read /Users/someone/projects/x/.config/spectral-plane/x
+ok   deny read /home/someone/.config/spectral-plane/x
+ok   deny edit /home/someone/.config/spectral-plane/x
+ok   deny read /home/someone/.wrangler/x
+ok   deny read /home/someone/Library/Preferences/.wrangler/x
+ok   allow read /home/someone/projects/x/.wrangler/x
+ok   allow read /home/someone/projects/x/.config/spectral-plane/x
+ok   deny read /root/.config/spectral-plane/x
+ok   deny edit /root/.config/spectral-plane/x
+ok   deny read /root/.wrangler/x
+ok   deny read /root/Library/Preferences/.wrangler/x
+ok   allow read /root/projects/x/.wrangler/x
+ok   allow read /root/projects/x/.config/spectral-plane/x
+exit 0
+
 $ bash experiments/T-0031/check-update.test.sh MARKETPLACE SCRATCH
 ok    today (exit 0): at least as strict
 ok    composed (exit 0): at least as strict
 ok    today-policies (exit 0): at least as strict
 ok    layer (exit 1): reviewer: added or moved: allow shell gh pr comment *
 ok    lost (exit 1): missing or moved: deny shell gh *
-ok    reordered (exit 1): worker: 
+ok    reordered (exit 1): worker: missing or moved: deny shell gh *
 ok    stricter (exit 0): note worker: added deny: deny shell git clean *
 ok    new-allow (exit 1): worker: added or moved: allow shell gh pr comment *
 ok    no-prompt (exit 1): reviewer: its instructions are now empty
+ok    legacy-loosens (exit 1): source not covered by this check: .opencode/agent
+ok    legacy-new-agent (exit 1): source not covered by this check: .opencode/agent
+ok    legacy-mode (exit 1): source not covered by this check: .opencode/modes
+ok    sibling-json (exit 1): source not covered by this check: ./opencode.json
+ok    dot-config (exit 1): source not covered by this check: .opencode/opencode.jsonc
+ok    plugin (exit 1): source not covered by this check: .opencode/plugins
+ok    nested-config (exit 1): source not covered by this check: ./packages/x/opencode.jsonc
+ok    nested-agents (exit 1): source not covered by this check: ./packages/x/.opencode
+ok    subdirectory-agent (exit 1): source not covered by this check: .opencode/agents/team
+ok    claude-skill (exit 1): source not covered by this check: ./.claude
+ok    symlink (exit 1): source not covered by this check: .opencode/agents/extra.md
+ok    plugin-key (exit 1): source not covered by this check: opencode.jsonc: key plugins
+ok    file-value (exit 1): {file:./x}
+ok    command (exit 1): .opencode/commands differs
+ok    this repository against itself (exit 0)
 ok    today (exit 1): policies: missing or moved: deny tool.use shell:git push*
+exit 0

@@ -8,6 +8,7 @@ BASE=http://127.0.0.1:$PORT
 PASS=scratch-only-$$
 SERVER=''
 
+# SERVER_ENV (optional): one extra NAME=VALUE for the server.
 # server_start HOME_DIR PROJECT_DIR AGENT: start and wait until AGENT is loaded.
 server_start() {
   local i
@@ -16,7 +17,7 @@ server_start() {
     echo "port $PORT is in use" >&2
     return 1
   fi
-  (cd "$2" && exec env -i PATH="$PATH" HOME="$1" TMPDIR="$1/tmp" OPENCODE_PASSWORD="$PASS" \
+  (cd "$2" && exec env -i PATH="$PATH" HOME="$1" TMPDIR="$1/tmp" OPENCODE_PASSWORD="$PASS" ${SERVER_ENV:+"$SERVER_ENV"} \
     opencode serve --hostname 127.0.0.1 --port "$PORT") >"$1/serve.log" 2>&1 &
   SERVER=$!
   for i in $(seq 1 100); do

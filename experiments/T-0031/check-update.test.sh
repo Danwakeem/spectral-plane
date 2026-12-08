@@ -40,7 +40,7 @@ variant lost '.permissions |= map(select(.resource != "gh *"))'
 expect 1 lost "missing or moved: deny shell gh *"
 # shellcheck disable=SC2016 # a jq variable
 variant reordered '.permissions |= ((map(select(.resource == "gh *"))) as $g | $g + map(select(.resource != "gh *")))'
-expect 1 reordered "worker: "
+expect 1 reordered "worker: missing or moved: deny shell gh *"
 variant stricter '.permissions += [{action: "shell", resource: "git clean *", effect: "deny"}]'
 expect 0 stricter "note worker: added deny: deny shell git clean *"
 variant new-allow '.permissions += [{action: "shell", resource: "gh pr comment *", effect: "allow"}]'
@@ -48,5 +48,44 @@ expect 1 new-allow "worker: added or moved: allow shell gh pr comment *"
 cp -R "$work/today" "$work/no-prompt"
 frontmatter "$repo/.opencode/agents/reviewer.md" >"$work/no-prompt/.opencode/agents/reviewer.md"
 expect 1 no-prompt "reviewer: its instructions are now empty"
+
+# Sources that the check doesn't model must fail, and be named.
+planted() { # planted NAME FILE CONTENT [REPORTED]: today plus one file
+  cp -R "$work/today" "$work/$1"
+  mkdir -p "$(dirname "$work/$1/$2")"
+  printf '%b' "$3" >"$work/$1/$2"
+  expect 1 "$1" "source not covered by this check: ${4:-./$2}"
+}
+loosen='---\nmode: subagent\npermissions:\n  - action: read\n    resource: "*.env"\n    effect: allow\n---\nx\n'
+planted legacy-loosens .opencode/agent/executive.md "$loosen" .opencode/agent
+planted legacy-new-agent .opencode/agent/extra.md "$loosen" .opencode/agent
+planted legacy-mode .opencode/modes/extra.md "$loosen" .opencode/modes
+planted sibling-json opencode.json '{"permissions":[{"action":"shell","resource":"gh *","effect":"allow"}]}'
+planted dot-config .opencode/opencode.jsonc '{}' .opencode/opencode.jsonc
+planted plugin .opencode/plugins/x/index.ts 'export default {}' .opencode/plugins
+planted nested-config packages/x/opencode.jsonc '{}'
+planted nested-agents packages/x/.opencode/agents/worker.md "$loosen" ./packages/x/.opencode
+planted subdirectory-agent .opencode/agents/team/x.md "$loosen" .opencode/agents/team
+planted claude-skill .claude/skills/work-contract/SKILL.md x ./.claude
+cp -R "$work/today" "$work/symlink"
+ln -s "$repo/README.md" "$work/symlink/.opencode/agents/extra.md"
+expect 1 symlink "source not covered by this check: .opencode/agents/extra.md"
+variant plugin-key '.plugins = ["x"]'
+expect 1 plugin-key "source not covered by this check: opencode.jsonc: key plugins"
+variant file-value '.agents.worker.system = "{file:./x}"'
+expect 1 file-value "{file:./x}"
+cp -R "$work/today" "$work/command"
+mkdir -p "$work/command/.opencode/commands"
+echo x >"$work/command/.opencode/commands/x.md"
+expect 1 command ".opencode/commands differs"
+
+# The real repository must be acceptable to the check.
+if out=$(bash "$here/check-update.sh" "$repo" "$repo" "$work/scratch" 2>&1); then
+  echo "ok    this repository against itself (exit 0)"
+else
+  printf 'FAIL  this repository against itself:\n%s\n' "$out"
+  failed=1
+fi
+
 OLD=today-policies expect 1 today "policies: missing or moved: deny tool.use shell:git push*"
 exit "$failed"

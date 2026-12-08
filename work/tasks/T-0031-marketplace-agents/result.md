@@ -10,7 +10,7 @@ Confidence: high on merge order and permissions (tested on the installed version
 
 ## Acceptance criteria
 1. **Every scope item answered or open.** Compare: section 4. Merge: section 2. Proposed shape and alternatives: section 3. Safety rules and check: section 5. Upstream fixes: section 6. Records options: section 7 (open, with how to settle it). Migration and decisions: sections 8 and 9.
-2. **Claims shown by command and output.** `experiments/T-0031/output.txt` holds the output of the three scripts. Claims that weren't tested are labelled inferred, assumed or untested (sections 1, 6, 9 and 10). Four checks were run by hand and aren't in `output.txt`; see "How to verify".
+2. **Claims shown by command and output.** `experiments/T-0031/output.txt` holds the output of the four scripts. Claims that weren't tested are labelled inferred, assumed or untested (sections 1, 6, 9 and 10). Four checks were run by hand and aren't in `output.txt`; see "How to verify".
 3. **Every rule covered.** Section 5 groups 95 + 12 + 10 + 20 + 11 = 148 rules. Under the recommended shape OpenCode reports identical rule lists. The rules the other shapes weaken are named.
 4. **Gain, cost and when not to.** Summary, "Keeping ours" in section 3, and section 9.
 5. **One-page plain summary.** The "Summary" section.
@@ -22,7 +22,8 @@ From the worktree, with the plugin at d117f87 in `$M`:
 S="$TMPDIR/spectral-plane/T-0031"; M="$S/marketplace"
 bash experiments/T-0031/merge-order.sh "$S"
 bash experiments/T-0031/compare-shapes.sh "$M" "$S"      # about 3 minutes
-bash experiments/T-0031/check-update.test.sh "$M" "$S"   # 10 ok lines
+bash experiments/T-0031/policy-overlaps.sh "$S"          # exit 0, no FAIL or UNINTENDED line
+bash experiments/T-0031/check-update.test.sh "$M" "$S"   # 25 ok lines
 shellcheck -x experiments/T-0031/*.sh
 grep -v '^[[:space:]]*//' opencode.jsonc | jq '.permissions | length'   # 95
 grep -c '^  - action:' .opencode/agents/*.md                            # 12, 10, 20, 11
@@ -36,6 +37,7 @@ bash "$M/plugins/engineering-team/skills/engineering-team-setup/templates/manage
 # team-status's fetch through our wrapper: "option '--prune' is not supported"
 scripts/agent-git fetch --prune --quiet origin
 # A worktree loads both configurations: 236 reviewer rules here, 121 in the main checkout
+# (the totals depend on the machine; the near doubling is the point)
 opencode debug agents | jq '.[] | select(.id == "reviewer") | .permissions | length'
 ```
 
@@ -43,18 +45,26 @@ The fourth was the installer and `team-status` in a scratch clone with a throwaw
 
 ## Limitations and follow-ups
 - Not tested: agents working with the shared instructions, OpenCode's splitting of compound shell commands, Claude Code and Codex, and other OpenCode versions.
-- `compare-shapes.sh` samples decisions. `check-update.sh` compares the whole rule lists, so the conclusion for the recommended shape doesn't depend on samples.
-- The rule check needs OpenCode, so it can't run in CI as CI is today. It doesn't see globally installed agents.
-- One command of mine was refused: a `grep` whose search text matched the recursive-permission rule (FDN-025). I used the grep tool for that search.
+- `compare-shapes.sh` samples decisions. The conclusion for the recommended shape doesn't depend on samples: its rule lists are identical.
+- `policy-overlaps.sh` lists every overlapping pair of our rules but tests one example per pair. So the claim for policies is "no other change in the cases we tested".
+- `check-update.sh` covers the project sources it names and rejects others. Global, managed and parent-folder configuration and the wording of instructions are out of its scope. It needs OpenCode, so it can't run in CI as CI is today.
+- The home-folder policies were tested with Linux paths, but not on a Linux machine.
+- Refused commands. Round 1: a `grep` whose search text matched the recursive-permission rule (FDN-025), so I used the grep tool; and a file write outside the project, which wasn't needed. Round 2: two shell commands that would have written these scripts and this text, because the text itself matches our deny rules (the App key folder, and the wrapper with `--admin`). I used the file tools. No key or token was read.
 
 ## Proposals
 For the founder, with recommendations in R-0006 section 8:
-1. Add policies and the extra denies: yes.
+1. Add 57 policies, as copies of rules that all stay, and the extra denies: yes. Section 5 names the intended changes in access.
 2. Keep the marketplace agents uninstalled until then, and hide its two global skills here: yes.
-3. Add the review gate: yes.
+3. Add the review gate and make it a required step before merging: yes.
 4. Share instructions, starting with the architect: yes, if the marketplace team will keep improving.
 5. Marketplace fixes: by the founder or a separate session, since our bot can't reach that repository.
 
-Two gaps in today's setup, found on the way:
-- `.opencode/commands/resume.md` runs raw `gh pr list`, so it reads GitHub as the founder and not as the bot (FDN-007). It is read-only.
+Three gaps in today's setup, found on the way:
+- A raw `gh` or `git` command is allowed if its text mentions a wrapper, for example `gh pr comment 1 --body "use scripts/agent-gh pr view"`. The wrapper's allow matches the mention, so the command would act as the founder (FDN-007). The proposed policies close this.
+- `.opencode/commands/resume.md` runs raw `gh pr list` and raw `git fetch`, which bypass the bot's wrappers (FDN-007). Both only read from GitHub.
 - The worker may not edit `opencode.jsonc`, but may create `opencode.json` beside it.
+
+## Changes after review round 1
+1. **Policies:** reduced from 90 to 57. Shell patterns that can match text inside a command stay ordinary rules only, and home folders use `{env:HOME}`. `policy-overlaps.sh` lists every overlap with a later allow. Both review examples are regression cases.
+2. **`check-update.sh`:** rejects every project source it doesn't model. The added cases include the three the review asked for. It found one real nested file, `experiments/T-0004/agent/opencode.jsonc`, which holds no rules.
+3. **Suggestions taken:** portability wording, raw `git fetch`, wiring of the review gate, machine-dependent totals and trailing whitespace.

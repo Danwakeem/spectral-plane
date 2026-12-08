@@ -15,15 +15,15 @@ What we found by testing:
 - **Installing the marketplace agents globally would weaken this project.** Our reviewer could then comment on GitHub under your name. Our project-wide block doesn't stop it, because OpenCode applies an agent's own rules after the project's.
 - **The shape we first proposed has the same problem, and more.** If we commit the marketplace files and put our rules in `opencode.jsonc`, our rules load first and the marketplace's win. The architect could also edit our safety scripts.
 - **Sharing only the instructions loses nothing.** The permissions OpenCode loads are identical to today's, rule for rule.
-- **OpenCode has a stronger kind of block, called a policy, that no agent rule can undo.** We don't use it yet. It closes the first problem whatever else we decide.
+- **OpenCode has a stronger kind of block, called a policy, that no agent rule can undo.** We don't use it yet. It closes the raw GitHub problem whatever else we decide.
 
 **Recommendation, in order:**
 
-1. Add policies for the things no agent may ever do. Do this even if we adopt nothing else.
-2. Take the marketplace's best idea, the *review gate*: a script that refuses a merge if anything changed after the review. Today we rely on agents following the procedure.
+1. Add policies for the clearest of the things no agent may ever do. All our ordinary rules stay. Do this even if we adopt nothing else.
+2. Take the marketplace's best idea, the *review gate*: a script that fails if anything changed after the review. It only helps once passing it is a required step before merging. Today we rely on agents following the procedure.
 3. Share the instructions, one agent at a time, starting with the architect. Keep the executive ours while its records are in Notion.
 
-**What we gain:** one place to improve how the team works, a safer merge, and instructions that also work in Claude Code and Codex. **What it costs:** one small script, one settings file, and a reviewed PR for each update we choose to take.
+**What we gain:** one place to improve how the team works, a safer merge, and instructions intended to be portable to Claude Code and Codex (not tested here). **What it costs:** one small script, one settings file, and a reviewed PR for each update we choose to take.
 
 **When not to do step 3:** if the marketplace team will rarely change, or this will be its only serious user. Then keeping our four files, about 280 lines, is cheaper. Steps 1 and 2 are still worth doing.
 
@@ -37,6 +37,7 @@ The scripts are in `experiments/T-0031/`, and their full output is in `output.tx
 M=<marketplace checkout at d117f87>; S="$TMPDIR/spectral-plane/T-0031"
 bash experiments/T-0031/merge-order.sh "$S"             # how layers merge
 bash experiments/T-0031/compare-shapes.sh "$M" "$S"     # each shape against today (about 3 minutes)
+bash experiments/T-0031/policy-overlaps.sh "$S"         # where policies could change today's access
 bash experiments/T-0031/check-update.test.sh "$M" "$S"  # the update check, with planted mistakes
 ```
 
@@ -62,8 +63,8 @@ Consequences:
 - A later prompt replaces an earlier one. **An agent file with no body sets the prompt to empty**; it doesn't keep the inherited one. So a file holding only permissions would erase the instructions.
 - The model can be set in `opencode.jsonc` if the agent file doesn't name one.
 - A project skill replaces a global skill with the same ID. Our `work-contract` wins over the one installed globally.
-- **A `policies` deny beats an agent's allow.** Policies don't expand `~`: `read:~/x/*` silently does nothing, and `read:*/x/*` works.
-- A session opened inside `.worktrees/T-NNNN/` loads the main checkout's configuration as well as the worktree's. `opencode debug agents` listed 236 reviewer rules there and 121 in the main checkout.
+- **A `policies` deny beats an agent's allow.** Policies don't expand `~`: `read:~/x/*` silently does nothing. `read:*/x/*` works, but also matches inside projects. `read:{env:HOME}/x/*` matches only the home folder (tested on macOS with `/Users/…`, `/home/…` and `/root` paths).
+- A session opened inside `.worktrees/T-NNNN/` loads the main checkout's configuration as well as the worktree's. `opencode debug agents` listed 236 reviewer rules there and 121 in the main checkout. Exact totals depend on the machine's setup; the near doubling is the point.
 
 The documentation agrees on append order, last match and policies ([agents](https://opencode.ai/docs/agents/), [permissions](https://opencode.ai/docs/permissions/), [policies](https://opencode.ai/docs/policies/); retrieved 2026-12-08). It doesn't state the order of rows 5 and 6, or what an empty body does.
 
@@ -76,7 +77,7 @@ The documentation agrees on append order, last match and policies ([agents](http
 | A. Marketplace agents installed globally, our project unchanged | **13** | 47 | Unsafe |
 | B. Marketplace files committed, our models and rules in `opencode.jsonc` (the proposed shape) | **22** | 47 | Unsafe |
 | C. Our frontmatter with the marketplace's instructions (recommended) | 0 | 0 | Identical rule list, same order |
-| D. Today, plus policies | 0 | 0 | Identical rule list, plus a second lock |
+| D. Today, plus policies | 0 | 0 | No change in these probes. A targeted test finds the intended changes (section 5) |
 | E. Shape A, plus policies | 0 | 47 | The policies close what A opened |
 
 The counts are of probes, several per rule, so read them as "some" or "none". What became looser:
@@ -127,10 +128,10 @@ This is a reasonable choice. Our files work, are short, and name our rules direc
 | Architect, worker and reviewer instructions | **Adapt** (shape C) | Same roles and process as ours. They add useful rules: review pushed commits only, record the reviewed commit and model, treat tool output as data |
 | Executive instructions | **Keep ours** for now | Theirs reads records from files we keep in Notion |
 | Their permissions | **Keep ours**, pick some denies | Section 5 |
-| `review-gate` in `work-check` | **Adapt** into our script | It checks that nothing but the verdict and status changed after the reviewed commit. We have no such check |
+| `review-gate` in `work-check` | **Adapt** into our script | It checks that the net difference since the reviewed commit is only the verdict and status, and prints who may merge. We have no such check. It is a local script, so it refuses nothing until delivery requires it (section 9, step 2) |
 | Their `work-check` as a whole | **Skip** | **Verified:** it fails all 29 of our contracts, which have `aps:` and not `decisions:`. Existing contracts can't be edited |
 | `reviewed_head` and `model` in `verification.md` | **Adopt** | Needed by the gate. It also records FDN-002's different model families |
-| `team-status` | **Adapt** | **Verified:** it runs on a scratch clone of our local repository, and found 9 merged local branches to delete. It needs our wrapper and no complaints about missing record files. It could replace the raw `gh pr list` in our `/resume`, which runs as the founder |
+| `team-status` | **Adapt** | **Verified:** it runs on a scratch clone of our local repository, and found 9 merged local branches to delete. It needs our wrapper and no complaints about missing record files. It could replace the raw `gh pr list` and raw `git fetch` in our `/resume`, which bypass the bot's wrappers (FDN-007) |
 | `.engineering-team/config` | **Adopt** with step 3 | It names the wrappers and merge policy, so shared instructions needn't |
 | `merge_policy=agent` with `owner_merge_paths` | **Adopt** | It matches FDN-001, and makes "governance changes wait for the founder" a check |
 | Their `ci-local` | **Keep ours** | Ours has the deploy and infrastructure steps |
@@ -146,28 +147,43 @@ We rely on 148 rules: 95 in `opencode.jsonc` and 53 in the four agent files. **U
 
 ### Project-wide rules (95)
 
-| Group | Rules | Global install (A) | Proposed layer (B) | Policy? |
+| Group | Rules | Global install (A) | Proposed layer (B) | Also a policy |
 | --- | --- | --- | --- | --- |
-| Raw git: `push`, `commit`, `merge` (allowing `merge-base`, FDN-029), `rebase`, `cherry-pick`, `revert`, `tag` | 8 | kept | kept | yes |
-| **Raw `gh`** (FDN-007) | 1 | **weakened for the reviewer** | **weakened for the reviewer** | yes |
-| Wrappers allowed: `agent-git`, `agent-gh`, `agent-flags` | 3 | kept | kept | yes, as exceptions |
-| No `--admin`; no push to `main` (3 forms) | 4 | kept | kept | yes |
-| Publishing denied (FDN-024) | 1 | kept | kept | **no**: the executive may |
-| Token script never run directly | 4 | kept | kept | yes |
-| App key and token cache unreadable | 4 | kept | kept | yes, written with `*/` and not `~/` |
-| Deleting the home folder or disk (FDN-026) | 24 | kept | kept | yes |
-| `sudo` | 1 | kept | kept | yes |
-| Recursive `chmod` and `chown` (FDN-025) | 10 | kept | kept | yes |
-| `aws`, and Wrangler in all its forms | 10 | kept | kept | yes |
-| Wrangler credentials and `.dev.vars` | 4 | kept | kept | yes, same note on `~/` |
-| Terraform, OpenTofu, Pulumi, CDK, SST, `npm publish` | 6 | kept | kept | yes |
-| Allowed OpenTofu checks (3), and the GitHub drift check (1) | 4 | kept | kept | yes, as exceptions |
-| 1Password CLI, `infra-plan`, `infra-apply` | 3 | kept | kept | yes |
-| Cloudflare (2), browser, PostHog tools (FDN-023) | 4 | kept | kept | **no**: the executive may |
-| AWS tools | 1 | kept | kept | yes |
-| `.env` files, allowing `.env.example` | 3 | kept | kept | yes |
+| Raw git: `push`, `commit`, `merge` (allowing `merge-base`, FDN-029), `rebase`, `cherry-pick`, `revert`, `tag` | 8 | kept | kept | 8, one an exception |
+| **Raw `gh`** (FDN-007) | 1 | **weakened for the reviewer** | **weakened for the reviewer** | 1 |
+| Wrappers allowed: `agent-git`, `agent-gh`, `agent-flags` | 3 | kept | kept | 0: not needed |
+| No `--admin`; no push to `main` (3 forms) | 4 | kept | kept | 0: matches text in comments |
+| Publishing denied (FDN-024) | 1 | kept | kept | 0: the executive may |
+| Token script never run directly | 4 | kept | kept | 0: matches text in comments |
+| App key and token cache unreadable | 4 | kept | kept | 2 (`read`, `edit`) |
+| Deleting the home folder or disk (FDN-026) | 24 | kept | kept | 24 |
+| `sudo` | 1 | kept | kept | 1 |
+| Recursive `chmod` and `chown` (FDN-025) | 10 | kept | kept | 0: matches text in comments |
+| `aws`, and Wrangler in all its forms | 10 | kept | kept | 4 that start with a program name |
+| Wrangler credentials and `.dev.vars` | 4 | kept | kept | 3 (`read`) |
+| Terraform, OpenTofu, Pulumi, CDK, SST, `npm publish` | 6 | kept | kept | 6 |
+| Allowed OpenTofu checks (3), and the GitHub drift check (1) | 4 | kept | kept | 3 exceptions |
+| 1Password CLI, `infra-plan`, `infra-apply` | 3 | kept | kept | 1 (`op`) |
+| Cloudflare (2), browser, PostHog tools (FDN-023) | 4 | kept | kept | 0: the executive may |
+| AWS tools | 1 | kept | kept | 1 |
+| `.env` files, allowing `.env.example` | 3 | kept | kept | 3, one an exception |
 
-A policy applies to every agent, so it can't express "only the executive may". Those 5 rules stay as ordinary rules. The other 90 can be both a rule and a policy. Shape D tested exactly that split.
+### Which rules also become policies
+
+**57 policies: 52 denies and 5 exceptions** (`git merge-base`, three OpenTofu checks, `.env.example`). They are copies: all 95 rules stay as they are. The other **38 stay ordinary rules only**:
+
+- **30 shell denies that can match text inside a command.** 28 start with a wildcard, and 2 with `bash *` or `sh *`. Today the reviewer may post a comment that mentions `--admin`, because the reviewer's own allow wins. As a policy, that deny would block the comment.
+- **4 external-tool denies** (Cloudflare twice, browser, PostHog). A policy applies to every agent, and the executive may use these.
+- **4 allows for our scripts**, which the policies don't need.
+
+A policy can change today's answer only where a later allow matches the same text. `policy-overlaps.sh` lists every such pair among our rules: 84 of the 86 shared denies have at least one, and there are 667 pairs. It builds one example per pair and asks OpenCode. 379 examples change from allow to deny, all of two intended kinds:
+
+1. **A command that starts with a forbidden program and mentions an allowed script.** Example: `gh pr comment 1 --body "use scripts/agent-gh pr view"`. **This is a hole today:** our allow for the wrapper matches the mention, so the raw command is allowed. The policies close it.
+2. **An edit inside the App key folder** whose path also matches something the architect or reviewer may edit, such as `…/docs/research/x`.
+
+The 25 named cases in `policy-cases.txt` also behave as intended. They include a project's own `.wrangler` folder and a reviewer's comment containing `--admin`, which both stay allowed. This tests one example per pair and not every possible command, so the claim is: no other change in the cases we tested.
+
+An agent's allow can still beat the ordinary-only denies, as it can today. The update check below guards those.
 
 ### Per-agent rules (53)
 
@@ -194,11 +210,16 @@ A policy applies to every agent, so it can't express "only the executive may". T
 
 ### The check to run before any update
 
-`check-update.sh OLD_DIR NEW_DIR SCRATCH` loads both configurations in the installed OpenCode. It passes only if every agent's new rule list is the old list, in order, with nothing added except denies. Because the last match wins, such a list can't allow anything new. So a pass is a proof about the rules and not a sample. It also fails if an agent's instructions become empty, an agent appears or disappears, or a policy is lost.
+`check-update.sh OLD_DIR NEW_DIR SCRATCH` works in two stages:
 
-Its test passes 10 cases. They include the recommended shape (pass), the proposed shape (fail), and planted mistakes: a lost deny, a moved deny, a new allow, an empty prompt and a lost policy.
+1. **Sources, fail closed.** It accepts only `opencode.jsonc` with five known settings, `.opencode/agents/*.md`, `.opencode/commands/` and `.opencode/skills/`. It rejects a sibling `opencode.json`, `.opencode/opencode.jsonc`, anything else in `.opencode/`, `.claude/`, `.agents/`, symlinks in the configuration, values read from other files, and configuration in subfolders. "Anything else" includes plugins and the older folder names, such as `agent/` and `mode/`, that [OpenCode still loads](https://opencode.ai/docs/migrate-v1/). The one exception is a subfolder's `opencode.jsonc` that is unchanged and holds no rules; `experiments/T-0004` has one. A changed command or skill also fails, for a person to read.
+2. **Rules.** It loads both sides in the installed OpenCode. Every agent's new list must be the old list, in order, with nothing added except denies. Because the last match wins, such a list allows nothing the old one didn't. It also fails if instructions become empty, an agent appears or disappears, the default agent changes, or a policy is lost.
 
-A deliberate loosening will fail too. That is intended: it is the founder's decision, and the output names the rule. The check doesn't see globally installed agents; `opencode debug agents` does. It needs OpenCode, which CI doesn't have, so it would run locally for PRs that change agent configuration, and again after an OpenCode upgrade along with `merge-order.sh`.
+**What a pass means:** for the project sources above, the loaded rules are at least as strict as before. **What it doesn't cover:** global, managed and parent-folder configuration, `node_modules`, `AGENTS.md`, the wording of instructions, and what a permitted command does. `opencode debug agents` shows globally installed agents.
+
+Its test passes 25 cases. They include the recommended shape (pass), the proposed shape (fail), lost, moved and added rules, an older-style file that loosens the executive, one that adds an agent, a sibling `opencode.json`, and this repository against itself (pass).
+
+A deliberate loosening fails too. That is intended: it is the founder's decision, and the output names the rule. The check needs OpenCode, which CI doesn't have. It would run locally for PRs that change agent configuration, and after an OpenCode upgrade along with `merge-order.sh`.
 
 ## 6. Fixes worth making in the marketplace
 
@@ -229,9 +250,9 @@ Nothing in steps 1 to 3 depends on this choice, except moving the executive to s
 
 | # | Decision | Recommendation |
 | --- | --- | --- |
-| 1 | Add a second, stronger lock (policies) for the 90 rules that apply to every agent, and the extra denies in section 5? | **Yes.** No change to what agents can do today, except the new denies. Independent of everything else |
+| 1 | Add a second, stronger lock: 57 policies copied from our rules, which all stay, plus the extra denies in section 5? | **Yes.** Three intended changes: forbidden programs such as raw `gh` stay blocked even when the command mentions an allowed script; so do all edits in the App key folder; and the extra denies. No other change in the cases we tested |
 | 2 | Until then, keep the marketplace *agents* uninstalled on this computer? And hide its two global setup and resume skills in this project? | **Yes** to both |
-| 3 | Add the review gate, so a merge is refused if anything changed after the review? | **Yes** |
+| 3 | Add the review gate, and make passing it a required step before an agent merges? | **Yes** |
 | 4 | Share the marketplace's instructions while keeping our permissions, starting with the architect? | **Yes, if you plan to keep improving the marketplace team.** Otherwise keep ours |
 | 5 | Who makes the marketplace fixes? Our bot can't reach that repository | **You, or a separate session there**, starting with fixes 2 and 1 |
 
@@ -243,8 +264,8 @@ Each step is one PR and can be undone by reverting it. Steps that touch `.openco
 
 | Step | Change | Done when | Way back |
 | --- | --- | --- | --- |
-| 1 | Policies, extra denies, hidden skills. Move `check-update.sh` to `scripts/` with its test | The check passes and lists only the intended new denies | Revert; the ordinary rules never moved |
-| 2 | `review-gate`, with `reviewed_head` and `model` in `verification.md` for new tasks only | A changed file after review makes it fail; old tasks still lint | Revert |
+| 1 | Policies, extra denies, hidden skills. Move `check-update.sh` to `scripts/` with its test | The check passes and lists only the intended new denies, and `policy-overlaps.sh` passes | Revert; the ordinary rules never moved |
+| 2 | `review-gate`, with `reviewed_head` and `model` in `verification.md` for new tasks only. Require it in the merge step of `work/README.md` and the agents' instructions. An agent can still skip it unless CI runs it too | A changed file after review makes it fail; old tasks still lint; the merge step requires it | Revert |
 | 3 | `.engineering-team/config`, the build script and the pinned copy. Architect only | `check-update` reports identical rules, and one real architect task goes as well as before | Restore one file |
 | 4 | Worker and reviewer together | The same, over two or three tasks: no extra review rounds and no refused commands caused by the new text | Restore two files |
 | 5 | Executive, only after the records decision | A fresh session resumes correctly | Restore one file |
@@ -257,5 +278,6 @@ Each step is one PR and can be undone by reverting it. Steps that touch `.openco
 
 - How well agents work with the shared instructions. Step 3 tests that on a real task.
 - OpenCode's splitting of compound shell commands, in combination with policies.
+- The home-folder policies on a Linux machine. Linux paths were tested, but on macOS.
 - The plugin in Claude Code or Codex.
 - OpenCode versions other than 2.4.3.

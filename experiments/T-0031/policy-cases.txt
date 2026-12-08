@@ -1,0 +1,29 @@
+# agent TAB action TAB text TAB decision today TAB decision with policies
+# Must not change (round 1 review findings, and others of the same class).
+executive	read	test/.wrangler/synthetic.txt	allow	allow
+worker	read	test/.wrangler/synthetic.txt	allow	allow
+reviewer	shell	scripts/agent-gh pr comment 1 --body "never use --admin"	allow	allow
+reviewer	shell	scripts/agent-gh pr comment 1 --body "chmod -R is denied"	allow	allow
+reviewer	shell	scripts/agent-gh pr comment 1 --body "wrangler x deploy runs in CI"	allow	allow
+reviewer	shell	scripts/agent-gh pr comment 1 --body "see github-app.pem and infra-plan"	allow	allow
+reviewer	shell	bash scripts/agent-gh pr comment 1 --body "gh-agent-token"	allow	allow
+executive	shell	scripts/agent-publish --title "Why chmod -R is denied"	allow	allow
+worker	shell	scripts/agent-git commit -m "docs: gh pr merge and sudo x"	allow	allow
+worker	shell	git merge-base origin/main HEAD	allow	allow
+worker	shell	tofu fmt -check infra	allow	allow
+worker	shell	tofu init -backend=false	allow	allow
+worker	shell	tofu validate	allow	allow
+worker	shell	scripts/infra-drift-github	allow	allow
+worker	read	packages/x/.env.example	allow	allow
+executive	cloudflare_execute	*	allow	allow
+executive	posthog_exec	*	allow	allow
+executive	browse_click	*	allow	allow
+# Still denied.
+worker	shell	gh pr comment 1 --body hi	deny	deny
+worker	shell	scripts/agent-gh pr merge 1 --admin	deny	deny
+worker	read	~/.config/spectral-plane/github-app.json	deny	deny
+# Intended changes: a forbidden program whose arguments name an allowed script, and the key folder.
+worker	shell	gh pr comment 1 --body "use scripts/agent-gh pr view"	allow	deny
+worker	shell	git commit -m "use scripts/agent-git push"	allow	deny
+reviewer	shell	sudo scripts/agent-gh pr comment 1	allow	deny
+architect	edit	~/.config/spectral-plane/docs/research/x	allow	deny
