@@ -1,7 +1,7 @@
 ---
 id: T-0027
 title: Build a delivery-metrics dashboard page from the founder's request
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
