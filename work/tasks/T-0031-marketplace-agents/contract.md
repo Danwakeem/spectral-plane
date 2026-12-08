@@ -51,4 +51,4 @@ Replay the merge tests, and look for a rule that the recommended shape silently 
 One PR, at most three review rounds (LES-007). Aim for a report of about 250 lines. Keep model use low: inspect effective configuration instead of running agents wherever that is enough. Stop and report if a test would need to change the global configuration.
 
 ## Changes
-none
+- 2026-12-08, executive, approved by the founder after round 3 failed: **the repeatable update check is removed from this task.** Scope item 4 no longer asks for "a repeatable check that could run before any future update". The scripts `check-update.sh`, `check-update.test.sh` and `export-commit.sh` are deleted, and the report says that no automatic check exists yet. The check becomes its own task, with its own threat model, to be finished before we take any marketplace instructions. One extra review round is allowed. It covers only this removal and whether the report still claims anything that rested on the check.
