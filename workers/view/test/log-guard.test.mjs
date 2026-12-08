@@ -1,7 +1,7 @@
 // The runtime logging control, in workerd, through each Worker's real entry.
 import { describe, expect, it } from "vitest";
 import { newLinkId } from "../../../packages/core/src/ids.ts";
-import { bundleSource, META, startWorkers } from "./workers.mjs";
+import { bundleSource, KEY, META, startWorkers } from "./workers.mjs";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 400));
 const lines = (output) => output.split("\n").filter(Boolean);
@@ -25,6 +25,50 @@ describe("log-guard", () => {
       expect(workers.output()).not.toContain(secret);
       expect(workers.output()).not.toContain("leaked:");
       expect(lines(workers.output())).toEqual(['log {"event":"publish","status":201}']);
+    } finally {
+      await workers.dispose();
+    }
+  });
+
+  it("logs nothing about a link that is looked up, whether it is found, refused or fails", async () => {
+    const workers = await startWorkers();
+    try {
+      const linkId = await workers.publish(`${META}<p>x</p>`);
+      const artifactId = await workers.db.prepare("SELECT id FROM artifacts").first("id");
+      const headers = {
+        Authorization: `Bearer ${KEY}`,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      };
+      const post = (path, body) => fetch(workers.urls.api + path, { method: "POST", headers, body });
+      const lookup = (link) => post("/v1/artifacts/lookup", JSON.stringify({ link }));
+      const tool = (name, args) =>
+        post("/mcp", JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }));
+      const link = `https://speck.page/a/${linkId}`;
+
+      const statuses = [];
+      for (const response of [
+        await lookup(link),
+        await lookup(`http://speck.page/a/${linkId}`),
+        await post("/v1/artifacts/lookup", `{"link":"${link}"`),
+        await tool("get_artifact", { link }),
+        await tool("get_artifact", link),
+        await tool("read_artifact", { artifactId, version: 1 }),
+      ]) {
+        statuses.push(response.status);
+        await response.text();
+      }
+      // Failures inside the store: the one thing these requests may log.
+      await workers.db.prepare("ALTER TABLE links RENAME TO gone").run();
+      for (const response of [await lookup(link), await tool("get_artifact", { link })]) await response.text();
+
+      await settle();
+      expect(statuses.slice(0, 3)).toEqual([200, 404, 400]);
+      expect(workers.output()).not.toContain(linkId);
+      const logged = lines(workers.output());
+      expect(logged[0]).toBe('log {"event":"publish","status":201}');
+      // Over HTTP the failure is the API's own 500; the MCP SDK turns its tool's into a result.
+      expect(logged.slice(1)).toEqual(['error {"event":"error","status":500,"errorClass":"api_request"}']);
     } finally {
       await workers.dispose();
     }

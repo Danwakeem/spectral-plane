@@ -14,7 +14,7 @@ A custom invitation, a clickable prototype, or a report with filters deserves a 
 
 We'll try this first with our own project plan and decision viewer. Shared state, data integrations, and reusable templates can wait until that basic handoff works.
 
-**Status:** Early development. The first two pieces of the milestone are built: an API that lets an agent publish an HTML file over HTTP or MCP ([`workers/api`](workers/api/README.md)), and the viewer that serves the returned link to a guest ([`workers/view`](workers/view/README.md)). Revising an artifact is not built yet, so the whole workflow above is not usable today.
+**Status:** Early development. The first two pieces of the milestone are built: an API that lets an agent publish an HTML file over HTTP or MCP ([`workers/api`](workers/api/README.md)), and the viewer that serves the returned link to a guest ([`workers/view`](workers/view/README.md)). An agent with a publish key can also look a page up by its link and read its source back. Revising an artifact is not built yet, so the whole workflow above is not usable today.
 
 ## Building the project is part of the experiment
 

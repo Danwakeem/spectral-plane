@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SDK_VERSIONS } from "../../../packages/core/src/sdk.ts";
-import { KEY, startWorkers } from "../../view/test/workers.mjs";
+import { KEY, startWorkers, VERSION } from "../../view/test/workers.mjs";
 
 const path = (p) => fileURLToPath(new URL(p, import.meta.url));
 let workers;
@@ -51,6 +51,7 @@ function smoke(urls, env = {}) {
           E2E_PUBLISH_KEY: KEY,
           SMOKE_LOCAL_URL: urls.api,
           SMOKE_LOCAL_VIEW_URL: urls.view,
+          SMOKE_LOCAL_VERSION: VERSION,
           SMOKE_RETRY_SECONDS: "0",
           // No stale waiting unless a test asks for it.
           SMOKE_LOCAL_STALE_SECONDS: "0",
@@ -91,6 +92,8 @@ async function smokeAgainst({ api = () => {}, view = () => {} }, env = {}) {
     for (const { server } of Object.values(proxies)) server.close();
   }
 }
+
+const OTHER_VERSION = "99999999-8888-4777-8666-555555555555";
 
 const NO_SECRETS = [/\/a\/[0-9a-z]{26}/, new RegExp(KEY)];
 
@@ -455,7 +458,8 @@ describe("scripts/smoke", () => {
 
   const API = "https://spectral-api.example-sub.workers.dev";
   const VIEW = "https://spectral-view.example-sub.workers.dev";
-  const entry = (worker_name, targets) => JSON.stringify({ type: "deploy", worker_name, targets });
+  const entry = (worker_name, targets, version_id = VERSION) =>
+    JSON.stringify({ type: "deploy", worker_name, targets, version_id });
 
   // Deployed mode with a stand-in curl: the two public hosts are answered by the
   // local Workers, and every request is logged with its host and whether it carries the key.
@@ -463,12 +467,19 @@ describe("scripts/smoke", () => {
     const dir = await mkdtemp(`${tmpdir()}/smoke-output.`);
     const file = `${dir}/out.ndjson`;
     // The viewer's workers.dev entry is no longer needed, and is ignored if present.
-    await writeFile(file, `${entry("spectral-api", [API])}\n${entry("spectral-view", [VIEW])}\n`);
+    await writeFile(file, `${entry("spectral-api", [API])}\n${entry("spectral-view", [VIEW], OTHER_VERSION)}\n`);
     const real = await new Promise((resolve, reject) =>
       execFile("sh", ["-c", "command -v curl"], (error, stdout) => (error ? reject(error) : resolve(stdout.trim()))),
     );
     // The viewer answers once as the previous version: deployed mode must wait it
     // out, although the loopback-only budget override (0 here) is set.
+    // So does the API: its first answer to the version gate names an older version.
+    let health = 0;
+    const api = await proxy(workers.urls.api, (reply, request) => {
+      if (request.url === "/healthz" && !request.headers.authorization && health++ === 1) {
+        reply.body = reply.body.replace(VERSION, OTHER_VERSION);
+      }
+    });
     let views = 0;
     const view = await proxy(workers.urls.view, (reply, request) => {
       if (request.url.startsWith("/a/") && views++ === 0) reply.headers["cache-control"] = "no-store";
@@ -478,7 +489,7 @@ describe("scripts/smoke", () => {
       'url=; for a; do url=$a; done',
       `case $url in`,
       `  ${ORIGIN}*) kind=view; target=${view.url}\${url#${ORIGIN}} ;;`,
-      `  ${API}*) kind=api; target=${workers.urls.api}\${url#${API}} ;;`,
+      `  ${API}*) kind=api; target=${api.url}\${url#${API}} ;;`,
       `  *) echo "other $url" >>'${dir}/calls'; exit 7 ;;`,
       "esac",
       "auth=no; for a; do case $a in @*) auth=yes ;; esac; done",
@@ -501,8 +512,37 @@ describe("scripts/smoke", () => {
       expect(calls.filter((call) => call.startsWith("view") && call !== "view no")).toEqual([]);
       expect(calls.filter((call) => call === "api yes").length).toBeGreaterThan(3);
       expect(views).toBe(9); // the gate (one old answer, then 3), and five checks
+      expect(health).toBe(5); // without a key: liveness, then the version gate (one old answer, then 3)
     } finally {
+      api.server.close();
       view.server.close();
+      await rm(dir, { recursive: true });
+    }
+  });
+
+  const apiEntry = (version_id) => entry("spectral-api", [API], version_id);
+  it.each([
+    ["no version id", [JSON.stringify({ type: "deploy", worker_name: "spectral-api", targets: [API] })]],
+    ["a null version id", [apiEntry(null)]],
+    ["a version id that is not one", [apiEntry("latest")]],
+    ["two deploys of the API", [apiEntry(VERSION), apiEntry(OTHER_VERSION)]],
+  ])("sends nothing anywhere given %s", async (_name, lines) => {
+    const dir = await mkdtemp(`${tmpdir()}/smoke-output.`);
+    const file = `${dir}/out.ndjson`;
+    await writeFile(file, `${lines.join("\n")}\n`);
+    await writeFile(`${dir}/curl`, `#!/bin/sh\necho "$@" >>'${dir}/curl-calls'\nexit 7\n`);
+    await chmod(`${dir}/curl`, 0o755);
+    try {
+      const { code, output } = await smoke(
+        { api: "", view: "" },
+        // The loopback-only override must not stand in for the deploy's own report.
+        { PATH: `${dir}:${process.env.PATH}`, WRANGLER_OUTPUT_FILE_PATH: file, SMOKE_LOCAL_VERSION: VERSION },
+      );
+      expect(code).toBe(1);
+      // Two entries for one Worker are first seen as two URLs.
+      expect(output).toMatch(/smoke: FAIL: deploy reported no single spectral-api (version id|workers\.dev URL)/);
+      await expect(readFile(`${dir}/curl-calls`)).rejects.toThrow("ENOENT");
+    } finally {
       await rm(dir, { recursive: true });
     }
   });
@@ -533,15 +573,140 @@ describe("scripts/smoke", () => {
   });
 });
 
+// R-0005 Task A: the previous API version is healthy too, so only its version
+// tells it apart.
+describe("scripts/smoke waits for the API version it deployed", () => {
+  const SPENT = "smoke: FAIL: API version: no 3 responses in a row from the deployed version within the";
+  const previous = {
+    "another version": (r) => (r.body = r.body.replace(VERSION, OTHER_VERSION)),
+    "no version, as before this change": (r) => (r.body = '{"status":"ok"}'),
+  };
+
+  /** Answers gate request `n` (0-based) as the old version where `old(n)`; records every API request. */
+  function gate(old, change) {
+    const seen = { gate: 0, requests: [] };
+    let liveness = true;
+    seen.api = (reply, request) => {
+      seen.requests.push(`${request.method} ${request.url}`);
+      if (request.url !== "/healthz" || request.headers.authorization) return;
+      if (liveness) liveness = false;
+      else if (old(seen.gate++)) change(reply);
+    };
+    return seen;
+  }
+
+  it.each(Object.entries(previous))("waits out %s, then wants 3 new answers in a row", async (_name, change) => {
+    // Two old, two new, one old: the count starts again.
+    const seen = gate((n) => n < 2 || n === 4, change);
+    const { code, output } = await smokeAgainst({ api: seen.api }, { SMOKE_LOCAL_STALE_SECONDS: "30" });
+    expect(output).toContain("smoke: ok: API version: the deployed one");
+    expect(output).toContain("smoke: PASS");
+    expect(code).toBe(0);
+    expect(seen.gate).toBe(8);
+  });
+
+  it.each(Object.entries(previous))("fails after the limit on %s, having judged nothing", async (_name, change) => {
+    const seen = gate(() => true, change);
+    const started = Date.now();
+    const { code, output } = await smokeAgainst({ api: seen.api }, { SMOKE_LOCAL_STALE_SECONDS: "2" });
+    expect(output).toContain(`${SPENT} 2 s stale budget`);
+    expect(output).not.toContain("smoke: PASS");
+    expect(code).toBe(1);
+    // It did wait, asked again meanwhile, and went no further.
+    expect(Date.now() - started).toBeGreaterThanOrEqual(1000);
+    expect(seen.gate).toBeGreaterThan(1);
+    expect(seen.requests.filter((request) => request !== "GET /healthz")).toEqual([]);
+  });
+
+  it("fails against an old version for good: the expected id is another one", async () => {
+    const { code, output } = await smoke(workers.urls, { SMOKE_LOCAL_VERSION: OTHER_VERSION });
+    expect(output).toContain(`${SPENT} 0 s stale budget`);
+    expect(code).toBe(1);
+  });
+
+  it("limits the wait to 60 seconds when deployed", async () => {
+    const source = await readFile(path("../../../scripts/smoke"), "utf8");
+    expect(source).toMatch(/^stale_budget=60$/m);
+    expect(source.match(/stale_budget=.*/g)).toEqual(["stale_budget=60", "stale_budget=${SMOKE_LOCAL_STALE_SECONDS:-$stale_budget}"]);
+  });
+
+  it.each([
+    ["a 500", (r) => (r.status = 500), "API version: status 500"],
+    ["a 503", (r) => (r.status = 503), "API version: status 503"],
+    ["another body", (r) => (r.body = "Hello World"), "API version: unexpected response body"],
+  ])("does not wait out %s", async (_name, change, message) => {
+    const seen = gate((n) => n === 0, change);
+    await expectFailure({ api: seen.api }, `smoke: FAIL: ${message}`, { SMOKE_LOCAL_STALE_SECONDS: "30" });
+    expect(seen.gate).toBe(1);
+  });
+});
+
+describe("scripts/smoke finds its page by link and reads it back", () => {
+  it("keeps every link out of API addresses", async () => {
+    const requests = [];
+    const bodies = [];
+    const { code, output } = await smokeAgainst({
+      api: (reply, request) => {
+        requests.push(request.url);
+        bodies.push(reply.body);
+      },
+    });
+    expect(code).toBe(0);
+    expect(requests).toContain("/v1/artifacts/lookup");
+    const links = bodies.join().match(/(?<=\/a\/)[0-9a-z]{26}/g);
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) expect(requests.join()).not.toContain(link);
+    for (const line of [
+      "smoke: ok: HTTP find by link",
+      "smoke: ok: HTTP read: published bytes",
+      "smoke: ok: MCP find by link",
+      "smoke: ok: MCP read: published bytes",
+    ]) {
+      expect(output.split("\n")).toContain(line);
+    }
+  });
+
+  const isLookup = (q) => q.url === "/v1/artifacts/lookup";
+  const isRead = (q) => q.url.endsWith("/versions/1");
+  // The tool a request called, read from the reply: only these answers have these fields.
+  const mcpFound = (r, q) => q.url === "/mcp" && r.body.includes('"versions"');
+  const mcpRead = (r, q) => q.url === "/mcp" && r.body.includes('"html"');
+  const edit = (from, to) => (r) => (r.body = r.body.replaceAll(from, to));
+  const missing = (r) => Object.assign(r, { status: 404 });
+  it.each([
+    ["no lookup route", (_r, q) => isLookup(q), missing, "HTTP find by link: status 404"],
+    ["another artifact found", (_r, q) => isLookup(q), edit(/"artifactId":"[^"]+"/g, '"artifactId":"x"'), "HTTP find by link: unexpected response body"],
+    ["a link in the lookup answer", (_r, q) => isLookup(q), edit('"createdBy":"e2e"', '"createdBy":"/a/x"'), "HTTP find by link: unexpected response body"],
+    ["no history", (_r, q) => isLookup(q), edit('"versions":[', '"old":['), "HTTP find by link: unexpected response body"],
+    ["no read route", (_r, q) => isRead(q), missing, "HTTP read: status 404"],
+    ["other bytes over HTTP", (_r, q) => isRead(q), edit("smoke http é", "smoke http e"), "HTTP read: html differs"],
+    ["an added byte order mark", (_r, q) => isRead(q), edit('"html":"', '"html":"\\ufeff'), "HTTP read: html differs"],
+    ["an added newline", (_r, q) => isRead(q), edit("</html>", "</html>\\n"), "HTTP read: html differs"],
+    ["another artifact found over MCP", mcpFound, edit(/artifactId\\?":\\?"[0-9a-f]/g, (m) => `${m}0`), "MCP find by link: unexpected response body"],
+    ["a failing get_artifact", mcpFound, edit('"isError":false', '"isError":true'), "MCP find by link: unexpected response body"],
+    ["a failing read_artifact", mcpRead, edit('"isError":false', '"isError":true'), "MCP read: html differs"],
+    ["other bytes over MCP", mcpRead, edit("smoke http é", "smoke http e"), "MCP read: html differs"],
+  ])("fails on %s", async (_name, matches, change, message) => {
+    await expectFailure({ api: (r, q) => matches(r, q) && change(r) }, `smoke: FAIL: ${message}`);
+  });
+});
+
 // One fixture per response smoke receives, found by position, so that a response
 // added to smoke is covered or the count below fails.
 describe("scripts/smoke checks every response for forbidden headers", () => {
   const KINDS = [
     "healthz",
+    "API version",
+    "API version",
+    "API version",
     "healthz as e2e",
     "HTTP publish",
     "HTTP get",
+    "HTTP find by link",
+    "HTTP read",
     "MCP publish",
+    "MCP find by link",
+    "MCP read",
     "HTTP publish without a key",
     "MCP publish without a key",
     "viewer ready",
@@ -724,7 +889,7 @@ describe("feature flags in workerd with real outbound fetch", () => {
         referer: "https://speck.page/a/abcdefghijklmnopqrstuvwxyz",
       };
       const response = await fetch(`${url}/healthz?link=private`, { headers });
-      expect(await response.json()).toEqual({ status: "ok", example: true });
+      expect(await response.json()).toEqual({ status: "ok", version: VERSION, example: true });
       await fetch(`${url}/healthz`, { headers });
     });
     // One request, not repeated for the cached call, and no event capture.
@@ -750,7 +915,7 @@ describe("feature flags in workerd with real outbound fetch", () => {
     await withWorker(slow, async ({ api: url }) => {
       const started = Date.now();
       const response = await fetch(`${url}/healthz`);
-      expect(await response.json()).toEqual({ status: "ok" });
+      expect(await response.json()).toEqual({ status: "ok", version: VERSION });
       expect(response.status).toBe(200);
       expect(Date.now() - started).toBeLessThan(2000);
     });

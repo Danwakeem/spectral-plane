@@ -14,6 +14,8 @@ import { call, env, headers, httpPublish, KEY, META, migrate, tool } from "./hel
 type Stub = (url: string, init: RequestInit) => Response | Promise<Response>;
 
 const FLAG = "spectral-example";
+/** What /healthz answers with every flag off. */
+const healthy = () => ({ status: "ok", version: env.CF_VERSION_METADATA!.id });
 const OTHER = "spectral-other";
 const answer = (enabled: Record<string, boolean>, extra: object = {}) =>
   Response.json({
@@ -310,14 +312,14 @@ describe("the gated behaviour on /healthz", () => {
 
   it("adds example only for the distinct id the flag is on for", async () => {
     stub = (_url, init) => answer({ [FLAG]: JSON.parse(init.body as string).distinct_id === "e2e" });
-    expect(await health("e2e-publish-key")).toEqual([200, { status: "ok", example: true }]);
-    expect(await health()).toEqual([200, { status: "ok" }]);
-    expect(await health(KEY)).toEqual([200, { status: "ok" }]);
+    expect(await health("e2e-publish-key")).toEqual([200, { ...healthy(), example: true }]);
+    expect(await health()).toEqual([200, healthy()]);
+    expect(await health(KEY)).toEqual([200, healthy()]);
   });
 
   it.each(FAILURES)("answers 200 without it on %s", async (_name, failure) => {
     stub = failure;
-    expect(await health("e2e-publish-key")).toEqual([200, { status: "ok" }]);
+    expect(await health("e2e-publish-key")).toEqual([200, healthy()]);
   });
 });
 

@@ -1,4 +1,11 @@
-import { getArtifact, publishArtifact, type CapabilityError, type ErrorCode } from "@spectral/core";
+import {
+  getArtifact,
+  publishArtifact,
+  readArtifact,
+  type CapabilityError,
+  type ErrorCode,
+  type Result,
+} from "@spectral/core";
 import { logEvent } from "@spectral/core/log";
 import { context, principalOf, readBody } from "./context";
 import type { Env } from "./env";
@@ -22,6 +29,20 @@ export function errorResponse({ code, message }: CapabilityError): Response {
 }
 
 const notFound = () => errorResponse({ code: "not_found", message: "no such route" });
+const tooLarge = () => errorResponse({ code: "too_large", message: "request body is too large" });
+const respond = (result: Result<unknown>) => (result.ok ? json(result.value) : errorResponse(result.error));
+
+/** The JSON body, or null if it is over the transport cap. */
+async function readInput(request: Request): Promise<{ input: unknown } | null> {
+  const body = await readBody(request);
+  if (body === null) return null;
+  try {
+    return { input: JSON.parse(body) };
+  } catch {
+    // Left undefined: the core rejects it, after checking authorization.
+    return { input: undefined };
+  }
+}
 
 export async function handleHttp(request: Request, env: Env): Promise<Response> {
   const { pathname } = new URL(request.url);
@@ -31,29 +52,34 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
     // The example flag (R-0003 Task E): no key needed; a valid publish key picks the
     // flag's distinct id (its label), anything else is "guest".
     const example = await isFlagEnabled(env, "spectral-example", await principalOf(request, env));
-    return json(example ? { status: "ok", example: true } : { status: "ok" });
+    // The version tells the smoke test which deploy is answering.
+    return json({ status: "ok", version: env.CF_VERSION_METADATA?.id, ...(example && { example: true }) });
   }
 
   if (route === "POST /v1/artifacts") {
     const ctx = await context(request, env);
-    const body = await readBody(request);
-    if (body === null) return errorResponse({ code: "too_large", message: "request body is too large" });
-    let input: unknown;
-    try {
-      input = JSON.parse(body);
-    } catch {
-      // Left undefined: the core rejects it, after checking authorization.
-    }
-    const result = await publishArtifact(input, ctx);
+    const body = await readInput(request);
+    if (!body) return tooLarge();
+    const result = await publishArtifact(body.input, ctx);
     if (!result.ok) return errorResponse(result.error);
     logEvent("publish", 201);
     return json(result.value, 201);
   }
 
-  const artifactId = /^\/v1\/artifacts\/([^/]+)$/.exec(pathname)?.[1];
+  // A link is a capability, so it travels in the body: request logs keep addresses.
+  if (route === "POST /v1/artifacts/lookup") {
+    const ctx = await context(request, env);
+    const body = await readInput(request);
+    return body ? respond(await getArtifact(body.input, ctx)) : tooLarge();
+  }
+
+  const [, artifactId, version] = /^\/v1\/artifacts\/([^/]+)(?:\/versions\/([^/]+))?$/.exec(pathname) ?? [];
   if (request.method === "GET" && artifactId) {
-    const result = await getArtifact({ artifactId }, await context(request, env));
-    return result.ok ? json(result.value) : errorResponse(result.error);
+    const ctx = await context(request, env);
+    if (version === undefined) return respond(await getArtifact({ artifactId }, ctx));
+    // A path segment is text; anything that is not a number is left for the core to refuse.
+    const number = /^[1-9][0-9]*$/.test(version) ? Number(version) : version;
+    return respond(await readArtifact({ artifactId, version: number }, ctx));
   }
 
   return notFound();

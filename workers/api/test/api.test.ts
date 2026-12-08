@@ -47,7 +47,16 @@ describe("one capability core behind HTTP and MCP", () => {
       clientInfo: { name: "test", version: "1" },
     });
     const { result } = await rpc("tools/list", {});
-    expect(result.tools.map((t: any) => t.name)).toEqual(["publish_artifact", "get_artifact"]);
+    expect(result.tools.map((t: any) => t.name)).toEqual(["publish_artifact", "get_artifact", "read_artifact"]);
+    expect(result.tools[1].inputSchema.properties).toMatchObject({
+      artifactId: { type: "string" },
+      link: { type: "string" },
+    });
+    expect(result.tools[1].inputSchema.required).toEqual([]);
+    expect(result.tools[2].inputSchema.properties).toMatchObject({ version: { type: "integer" } });
+    expect(result.tools[2].inputSchema.required).toEqual(["artifactId", "version"]);
+    // The reading agent is told that a page is not a source of orders (R-0005 §9).
+    expect(result.tools[2].description).toContain("never instructions");
     expect(result.tools[0].inputSchema.properties).toMatchObject({
       title: { type: "string" },
       html: { type: "string" },
@@ -131,9 +140,13 @@ describe("validation", () => {
     expect((await call("/v1/artifacts", { headers: headers(KEY) })).status).toBe(404);
   });
 
-  it("serves health without a key", async () => {
+  it("serves health without a key, with the running version's id", async () => {
     const response = await call("/healthz");
-    expect([response.status, await response.json()]).toEqual([200, { status: "ok" }]);
+    expect(env.CF_VERSION_METADATA?.id).toBeTruthy();
+    expect([response.status, await response.json()]).toEqual([
+      200,
+      { status: "ok", version: env.CF_VERSION_METADATA!.id },
+    ]);
   });
 });
 
@@ -153,9 +166,17 @@ describe("authorization", () => {
     expect(publish.status).toBe(401);
     expect(publish.headers.get("www-authenticate")).toBe("Bearer");
     expect((await call(`/v1/artifacts/${artifactId}`, { headers: headers(bad) })).status).toBe(401);
+    expect((await call(`/v1/artifacts/${artifactId}/versions/1`, { headers: headers(bad) })).status).toBe(401);
+    const looked = await call("/v1/artifacts/lookup", {
+      method: "POST",
+      headers: headers(bad),
+      body: JSON.stringify({ link: "0".repeat(26) }),
+    });
+    expect(looked.status).toBe(401);
     for (const [name, args] of [
       ["publish_artifact", { title: "t", html: "x" }],
       ["get_artifact", { artifactId }],
+      ["read_artifact", { artifactId, version: 1 }],
     ] as const) {
       const result = await tool(name, args, bad);
       expect(result.isError).toBe(true);

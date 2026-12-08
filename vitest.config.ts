@@ -25,6 +25,7 @@ export default defineConfig({
                 // Test-only keys; production hashes are a Worker secret.
                 PUBLISH_KEY_HASHES: JSON.stringify({
                   "agent:test": sha256("test-publish-key"),
+                  "agent:other": sha256("other-publish-key"),
                   e2e: sha256("e2e-publish-key"),
                 }),
                 TEST_SDK_HEADERS: readFileSync(path("workers/view/assets/_headers"), "utf8"),

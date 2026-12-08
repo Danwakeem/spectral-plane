@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Smoke test of the deployed spectral-api and of spectral-view at
-# https://speck.page (R-0003 §3.4, Tasks A, B and D). The log never contains a
-# response body, a view URL, a link id or the publish key.
+# https://speck.page (R-0003 §3.4, Tasks A, B and D; R-0005 Task A). The log never
+# contains a response body, a view URL, a link id or the publish key.
 #
 # Env: E2E_PUBLISH_KEY, and either WRANGLER_OUTPUT_FILE_PATH (written by the
 # deploy step) or, for tests, SMOKE_LOCAL_URL and SMOKE_LOCAL_VIEW_URL
-# (http://127.0.0.1:PORT; links and the CSP must still name https://speck.page).
+# (http://127.0.0.1:PORT; links and the CSP must still name https://speck.page)
+# and SMOKE_LOCAL_VERSION (the API version /healthz must report).
 set -u
 
 die() {
@@ -29,7 +30,7 @@ deployed() {
 # that smoke does not trust either Worker's config (R-0003 Task D). view: where
 # the viewer is reached, which is that origin when deployed.
 view_origin=https://speck.page
-# Seconds the readiness gate waits for a viewer version still being replaced
+# Seconds each readiness gate waits for a Worker version still being replaced
 # (overridable in loopback tests only).
 stale_budget=60
 if [ -n "${SMOKE_LOCAL_URL-}" ]; then
@@ -38,6 +39,7 @@ if [ -n "${SMOKE_LOCAL_URL-}" ]; then
   done
   api=$SMOKE_LOCAL_URL
   view=$SMOKE_LOCAL_VIEW_URL
+  version=${SMOKE_LOCAL_VERSION-}
   stale_budget=${SMOKE_LOCAL_STALE_SECONDS:-$stale_budget}
 else
   [ -f "${WRANGLER_OUTPUT_FILE_PATH-}" ] || die "no wrangler output file"
@@ -45,7 +47,12 @@ else
   # (die inside $(...) only leaves the subshell, so its message is repeated.)
   api=$(deployed spectral-api) || { echo "$api"; exit 1; }
   view=$view_origin
+  version=$(jq -r 'select(.type == "deploy" and .worker_name == "spectral-api") | .version_id' \
+    "$WRANGLER_OUTPUT_FILE_PATH")
 fi
+# Two deploy entries give two lines, which this refuses too.
+[[ $version =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
+  die "deploy reported no single spectral-api version id"
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/smoke.XXXXXX") || die "no temporary directory"
 trap 'rm -rf "$tmp"' EXIT
@@ -165,6 +172,28 @@ flag_state() {
   if jq -e '.example == true' "$tmp/body" >/dev/null 2>&1; then echo on; else echo off; fi
 }
 echo "smoke: flag spectral-example for guest: $(flag_state)"
+
+# The API gate (R-0005 §10 Task A). The previous API version is healthy too, so
+# before judging the API, poll until 3 answers in a row come from the version this
+# run deployed. The one answer waited for is a healthy one that names another
+# version, or none (from before versions were reported). Anything else fails at
+# once.
+ready=0
+deadline=$((SECONDS + stale_budget))
+while [ "$ready" -lt 3 ]; do
+  request "API version" no /healthz
+  want "API version" 200
+  jq -e '.status == "ok"' "$tmp/body" >/dev/null 2>&1 || die "API version: unexpected response body"
+  if jq -e --arg version "$version" '.version == $version' "$tmp/body" >/dev/null 2>&1; then
+    ready=$((ready + 1))
+  else
+    ready=0
+    [ "$SECONDS" -lt "$deadline" ] ||
+      die "API version: no 3 responses in a row from the deployed version within the $stale_budget s stale budget"
+  fi
+  [ "$ready" -ge 3 ] || sleep "${SMOKE_RETRY_SECONDS:-3}"
+done
+echo "smoke: ok: API version: the deployed one"
 request "healthz as e2e" yes /healthz
 want "healthz as e2e" 200
 check "healthz as e2e" '.status == "ok"'
@@ -210,12 +239,43 @@ request "HTTP get" yes "/v1/artifacts/$id"
 want "HTTP get" 200
 check "HTTP get returns metadata and no view URL" '.createdBy == "e2e" and (has("viewUrl") | not) and (tostring | contains("/a/") | not)'
 
+# --- finding and reading it again by its link (R-0005 Task A) ---
+printf '%s' "$http_html" >"$tmp/want-http"
+# What a lookup of that link must give: this artifact, its history, and no link.
+# The id and the link were checked character by character by published().
+found=".artifactId == \"$id\" and .version == 1 and (.versions | map(.version)) == [1] and (tostring | contains(\"/a/\") | not)"
+by_link="{\"link\":\"$http_link\"}"
+# mcp_call TOOL ARGUMENTS
+mcp_call() { printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"%s","arguments":%s}}' "$1" "$2"; }
+# read_back LABEL RESULT FILE: RESULT's html in FILE is exactly the published bytes.
+read_back() {
+  jq -j "$2 | .html" "$3" 2>/dev/null | cmp -s - "$tmp/want-http" || die "$1: html differs from the published bytes"
+  echo "smoke: ok: $1: published bytes"
+}
+
+# The link goes in the body: an API address must never hold one.
+request "HTTP find by link" yes /v1/artifacts/lookup "${json[@]}" -X POST --data "$by_link"
+want "HTTP find by link" 200
+check "HTTP find by link" "$found"
+request "HTTP read" yes "/v1/artifacts/$id/versions/1"
+want "HTTP read" 200
+read_back "HTTP read" . "$tmp/body"
+
 request "MCP publish" yes /mcp "${mcp[@]}" --data "$mcp_publish"
 mcp_body
 want "MCP publish" 200
 published "$view_origin" "$mcp_result" "$tmp/mcp" || die "MCP publish_artifact: unexpected response body"
 echo "smoke: ok: MCP publish_artifact"
 mcp_link=$(jq -r .result.structuredContent.viewUrl "$tmp/mcp")
+
+request "MCP find by link" yes /mcp "${mcp[@]}" --data "$(mcp_call get_artifact "$by_link")"
+mcp_body
+want "MCP find by link" 200
+check "MCP find by link" "$mcp_result | $found" "$tmp/mcp"
+request "MCP read" yes /mcp "${mcp[@]}" --data "$(mcp_call read_artifact "{\"artifactId\":\"$id\",\"version\":1}")"
+mcp_body
+want "MCP read" 200
+read_back "MCP read" "$mcp_result" "$tmp/mcp"
 
 request "HTTP publish without a key" no /v1/artifacts "${json[@]}" -X POST --data "$publish"
 want "HTTP publish without a key" 401
@@ -261,7 +321,6 @@ link_path() {
 }
 http_path=$(link_path "view HTTP publish" "$http_link") || { echo "$http_path"; exit 1; }
 mcp_path=$(link_path "view MCP publish" "$mcp_link") || { echo "$mcp_path"; exit 1; }
-printf '%s' "$http_html" >"$tmp/want-http"
 printf '%s' "$mcp_html" >"$tmp/want-mcp"
 
 # judge_artifact LABEL FILE [NOTE]: the response in hand is 200, exactly the

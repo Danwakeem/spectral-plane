@@ -7,4 +7,6 @@ export interface Env {
   VIEW_BASE: string;
   /** PostHog's public project token (public by design). Unset: every flag is off. */
   POSTHOG_PROJECT_TOKEN?: string;
+  /** Which deployed version is running; /healthz reports its id. */
+  CF_VERSION_METADATA?: WorkerVersionMetadata;
 }

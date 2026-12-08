@@ -2,12 +2,12 @@
 // Local only: no credential, no Cloudflare or PostHog call.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { getPlatformProxy } from "wrangler";
-import { META } from "../test/workers.mjs";
+import { META, migrationStatements } from "../test/workers.mjs";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 export const KEY = "browser-test-key";
@@ -27,10 +27,7 @@ async function migrate(state) {
     persist: { path: `${state}/v3` },
     remoteBindings: false,
   });
-  const sql = await readFile(`${ROOT}workers/api/migrations/0001_init.sql`, "utf8");
-  for (const statement of sql.replace(/--.*$/gm, "").split(";")) {
-    if (statement.trim()) await platform.env.DB.prepare(statement).run();
-  }
+  for (const statement of await migrationStatements()) await platform.env.DB.prepare(statement).run();
   await platform.dispose();
 }
 

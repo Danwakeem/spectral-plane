@@ -238,7 +238,7 @@ describe("criterion 2: routing and bindings", () => {
     const key = `artifacts/${artifactId}/v2.html`;
     await workers.bucket.put(key, "<p>version 2</p>");
     await workers.db.batch([
-      workers.db.prepare("INSERT INTO versions VALUES (?, 2, ?, 'x', 16, '2026-01-01', 'e2e')").bind(artifactId, key),
+      workers.db.prepare("INSERT INTO versions VALUES (?, 2, ?, 'x', 16, '2026-01-01', 'e2e', NULL)").bind(artifactId, key),
       workers.db.prepare("UPDATE artifacts SET current_version = 2 WHERE id = ?").bind(artifactId),
     ]);
     expect((await view("GET", `/a/${id}`)).body).toBe("<p>version 2</p>");
@@ -397,7 +397,7 @@ describe("contract criterion 4: injected errors through the real RPC binding", (
       await broken.db.prepare("DROP TABLE links").run();
       await broken.db.prepare("DROP TABLE versions").run();
       await broken.db.prepare("DROP TABLE artifacts").run();
-      const response = await send(broken.urls.api, "GET", "/v1/artifacts/x", { Authorization: `Bearer ${KEY}` });
+      const response = await send(broken.urls.api, "GET", "/v1/artifacts/01890000-0000-7000-8000-000000000000", { Authorization: `Bearer ${KEY}` });
       expect(response.status).toBe(500);
       await new Promise((resolve) => setTimeout(resolve, 300));
       expect(broken.output().split("\n").filter(Boolean)).toEqual([line("api_request")]);
