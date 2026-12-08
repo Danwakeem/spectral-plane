@@ -32,6 +32,21 @@ Reference principles by AP ID (e.g. "per AP-017"). Your task contract quotes the
 - Keep `README.md` and docs accurate when behavior changes.
 - Scratch files: create them only under `$TMPDIR/spectral-plane/<task-id>/` (for example `mkdir -p "$TMPDIR/spectral-plane/T-0007" && mktemp -d "$TMPDIR/spectral-plane/T-0007/fix.XXXXXX"`), never as bare `mktemp -d`. Clean up with `chmod -R u+rwx` before `rm -rf`. The executive removes a task's scratch root at close-out (LES-006).
 
+## React code (FDN-027)
+
+These apply to any React code we write. They don't choose React for anything.
+
+- **Never use `useEffect`**, or `useLayoutEffect` or `useInsertionEffect` in its place, including inside our own hooks. Instead:
+  - compute derived values during render;
+  - do work caused by a user action in its event handler;
+  - load data through the router, the framework or a data library;
+  - subscribe to something outside React with `useSyncExternalStore`;
+  - reach a DOM node with a ref callback that returns its cleanup;
+  - reset state by changing a component's `key`.
+- **Never use `setTimeout` or `setInterval` to solve a problem**, such as waiting for a render, hiding a race or polling. Wait for the event, promise or state that says the thing happened. For visual timing, use CSS transitions and animations.
+- If you see no other way, stop and report it. Don't add an exception or a lint suppression.
+- The first change that adds React code also adds a lint check for both rules to `scripts/ci-local` (AP-017).
+
 ## Repository tooling
 
 - `scripts/` holds repository tooling. The backend language (TypeScript, FDN-009) does not apply to it automatically: until a migration is proposed and approved, repository tooling stays Bash targeting Linux (bash 5, as on the CI runners; FDN-008), using only POSIX utilities plus `git` and `jq` (`jq` added by founder decision, 2026-12-03). It should also work with Homebrew bash on macOS; stock macOS bash 3.2 is not a target. This is a temporary convention, not a language decision.
