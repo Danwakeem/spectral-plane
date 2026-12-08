@@ -357,21 +357,25 @@ opencode: opencode v2.4.3; as found, with other work on this Mac; load average: 
 starts: 50
 start: 2903 samples, 156 of them with the agent not listed; samples with an error: 0
   policy deny answered allow:    38 samples, in 36 starts (agent not listed: 0; after an earlier deny: 0; policy plugin listed later in the same sample: 7)
-    from first allow seen to next deny seen, ms: shortest 63, median 354, longest 1417
+    length, from first allow seen to next deny seen, ms: shortest 63, median 354, longest 1417
+    latest allow seen: in a sample that began 11397 ms after the server was started
   second session, policy deny:   allow 0, deny 2627
   ordinary deny answered allow:  0 samples
-  ordinary deny, agent build:    allow in 154 samples, in 50 starts, until at most 8669 ms after the first sample
+  ordinary deny, agent build:    allow in 154 samples, in 50 starts
+    latest allow seen: in a sample that began 11116 ms after the server was started
 reload: 2120 samples, 136 of them with the agent not listed; samples with an error: 0
   policy deny answered allow:    39 samples, in 35 starts (agent not listed: 0; after an earlier deny: 2; policy plugin listed later in the same sample: 6)
-    from first allow seen to next deny seen, ms: shortest 32, median 290, longest 918
+    length, from first allow seen to next deny seen, ms: shortest 32, median 290, longest 918
+    latest allow seen: in a sample that began 2869 ms after the first sample of this phase
   second session, policy deny:   allow 41, deny 2079
   ordinary deny answered allow:  0 samples
-  ordinary deny, agent build:    allow in 134 samples, in 50 starts, until at most 2862 ms after the first sample
+  ordinary deny, agent build:    allow in 134 samples, in 50 starts
+    latest allow seen: in a sample that began 2430 ms after the first sample of this phase
 edit: 2756 samples, 0 of them with the agent not listed; samples with an error: 0
   policy deny answered allow:    0 samples, in 0 starts (agent not listed: 0; after an earlier deny: 0; policy plugin listed later in the same sample: 0)
   second session, policy deny:   allow 0, deny 2756
   ordinary deny answered allow:  0 samples
-  ordinary deny, agent build:    allow in 0 samples, in 0 starts, until at most 0 ms after the first sample
+  ordinary deny, agent build:    allow in 0 samples, in 0 starts
 policy decisions asked after the policy plugin was listed: 12701, of which allow: 0
 exit 0
 
@@ -381,20 +385,24 @@ opencode: opencode v2.4.3; with 14 extra busy processes on 14 cores; load averag
 starts: 50
 start: 3137 samples, 196 of them with the agent not listed; samples with an error: 0
   policy deny answered allow:    54 samples, in 40 starts (agent not listed: 4; after an earlier deny: 0; policy plugin listed later in the same sample: 9)
-    from first allow seen to next deny seen, ms: shortest 100, median 192, longest 1420
+    length, from first allow seen to next deny seen, ms: shortest 100, median 192, longest 1420
+    latest allow seen: in a sample that began 3986 ms after the server was started
   second session, policy deny:   allow 0, deny 2814
   ordinary deny answered allow:  0 samples
-  ordinary deny, agent build:    allow in 188 samples, in 50 starts, until at most 2835 ms after the first sample
+  ordinary deny, agent build:    allow in 188 samples, in 50 starts
+    latest allow seen: in a sample that began 3723 ms after the server was started
 reload: 2888 samples, 125 of them with the agent not listed; samples with an error: 0
   policy deny answered allow:    56 samples, in 42 starts (agent not listed: 2; after an earlier deny: 15; policy plugin listed later in the same sample: 6)
-    from first allow seen to next deny seen, ms: shortest 50, median 138, longest 582
+    length, from first allow seen to next deny seen, ms: shortest 50, median 138, longest 582
+    latest allow seen: in a sample that began 1362 ms after the first sample of this phase
   second session, policy deny:   allow 58, deny 2830
   ordinary deny answered allow:  0 samples
-  ordinary deny, agent build:    allow in 118 samples, in 50 starts, until at most 1343 ms after the first sample
+  ordinary deny, agent build:    allow in 118 samples, in 50 starts
+    latest allow seen: in a sample that began 1270 ms after the first sample of this phase
 edit: 3153 samples, 0 of them with the agent not listed; samples with an error: 0
   policy deny answered allow:    0 samples, in 0 starts (agent not listed: 0; after an earlier deny: 0; policy plugin listed later in the same sample: 0)
   second session, policy deny:   allow 0, deny 3153
   ordinary deny answered allow:  0 samples
-  ordinary deny, agent build:    allow in 0 samples, in 0 starts, until at most 0 ms after the first sample
+  ordinary deny, agent build:    allow in 0 samples, in 0 starts
 policy decisions asked after the policy plugin was listed: 14626, of which allow: 0
 exit 0

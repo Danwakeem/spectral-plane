@@ -15,7 +15,7 @@ What we found by testing:
 - **Installing the marketplace agents globally would weaken this project.** Our reviewer could then comment on GitHub under your name. Our project-wide block doesn't stop it, because OpenCode applies an agent's own rules after the project's.
 - **The shape we first proposed has the same problem, and more.** If we commit the marketplace files and put our rules in `opencode.jsonc`, our rules load first and the marketplace's win. The architect could also edit our safety scripts.
 - **Sharing only the instructions keeps our permissions.** The rules OpenCode loads for our four agents are identical to today's. How well agents work with the new text is untested.
-- **OpenCode has a stronger kind of block, called a policy, which an agent's own rules don't override once it has loaded.** We don't use it yet. It isn't a guarantee: for up to about 1.4 seconds after a start or reload, OpenCode answered without it. In that gap our ordinary rules still applied, as they do today.
+- **OpenCode has a stronger kind of block, called a policy, which an agent's own rules don't override once it has loaded.** We don't use it yet. It isn't a guarantee: for a short time after OpenCode starts or reloads its settings, it can answer before the policies have loaded. We have no upper limit for that time. In that gap we have our ordinary rules, as we do today.
 
 **Recommendation, in order:**
 
@@ -79,14 +79,19 @@ We started the server 100 times, 50 on the Mac as it was and 50 with 14 extra bu
 | | As it was (50) | Busier (50) |
 | --- | --- | --- |
 | Starts where the policy deny answered `allow` | 36 | 40 |
-| From first `allow` seen to next `deny` seen: median, longest | 354 ms, 1,417 ms | 192 ms, 1,420 ms |
+| Length of the gap once seen, at start: median, longest | 354 ms, 1,417 ms | 192 ms, 1,420 ms |
+| **How late after the server was started an `allow` was still seen** | **11.4 s** | **4.0 s** |
 | Reloads where it answered `allow` | 35 | 42 |
-| Same measure for reloads: median, longest | 290 ms, 918 ms | 138 ms, 582 ms |
+| Length of the gap once seen, at reload: median, longest | 290 ms, 918 ms | 138 ms, 582 ms |
+| How late after the first sample following the reload request an `allow` was still seen | 2.9 s | 1.4 s |
 | Ordinary deny that no allow overrides, for the project's agent: `allow` | 0 | 0 |
 
+- **The two kinds of time measure different things.** The length runs from the start of the first sample with `allow` to the end of the next sample with `deny`. It doesn't say when the gap begins. "How late" is when the last sample with an `allow` began. A start can take many seconds before the gap opens, so an `allow` was seen 11.4 seconds after a start although no gap was seen to last longer than 1.42 seconds.
+- **Both are observations on a busy Mac, not limits.** Waiting a fixed time is not a readiness check.
+- **The rate varies between runs.** The reviewer's replay, on a less busy Mac, saw no early `allow` in 10 cold starts, and one in 6 of 10 reloads.
 - **The real rate may be higher.** We sampled every few tens of milliseconds or slower, so a short gap can be missed, and the durations are approximate.
 - **A session doesn't keep the early answer.** In all 76 starts with a gap, the same session changed from `allow` to `deny`. No answer flipped back, except after a reload, when the gap can recur for existing sessions too.
-- **Ordinary rules had no such gap for a project agent.** Until the agent was loaded, every request for it was denied. **They did for the built-in agent `build`**, which exists before our rules load: it answered `allow` to a command we deny, in all 100 starts, in one case for more than 8 seconds after the first request. That gap exists today, with or without policies. Our default agent is the executive, not `build`.
+- **The ordinary deny we tested never answered `allow` for the project's agent.** **It did for the built-in agent `build`**, which exists before our rules load: `build` answered `allow` to a command we deny, in all 100 starts. The latest such answer was in a sample that began 11.1 seconds after the server was started (3.7 seconds in the busier run). That is a time since startup, not the length of the gap, and not a limit. That gap exists today, with or without policies. Our default agent is the executive, not `build`.
 - **There is a usable signal, but not for agents.** After `opencode.config.policy` appeared in `GET /api/plugin`, none of 27,327 policy decisions was `allow`. Our scripts now wait for it. We found no documentation that describes the gap or promises this signal, and no setting that makes OpenCode wait.
 - **Not known:** whether a real agent can act inside the gap. These are answers from the decision API. No model was run, so we didn't see whether a session waits for loading before its first command.
 
@@ -281,8 +286,8 @@ In the migration plan (section 9), only step 5, the executive, waits for this ch
 
 | # | Decision | Recommendation |
 | --- | --- | --- |
-| 1 | Add a second lock: 57 policies copied from our rules, which all stay, plus the extra denies in section 5? | **Yes, as an extra lock and not as a guarantee**, on computers where `HOME` is the account's real home folder (section 2). The policies load last: for up to about 1.4 seconds after OpenCode starts or reloads, it answered without them in our tests. In that gap we have today's ordinary rules, so we are no worse off than now. Intended changes once loaded: a command starting with a forbidden program is blocked even if it mentions an allowed script; an edit in the App key folder is blocked even if its path matches something the agent may edit; and the extra denies. No other change in the cases we tested. See the example below |
-| 2 | Keep the marketplace *agents* uninstalled on this computer, even after the policies are in place? And hide its two global setup and resume skills in this project? | **Yes** to both. The policies alone don't make a global install safe, because of the loading gap. Revisit it when the marketplace reviewer no longer allows raw `gh` (fix 2) |
+| 1 | Add a second lock: 57 policies copied from our rules, which all stay, plus the extra denies in section 5? | **Yes, as an extra lock and not as a guarantee**, on computers where `HOME` is the account's real home folder (section 2). For a short time after OpenCode starts or reloads its settings, it can answer before the policies have loaded; we have no upper limit for that time. In that gap we have today's ordinary rules, so we are no worse off than now. Intended changes once loaded: a command starting with a forbidden program is blocked even if it mentions an allowed script; an edit in the App key folder is blocked even if its path matches something the agent may edit; and the extra denies. No other change in the cases we tested. See the example below |
+| 2 | Keep the marketplace *agents* uninstalled on this computer, even after the policies are in place? And hide its two global setup and resume skills in this project? | **Yes** to both. The policies alone don't make a global install safe, because OpenCode can answer before they have loaded, and we have no upper limit for that time. Revisit it when the marketplace reviewer no longer allows raw `gh` (fix 2) |
 | 3 | Add the review gate, and make passing it a required step before an agent merges? | **Yes** |
 | 4 | Share the marketplace's instructions while keeping our permissions, starting with the architect? | **Yes, but not yet, and only if you plan to keep improving the marketplace team.** It waits until a separate task has built an automatic check for marketplace updates. Otherwise keep ours |
 | 5 | Who makes the marketplace fixes? Our bot can't reach that repository | **You, or a separate session there**, starting with fixes 2 and 1 |
@@ -297,7 +302,7 @@ Each step is one PR and can be undone by reverting it. Steps that touch `.openco
 
 | Step | Change | Done when | Way back |
 | --- | --- | --- | --- |
-| 1 | **First confirm the precondition:** `HOME`, in the environment that starts OpenCode, is the account's real home folder, not only a folder that exists. Then policies, extra denies, hidden skills | `policy-overlaps.sh` passes on the rules before the change, and the PR's policies are the ones it tested. `GET /api/config` shows the home policies with the real home folder. The extra denies and the rest of the diff are read by the reviewer; an automatic comparison of the whole configuration is open | Revert; the ordinary rules never moved |
+| 1 | **First confirm the precondition:** `HOME`, in the environment that starts OpenCode, is the account's real home folder, not only a folder that exists. Then policies, extra denies, hidden skills | `policy-overlaps.sh` passes on the rules before the change, and the PR's policies are the ones it tested. `GET /api/config` shows the home policies with the real home folder. Policy decisions are checked after `GET /api/plugin` lists `opencode.config.policy`, not after a fixed wait (section 2). The extra denies and the rest of the diff are read by the reviewer; an automatic comparison of the whole configuration is open | Revert; the ordinary rules never moved |
 | 2 | `review-gate`, with `reviewed_head` and `model` in `verification.md` for new tasks only. Require it in the merge step of `work/README.md` and the agents' instructions. An agent can still skip it unless CI runs it too | The gate's own tests show that a changed file after review makes it fail; old tasks still lint; the merge step requires it. The reviewer reads the changes to the agents' instructions | Revert |
 | 3 | **Waits until a separate task has built the update check (section 5).** Then `.engineering-team/config`, the build script and the pinned copy. Architect only | That check passes, and one real architect task goes as well as before | Restore one file |
 | 4 | Worker and reviewer together | The same, over two or three tasks: no extra review rounds and no refused commands caused by the new text | Restore two files |
