@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Remove one task's scratch folder, $TMPDIR/spectral-plane/T-NNNN, and nothing
+# else (FDN-025). It takes a task ID, never a path. Agents may not change
+# permissions recursively themselves: one such command once hit a home folder.
+set -euo pipefail
+
+die() {
+  echo "clean-scratch: $*" >&2
+  exit 1
+}
+
+[ $# -eq 1 ] && [[ $1 =~ ^T-[0-9]{4}$ ]] || die "usage: clean-scratch T-NNNN (a task ID, not a path)"
+[ -n "${TMPDIR-}" ] || die "TMPDIR is not set"
+tmp=$(cd -P -- "$TMPDIR" && pwd -P) || die "TMPDIR is not a usable folder"
+base=${tmp%/}/spectral-plane
+target=$base/$1
+
+[ ! -L "$base" ] && [ ! -L "$target" ] || die "refusing a symbolic link: $target"
+if [ ! -e "$target" ]; then
+  echo "clean-scratch: nothing at $target"
+  exit 0
+fi
+[ -d "$target" ] && [ -O "$target" ] || die "not a folder of yours: $target"
+
+# Only folders need permissions for their contents to be removed. find does not
+# follow symbolic links, so nothing outside the target is touched.
+find "$target" -type d -exec chmod u+rwx {} \;
+rm -rf -- "$target"
+echo "clean-scratch: removed $target"

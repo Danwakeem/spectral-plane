@@ -48,6 +48,12 @@
     { "action": "shell", "resource": "rm -rf $HOME", "effect": "deny" },
     { "action": "shell", "resource": "rm -rf $HOME/", "effect": "deny" },
     { "action": "shell", "resource": "sudo *", "effect": "deny" },
+    // FDN-025: no recursive permission or owner changes. On 2026-12-07 a worker's cleanup ran one on the founder's home
+    // folder. Use scripts/clean-scratch T-NNNN to remove a scratch folder. Best-effort text matching, not a sandbox.
+    { "action": "shell", "resource": "*chmod -*R*", "effect": "deny" },
+    { "action": "shell", "resource": "*chmod --recursive*", "effect": "deny" },
+    { "action": "shell", "resource": "*chown -*R*", "effect": "deny" },
+    { "action": "shell", "resource": "*chown --recursive*", "effect": "deny" },
     // AP-025: spending, cloud provisioning, publishing and repository administration are founder decisions.
     { "action": "shell", "resource": "aws *", "effect": "deny" },
     { "action": "shell", "resource": "wrangler *", "effect": "deny" },
