@@ -100,6 +100,13 @@ awk -F '\t' -v key="$home/.config/spectral-plane/" '
   END { for (i = 1; i <= m; i++) { split(order[i], p, "\t")
       printf "%-9s pairs %-3d change %-3d %s\n", p[1], n[order[i]], changed[order[i]], p[2] }
     exit bad }' "$work/pairs.both" || failed=1
+# The numbers R-0006 reports. Fewer changes than expected would mean missing policies.
+found=$(awk -F '\t' '$6 != $12 { c++ } END { print NR " pairs, " c + 0 " changed" }' "$work/pairs.both")
+echo "total: $found"
+if [ "$found" != "667 pairs, 379 changed" ]; then
+  echo "FAIL expected 667 pairs, 379 changed"
+  failed=1
+fi
 echo
 echo "== allows that lose to a policy, with the number of examples =="
 awk -F '\t' '$6 != $12 { split($5, r, " [|] "); print $6 " -> " $12 "  " $3 "  " r[2] }' "$work/pairs.both" | sort | uniq -c

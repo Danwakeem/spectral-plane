@@ -10,7 +10,7 @@ Confidence: high on merge order and permissions (tested on the installed version
 
 ## Acceptance criteria
 1. **Every scope item answered or open.** Compare: section 4. Merge: section 2. Proposed shape and alternatives: section 3. Safety rules: section 5 (the repeatable check was removed from scope; see the contract's "Changes"). Upstream fixes: section 6. Records options: section 7 (open, with how to settle it). Migration and decisions: sections 8 and 9.
-2. **Claims shown by command and output.** `experiments/T-0031/output.txt` holds the output of the three test scripts. Claims that weren't tested are labelled inferred, assumed or untested (sections 1, 6, 9 and 10). Four checks were run by hand and aren't in `output.txt`; see "How to verify".
+2. **Claims shown by command and output.** `experiments/T-0031/output.txt` holds the output of the four test scripts. For `policy-startup.sh` it holds the summaries of the recorded samples. Claims that weren't tested are labelled inferred, assumed or untested (sections 1, 6, 9 and 10). Four checks were run by hand and aren't in `output.txt`; see "How to verify".
 3. **Every rule covered.** Section 5 groups 95 + 12 + 10 + 20 + 11 = 148 rules. Under the recommended shape OpenCode reports identical rule lists. The rules the other shapes weaken are named.
 4. **Gain, cost and when not to.** Summary, "Keeping ours" in section 3, and section 9.
 5. **One-page plain summary.** The "Summary" section.
@@ -23,6 +23,7 @@ S="$TMPDIR/spectral-plane/T-0031"; M="$S/marketplace"
 bash experiments/T-0031/merge-order.sh "$S"
 bash experiments/T-0031/compare-shapes.sh "$M" "$S"      # about 3 minutes
 bash experiments/T-0031/policy-overlaps.sh "$S"          # exit 0, no FAIL or UNINTENDED line
+bash experiments/T-0031/policy-startup.sh "$S" 5 3 short # a short run of the loading gap; counts vary
 shellcheck -x experiments/T-0031/*.sh
 grep -v '^[[:space:]]*//' opencode.jsonc | jq '.permissions | length'   # 95
 grep -c '^  - action:' .opencode/agents/*.md                            # 12, 10, 20, 11
@@ -48,13 +49,14 @@ The fourth was the installer and `team-status` in a scratch clone with a throwaw
 - `policy-overlaps.sh` compares each shared deny with each later allow in our rules, and tests one example per overlapping pair. So the claim for policies is "no other change in the cases we tested".
 - The home-folder policies need a valid `HOME`. With `HOME` unset or empty they guard the root folder and not the home folder. Our ordinary `~` rules stay, and still denied reads in the account's home folder in that situation. Tested on macOS only; Linux paths were tested, but not a Linux machine.
 - Checking that `HOME` is an existing folder doesn't show that it is the right one. Step 1 of the migration plan compares it with the account's real home folder.
+- Policies load last, and OpenCode answers before they have. In 76 of 100 starts a policy deny answered `allow` at first, for at most about 1.4 seconds; reloads showed the same. Ordinary denies had no such gap for a project agent, but they did for the built-in agent `build`. Seen through the decision API; whether a real agent session can act in the gap is unknown.
 - There is no automatic check for marketplace updates yet. A separate task must build one before we take any marketplace instructions.
 - Refused commands. Round 1: a `grep` whose search text matched the recursive-permission rule (FDN-025), so I used the grep tool; and a file write outside the project, which wasn't needed. Round 2: two shell commands that would have written these scripts and this text, because the text itself matches our deny rules (the App key folder, and the wrapper with `--admin`). I used the file tools. No key or token was read. Round 3: none.
 
 ## Proposals
 For the founder, with recommendations in R-0006 section 8:
-1. Add 57 policies, as copies of rules that all stay, and the extra denies: yes, where `HOME` is the account's real home folder. Section 5 names the intended changes in access.
-2. Keep the marketplace agents uninstalled, at least until the policies are in place, and hide its two global skills here: yes.
+1. Add 57 policies, as copies of rules that all stay, and the extra denies: yes, as an extra lock and not as a guarantee, where `HOME` is the account's real home folder. Section 2 describes the loading gap, and section 5 the intended changes in access.
+2. Keep the marketplace agents uninstalled, even after the policies are in place, and hide its two global skills here: yes.
 3. Add the review gate and make it a required step before merging: yes.
 4. Share instructions, starting with the architect: yes, but not yet, and only if the marketplace team will keep improving. It waits for the update check.
 5. Marketplace fixes: by the founder or a separate session, since our bot can't reach that repository.
@@ -68,3 +70,4 @@ Three gaps in today's setup, found on the way:
 - **Round 1:** policies reduced from 90 to 57. Shell patterns that can match text inside a command stay ordinary rules only. `policy-overlaps.sh` looks for overlaps with later allows, and both review examples are regression cases. Smaller wording suggestions taken.
 - **Round 2:** a valid `HOME` is a stated precondition of the policies, and `policy-overlaps.sh` shows what the policies and the ordinary rules each do with `HOME` unset and empty. Claims in the report narrowed to what a test shows. A before and after example added to decision 1.
 - **Round 3:** the update check is removed, with founder approval (contract, "Changes"), because it could still be fooled. Its three scripts, their recorded output and the claims, counts and migration steps that rested on it are gone. R-0006 section 5 lists what a future check must handle, and step 3 of the migration plan waits for it.
+- **After the extra review:** the one unexpected `allow` in a replay is explained and reproduced: policies load after agents (R-0006 section 2). The scripts now wait until OpenCode lists the policy plugin, and exit 1 when an answer or a count differs from the expected one. The other results didn't change. Decisions 1 and 2 are reworded.

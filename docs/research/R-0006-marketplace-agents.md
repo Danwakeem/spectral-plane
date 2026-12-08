@@ -15,7 +15,7 @@ What we found by testing:
 - **Installing the marketplace agents globally would weaken this project.** Our reviewer could then comment on GitHub under your name. Our project-wide block doesn't stop it, because OpenCode applies an agent's own rules after the project's.
 - **The shape we first proposed has the same problem, and more.** If we commit the marketplace files and put our rules in `opencode.jsonc`, our rules load first and the marketplace's win. The architect could also edit our safety scripts.
 - **Sharing only the instructions keeps our permissions.** The rules OpenCode loads for our four agents are identical to today's. How well agents work with the new text is untested.
-- **OpenCode has a stronger kind of block, called a policy, which an agent's own rules don't override.** We don't use it yet. In our tests it blocked the raw GitHub commands that the marketplace reviewer would otherwise gain.
+- **OpenCode has a stronger kind of block, called a policy, which an agent's own rules don't override once it has loaded.** We don't use it yet. It isn't a guarantee: for up to about 1.4 seconds after a start or reload, OpenCode answered without it. In that gap our ordinary rules still applied, as they do today.
 
 **Recommendation, in order:**
 
@@ -38,6 +38,8 @@ M=<marketplace checkout at d117f87>; S="$TMPDIR/spectral-plane/T-0031"
 bash experiments/T-0031/merge-order.sh "$S"             # how layers merge
 bash experiments/T-0031/compare-shapes.sh "$M" "$S"     # each shape against today (about 3 minutes)
 bash experiments/T-0031/policy-overlaps.sh "$S"         # where policies could change today's access
+bash experiments/T-0031/policy-startup.sh "$S" 50 3 x   # policies while OpenCode loads (about 13 minutes)
+LOAD=14 bash experiments/T-0031/policy-startup.sh "$S" 50 3 x   # the same on a busier computer
 ```
 
 Limits: the API decides on the text it is given. In real use OpenCode first splits a shell command into parts, and that step wasn't exercised. No agent was run with the shared instructions, so their effect on quality is **untested**.
@@ -62,11 +64,33 @@ Consequences:
 - A later prompt replaces an earlier one. **An agent file with no body sets the prompt to empty**; it doesn't keep the inherited one. So a file holding only permissions would erase the instructions.
 - The model can be set in `opencode.jsonc` if the agent file doesn't name one.
 - A project skill replaces a global skill with the same ID. Our `work-contract` wins over the one installed globally.
-- **A `policies` deny beats an agent's allow.** Policies don't expand `~`: `read:~/x/*` silently does nothing. `read:*/x/*` works, but also matches inside projects. `read:{env:HOME}/x/*` matched the home folder and not a project inside it (tested on macOS with `/Users/…`, `/home/…` and `/root` paths).
+- **Once loaded, a `policies` deny beats an agent's allow.** While OpenCode loads, there is a gap (see below). Policies don't expand `~`: `read:~/x/*` silently does nothing. `read:*/x/*` works, but also matches inside projects. `read:{env:HOME}/x/*` matched the home folder and not a project inside it (tested on macOS with `/Users/…`, `/home/…` and `/root` paths).
 - **`{env:HOME}` needs a valid `HOME`.** If `HOME` is unset or empty, the policy becomes `read:/x/*`: it guards the root folder and not the home folder. Our ordinary `~` rules stay in place. In the same situation they still denied reads in the account's home folder, because OpenCode looks that folder up itself (tested with `HOME` unset and empty, on macOS). So the second lock is lost for home folders, and the first one held. A `HOME` that names an existing but wrong folder would also point the policies at the wrong place, so checking that the folder exists isn't enough: compare it with the account's real home folder.
 - A session opened inside `.worktrees/T-NNNN/` loads the main checkout's configuration as well as the worktree's. `opencode debug agents` listed 236 reviewer rules there and 121 in the main checkout. Exact totals depend on the machine's setup; the near doubling is the point.
 
 The documentation agrees on append order, last match and policies ([agents](https://opencode.ai/docs/agents/), [permissions](https://opencode.ai/docs/permissions/), [policies](https://opencode.ai/docs/policies/); retrieved 2026-12-08). It doesn't state the order of rows 5 and 6, or what an empty body does.
+
+### Policies load last, and OpenCode answers before they have
+
+In one review replay, a decision that a policy should deny came back as `allow`. `policy-startup.sh` reproduced it. In OpenCode's list of built-in plugins, the one that loads agents comes before the one that loads policies, which is last. In between, OpenCode knew the agent and its allow rules, and answered without the policy.
+
+We started the server 100 times, 50 on the Mac as it was and 50 with 14 extra busy processes. We also reloaded the configuration once per start through the API.
+
+| | As it was (50) | Busier (50) |
+| --- | --- | --- |
+| Starts where the policy deny answered `allow` | 36 | 40 |
+| From first `allow` seen to next `deny` seen: median, longest | 354 ms, 1,417 ms | 192 ms, 1,420 ms |
+| Reloads where it answered `allow` | 35 | 42 |
+| Same measure for reloads: median, longest | 290 ms, 918 ms | 138 ms, 582 ms |
+| Ordinary deny that no allow overrides, for the project's agent: `allow` | 0 | 0 |
+
+- **The real rate may be higher.** We sampled every few tens of milliseconds or slower, so a short gap can be missed, and the durations are approximate.
+- **A session doesn't keep the early answer.** In all 76 starts with a gap, the same session changed from `allow` to `deny`. No answer flipped back, except after a reload, when the gap can recur for existing sessions too.
+- **Ordinary rules had no such gap for a project agent.** Until the agent was loaded, every request for it was denied. **They did for the built-in agent `build`**, which exists before our rules load: it answered `allow` to a command we deny, in all 100 starts, in one case for more than 8 seconds after the first request. That gap exists today, with or without policies. Our default agent is the executive, not `build`.
+- **There is a usable signal, but not for agents.** After `opencode.config.policy` appeared in `GET /api/plugin`, none of 27,327 policy decisions was `allow`. Our scripts now wait for it. We found no documentation that describes the gap or promises this signal, and no setting that makes OpenCode wait.
+- **Not known:** whether a real agent can act inside the gap. These are answers from the decision API. No model was run, so we didn't see whether a session waits for loading before its first command.
+
+The results in sections 3 and 5 were replayed with scripts that wait for the signal, and didn't change. In the earlier comparison runs, the reviewer's raw `gh` probes came hundreds of requests after the start, and all eight recorded runs agree.
 
 ## 3. The shapes compared
 
@@ -78,7 +102,7 @@ The documentation agrees on append order, last match and policies ([agents](http
 | B. Marketplace files committed, our models and rules in `opencode.jsonc` (the proposed shape) | **22** | 47 | Unsafe |
 | C. Our frontmatter with the marketplace's instructions (recommended) | 0 | 0 | Identical rule list, same order |
 | D. Today, plus policies | 0 | 0 | No change in these probes. A targeted test finds the intended changes (section 5) |
-| E. Shape A, plus policies | 0 | 47 | The probes that A loosened are denied again |
+| E. Shape A, plus policies | 0 | 47 | The probes that A loosened are denied again once the policies have loaded. In the loading gap, A's problem remains |
 
 The counts are of probes, several per rule, so read them as "some" or "none found". What became looser:
 
@@ -178,7 +202,7 @@ The tables name what each rule is for. Shell rules match command text and aren't
 - **4 external-tool denies** (Cloudflare twice, browser, PostHog). A policy applies to every agent, and the executive may use these.
 - **4 allows for our scripts**, which the policies don't need.
 
-Given a valid `HOME`, each policy deny copies an ordinary deny, so it should change today's answer only where a later allow matches the same text. `policy-overlaps.sh` compares each of the 86 shared denies with each later allow in our 148 rules. It finds 667 overlapping pairs, involving 84 of the denies. (It doesn't model one special case: a pattern ending in a space and `*` also matches the bare command.) It builds one example per pair and asks OpenCode. 379 examples change from allow to deny, all of two intended kinds:
+What follows is about policies that have loaded (section 2 describes the gap before that). Given a valid `HOME`, each policy deny copies an ordinary deny, so it should change today's answer only where a later allow matches the same text. `policy-overlaps.sh` compares each of the 86 shared denies with each later allow in our 148 rules. It finds 667 overlapping pairs, involving 84 of the denies. (It doesn't model one special case: a pattern ending in a space and `*` also matches the bare command.) It builds one example per pair and asks OpenCode. 379 examples change from allow to deny, all of two intended kinds:
 
 1. **A command that starts with a forbidden program and mentions an allowed script.** Example: `gh pr comment 1 --body "use scripts/agent-gh pr view"`. **This is a hole today:** our allow for the wrapper matches the mention, so the raw command is allowed. With the policies, each example of this kind was denied.
 2. **An edit inside the App key folder** whose path also matches something the architect or reviewer may edit, such as `…/docs/research/x`.
@@ -234,7 +258,7 @@ Most useful first. All are for the marketplace repository, and none was made.
 
 1. **Let a project add its own layer.** The installer should combine the shared instructions with a project file of rules and text, and write the "Boundaries" section from the result. It would then do what our small script does, for every project.
 2. **Remove the reviewer's raw `gh` allows when a project uses the identity wrappers.** They undo the deny that the marketplace's own `github-agent-identity` plugin tells projects to add. *Verified.*
-3. **Recommend `policies` for project-wide safety rules.** The setup skill says to put them in `permissions`, where an agent's allow beats them. *Verified.*
+3. **Recommend `policies` in addition to `permissions` for project-wide safety rules, and mention the loading gap.** The setup skill says to put them in `permissions`, where an agent's allow beats them. *Verified.*
 4. **Narrow the architect's `*scripts/*` edit permission.** It covers the scripts that enforce the process.
 5. **Fix `team-status` with the identity wrapper.** It runs `fetch --prune`, which `agent-git` refuses. From its code, it would then warn that its state may be stale. *The refusal is verified with our wrapper, which is the same code; the warning is inferred.*
 6. **Add `--repo` to the worker's merge command.** Without it `gh` also touches local git, which our `work/README.md` avoids. *Inferred, not tested.*
@@ -257,13 +281,13 @@ In the migration plan (section 9), only step 5, the executive, waits for this ch
 
 | # | Decision | Recommendation |
 | --- | --- | --- |
-| 1 | Add a second, stronger lock: 57 policies copied from our rules, which all stay, plus the extra denies in section 5? | **Yes**, on computers where `HOME` is the account's real home folder (section 2). Intended changes: a command starting with a forbidden program is blocked even if it mentions an allowed script; an edit in the App key folder is blocked even if its path matches something the agent may edit; and the extra denies. No other change in the cases we tested. See the example below |
-| 2 | Keep the marketplace *agents* uninstalled on this computer, at least until the policies are in place? And hide its two global setup and resume skills in this project? | **Yes** to both |
+| 1 | Add a second lock: 57 policies copied from our rules, which all stay, plus the extra denies in section 5? | **Yes, as an extra lock and not as a guarantee**, on computers where `HOME` is the account's real home folder (section 2). The policies load last: for up to about 1.4 seconds after OpenCode starts or reloads, it answered without them in our tests. In that gap we have today's ordinary rules, so we are no worse off than now. Intended changes once loaded: a command starting with a forbidden program is blocked even if it mentions an allowed script; an edit in the App key folder is blocked even if its path matches something the agent may edit; and the extra denies. No other change in the cases we tested. See the example below |
+| 2 | Keep the marketplace *agents* uninstalled on this computer, even after the policies are in place? And hide its two global setup and resume skills in this project? | **Yes** to both. The policies alone don't make a global install safe, because of the loading gap. Revisit it when the marketplace reviewer no longer allows raw `gh` (fix 2) |
 | 3 | Add the review gate, and make passing it a required step before an agent merges? | **Yes** |
 | 4 | Share the marketplace's instructions while keeping our permissions, starting with the architect? | **Yes, but not yet, and only if you plan to keep improving the marketplace team.** It waits until a separate task has built an automatic check for marketplace updates. Otherwise keep ours |
 | 5 | Who makes the marketplace fixes? Our bot can't reach that repository | **You, or a separate session there**, starting with fixes 2 and 1 |
 
-**Decision 1, before and after.** Today `gh pr comment 1 --body "use scripts/agent-gh pr view"` is allowed, because it mentions our wrapper, and it would post as you. With the policies it is blocked. The reviewer's `scripts/agent-gh pr comment 1 --body "never use --admin"` posts as the bot, and is allowed before and after.
+**Decision 1, before and after.** Today `gh pr comment 1 --body "use scripts/agent-gh pr view"` is allowed, because it mentions our wrapper, and it would post as you. Once the policies have loaded, it is blocked. The reviewer's `scripts/agent-gh pr comment 1 --body "never use --admin"` posts as the bot, and is allowed before and after.
 
 Moving records out of Notion (section 7) isn't needed now. I suggest deciding it separately.
 
@@ -287,6 +311,7 @@ Each step is one PR and can be undone by reverting it. Steps that touch `.openco
 
 - How well agents work with the shared instructions. Step 3 tests that on a real task.
 - OpenCode's splitting of compound shell commands, in combination with policies.
+- Whether a real agent session can run a command in the gap before policies load. Built-in agents other than `build` weren't tested for the similar gap in ordinary rules. A rewritten configuration file showed no gap, but we didn't confirm that it caused a reload.
 - The home-folder policies, and the ordinary `~` rules without `HOME`, on a Linux machine. Linux paths were tested, but on macOS.
 - The plugin in Claude Code or Codex.
 - OpenCode versions other than 2.4.3.

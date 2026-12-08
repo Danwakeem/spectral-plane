@@ -11,9 +11,8 @@ SERVER=''
 # SERVER_ENV (optional): one extra NAME=VALUE for the server.
 # SERVER_HOME (optional): "unset" or "empty", to test a server without a valid HOME. Its
 # configuration, data, cache and state stay in HOME_DIR through the XDG variables.
-# server_start HOME_DIR PROJECT_DIR AGENT: start and wait until AGENT is loaded.
-server_start() {
-  local i
+# server_spawn HOME_DIR PROJECT_DIR: start without waiting.
+server_spawn() {
   mkdir -p "$1/tmp"
   if curl -s -o /dev/null "$BASE/api/info"; then
     echo "port $PORT is in use" >&2
@@ -31,12 +30,26 @@ server_start() {
   (cd "$2" && exec env -i "${env[@]}" \
     opencode serve --hostname 127.0.0.1 --port "$PORT") >"$1/serve.log" 2>&1 &
   SERVER=$!
+}
+
+# policies_ready: OpenCode loads agents first and policies last, and answers in between
+# without the policies (policy-startup.sh). The plugin list shows when they are loaded.
+policies_ready() {
+  api GET /api/plugin 2>/dev/null |
+    jq -e '.data | any(.id == "opencode.config.policy" and .state.status == "active")' >/dev/null 2>&1
+}
+
+# server_start HOME_DIR PROJECT_DIR AGENT: start and wait until AGENT and the policies are loaded.
+server_start() {
+  local i
+  server_spawn "$1" "$2" || return 1
   for i in $(seq 1 100); do
     # The agent list is empty or partial until the configuration has loaded.
-    api GET /api/agent 2>/dev/null | jq -e --arg a "$3" '.data | any(.id == $a)' >/dev/null 2>&1 && return 0
+    api GET /api/agent 2>/dev/null | jq -e --arg a "$3" '.data | any(.id == $a)' >/dev/null 2>&1 &&
+      policies_ready && return 0
     sleep 0.2
   done
-  echo "server did not load agent '$3' after $i tries" >&2
+  echo "server did not load agent '$3' and the policies after $i tries" >&2
   return 1
 }
 

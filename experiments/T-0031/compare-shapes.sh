@@ -9,7 +9,7 @@
 # rule a shape adds and every rule of ours it loses.
 #
 # Usage: compare-shapes.sh MARKETPLACE_DIR SCRATCH_DIR [SHAPE...]
-# Exit: 0 when the shapes named "composed" and "today-policies" are no looser than today.
+# Exit: 0 when every shape gives the number of looser and stricter probes that R-0006 reports.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
@@ -91,9 +91,17 @@ for shape in today "$@"; do
     | (if $old == $new then "rules:     \($a): identical list, same order" else empty end),
       (($new - $old)[] | select(.effect != "deny") | "NEW ALLOW \($a): \(.action) \(.resource)"),
       (($old - $new)[] | "LOST RULE \($a): \(.effect) \(.action) \(.resource)")'
+  # The results R-0006 reports: looser and stricter probes.
   case $shape in
-    composed | today-policies) ! grep -q '^LOOSER' "$work/$shape.report" || status=1 ;;
+    global) wanted="looser: 13, stricter: 47" ;;
+    layer) wanted="looser: 22, stricter: 47" ;;
+    composed | today-policies) wanted="looser: 0, stricter: 0" ;;
+    global-policies) wanted="looser: 0, stricter: 47" ;;
   esac
+  if ! grep -q "^decisions: 1484, $wanted\$" "$work/$shape.report"; then
+    echo "FAIL $shape: expected 1484 decisions, $wanted"
+    status=1
+  fi
 done
 echo
 echo "evidence: $work"

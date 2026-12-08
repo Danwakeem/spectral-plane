@@ -26,11 +26,26 @@ config() { # config NAME: one top-level rule and one agent rule
       permissions: [{action: "shell", resource: ("agents.reviewer " + $n), effect: "deny"},
                     {action: "shell", resource: "contested", effect: "deny"}]}}}'
 }
+failed=0
+expect() { # expect WHAT GOT WANTED
+  if [ "$2" != "$3" ]; then
+    echo "FAIL $1: got '$2', expected '$3'"
+    failed=1
+  fi
+}
+# report PROMPT DECISION LAST_RULE: print the merged agent, and fail if it isn't the expected one.
 report() {
+  local decision
   api GET /api/agent/reviewer | jq -r '.data // . |
     "description: \(.description)", "model:       \(.model.providerID)/\(.model.id)", "prompt:      \(.system | @json)",
     (.permissions[] | select(.action == "shell") | "  \(.effect)\t\(.resource)")'
-  echo "decision for 'contested': $(decide "$(session_new reviewer)" reviewer shell contested)"
+  decision=$(decide "$(session_new reviewer)" reviewer shell contested)
+  echo "decision for 'contested': $decision"
+  expect prompt "$(api GET /api/agent/reviewer | jq -r '(.data // .).system')" "$1"
+  expect decision "$decision" "$2"
+  expect "order of the sources" "$(api GET /api/agent/reviewer |
+    jq -r '[(.data // .).permissions[] | select(.action == "shell" and .resource != "contested") | .resource] | join("; ")')" \
+    "top-level global config; top-level project opencode.jsonc; top-level project .opencode/opencode.jsonc; agents.reviewer global config; global agent file; agents.reviewer project opencode.jsonc; agents.reviewer project .opencode/opencode.jsonc$3"
 }
 
 config "global config" >"$home/.config/opencode/opencode.json"
@@ -45,21 +60,21 @@ echo "opencode: $(opencode --version)"
 echo
 echo "== 1. every layer defines reviewer =="
 server_start "$home" "$project" reviewer
-report
+report "PROJECT PROMPT" allow "; project agent file"
 server_stop
 
 echo
 echo "== 2. the project agent file has frontmatter but no body =="
 agent_file "project agent file" allow "" >"$project/.opencode/agents/reviewer.md"
 server_start "$home" "$project" reviewer
-report
+report "" allow "; project agent file"
 server_stop
 
 echo
 echo "== 3. no project agent file: project config over the global agent file =="
 rm "$project/.opencode/agents/reviewer.md"
 server_start "$home" "$project" reviewer
-report
+report "GLOBAL PROMPT" deny ""
 server_stop
 
 echo
@@ -69,25 +84,30 @@ for d in "$home/.config/opencode" "$project/.opencode"; do
   printf -- '---\nname: x\ndescription: from %s\n---\nbody\n' "${d##*/}" >"$d/skills/work-contract/SKILL.md"
 done
 server_start "$home" "$project" reviewer
-api GET /api/skill | jq -r '.data[] | select(.id == "work-contract") | "work-contract: \(.description)"'
+skill=$(api GET /api/skill | jq -r '.data[] | select(.id == "work-contract") | .description')
+echo "work-contract: $skill"
+expect skill "$skill" "from .opencode"
 server_stop
 
 echo
-echo "== 5. policies: an agent's allow rule cannot override one; '~' is not expanded =="
+echo "== 5. policies, once loaded: they win over an agent's allow rule; '~' is not expanded =="
 jq -n '{permissions: [{action: "shell", resource: "gh *", effect: "deny"}, {action: "read", resource: "~/rule/*", effect: "deny"}],
   policies: [["shell:gh pr merge *"], ["read:~/tilde/*"], ["read:*/star/*"] | {action: "tool.use", resource: .[0], effect: "deny"}]}' >"$project/opencode.jsonc"
 rm "$project/.opencode/opencode.jsonc"
 printf -- '---\nmode: subagent\npermissions:\n  - action: shell\n    resource: "gh pr *"\n    effect: allow\n---\nx\n' >"$project/.opencode/agents/reviewer.md"
 server_start "$home" "$project" reviewer
 session=$(session_new reviewer)
-while IFS='|' read -r action resource; do
-  printf '%-6s %-28s %s\n' "$action" "${resource/#$home/HOME}" "$(decide "$session" reviewer "$action" "$resource")"
+while IFS='|' read -r wanted action resource; do
+  got=$(decide "$session" reviewer "$action" "$resource")
+  printf '%-6s %-28s %s\n' "$action" "${resource/#$home/HOME}" "$got"
+  expect "$action ${resource/#$home/HOME}" "$got" "$wanted"
 done <<EOF
-shell|gh api x
-shell|gh pr comment 1
-shell|gh pr merge 1
-read|$home/rule/key
-read|$home/tilde/key
-read|$home/star/key
+deny|shell|gh api x
+allow|shell|gh pr comment 1
+deny|shell|gh pr merge 1
+deny|read|$home/rule/key
+allow|read|$home/tilde/key
+deny|read|$home/star/key
 EOF
 server_stop
+exit "$failed"
