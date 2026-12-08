@@ -26,7 +26,7 @@ describe("withSecurityHeaders", () => {
     });
     const secured = withSecurityHeaders(weak, ORIGIN);
     expect(secured.headers.get("Content-Security-Policy")).toMatch(/^sandbox allow-scripts; default-src 'none';/);
-    expect(secured.headers.get("Cache-Control")).toBe("no-store");
+    expect(secured.headers.get("Cache-Control")).toBe("no-store, no-transform");
     expect(secured.headers.get("Referrer-Policy")).toBe("no-referrer");
   });
 

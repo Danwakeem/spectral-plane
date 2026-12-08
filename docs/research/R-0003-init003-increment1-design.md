@@ -27,6 +27,7 @@ aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
 | 6.2 | T-0014 (Task E criterion 8): §8 decision 13 now says a valid mistaken toggle enables the feature; the billing wording in §6 and its total is conditional on the lowest accepted limit; PostHog's published paid flag tier is recorded, closing Q9. |
 | 6.3 | T-0019 (Task C): Cloudflare's asset serving answers differently encoded paths with `307` whatever `html_handling` says, so the viewer Worker now runs first and serves an exact list of vendored files (§4). SDK requests therefore count as Worker requests (§6). |
 | 6.4 | T-0020: §8 decision 8 records the chosen `workers.dev` subdomain, and Q3 is closed (DIS-009). |
+| 6.5 | T-0026: Cloudflare's proxy added a script to artifact pages on `speck.page`. The viewer now sends `Cache-Control: no-store, no-transform`, and the smoke views an artifact as a browser does (§1.5). |
 
 ## 0. Summary
 
@@ -160,7 +161,7 @@ CREATE TABLE links     (link_hash TEXT PRIMARY KEY, artifact_id TEXT NOT NULL RE
   - The viewer logs at most `link_hash[0:8]`.
   - Leave Workers invocation and request logging off for `spectral-view` unless the founder accepts that Cloudflare-side logs may hold capability URLs [I].
 - **Lookup:** unknown, revoked and malformed ids all return the same 404 (§1.5 invariant).
-- **Headers:** `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow` and `Cache-Control: no-store` keep links out of referrers, indexes and shared caches.
+- **Headers:** `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow` and `Cache-Control: no-store, no-transform` keep links out of referrers, indexes and shared caches.
 
 ### 1.5 API origin and artifact origin: what is guaranteed
 
@@ -180,12 +181,19 @@ Content-Security-Policy: sandbox allow-scripts; default-src 'none';
 Referrer-Policy: no-referrer
 X-Content-Type-Options: nosniff
 X-Robots-Tag: noindex, nofollow
-Cache-Control: no-store
+Cache-Control: no-store, no-transform
 Cross-Origin-Opener-Policy: same-origin
 Permissions-Policy: camera=(), microphone=(), geolocation=(), usb=(), payment=(), clipboard-read=()
 ```
 
 The CSP is one header line, wrapped here for reading.
+
+**`no-transform`: artifacts are served as published (T-0026).**
+
+- [V] On 2026-12-07, `GET` of an artifact on `speck.page` with an `Accept` naming `text/html` returned the published HTML plus a Cloudflare Web Analytics `<script>` (`static.cloudflareinsights.com/beacon.min.js`). `User-Agent` and `Sec-Fetch-*` made no difference, and a request without that `Accept` (curl's default) got the published bytes. The CSP blocked the script from running. Per the executive, the zone's `rum` setting read `off` and no Web Analytics site was listed, so a dashboard setting is not relied on.
+- [V] Cloudflare documents that the script needs "valid HTML" to be added [https://developers.cloudflare.com/web-analytics/faq/], and that with `Cache-Control: public, no-transform` its proxy does not modify the payload [https://developers.cloudflare.com/web-analytics/get-started/].
+- [A] `no-store, no-transform` has the same effect. The first deploy's smoke checks it: it views a published artifact with a browser's navigation headers and requires the exact bytes (§3.4).
+- [V] The directive also turns off Cloudflare's edge compression [https://developers.cloudflare.com/cache/concepts/cache-control/], so viewer-generated responses are expected to travel uncompressed [I].
 
 **The sandbox is reduced to `allow-scripts` only.** Revision 1 also granted `allow-forms`, `allow-popups`, `allow-modals` and `allow-downloads`; all are removed. Without `allow-popups`, `window.open` and `target=_blank` cannot create new browsing contexts [I, from the HTML sandboxing flags: https://html.spec.whatwg.org/multipage/browsers.html#sandboxing]. Without `allow-same-origin`, the document "is treated as being from a special origin that always fails the same-origin policy" [V: https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe]. The CSP `sandbox` directive applies this to the response itself, and it works only as an HTTP header, not in `<meta>` [V: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/sandbox]. Our Worker sets the header, so artifact HTML cannot remove it.
 
@@ -399,6 +407,7 @@ This table covers the one deploy token (`spectral-prod-deploy`, "speck - prod").
      - `GET /healthz`;
      - publish over **HTTP** and over **MCP** (`publish_artifact`) with `E2E_PUBLISH_KEY`, getting a `viewUrl` each time;
      - fetch both view URLs: 200, the published bytes, and exactly the §1.5 security header set;
+     - fetch one view URL again with a browser's navigation headers (T-0026): exactly the published bytes, so that a rewrite on the way fails the deploy;
      - `HEAD` on one view URL and `GET` on an unknown `/a/…`: both carry the header set (G4);
      - publishing without a key returns 401;
      - **forbidden headers are absent.** No API response and no `/a/*` response carries `Access-Control-Allow-Origin` or any other `Access-Control-Allow-*` header, and none carries `Set-Cookie`. CORS headers are allowed only on `/_sdk/*`, from Task C.
