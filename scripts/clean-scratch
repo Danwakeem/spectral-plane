@@ -31,7 +31,9 @@ fi
 [ -d "$target" ] || die "not a folder: $target"
 
 # Work from inside the checked folder, so that the path is not looked up again.
-# find follows no symbolic link and, with -xdev, enters no mounted file system.
+# find follows no symbolic link and, with -xdev, enters no other file system.
+# Out of scope: a trusted TMPDIR is assumed, and a mount at or inside the task's
+# folder (a Linux bind mount, for example) is not detected. Agents mount nothing.
 # Only folders need permissions for their contents to be removed.
 chmod u+rwx "$target"
 cd -P -- "$target"

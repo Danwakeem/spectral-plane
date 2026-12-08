@@ -48,6 +48,8 @@ fresh
 chmod 000 "$TMP/t/spectral-plane"
 locked_base() { ! run T-0001; }
 check "a locked base folder is an error, not 'nothing there'" locked_base
+chmod 600 "$TMP/t/spectral-plane"
+check "a base folder that cannot be searched is an error too" locked_base
 chmod 700 "$TMP/t/spectral-plane"
 check "the task under a locked base folder is kept" test -f "$TMP/t/spectral-plane/T-0001/keep"
 
@@ -71,7 +73,9 @@ relative() { ! (cd "$TMP" && TMPDIR=t "$BASH" "$SCRIPT" T-0001 >/dev/null 2>&1);
 check "refuses a relative TMPDIR" relative
 
 touch "$TMP/t/spectral-plane/T-0004"
+chmod 400 "$TMP/t/spectral-plane/T-0004"
 check "refuses a file" refused T-0004
+check "the file keeps its mode" mode "$TMP/t/spectral-plane/T-0004" 400
 check "the file is kept" test -f "$TMP/t/spectral-plane/T-0004"
 
 fresh
@@ -90,7 +94,9 @@ check "refuses a linked target" refused T-0003
 check "the linked target's folder is kept" mode "$TMP/outside/dir" 500
 mv "$TMP/t/spectral-plane" "$TMP/t/real"
 ln -s real "$TMP/t/spectral-plane"
+chmod 500 "$TMP/t/real/T-0001"
 check "refuses a linked base folder" refused T-0001
+check "the task behind a linked base folder keeps its mode" mode "$TMP/t/real/T-0001" 500
 
 echo "clean-scratch.test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
