@@ -167,7 +167,7 @@ def chart(columns; top; unit; summary):
 \(table(["Test file", "Now", "Checks now", "First measured"];
   [ $c.latest_suites[0:6][] | [ "<code>\(.suite | h)</code>", "\(.s) s", .checks, "\(.first_s) s, \(.first_checks) checks" ] ]))
 <p class=\"dim\">The product tests (\($c.latest_vitest[0]) tests plus \($c.latest_vitest[1]) in a browser) take \($now.node | dur) of the run, including installing packages. Time per file is the gap between the lines each file prints in the log, so it is close rather than exact.</p>
-<p>In total, \($c.jobs) CI jobs used about \($c.runner_minutes | thousands) minutes of GitHub’s machines. Each push to a PR branch is checked twice (once as a push, once as a pull request); the pull-request copies account for \($c.pull_request_minutes) of those minutes. \($c.jobs_failed) jobs failed (\($c.jobs_failed_on_abandoned) of them on a PR opened to fail on purpose). The minutes leave out \($c.cancelled) cancelled macOS jobs that never really ran.</p>
+<p>In total, \($c.jobs) CI jobs used about \($c.runner_minutes | thousands) minutes of GitHub’s machines. Each push to an open PR is checked twice (once as a push, once as a pull request); the pull-request copies account for \($c.pull_request_minutes) of those minutes. \($c.jobs_failed) jobs failed (\($c.jobs_failed_on_abandoned) of them on a PR opened to fail on purpose). The minutes leave out \($c.cancelled) cancelled macOS jobs that never really ran.</p>
 
 <h2 id=\"dora\">The four DORA measures</h2>
 <p>The first good production release was on \($o.first_release | date), so this is \($o.days) days of data. That is too little to rank against industry benchmarks, and this page does not try.</p>

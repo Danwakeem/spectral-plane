@@ -134,7 +134,7 @@
 <tr><td><code>infra-guard</code></td><td>15.5 s</td><td>138</td><td>9.5 s, 108 checks</td></tr>
 <tr><td><code>infra-drift-github</code></td><td>8.7 s</td><td>114</td><td>5.2 s, 98 checks</td></tr></tbody></table></div>
 <p class="dim">The product tests (713 tests plus 45 in a browser) take 2 min 17 s of the run, including installing packages. Time per file is the gap between the lines each file prints in the log, so it is close rather than exact.</p>
-<p>In total, 257 CI jobs used about 782 minutes of GitHub’s machines. Each push to a PR branch is checked twice (once as a push, once as a pull request); the pull-request copies account for 336 of those minutes. 5 jobs failed (2 of them on a PR opened to fail on purpose). The minutes leave out 6 cancelled macOS jobs that never really ran.</p>
+<p>In total, 257 CI jobs used about 782 minutes of GitHub’s machines. Each push to an open PR is checked twice (once as a push, once as a pull request); the pull-request copies account for 336 of those minutes. 5 jobs failed (2 of them on a PR opened to fail on purpose). The minutes leave out 6 cancelled macOS jobs that never really ran.</p>
 
 <h2 id="dora">The four DORA measures</h2>
 <p>The first good production release was on 4 Dec, so this is 3.4 days of data. That is too little to rank against industry benchmarks, and this page does not try.</p>
