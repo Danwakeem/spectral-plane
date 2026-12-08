@@ -13,6 +13,8 @@
     { "action": "shell", "resource": "git push*", "effect": "deny" },
     { "action": "shell", "resource": "git commit*", "effect": "deny" },
     { "action": "shell", "resource": "git merge*", "effect": "deny" },
+    // FDN-029: merge-base only reads history; the rule above matched it by its prefix.
+    { "action": "shell", "resource": "git merge-base *", "effect": "allow" },
     { "action": "shell", "resource": "git rebase*", "effect": "deny" },
     { "action": "shell", "resource": "git cherry-pick*", "effect": "deny" },
     { "action": "shell", "resource": "git revert*", "effect": "deny" },
