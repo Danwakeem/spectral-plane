@@ -60,7 +60,9 @@ describe("log-guard", () => {
       }
       // Failures inside the store: the one thing these requests may log.
       await workers.db.prepare("ALTER TABLE links RENAME TO gone").run();
-      for (const response of [await lookup(link), await tool("get_artifact", { link })]) await response.text();
+      for (const response of [await lookup(link), await tool("get_artifact", { link })]) {
+        expect(await response.text()).not.toContain(linkId);
+      }
 
       await settle();
       expect(statuses.slice(0, 3)).toEqual([200, 404, 400]);
