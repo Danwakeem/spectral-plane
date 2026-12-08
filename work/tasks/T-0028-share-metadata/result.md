@@ -5,7 +5,7 @@ author: worker
 
 ## Summary
 
-Publishing now refuses a page whose head lacks a title, description, `og:title` or `og:description`, over HTTP and MCP alike. `speck.page/robots.txt` lets seven link-preview bots fetch `/a/` and nothing else; everyone else stays disallowed. `X-Robots-Tag: noindex, nofollow` and the CSP are unchanged. Nothing was published to production.
+Publishing now refuses a page that lacks a non-blank title, description, `og:title` or `og:description`, over HTTP and MCP alike (as amended under the contract's "Changes"). `speck.page/robots.txt` lets seven link-preview bots fetch `/a/` and nothing else; everyone else stays disallowed. `X-Robots-Tag: noindex, nofollow` and the CSP are unchanged. Nothing was published to production.
 
 Files:
 
@@ -18,18 +18,31 @@ Files:
 
 ### Choices
 
-- **Parser:** the runtime's `HTMLRewriter`; no new dependency. It tokenizes but builds no tree, so the module decides where the head ends: at the first element or text that can't be in a head. Metadata between `</head>` and `<body>` counts, because a browser moves it into the head.
-- **First one wins:** only the first of each tag is judged.
+- **Parser:** the runtime's `HTMLRewriter`; no new dependency. It excludes comments and raw text itself, and reports an element's namespace, which is how an SVG `<title>` is ignored.
+- **Position is not checked:** one non-blank copy of each tag anywhere is enough.
 - **No maximum lengths:** apps cut long text to fit, each differently, and a page is already capped at 1 MiB. A limit would only refuse valid pages.
-- **Cost:** the parser is fed 4 KiB pieces and stops after the head. Without that, a 1 MiB page of tiny elements took 1,112 ms in local `workerd`; with it, 10 ms. A typical 30 KiB page takes 2 ms.
-- **Parser errors:** `HTMLRewriter` throws on some body markup (`<select><xmp>`), which first showed as a 500 on a valid page. The error is caught and the head read so far is judged.
+- **Cost:** JavaScript is called only for `title` and `meta` elements. A 1 MiB page of tiny elements, in a template or not, takes about 9 ms in local `workerd`.
+- **Parser errors:** `HTMLRewriter` throws on a little invalid markup (`<select><xmp>`), which first showed as a 500. The error is caught and what was read is judged.
 - **Order:** the check runs after the SDK check, so existing refusals keep their messages.
+
+### Review round 1
+
+The first version decided where the head ends, without a document tree. The executive replaced that requirement, and the code for it is deleted: `share-metadata.ts` went from 123 lines (92 of code) to 78 (57).
+
+| Finding | Now |
+| --- | --- |
+| 1. Self-closing SVG tags in a head template hid the metadata | No nesting is tracked; regression tests for `<title/>`, `<style/>`, `<script/>` |
+| 2. A whitespace reference split at 4 KiB ended the head | No head, no pieces; each value is decoded once, when complete. Tested at every offset around 4 KiB |
+| 3. Stray end tags; `&ThinSpace;` | Position no longer matters; other named whitespace references are out of scope (contract) |
+| 4. A huge template took 1.08 s | About 9 ms; a test bounds it at 200 ms |
+| 5. "Add" didn't repair a blank tag | The error says "Add or fill in", and one non-blank copy is enough, so adding the shown tags repairs it (tested) |
+| 6. An old `robots.txt` on the first deploy fails the smoke | **Accepted risk** (contract): both Workers would roll back and the deploy be run again. No wait added |
 
 ## Acceptance criteria
 
-1. **Met.** `share-metadata.test.ts`, over HTTP and MCP: each of the four tags missing, empty, blank, blank character references, only in a comment, script, style, template, noscript or body is refused, the error names exactly that tag, and nothing is stored. Accepted: any attribute order, quoting and letter case, character references in values and names, a byte order mark, CRLF, tags split across parser pieces, and more.
+1. **Met, as amended.** `share-metadata.test.ts`, over HTTP and MCP: each of the four tags missing, empty, blank, blank character references, only blank copies, or only in a comment, script, style, noscript or textarea is refused, the error names exactly that tag, and nothing is stored. Only SVG titles are refused. Accepted: each tag in the body or a template, beside blank copies, any attribute order, quoting and letter case, character references in values and names, a byte order mark, CRLF, and more.
 2. **Met.** The core's example, and the copies in the README and the script help, each publish; the copies must equal the core's (`share-example.test.mjs`).
-3. **Met.** 27 planted defects, each failing at least one test (run as `vitest run share robots`): each of the four tags not required; blank values accepted; references not decoded; no-break spaces not blank; names case-sensitive; elements or text not ending the head; `&nbsp;` as head whitespace; template or noscript content counted; end tags not tracked; last tag wins; byte order mark kept; parser errors not caught; only the first piece read; publish not calling the check; example missing from the tool description; help example drifting; and for robots.txt: bots allowed everything or nothing, everyone allowed, a bot dropped or added, `Disallow` before `Allow`.
+3. **Met.** 26 planted defects against the current rules, each failing at least one test (run as `vitest run share robots`): each of the four tags not required; blank meta or title accepted; spaces not trimmed; references not read in values or names; `&nbsp;` not blank; names case-sensitive; SVG title counted; only the first title judged; a later blank copy cancelling; parser errors not caught; a JavaScript call for every element; the message saying only "add"; publish not calling the check; example missing from the tool description; help example drifting; and for robots.txt: bots allowed everything or nothing, everyone allowed, a bot dropped or added, `Disallow` before `Allow`. The per-element one first survived a 500 ms bound (it costs about 370 ms), so the bound is now 200 ms.
 4. **Met.** `robots.test.mjs` applies RFC 9309 group selection and longest-match to the served file: each listed bot reaches `/a/…` and not `/`, `/a`, `/_sdk/…` or others; `Googlebot`, `GPTBot`, `ClaudeBot`, `Slackbot`, `meta-externalagent` and others reach nothing.
 5. **Met** locally (output below); CI on the PR.
 6. **After merge.** Not yet checked. Today's live file is `User-agent: *` / `Disallow: /`.
@@ -85,8 +98,11 @@ ci-local: PASS
   - [LinkedIn](https://www.linkedin.com/help/linkedin/answer/a521928) lists `og:image` among the tags that "must exist", with `og:title` and `og:description`.
   - So previews in those two may be plain or absent until the platform can supply an image and URL.
 - The 300 KB WhatsApp bound is advice in the README ("early in the document"), not enforced.
-- The head's end is approximated. A stray `</body>` or `</html>` inside the head isn't noticed, so tags after it still count. `HTMLRewriter` giving up inside a `<template>` in the head would refuse tags that follow it.
-- Whitespace references other than `&nbsp;`, `&NonBreakingSpace;`, `&ensp;`, `&emsp;`, `&thinsp;` and numeric ones are not read as blank. This is not a security control.
+- A tag in the body or a template publishes, though a preview app may not read it there.
+- Tags that follow markup `HTMLRewriter` gives up on (`<select><xmp>`) are not seen, so such a page is refused if its metadata comes after it.
+- Named whitespace references other than `&nbsp;`, `&Tab;` and `&NewLine;` are not read as blank. This is not a security control.
+- Decoding a value only when complete is how the code is built; tests can't choose where the parser splits text, so no test fails if that changed.
+- The time bound is wall-clock. A very slow runner could fail it without a defect.
 - Artifacts already published are unchanged.
 
 ## Proposals

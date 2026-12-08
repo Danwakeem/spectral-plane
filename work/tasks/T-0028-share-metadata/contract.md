@@ -48,4 +48,7 @@ Try to get a page without usable metadata published, and try to get valid pages 
 One PR, at most three review rounds (LES-007). Deliberate evasion by a publisher is out of scope: this rule helps publishers and is not a security control. Merge only after the executive relays a passing verdict.
 
 ## Changes
-none
+- 2026-12-08 (executive, after review round 1): the rule no longer depends on where the head ends. Deciding that without a document tree caused false refusals and slow checks, and the rule only helps publishers avoid mistakes. This replaces the head and body parts of scope item 1 and criterion 1:
+  - Each of the four tags must appear at least once with non-blank content, anywhere in the document except inside a comment, a raw-text element such as a script or style, or (for `<title>`) an SVG. A tag in the body or in a template counts. If a tag appears more than once, one non-blank copy is enough.
+  - Blank means empty or only whitespace, including numeric references and `&nbsp;`. Other named whitespace references are out of scope.
+- 2026-12-08 (executive): accepted risk. If an old viewer version answers the smoke's single robots.txt request during the first deploy, the smoke fails and both Workers roll back. The executive would then have the deploy run again. No new wait is added for this one-time change.
