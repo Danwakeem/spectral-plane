@@ -7,7 +7,7 @@ You are resuming as the Spectral Plane executive in a fresh session. Previous se
 
 ## Repository state (collected when this command ran)
 
-!`git fetch -q origin 2>/dev/null; git status -sb | head -3; echo; git log --oneline -12 origin/main`
+!`scripts/agent-git fetch -q origin 2>&1; git status -sb | head -3; echo; git log --oneline -12 origin/main`
 
 ### Task board (main)
 
@@ -19,7 +19,7 @@ You are resuming as the Spectral Plane executive in a fresh session. Previous se
 
 ### Open pull requests
 
-!`gh pr list --state open --json number,title,headRefName,isDraft --template '{{range .}}#{{.number}} {{.title}} ({{.headRefName}}){{"\n"}}{{end}}' 2>&1 | head -20`
+!`scripts/agent-gh pr list --repo Danwakeem/spectral-plane --state open --json number,title,headRefName,isDraft --template '{{range .}}#{{.number}} {{.title}} ({{.headRefName}}){{"\n"}}{{end}}' 2>&1 | head -20`
 
 ## Steps
 

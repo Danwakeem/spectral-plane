@@ -21,6 +21,21 @@ permissions:
     resource: "*.opencode/*"
     effect: deny
   - action: edit
+    resource: "*opencode.json"
+    effect: deny
+  - action: edit
+    resource: "*CLAUDE.md"
+    effect: deny
+  - action: edit
+    resource: "*.claude/*"
+    effect: deny
+  - action: edit
+    resource: "*.codex/*"
+    effect: deny
+  - action: edit
+    resource: "*.engineering-team/*"
+    effect: deny
+  - action: edit
     resource: "*work/tasks/*/verification.md"
     effect: deny
   - action: notion_*
