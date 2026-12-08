@@ -1,0 +1,532 @@
+passes	unmodified\ copy
+rejects	script\ wrangler\ deploy	script\ \'x\'
+rejects	script\ wrangler\ versions\ upload	script\ \'x\'
+rejects	script\ wrangler\ rollback	script\ \'x\'
+rejects	script\ wrangler\ secret\ put\ X	script\ \'x\'
+rejects	script\ wrangler\ login	script\ \'x\'
+rejects	script\ wrangler\ d1\ migrations\ apply\ spectral-prod\ --remote	script\ \'x\'
+rejects	script\ npx\ wrangler\ dev\ --remote	script\ \'x\'
+rejects	script\ wrangler\ dev\ \&\&\ wrangler\ delete	script\ \'x\'
+rejects	script\ wrangler\ d1\ execute\ spectral-prod	script\ \'x\'
+rejects	script\ wrangler\ --config\ x\ deploy	script\ \'x\'
+rejects	script\ named\ deploy	script\ \'deploy\'
+rejects	escaped\ script\ in\ a\ workspace	script\ \'x\'
+rejects	environment\ in\ another\ workflow	only\ deploy.yml\ may\ reference\ \'environment\'
+rejects	another\ environment	differ\ from\ the\ required\ header
+rejects	no\ environment	differ\ from\ the\ required\ header
+rejects	pull_request_target	uses\ pull_request_target
+rejects	workflow_run	uses\ workflow_run
+rejects	escaped\ trigger	string\ escapes
+rejects	deploy\ from\ CI	only\ deploy.yml\ may\ reference\ \'wrangler\'
+rejects	secret\ in\ CI	only\ deploy.yml\ may\ reference\ \'secrets\'
+rejects	extra\ trigger\ \ \ workflow_dispatch:	differ\ from\ the\ required\ header
+rejects	extra\ trigger\ \ \ pull_request:	differ\ from\ the\ required\ header
+rejects	extra\ trigger\ \ \ schedule:\ \[\{cron:\ \"0\ 0\ \*\ \*\ \*\"\}\]	differ\ from\ the\ required\ header
+rejects	another\ branch	differ\ from\ the\ required\ header
+rejects	tag\ trigger	differ\ from\ the\ required\ header
+rejects	cancelling\ concurrency	differ\ from\ the\ required\ header
+rejects	no\ concurrency	differ\ from\ the\ required\ header
+rejects	unpinned\ checkout	checkout\ is\ not\ pinned\ to\ github.sha
+rejects	masking\ default\ shell	differ\ from\ the\ required\ header
+rejects	job\ continue-on-error	differ\ from\ the\ required\ header
+rejects	second\ job	steps\ must\ be\ exactly
+rejects	missing\ id\ fresh	step\ \'fresh\'\ is\ missing
+rejects	missing\ id\ install	step\ \'install\'\ is\ missing
+rejects	missing\ id\ checks	step\ \'checks\'\ is\ missing
+rejects	missing\ id\ record	step\ \'record\'\ is\ missing
+rejects	missing\ id\ migrate	step\ \'migrate\'\ is\ missing
+rejects	missing\ id\ deploy_start	step\ \'deploy_start\'\ is\ missing
+rejects	missing\ id\ deploy	step\ \'deploy\'\ is\ missing
+rejects	missing\ id\ smoke	step\ \'smoke\'\ is\ missing
+rejects	missing\ id\ rollback	step\ \'rollback\'\ is\ missing
+rejects	ungated\ setup-node	step\ \'setup-node\'\ lacks\ exactly
+rejects	ungated\ install	step\ \'install\'\ lacks\ exactly
+rejects	ungated\ checks	step\ \'checks\'\ lacks\ exactly
+rejects	ungated\ record	step\ \'record\'\ lacks\ exactly
+rejects	ungated\ migrate	step\ \'migrate\'\ lacks\ exactly
+rejects	ungated\ deploy_start	step\ \'deploy_start\'\ lacks\ exactly
+rejects	ungated\ deploy	step\ \'deploy\'\ lacks\ exactly
+rejects	ungated\ smoke	step\ \'smoke\'\ lacks\ exactly
+rejects	widened\ gate	step\ \'deploy\'\ lacks\ exactly
+rejects	deploy_start\ after\ deploy	steps\ must\ be\ exactly\,\ in\ order
+rejects	no\ started\ marker	does\ not\ write\ started=true
+rejects	wrangler\ in\ deploy_start	step\ \'deploy_start\'\ calls\ wrangler
+rejects	extra\ step	steps\ must\ be\ exactly
+rejects	extra\ step\ without\ id	steps\ must\ be\ exactly
+rejects	rollback\ if\ failure\(\)	step\ \'rollback\'\ lacks\ exactly
+rejects	rollback\ if\ always\(\)	step\ \'rollback\'\ lacks\ exactly
+rejects	rollback\ if\ steps.deploy_start.outputs.started\ ==\ \'true\'	step\ \'rollback\'\ lacks\ exactly
+rejects	rollback\ if\ failure\(\)\ \&\&\ steps.deploy.outputs.started\ ==\ \'true\'	step\ \'rollback\'\ lacks\ exactly
+rejects	rollback\ if\ failure\(\)\ \&\&\ steps.deploy_start.outputs.started\ ==\ \'true\'\ \&\&\ false	step\ \'rollback\'\ lacks\ exactly
+rejects	rollback\ without\ the\ script	does\ not\ run\ scripts/deploy-rollback
+rejects	masked\ rollback	step\ \'rollback\'\ differs
+rejects	rollback\ targets:\ run:\ scripts/deploy-rollback\ rollback\ api=workers/api/wrangler.jsonc	step\ \'rollback\'\ differs
+rejects	rollback\ targets:\ run:\ scripts/deploy-rollback\ rollback\ view=workers/view/wrangler.jsonc	step\ \'rollback\'\ differs
+rejects	rollback\ targets:\ run:\ scripts/deploy-rollback\ rollback\ api=workers/api/wrangler.jsonc\ view=workers/view/wrangler.jsonc	step\ \'rollback\'\ differs
+rejects	rollback\ without\ API_VERSION	step\ \'rollback\'\ differs
+rejects	rollback\ without\ VIEW_VERSION	step\ \'rollback\'\ differs
+rejects	view\ rolled\ back\ to\ the\ api\'s\ version	step\ \'rollback\'\ differs
+rejects	record:\ run:\ scripts/deploy-rollback\ record\ api=workers/api/wrangler.jsonc	step\ \'record\'\ differs
+rejects	record:\ run:\ scripts/deploy-rollback\ record\ view=workers/view/wrangler.jsonc	step\ \'record\'\ differs
+rejects	record:\ run:\ scripts/deploy-rollback\ record\ api=workers/api/wrangler.jsonc\ view=workers/view/wrangler.jsonc\ \|\|\ true	step\ \'record\'\ differs
+rejects	deploy\ without:\ \ \ \ \ \ \ \ \ \ \ npx\ --no-install\ wrangler\ deploy\ --config\ workers/api/wrangler.jsonc	step\ \'deploy\'\ differs
+rejects	masked:\ \ \ \ \ \ \ \ \ \ \ npx\ --no-install\ wrangler\ deploy\ --config\ workers/api/wrangler.jsonc	step\ \'deploy\'\ masks\ a\ failure
+rejects	deploy\ without:\ \ \ \ \ \ \ \ \ \ \ npx\ --no-install\ wrangler\ deploy\ --config\ workers/view/wrangler.jsonc	step\ \'deploy\'\ differs
+rejects	masked:\ \ \ \ \ \ \ \ \ \ \ npx\ --no-install\ wrangler\ deploy\ --config\ workers/view/wrangler.jsonc	step\ \'deploy\'\ masks\ a\ failure
+rejects	viewer\ deployed\ before\ the\ api\ it\ binds\ to	step\ \'deploy\'\ differs
+rejects	continue-on-error\ on\ deploy	step\ \'deploy\'\ has\ continue-on-error
+rejects	continue-on-error\ on\ smoke	step\ \'smoke\'\ has\ continue-on-error
+rejects	continue-on-error\ on\ rollback	step\ \'rollback\'\ has\ continue-on-error
+rejects	continue-on-error\ on\ migrate	step\ \'migrate\'\ has\ continue-on-error
+rejects	continue-on-error\ on\ checks	step\ \'checks\'\ has\ continue-on-error
+rejects	continue-on-error\ on\ fresh	step\ \'fresh\'\ has\ continue-on-error
+rejects	continue-on-error\ on\ record	step\ \'record\'\ has\ continue-on-error
+rejects	masked\ deploy:\ \ \ \ \ \ \ \ \ \ \ npx\ --no-install\ wrangler\ deploy\ --config\ workers/api/wrangler.jsonc\ \|\|\ true	step\ \'deploy\'\ masks\ a\ failure
+rejects	masked\ deploy:\ \ \ \ \ \ \ \ \ \ \ npx\ --no-install\ wrangler\ deploy\ --config\ workers/api/wrangler.jsonc\;\ true	step\ \'deploy\'\ masks\ a\ failure
+rejects	masked\ deploy:\ \ \ \ \ \ \ \ \ \ \ npx\ --no-install\ wrangler\ deploy\ --config\ workers/api/wrangler.jsonc\ \&	step\ \'deploy\'\ masks\ a\ failure
+rejects	$'masked deploy:           set +e\n          npx --no-install wrangler deploy --config workers/api/wrangler.jsonc'	step\ \'deploy\'\ masks\ a\ failure
+rejects	ignored\ status:\ \ \ \ \ \ \ \ \ \ \ npx\ --no-install\ wrangler\ deploy\ --config\ workers/api/wrangler.jsonc\ \|\ tee\ log	step\ \'deploy\'\ differs
+rejects	ignored\ status:\ \ \ \ \ \ \ \ \ \ \ if\ npx\ --no-install\ wrangler\ deploy\ --config\ workers/api/wrangler.jsonc\;\ then\ echo\;\ fi	step\ \'deploy\'\ differs
+rejects	custom\ shell\ on\ deploy	step\ \'deploy\'\ differs
+rejects	always\(\)\ outside\ rollback	step\ \'smoke\'\ uses\ always\(\)\ or\ failure\(\)
+rejects	failure\(\)\ outside\ rollback	step\ \'smoke\'\ uses\ always\(\)\ or\ failure\(\)
+rejects	token\ exposed\ to\ npm\ ci	step\ \'install\'\ differs
+rejects	deploy.yml\ deleted	missing
+rejects	unprefixed\ \"name\":\ \"spectral-api\"	lacks\ the\ spectral-\ prefix
+rejects	unprefixed\ \"database_name\":\ \"spectral-prod\"	lacks\ the\ spectral-\ prefix
+rejects	unprefixed\ \"bucket_name\":\ \"spectral-artifacts-prod\"	lacks\ the\ spectral-\ prefix
+rejects	R2\ binding\ without\ a\ bucket\ name	R2\ bucket_name\ lacks
+rejects	unprefixed\ env\ name	env\ name\ lacks
+rejects	config\ with\ \"build\":\ \{\"command\":\ \"x\"\}	has\ a\ forbidden
+rejects	config\ with\ \"routes\":\ \[\]	has\ a\ forbidden
+rejects	config\ with\ \"route\":\ \"a.example/\*\"	has\ a\ forbidden
+rejects	config\ with\ \"env\":\ \{\"x\":\ \{\"routes\":\ \[\{\"custom_domain\":\ true\}\]\}\}	has\ a\ forbidden
+rejects	unparseable\ config	must\ be\ plain\ JSON
+rejects	TOML\ config	TOML\ configs\ cannot\ be\ checked
+rejects	committed\ .env	must\ not\ be\ committed
+rejects	committed\ workers/api/.dev.vars	must\ not\ be\ committed
+rejects	wrangler.json\ with\ build	wrangler.json:\ has\ a\ forbidden\ \"build\"
+rejects	wrangler.json\ with\ routes	wrangler.json:\ has\ a\ forbidden\ \"routes\"
+rejects	wrangler.json\ with\ route	wrangler.json:\ has\ a\ forbidden\ \"route\"
+rejects	wrangler.json\ with\ custom_domain	wrangler.json:\ has\ a\ forbidden\ \"custom_domain\"
+rejects	wrangler.json\ with\ name	wrangler.json:\ name\ lacks\ the\ spectral-\ prefix
+rejects	wrangler.json\ with\ database_name	wrangler.json:\ D1\ database_name\ lacks
+rejects	wrangler.json\ with\ bucket_name	wrangler.json:\ R2\ bucket_name\ lacks
+rejects	wrangler.jsonc\ with\ build	wrangler.jsonc:\ has\ a\ forbidden\ \"build\"
+rejects	wrangler.jsonc\ with\ routes	wrangler.jsonc:\ has\ a\ forbidden\ \"routes\"
+rejects	wrangler.jsonc\ with\ route	wrangler.jsonc:\ has\ a\ forbidden\ \"route\"
+rejects	wrangler.jsonc\ with\ custom_domain	wrangler.jsonc:\ has\ a\ forbidden\ \"custom_domain\"
+rejects	wrangler.jsonc\ with\ name	wrangler.jsonc:\ name\ lacks\ the\ spectral-\ prefix
+rejects	wrangler.jsonc\ with\ database_name	wrangler.jsonc:\ D1\ database_name\ lacks
+rejects	wrangler.jsonc\ with\ bucket_name	wrangler.jsonc:\ R2\ bucket_name\ lacks
+rejects	workers/view/wrangler.jsonc\ with\ build	workers/view/wrangler.jsonc:\ has\ a\ forbidden\ \"build\"
+rejects	workers/view/wrangler.jsonc\ with\ routes	workers/view/wrangler.jsonc:\ has\ a\ forbidden\ \"routes\"
+rejects	workers/view/wrangler.jsonc\ with\ route	workers/view/wrangler.jsonc:\ has\ a\ forbidden\ \"route\"
+rejects	workers/view/wrangler.jsonc\ with\ custom_domain	workers/view/wrangler.jsonc:\ has\ a\ forbidden\ \"custom_domain\"
+rejects	workers/view/wrangler.jsonc\ with\ name	workers/view/wrangler.jsonc:\ name\ lacks\ the\ spectral-\ prefix
+rejects	workers/view/wrangler.jsonc\ with\ database_name	workers/view/wrangler.jsonc:\ D1\ database_name\ lacks
+rejects	workers/view/wrangler.jsonc\ with\ bucket_name	workers/view/wrangler.jsonc:\ R2\ bucket_name\ lacks
+rejects	experiments/a/b/c/wrangler.json\ with\ build	experiments/a/b/c/wrangler.json:\ has\ a\ forbidden\ \"build\"
+rejects	experiments/a/b/c/wrangler.json\ with\ routes	experiments/a/b/c/wrangler.json:\ has\ a\ forbidden\ \"routes\"
+rejects	experiments/a/b/c/wrangler.json\ with\ route	experiments/a/b/c/wrangler.json:\ has\ a\ forbidden\ \"route\"
+rejects	experiments/a/b/c/wrangler.json\ with\ custom_domain	experiments/a/b/c/wrangler.json:\ has\ a\ forbidden\ \"custom_domain\"
+rejects	experiments/a/b/c/wrangler.json\ with\ name	experiments/a/b/c/wrangler.json:\ name\ lacks\ the\ spectral-\ prefix
+rejects	experiments/a/b/c/wrangler.json\ with\ database_name	experiments/a/b/c/wrangler.json:\ D1\ database_name\ lacks
+rejects	experiments/a/b/c/wrangler.json\ with\ bucket_name	experiments/a/b/c/wrangler.json:\ R2\ bucket_name\ lacks
+rejects	wrangler.toml	wrangler.toml:\ use\ wrangler.jsonc
+rejects	experiments/a/b/wrangler.toml	experiments/a/b/wrangler.toml:\ use\ wrangler.jsonc
+passes	configs\ under\ node_modules\ are\ not\ ours
+rejects	script\ --config\ workers/api/local.jsonc\ with\ build	workers/api/local.jsonc:\ has\ a\ forbidden\ \"build\"
+rejects	script\ --config\ workers/api/local.jsonc\ with\ routes	workers/api/local.jsonc:\ has\ a\ forbidden\ \"routes\"
+rejects	script\ --config\ workers/api/local.jsonc\ with\ route	workers/api/local.jsonc:\ has\ a\ forbidden\ \"route\"
+rejects	script\ --config\ workers/api/local.jsonc\ with\ custom_domain	workers/api/local.jsonc:\ has\ a\ forbidden\ \"custom_domain\"
+rejects	script\ --config\ workers/api/local.jsonc\ with\ name	workers/api/local.jsonc:\ name\ lacks\ the\ spectral-\ prefix
+rejects	script\ --config\ workers/api/local.jsonc\ with\ database_name	workers/api/local.jsonc:\ D1\ database_name\ lacks
+rejects	script\ --config\ workers/api/local.jsonc\ with\ bucket_name	workers/api/local.jsonc:\ R2\ bucket_name\ lacks
+rejects	script\ --config=workers/api/local.jsonc\ with\ build	workers/api/local.jsonc:\ has\ a\ forbidden\ \"build\"
+rejects	script\ --config=workers/api/local.jsonc\ with\ routes	workers/api/local.jsonc:\ has\ a\ forbidden\ \"routes\"
+rejects	script\ --config=workers/api/local.jsonc\ with\ route	workers/api/local.jsonc:\ has\ a\ forbidden\ \"route\"
+rejects	script\ --config=workers/api/local.jsonc\ with\ custom_domain	workers/api/local.jsonc:\ has\ a\ forbidden\ \"custom_domain\"
+rejects	script\ --config=workers/api/local.jsonc\ with\ name	workers/api/local.jsonc:\ name\ lacks\ the\ spectral-\ prefix
+rejects	script\ --config=workers/api/local.jsonc\ with\ database_name	workers/api/local.jsonc:\ D1\ database_name\ lacks
+rejects	script\ --config=workers/api/local.jsonc\ with\ bucket_name	workers/api/local.jsonc:\ R2\ bucket_name\ lacks
+rejects	script\ -c\ workers/api/local.jsonc\ with\ build	workers/api/local.jsonc:\ has\ a\ forbidden\ \"build\"
+rejects	script\ -c\ workers/api/local.jsonc\ with\ routes	workers/api/local.jsonc:\ has\ a\ forbidden\ \"routes\"
+rejects	script\ -c\ workers/api/local.jsonc\ with\ route	workers/api/local.jsonc:\ has\ a\ forbidden\ \"route\"
+rejects	script\ -c\ workers/api/local.jsonc\ with\ custom_domain	workers/api/local.jsonc:\ has\ a\ forbidden\ \"custom_domain\"
+rejects	script\ -c\ workers/api/local.jsonc\ with\ name	workers/api/local.jsonc:\ name\ lacks\ the\ spectral-\ prefix
+rejects	script\ -c\ workers/api/local.jsonc\ with\ database_name	workers/api/local.jsonc:\ D1\ database_name\ lacks
+rejects	script\ -c\ workers/api/local.jsonc\ with\ bucket_name	workers/api/local.jsonc:\ R2\ bucket_name\ lacks
+rejects	script\ -cworkers/api/local.jsonc\ with\ build	workers/api/local.jsonc:\ has\ a\ forbidden\ \"build\"
+rejects	script\ -cworkers/api/local.jsonc\ with\ routes	workers/api/local.jsonc:\ has\ a\ forbidden\ \"routes\"
+rejects	script\ -cworkers/api/local.jsonc\ with\ route	workers/api/local.jsonc:\ has\ a\ forbidden\ \"route\"
+rejects	script\ -cworkers/api/local.jsonc\ with\ custom_domain	workers/api/local.jsonc:\ has\ a\ forbidden\ \"custom_domain\"
+rejects	script\ -cworkers/api/local.jsonc\ with\ name	workers/api/local.jsonc:\ name\ lacks\ the\ spectral-\ prefix
+rejects	script\ -cworkers/api/local.jsonc\ with\ database_name	workers/api/local.jsonc:\ D1\ database_name\ lacks
+rejects	script\ -cworkers/api/local.jsonc\ with\ bucket_name	workers/api/local.jsonc:\ R2\ bucket_name\ lacks
+rejects	script\ -c=workers/api/local.jsonc\ with\ build	workers/api/local.jsonc:\ has\ a\ forbidden\ \"build\"
+rejects	script\ -c=workers/api/local.jsonc\ with\ routes	workers/api/local.jsonc:\ has\ a\ forbidden\ \"routes\"
+rejects	script\ -c=workers/api/local.jsonc\ with\ route	workers/api/local.jsonc:\ has\ a\ forbidden\ \"route\"
+rejects	script\ -c=workers/api/local.jsonc\ with\ custom_domain	workers/api/local.jsonc:\ has\ a\ forbidden\ \"custom_domain\"
+rejects	script\ -c=workers/api/local.jsonc\ with\ name	workers/api/local.jsonc:\ name\ lacks\ the\ spectral-\ prefix
+rejects	script\ -c=workers/api/local.jsonc\ with\ database_name	workers/api/local.jsonc:\ D1\ database_name\ lacks
+rejects	script\ -c=workers/api/local.jsonc\ with\ bucket_name	workers/api/local.jsonc:\ R2\ bucket_name\ lacks
+rejects	script\ --config\ workers/api/wrangler.jsonc\ --config\ workers/api/local.jsonc\ with\ build	workers/api/local.jsonc:\ has\ a\ forbidden\ \"build\"
+rejects	script\ --config\ workers/api/wrangler.jsonc\ --config\ workers/api/local.jsonc\ with\ routes	workers/api/local.jsonc:\ has\ a\ forbidden\ \"routes\"
+rejects	script\ --config\ workers/api/wrangler.jsonc\ --config\ workers/api/local.jsonc\ with\ route	workers/api/local.jsonc:\ has\ a\ forbidden\ \"route\"
+rejects	script\ --config\ workers/api/wrangler.jsonc\ --config\ workers/api/local.jsonc\ with\ custom_domain	workers/api/local.jsonc:\ has\ a\ forbidden\ \"custom_domain\"
+rejects	script\ --config\ workers/api/wrangler.jsonc\ --config\ workers/api/local.jsonc\ with\ name	workers/api/local.jsonc:\ name\ lacks\ the\ spectral-\ prefix
+rejects	script\ --config\ workers/api/wrangler.jsonc\ --config\ workers/api/local.jsonc\ with\ database_name	workers/api/local.jsonc:\ D1\ database_name\ lacks
+rejects	script\ --config\ workers/api/wrangler.jsonc\ --config\ workers/api/local.jsonc\ with\ bucket_name	workers/api/local.jsonc:\ R2\ bucket_name\ lacks
+rejects	script\ --port\ 1\ -c\ workers/api/local.jsonc\ with\ build	workers/api/local.jsonc:\ has\ a\ forbidden\ \"build\"
+rejects	script\ --port\ 1\ -c\ workers/api/local.jsonc\ with\ routes	workers/api/local.jsonc:\ has\ a\ forbidden\ \"routes\"
+rejects	script\ --port\ 1\ -c\ workers/api/local.jsonc\ with\ route	workers/api/local.jsonc:\ has\ a\ forbidden\ \"route\"
+rejects	script\ --port\ 1\ -c\ workers/api/local.jsonc\ with\ custom_domain	workers/api/local.jsonc:\ has\ a\ forbidden\ \"custom_domain\"
+rejects	script\ --port\ 1\ -c\ workers/api/local.jsonc\ with\ name	workers/api/local.jsonc:\ name\ lacks\ the\ spectral-\ prefix
+rejects	script\ --port\ 1\ -c\ workers/api/local.jsonc\ with\ database_name	workers/api/local.jsonc:\ D1\ database_name\ lacks
+rejects	script\ --port\ 1\ -c\ workers/api/local.jsonc\ with\ bucket_name	workers/api/local.jsonc:\ R2\ bucket_name\ lacks
+passes	a\ selected\ config\ that\ satisfies\ the\ rules
+rejects	path\ relative\ to\ a\ workspace\ package	packages/core/other.json:\ name\ lacks
+rejects	config\ selected\ by\ wrangler\ types	workers/api/types.jsonc:\ has\ a\ forbidden\ \"build\"
+rejects	deploy.yml\ --config\ workers/api/local.jsonc\ with\ build	workers/api/local.jsonc:\ has\ a\ forbidden\ \"build\"
+rejects	deploy.yml\ --config\ workers/api/local.jsonc\ with\ routes	workers/api/local.jsonc:\ has\ a\ forbidden\ \"routes\"
+rejects	deploy.yml\ --config\ workers/api/local.jsonc\ with\ route	workers/api/local.jsonc:\ has\ a\ forbidden\ \"route\"
+rejects	deploy.yml\ --config\ workers/api/local.jsonc\ with\ custom_domain	workers/api/local.jsonc:\ has\ a\ forbidden\ \"custom_domain\"
+rejects	deploy.yml\ --config\ workers/api/local.jsonc\ with\ name	workers/api/local.jsonc:\ name\ lacks\ the\ spectral-\ prefix
+rejects	deploy.yml\ --config\ workers/api/local.jsonc\ with\ database_name	workers/api/local.jsonc:\ D1\ database_name\ lacks
+rejects	deploy.yml\ --config\ workers/api/local.jsonc\ with\ bucket_name	workers/api/local.jsonc:\ R2\ bucket_name\ lacks
+rejects	deploy.yml\ --config=workers/api/local.jsonc\ with\ build	workers/api/local.jsonc:\ has\ a\ forbidden\ \"build\"
+rejects	deploy.yml\ --config=workers/api/local.jsonc\ with\ routes	workers/api/local.jsonc:\ has\ a\ forbidden\ \"routes\"
+rejects	deploy.yml\ --config=workers/api/local.jsonc\ with\ route	workers/api/local.jsonc:\ has\ a\ forbidden\ \"route\"
+rejects	deploy.yml\ --config=workers/api/local.jsonc\ with\ custom_domain	workers/api/local.jsonc:\ has\ a\ forbidden\ \"custom_domain\"
+rejects	deploy.yml\ --config=workers/api/local.jsonc\ with\ name	workers/api/local.jsonc:\ name\ lacks\ the\ spectral-\ prefix
+rejects	deploy.yml\ --config=workers/api/local.jsonc\ with\ database_name	workers/api/local.jsonc:\ D1\ database_name\ lacks
+rejects	deploy.yml\ --config=workers/api/local.jsonc\ with\ bucket_name	workers/api/local.jsonc:\ R2\ bucket_name\ lacks
+rejects	deploy.yml\ -c\ workers/api/local.jsonc\ with\ build	workers/api/local.jsonc:\ has\ a\ forbidden\ \"build\"
+rejects	deploy.yml\ -c\ workers/api/local.jsonc\ with\ routes	workers/api/local.jsonc:\ has\ a\ forbidden\ \"routes\"
+rejects	deploy.yml\ -c\ workers/api/local.jsonc\ with\ route	workers/api/local.jsonc:\ has\ a\ forbidden\ \"route\"
+rejects	deploy.yml\ -c\ workers/api/local.jsonc\ with\ custom_domain	workers/api/local.jsonc:\ has\ a\ forbidden\ \"custom_domain\"
+rejects	deploy.yml\ -c\ workers/api/local.jsonc\ with\ name	workers/api/local.jsonc:\ name\ lacks\ the\ spectral-\ prefix
+rejects	deploy.yml\ -c\ workers/api/local.jsonc\ with\ database_name	workers/api/local.jsonc:\ D1\ database_name\ lacks
+rejects	deploy.yml\ -c\ workers/api/local.jsonc\ with\ bucket_name	workers/api/local.jsonc:\ R2\ bucket_name\ lacks
+rejects	deploy.yml\ deploy-rollback\ target	workers/api/local.jsonc:\ name\ lacks
+rejects	missing\ selected\ config	does\ not\ exist
+rejects	config\ outside\ the\ repository	not\ a\ repository\ file
+rejects	ignored\ selected\ config	not\ a\ repository\ file
+rejects	selected\ TOML\ config	must\ be\ .json\ or\ .jsonc
+rejects	dangling\ --config	--config\ without\ a\ path
+rejects	dev\ flag\ --c\ workers/api/local.jsonc	script\ \'x\'
+rejects	dev\ flag\ --c=workers/api/local.jsonc	script\ \'x\'
+rejects	dev\ flag\ --name\ other	script\ \'x\'
+rejects	dev\ flag\ --routes\ a.example	script\ \'x\'
+rejects	dev\ flag\ --cwd\ workers	script\ \'x\'
+rejects	dev\ flag\ -vc\ workers/api/local.jsonc	script\ \'x\'
+rejects	dev\ flag\ --env-file\ x	script\ \'x\'
+rejects	quoted\ wrangler	may\ only\ run
+rejects	no\ timeout\ on\ checkout	step\ \'checkout\'\ has\ no\ timeout-minutes
+rejects	no\ timeout\ on\ fresh	step\ \'fresh\'\ has\ no\ timeout-minutes
+rejects	no\ timeout\ on\ skipped-note	step\ \'skipped-note\'\ has\ no\ timeout-minutes
+rejects	no\ timeout\ on\ setup-node	step\ \'setup-node\'\ has\ no\ timeout-minutes
+rejects	no\ timeout\ on\ install	step\ \'install\'\ has\ no\ timeout-minutes
+rejects	no\ timeout\ on\ checks	step\ \'checks\'\ has\ no\ timeout-minutes
+rejects	no\ timeout\ on\ record	step\ \'record\'\ has\ no\ timeout-minutes
+rejects	no\ timeout\ on\ migrate	step\ \'migrate\'\ has\ no\ timeout-minutes
+rejects	no\ timeout\ on\ deploy_start	step\ \'deploy_start\'\ has\ no\ timeout-minutes
+rejects	no\ timeout\ on\ deploy	step\ \'deploy\'\ has\ no\ timeout-minutes
+rejects	no\ timeout\ on\ smoke	step\ \'smoke\'\ has\ no\ timeout-minutes
+rejects	no\ timeout\ on\ rollback	step\ \'rollback\'\ has\ no\ timeout-minutes
+rejects	computed\ step\ cap	step\ \'checkout\'\ has\ no\ timeout-minutes
+rejects	job\ limit\ 36	time\ budget:\ steps\ through\ smoke\ plus\ rollback\ cap\ 35\ min\,\ plus\ 2\ min\ margin\,\ exceeds\ the\ job\'s\ 36\ min
+rejects	job\ limit\ 35	time\ budget:\ steps\ through\ smoke\ plus\ rollback\ cap\ 35\ min\,\ plus\ 2\ min\ margin\,\ exceeds\ the\ job\'s\ 35\ min
+rejects	job\ limit\ 20	time\ budget:\ steps\ through\ smoke\ plus\ rollback\ cap\ 35\ min\,\ plus\ 2\ min\ margin\,\ exceeds\ the\ job\'s\ 20\ min
+rejects	job\ limit\ 37\ differs\ from\ the\ required\ header	differ\ from\ the\ required\ header
+rejects	a\ step\ cap\ that\ breaks\ the\ budget	time\ budget:\ steps\ through\ smoke\ plus\ rollback\ cap\ 39\ min
+rejects	a\ rollback\ cap\ that\ breaks\ the\ budget	time\ budget:\ steps\ through\ smoke\ plus\ rollback\ cap\ 39\ min
+rejects	no\ job\ limit	the\ job\ needs\ one\ timeout-minutes
+passes	header\ module\,\ its\ constants\,\ and\ a\ caller\ that\ also\ uses\ flags
+rejects	concatenated\ import\(\)	line\ uses\ import\,\ require\ or\ from
+rejects	Unicode-escaped\ specifier	backslashes\ \(escape\ sequences\)\ are\ not\ allowed
+rejects	import\ outside\ the\ allowlist	\'./other\'\ is\ not\ on\ the\ import\ allowlist
+rejects	constants:\ import\ \{\ CSP\ as\ again\ \}\ from\ \"./header-constants\"\;	workers/view/src/header-constants.ts:\ header\ module\ closure:\ this\ file\ may\ not\ depend\ on\ any\ module
+rejects	constants:\ export\ \{\ CSP\ as\ again\ \}\ from\ \"./header-constants\"\;	workers/view/src/header-constants.ts:\ header\ module\ closure:\ this\ file\ may\ not\ depend\ on\ any\ module
+rejects	no\ header\ module	workers/view/src/security-headers.ts:\ missing
+rejects	moved\ header\ module	workers/view/src/security-headers.ts:\ missing
+rejects	transitive\ import\ outside\ the\ allowlist	workers/view/src/header-constants.ts:\ header\ module\ closure:\ \'./other\'\ is\ not\ on\ the\ import\ allowlist
+rejects	transitive\ re-export\ outside\ the\ allowlist	is\ not\ on\ the\ import\ allowlist
+rejects	transitive\ dynamic\ import	workers/view/src/header-constants.ts:\ header\ module\ closure:\ line\ uses
+rejects	header\ module:\ const\ f\ =\ await\ import\(\"./header-constants\"\)\;	line\ uses\ import\,\ require\ or\ from
+rejects	header\ module:\ const\ f\ =\ await\ import\(name\)\;	line\ uses\ import\,\ require\ or\ from
+rejects	header\ module:\ const\ f\ =\ require\(\"./header-constants\"\)\;	line\ uses\ import\,\ require\ or\ from
+rejects	header\ module:\ import\ \"./header-constants\"\;	line\ uses\ import\,\ require\ or\ from
+rejects	header\ module:\ import\ \*\ as\ c\ from\ \"./header-constants\"\;	line\ uses\ import\,\ require\ or\ from
+rejects	header\ module:\ import\ c\ from\ \"./header-constants\"\;	line\ uses\ import\,\ require\ or\ from
+rejects	header\ module:\ export\ \*\ from\ \"./header-constants\"\;	line\ uses\ import\,\ require\ or\ from
+rejects	$'header module: import {\n  CSP as c\n} from "./header-constants";'	line\ uses\ import\,\ require\ or\ from
+rejects	$'header module: import { CSP as c } from\n  "./header-constants";'	line\ uses\ import\,\ require\ or\ from
+rejects	header\ module:\ import\ \{\ x\ \}\ from\ \"posthog-node\"\;	line\ uses\ import\,\ require\ or\ from
+rejects	header\ module:\ import\ \{\ x\ \}\ from\ \"node:fs\"\;	line\ uses\ import\,\ require\ or\ from
+rejects	header\ module:\ import\ \{\ x\ \}\ from\ \"@spectral/core\"\;	line\ uses\ import\,\ require\ or\ from
+rejects	$'header module: /*\n// */ const f = await import("./header-constants");'	line\ uses\ import\,\ require\ or\ from
+rejects	$'header module: /*\n// **/ const f = await import("./header-constants");'	line\ uses\ import\,\ require\ or\ from
+rejects	header\ module:\ import\ \{\ x\ \}\ from\ \"./flags\"\;	imports\ the\ flag\ client
+rejects	header\ module:\ import\ \{\ x\ \}\ from\ \"../src/openfeature\"\;	imports\ the\ flag\ client
+rejects	header\ module:\ import\ \{\ isFlagEnabled\ \}\ from\ \"../../api/src/flags\"\;	imports\ the\ flag\ client
+rejects	template\ literal	template\ literals\ are\ not\ allowed
+rejects	non-ASCII\ or\ CR\ bytes\ \\0342\\0200\\0250	only\ printable\ ASCII
+rejects	non-ASCII\ or\ CR\ bytes\ \\015	only\ printable\ ASCII
+rejects	non-ASCII\ or\ CR\ bytes\ \\0303\\0251	only\ printable\ ASCII
+rejects	a\ second\ file\ answering\ the\ specifier	workers/view/src/header-constants.ts:\ header\ module\ closure:\ ambiguous
+rejects	a\ second\ file\ answering\ for\ the\ header\ module	workers/view/src/security-headers.ts:\ header\ module\ closure:\ ambiguous
+passes	an\ adjacent\ test\ file\ is\ not\ ambiguous
+rejects	symlinked\ constants	not\ a\ regular\ file
+rejects	defined\ or\ taken\ from\ elsewhere:\ export\ function\ withSecurityHeaders\(\)\ \{\}	must\ be\ defined\ in\ workers/view/src/security-headers.ts
+rejects	defined\ or\ taken\ from\ elsewhere:\ export\ const\ h\ =\ \{\ withSecurityHeaders\(\)\ \{\}\ \}\;	must\ be\ defined\ in\ workers/view/src/security-headers.ts
+rejects	$'defined or taken from elsewhere: export const\n  withSecurityHeaders = 1;'	must\ be\ defined\ in\ workers/view/src/security-headers.ts
+rejects	defined\ or\ taken\ from\ elsewhere:\ import\ \{\ withSecurityHeaders\ \}\ from\ \"./elsewhere\"\;	must\ be\ defined\ in\ workers/view/src/security-headers.ts
+passes	console\ in\ the\ log\ module\ and\ in\ tests
+rejects	workers/view/src/index.ts:\ console.log\(request.url\)\;	workers/view/src/index.ts:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	workers/api/src/deep/x.ts:\ console.log\(request.url\)\;	workers/api/src/deep/x.ts:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	packages/core/src/ids.ts:\ console.log\(request.url\)\;	packages/core/src/ids.ts:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	workers/api/src/y.mjs:\ console.log\(request.url\)\;	workers/api/src/y.mjs:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	workers/view/src/index.ts:\ console\ .\ error\(e\)\;	workers/view/src/index.ts:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	workers/api/src/deep/x.ts:\ console\ .\ error\(e\)\;	workers/api/src/deep/x.ts:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	packages/core/src/ids.ts:\ console\ .\ error\(e\)\;	packages/core/src/ids.ts:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	workers/api/src/y.mjs:\ console\ .\ error\(e\)\;	workers/api/src/y.mjs:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	workers/view/src/index.ts:\ const\ c\ =\ console\;\ c.log\(e\)\;	workers/view/src/index.ts:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	workers/api/src/deep/x.ts:\ const\ c\ =\ console\;\ c.log\(e\)\;	workers/api/src/deep/x.ts:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	packages/core/src/ids.ts:\ const\ c\ =\ console\;\ c.log\(e\)\;	packages/core/src/ids.ts:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	workers/api/src/y.mjs:\ const\ c\ =\ console\;\ c.log\(e\)\;	workers/api/src/y.mjs:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	workers/view/src/index.ts:\ const\ \{\ warn\ \}\ =\ console\;	workers/view/src/index.ts:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	workers/api/src/deep/x.ts:\ const\ \{\ warn\ \}\ =\ console\;	workers/api/src/deep/x.ts:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	packages/core/src/ids.ts:\ const\ \{\ warn\ \}\ =\ console\;	packages/core/src/ids.ts:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	workers/api/src/y.mjs:\ const\ \{\ warn\ \}\ =\ console\;	workers/api/src/y.mjs:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	workers/view/src/index.ts:\ globalThis\[\"console\"\].log\(e\)\;	workers/view/src/index.ts:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	workers/api/src/deep/x.ts:\ globalThis\[\"console\"\].log\(e\)\;	workers/api/src/deep/x.ts:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	packages/core/src/ids.ts:\ globalThis\[\"console\"\].log\(e\)\;	packages/core/src/ids.ts:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	workers/api/src/y.mjs:\ globalThis\[\"console\"\].log\(e\)\;	workers/api/src/y.mjs:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	workers/view/src/index.ts:\ globalThis.console\?.info\(e\)\;	workers/view/src/index.ts:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	workers/api/src/deep/x.ts:\ globalThis.console\?.info\(e\)\;	workers/api/src/deep/x.ts:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	packages/core/src/ids.ts:\ globalThis.console\?.info\(e\)\;	packages/core/src/ids.ts:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	workers/api/src/y.mjs:\ globalThis.console\?.info\(e\)\;	workers/api/src/y.mjs:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	workers/view/src/index.ts:\ console\[level\]\(e\)\;	workers/view/src/index.ts:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	workers/api/src/deep/x.ts:\ console\[level\]\(e\)\;	workers/api/src/deep/x.ts:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	packages/core/src/ids.ts:\ console\[level\]\(e\)\;	packages/core/src/ids.ts:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	workers/api/src/y.mjs:\ console\[level\]\(e\)\;	workers/api/src/y.mjs:\ only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	escaped:\ \\u0063onsole.log\(e\)\;	unicode\ and\ hex\ escapes\ are\ not\ allowed
+rejects	escaped:\ globalThis\[\"\\x63onsole\"\].log\(e\)\;	unicode\ and\ hex\ escapes\ are\ not\ allowed
+rejects	a\ second\ log\ module	only\ packages/core/src/log-guard.ts\ may\ use\ console
+rejects	workers/api/src/index.ts\ without\ the\ guard	workers/api/src/index.ts:\ the\ first\ import\ must\ be
+rejects	workers/api/src/index.ts\ with\ code\ before\ the\ guard:\ import\ \{\ x\ \}\ from\ \"./x\"\;	workers/api/src/index.ts:\ the\ first\ import\ must\ be
+rejects	workers/api/src/index.ts\ with\ code\ before\ the\ guard:\ export\ \*\ from\ \"./x\"\;	workers/api/src/index.ts:\ the\ first\ import\ must\ be
+rejects	workers/api/src/index.ts\ with\ code\ before\ the\ guard:\ const\ x\ =\ 1\;	workers/api/src/index.ts:\ the\ first\ import\ must\ be
+rejects	$'workers/api/src/index.ts with code before the guard: /*\n// */ import "./x";'	workers/api/src/index.ts:\ the\ first\ import\ must\ be
+rejects	workers/api/src/index.ts\ with\ the\ guard\ commented\ out	workers/api/src/index.ts:\ the\ first\ import\ must\ be
+rejects	no\ workers/api/src/index.ts	workers/api/src/index.ts:\ the\ first\ import\ must\ be
+rejects	workers/view/src/index.ts\ without\ the\ guard	workers/view/src/index.ts:\ the\ first\ import\ must\ be
+rejects	workers/view/src/index.ts\ with\ code\ before\ the\ guard:\ import\ \{\ x\ \}\ from\ \"./x\"\;	workers/view/src/index.ts:\ the\ first\ import\ must\ be
+rejects	workers/view/src/index.ts\ with\ code\ before\ the\ guard:\ export\ \*\ from\ \"./x\"\;	workers/view/src/index.ts:\ the\ first\ import\ must\ be
+rejects	workers/view/src/index.ts\ with\ code\ before\ the\ guard:\ const\ x\ =\ 1\;	workers/view/src/index.ts:\ the\ first\ import\ must\ be
+rejects	$'workers/view/src/index.ts with code before the guard: /*\n// */ import "./x";'	workers/view/src/index.ts:\ the\ first\ import\ must\ be
+rejects	workers/view/src/index.ts\ with\ the\ guard\ commented\ out	workers/view/src/index.ts:\ the\ first\ import\ must\ be
+rejects	no\ workers/view/src/index.ts	workers/view/src/index.ts:\ the\ first\ import\ must\ be
+rejects	workers/api/wrangler.jsonc:\ del\(.alias\)	workers/api/wrangler.jsonc:\ needs\ main\ src/index.ts
+rejects	workers/api/wrangler.jsonc:\ del\(.alias\[\"node:console\"\]\)	workers/api/wrangler.jsonc:\ needs\ main\ src/index.ts
+rejects	workers/api/wrangler.jsonc:\ del\(.alias.console\)	workers/api/wrangler.jsonc:\ needs\ main\ src/index.ts
+rejects	workers/api/wrangler.jsonc:\ .alias.console\ =\ \"./x.ts\"	workers/api/wrangler.jsonc:\ needs\ main\ src/index.ts
+rejects	workers/api/wrangler.jsonc:\ .main\ =\ \"src/other.ts\"	workers/api/wrangler.jsonc:\ needs\ main\ src/index.ts
+rejects	workers/view/wrangler.jsonc:\ del\(.alias\)	workers/view/wrangler.jsonc:\ needs\ main\ src/index.ts
+rejects	workers/view/wrangler.jsonc:\ del\(.alias\[\"node:console\"\]\)	workers/view/wrangler.jsonc:\ needs\ main\ src/index.ts
+rejects	workers/view/wrangler.jsonc:\ del\(.alias.console\)	workers/view/wrangler.jsonc:\ needs\ main\ src/index.ts
+rejects	workers/view/wrangler.jsonc:\ .alias.console\ =\ \"./x.ts\"	workers/view/wrangler.jsonc:\ needs\ main\ src/index.ts
+rejects	workers/view/wrangler.jsonc:\ .main\ =\ \"src/other.ts\"	workers/view/wrangler.jsonc:\ needs\ main\ src/index.ts
+passes	every\ allowed\ file\ type
+rejects	asset\ index.html	workers/view/assets/_sdk/@ui-sdk/web@1.0.0/browser/index.html:\ only\ .js
+rejects	asset\ page.HTML	workers/view/assets/_sdk/@ui-sdk/web@1.0.0/browser/page.HTML:\ only\ .js
+rejects	asset\ a.htm	workers/view/assets/_sdk/@ui-sdk/web@1.0.0/browser/a.htm:\ only\ .js
+rejects	asset\ icon.svg	workers/view/assets/_sdk/@ui-sdk/web@1.0.0/browser/icon.svg:\ only\ .js
+rejects	asset\ a.xhtml	workers/view/assets/_sdk/@ui-sdk/web@1.0.0/browser/a.xhtml:\ only\ .js
+rejects	asset\ a.xml	workers/view/assets/_sdk/@ui-sdk/web@1.0.0/browser/a.xml:\ only\ .js
+rejects	asset\ a.json	workers/view/assets/_sdk/@ui-sdk/web@1.0.0/browser/a.json:\ only\ .js
+rejects	asset\ a.wasm	workers/view/assets/_sdk/@ui-sdk/web@1.0.0/browser/a.wasm:\ only\ .js
+rejects	asset\ a.txt	workers/view/assets/_sdk/@ui-sdk/web@1.0.0/browser/a.txt:\ only\ .js
+rejects	asset\ a.js.html	workers/view/assets/_sdk/@ui-sdk/web@1.0.0/browser/a.js.html:\ only\ .js
+rejects	asset\ a.JS	workers/view/assets/_sdk/@ui-sdk/web@1.0.0/browser/a.JS:\ only\ .js
+rejects	asset\ README	workers/view/assets/_sdk/@ui-sdk/web@1.0.0/browser/README:\ only\ .js
+rejects	asset\ LICENSE.html	workers/view/assets/_sdk/@ui-sdk/web@1.0.0/browser/LICENSE.html:\ only\ .js
+rejects	asset\ license	workers/view/assets/_sdk/@ui-sdk/web@1.0.0/browser/license:\ only\ .js
+rejects	asset\ noext	workers/view/assets/_sdk/@ui-sdk/web@1.0.0/browser/noext:\ only\ .js
+rejects	asset\ .env.html	workers/view/assets/_sdk/@ui-sdk/web@1.0.0/browser/.env.html:\ only\ .js
+rejects	asset\ .assetsignore	workers/view/assets/_sdk/@ui-sdk/web@1.0.0/browser/.assetsignore:\ only\ .js
+rejects	an\ ignored\ .html\ asset	workers/view/assets/_sdk/@ui-sdk/web@1.0.0/ignored.html:\ only\ .js
+rejects	outside\ _sdk/:\ index.html	workers/view/assets/index.html:\ the\ asset\ directory\ holds\ only\ _headers\ and\ _sdk/
+rejects	outside\ _sdk/:\ robots.txt	workers/view/assets/robots.txt:\ the\ asset\ directory\ holds\ only\ _headers\ and\ _sdk/
+rejects	outside\ _sdk/:\ favicon.js	workers/view/assets/favicon.js:\ the\ asset\ directory\ holds\ only\ _headers\ and\ _sdk/
+rejects	outside\ _sdk/:\ _redirects	workers/view/assets/_redirects:\ the\ asset\ directory\ holds\ only\ _headers\ and\ _sdk/
+rejects	outside\ _sdk/:\ _worker.js	workers/view/assets/_worker.js:\ the\ asset\ directory\ holds\ only\ _headers\ and\ _sdk/
+rejects	outside\ _sdk/:\ .assetsignore	workers/view/assets/.assetsignore:\ the\ asset\ directory\ holds\ only\ _headers\ and\ _sdk/
+rejects	a\ directory\ beside\ _sdk/	workers/view/assets/a:\ the\ asset\ directory\ holds\ only
+rejects	a\ symlinked\ asset	symlinks\ are\ not\ allowed\ in\ the\ asset\ directory
+rejects	a\ symlinked\ asset\ directory	workers/view/assets:\ must\ be\ a\ directory
+rejects	no\ asset\ directory	workers/view/assets:\ must\ be\ a\ directory
+rejects	no\ _headers	workers/view/assets/_headers:\ differs
+rejects	_headers:\ no\ ACAO	workers/view/assets/_headers:\ differs\ from\ the\ required\ /_sdk/\*\ block
+rejects	_headers:\ no\ sandbox	workers/view/assets/_headers:\ differs\ from\ the\ required\ /_sdk/\*\ block
+rejects	_headers:\ a\ looser\ sandbox	workers/view/assets/_headers:\ differs\ from\ the\ required\ /_sdk/\*\ block
+rejects	_headers:\ a\ looser\ default-src	workers/view/assets/_headers:\ differs\ from\ the\ required\ /_sdk/\*\ block
+rejects	_headers:\ no\ CORP	workers/view/assets/_headers:\ differs\ from\ the\ required\ /_sdk/\*\ block
+rejects	_headers:\ no\ nosniff	workers/view/assets/_headers:\ differs\ from\ the\ required\ /_sdk/\*\ block
+rejects	_headers:\ another\ cache\ lifetime	workers/view/assets/_headers:\ differs\ from\ the\ required\ /_sdk/\*\ block
+rejects	_headers:\ a\ wider\ path	workers/view/assets/_headers:\ differs\ from\ the\ required\ /_sdk/\*\ block
+rejects	_headers:\ an\ extra\ header	workers/view/assets/_headers:\ differs\ from\ the\ required\ /_sdk/\*\ block
+rejects	_headers:\ ACAO\ on\ /a/\*	workers/view/assets/_headers:\ differs\ from\ the\ required\ /_sdk/\*\ block
+rejects	_headers:\ a\ detach\ rule	workers/view/assets/_headers:\ differs\ from\ the\ required\ /_sdk/\*\ block
+rejects	_headers:\ an\ extra\ blank\ line	workers/view/assets/_headers:\ differs\ from\ the\ required\ /_sdk/\*\ block
+rejects	viewer\ config:\ .assets.html_handling\ =\ \"auto-trailing-slash\"	workers/view/wrangler.jsonc:\ assets\ must\ be\ exactly
+rejects	viewer\ config:\ .assets.html_handling\ =\ \"drop-trailing-slash\"	workers/view/wrangler.jsonc:\ assets\ must\ be\ exactly
+rejects	viewer\ config:\ del\(.assets.html_handling\)	workers/view/wrangler.jsonc:\ assets\ must\ be\ exactly
+rejects	viewer\ config:\ .assets.run_worker_first\ =\ false	workers/view/wrangler.jsonc:\ assets\ must\ be\ exactly
+rejects	viewer\ config:\ .assets.run_worker_first\ =\ \[\"/_sdk/\*\"\]	workers/view/wrangler.jsonc:\ assets\ must\ be\ exactly
+rejects	viewer\ config:\ del\(.assets.run_worker_first\)	workers/view/wrangler.jsonc:\ assets\ must\ be\ exactly
+rejects	viewer\ config:\ .assets.directory\ =\ \".\"	workers/view/wrangler.jsonc:\ assets\ must\ be\ exactly
+rejects	viewer\ config:\ .assets.directory\ =\ \"src\"	workers/view/wrangler.jsonc:\ assets\ must\ be\ exactly
+rejects	viewer\ config:\ .assets.binding\ =\ \"FILES\"	workers/view/wrangler.jsonc:\ assets\ must\ be\ exactly
+rejects	viewer\ config:\ .assets.not_found_handling\ =\ \"single-page-application\"	workers/view/wrangler.jsonc:\ assets\ must\ be\ exactly
+rejects	viewer\ config:\ del\(.assets\)	workers/view/wrangler.jsonc:\ assets\ must\ be\ exactly
+rejects	viewer\ config:\ .env.x.assets\ =\ .assets	workers/view/wrangler.jsonc:\ assets\ must\ be\ exactly
+rejects	viewer\ config:\ .site\ =\ \{\"bucket\":\ \"src\"\}	workers/view/wrangler.jsonc:\ assets\ must\ be\ exactly
+rejects	API\ config:\ .assets\ =\ \{\"directory\":\ \"src\"\}	workers/api/wrangler.jsonc:\ only\ workers/view/wrangler.jsonc\ may\ serve\ static\ assets
+rejects	API\ config:\ .site\ =\ \{\"bucket\":\ \"src\"\}	workers/api/wrangler.jsonc:\ only\ workers/view/wrangler.jsonc\ may\ serve\ static\ assets
+rejects	API\ config:\ .env.x.assets\ =\ \{\"directory\":\ \"src\"\}	workers/api/wrangler.jsonc:\ only\ workers/view/wrangler.jsonc\ may\ serve\ static\ assets
+rejects	workers/api/src/http.ts\ sets\ h.set\(\"Cross-Origin-Resource-Policy\"\,\ \"cross-origin\"\)\;	workers/api/src/http.ts:\ names\ an\ SDK-only\ header\ or\ value
+rejects	workers/view/src/index.ts\ sets\ h.set\(\"Cross-Origin-Resource-Policy\"\,\ \"cross-origin\"\)\;	workers/view/src/index.ts:\ names\ an\ SDK-only\ header\ or\ value
+rejects	packages/core/src/x.ts\ sets\ h.set\(\"Cross-Origin-Resource-Policy\"\,\ \"cross-origin\"\)\;	packages/core/src/x.ts:\ names\ an\ SDK-only\ header\ or\ value
+rejects	workers/api/src/http.ts\ sets\ const\ h\ =\ \{\ \"cross-origin-resource-policy\":\ \"x\"\ \}\;	workers/api/src/http.ts:\ names\ an\ SDK-only\ header\ or\ value
+rejects	workers/view/src/index.ts\ sets\ const\ h\ =\ \{\ \"cross-origin-resource-policy\":\ \"x\"\ \}\;	workers/view/src/index.ts:\ names\ an\ SDK-only\ header\ or\ value
+rejects	packages/core/src/x.ts\ sets\ const\ h\ =\ \{\ \"cross-origin-resource-policy\":\ \"x\"\ \}\;	packages/core/src/x.ts:\ names\ an\ SDK-only\ header\ or\ value
+rejects	workers/api/src/http.ts\ sets\ h.set\(\"Access-Control-Allow-Origin\"\,\ \"\*\"\)\;	workers/api/src/http.ts:\ names\ an\ SDK-only\ header\ or\ value
+rejects	workers/view/src/index.ts\ sets\ h.set\(\"Access-Control-Allow-Origin\"\,\ \"\*\"\)\;	workers/view/src/index.ts:\ names\ an\ SDK-only\ header\ or\ value
+rejects	packages/core/src/x.ts\ sets\ h.set\(\"Access-Control-Allow-Origin\"\,\ \"\*\"\)\;	packages/core/src/x.ts:\ names\ an\ SDK-only\ header\ or\ value
+rejects	workers/api/src/http.ts\ sets\ h.set\(\"Cache-Control\"\,\ \"public\,\ max-age=31536000\,\ immutable\"\)\;	workers/api/src/http.ts:\ names\ an\ SDK-only\ header\ or\ value
+rejects	workers/view/src/index.ts\ sets\ h.set\(\"Cache-Control\"\,\ \"public\,\ max-age=31536000\,\ immutable\"\)\;	workers/view/src/index.ts:\ names\ an\ SDK-only\ header\ or\ value
+rejects	packages/core/src/x.ts\ sets\ h.set\(\"Cache-Control\"\,\ \"public\,\ max-age=31536000\,\ immutable\"\)\;	packages/core/src/x.ts:\ names\ an\ SDK-only\ header\ or\ value
+rejects	workers/api/src/http.ts\ sets\ h.set\(\"x\"\,\ \"sandbox\;\ default-src\ \'none\'\"\)\;	workers/api/src/http.ts:\ names\ an\ SDK-only\ header\ or\ value
+rejects	workers/view/src/index.ts\ sets\ h.set\(\"x\"\,\ \"sandbox\;\ default-src\ \'none\'\"\)\;	workers/view/src/index.ts:\ names\ an\ SDK-only\ header\ or\ value
+rejects	packages/core/src/x.ts\ sets\ h.set\(\"x\"\,\ \"sandbox\;\ default-src\ \'none\'\"\)\;	packages/core/src/x.ts:\ names\ an\ SDK-only\ header\ or\ value
+passes	headers\ both\ sets\ share
+rejects	viewer\ only\ =\ \"https://speck.page\\n\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ \"https://speck.page\\n\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ \"https://speck.page\\n\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ \"https://speck.page\\n\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ \"https://speck.page\\r\\n\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ \"https://speck.page\\r\\n\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ \"https://speck.page\\r\\n\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ \"https://speck.page\\r\\n\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ \"\\nhttps://speck.page\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ \"\\nhttps://speck.page\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ \"\\nhttps://speck.page\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ \"\\nhttps://speck.page\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ \"\ https://speck.page\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ \"\ https://speck.page\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ \"\ https://speck.page\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ \"\ https://speck.page\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ \"https://speck.page\ \"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ \"https://speck.page\ \"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ \"https://speck.page\ \"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ \"https://speck.page\ \"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ \"https://speck.page\\t\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ \"https://speck.page\\t\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ \"https://speck.page\\t\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ \"https://speck.page\\t\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ \"https://speck\\n.page\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ \"https://speck\\n.page\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ \"https://speck\\n.page\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ \"https://speck\\n.page\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ \"https://speck.page\\nhttps://speck.page\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ \"https://speck.page\\nhttps://speck.page\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ \"https://speck.page\\nhttps://speck.page\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ \"https://speck.page\\nhttps://speck.page\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ \"https://speck.page\\u0000\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ \"https://speck.page\\u0000\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ \"https://speck.page\\u0000\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ \"https://speck.page\\u0000\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ \"https://speck.page/\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ \"https://speck.page/\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ \"https://speck.page/\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ \"https://speck.page/\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ \"https://speck.page/a\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ \"https://speck.page/a\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ \"https://speck.page/a\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ \"https://speck.page/a\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ \"https://speck.page:443\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ \"https://speck.page:443\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ \"https://speck.page:443\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ \"https://speck.page:443\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ \"HTTPS://SPECK.PAGE\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ \"HTTPS://SPECK.PAGE\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ \"HTTPS://SPECK.PAGE\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ \"HTTPS://SPECK.PAGE\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ \"http://speck.page\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ \"http://speck.page\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ \"http://speck.page\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ \"http://speck.page\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ \"speck.page\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ \"speck.page\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ \"speck.page\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ \"speck.page\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ \"\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ \"\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ \"\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ \"\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ \"https://256.0.0.1\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ \"https://256.0.0.1\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ \"https://256.0.0.1\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ \"https://256.0.0.1\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ \"https://127.1\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ \"https://127.1\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ \"https://127.1\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ \"https://127.1\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ \"https://example.org\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ \"https://example.org\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ \"https://example.org\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ \"https://example.org\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ \"https://www.speck.page\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ \"https://www.speck.page\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ \"https://www.speck.page\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ \"https://www.speck.page\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ \"https://spectral-view.spectral-plane.workers.dev\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ \"https://spectral-view.spectral-plane.workers.dev\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ \"https://spectral-view.spectral-plane.workers.dev\"	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ \"https://spectral-view.spectral-plane.workers.dev\"	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ 1	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ 1	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ 1	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ 1	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ true	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ true	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ true	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ true	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ null	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ null	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ null	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ null	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ \[\"https://speck.page\"\]	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ \[\"https://speck.page\"\]	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ \[\"https://speck.page\"\]	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ \[\"https://speck.page\"\]	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ =\ \{\"origin\":\ \"https://speck.page\"\}	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ =\ \{\"origin\":\ \"https://speck.page\"\}	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ =\ \{\"origin\":\ \"https://speck.page\"\}	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ =\ \{\"origin\":\ \"https://speck.page\"\}	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	viewer\ only\ \|=\ empty	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	API\ only\ \|=\ empty	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ viewer\ \|=\ empty	workers/view/wrangler.jsonc:\ vars.ARTIFACT_ORIGIN\ must\ be\ exactly\ \"https://speck.page\"
+rejects	both\,\ API\ \|=\ empty	workers/api/wrangler.jsonc:\ vars.VIEW_BASE\ must\ be\ exactly\ \"https://speck.page\"
+rejects	workers/api/wrangler.jsonc\ with\ a\ second\ document	workers/api/wrangler.jsonc:\ must\ be\ plain\ JSON\,\ exactly\ one\ object
+rejects	workers/api/wrangler.jsonc\ with\ a\ second\ document	workers/api/wrangler.jsonc:\ must\ be\ plain\ JSON\,\ exactly\ one\ object
+rejects	workers/api/wrangler.jsonc\ with\ a\ second\ document	workers/api/wrangler.jsonc:\ must\ be\ plain\ JSON\,\ exactly\ one\ object
+rejects	workers/api/wrangler.jsonc\ with\ a\ second\ document	workers/api/wrangler.jsonc:\ must\ be\ plain\ JSON\,\ exactly\ one\ object
+rejects	workers/view/wrangler.jsonc\ with\ a\ second\ document	workers/view/wrangler.jsonc:\ must\ be\ plain\ JSON\,\ exactly\ one\ object
+rejects	workers/view/wrangler.jsonc\ with\ a\ second\ document	workers/view/wrangler.jsonc:\ must\ be\ plain\ JSON\,\ exactly\ one\ object
+rejects	workers/view/wrangler.jsonc\ with\ a\ second\ document	workers/view/wrangler.jsonc:\ must\ be\ plain\ JSON\,\ exactly\ one\ object
+rejects	workers/view/wrangler.jsonc\ with\ a\ second\ document	workers/view/wrangler.jsonc:\ must\ be\ plain\ JSON\,\ exactly\ one\ object
+rejects	another\ config\ with\ a\ second\ document	experiments/wrangler.json:\ must\ be\ plain\ JSON\,\ exactly\ one\ object
