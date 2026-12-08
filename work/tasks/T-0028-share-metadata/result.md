@@ -101,6 +101,7 @@ ci-local: PASS
 
 ## Limitations and follow-ups
 
+- **Follow-up (reviewer's suggestion, round 3):** tell errors in our own handlers apart from parser bailouts, or at least surface a safe diagnostic that holds no artifact content. Today any read or cancel error accepts the page, so a future bug in a handler could silently stop all refusals, and a planted one left the tests green. No such fault is known in the current code.
 - **No real preview was observed.** No app was sent a link, so what each one shows, and whether `noindex` affects it, is untested.
 - **For the increment 2 design (images and URL):**
   - [WhatsApp](https://developers.facebook.com/docs/whatsapp/link-previews) lists `og:title`, `og:description`, `og:url` and `og:image`, says missing its requirements "may risk the link to be not previewed", and that it may fall back to a smaller preview but this "should not be relied on". It wants the image under 600 KB, at least 300 px wide, 4:1 or narrower, at an absolute URL. It reads the head only within the first 300 KB.
