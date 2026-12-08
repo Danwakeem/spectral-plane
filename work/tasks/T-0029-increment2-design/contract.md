@@ -1,7 +1,7 @@
 ---
 id: T-0029
 title: Design increment 2, updating a published page at the same link
-status: in-review
+status: done
 objective: INIT-003
 assignee: architect
 reviewer: reviewer
