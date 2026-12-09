@@ -29,6 +29,7 @@ aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
 | 6.4 | T-0020: §8 decision 8 records the chosen `workers.dev` subdomain, and Q3 is closed (DIS-009). |
 | 6.5 | T-0026: Cloudflare's proxy added a script to artifact pages on `speck.page`. The viewer now sends `Cache-Control: no-store, no-transform`, and the smoke views an artifact as a browser does (§1.5). |
 | 6.6 | T-0028 (FDN-028): publishing requires share metadata, and robots.txt lets link-preview bots fetch `/a/` (§1.4). |
+| 6.7 | T-0032 (R-0005 Task A, FDN-031): `getArtifact` takes an ID or a link and lists versions, `readArtifact` is added, the `e2e` key is kept apart (§1.1, §1.2, §1.4), `versions` gains a nullable `title` (§1.3), and the smoke waits for the API version it deployed (§3.4). |
 
 ## 0. Summary
 
@@ -71,9 +72,11 @@ aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
 **`spectral-api` routes:**
 
 - `POST /v1/artifacts`: publish.
-- `GET /v1/artifacts/{artifactId}`: metadata, with no view URL (§1.4).
+- `GET /v1/artifacts/{artifactId}`: metadata and version history, with no view URL (§1.4).
+- `POST /v1/artifacts/lookup`: the same, by a link sent in the body (R-0005 §3.1).
+- `GET /v1/artifacts/{artifactId}/versions/{n}`: one version's HTML (R-0005 §3.1).
 - `POST /mcp`: MCP Streamable HTTP, stateless.
-- `GET /healthz`.
+- `GET /healthz`: also names the running Worker version.
 
 It sends no `Access-Control-Allow-Origin` and no `Set-Cookie` on any response.
 
@@ -106,8 +109,11 @@ publishArtifact(
   ctx:   { principal: AgentPrincipal; now: Date; store: ArtifactStore; viewBase: URL }
 ): Promise<Result<{ artifactId: string; version: 1; viewUrl: string },  // viewUrl returned only here (§1.4)
                   ValidationError | Unauthorized>>
-getArtifact(input: { artifactId: string }, ctx): Promise<Result<ArtifactMeta, NotFound | Unauthorized>>
+getArtifact(input: { artifactId: string } | { link: string }, ctx): Promise<Result<ArtifactMeta, ValidationError | NotFound | Unauthorized>>
+readArtifact(input: { artifactId: string; version: number }, ctx): Promise<Result<ArtifactContent, ValidationError | NotFound | Unauthorized>>
 ```
+
+- **Which artifacts a key may act on** (R-0005 §4): any, except that `e2e` and every other key are kept apart. A refusal is `not_found`.
 
 - **Validation** happens in the core. `html` must be at most 1,048,576 UTF-8 bytes, and `title` 1–200 code points; these are the T-0004 limits. The content type is fixed to `text/html; charset=utf-8`.
 - **Authorization:**
@@ -137,6 +143,8 @@ CREATE TABLE versions  (artifact_id TEXT NOT NULL REFERENCES artifacts(id), vers
 CREATE TABLE links     (link_hash TEXT PRIMARY KEY, artifact_id TEXT NOT NULL REFERENCES artifacts(id),
                         pinned_version INTEGER,            -- NULL = follow current_version (increment 2)
                         created_at TEXT NOT NULL, revoked_at TEXT);
+-- Migration 0002 (T-0032); NULL in older rows, where the title is the artifact's.
+ALTER TABLE versions ADD COLUMN title TEXT;
 ```
 
 - **Publish order:**
@@ -153,9 +161,10 @@ CREATE TABLE links     (link_hash TEXT PRIMARY KEY, artifact_id TEXT NOT NULL RE
   - `linkId` is 130 bits from `crypto.getRandomValues`, written as 26 characters of lowercase Crockford base32.
   - The URL is `https://<artifact-origin>/a/<linkId>`.
   - The internal `artifactId` (UUIDv7) never appears in public URLs.
-- **Only `SHA-256(linkId)` is stored.** The plaintext link exists in exactly one place: the publish response.
+- **Only `SHA-256(linkId)` is stored.** The platform writes the plaintext link in exactly one place: the publish response. It can also arrive from outside: in the body of a lookup (below), which is not kept, and in a title or HTML where the publisher wrote it, which is stored and returned as written.
   - `publishArtifact` mints the link inside the same D1 batch and returns `viewUrl` once.
   - `getArtifact` returns metadata and link status (created and revoked timestamps), **never a URL**. The server cannot reconstruct one.
+  - `getArtifact` also **accepts** a link, in a request body only: it hashes the link ID and looks it up, revoked or not (R-0005 §3.1). It repeats no link, and `readArtifact` returns the stored HTML, including any link the publisher wrote in it.
   - A publisher who loses the URL republishes. Re-minting links is increment 3 (guest links).
 - **Logging rule:**
   - Never log a full `/a/<linkId>` path or a `viewUrl`.
@@ -420,8 +429,9 @@ This table covers the one deploy token (`spectral-prod-deploy`, "speck - prod").
   8. **`deploy_start`:** writes `started=true` to `$GITHUB_OUTPUT` and makes no wrangler call. Same `if`. It is a separate step so that the marker exists before the first deploy call, without relying on outputs from a step that later fails [I: avoids depending on output handling for failed steps].
   9. **`deploy`:** `wrangler deploy` for `api`, then `view`. Same `if`.
   10. **`smoke`: smoke/e2e against prod**, with a descriptive User-Agent (Browser Integrity Check, §2). Same `if`:
-     - `GET /healthz`;
+     - `GET /healthz`: wait, for at most 60 seconds, for 3 answers in a row to the `e2e` key and then one to a guest, all naming the API version this run deployed (T-0032);
      - publish over **HTTP** and over **MCP** (`publish_artifact`) with `E2E_PUBLISH_KEY`, getting a `viewUrl` each time;
+     - find one page by its link and read its bytes back, over HTTP and over MCP (T-0032);
      - fetch both view URLs: 200, the published bytes, and exactly the §1.5 security header set;
      - fetch one view URL again with a browser's navigation headers (T-0026): exactly the published bytes, so that a rewrite on the way fails the deploy;
      - `HEAD` on one view URL and `GET` on an unknown `/a/…`: both carry the header set (G4);

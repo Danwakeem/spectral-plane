@@ -6,6 +6,7 @@ import type { ArtifactRecord, ArtifactStore } from "./store";
 
 export const MAX_HTML_BYTES = 1_048_576;
 export const MAX_TITLE_CODE_POINTS = 200;
+export const MAX_LISTED_VERSIONS = 100;
 
 export type ErrorCode = "unauthorized" | "invalid_request" | "too_large" | "not_found";
 export interface CapabilityError {
@@ -31,12 +32,29 @@ export interface Published {
   viewUrl: string;
 }
 export type ArtifactMeta = ArtifactRecord;
+export interface ArtifactContent {
+  artifactId: string;
+  version: number;
+  title: string;
+  html: string;
+}
 
 /** The link ids newLinkId() mints: 26 lowercase Crockford base32 characters. */
 const LINK_ID = /^[0-9a-hjkmnp-tv-z]{26}$/;
+/** The shape of uuidv7(). Anything else is unknown without asking the store. */
+const ARTIFACT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const fail = (code: ErrorCode, message: string): Result<never> => ({ ok: false, error: { code, message } });
 const unauthorized = () => fail("unauthorized", "a valid publish key is required");
+// One answer for unknown, malformed and not permitted, so that none tells the others apart.
+const noSuchArtifact = () => fail("not_found", "no such artifact");
+
+/**
+ * Who may act on an artifact (R-0005 §4): any key on any artifact, except that
+ * `e2e` and every other key are kept apart. The `e2e` key lives in GitHub, and
+ * its artifacts are deleted every night.
+ */
+const mayActOn = (principal: AgentPrincipal, createdBy: string) => (principal.label === "e2e") === (createdBy === "e2e");
 
 function field(input: unknown, name: string): unknown {
   return typeof input === "object" && input !== null && Object.hasOwn(input, name)
@@ -110,12 +128,60 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
   return { ok: true, value: { artifactId, version: 1, viewUrl: new URL(`/a/${linkId}`, ctx.viewBase).href } };
 }
 
+/** Takes `{ artifactId }` or `{ link }`. Only the link id is used: no address is ever fetched. */
 export async function getArtifact(input: unknown, ctx: Context): Promise<Result<ArtifactMeta>> {
   if (!ctx.principal) return unauthorized();
   const artifactId = field(input, "artifactId");
+  const link = field(input, "link");
+  const given = artifactId === undefined ? link : artifactId;
+  if (typeof given !== "string" || (artifactId !== undefined && link !== undefined)) {
+    return fail("invalid_request", "give exactly one of artifactId or link, as a string");
+  }
+  const id = artifactId === undefined ? await artifactIdByLink(given, ctx.store) : given;
+  const record = id !== null && ARTIFACT_ID.test(id) ? await ctx.store.find(id, MAX_LISTED_VERSIONS) : null;
+  return record && mayActOn(ctx.principal, record.createdBy) ? { ok: true, value: record } : noSuchArtifact();
+}
+
+async function artifactIdByLink(link: string, store: ArtifactStore): Promise<string | null> {
+  const linkId = linkIdIn(link);
+  return linkId === null ? null : store.findByLink(await sha256Hex(linkId));
+}
+
+/**
+ * The link id in a link as an agent may give it (R-0005 §3.1): the bare id, or
+ * `https://<any host>/a/<linkId>`, with any query or fragment. The URL parser
+ * repairs a lot (spaces, tabs, newlines, backslashes, missing slashes, user
+ * info, dot segments, odd hosts); a link it had to repair is refused, so the
+ * text before the query must be what it parsed, ignoring only ASCII case in the
+ * scheme and host.
+ */
+function linkIdIn(link: string): string | null {
+  if (LINK_ID.test(link)) return link;
+  if (!URL.canParse(link)) return null;
+  const url = new URL(link);
+  const linkId = url.pathname.slice("/a/".length);
+  if (url.protocol !== "https:" || !url.pathname.startsWith("/a/") || !LINK_ID.test(linkId)) return null;
+  const parsed = url.origin + url.pathname;
+  const written = link.slice(0, parsed.length).replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+  return written === parsed && /^(?:[?#].*)?$/.test(link.slice(parsed.length)) ? linkId : null;
+}
+
+/** The html of one version, exactly as it was published. */
+export async function readArtifact(input: unknown, ctx: Context): Promise<Result<ArtifactContent>> {
+  if (!ctx.principal) return unauthorized();
+  const artifactId = field(input, "artifactId");
+  const version = field(input, "version");
   if (typeof artifactId !== "string") return fail("invalid_request", "artifactId must be a string");
-  const record = await ctx.store.find(artifactId);
-  return record ? { ok: true, value: record } : fail("not_found", "no such artifact");
+  if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1) {
+    return fail("invalid_request", "version must be a whole number, 1 or more");
+  }
+  const createdBy = ARTIFACT_ID.test(artifactId) ? await ctx.store.creatorOf(artifactId) : null;
+  if (createdBy === null || !mayActOn(ctx.principal, createdBy)) return noSuchArtifact();
+  const stored = await ctx.store.readVersion(artifactId, version);
+  if (!stored) return fail("not_found", "no such version");
+  // ignoreBOM keeps a leading byte order mark; the default would drop it.
+  const html = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.html);
+  return { ok: true, value: { artifactId, version, title: stored.title, html } };
 }
 
 /**

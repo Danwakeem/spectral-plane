@@ -2,7 +2,7 @@
 import { build } from "esbuild";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
@@ -11,6 +11,8 @@ const require = createRequire(import.meta.url);
 export const KEY = "view-test-key";
 export const VIEW_ORIGIN = "https://spectral-view.local.workers.dev";
 export const API_ORIGIN = "https://spectral-api.local.workers.dev";
+/** Stands in for the id the version metadata binding gives a deployed Worker. */
+export const VERSION = "11111111-2222-4333-8444-555555555555";
 
 /** The share metadata publishing requires, to put before a test page. */
 export const META =
@@ -43,6 +45,18 @@ export async function bundleSource(contents) {
   const stdin = { contents, resolveDir: ROOT, loader: "js" };
   const result = await build({ ...options, stdin, plugins: [aliases("api")] });
   return result.outputFiles[0].text;
+}
+
+/** Every statement of every migration, in the order Wrangler applies them. */
+export async function migrationStatements() {
+  const dir = `${ROOT}workers/api/migrations`;
+  const files = (await readdir(dir)).filter((name) => name.endsWith(".sql")).sort();
+  const sql = await Promise.all(files.map((name) => readFile(`${dir}/${name}`, "utf8")));
+  return sql
+    .join("\n")
+    .replace(/--.*$/gm, "")
+    .split(";")
+    .filter((statement) => statement.trim());
 }
 
 const bundles = new Map();
@@ -86,6 +100,7 @@ export async function startWorkers({ outbound = () => new Response("no network",
             PUBLISH_KEY_HASHES: JSON.stringify({ e2e: createHash("sha256").update(KEY).digest("hex") }),
             VIEW_BASE: viewBase,
             POSTHOG_PROJECT_TOKEN: "phc_test",
+            CF_VERSION_METADATA: { id: VERSION, tag: "", timestamp: "2026-01-01T00:00:00.000Z" },
           },
         },
         {
@@ -114,10 +129,7 @@ export async function startWorkers({ outbound = () => new Response("no network",
   if (!apiScript) {
     db = await instance.getD1Database("DB", "spectral-api");
     bucket = await instance.getR2Bucket("ARTIFACTS", "spectral-api");
-    const sql = await readFile(`${ROOT}workers/api/migrations/0001_init.sql`, "utf8");
-    for (const statement of sql.replace(/--.*$/gm, "").split(";")) {
-      if (statement.trim()) await db.prepare(statement).run();
-    }
+    for (const statement of await migrationStatements()) await db.prepare(statement).run();
   }
 
   /** Publishes over HTTP and returns the link id. */

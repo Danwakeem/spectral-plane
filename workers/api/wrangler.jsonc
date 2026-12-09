@@ -6,6 +6,7 @@
   "alias": { "node:console": "@spectral/core/inert-console", "console": "@spectral/core/inert-console" },
   "workers_dev": true,
   "preview_urls": false,
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "vars": { "POSTHOG_PROJECT_TOKEN": "phc_V8pBe64CK3C9MGPQS2Yl6q2xYrOPqSOyw0Dsj5TKOoN", "VIEW_BASE": "https://speck.page" },
   "d1_databases": [
     {

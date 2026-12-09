@@ -7,6 +7,8 @@ import { sdkLeaks, sdkOnly } from "../../view/test/sdk-only";
 export const env = baseEnv as unknown as Env & { TEST_MIGRATIONS: D1Migration[]; TEST_SDK_HEADERS: string };
 export const ORIGIN = "https://spectral-api.example.workers.dev";
 export const KEY = "test-publish-key";
+export const OTHER_KEY = "other-publish-key";
+export const E2E_KEY = "e2e-publish-key";
 
 /** The share metadata publishing requires, to put before a test page. */
 export const META =
@@ -50,7 +52,7 @@ export async function rpc(method: string, params: unknown, key: string | null = 
   });
   const text = await response.text();
   expect(response.status, text).toBe(200);
-  const data = text.startsWith("{") ? text : /^data: (.*)$/m.exec(text)![1]!;
+  const data = text.startsWith("{") ? text : /^data: ([^\r\n]*)/m.exec(text)![1]!;
   return JSON.parse(data);
 }
 
