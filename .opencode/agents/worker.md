@@ -21,19 +21,34 @@ permissions:
     resource: "*.opencode/*"
     effect: deny
   - action: edit
-    resource: "*opencode.json"
+    resource: "opencode.json"
     effect: deny
   - action: edit
-    resource: "*CLAUDE.md"
+    resource: "*/opencode.json"
     effect: deny
   - action: edit
-    resource: "*.claude/*"
+    resource: "CLAUDE.md"
     effect: deny
   - action: edit
-    resource: "*.codex/*"
+    resource: "*/CLAUDE.md"
     effect: deny
   - action: edit
-    resource: "*.engineering-team/*"
+    resource: ".claude/*"
+    effect: deny
+  - action: edit
+    resource: "*/.claude/*"
+    effect: deny
+  - action: edit
+    resource: ".codex/*"
+    effect: deny
+  - action: edit
+    resource: "*/.codex/*"
+    effect: deny
+  - action: edit
+    resource: ".engineering-team/*"
+    effect: deny
+  - action: edit
+    resource: "*/.engineering-team/*"
     effect: deny
   - action: edit
     resource: "*work/tasks/*/verification.md"

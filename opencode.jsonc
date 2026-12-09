@@ -8,7 +8,7 @@
   // the agent is blocked, reports the need in its result, and the executive escalates it as a founder decision.
   "permissions": [
     // Delivery (FDN-001, AP-024) and identity (FDN-007): agents act on GitHub only as spectral-plane-agents[bot],
-    // through scripts/agent-git and scripts/agent-gh. Raw git network and commit-creating commands and raw gh
+    // through scripts/agent-git and scripts/agent-gh. The raw git commands listed here, and raw gh,
     // would use the founder's identity, so they are denied. main changes only via PR (GitHub enforces it for the bot).
     { "action": "shell", "resource": "git push*", "effect": "deny" },
     { "action": "shell", "resource": "git commit*", "effect": "deny" },
@@ -19,6 +19,11 @@
     { "action": "shell", "resource": "git cherry-pick*", "effect": "deny" },
     { "action": "shell", "resource": "git revert*", "effect": "deny" },
     { "action": "shell", "resource": "git tag*", "effect": "deny" },
+    // Reading from GitHub with raw git can use the founder's sign-in too. Not covered: `git clone`. It stays allowed for local
+    // scratch copies, and these rules can't tell a local clone from one from GitHub. Other git commands that fetch aren't listed either.
+    { "action": "shell", "resource": "git fetch*", "effect": "deny" },
+    { "action": "shell", "resource": "git pull*", "effect": "deny" },
+    { "action": "shell", "resource": "git ls-remote*", "effect": "deny" },
     { "action": "shell", "resource": "gh *", "effect": "deny" },
     { "action": "shell", "resource": "*scripts/agent-git *", "effect": "allow" },
     { "action": "shell", "resource": "*scripts/agent-gh *", "effect": "allow" },
@@ -146,6 +151,9 @@
     { "action": "tool.use", "resource": "shell:git cherry-pick*", "effect": "deny" },
     { "action": "tool.use", "resource": "shell:git revert*", "effect": "deny" },
     { "action": "tool.use", "resource": "shell:git tag*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:git fetch*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:git pull*", "effect": "deny" },
+    { "action": "tool.use", "resource": "shell:git ls-remote*", "effect": "deny" },
     { "action": "tool.use", "resource": "shell:gh *", "effect": "deny" },
     { "action": "tool.use", "resource": "read:{env:HOME}/.config/spectral-plane/*", "effect": "deny" },
     { "action": "tool.use", "resource": "edit:{env:HOME}/.config/spectral-plane/*", "effect": "deny" },
