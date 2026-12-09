@@ -108,7 +108,9 @@ case $command in
   put-back)
     [ $# -eq 3 ] || usage_error
     id=$1 takedown=$3
-    [[ $id =~ $ID_FORMAT ]] && [ "$2" = --takedown ] && is_receipt "$takedown" || usage_error
+    [[ $id =~ $ID_FORMAT ]] || usage_error
+    [ "$2" = --takedown ] || usage_error
+    is_receipt "$takedown" || usage_error
     ;;
   update | restore)
     [ $# -ge 1 ] || usage_error
