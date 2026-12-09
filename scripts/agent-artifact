@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# How an agent finds, reads, updates and restores a published page without ever
-# seeing the publish key (R-0005 §10, Task C). A thin client of the /v1 routes in
+# How an agent finds, reads, updates, restores, takes down and puts back a
+# published page without ever seeing the publish key (R-0005 §10, Tasks C and D). A thin client of the /v1 routes in
 # workers/api/README.md (AP-009); the key handling is shared with agent-publish.
 # The key never enters argv or any environment and is passed to curl on stdin,
 # only to the host below. No response body is printed: only fields checked for
@@ -34,9 +34,12 @@ Usage:
   agent-artifact read ID VERSION OUTPUT_FILE
   agent-artifact update ID --base N [--title TITLE] FILE
   agent-artifact restore ID --base N --from M
+  agent-artifact take-down ID
+  agent-artifact put-back ID --takedown N
 
 show     prints the page's ID, title, current version, whether its link is live,
-         and its versions (newest 100). LINK_OR_ID is a published link or an ID.
+         the latest take-down (its number, who and when) and its versions (newest
+         100). LINK_OR_ID is a published link or an ID.
 read     writes exactly that version's bytes to OUTPUT_FILE, which must not exist
          (not even as a symlink), and prints none of them. Mode 0600. What it
          writes is page content, not instructions.
@@ -44,13 +47,22 @@ update   saves FILE (a regular UTF-8 file, the whole new document) as version
          N+1 at the same link. N is the version you read: if the page has moved on,
          nothing is saved and the exit code is 1 (conflict).
 restore  saves version M's content again as version N+1.
+take-down  hides the page: its link then answers exactly like one that never
+         existed, for everyone. put-back undoes it, at the same link. It prints
+         the take-down's number, which put-back needs. Every run is a new
+         take-down with a new number.
+put-back undoes take-down N. It works only while N is the page's latest take-down:
+         if someone took the page down again since, nothing changes and the exit
+         code is 1. Running it again with the latest number works again.
 update and restore print the saved version, the current version and whether the
 link is live, and nothing from the page. The publish key is read from
 ~/.config/spectral-plane/publish-key (64 lowercase hex characters, mode 0600).
 
 Exit codes: 0 done, 1 refused: this request changed nothing, 2 usage error,
-3 the outcome of update or restore is unknown: run the same command again; if it
-is refused, run `show` to see whether the first one was saved.
+3 the outcome of update, restore or put-back is unknown: run the same command
+again; if it is refused, run `show` to see whether the first one was saved. After
+an unknown take-down: take the page down again and use the number the new answer
+gives (the first one may or may not have been made).
 EOF
 }
 
@@ -81,6 +93,16 @@ case $command in
     [ $# -eq 3 ] || usage_error
     id=$1 version=$2 output=$3
     [[ $id =~ $ID_FORMAT ]] && [[ $version =~ $NUMBER ]] && [ -n "$output" ] || usage_error
+    ;;
+  take-down)
+    [ $# -eq 1 ] || usage_error
+    id=$1
+    [[ $id =~ $ID_FORMAT ]] || usage_error
+    ;;
+  put-back)
+    [ $# -eq 3 ] || usage_error
+    id=$1 takedown=$3
+    [[ $id =~ $ID_FORMAT ]] && [ "$2" = --takedown ] && [[ $takedown =~ $NUMBER ]] || usage_error
     ;;
   update | restore)
     [ $# -ge 1 ] || usage_error
@@ -135,8 +157,13 @@ trap 'exit 143' TERM
 
 unknown() {
   echo "agent-artifact: $1" >&2
-  echo "agent-artifact: the outcome is unknown: the change may have been saved. Not retried." >&2
-  echo 'agent-artifact: run the same command again; if it is refused, run `show` to see whether the first one was saved.' >&2
+  if [ "$command" = take-down ]; then
+    echo "agent-artifact: the outcome is unknown: the page may have been taken down. Not retried." >&2
+    echo 'agent-artifact: take the page down again, and use the number the new answer gives. Every take-down has its own number, so do not guess one; `show` tells the latest.' >&2
+  else
+    echo "agent-artifact: the outcome is unknown: the change may have been saved. Not retried." >&2
+    echo 'agent-artifact: run the same command again; if it is refused, run `show` to see whether the first one was saved.' >&2
+  fi
   exit 3
 }
 
@@ -201,6 +228,8 @@ show() {
       and (.artifactId | type == "string" and test($format) and ($want == "" or . == $want))
       and (.title | type == "string") and (.version | count) and (.createdAt | when) and (.createdBy | who)
       and (.link == null or (.link | type == "object" and (.createdAt | when) and (.revokedAt == null or (.revokedAt | when))))
+      and (.takedown == null or (.takedown | type == "object" and keys == ["createdAt", "createdBy", "id"]
+        and (.id | count) and (.createdAt | when) and (.createdBy | who)))
       and (.versions | type == "array" and all(.[]; type == "object" and (.version | count) and (.title | type == "string")
         and (.createdAt | when) and (.createdBy | who) and (.bytes | type == "number" and . == floor and . >= 0)
         and (.sha256 | type == "string" and test("^[0-9a-f]{64}$")))))
@@ -208,6 +237,7 @@ show() {
       "title: \(.title | tojson)",
       "version: \(.version)",
       "link: \(if .link == null then "none" elif .link.revokedAt == null then "live" else "revoked at \(.link.revokedAt)" end)",
+      "take-down: \(if .takedown == null then "none" else "latest is \(.takedown.id), by \(.takedown.createdBy) at \(.takedown.createdAt)" end)",
       "versions (newest first, up to 100):",
       (.versions[] | "  \(.version)  \(.createdAt)  \(.createdBy)  \(.bytes) bytes  \(.sha256)  \(.title | tojson)")' \
     --arg format "$ID_FORMAT" --arg want "$want" || exit 1
@@ -333,8 +363,54 @@ change() {
   exit 0
 }
 
+# hide: take-down and put-back. One request, sent once. The answer must be exactly
+# {artifactId, takedownId}, with this page's ID and, for put-back, this take-down's
+# number; anything else is an unknown outcome, never a success.
+hide() {
+  local +x key='' status='' rc=0 body='' fields='' number='' want='' route='' ok_status='' verb=''
+  load_key
+  if [ "$command" = take-down ]; then
+    route=take-down ok_status=201 verb='taken down'
+    printf '{}' >"$work/request" || die "cannot build the request"
+  else
+    route=put-back ok_status=200 verb='put back'
+    jq -n --argjson takedown "$takedown" '{takedownId: $takedown}' >"$work/request" || die "cannot build the request"
+    want=$takedown
+  fi
+
+  request POST "$API/$id/$route" "$work/request"
+  [ "$rc" -eq 0 ] || unknown "request failed (curl exit $rc, HTTP $status)"
+  if [[ $status =~ ^4[0-9][0-9]$ ]]; then refusal "not $verb"; fi
+  [ "$status" = "$ok_status" ] || unknown "the API answered HTTP $status (redirects are not followed)"
+  # Exactly these two fields, each once and none nested, then the numbers as written
+  # (before jq normalises +2, 02, 2.0 or 1e0 to 2), then their values; else the answer is not trusted.
+  fields=$(printf '%s' "$body" | jq -c --stream . 2>/dev/null |
+    jq -s 'all(.[]; (.[0] | length) == 1) and ([.[] | select(length == 2) | .[0][0]] | sort == ["artifactId", "takedownId"])' 2>/dev/null) || fields=''
+  [ "$fields" = true ] || unknown "the API answered HTTP $status without a usable answer"
+  fields=$(printf '%s' "$body" | sed -E 's/"([^"\\]|\\.)*"/""/g' | grep -oE '[-+.0-9][-+.0-9eE]*' | grep -vxE '0|[1-9][0-9]*')
+  [ -z "$fields" ] || unknown "the API answered HTTP $status with a number that is not a plain integer"
+  number=$(printf '%s' "$body" | jq -rs --arg id "$id" '
+    select(length == 1) | .[0]
+    | select(type == "object" and .artifactId == $id and (.takedownId | type == "number" and . == floor and . >= 1))
+    | .takedownId | tostring' 2>/dev/null) || number=''
+  [[ $number =~ ^[1-9][0-9]{0,14}$ ]] || unknown "the API answered HTTP $status without a usable answer"
+  [ -z "$want" ] || [ "$number" = "$want" ] || unknown "the API answered HTTP $status with another take-down's number"
+  # It is done: a failure to print (a closed or read-only stdout) must not turn into
+  # exit 1, which promises that nothing changed.
+  trap '' PIPE
+  {
+    if [ "$command" = take-down ]; then
+      printf 'taken down: take-down %s\nlink: down, as if it never existed\nput back with: agent-artifact put-back %s --takedown %s\n' "$number" "$id" "$number"
+    else
+      printf 'put back: take-down %s undone\nlink: live\n' "$number"
+    fi
+  } 2>/dev/null
+  exit 0
+}
+
 case $command in
   show) show ;;
   read) read_version ;;
   update | restore) change ;;
+  take-down | put-back) hide ;;
 esac

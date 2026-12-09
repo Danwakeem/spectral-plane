@@ -1,5 +1,5 @@
 import { createScheduledController } from "cloudflare:test";
-import { publishArtifact, reviseArtifact } from "@spectral/core";
+import { publishArtifact, reviseArtifact, takeDownArtifact } from "@spectral/core";
 import { beforeAll, expect, it } from "vitest";
 import worker from "../src/index";
 import { artifactStore } from "../src/store";
@@ -98,4 +98,30 @@ it("deletes every version and file of a revised e2e artifact, each file once, an
   expect(deleted.filter((key) => key.includes(theirs))).toEqual([]);
   expect(await everything(expired)).toEqual({ artifacts: [], versions: [], links: [], files: [] });
   expect(await everything(theirs)).toEqual(before);
+});
+
+it("deletes an expired e2e artifact together with its take-downs, and keeps everyone else's (the cascade)", async () => {
+  const expired = await publishAged("e2e", DAY_MS + 1);
+  const recent = await publishAged("e2e", 0);
+  const theirs = await publishAged("agent:test", 25 * 3_600_000);
+  const down = async (artifactId: string, label: string, times: number) => {
+    for (let i = 0; i < times; i++) {
+      const result = await takeDownArtifact({ artifactId }, { principal: { label }, store: artifactStore(env), now: NOW });
+      if (!result.ok) throw new Error(result.error.message);
+    }
+  };
+  await down(expired, "e2e", 3);
+  await down(recent, "e2e", 1);
+  await down(theirs, "agent:test", 2);
+  const takedowns = async (artifactId: string) =>
+    (await env.DB.prepare("SELECT id FROM takedowns WHERE artifact_id = ? ORDER BY id").bind(artifactId).all()).results;
+  const kept = [await takedowns(recent), await takedowns(theirs)];
+  expect([(await takedowns(expired)).length, kept[0]!.length, kept[1]!.length]).toEqual([3, 1, 2]);
+
+  await worker.scheduled(createScheduledController({ scheduledTime: NOW, cron: "17 3 * * *" }), env);
+
+  expect(await takedowns(expired)).toEqual([]);
+  expect([await takedowns(recent), await takedowns(theirs)]).toEqual(kept);
+  const left = await env.DB.prepare("SELECT id FROM artifacts WHERE id IN (?, ?, ?)").bind(expired, recent, theirs).all();
+  expect(left.results.map((r) => r.id).sort()).toEqual([recent, theirs].sort());
 });

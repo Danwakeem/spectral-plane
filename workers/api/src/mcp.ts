@@ -1,8 +1,10 @@
 import {
   getArtifact,
   publishArtifact,
+  putBackArtifact,
   readArtifact,
   SHARE_METADATA_EXAMPLE,
+  takeDownArtifact,
   type Result,
 } from "@spectral/core";
 import { logEvent } from "@spectral/core/log";
@@ -66,7 +68,8 @@ function server(request: Request, env: Env): McpServer {
     {
       description:
         "Look up an artifact by its artifactId or by its link: give exactly one. Returns its title, current " +
-        "version number, link status and history (the newest 100 versions). Never returns a view URL.",
+        "version number, link status, the latest take-down ({id, createdAt, createdBy}, or null) and history " +
+        "(the newest 100 versions). Never returns a view URL.",
       inputSchema: advertised(
         {
           artifactId: "The id returned by publish_artifact",
@@ -114,6 +117,40 @@ function server(request: Request, env: Env): McpServer {
     async (input) => {
       const result = await revise(input, await context(request, env), env);
       if (result.ok) logEvent("revise", 200);
+      return toolResult(result);
+    },
+  );
+  mcp.registerTool(
+    "take_down_artifact",
+    {
+      description:
+        "Take a page down: its link then answers exactly like a link that never existed, for everyone. The page " +
+        "can still be read and updated with a key, and put back later at the same link. Returns takedownId, the " +
+        "number of this take-down: keep it, put_back_artifact needs it. If you get no answer, call this again " +
+        "and use the number of the new answer: every call is a new take-down. Use it when a page should not be public.",
+      inputSchema: advertised({ artifactId: "The id returned by get_artifact" }),
+    },
+    async (input) => {
+      const result = await takeDownArtifact(input, await context(request, env));
+      if (result.ok) logEvent("take_down", 200);
+      return toolResult(result);
+    },
+  );
+  mcp.registerTool(
+    "put_back_artifact",
+    {
+      description:
+        "Put a taken-down page back at the same link. takedownId is the number take_down_artifact gave, or the " +
+        "latest take-down get_artifact shows. It works only while that is the page's latest take-down: if someone " +
+        "took the page down again since, you get a conflict and nothing changes. Sending the same call again is safe.",
+      inputSchema: advertised({
+        artifactId: "The id returned by get_artifact",
+        takedownId: { type: "integer", description: "The number of the take-down to undo" },
+      }),
+    },
+    async (input) => {
+      const result = await putBackArtifact(input, await context(request, env));
+      if (result.ok) logEvent("put_back", 200);
       return toolResult(result);
     },
   );

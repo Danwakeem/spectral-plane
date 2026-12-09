@@ -338,6 +338,8 @@ describe("scripts/smoke", () => {
     "sdk unknown file",
     "revise: view the same link",
     "revise: view after restore",
+    "take-down: view the link",
+    "take-down: view after put-back",
   ];
   const WRONG = [
     ["nothing else wrong", () => {}],
@@ -362,7 +364,8 @@ describe("scripts/smoke", () => {
     expect(seen.count).toBe(3 + AFTER_GATE.length);
   });
 
-  it.each(AFTER_GATE.flatMap((label, i) => WRONG.map(([name, wrong]) => [label, name, 3 + i, wrong])))(
+  // The two take-down views (T-0036) are judged by the same functions as the rest: one wrong answer each, for CI time.
+  it.each(AFTER_GATE.flatMap((label, i) => (label.startsWith("take-down") ? WRONG.slice(0, 1) : WRONG).map(([name, wrong]) => [label, name, 3 + i, wrong])))(
     "judges %s once: old Cache-Control with %s fails",
     async (label, _name, at, wrong) => {
       const seen = spoil(at, (r) => (oldCache(r), wrong(r)));
@@ -537,7 +540,7 @@ describe("scripts/smoke", () => {
       expect(calls.filter((call) => call.startsWith("view")).length).toBeGreaterThan(5);
       expect(calls.filter((call) => call.startsWith("view") && call !== "view no")).toEqual([]);
       expect(calls.filter((call) => call === "api yes").length).toBeGreaterThan(3);
-      expect(views).toBe(11); // the gate (one old answer, then 3), and seven checks
+      expect(views).toBe(13); // the gate (one old answer, then 3), seven checks and the two take-down views
       expect(health).toEqual(["e2e", "e2e", "e2e", "e2e", "guest"]); // one old answer, 3 new, and the guest
     } finally {
       api.server.close();
@@ -1162,6 +1165,12 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
     "revise: restore",
     "revise: view after restore",
     "revise: history",
+    // Task D. fetch() checks every response, and the test above shows it is the only caller of
+    // curl, so these four are counted here and not run once per forbidden header (CI time).
+    "take-down",
+    "take-down: view the link",
+    "put-back",
+    "take-down: view after put-back",
   ];
   const FORBIDDEN = ["Access-Control-Allow-X1", "access-control-allow-origin", "ACCESS-CONTROL-MAX-AGE", "Set-Cookie", "set-cookie2", "Cross-Origin-Resource-Policy"];
 
@@ -1187,7 +1196,9 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
   // On the one SDK file ACAO is expected, and a change to it is a header mismatch
   // (covered above); every other forbidden name is refused there too.
   it.each(
-    KINDS.flatMap((kind, n) => FORBIDDEN.map((header) => [header, kind, n])).filter(
+    KINDS.flatMap((kind, n) =>
+      n < KINDS.length - 4 ? FORBIDDEN.map((header) => [header, kind, n]) : [],
+    ).filter(
       // CORP on the SDK file is its own header too (a changed value is covered above).
       ([header, kind]) => !(kind === "sdk file" && ["access-control-allow-origin", "Cross-Origin-Resource-Policy"].includes(header)),
     ),
@@ -1360,5 +1371,72 @@ describe("feature flags in workerd with real outbound fetch", () => {
       expect(response.status).toBe(200);
       expect(Date.now() - started).toBeLessThan(2000);
     });
+  });
+});
+
+describe("scripts/smoke takes its own page down and puts it back", () => {
+  const STEPS = [
+    "smoke: ok: take-down",
+    "smoke: ok: take-down: view the link: 404 as an unknown link, header set",
+    "smoke: ok: put-back",
+    "smoke: ok: take-down: view after put-back: 200, published bytes, header set",
+  ];
+  const takedownLines = (output) => output.split("\n").filter((line) => line.includes("take-down") || line.includes("put-back"));
+  const isTakeDown = (q) => q.method === "POST" && /^\/v1\/artifacts\/[^/]+\/take-down$/.test(q.url);
+  const isPutBack = (q) => q.method === "POST" && /^\/v1\/artifacts\/[^/]+\/put-back$/.test(q.url);
+
+  it("runs every step on the page this run published over MCP, and no other", async () => {
+    const published = [];
+    const changed = [];
+    const { code, output } = await smokeAgainst({
+      api: (reply, request) => {
+        if (request.url === "/mcp" && reply.body.includes('"viewUrl"')) {
+          published.push(reply.body.match(/artifactId\\?":\\?"([0-9a-f-]{36})/)[1]);
+        }
+        if (isTakeDown(request) || isPutBack(request)) changed.push(request.url.split("/")[3]);
+      },
+    });
+    expect(takedownLines(output)).toEqual(STEPS);
+    expect(output).toContain("smoke: PASS");
+    expect(code).toBe(0);
+    expect(published).toHaveLength(1);
+    expect(changed).toEqual([published[0], published[0]]);
+  });
+
+  it.each([["PostHog is down", () => new Response("down", { status: 503 })]])("is not switched off, and passes, when %s", async (_name, outbound) => {
+    const instance = await startWorkers({ outbound, production: true });
+    try {
+      const { code, output } = await smoke(instance.urls);
+      expect(takedownLines(output)).toEqual(STEPS);
+      expect(code).toBe(0);
+    } finally {
+      await instance.dispose();
+    }
+  }, 60_000);
+
+  const edit = (from, to) => (r) => (r.body = r.body.replace(from, to));
+  const status = (code) => (r) => (r.status = code);
+  it.each([
+    ["no take-down route", isTakeDown, status(404), "take-down: status 404"],
+    ["a take-down of another page", isTakeDown, edit(/"artifactId":"[^"]+"/, '"artifactId":"x"'), "take-down: unexpected response body"],
+    ["a put-back that conflicts", isPutBack, status(409), "put-back: status 409"],
+    ["a put-back of another number", isPutBack, edit(/"takedownId":(\d+)/, '"takedownId":9$1'), "put-back: unexpected response body"],
+  ])("fails on %s", async (_name, matches, change, message) => {
+    await expectFailure({ api: (r, q) => matches(q) && change(r) }, `smoke: FAIL: ${message}`);
+  });
+
+  /** Changes the viewer's answer to the nth request for the MCP page's link after the gate. */
+  const afterGate = (skip, change) => {
+    let seen = 0;
+    return { view: (r, q) => /^\/a\/(?!0{26})/.test(q.url) && q.method === "GET" && seen++ === skip && change(r) };
+  };
+  // Viewer GETs of a link before the take-down's own view: the gate's 3, the HTTP, browser and MCP views, and the 2 revise views.
+  const FIRST = 3 + 3 + 2;
+  it.each([
+    ["a page that is still shown", afterGate(FIRST, (r) => Object.assign(r, { status: 200, body: "<p>smoke mcp</p>" })), "view the link: status 200, want 404"],
+    ["a 404 with another text", afterGate(FIRST, edit("Not found\n", "Gone\n")), "view the link: the answer differs from an unknown link's"],
+    ["a page that is not back", afterGate(FIRST + 1, status(404)), "view after put-back: status 404, want 200"],
+  ])("fails on %s", async (_name, mutations, message) => {
+    await expectFailure(mutations, `smoke: FAIL: take-down: ${message}`);
   });
 });

@@ -4,8 +4,10 @@ export { authenticate, type AgentPrincipal } from "./auth";
 export {
   getArtifact,
   publishArtifact,
+  putBackArtifact,
   readArtifact,
   reviseArtifact,
+  takeDownArtifact,
   viewArtifact,
   MAX_HTML_BYTES,
   MAX_LISTED_VERSIONS,

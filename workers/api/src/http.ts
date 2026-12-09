@@ -1,7 +1,9 @@
 import {
   getArtifact,
   publishArtifact,
+  putBackArtifact,
   readArtifact,
+  takeDownArtifact,
   type CapabilityError,
   type ErrorCode,
   type Result,
@@ -73,6 +75,26 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
     const ctx = await context(request, env);
     const body = await readInput(request);
     return body ? respond(await getArtifact(body.input, ctx)) : tooLarge();
+  }
+
+  // Never behind a flag (R-0005 §6.3): both work whether or not PostHog answers.
+  const [, hidden, hide] = /^\/v1\/artifacts\/([^/]+)\/(take-down|put-back)$/.exec(pathname) ?? [];
+  if (request.method === "POST" && hidden) {
+    const ctx = await context(request, env);
+    const body = await readInput(request);
+    if (!body) return tooLarge();
+    // The address names the artifact; nothing in the body can name another.
+    const fields = typeof body.input === "object" && body.input !== null ? body.input : {};
+    if (hide === "take-down") {
+      const result = await takeDownArtifact({ artifactId: hidden }, ctx);
+      if (!result.ok) return errorResponse(result.error);
+      logEvent("take_down", 201);
+      return json(result.value, 201);
+    }
+    const result = await putBackArtifact({ ...fields, artifactId: hidden }, ctx);
+    if (!result.ok) return errorResponse(result.error);
+    logEvent("put_back", 200);
+    return json(result.value);
   }
 
   const revised = /^\/v1\/artifacts\/([^/]+)\/versions$/.exec(pathname)?.[1];

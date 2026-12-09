@@ -30,7 +30,7 @@ for (let on: object | null = console; on && on !== Object.prototype; on = Object
   }
 }
 
-export type LogEvent = "publish" | "revise" | "error";
+export type LogEvent = "publish" | "revise" | "take_down" | "put_back" | "error";
 /** Where a failure was caught. Chosen by the call site, never read from the error. */
 export type ErrorClass = "api_request" | "view_request" | "view_resolve";
 /** Every flag the code reads, so that a flag's name can be logged. */
@@ -65,7 +65,9 @@ export function writeRecord(record: unknown): void {
     original.log('{"event":"flag","flag":"' + flag + '","reason":"' + reason + '"}');
     return;
   }
-  if (event !== "publish" && event !== "revise" && event !== "error") return;
+  if (
+    event !== "publish" && event !== "revise" && event !== "take_down" && event !== "put_back" && event !== "error"
+  ) return;
   if (typeof status !== "number" || !isInteger(status) || status < 100 || status > 599) return;
   let line = '{"event":"' + event + '","status":' + status;
   if (errorClass !== undefined) {
