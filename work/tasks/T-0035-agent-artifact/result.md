@@ -45,7 +45,7 @@ I also mutated the script five ways (a 4xx treated as success, `--location` adde
 ## Round 3 fix (B3 only) and known limitations
 
 - **B3:** a 201 whose numbers are not plain non-negative integers as written (`+3`, `03`, `3.0`, `3e0`, `0.3e1`) is exit 3: the raw body is scanned outside its strings before jq reads it. Tests cover these in `version` and `currentVersion`; the retry and restore cases still exit 0.
-- **Known limitation (accepted by the founder):** `read` changes into the validated directory and checks `pwd -P` once. If that directory is renamed and replaced after the check, by a hostile process running as the same user, the file lands in the replacement. The threat model excludes such a process, and the code is unchanged.
+- **Known limitation (accepted by the founder):** `read` changes into the validated directory and checks `pwd -P` once. If that directory is renamed and replaced after the check, by a hostile process running as the same user, the file lands in the renamed original directory, not in the replacement. The threat model excludes such a process, and the code is unchanged.
 
 ## Round 2 fixes (verdict: fail)
 
