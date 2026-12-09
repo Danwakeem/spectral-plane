@@ -9,8 +9,10 @@
 # and SMOKE_LOCAL_VERSION (the API version /healthz must report).
 set -u
 
+# Set while an update step is past its first attempt, so that a failure names it.
+attempt_note=''
 die() {
-  echo "smoke: FAIL: $*"
+  echo "smoke: FAIL: $*$attempt_note"
   exit 1
 }
 
@@ -156,6 +158,7 @@ want() {
 check() {
   jq -e "$2" "${3:-$tmp/body}" >/dev/null 2>&1 || die "$1: unexpected response body"
   echo "smoke: ok: $1"
+  attempt_note=''
 }
 
 # --- readiness gates ---
@@ -491,39 +494,98 @@ sdk_missing "sdk encoded path" "/_sdk/%40ui-sdk/web%400.1.0-beta.23/browser/web.
 sdk_missing "sdk unknown file" /_sdk/unknown.js
 
 # --- updating a page at the same link (R-0005 Task B) ---
-# Only the page this run published is changed. The one answer passed over is
-# "switched off" to the first update, so that PostHog being down cannot undo a
-# deploy. Once that update has worked, every later step must.
-switched_off='.error.code == "not_found" and .error.message == "updating pages is switched off right now"'
+# Only the page this run published is changed. A step answered exactly "switched
+# off" wrote nothing, so it is sent again: one slow answer from PostHog is not a
+# flag that is off. Every other answer is judged at once. The one thing passed
+# over is a first update still off after that, so that PostHog being down cannot
+# undo a deploy. Once that update has worked, every later step must.
+attempts=5
 revised_html="<!doctype html><html><head><meta charset=utf-8>$share</head><body><p>smoke revised é</p></body></html>"
 printf '%s' "$revised_html" >"$tmp/want-revised"
 update="{\"baseVersion\":1,\"html\":\"$revised_html\"}"
 # saved VERSION: this artifact's VERSION is saved, newest and shown.
 saved() { echo ".artifactId == \"$id\" and .version == $1 and .currentVersion == $1 and .live == true"; }
-# revise LABEL BODY
-revise() { request "$1" yes "/v1/artifacts/$id/versions" "${json[@]}" -X POST --data "$2"; }
 
-revise "revise: update" "$update"
-if [ "$status" = 404 ] && jq -e "$switched_off" "$tmp/body" >/dev/null 2>&1; then
+# "Switched off" is defined here, once, and the same answer decides both whether
+# a step is sent again and whether the first update was left unchecked. It is the
+# reply the Worker gives (workers/api/README.md), and nothing near it.
+refusal='{"error":{"code":"not_found","message":"updating pages is switched off right now"}}'
+# is_only FILE VALUE: FILE is the JSON VALUE and nothing else: one document,
+# written compactly, each member once. Comparing parsed values alone would let a
+# repeated member hide what came before it.
+is_only() {
+  jq -cj . "$1" 2>/dev/null | cmp -s - "$1" &&
+    jq -es --argjson want "$2" 'length == 1 and .[0] == $want' "$1" >/dev/null 2>&1
+}
+# off_over_http: the response in hand is 404, JSON, not to be stored, and its
+# body is the refusal.
+off_over_http() {
+  [ "$status" = 404 ] && header_matches 'content-type: application/json' &&
+    header_matches 'cache-control: no-store' && is_only "$tmp/body" "$refusal"
+}
+# off_over_mcp: the response in hand is 200 and one server-sent message, which is
+# the JSON-RPC reply to this request (mcp_call's id) carrying the refusal as a
+# tool error.
+off_over_mcp() {
+  [ "$status" = 200 ] && header_matches 'content-type: text/event-stream' || return 1
+  sed -n '2s/^data: //p' "$tmp/body" | tr -d '\n' >"$tmp/payload"
+  { printf 'event: message\ndata: ' && cat "$tmp/payload" && printf '\n\n'; } | cmp -s - "$tmp/body" || return 1
+  is_only "$tmp/payload" "$(jq -cn --argjson refusal "$refusal" '{jsonrpc: "2.0", id: 1, result:
+    {content: [{type: "text", text: ($refusal | tojson)}], structuredContent: $refusal, isError: true}}')"
+}
+
+# over_http LABEL BODY, over_mcp LABEL ARGUMENTS: one revision. Sets $off.
+over_http() {
+  request "$1" yes "/v1/artifacts/$id/versions" "${json[@]}" -X POST --data "$2"
+  off=no
+  ! off_over_http || off=yes
+}
+over_mcp() {
+  request "$1" yes /mcp "${mcp[@]}" --data "$(mcp_call revise_artifact "$2")"
+  off=no
+  ! off_over_mcp || off=yes
+  mcp_body
+}
+# revise over_http|over_mcp LABEL BODY: sends one step. Until its check passes, a
+# failure after the first attempt names the attempt.
+revise() {
+  local attempt=1
+  attempt_note=''
+  "$@"
+  while [ "$off" = yes ] && [ "$attempt" -lt "$attempts" ]; do
+    sleep "$(in_seconds "$retry_ms")"
+    attempt=$((attempt + 1))
+    attempt_note=" (attempt $attempt)"
+    "$@"
+  done
+  [ "$attempt" -eq 1 ] || echo "smoke: $2: $attempt attempts"
+}
+# one LABEL FILTER [FILE]: check, of a file that must hold exactly one document.
+one() {
+  jq -es 'length == 1' "${3:-$tmp/body}" >/dev/null 2>&1 || die "$1: unexpected response body"
+  check "$@"
+}
+
+revise over_http "revise: update" "$update"
+if [ "$off" = yes ]; then
+  attempt_note=''
   echo "smoke: revise: OFF, not checked"
 else
   want "revise: update" 201
-  check "revise: update" "$(saved 2)"
+  one "revise: update" "$(saved 2)"
   view_request "revise: view the same link" "$http_path"
   judge_artifact "revise: view the same link" "$tmp/want-revised"
 
-  revise "revise: conflict" "{\"baseVersion\":1,\"html\":\"$mcp_html\"}"
+  revise over_http "revise: conflict" "{\"baseVersion\":1,\"html\":\"$mcp_html\"}"
   want "revise: conflict" 409
-  check "revise: conflict" '.error.code == "conflict"'
-  revise "revise: repeat" "$update"
+  one "revise: conflict" '.error.code == "conflict"'
+  revise over_http "revise: repeat" "$update"
   want "revise: repeat" 201
-  check "revise: repeat" "$(saved 2)"
+  one "revise: repeat" "$(saved 2)"
 
-  request "revise: restore" yes /mcp "${mcp[@]}" \
-    --data "$(mcp_call revise_artifact "{\"artifactId\":\"$id\",\"baseVersion\":2,\"fromVersion\":1}")"
-  mcp_body
+  revise over_mcp "revise: restore" "{\"artifactId\":\"$id\",\"baseVersion\":2,\"fromVersion\":1}"
   want "revise: restore" 200
-  check "revise: restore" "$mcp_result | $(saved 3)" "$tmp/mcp"
+  one "revise: restore" "select(.jsonrpc == \"2.0\" and .id == 1) | $mcp_result | $(saved 3)" "$tmp/mcp"
   view_request "revise: view after restore" "$http_path"
   judge_artifact "revise: view after restore" "$tmp/want-http"
   # Three versions: the conflict and the repeat added none.

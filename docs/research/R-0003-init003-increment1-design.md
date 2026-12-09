@@ -31,6 +31,7 @@ aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
 | 6.6 | T-0028 (FDN-028): publishing requires share metadata, and robots.txt lets link-preview bots fetch `/a/` (§1.4). |
 | 6.7 | T-0032 (R-0005 Task A, FDN-031): `getArtifact` takes an ID or a link and lists versions, `readArtifact` is added, the `e2e` key is kept apart (§1.1, §1.2, §1.4), `versions` gains a nullable `title` (§1.3), and the smoke waits for the API version it deployed (§3.4). |
 | 6.8 | T-0033 (R-0005 Task B): `reviseArtifact` adds a version or restores one, behind `spectral-revise` (§1.1, §1.2), new versions get random file names (§1.3), and the smoke updates its own page (§3.4). |
+| 6.9 | T-0034: the flag lookup's timeout is 1,000 ms and a lookup without a complete answer is logged by reason (§3.5); the smoke sends a "switched off" update step again (§3.4). |
 
 ## 0. Summary
 
@@ -441,7 +442,7 @@ This table covers the one deploy token (`spectral-prod-deploy`, "speck - prod").
      - fetch one view URL again with a browser's navigation headers (T-0026): exactly the published bytes, so that a rewrite on the way fails the deploy;
      - `HEAD` on one view URL and `GET` on an unknown `/a/…`: both carry the header set (G4);
      - publishing without a key returns 401;
-     - update the page this run published, view the same link, get a conflict, send the update again and restore version 1; if the first update answers "switched off", this is reported as not checked and passes (T-0033, R-0005 §10);
+     - update the page this run published, view the same link, get a conflict, send the update again and restore version 1; a step answered "switched off" is sent up to 5 times (T-0034), and a first update still off is reported as not checked and passes (T-0033, R-0005 §10);
      - **forbidden headers are absent.** No API response and no `/a/*` response carries `Access-Control-Allow-Origin` or any other `Access-Control-Allow-*` header, and none carries `Set-Cookie`. CORS headers are allowed only on `/_sdk/*`, from Task C.
 
      Flags stay at their production values. The smoke covers the default (flags-off) path; flag-gated behaviour is tested separately by targeting the e2e principal (§3.5).
@@ -520,12 +521,12 @@ Releases are made safe by shipping new behaviour **off** behind a flag, then tur
 - **Latency:** one HTTPS request to PostHog per uncached evaluation, adding a network round trip to that request [I]. Mitigations [R]:
   - evaluate only where a flag gates behaviour;
   - memoize per isolate, keyed by flag and distinct id, with a 30-second TTL;
-  - set a hard timeout of 300 ms (`AbortSignal.timeout`).
+  - set a hard timeout of 1,000 ms (`AbortSignal.timeout`). It was 300 ms until T-0034: healthy lookups took up to about 240 ms from a developer machine, and a deploy's update check was refused, most likely by that limit.
 - **Cache semantics [R]:**
   - Only a successful, complete evaluation is cached: 2xx, no `quotaLimited`, `errorsWhileComputingFlags: false`, and the flag present.
   - **What the TTL does and doesn't bound.** It bounds **reuse of a locally cached value**: a cached result is never served more than 30 seconds after it was fetched, per isolate. It does **not** bound how quickly PostHog propagates a remote change to `/flags` answers. That propagation delay is PostHog's and is not documented in what I read [I]. After a flag is turned off, a Worker may therefore keep serving `true` for up to 30 seconds of cache **plus** PostHog's own propagation time.
   - The TTL is a constant, and Task E tests that an entry older than 30 seconds is re-evaluated.
-  - Failed evaluations are not cached. Each subsequent request re-evaluates under the 300 ms timeout and gets `false` until PostHog answers.
+  - Failed evaluations are not cached. Each subsequent request re-evaluates under the 1,000 ms timeout and gets `false` until PostHog answers. Each such lookup logs the flag key and a reason from a fixed list, and nothing else (T-0034).
 - **Fail-closed default [R]:**
   - Every call site passes `false`, meaning new behaviour off, as the OpenFeature default.
   - The provider returns the default and an error reason, and never throws into request handling, on any of:
@@ -800,7 +801,7 @@ Acceptance criteria:
 Scope:
 
 - The flag client module, with the provider chosen per §3.5: try the official provider in `workerd`, otherwise the thin `/flags` provider.
-- Per-isolate cache, a 300 ms timeout and a fail-closed default.
+- Per-isolate cache, a 1,000 ms timeout and a fail-closed default.
 - Distinct-id rules.
 - One real flag, `spectral-example`, gating a harmless behaviour, created off.
 - `scripts/agent-flags` (decision 13, approved) and its offline test. The test checks that the key is never printed, that `create` always creates the flag off, that the wrapper refuses any project id other than the reused project's (FDN-016), and that it refuses flag keys without the `spectral-` prefix.

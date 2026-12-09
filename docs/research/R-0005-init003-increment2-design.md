@@ -4,7 +4,7 @@ task: T-0029
 title: INIT-003 increment 2 design, updating a published page at the same link
 author: architect
 date: 2026-12-08
-revision: 2
+revision: 3
 status: design proposal (informs founder decisions; is not a decision)
 aps: [AP-002, AP-003, AP-007, AP-009, AP-014, AP-017, AP-025]
 ---
@@ -146,7 +146,7 @@ There is **no list of all pages**. Nothing here needs one, and without it a stol
 
 **Order of work:**
 
-1. Read the artifact. If it isn't at `baseVersion`, go to the retry check (§3.4) without storing anything.
+1. Read the artifact. If `baseVersion` is beyond the page, answer `conflict` at once: nobody can have read that version, so it is no retry. If the page is ahead of `baseVersion`, go to the retry check (§3.4) without storing anything. (Corrected by T-0033's review: sending a base beyond the page to the retry check could report another request's version as saved.)
 2. Write the file under a **new random name**, `artifacts/<id>/v<n>-<uuid>.html`.
 3. In one D1 `batch()`:
 
