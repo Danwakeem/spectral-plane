@@ -25,12 +25,18 @@
     { "action": "shell", "resource": "git pull*", "effect": "deny" },
     { "action": "shell", "resource": "git ls-remote*", "effect": "deny" },
     { "action": "shell", "resource": "gh *", "effect": "deny" },
-    { "action": "shell", "resource": "*scripts/agent-git *", "effect": "allow" },
-    { "action": "shell", "resource": "*scripts/agent-gh *", "effect": "allow" },
+    // Allows start at the command, never with "*": "*scripts/agent-gh *" also allowed a raw command that merely
+    // mentioned the wrapper (gh pr merge 1 --body "scripts/agent-gh x"). OpenCode judges each part of "a && b" alone,
+    // so "cd DIR && scripts/agent-git ..." still matches. Denies keep their leading "*".
+    { "action": "shell", "resource": "scripts/agent-git *", "effect": "allow" },
+    { "action": "shell", "resource": "./scripts/agent-git *", "effect": "allow" },
+    { "action": "shell", "resource": "scripts/agent-gh *", "effect": "allow" },
+    { "action": "shell", "resource": "./scripts/agent-gh *", "effect": "allow" },
     { "action": "shell", "resource": "*scripts/agent-gh *--admin*", "effect": "deny" },
     // R-0003 decisions 9 and 13 (FDN-014): agents manage spectral- feature flags only through this wrapper, which
     // reads the PostHog personal key internally. The key file stays denied below; the PostHog MCP stays denied.
-    { "action": "shell", "resource": "*scripts/agent-flags *", "effect": "allow" },
+    { "action": "shell", "resource": "scripts/agent-flags *", "effect": "allow" },
+    { "action": "shell", "resource": "./scripts/agent-flags *", "effect": "allow" },
     // FDN-024: only the executive publishes artifacts for now (pages are public and there is no revoke tool). A publish
     // always names --title, so this leaves the script's tests usable. Best-effort text matching, not a sandbox.
     { "action": "shell", "resource": "*agent-publish*--title*", "effect": "deny" },
@@ -123,7 +129,8 @@
     { "action": "shell", "resource": "*infra-plan*", "effect": "deny" },
     { "action": "shell", "resource": "*infra-apply*", "effect": "deny" },
     // FDN-018 (R-0004 H4): read-only drift check of the GitHub production environment (no credential).
-    { "action": "shell", "resource": "*scripts/infra-drift-github*", "effect": "allow" },
+    { "action": "shell", "resource": "scripts/infra-drift-github*", "effect": "allow" },
+    { "action": "shell", "resource": "./scripts/infra-drift-github*", "effect": "allow" },
     // Repository administration (branch protection, settings, secrets, releases) is the founder's alone (FDN-005, FDN-007):
     // raw gh is denied above, and the bot has no administration permission.
     // FDN-023: external accounts are for the executive only. An MCP action is <server name>_<tool>, so a renamed server
