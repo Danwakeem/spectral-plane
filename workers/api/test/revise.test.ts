@@ -348,6 +348,56 @@ describe("two updates from the same base", () => {
   });
 });
 
+describe("a baseVersion beyond the page", () => {
+  /** A store that holds the request's first look at the artifact, once read. */
+  function heldAfterFirstRead() {
+    const real = artifactStore(env);
+    let arrive!: () => void;
+    let release!: () => void;
+    const arrived = new Promise<void>((resolve) => (arrive = resolve));
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let reads = 0;
+    const store: ArtifactStore = {
+      ...real,
+      async stateOf(artifactId) {
+        const state = await real.stateOf(artifactId);
+        if (reads++ === 0) {
+          arrive();
+          await released;
+        }
+        return state;
+      },
+    };
+    return { store, arrived, release };
+  }
+
+  // Version 3 comes to hold exactly what the early request asked for, under its own
+  // label, before it looks any further. It still saved nothing, and must be told so.
+  it.each([
+    ["new html", { html: page("same") }],
+    ["a restore", { fromVersion: 1 }],
+  ])("is refused although a matching version is saved meanwhile: %s", async (_name, change) => {
+    const { artifactId } = await publish();
+    const early = heldAfterFirstRead();
+    const input = { artifactId, baseVersion: 2, ...change };
+    const answer = reviseArtifact(input, context("agent:test", early.store));
+    await early.arrived;
+    expect((await revised(artifactId, { baseVersion: 1, html: page("between") }, OTHER_KEY))[0]).toBe(201);
+    expect((await revised(artifactId, { baseVersion: 2, ...change }))[1]).toMatchObject({ version: 3 });
+    const before = await stored();
+    early.release();
+
+    expect(await answer).toEqual({
+      ok: false,
+      error: {
+        code: "conflict",
+        message: "the page is at version 1, not 2. Read version 1, redo your change on it, and send baseVersion 1.",
+      },
+    });
+    expect(await stored()).toEqual(before);
+  });
+});
+
 describe("sending the same update again", () => {
   /** The real store over a database whose batches behave as `batch` says. */
   const unreliable = (batch: (statements: D1PreparedStatement[]) => Promise<D1Result[]>) =>

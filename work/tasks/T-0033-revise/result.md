@@ -24,13 +24,25 @@ Test files are under `workers/api/test/` unless said otherwise.
 2. **Forced overlap.** "two updates from the same base": a store wrapper holds each request's database write on a promise. Both files are written before either write is released; released in both orders, one is saved and the other gets `conflict`. `intact()` checks every version's bytes against its stored hash and size. Also: a request and its retry held together (one copy, both succeed), and an update held across a restore.
 3. **Sent again.** "sending the same update again": saved with the answer lost (the real store over a database that commits, then throws); failed with nothing saved, so the retry saves; A saved 2, B saved 3, A's retry gets `version: 2, currentVersion: 3`; link revoked in between gives `live: false`; a restore sent again. Different bytes, title or author get `conflict`. Each success-again and refusal leaves rows and files exactly as they were.
 4. **Restore.** "restoring a version": version 3 has version 1's bytes and title and the file list is unchanged. The page without share metadata is restored in "updates a page that increment 1's code created". A missing file (and a missing version) gives `not_found` and changes nothing.
-5. **Refused.** "refused": 24 bad inputs, each with the same answer from both adapters and nothing written; new HTML gets publishing's own status and message. A `baseVersion` in the future is `conflict` (see below).
+5. **Refused.** "refused": 24 bad inputs, each with the same answer from both adapters and nothing written; new HTML gets publishing's own status and message. A `baseVersion` beyond the page is `conflict` at the first read, before the retry check (see Review round 1).
 6. **Increment 1's page.** A fixture with `v1.html` and the old columns (no version title) updates; its history keeps "First title".
 7. **Revoked link.** "saves but does not show an update to a page whose link is revoked": `live: false`, and the link stays not found, also after a restore.
 8. **Rollback case.** `rollback.test.ts`: the viewer's query and the clean-up's queries as in production (unchanged between `b3b9bc8` and `c777525`) on artifacts with updates and a restore. `cleanup.test.ts`: the new clean-up deletes an `e2e` page's rows and files, naming each file once, and an `agent:test` page keeps every row and file. The smoke test "changing only the page this run published" checks every revision's artifact ID.
-9. **Flag.** `flags.test.ts`: the existing matrix (on, off, unavailable, quota-limited) now includes revising without a key and with a wrong one; a second test shows that in all four states neither side of the `e2e` boundary can revise the other's page, unknown and not permitted look alike, and nothing is written. "updating pages is behind spectral-revise": off, missing and every failure in `FAILURES` write nothing and give the "switched off" answer on both adapters; PostHog is not asked without a valid key.
+9. **Flag.** `flags.test.ts`: the existing matrix (on, off, unavailable, quota-limited) now includes revising without a key and with a wrong one; a second test shows that in all four states neither side of the `e2e` boundary can revise the other's page, unknown and not permitted look alike, and nothing is written. "updating pages is behind spectral-revise": off, missing and every failure in `FAILURES` write nothing and give the "switched off" answer on both adapters; PostHog is not asked without a valid key. This is about evaluations that resolve to off: a cached "on" stays usable for up to 30 seconds plus PostHog's propagation (R-0003 §3.5), so turning the flag off is not instant.
 10. **Smoke.** `workers/api/smoke-test/smoke.test.mjs`, "updates its page at the same link": all seven steps run; flag off, on for guests only, missing, or PostHog down prints `smoke: revise: OFF, not checked`, tries once and passes; 18 ways for a step to go wrong fail, including "switched off" after the first update.
 11. **`ci-local` and CI:** below. **The post-merge deploy log is still to be checked.** With the flag on for `e2e` it should show `smoke: ok: revise: update`, `view the same link`, `conflict`, `repeat`, `restore`, `view after restore`, `history` and `smoke: PASS`. `smoke: revise: OFF, not checked` would mean criterion 11 is **not** met.
+
+## Review round 1
+
+**Blocker:** a request whose `baseVersion` was beyond the page went to the retry check. If a matching version `baseVersion + 1` was committed before that lookup, it got a success although it had saved nothing.
+
+**Fix** (`capabilities.ts`): when the first read shows `baseVersion` greater than the current version, the answer is `conflict` at once, with the usual message ("Read version N, redo your change on it, and send baseVersion N"). The retry check now runs only for a base that is behind, or a write that lost the race.
+
+**No real retry is affected.** A real request's `baseVersion` is a version its sender read, so it existed then. `current_version` is written only by publishing and by the guarded batch, which only raises it; every read goes to the primary database (no `withSession`); and the database is never restored (R-0005 §6.5). So the first read of a retry always shows at least its `baseVersion`.
+
+**Test:** "a baseVersion beyond the page": the request is held on a promise just after its first read (the page at version 1, `baseVersion: 2`); another label saves version 2, and the request's own label saves a matching version 3; then it is released. For `html` and for `fromVersion` it gets `conflict` and writes nothing. Both cases failed on the code of `a1d49a8` with `ok: true, version: 3`.
+
+**Notes taken:** the README now says an unsaved retry is saved only if the page is still at `baseVersion`; that turning the flag off is not instant; and what the smoke's later flag timeout looks like and how to recover. **Not taken:** repeating a smoke step on "switched off" (the smoke stays as it is).
 
 ## How to verify
 
@@ -74,7 +86,7 @@ The Worker tests were also run against deliberately broken code, each restored a
 
 ## Choices where the contract and R-0005 were silent
 
-- **A future `baseVersion` is `conflict`**, not `invalid_request`: §3.3 sends any "not at `baseVersion`" to the retry check and then `conflict`. Nothing is written.
+- **A `baseVersion` beyond the page is `conflict`**, not `invalid_request`: it is the answer §3.3 gives for "not at `baseVersion`", and its message says which version to read. Nothing is written.
 - Shape errors and the content checks for new HTML are decided before anything is looked up, so they say nothing about whether a page exists.
 - With the flag off, a valid key gets "switched off" whatever it sent (a body over the transport cap is still `too_large`).
 - A `null` `title` or `html` is refused, not treated as left out.
@@ -84,7 +96,9 @@ The Worker tests were also run against deliberately broken code, each restored a
 
 ## Where R-0005 needs care
 
-Nothing in §2 to §5 turned out wrong; the §3.3 statements work as written (with D1's `?N` parameters).
+The §3.3 statements work as written (with D1's `?N` parameters).
+
+- **§3.3 step 1 is wrong for a base beyond the page.** "If it isn't at `baseVersion`, go to the retry check" must read "if it is **behind** `baseVersion`, answer `conflict`; if it is ahead, go to the retry check" (Review round 1). R-0005 itself is not edited here.
 
 - **§10 Task B criterion 10 protects less than it says.** "So that PostHog being down can't undo a deploy" holds only for the first update. The later steps ask the flag too; the 30-second cache is per isolate, so a later request on another isolate asks PostHog again, and one 300 ms timeout there answers "switched off", fails the smoke and rolls the deploy back. The contract requires this behaviour, so it is built that way. A re-run of the deploy is the remedy. Task F removes it.
 

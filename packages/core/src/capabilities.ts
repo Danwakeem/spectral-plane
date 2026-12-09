@@ -60,6 +60,11 @@ const unauthorized = () => fail("unauthorized", "a valid publish key is required
 // One answer for unknown, malformed and not permitted, so that none tells the others apart.
 const noSuchArtifact = () => fail("not_found", "no such artifact");
 const noSuchVersion = () => fail("not_found", "no such version");
+const conflict = (at: number, base: number) =>
+  fail(
+    "conflict",
+    `the page is at version ${at}, not ${base}. Read version ${at}, redo your change on it, and send baseVersion ${at}.`,
+  );
 const isVersion = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 
@@ -241,6 +246,10 @@ export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promis
 
   const state = ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId) : null;
   if (!state || !mayActOn(ctx.principal, state.createdBy)) return noSuchArtifact();
+  // Nobody has read a version beyond the current one: it only ever grows, and every read is from the
+  // primary database. So this is no retry, and the check for one below must not be reached: a
+  // matching version saved meanwhile would be reported as this request's.
+  if (base > state.currentVersion) return conflict(state.currentVersion, base);
 
   const source = fromVersion === undefined ? null : await ctx.store.versionOf(artifactId, fromVersion);
   if (fromVersion !== undefined && !source) return noSuchVersion();
@@ -283,12 +292,7 @@ export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promis
     if (next.title === expected) return saved();
   }
   const now = await ctx.store.stateOf(artifactId);
-  if (!now) return noSuchArtifact();
-  const at = now.currentVersion;
-  return fail(
-    "conflict",
-    `the page is at version ${at}, not ${base}. Read version ${at}, redo your change on it, and send baseVersion ${at}.`,
-  );
+  return now ? conflict(now.currentVersion, base) : noSuchArtifact();
 }
 
 /**
