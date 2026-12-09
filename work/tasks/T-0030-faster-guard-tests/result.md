@@ -7,7 +7,11 @@ Two worker sessions: the first wrote the change and checkpointed it, the second 
 
 ## Summary
 
-`scripts/deploy-guard.test.sh` now runs its guard calls in parallel. On a 14-CPU Mac it takes 53 to 60 s, down from 260 s, with 535 passed and 0 failed both times. `scripts/deploy-guard` is unchanged. **In CI the median of seven runs is 90.6 s against 235 s before (61% less), but the margin over the 60% target is thin and depends on the comparison;** see "CI timings".
+**In CI the final code takes a median 115.2 s against 234.6 s before, 50.9% less (four runs). The 60% target is not shown for the final code;** the executive accepted that (contract, "Changes").
+
+`scripts/deploy-guard.test.sh` now runs its guard calls in parallel. On a 14-CPU Mac it takes 53 to 60 s, down from 260 s, with 535 passed and 0 failed both times. `scripts/deploy-guard` is unchanged.
+
+One gap remains, which the suite on `main` also has: a guard that prints the expected message and then aborts with an ordinary failure status passes a `rejects` case. See "Limitations and follow-ups".
 
 ## Baseline
 
@@ -65,10 +69,10 @@ How the new harness works:
 
 1. Cases are declared in order, as before. Each builds its fixture in its own directory, as a `cp -R` of a template built once. `passes` and `rejects` only queue the case, then leave the fixture directory so that later commands can't change it.
 2. `min(online CPUs, 8)` workers split the queue by index. A queue entry holds a number given when the case was queued and its fixture directory. A worker captures the output and exit status of the guard run on the entry's directory, writes the output to a file, then a record `INDEX STATUS CRC SIZE`. `CRC SIZE` is `cksum` of the status, the entry it ran and the captured output, taken from memory, not from the file. A worker judges nothing.
-3. The parent accepts only a complete, well-formed result. A report file may hold only digits, spaces and newlines, and must end with a newline; this is checked on the bytes, because `read` drops NULs. A record must have a known case number, a status from 0 to 255 without zero padding, and two numbers. Each case needs exactly one record, its output file, and a checksum that matches the status, the entry of the case being judged and the bytes of the file. So a result filed under another case fails. Anything else fails too. A status of 125 or more (guard not started, or killed) is a failure, as is a worker that exits non-zero. `judge` compares the status only as text, so a failed comparison can't lead to a pass.
+3. The parent accepts only a complete, well-formed result. A report file may hold only digits, spaces and newlines, and must end with a newline; this is checked on the bytes, because `read` drops NULs. A record must have a known case number, a status from 0 to 255 without zero padding, and two numbers. Each case needs exactly one record, its output file, and a checksum that matches the status, the entry of the case being judged and the bytes of the file. So a result filed under another case fails. Anything else fails too. A status of 125 or more (guard not started, or killed by a signal) is a failure; a status from 1 to 124 is taken as the guard's own rejection, even if it aborted (see "Limitations and follow-ups"), as is a worker that exits non-zero. `judge` compares the status only as text, so a failed comparison can't lead to a pass.
 4. `EXPECTED_CHECKS=535` fails a run whose case list is shorter or longer than expected, for example an empty loop. It must be updated when cases are added. A committed list of labels was not used because of that upkeep, and because `shellcheck scripts/*` would reject a data file there.
 
-**Threat model** (contract, "Changes"). In scope: accidents between a guard run and its verdict, that is, a worker or guard that crashes, is killed or stops early; a result that is lost, cut short, damaged, repeated or filed under another case; and a shorter case list. Out of scope: results deliberately forged to be consistent, and edits to the judging code, which show in the diff.
+**Threat model** (contract, "Changes"). In scope: accidents between a guard run and its verdict, that is, a worker that crashes, is killed or stops early; a guard that can't be started or is killed by a signal; a result that is lost, cut short, damaged, repeated or filed under another case; and a shorter case list. Out of scope: results deliberately forged to be consistent, and edits to the judging code, which show in the diff. A guard that aborts with a status from 1 to 124 was in scope until review round 3 showed that it is not caught; the founder approved recording it as a gap instead.
 
 **Limits.** `cksum` is a 32-bit CRC, so some other damage could in principle leave it unchanged. For misfiled results this was checked: the 533 entries give 533 distinct checksums, and as the CRC is linear, that holds whatever the output is. Separately from damage, NUL bytes and trailing newlines in the **guard's own output** are dropped when the worker captures it, as the old suite's `$(...)` dropped them. Bytes added to a result file afterwards are damage and fail.
 
@@ -81,11 +85,11 @@ Two cases needed small edits:
 
 | # | State |
 | --- | --- |
-| 1. 60% faster in CI | **Accepted at about 60%** (contract, "Changes"): 61% against the baseline, 58 to 60% by stricter comparisons |
+| 1. 60% faster in CI | **Not shown for the final code:** 50.9% less (median of four runs). Accepted by the executive (contract, "Changes") |
 | 2. Every case still runs | 535 checks before and after; ordered labels match, with one expected added line |
 | 3. Equivalence | Not required, as the guard is unchanged. Done anyway for the fixtures |
 | 4. At least 30 planted defects | 39 valid defects, each caught by both suites (38 in the full run, 1 added in review round 1) |
-| 5. Failures are visible; deterministic | 47 injections by `faults.sh`, each fails the run; 2 controls pass |
+| 5. Failures are visible; deterministic | 47 injections by `faults.sh`, each fails the run; 2 controls pass. **One gap, also on `main`:** a guard that aborts after printing the expected message (see "Limitations and follow-ups") |
 | 6. `ci-local` and CI | See "`ci-local`" and "CI timings" |
 
 ### Case labels (criterion 2)
@@ -258,7 +262,15 @@ ci-local: PASS
 
 ## CI timings
 
-**Criterion 1 is borderline, and accepted at about 60%** (contract, "Changes"). The median meets the target against the baseline (90.6 s, under 94 s), but not once runner speed is allowed for. The seven runs range from 68 to 115 s.
+**The final code takes a median 115.2 s against 234.6 s, 50.9% less. The 60% target (about 94 s or less) is not shown for it.** The executive accepted this (contract, "Changes").
+
+| Final code | Runs | deploy-guard | Median | Cut from 234.6 s |
+| --- | --- | --- | --- | --- |
+| Heads `3be1de6`, `7f122fc` | 48201719273, 48201728934, 48204636511, 48204645344 | 115.1, 117.6, 115.2, 92.1 s | 115.2 s | 50.9% |
+
+Two later runs of the same code at `2bdaf98` (48206071292, 48206079934) took 116.5 and 116.1 s, which agrees.
+
+The rest of this section is the history, **including earlier versions of the judging code**. Its 61% is not a figure for the final code.
 
 The runners have 4 CPUs (`running 533 cases, 4 at a time (4 CPUs)`). "Other suites" is the time between the summary lines of all the other shell suites in the same log. They are unchanged, so they show how fast that runner was.
 
@@ -283,16 +295,18 @@ With the judging fix of review round 1 (head `9ea78c1`), which adds a `cksum` pe
 
 Two runs are too few for a new median, but both are within the earlier range and under 94 s.
 
-With the fix of review round 2 (head `3be1de6`), both slower than usual against the other suites:
+With the fix of review round 2, the final code:
 
 | Run | Event | deploy-guard | Other suites | Ratio |
 | --- | --- | --- | --- | --- |
 | 48201719273 | push | 115.1 s | 128.4 s | 0.90 |
 | 48201728934 | pull_request | 117.6 s | 130.5 s | 0.90 |
+| 48204636511 | push | 115.2 s | 131.0 s | 0.88 |
+| 48204645344 | pull_request | 92.1 s | 115.2 s | 0.80 |
 
 To see whether that fix costs time, the suite before it (`1ab13fd`) and after it ran alternately on the Mac, five times each: median 53.1 s before and 52.9 s after, with the same CPU time.
 
-**All 15 CI runs of the parallel suite** so far, including every version of the judging code: 61.2, 67.6, 83.1, 84.5, 84.6, 87.1, 89.8, 90.3, 90.6, 94.0, 112.2, 113.5, 115.1, 115.1 and 117.6 s. The median is 90.3 s, 62% under the 235 s baseline. Single runs are above 94 s in five of the 15.
+**A sample that includes earlier code:** the 17 runs of the parallel suite up to `7f122fc` took 61.2, 67.6, 83.1, 84.5, 84.6, 87.1, 89.8, 90.3, 90.6, 92.1, 94.0, 112.2, 113.5, 115.1, 115.1, 115.2 and 117.6 s. Their median is 90.6 s, 61% under the baseline. Seven of the 17 are above 94 s, counted unrounded (the run shown as 94.0 s took 94.036 s).
 
 Old suite, from other branches and `main` on the same afternoon:
 
@@ -308,17 +322,19 @@ Old suite, from other branches and `main` on the same afternoon:
 | 48130524091 | 251.6 s | 128.9 s | 1.95 |
 | 48130510275 | 229.3 s | 117.8 s | 1.95 |
 
-| Comparison (medians) | Before | After | Cut |
+The first seven runs, all with the code from before review round 1, compare like this:
+
+| Comparison (medians, earlier code) | Before | After | Cut |
 | --- | --- | --- | --- |
 | Against the baseline above (10 runs) | 235 s | 90.6 s | 61% |
 | Against the same afternoon (9 runs) | 225.7 s | 90.6 s | 60% (59.9) |
 | Ratio to the other suites, which removes runner speed | 1.95 | 0.81 | 58% |
 
-These seven runs are the sample in the contract note. The agents' GitHub App may not rerun a workflow, so more samples come only from later pushes. An earlier version of this section, written after the first three (median 113.5 s), reported the target as missed and expected more samples not to change that. The next two did change the median. Two later runs of the same suite at `21fafc4` took 61.2 s (48155197064) and 89.8 s (48155216817).
+These seven runs are the sample in the first contract note. The agents' GitHub App may not rerun a workflow, so more samples come only from later pushes. An earlier version of this section, written after the first three (median 113.5 s), reported the target as missed and expected more samples not to change that. The next two did change the median. Two later runs of the same suite at `21fafc4` took 61.2 s (48155197064) and 89.8 s (48155216817).
 
-The Mac gains more (about 4.7 times) than CI (about 2.4 times by the ratio of the medians) because it has more CPUs.
+The Mac gains more (about 4.7 times) than CI (about 2 times for the final code) because it has more CPUs.
 
-### Proposal, if a clear margin is wanted (nothing changed yet)
+### Proposal for a further gain (a separate task; nothing changed)
 
 Cut process creation in `check_deploy_workflow` and `check_time_budget` in `scripts/deploy-guard`:
 
@@ -361,10 +377,26 @@ TMPDIR=/tmp bash scripts/deploy-guard.test.sh  108.05s user 271.76s system 631% 
 
 ## Limitations and follow-ups
 
+- **A guard that aborts can pass a `rejects` case.** If the guard prints the expected message and then aborts with an ordinary failure status (1 to 124), for example on an unbound variable under `set -u`, which exits 1, the case passes. A check that a message is absent can pass too, if the abort comes before that message. Only a status of 0, or of 125 or more, is told apart. Review round 3 showed this with all 535 checks passing. The suite on `main` does the same, as its `rejects` accepts any non-zero status with the expected message:
+
+  ```bash
+  rejects() {
+    if out=$("$BASH" "$HERE/deploy-guard" . 2>&1); then
+      not_ok "$1: guard passed a violation"
+      return
+    fi
+    case $out in
+      *"$2"*) passed=$((passed + 1)) ;;
+      *) not_ok "$1: output lacks '$2'" ;;
+    esac
+  }
+  ```
+
+  It goes to the follow-up task with the eight defects that both suites miss. The comment on `COMPLETED` in `scripts/deploy-guard.test.sh` ("the guard ran to its own end") overstates this and should be corrected there too.
 - **More CPU time:** locally the new suite uses about 350 to 380 CPU-seconds (102 to 108 user, 248 to 272 system) against about 240 before (79, 160). It is much faster in wall time, but the gain depends on the machine having several CPUs. With one CPU it would be no faster.
 - All fixtures now exist on disk at once (505 small repositories) until the suite ends.
 - Follow-up: cut processes in `check_deploy_workflow` and `check_time_budget`, about half of each guard run. This would also speed the guard in `deploy.yml`, though only by a fraction of a second there.
-- Follow-up: add cases for the eight surviving defects above, starting with `infra-guard-ignored`.
+- Follow-up: add cases for the eight surviving defects above, starting with `infra-guard-ignored`, and close the abort gap above (the guard would need to show that it reached its end).
 - Follow-up (scope item 3): no other shell suite has been checked for the same cause. From the ten CI logs, `infra-gate.test.sh` (about 30 to 47 s) is the next largest.
 
 ## Harness notes
@@ -376,4 +408,4 @@ TMPDIR=/tmp bash scripts/deploy-guard.test.sh  108.05s user 271.76s system 631% 
 
 ## Proposals
 
-None open. The executive accepted criterion 1 and left the guard change for a separate task.
+One follow-up task: the abort gap and the eight surviving defects (see "Limitations and follow-ups"). The further speed gain is a separate task on `scripts/deploy-guard`.
