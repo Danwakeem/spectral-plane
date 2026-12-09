@@ -27,6 +27,12 @@ case $HERE in */*) HERE=${HERE%/*} ;; *) HERE=. ;; esac
 # shellcheck source=/dev/null # scripts/agent-key.lib
 . "$HERE/agent-key.lib" || exit 1
 
+# is_receipt TEXT: a take-down number as the API can issue it and accepts it: a plain positive
+# whole number up to the largest safe integer, 9007199254740991. Both directions use this one rule.
+is_receipt() {
+  [[ $1 =~ ^[1-9][0-9]{0,15}$ ]] && { [ ${#1} -lt 16 ] || [ "$1" -le 9007199254740991 ]; }
+}
+
 usage() {
   cat <<'EOF'
 Usage:
@@ -102,7 +108,7 @@ case $command in
   put-back)
     [ $# -eq 3 ] || usage_error
     id=$1 takedown=$3
-    [[ $id =~ $ID_FORMAT ]] && [ "$2" = --takedown ] && [[ $takedown =~ $NUMBER ]] || usage_error
+    [[ $id =~ $ID_FORMAT ]] && [ "$2" = --takedown ] && is_receipt "$takedown" || usage_error
     ;;
   update | restore)
     [ $# -ge 1 ] || usage_error
@@ -393,7 +399,7 @@ hide() {
     select(length == 1) | .[0]
     | select(type == "object" and .artifactId == $id and (.takedownId | type == "number" and . == floor and . >= 1))
     | .takedownId | tostring' 2>/dev/null) || number=''
-  [[ $number =~ ^[1-9][0-9]{0,14}$ ]] || unknown "the API answered HTTP $status without a usable answer"
+  is_receipt "$number" || unknown "the API answered HTTP $status without a usable answer"
   [ -z "$want" ] || [ "$number" = "$want" ] || unknown "the API answered HTTP $status with another take-down's number"
   # It is done: a failure to print (a closed or read-only stdout) must not turn into
   # exit 1, which promises that nothing changed.

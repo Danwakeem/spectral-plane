@@ -600,6 +600,12 @@ fi
 # --- taking a page down and putting it back (R-0005 Task D) ---
 # Never behind a flag, so every step must pass, whatever PostHog does. Only the page
 # this run published over MCP is changed: the revisions above changed the other one.
+# Nothing is changed until the ID is confirmed to belong to the link this run just got: a
+# publish answer that named another page must never lead to that page being taken down.
+mcp_by_link="{\"link\":\"$mcp_link\"}"
+request "take-down: find the page" yes /v1/artifacts/lookup "${json[@]}" -X POST --data "$mcp_by_link"
+want "take-down: find the page" 200
+check "take-down: find the page" ".artifactId == \"$mcp_id\" and .createdBy == \"e2e\" and .version == 1 and (.versions | length) == 1 and .link.revokedAt == null and .takedown == null"
 request "take-down" yes "/v1/artifacts/$mcp_id/take-down" "${json[@]}" -X POST --data '{}'
 want "take-down" 201
 # Exactly an artifact ID and a number, once each.

@@ -495,6 +495,16 @@ if [ "$(jq -c . "$TMP/sent")" = '{"takedownId":7}' ]; then ok; else bad "put-bac
 STUB_STATUS=201 STUB_BODY='{"takedownId":123456789012345,"artifactId":"'$ID'"}' run take-down "$ID"
 assert_run "take-down: a large number, fields in another order" 0 "taken down: take-down 123456789012345"
 
+# every receipt the API can issue, up to the largest safe integer, is one the command prints and accepts
+for big in 1000000000 123456789012345 1234567890123456 9007199254740991; do
+  STUB_STATUS=201 STUB_BODY='{"artifactId":"'$ID'","takedownId":'$big'}' run take-down "$ID"
+  assert_run "take-down: receipt $big" 0 "taken down: take-down $big"
+  # the instruction it printed, run as printed
+  printed=${out##*--takedown }
+  STUB_STATUS=200 STUB_BODY='{"artifactId":"'$ID'","takedownId":'$big'}' run put-back "$ID" --takedown "$printed"
+  says "put-back with the printed receipt $big" 0 $'put back: take-down '$big$' undone\nlink: live'
+  if [ "$(jq -c . "$TMP/sent")" = '{"takedownId":'$big'}' ]; then ok; else bad "put-back $big body: $(cat "$TMP/sent")"; fi
+done
 # refused: nothing changed, with the API's own message
 STALE=$(api_error conflict "that is not the latest take-down of this page, so nothing was changed.")
 STUB_STATUS=409 STUB_BODY=$STALE run put-back "$ID" --takedown 6
@@ -548,7 +558,8 @@ for body in '' 'not json' "${TD:0:30}" '{}' '[]' "$TD{}" '{"artifactId":"'$ID'"}
   '{"artifactId":"'$ID'","takedownId":7,"takedownId":9}' '{"artifactId":"'$ID'","takedownId":9,"takedownId":7}' \
   '{"artifactId":"'$ID'","takedownId":7,"extra":1}' '{"artifactId":"'$ID'","takedownId":7,"x":{"takedownId":9}}' \
   '{"artifactId":"'$ID'","takedownId":+7}' '{"artifactId":"'$ID'","takedownId":07}' '{"artifactId":"'$ID'","takedownId":7.0}' \
-  '{"artifactId":"'$ID'","takedownId":7e0}' '{"artifactId":"'$ID'","takedownId":0.7e1}' '{"artifactId":"'$ID'","takedownId":1234567890123456789}'; do
+  '{"artifactId":"'$ID'","takedownId":7e0}' '{"artifactId":"'$ID'","takedownId":0.7e1}' '{"artifactId":"'$ID'","takedownId":1234567890123456789}' \
+  '{"artifactId":"'$ID'","takedownId":9007199254740993}'; do
   STUB_STATUS=201 STUB_BODY=$body run take-down "$ID"
   down_unknown "take-down 201 body '${body:0:60}'"
 done
@@ -690,7 +701,7 @@ for args in "" "frob" "show" "show a b" "read" "read $ID" "read $ID 1" "read $ID
   "restore $ID --base 2 --from 1 $PAGE" "restore $ID --base 2 --from 1 --title t" "restore $ID --base 2 --from 1 --from 1" "--base 2" \
   "take-down" "take-down notanid" "take-down $ID extra" "take-down $ID --takedown 7" "take-down $LINK" \
   "put-back" "put-back $ID" "put-back $ID --takedown" "put-back $ID 7" "put-back $ID --takedown 0" "put-back $ID --takedown x" \
-  "put-back $ID --takedown 1000000000" "put-back $ID --takedown 7 extra" "put-back --takedown 7 $ID" "put-back notanid --takedown 7" \
+  "put-back $ID --takedown 9007199254740992" "put-back $ID --takedown 99999999999999999" "put-back $ID --takedown 7 extra" "put-back --takedown 7 $ID" "put-back notanid --takedown 7" \
   "put-back $ID --base 2"; do
   # shellcheck disable=SC2086 # word splitting builds the argument list
   run $args

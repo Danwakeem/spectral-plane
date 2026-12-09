@@ -226,6 +226,34 @@ describe("the code from before take-downs, on pages that were taken down", () =>
     expect(await env.DB.prepare(CURRENT_READ_LINKED).bind(mine.linkHash).first()).toBeNull();
   });
 
+  it("increment 1's clean-up (no DISTINCT, a restored file listed twice) deletes a taken-down e2e page", async () => {
+    const published = await publishArtifact({ title: "t", html: `${META}<p>one</p>` }, as("e2e"));
+    if (!published.ok) throw new Error(published.error.message);
+    const { artifactId, viewUrl } = published.value;
+    for (const change of [{ html: `${META}<p>two</p>` }, { fromVersion: 1 }]) {
+      const done = await reviseArtifact({ artifactId, baseVersion: change.html ? 1 : 2, ...change }, as("e2e"));
+      if (!done.ok) throw new Error(done.error.message);
+    }
+    for (let i = 0; i < 2; i++) await takeDownArtifact({ artifactId }, as("e2e"));
+    expect(await env.DB.prepare(OLD.readLinked).bind(await sha256Hex(linkIdOf(viewUrl))).first()).toBeNull();
+
+    const cutoff = "2026-06-01T00:00:00.000Z";
+    // As increment 1 wrote it, at b3b9bc8: every version row, so a restored file is named twice.
+    const keys = await env.DB.prepare(`SELECT r2_key FROM versions WHERE artifact_id IN (${EXPIRED})`)
+      .bind(cutoff)
+      .all<{ r2_key: string }>();
+    expect(keys.results.filter((k) => k.r2_key.includes(artifactId))).toHaveLength(3);
+    await env.ARTIFACTS.delete(keys.results.map((k) => k.r2_key));
+    await env.DB.batch([
+      env.DB.prepare(`DELETE FROM links WHERE artifact_id IN (${EXPIRED})`).bind(cutoff),
+      env.DB.prepare(`DELETE FROM versions WHERE artifact_id IN (${EXPIRED})`).bind(cutoff),
+      env.DB.prepare("DELETE FROM artifacts WHERE created_by = 'e2e' AND created_at < ?").bind(cutoff),
+    ]);
+    expect(await takedownRows(artifactId)).toBe(0);
+    expect(await env.DB.prepare(OLD.find).bind(artifactId).first()).toBeNull();
+    expect((await env.ARTIFACTS.list({ prefix: `artifacts/${artifactId}/` })).objects).toEqual([]);
+  });
+
   it("depends on the database enforcing foreign keys: a take-down of no artifact cannot be stored", async () => {
     const insert = env.DB.prepare("INSERT INTO takedowns (artifact_id, created_at, created_by) VALUES (?, ?, ?)");
     await expect(insert.bind("01890000-0000-7000-8000-00000000ffff", AT, "x").run()).rejects.toThrow();

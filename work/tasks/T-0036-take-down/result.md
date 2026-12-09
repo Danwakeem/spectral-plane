@@ -35,6 +35,14 @@ scripts/ci-local --no-merge
 
 Full `npx vitest run`: 1345 tests (one pinned viewer-request count updated 11 → 13, then passing).
 
+## Review round 1 (fixes)
+
+- **B1:** a put-back whose body can be read two ways is refused (`invalid_request`, page stays down): any repeated member name at any depth (escaped names included) and any number that is not a plain whole number (fraction, exponent, sign, leading zero, over 16 digits). HTTP checks the raw body (`workers/api/src/strict-json.ts`); MCP checks the raw message before the SDK parses it, since `JSON.parse` has already dropped the ambiguity by then. Core still demands a safe integer. Tests: `takedown.test.ts` "a receipt that can be read two ways" (11 forms × HTTP and MCP; stale/current receipts; page stays down and no `undone_at` set); mutation (parser always true) fails it.
+- **B2:** before any change the smoke looks the fresh MCP link up and requires the same artifact ID (created by `e2e`, version 1, link not revoked, no take-down). Test: a publish answer naming another ID fails the smoke with no take-down or put-back request sent.
+- **B3:** one rule, `is_receipt`, used for `--takedown` and for the answer: plain positive integer up to 9007199254740991. Tests: 10-, 15-, 16-digit and the maximum receipts, run end to end as the command printed them; one above the maximum is refused in both directions.
+- **B4:** `rollback.test.ts` runs increment 1's clean-up (no `DISTINCT`) on a taken-down `e2e` page with a restored version.
+- Added test time: shell suite 776 checks (+ about 1 s), smoke +2 requests in the new group (≈ 3 s), `takedown.test.ts` +0.1 s.
+
 ## Limitations and follow-ups
 
 - `get_artifact`'s `takedown` is the latest ever made, undone or not (per spec's shape); `link.revokedAt` says whether the page is down now. A link revoked by hand with no take-down shows `takedown: null` and `put-back` can't undo it.

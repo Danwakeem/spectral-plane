@@ -1166,7 +1166,8 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
     "revise: view after restore",
     "revise: history",
     // Task D. fetch() checks every response, and the test above shows it is the only caller of
-    // curl, so these four are counted here and not run once per forbidden header (CI time).
+    // curl, so these five are counted here and not run once per forbidden header (CI time).
+    "take-down: find the page",
     "take-down",
     "take-down: view the link",
     "put-back",
@@ -1197,7 +1198,7 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
   // (covered above); every other forbidden name is refused there too.
   it.each(
     KINDS.flatMap((kind, n) =>
-      n < KINDS.length - 4 ? FORBIDDEN.map((header) => [header, kind, n]) : [],
+      n < KINDS.length - 5 ? FORBIDDEN.map((header) => [header, kind, n]) : [],
     ).filter(
       // CORP on the SDK file is its own header too (a changed value is covered above).
       ([header, kind]) => !(kind === "sdk file" && ["access-control-allow-origin", "Cross-Origin-Resource-Policy"].includes(header)),
@@ -1376,6 +1377,7 @@ describe("feature flags in workerd with real outbound fetch", () => {
 
 describe("scripts/smoke takes its own page down and puts it back", () => {
   const STEPS = [
+    "smoke: ok: take-down: find the page",
     "smoke: ok: take-down",
     "smoke: ok: take-down: view the link: 404 as an unknown link, header set",
     "smoke: ok: put-back",
@@ -1413,6 +1415,24 @@ describe("scripts/smoke takes its own page down and puts it back", () => {
       await instance.dispose();
     }
   }, 60_000);
+
+  it("takes down nothing when the MCP publish answer names another page than its link", async () => {
+    const OTHER = "01890000-0000-7000-8000-00000000abcd";
+    const seen = [];
+    const { code, output } = await smokeAgainst({
+      api: (reply, request) => {
+        seen.push(`${request.method} ${request.url.replace(/[0-9a-f-]{36}/, "ID")}`);
+        // Only the MCP publish answer carries a view URL and an artifact ID in a tool result.
+        if (request.url === "/mcp" && reply.body.includes('"viewUrl"')) {
+          reply.body = reply.body.replace(/(artifactId\\?":\\?")[0-9a-f-]{36}/g, `$1${OTHER}`);
+        }
+      },
+    });
+    expect(output).toContain("smoke: FAIL: take-down: find the page: unexpected response body");
+    expect(output).not.toContain("smoke: PASS");
+    expect(code).toBe(1);
+    expect(seen.filter((r) => r.includes("take-down") || r.includes("put-back"))).toEqual([]);
+  });
 
   const edit = (from, to) => (r) => (r.body = r.body.replace(from, to));
   const status = (code) => (r) => (r.status = code);

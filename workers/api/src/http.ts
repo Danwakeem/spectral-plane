@@ -12,6 +12,7 @@ import { logEvent } from "@spectral/core/log";
 import { context, principalOf, readBody } from "./context";
 import type { Env } from "./env";
 import { isFlagEnabled } from "./flags";
+import { AMBIGUOUS_RECEIPT, isUnambiguousJson } from "./strict-json";
 import { revise } from "./revise";
 
 const STATUS: Record<ErrorCode, number> = {
@@ -37,14 +38,14 @@ const tooLarge = () => errorResponse({ code: "too_large", message: "request body
 const respond = (result: Result<unknown>) => (result.ok ? json(result.value) : errorResponse(result.error));
 
 /** The JSON body, or null if it is over the transport cap. */
-async function readInput(request: Request): Promise<{ input: unknown } | null> {
+async function readInput(request: Request): Promise<{ input: unknown; text: string } | null> {
   const body = await readBody(request);
   if (body === null) return null;
   try {
-    return { input: JSON.parse(body) };
+    return { input: JSON.parse(body), text: body };
   } catch {
     // Left undefined: the core rejects it, after checking authorization.
-    return { input: undefined };
+    return { input: undefined, text: body };
   }
 }
 
@@ -91,6 +92,8 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
       logEvent("take_down", 201);
       return json(result.value, 201);
     }
+    // A receipt that can be read two ways is refused, so that it can never show a hidden page.
+    if (ctx.principal && !isUnambiguousJson(body.text)) return errorResponse(AMBIGUOUS_RECEIPT);
     const result = await putBackArtifact({ ...fields, artifactId: hidden }, ctx);
     if (!result.ok) return errorResponse(result.error);
     logEvent("put_back", 200);

@@ -10,7 +10,8 @@ import {
 import { logEvent } from "@spectral/core/log";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { context, MAX_BODY_BYTES } from "./context";
+import { context, MAX_BODY_BYTES, principalOf, readBody } from "./context";
+import { AMBIGUOUS_RECEIPT, isUnambiguousJson } from "./strict-json";
 import type { Env } from "./env";
 import { revise } from "./revise";
 
@@ -157,7 +158,39 @@ function server(request: Request, env: Env): McpServer {
   return mcp;
 }
 
-export function handleMcp(request: Request, env: Env): Promise<Response> {
+/**
+ * The MCP SDK parses the body with JSON.parse before a tool sees it. A message that
+ * calls put_back_artifact is therefore checked here too, on the raw text: if it can be
+ * read two ways, the call is refused as a tool error and nothing is put back.
+ */
+async function ambiguousPutBack(request: Request, env: Env): Promise<Response | null> {
+  if (request.method !== "POST") return null;
+  const text = await readBody(request.clone());
+  if (text === null) return null; // over the cap: the SDK refuses it
+  let message: unknown;
+  try {
+    message = JSON.parse(text);
+  } catch {
+    return null; // the SDK refuses it
+  }
+  const calls = (Array.isArray(message) ? message : [message]).filter(
+    (m): m is { id?: unknown; method?: unknown; params?: { name?: unknown } } => typeof m === "object" && m !== null,
+  );
+  const put = calls.filter((m) => m.method === "tools/call" && m.params?.name === "put_back_artifact");
+  if (put.length === 0 || isUnambiguousJson(text)) return null;
+  // Without a valid key the tool's own answer (unauthorized) is the right one.
+  if (!(await principalOf(request, env))) return null;
+  const body = { error: AMBIGUOUS_RECEIPT };
+  const result = { content: [{ type: "text", text: JSON.stringify(body) }], structuredContent: body, isError: true };
+  const reply = (m: { id?: unknown }) => ({ jsonrpc: "2.0", id: m.id ?? null, result });
+  return Response.json(Array.isArray(message) ? put.map(reply) : reply(put[0]!), {
+    headers: { "Cache-Control": "no-store" },
+  });
+}
+
+export async function handleMcp(request: Request, env: Env): Promise<Response> {
+  const refused = await ambiguousPutBack(request, env);
+  if (refused) return refused;
   // The SDK handler sends no Access-Control-Allow-* header, as the API requires (R-0003 §1.1).
   return createMcpHandler(() => server(request, env), {
     // The SDK default (4 MiB) would refuse valid html that HTTP accepts.

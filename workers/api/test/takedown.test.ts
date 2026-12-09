@@ -280,6 +280,56 @@ describe("over MCP", () => {
   });
 });
 
+describe("a receipt that can be read two ways never shows a page", () => {
+  /** Raw JSON texts for a put-back, built around the two receipts: the stale one and the current. */
+  const forms = (stale: number, current: number) => [
+    `{"takedownId":${stale},"takedownId":${current}}`, // a repeated field, the current one last
+    `{"takedownId":${current},"takedownId":${stale}}`, // and first
+    `{"takedown\\u0049d":${stale},"takedownId":${current}}`, // the same name, escaped
+    `{"takedownId":${current}.0000000000000001}`, // rounds to the current receipt
+    `{"takedownId":${current}.0}`,
+    `{"takedownId":${current}e0}`,
+    `{"takedownId":${current}E+0}`,
+    `{"takedownId":0${current}}`,
+    `{"takedownId":+${current}}`,
+    `{"takedownId":"${current}"}`,
+    `{"takedownId":${current},"x":{"y":1,"y":2}}`, // a repeat anywhere in the document
+  ];
+
+  it("is refused over HTTP and MCP, and the page stays down", async () => {
+    const { artifactId, linkId } = await publish();
+    const stale = await takeDown(artifactId);
+    const current = await takeDown(artifactId);
+    for (const raw of forms(stale, current)) {
+      const over = await post(artifactId, "put-back", raw);
+      expect([raw, over.status]).toEqual([raw, 400]);
+      expect(await shown(linkId)).toBeNull();
+
+      const arguments_ = raw.replace(/^\{/, `{"artifactId":"${artifactId}",`);
+      const message = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"put_back_artifact","arguments":${arguments_}}}`;
+      const reply = await call("/mcp", {
+        method: "POST",
+        headers: headers(KEY, { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }),
+        body: message,
+      });
+      const text = await reply.text();
+      // A tool error, or (for text that is not JSON at all) the SDK's own JSON-RPC error.
+      expect([raw, /"isError":true|"error":\{/.test(text)]).toEqual([raw, true]);
+      expect(await shown(linkId)).toBeNull();
+    }
+    expect((await rows(artifactId)).map((r) => r.undone_at)).toEqual([null, null]);
+    // The same receipt, written plainly once, still works.
+    expect((await post(artifactId, "put-back", `{"takedownId":${current}}`)).status).toBe(200);
+    expect(await shown(linkId)).toBe(page("one"));
+  });
+
+  it("is still answered 401 without a key", async () => {
+    const { artifactId } = await publish();
+    const n = await takeDown(artifactId);
+    expect((await post(artifactId, "put-back", `{"takedownId":${n},"takedownId":${n}}`, null)).status).toBe(401);
+  });
+});
+
 describe("who may, and what is refused (both adapters answer the same)", () => {
   /** Runs one request over HTTP and over MCP and returns both answers as `[status or isError, body]`. */
   async function both(action: "take-down" | "put-back", input: Record<string, unknown>, key: string | null) {
