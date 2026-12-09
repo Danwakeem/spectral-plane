@@ -1,7 +1,7 @@
 ---
 id: T-0030
 title: Make the deploy-guard tests much faster without weakening them
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
