@@ -125,6 +125,12 @@ esac
 work=$(mktemp -d "${TMPDIR:-/tmp}/agent-artifact.XXXXXX") || die "cannot create a temporary directory"
 partial=''
 trap 'rm -rf "$work"; [ -z "$partial" ] || rm -f "$partial"' EXIT
+# A signal ends the run through the EXIT trap, so that nothing is left behind.
+# (SIGKILL cannot be caught: that is why no answer is ever written to disk, and
+# a page is written only after it has been checked.)
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 unknown() {
   echo "agent-artifact: $1" >&2
@@ -134,46 +140,45 @@ unknown() {
 }
 
 # request METHOD URL [BODYFILE]: sets the caller's $status (three digits, or
-# 'unreadable') and $rc. The answer is kept in $work/response, never shown.
-# env -i: curl inherits nothing (no proxy or CA override). -q first: no .curlrc,
-# which could trace, retry or follow redirects. No --location, no --retry.
-# curl's messages are discarded.
+# 'unreadable'), $rc and $body. The answer lives in memory only, never on disk
+# and never shown. env -i: curl inherits nothing (no proxy or CA override). -q
+# first: no .curlrc, which could trace, retry or follow redirects. No --location,
+# no --retry. curl's messages are discarded.
 request() {
-  local method=$1 url=$2 body=${3-}
+  local method=$1 url=$2 data=${3-} out=''
   local -a args=(-q --config - --silent --max-time 60 --proto '=https' --max-filesize 8000000
-    -A spectral-agent-artifact -X "$method" -o "$work/response" -w '%{http_code}')
-  [ -z "$body" ] || args+=(-H 'Content-Type: application/json' --data-binary "@$body")
-  rm -f "$work/response"
-  status=$(printf 'header = "Authorization: Bearer %s"\n' "$key" |
+    -A spectral-agent-artifact -X "$method" -w '\n%{http_code}')
+  [ -z "$data" ] || args+=(-H 'Content-Type: application/json' --data-binary "@$data")
+  out=$(printf 'header = "Authorization: Bearer %s"\n' "$key" |
     env -i PATH="$PATH" LC_ALL=C curl "${args[@]}" "$url" 2>/dev/null)
   rc=$?
+  status=${out##*$'\n'}
   [[ $status =~ ^[0-9]{3}$ ]] || status=unreadable
-  [ -e "$work/response" ] || : >"$work/response"
+  body=${out%$'\n'*}
 }
 
 # refusal WHAT: the API answered 4xx, so this request changed nothing.
 refusal() {
-  local body='' code='' message=''
-  body=$(<"$work/response")
+  local code='' message=''
   parse_api_error "$body" || die "$1 (HTTP $status)"
   die "$1 (HTTP $status): $code: $message"
 }
 
 # check_answer WHAT FILTER ARGS...: the answer to a read is 200 and one JSON document
-# that FILTER (with the jq ARGS) turns into text, which is left in $work/answer;
-# anything else exits 1.
+# that FILTER (with the jq ARGS) turns into text, which is left in the caller's
+# $answer; anything else exits 1.
 check_answer() {
   local what=$1 filter=$2
   shift 2
   if [ "$rc" -ne 0 ]; then die "$what failed (curl exit $rc, HTTP $status)"; fi
   if [[ $status =~ ^4[0-9][0-9]$ ]]; then refusal "$what refused"; fi
   [ "$status" = 200 ] || die "$what failed: the API answered HTTP $status (redirects are not followed)"
-  jq -ers "$@" "select(length == 1) | .[0] | $filter" "$work/response" >"$work/answer" 2>/dev/null &&
-    [ -s "$work/answer" ] || die "$what failed: the answer was not in the expected form"
+  answer=$(printf '%s' "$body" | jq -ers "$@" "select(length == 1) | .[0] | $filter" 2>/dev/null) &&
+    [ -n "$answer" ] || die "$what failed: the answer was not in the expected form"
 }
 
 show() {
-  local +x key='' status='' rc=0 text='' want=''
+  local +x key='' status='' rc=0 body='' answer='' want=''
   load_key
   [[ $target != *"$key"* ]] || die "refused: the argument contains the publish key"
   if [[ $target =~ $ID_FORMAT ]]; then
@@ -204,13 +209,12 @@ show() {
       "versions (newest first, up to 100):",
       (.versions[] | "  \(.version)  \(.createdAt)  \(.createdBy)  \(.bytes) bytes  \(.sha256)  \(.title | tojson)")' \
     --arg format "$ID_FORMAT" --arg want "$want" || exit 1
-  text=$(<"$work/answer")
-  ! mentions_key "$text" || die "show failed: the answer resembles the publish key and is not shown"
-  printf '%s\n' "$text"
+  ! mentions_key "$answer" || die "show failed: the answer resembles the publish key and is not shown"
+  printf '%s\n' "$answer"
 }
 
 read_version() {
-  local +x key='' status='' rc=0 content='' dir='' name='' real_dir='' real_keys='' bytes=''
+  local +x key='' status='' rc=0 body='' answer='' content='' dir='' name='' real_dir='' real_keys='' bytes='' final=''
   # Nothing is overwritten: not a file, not a symlink (even a dangling one), not a device.
   case $output in
     /dev/* | /proc/*) die "refused: OUTPUT_FILE must not be under /dev or /proc" ;;
@@ -231,22 +235,37 @@ read_version() {
     select(type == "object" and .artifactId == $id and .version == ($version | tonumber)
       and (.title | type == "string") and (.html | type == "string")) | .version' \
     --arg id "$id" --arg version "$version" || exit 1
-  # The html is written exactly (jq -j: no newline added) into a file of this
-  # run's own, which is then linked into place: link(2) never replaces a name.
-  partial=$(mktemp "$real_dir/.agent-artifact.XXXXXX") || die "cannot write in $dir"
-  jq -j '.html' "$work/response" >"$partial" 2>/dev/null || die "read failed: the answer was not in the expected form"
-  content=$(tr -d '\0' <"$partial") # a NUL could only hide a key by splitting it
+  # The page is judged in memory first: nothing that holds the key reaches a disk.
+  # (A NUL could only hide the key by splitting it, so it is dropped for the check.)
+  content=$(printf '%s' "$body" | jq -j '.html' 2>/dev/null | tr -d '\0') || die "read failed: the answer was not in the expected form"
   [[ $content != *"$key"* ]] || die "refused: the page contains the publish key; nothing was written"
-  ln -- "$partial" "$real_dir/$name" 2>/dev/null || die "refused: OUTPUT_FILE already exists: $output"
+  content=''
+  # The html is written exactly (jq -j: no newline added) into a file of this
+  # run's own, created exclusively in the resolved directory, and linked into
+  # place: link(2) never replaces a name. If the name has become a symlink to a
+  # directory since the check, ln links inside it: that is detected, undone and refused.
+  final=$real_dir/$name
+  partial=$(mktemp "$real_dir/.agent-artifact.XXXXXX") || die "cannot write in $dir"
+  printf '%s' "$body" | jq -j '.html' >"$partial" 2>/dev/null || die "read failed: the answer was not in the expected form"
+  ln -- "$partial" "$final" 2>/dev/null || die "refused: OUTPUT_FILE already exists: $output"
+  if [ -L "$final" ] || [ ! -f "$final" ] || [ ! "$final" -ef "$partial" ]; then
+    [ ! -d "$final" ] || rm -f "$final/${partial##*/}"
+    die "refused: OUTPUT_FILE changed while the page was being written; nothing was written there"
+  fi
   rm -f "$partial"
   partial=''
-  bytes=$(wc -c <"$real_dir/$name" | tr -d ' ')
-  printf 'read: version %s of %s, %s bytes, written to %s\n' "$version" "$id" "$bytes" "$output"
+  bytes=$(wc -c <"$final" | tr -d ' ')
+  # The file is in place: a failure to print must not turn into a failure of the command.
+  trap '' PIPE
+  { printf 'read: version %s of %s, %s bytes, written to %s\n' "$version" "$id" "$bytes" "$output"; } 2>/dev/null
+  exit 0
 }
 
 # change: update and restore. One request, sent once.
 change() {
-  local +x key='' status='' rc=0 content='' live='' saved='' current='' state=''
+  local +x key='' status='' rc=0 body='' content='' live='' saved='' current='' state='' fields=''
+  load_key
+  [[ $title != *"$key"* ]] || die "refused: the title contains the publish key"
   if [ "$command" = update ]; then
     case $file in
       /dev/* | /proc/*) die "refused: FILE must be a regular file, not under /dev or /proc" ;;
@@ -255,10 +274,11 @@ change() {
     # FILE is read once: every check and the update use this private copy.
     cat <"$file" >"$work/page" || die "cannot copy FILE"
     refuse_credential "$work/page"
-  fi
-  load_key
-  [[ $title != *"$key"* ]] || die "refused: the title contains the publish key"
-  if [ "$command" = update ]; then
+    # Judged before a request is built, so that no file of this run holds the key
+    # beyond FILE's own copy (a NUL could only hide it by splitting it).
+    content=$(tr -d '\0' <"$work/page")
+    [[ $content != *"$key"* ]] || die "refused: FILE contains the publish key"
+    content=''
     jq -n --argjson base "$base" --argjson has_title "$have_title" --arg title "$title" --rawfile html "$work/page" \
       '{baseVersion: $base, html: $html} + (if $has_title == 1 then {title: $title} else {} end)' >"$work/request" ||
       die "cannot build the request"
@@ -269,27 +289,35 @@ change() {
     jq -n --argjson base "$base" --argjson from "$from" '{baseVersion: $base, fromVersion: $from}' >"$work/request" ||
       die "cannot build the request"
   fi
-  content=$(<"$work/request")
-  [[ $content != *"$key"* ]] || die "refused: the title or FILE contains the publish key"
 
   request POST "$API/$id/versions" "$work/request"
   [ "$rc" -eq 0 ] || unknown "request failed (curl exit $rc, HTTP $status)"
   if [[ $status =~ ^4[0-9][0-9]$ ]]; then refusal "not saved"; fi
   [ "$status" = 201 ] || unknown "the API answered HTTP $status (redirects are not followed)"
-  # One JSON document with the version this request saves, else the answer is not trusted.
-  state=$(jq -rs --arg id "$id" --argjson base "$base" '
+  # Exactly these four fields, each once (jq alone keeps the last of a repeated
+  # field), then the version this request saves; else the answer is not trusted.
+  fields=$(printf '%s' "$body" | jq -c --stream . 2>/dev/null |
+    jq -s '[.[] | select(length == 2 and (.[0] | length) == 1) | .[0][0]] | sort == ["artifactId", "currentVersion", "live", "version"]' 2>/dev/null) || fields=''
+  [ "$fields" = true ] || unknown "the API answered HTTP 201 without a usable answer"
+  state=$(printf '%s' "$body" | jq -rs --arg id "$id" --argjson base "$base" '
     select(length == 1) | .[0]
     | select(type == "object" and .artifactId == $id and .version == ($base + 1)
         and (.currentVersion | type == "number" and . == floor and . >= $base + 1) and (.live | type == "boolean"))
-    | "\(.version) \(.currentVersion) \(.live)"' "$work/response" 2>/dev/null) || state=''
+    | "\(.version) \(.currentVersion) \(.live)"' 2>/dev/null) || state=''
   [[ $state =~ ^([0-9]+)\ ([0-9]+)\ (true|false)$ ]] || unknown "the API answered HTTP 201 without a usable answer"
   saved=${BASH_REMATCH[1]} current=${BASH_REMATCH[2]} live=${BASH_REMATCH[3]}
-  printf 'saved: version %s\ncurrent: version %s\n' "$saved" "$current"
-  if [ "$live" = true ]; then
-    echo 'link: live'
-  else
-    echo 'link: revoked: the version is saved but not shown'
-  fi
+  # The change is saved: a failure to print (a closed or read-only stdout) must not
+  # turn into exit 1, which promises that nothing was saved.
+  trap '' PIPE
+  {
+    printf 'saved: version %s\ncurrent: version %s\n' "$saved" "$current"
+    if [ "$live" = true ]; then
+      echo 'link: live'
+    else
+      echo 'link: revoked: the version is saved but not shown'
+    fi
+  } 2>/dev/null
+  exit 0
 }
 
 case $command in

@@ -41,3 +41,11 @@ I also mutated the script five ways (a 4xx treated as success, `--location` adde
 - Not tested here: `bash 3.2`; the file is Bash 5 as the other tooling.
 - The sandbox shell denies any command containing the text `scripts/agent-artifact ` (harness rule). I used the edit tool for the docs.
 - Task D adds its two subcommands to the same `case` and reuses `request`, `refusal` and `unknown`.
+
+## Round 1 fixes (verdict: fail)
+
+- **B1:** no answer is written to disk any more: `request` keeps curl's output in memory, and `read` judges the page there, so a page holding the key makes no file. `update` checks the key in FILE's copy before the request file is built. INT, TERM and HUP now end the run through the EXIT trap (exit 130, 143, 129), which removes the private directory and any partial file. Not detected, as ruled: a key in another encoding inside page content.
+- **B2:** the private file is made in the resolved directory and linked in place; afterwards the final name must be a regular file that is the same file (`-ef`), else the stray link is removed and the run exits 1. Tests: a late regular file, symlink to a file, dangling symlink, directory symlink and directory (each: exit 1, nothing left or changed). Removing the check makes 7 of them fail.
+- **B3:** after a believed 201 the output is written with errors ignored and SIGPIPE ignored, then `exit 0`. The 201 must now hold exactly `artifactId`, `version`, `currentVersion` and `live`, each once (jq `--stream`), so a repeated field is exit 3. Tests: unwritable stdout for update, restore and read; four duplicate-field bodies, an extra field and a nested value.
+- **B4:** the 1 MB answer goes to the stub through a file (`STUB_BODY_FILE`), not the environment. No other large value is passed in argv or environment.
+- Test count 438 (about 20 s here); `agent-publish.test.sh` still unchanged and passing. Merged `origin/main` (harness PR #58). CI times: see the PR comment after the run.
