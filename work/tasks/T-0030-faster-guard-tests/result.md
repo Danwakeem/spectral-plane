@@ -283,6 +283,17 @@ With the judging fix of review round 1 (head `9ea78c1`), which adds a `cksum` pe
 
 Two runs are too few for a new median, but both are within the earlier range and under 94 s.
 
+With the fix of review round 2 (head `3be1de6`), both slower than usual against the other suites:
+
+| Run | Event | deploy-guard | Other suites | Ratio |
+| --- | --- | --- | --- | --- |
+| 48201719273 | push | 115.1 s | 128.4 s | 0.90 |
+| 48201728934 | pull_request | 117.6 s | 130.5 s | 0.90 |
+
+To see whether that fix costs time, the suite before it (`1ab13fd`) and after it ran alternately on the Mac, five times each: median 53.1 s before and 52.9 s after, with the same CPU time.
+
+**All 15 CI runs of the parallel suite** so far, including every version of the judging code: 61.2, 67.6, 83.1, 84.5, 84.6, 87.1, 89.8, 90.3, 90.6, 94.0, 112.2, 113.5, 115.1, 115.1 and 117.6 s. The median is 90.3 s, 62% under the 235 s baseline. Single runs are above 94 s in five of the 15.
+
 Old suite, from other branches and `main` on the same afternoon:
 
 | Run | deploy-guard | Other suites | Ratio |
