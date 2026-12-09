@@ -75,6 +75,17 @@ deploy-guard.test: 535 passed, 0 failed
 ci-local: PASS
 ```
 
+After review round 1, at `cfa9e2f` (same base):
+
+```text
+deploy-guard.test: 535 passed, 0 failed
+ Test Files  17 passed (17)
+      Tests  1315 passed (1315)
+ Test Files  4 passed (4)        (browser)
+      Tests  45 passed (45)
+ci-local: PASS
+```
+
 GitHub CI results are on the PR. At the first round, the smoke test project took 345 s for 493 tests (337 s for 477 before).
 
 Run against deliberately broken code, each restored afterwards:
