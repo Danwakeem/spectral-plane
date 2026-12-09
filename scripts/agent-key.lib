@@ -1,0 +1,66 @@
+# shellcheck shell=bash
+# Key handling shared by scripts/agent-publish and scripts/agent-artifact (AP-003:
+# one pattern). Sourced, never run. The caller sets PROG (its own name, used in
+# messages) first, and has already turned tracing off. The key is read only inside
+# the caller's local variable $key, which must be declared 'local +x key' so that
+# nothing exports it; it never enters argv or any environment.
+# Needs cat, cmp, find, jq, od and tr.
+
+KEY_DIR=${HOME-}/.config/spectral-plane
+KEY_FILE=$KEY_DIR/publish-key
+
+die() {
+  echo "$PROG: $*" >&2
+  exit 1
+}
+
+# refuse_credential WORKFILE: WORKFILE equals one of the credential files.
+refuse_credential() {
+  local secret
+  # This script can read what an agent cannot: never send a file kept there.
+  for secret in "$KEY_DIR"/* "$KEY_DIR"/.[!.]* "$KEY_DIR"/..?*; do
+    [ -f "$secret" ] || continue
+    ! cmp -s "$1" "$secret" || die "refused: FILE is one of the credential files"
+  done
+}
+
+# load_key: sets the caller's local $key, or exits.
+load_key() {
+  local +x exposed='' dump=''
+  [ -f "$KEY_FILE" ] || die "no key file (see --help)"
+  exposed=$(find -H "$KEY_FILE" -prune \( -perm -040 -o -perm -004 \) -print) || die "cannot check the key file's mode"
+  [ -z "$exposed" ] || die "refused: the key file is group- or world-readable (chmod 600 it)"
+  # Judged byte by byte: reading it into a variable would drop NULs and newlines.
+  dump=$(od -An -v -tx1 <"$KEY_FILE" | tr -d ' \n') || die "cannot read the key file"
+  [[ $dump =~ ^(3[0-9]|6[1-6]){64}(0a)?$ ]] ||
+    die "refused: the key file must hold exactly 64 lowercase hex characters"
+  key=$(<"$KEY_FILE")
+}
+
+# mentions_key TEXT: TEXT holds the key in any letter case, 16 characters of it
+# in a row, or its base64 form. Other encodings are out of scope.
+mentions_key() {
+  local +x lower=${1,,} encoded='' i
+  encoded=$(printf '%s' "$key" | jq -Rj @base64) || return 0 # cannot tell: withhold
+  [[ $1 != *"${encoded%%=*}"* ]] || return 0
+  for ((i = 0; i <= ${#key} - 16; i++)); do
+    [[ $lower != *"${key:i:16}"* ]] || return 0
+  done
+  return 1
+}
+
+# parse_api_error BODY: BODY is one whole JSON document in the documented error
+# shape. Then it sets the caller's locals $code and $message, safe to print (a
+# code that is not lowercase letters and '_', or text resembling the key, is
+# replaced), and returns 0. Otherwise nothing from BODY is used: returns 1.
+parse_api_error() {
+  jq -es 'length == 1 and (.[0] | type == "object" and keys == ["error"] and
+    (.error | type == "object" and keys == ["code", "message"] and all(.[]; type == "string")))' \
+    <<<"$1" >/dev/null 2>&1 || return 1
+  # tr: a NUL would be dropped anyway, with a warning, before the text is judged.
+  code=$(jq -rs '.[0].error.code' <<<"$1" | tr -d '\0')
+  message=$(jq -rs '.[0].error.message' <<<"$1" | tr -d '\0')
+  if [[ ! $code =~ ^[a-z_]+$ ]] || mentions_key "$code"; then code='(code withheld)'; fi
+  ! mentions_key "$message" || message='(message withheld: it resembles the key)'
+  return 0
+}

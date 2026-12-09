@@ -100,10 +100,11 @@ The account also holds unrelated founder resources (other Workers, and the R2 bu
 - `PUBLISH_KEY_HASHES` is a **Worker secret** on `spectral-api`: one JSON object of key label to lowercase SHA-256 hex, e.g. `{"e2e":"<64 hex>","agent:<name>":"<64 hex>"}`. A missing or malformed value means nobody can publish.
 - `E2E_PUBLISH_KEY` is the **plaintext** e2e key, a secret of the GitHub environment `production`, used by `scripts/smoke`. Its hash must be the `e2e` entry above.
 - Neither can be read back.
-- Labels in use: `e2e`, `agent:claude` and `founder`.
-- Three files in `~/.config/spectral-plane/` on the founder's machine go with these (all `chmod 600`; none is ever committed):
-  - `publish-key`: the **plaintext** key agents publish with, label `agent:claude`, read only by `scripts/agent-publish`. 64 lowercase hex characters, optionally followed by one newline.
+- Labels in use: `e2e`, `agent:claude`, `agent:claude-code` and `founder`.
+- Four files in `~/.config/spectral-plane/` on the founder's machine go with these (all `chmod 600`; none is ever committed):
+  - `publish-key`: the **plaintext** key agents publish with, label `agent:claude`, read only by `scripts/agent-publish` and the executive's `scripts/agent-artifact`, both through `scripts/agent-key.lib`. 64 lowercase hex characters, optionally followed by one newline.
   - `publish-key-founder`: the founder's own **plaintext** key, label `founder`.
+  - `publish-key-claude-code`: the **plaintext** key Claude Code uses over MCP, label `agent:claude-code`. The founder set it up in Claude Code's own settings; no script in this repository reads it.
   - `publish-key-hashes.json`: the local copy of the full `PUBLISH_KEY_HASHES` object (hashes only), so that one label can be changed without regenerating the others.
 
 **Changing the secret.** The value is replaced as a whole, so every change goes through the hash file:
