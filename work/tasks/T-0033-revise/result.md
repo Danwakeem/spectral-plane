@@ -65,6 +65,17 @@ deploy-guard.test: 535 passed, 0 failed
 ci-local: PASS
 ```
 
+After review round 1, at `3fecd6b` (same base):
+
+```text
+deploy-guard.test: 535 passed, 0 failed
+ Test Files  17 passed (17)
+      Tests  1248 passed (1248)
+ Test Files  4 passed (4)        (browser)
+      Tests  45 passed (45)
+ci-local: PASS
+```
+
 GitHub CI results are on the PR.
 
 The Worker tests were also run against deliberately broken code, each restored afterwards:
