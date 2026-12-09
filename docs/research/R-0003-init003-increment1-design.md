@@ -30,6 +30,7 @@ aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
 | 6.5 | T-0026: Cloudflare's proxy added a script to artifact pages on `speck.page`. The viewer now sends `Cache-Control: no-store, no-transform`, and the smoke views an artifact as a browser does (§1.5). |
 | 6.6 | T-0028 (FDN-028): publishing requires share metadata, and robots.txt lets link-preview bots fetch `/a/` (§1.4). |
 | 6.7 | T-0032 (R-0005 Task A, FDN-031): `getArtifact` takes an ID or a link and lists versions, `readArtifact` is added, the `e2e` key is kept apart (§1.1, §1.2, §1.4), `versions` gains a nullable `title` (§1.3), and the smoke waits for the API version it deployed (§3.4). |
+| 6.8 | T-0033 (R-0005 Task B): `reviseArtifact` adds a version or restores one, behind `spectral-revise` (§1.1, §1.2), new versions get random file names (§1.3), and the smoke updates its own page (§3.4). |
 
 ## 0. Summary
 
@@ -75,6 +76,7 @@ aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
 - `GET /v1/artifacts/{artifactId}`: metadata and version history, with no view URL (§1.4).
 - `POST /v1/artifacts/lookup`: the same, by a link sent in the body (R-0005 §3.1).
 - `GET /v1/artifacts/{artifactId}/versions/{n}`: one version's HTML (R-0005 §3.1).
+- `POST /v1/artifacts/{artifactId}/versions`: a new version at the same link, or an old one restored (R-0005 §3), behind the flag `spectral-revise`.
 - `POST /mcp`: MCP Streamable HTTP, stateless.
 - `GET /healthz`: also names the running Worker version.
 
@@ -111,6 +113,9 @@ publishArtifact(
                   ValidationError | Unauthorized>>
 getArtifact(input: { artifactId: string } | { link: string }, ctx): Promise<Result<ArtifactMeta, ValidationError | NotFound | Unauthorized>>
 readArtifact(input: { artifactId: string; version: number }, ctx): Promise<Result<ArtifactContent, ValidationError | NotFound | Unauthorized>>
+reviseArtifact(input: { artifactId: string; baseVersion: number; title?: string } & ({ html: string } | { fromVersion: number }), ctx)
+  : Promise<Result<{ artifactId: string; version: number; currentVersion: number; live: boolean },
+                   ValidationError | NotFound | Unauthorized | Conflict>>
 ```
 
 - **Which artifacts a key may act on** (R-0005 §4): any, except that `e2e` and every other key are kept apart. A refusal is `not_found`.
@@ -130,7 +135,7 @@ readArtifact(input: { artifactId: string; version: number }, ctx): Promise<Resul
 
 | Store | Holds | Why |
 | --- | --- | --- |
-| **R2** `spectral-artifacts-prod` ("speck - prod"; §2) | `artifacts/<artifactId>/v<n>.html`, immutable | Free egress [V: https://developers.cloudflare.com/r2/pricing/]. Immutable per-version keys suit increment 2. |
+| **R2** `spectral-artifacts-prod` ("speck - prod"; §2) | `artifacts/<artifactId>/v1.html` for a published page, `v<n>-<random>.html` for later versions (R-0005 §3.3); immutable. A restored version shares its source's file. | Free egress [V: https://developers.cloudflare.com/r2/pricing/]. Immutable per-version keys suit increment 2. |
 | **D1** `spectral-prod` ("speck - prod") | `artifacts`, `versions`, `links` | Transactional. The free plan allows 10 databases [V: https://developers.cloudflare.com/d1/platform/pricing/]. |
 | KV | not used | Eventually consistent [I]. |
 
@@ -436,6 +441,7 @@ This table covers the one deploy token (`spectral-prod-deploy`, "speck - prod").
      - fetch one view URL again with a browser's navigation headers (T-0026): exactly the published bytes, so that a rewrite on the way fails the deploy;
      - `HEAD` on one view URL and `GET` on an unknown `/a/…`: both carry the header set (G4);
      - publishing without a key returns 401;
+     - update the page this run published, view the same link, get a conflict, send the update again and restore version 1; if the first update answers "switched off", this is reported as not checked and passes (T-0033, R-0005 §10);
      - **forbidden headers are absent.** No API response and no `/a/*` response carries `Access-Control-Allow-Origin` or any other `Access-Control-Allow-*` header, and none carries `Set-Cookie`. CORS headers are allowed only on `/_sdk/*`, from Task C.
 
      Flags stay at their production values. The smoke covers the default (flags-off) path; flag-gated behaviour is tested separately by targeting the e2e principal (§3.5).

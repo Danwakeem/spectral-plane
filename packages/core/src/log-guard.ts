@@ -30,7 +30,7 @@ for (let on: object | null = console; on && on !== Object.prototype; on = Object
   }
 }
 
-export type LogEvent = "publish" | "error";
+export type LogEvent = "publish" | "revise" | "error";
 /** Where a failure was caught. Chosen by the call site, never read from the error. */
 export type ErrorClass = "api_request" | "view_request" | "view_resolve";
 
@@ -50,7 +50,7 @@ export function writeRecord(record: unknown): void {
   }
   // Each is read once: a getter cannot answer the check and the print differently.
   const { event, status, errorClass } = record as Record<string, unknown>;
-  if (event !== "publish" && event !== "error") return;
+  if (event !== "publish" && event !== "revise" && event !== "error") return;
   if (typeof status !== "number" || !isInteger(status) || status < 100 || status > 599) return;
   let line = '{"event":"' + event + '","status":' + status;
   if (errorClass !== undefined) {

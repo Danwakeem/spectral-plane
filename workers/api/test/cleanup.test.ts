@@ -1,5 +1,5 @@
 import { createScheduledController } from "cloudflare:test";
-import { publishArtifact } from "@spectral/core";
+import { publishArtifact, reviseArtifact } from "@spectral/core";
 import { beforeAll, expect, it } from "vitest";
 import worker from "../src/index";
 import { artifactStore } from "../src/store";
@@ -48,4 +48,54 @@ it("the cron deletes only e2e artifacts older than 24 hours, rows and blobs", as
   expect(blobs).toEqual(kept.map((id) => `artifacts/${id}/v1.html`).sort());
   for (const id of old) expect(blobs.join()).not.toContain(id);
   expect(await count("artifacts")).toBe(kept.length);
+});
+
+/** Version 2 with new bytes, then version 3 restoring version 1, which shares its file. */
+async function reviseAndRestore(artifactId: string, label: string) {
+  for (const input of [
+    { artifactId, baseVersion: 1, html: `${META}<p>two</p>` },
+    { artifactId, baseVersion: 2, fromVersion: 1 },
+  ]) {
+    const result = await reviseArtifact(input, { principal: { label }, store: artifactStore(env), now: NOW });
+    if (!result.ok) throw new Error(result.error.message);
+  }
+}
+
+async function everything(artifactId: string) {
+  const rows = async (table: string, column: string) =>
+    (await env.DB.prepare(`SELECT * FROM ${table} WHERE ${column} = ? ORDER BY rowid`).bind(artifactId).all()).results;
+  return {
+    artifacts: await rows("artifacts", "id"),
+    versions: await rows("versions", "artifact_id"),
+    links: await rows("links", "artifact_id"),
+    files: (await env.ARTIFACTS.list({ prefix: `artifacts/${artifactId}/` })).objects.map((o) => o.key),
+  };
+}
+
+it("deletes every version and file of a revised e2e artifact, each file once, and nothing of anyone else's", async () => {
+  const expired = await publishAged("e2e", DAY_MS + 1);
+  const theirs = await publishAged("agent:test", 25 * 3_600_000);
+  await reviseAndRestore(expired, "e2e");
+  await reviseAndRestore(theirs, "agent:test");
+  const before = await everything(theirs);
+  expect([before.versions.length, before.files.length]).toEqual([3, 2]);
+  const doomed = (await everything(expired)).files;
+  expect(doomed).toHaveLength(2);
+
+  const deleted: string[] = [];
+  const recording = {
+    delete: async (keys: string[]) => {
+      deleted.push(...keys);
+      await env.ARTIFACTS.delete(keys);
+    },
+  } as unknown as R2Bucket;
+  await worker.scheduled(createScheduledController({ scheduledTime: NOW, cron: "17 3 * * *" }), {
+    ...env,
+    ARTIFACTS: recording,
+  });
+
+  expect(deleted.filter((key) => key.includes(expired)).sort()).toEqual(doomed.sort());
+  expect(deleted.filter((key) => key.includes(theirs))).toEqual([]);
+  expect(await everything(expired)).toEqual({ artifacts: [], versions: [], links: [], files: [] });
+  expect(await everything(theirs)).toEqual(before);
 });

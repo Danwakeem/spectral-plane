@@ -18,13 +18,16 @@ beforeAll(async () => {
 });
 afterAll(() => workers?.dispose());
 
-/** Stands in for PostHog: `enabled(distinctId)` decides spectral-example. */
-function posthog(enabled, seen = []) {
+/** Stands in for PostHog: `enabled(distinctId)` decides spectral-example, `revise` spectral-revise. */
+function posthog(enabled, seen = [], revise = () => true) {
   return async (request) => {
     const body = await request.json();
     seen.push({ url: request.url, headers: [...request.headers.keys()].sort(), body });
     return Response.json({
-      flags: { "spectral-example": { enabled: enabled(body.distinct_id) } },
+      flags: {
+        "spectral-example": { enabled: enabled(body.distinct_id) },
+        "spectral-revise": { enabled: revise(body.distinct_id) },
+      },
       errorsWhileComputingFlags: false,
     });
   };
@@ -327,6 +330,8 @@ describe("scripts/smoke", () => {
     "sdk file",
     "sdk encoded path",
     "sdk unknown file",
+    "revise: view the same link",
+    "revise: view after restore",
   ];
   const WRONG = [
     ["nothing else wrong", () => {}],
@@ -526,7 +531,7 @@ describe("scripts/smoke", () => {
       expect(calls.filter((call) => call.startsWith("view")).length).toBeGreaterThan(5);
       expect(calls.filter((call) => call.startsWith("view") && call !== "view no")).toEqual([]);
       expect(calls.filter((call) => call === "api yes").length).toBeGreaterThan(3);
-      expect(views).toBe(9); // the gate (one old answer, then 3), and five checks
+      expect(views).toBe(11); // the gate (one old answer, then 3), and seven checks
       expect(health).toEqual(["e2e", "e2e", "e2e", "e2e", "guest"]); // one old answer, 3 new, and the guest
     } finally {
       api.server.close();
@@ -771,6 +776,114 @@ describe("scripts/smoke finds its page by link and reads it back", () => {
   });
 });
 
+describe("scripts/smoke updates its page at the same link", () => {
+  const OFF = "smoke: revise: OFF, not checked";
+  const STEPS = [
+    "smoke: ok: revise: update",
+    "smoke: ok: revise: view the same link: 200, published bytes, header set",
+    "smoke: ok: revise: conflict",
+    "smoke: ok: revise: repeat",
+    "smoke: ok: revise: restore",
+    "smoke: ok: revise: view after restore: 200, published bytes, header set",
+    "smoke: ok: revise: history",
+  ];
+  const isRevision = (q) => q.method === "POST" && /^\/v1\/artifacts\/[^/]+\/versions$/.test(q.url);
+  const reviseLines = (output) => output.split("\n").filter((line) => line.includes("revise"));
+
+  it("runs every step, changing only the page this run published", async () => {
+    const published = [];
+    const changed = [];
+    const { code, output } = await smokeAgainst({
+      api: (reply, request) => {
+        if (request.method === "POST" && request.url === "/v1/artifacts" && reply.status === 201) {
+          published.push(JSON.parse(reply.body).artifactId);
+        }
+        if (isRevision(request)) changed.push(request.url.split("/")[3]);
+        // The one revision made over MCP, known by its answer.
+        const viaMcp = request.url === "/mcp" && /"currentVersion":3/.test(reply.body);
+        if (viaMcp) changed.push(reply.body.match(/"artifactId":"([0-9a-f-]{36})"/)[1]);
+      },
+    });
+    expect(reviseLines(output)).toEqual(STEPS);
+    expect(output).toContain("smoke: PASS");
+    expect(code).toBe(0);
+    expect(published).toHaveLength(1);
+    expect(changed).toEqual(Array(4).fill(published[0]));
+  });
+
+  it.each([
+    ["the flag is off", posthog(() => false, [], () => false)],
+    ["the flag is on for guests only", posthog(() => false, [], (id) => id === "guest")],
+    ["the flag does not exist", () => Response.json({ flags: {}, errorsWhileComputingFlags: false })],
+    ["PostHog is down", () => new Response("down", { status: 503 })],
+  ])("says it checked nothing, tries once and passes when %s", async (_name, outbound) => {
+    const instance = await startWorkers({ outbound, production: true });
+    try {
+      const { code, output } = await smoke(instance.urls);
+      expect(reviseLines(output)).toEqual([OFF]);
+      expect(output).toContain("smoke: PASS");
+      expect(code).toBe(0);
+      expect(await instance.db.prepare("SELECT MAX(version) AS n FROM versions").first("n")).toBe(1);
+    } finally {
+      await instance.dispose();
+    }
+  });
+
+  const switchedOff = (r) =>
+    Object.assign(r, {
+      status: 404,
+      body: '{"error":{"code":"not_found","message":"updating pages is switched off right now"}}',
+    });
+  const edit = (from, to) => (r) => (r.body = r.body.replace(from, to));
+  const status = (code) => (r) => (r.status = code);
+  /** Alters the nth revision over HTTP: the update, the conflict, the repeat. */
+  const revision = (n, change) => {
+    let seen = 0;
+    return { api: (r, q) => isRevision(q) && seen++ === n && change(r) };
+  };
+  const restore = (change) => ({ api: (r, q) => q.url === "/mcp" && r.body.includes('"currentVersion"') && change(r) });
+  const history = (change) => ({
+    api: (r, q) => q.method === "GET" && /^\/v1\/artifacts\/[^/]+$/.test(q.url) && r.body.includes('"version":3') && change(r),
+  });
+  /** Gives the nth view of the link after the update another body. */
+  const view = (marker, body) => ({ view: (r) => r.body.includes(marker) && (r.body = body(r.body)) });
+
+  it.each([
+    ["no update route", revision(0, (r) => Object.assign(r, { status: 404, body: '{"error":{"code":"not_found","message":"no such route"}}' })), "revise: update: status 404"],
+    ["a 404 for the update that does not say switched off", revision(0, status(404)), "revise: update: status 404"],
+    ["switched off with another status", revision(0, (r) => (switchedOff(r), (r.status = 503))), "revise: update: status 503"],
+    ["a failing update", revision(0, status(500)), "revise: update: status 500"],
+    ["an update of another artifact", revision(0, edit(/"artifactId":"[^"]+"/, '"artifactId":"x"')), "revise: update: unexpected response body"],
+    ["an update that is not current", revision(0, edit('"currentVersion":2', '"currentVersion":3')), "revise: update: unexpected response body"],
+    ["an update that is not shown", revision(0, edit('"live":true', '"live":false')), "revise: update: unexpected response body"],
+    ["a link that still shows the old page", view("smoke revised", (b) => b.replace("smoke revised", "smoke http")), "revise: view the same link: body differs"],
+    ["switched off after the update worked", revision(1, switchedOff), "revise: conflict: status 404"],
+    ["a stale update that is saved", revision(1, status(201)), "revise: conflict: status 201"],
+    ["a refusal that is not a conflict", revision(1, edit('"code":"conflict"', '"code":"invalid_request"')), "revise: conflict: unexpected response body"],
+    ["switched off for the repeat", revision(2, switchedOff), "revise: repeat: status 404"],
+    ["a repeat that is a conflict", revision(2, status(409)), "revise: repeat: status 409"],
+    ["a repeat that adds a version", revision(2, edit('"version":2', '"version":3')), "revise: repeat: unexpected response body"],
+    ["switched off for the restore", restore(edit('"isError":false', '"isError":true')), "revise: restore: unexpected response body"],
+    ["a restore of the wrong number", restore(edit('"version":3', '"version":2')), "revise: restore: unexpected response body"],
+    ["a version too many", history(edit('"versions":[', '"versions":[{"version":4},')), "revise: history: unexpected response body"],
+  ])("fails on %s", async (_name, mutations, message) => {
+    await expectFailure(mutations, `smoke: FAIL: ${message}`);
+  });
+
+  it("fails when the link still shows the update after the restore", async () => {
+    let updated;
+    await expectFailure(
+      {
+        view: (r) => {
+          if (r.body.includes("smoke revised")) updated = r.body;
+          else if (updated && r.status === 200 && r.body.includes("smoke http")) r.body = updated;
+        },
+      },
+      "smoke: FAIL: revise: view after restore: body differs",
+    );
+  });
+});
+
 // One fixture per response smoke receives, found by position, so that a response
 // added to smoke is covered or the count below fails.
 describe("scripts/smoke checks every response for forbidden headers", () => {
@@ -800,6 +913,13 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
     "sdk file",
     "sdk encoded path",
     "sdk unknown file",
+    "revise: update",
+    "revise: view the same link",
+    "revise: conflict",
+    "revise: repeat",
+    "revise: restore",
+    "revise: view after restore",
+    "revise: history",
   ];
   const FORBIDDEN = ["Access-Control-Allow-X1", "access-control-allow-origin", "ACCESS-CONTROL-MAX-AGE", "Set-Cookie", "set-cookie2", "Cross-Origin-Resource-Policy"];
 

@@ -9,6 +9,36 @@ export interface NewArtifact {
   linkHash: string;
 }
 
+export interface NewVersion {
+  artifactId: string;
+  /** The version this one follows; it becomes baseVersion + 1. */
+  baseVersion: number;
+  /** The file that holds its bytes. */
+  key: string;
+  sha256: string;
+  bytes: number;
+  /** null keeps the artifact's title. */
+  title: string | null;
+  createdAt: string;
+  createdBy: string;
+}
+
+export interface StoredVersion {
+  key: string;
+  sha256: string;
+  bytes: number;
+  /** Its own, or the artifact's for a version without one. */
+  title: string;
+  createdBy: string;
+}
+
+export interface ArtifactState {
+  createdBy: string;
+  currentVersion: number;
+  /** Whether a link that is not revoked shows it. */
+  live: boolean;
+}
+
 export interface ArtifactRecord {
   artifactId: string;
   title: string;
@@ -37,7 +67,16 @@ export interface ArtifactStore {
   find(artifactId: string, versionLimit: number): Promise<ArtifactRecord | null>;
   /** The id of the artifact a link was made for, revoked links included. */
   findByLink(linkHash: string): Promise<string | null>;
-  creatorOf(artifactId: string): Promise<string | null>;
+  stateOf(artifactId: string): Promise<ArtifactState | null>;
+  versionOf(artifactId: string, version: number): Promise<StoredVersion | null>;
+  /** Writes bytes under a name no other write ever uses, and returns it. */
+  putFile(artifactId: string, version: number, html: Uint8Array): Promise<string>;
+  hasFile(key: string): Promise<boolean>;
+  /**
+   * Adds the version and makes it current, in one transaction, only if the
+   * artifact is still at baseVersion. False if it is not: nothing was written.
+   */
+  addVersion(version: NewVersion): Promise<boolean>;
   /** One version's title and bytes; null if there is no such version or its file was erased. */
   readVersion(artifactId: string, version: number): Promise<{ title: string; html: Uint8Array } | null>;
   /** The bytes an unrevoked link shows: its pinned version, else the current one. */

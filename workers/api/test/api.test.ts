@@ -47,7 +47,20 @@ describe("one capability core behind HTTP and MCP", () => {
       clientInfo: { name: "test", version: "1" },
     });
     const { result } = await rpc("tools/list", {});
-    expect(result.tools.map((t: any) => t.name)).toEqual(["publish_artifact", "get_artifact", "read_artifact"]);
+    expect(result.tools.map((t: any) => t.name)).toEqual([
+      "publish_artifact",
+      "get_artifact",
+      "read_artifact",
+      "revise_artifact",
+    ]);
+    expect(result.tools[3].inputSchema.properties).toMatchObject({
+      artifactId: { type: "string" },
+      baseVersion: { type: "integer" },
+      html: { type: "string" },
+      fromVersion: { type: "integer" },
+      title: { type: "string" },
+    });
+    expect(result.tools[3].inputSchema.required).toEqual(["artifactId", "baseVersion"]);
     expect(result.tools[1].inputSchema.properties).toMatchObject({
       artifactId: { type: "string" },
       link: { type: "string" },

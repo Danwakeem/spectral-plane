@@ -53,6 +53,7 @@ The account also holds unrelated founder resources (other Workers, and the R2 bu
 
 - **Name:** `spectral-prod`. **ID:** `07ee53db-49de-49d3-88de-391c5c5a160c` (also in `workers/api/wrangler.jsonc`; not a secret).
 - Schema changes are migrations in `workers/api/migrations/`, applied by `deploy.yml`. Do not edit the schema by hand.
+- **Do not restore it** (R-0005 §6.5). A Time Travel restore overwrites the database in place: pages taken down since would show again at once, and updates saved since would be forgotten and their version numbers used again. **Nobody restores the production database under this design.** Any restore needs a separate procedure, approved by the founder, that stops both serving and writing first, and starts them again only when take-downs, migrations and history have been reconciled; repeating the take-downs afterwards is not enough. That procedure does not exist yet, so a damaged database is reported to the founder and nothing is restored.
 - **Replacing it** destroys artifact metadata; it needs a founder decision.
 
 ### R2 bucket
@@ -214,7 +215,7 @@ It must end with `infra-drift-github: no drift`. The check reads the secret name
 | `spectral-state-token` (R2) | 2026-12-06 | **2027-12-06** | `INFRA_STATE_ACCESS_KEY_ID`, `INFRA_STATE_SECRET_ACCESS_KEY` |
 | State passphrase | at setup | never | `INFRA_STATE_PASSPHRASE` |
 
-The R2 token is named `spectral-state-token` (not `spectral-iac-state`, the name step 2 suggests; that is the bucket's name). It is limited to the bucket `spectral-iac-state` and expires after a year, not after 90 days. An expired token makes the `infra` run fail before anything is applied.
+The R2 token is named `spectral-state-token` (not `spectral-iac-state`, the name step 2 suggests; that is the bucket's name). It is limited to the bucket `spectral-iac-state` and expires after a year, not after 90 days: a lifetime of one year is the founder's choice, and the date above stands. An expired token makes the `infra` run fail before anything is applied.
 
 - **Rotate a token** (before expiry, or at once if it may have leaked; revoke first if leaked): create a new one exactly as in step 2 (R2) or step 4 (Cloudflare; repeat the step 3 check first), set its secrets as in step 5, revoke the old one, record the dates here. It is proven by the next `infra` run.
 - **Rotate or replace the passphrase:** run step 6 again, then delete the object `spectral-plane/infra.tfstate` in the bucket (dashboard). The next run rebuilds the state from the `import` blocks and changes nothing else. This works only while every managed object has an `import` block and its ID in `inventory.json`: check that no created object is still `pending` before deleting the state.
@@ -271,10 +272,10 @@ The founder's single existing project, reused (FDN-016): **project 27169**, `htt
 | --- | --- |
 | Scope | `Feature flag: Write` only |
 | Access | project 27169 only |
-| Expiry | **Never** (90 days recommended to the founder) |
+| Expiry | after one year, about **2027-12-08** (reported by the founder on 2026-12-08; the exact date is not verified) |
 | Stored | the key file `posthog-flags.json` in the agents' owner-only config directory (mode 0600; its path and shape are in `scripts/agent-flags --help`) |
 
-Scope, access and expiry were verified from the founder's screenshot on 2026-12-04.
+Scope and access were verified from the founder's screenshot on 2026-12-04. The expiry was set later; the screenshot showed none.
 
 **Rotate:** create a new personal API key with the same scope and access in PostHog's account settings; the founder replaces the value in the key file (mode 0600), never through chat; check with `bash scripts/agent-flags list`; then delete the old key. Record any expiry here.
 

@@ -10,6 +10,7 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { context, MAX_BODY_BYTES } from "./context";
 import type { Env } from "./env";
+import { revise } from "./revise";
 
 // The schema advertises types and required fields to clients but enforces neither:
 // the core does all validation, so both adapters answer bad input the same way.
@@ -88,6 +89,33 @@ function server(request: Request, env: Env): McpServer {
       }),
     },
     async (input) => toolResult(await readArtifact(input, await context(request, env))),
+  );
+  mcp.registerTool(
+    "revise_artifact",
+    {
+      description:
+        "Save a new version of an artifact; its link then shows it. First get_artifact and read_artifact, then " +
+        "change that html. baseVersion is the version you read: if the artifact has moved on, you get a conflict " +
+        "and must read the new version and redo your change. Give exactly one of html (the whole new document, " +
+        "with the same share metadata publish_artifact requires) or fromVersion (restore that version; no html " +
+        "needed). If you get no answer or an internal error, send exactly the same call again: it is saved once. " +
+        "live false means the link is revoked, so the version is saved but not shown.",
+      inputSchema: advertised(
+        {
+          artifactId: "The id returned by get_artifact",
+          baseVersion: { type: "integer", description: "The version your change is based on" },
+          html: "The complete new HTML document, at most 1 MiB of UTF-8",
+          fromVersion: { type: "integer", description: "The version to restore, instead of html" },
+          title: "1 to 200 characters. Left out, the title stays (or is the restored version's)",
+        },
+        ["artifactId", "baseVersion"],
+      ),
+    },
+    async (input) => {
+      const result = await revise(input, await context(request, env), env);
+      if (result.ok) logEvent("revise", 200);
+      return toolResult(result);
+    },
   );
   return mcp;
 }

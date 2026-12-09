@@ -1,12 +1,25 @@
-import type { ArtifactRecord, ArtifactStore, VersionSummary } from "@spectral/core";
+import type { ArtifactRecord, ArtifactStore, StoredVersion, VersionSummary } from "@spectral/core";
 import type { Env } from "./env";
 
+// These tables are never read through withSession: a lagging copy could show what
+// was since revoked, or refuse an agent its own update (R-0005 §3.3).
 export function artifactStore(env: Env): ArtifactStore {
+  const put = (key: string, html: Uint8Array) =>
+    env.ARTIFACTS.put(key, html, { httpMetadata: { contentType: "text/html; charset=utf-8" } });
+  const versionOf: ArtifactStore["versionOf"] = (artifactId, version) =>
+    env.DB.prepare(
+      `SELECT v.r2_key AS key, v.sha256, v.bytes, v.created_by AS createdBy, COALESCE(v.title, a.title) AS title
+         FROM versions v JOIN artifacts a ON a.id = v.artifact_id
+        WHERE v.artifact_id = ? AND v.version = ?`,
+    )
+      .bind(artifactId, version)
+      .first<StoredVersion>();
+
   return {
     // R2 first, then one D1 transaction: the worst case is an orphan blob, never a dangling row.
     async create(a) {
       const key = `artifacts/${a.artifactId}/v${a.version}.html`;
-      await env.ARTIFACTS.put(key, a.html, { httpMetadata: { contentType: "text/html; charset=utf-8" } });
+      await put(key, a.html);
       await env.DB.batch([
         env.DB.prepare(
           "INSERT INTO artifacts (id, title, current_version, created_at, created_by) VALUES (?, ?, ?, ?, ?)",
@@ -61,21 +74,57 @@ export function artifactStore(env: Env): ArtifactStore {
         .first<string>("artifact_id");
     },
 
-    async creatorOf(artifactId) {
-      return env.DB.prepare("SELECT created_by FROM artifacts WHERE id = ?").bind(artifactId).first<string>("created_by");
+    async stateOf(artifactId) {
+      const row = await env.DB.prepare(
+        `SELECT a.created_by AS createdBy, a.current_version AS currentVersion,
+                EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AS live
+           FROM artifacts a WHERE a.id = ?`,
+      )
+        .bind(artifactId)
+        .first<{ createdBy: string; currentVersion: number; live: number }>();
+      return row && { ...row, live: row.live === 1 };
     },
 
+    versionOf,
+
     async readVersion(artifactId, version) {
-      const row = await env.DB.prepare(
-        `SELECT v.r2_key, COALESCE(v.title, a.title) AS title
-           FROM versions v JOIN artifacts a ON a.id = v.artifact_id
-          WHERE v.artifact_id = ? AND v.version = ?`,
-      )
-        .bind(artifactId, version)
-        .first<{ r2_key: string; title: string }>();
+      const row = await versionOf(artifactId, version);
       // A file erased by hand leaves its row behind; that version is gone (R-0005 §3.2).
-      const object = row && (await env.ARTIFACTS.get(row.r2_key));
+      const object = row && (await env.ARTIFACTS.get(row.key));
       return object ? { title: row.title, html: new Uint8Array(await object.arrayBuffer()) } : null;
+    },
+
+    async putFile(artifactId, version, html) {
+      // Random: two updates from the same base must never write the same file (R-0005 §3.3).
+      const key = `artifacts/${artifactId}/v${version}-${crypto.randomUUID()}.html`;
+      await put(key, html);
+      return key;
+    },
+
+    async hasFile(key) {
+      return (await env.ARTIFACTS.head(key)) !== null;
+    },
+
+    async addVersion(v) {
+      // Every statement repeats the condition: one that matches nothing does not fail the batch.
+      const results = await env.DB.batch([
+        // A version written before titles were kept takes the title that is about to change.
+        env.DB.prepare(
+          `UPDATE versions SET title = (SELECT title FROM artifacts WHERE id = ?1)
+            WHERE artifact_id = ?1 AND version = ?2 AND title IS NULL
+              AND EXISTS (SELECT 1 FROM artifacts WHERE id = ?1 AND current_version = ?2)`,
+        ).bind(v.artifactId, v.baseVersion),
+        env.DB.prepare(
+          `INSERT INTO versions (artifact_id, version, r2_key, sha256, bytes, created_at, created_by, title)
+           SELECT id, ?2 + 1, ?3, ?4, ?5, ?6, ?7, COALESCE(?8, title)
+             FROM artifacts WHERE id = ?1 AND current_version = ?2`,
+        ).bind(v.artifactId, v.baseVersion, v.key, v.sha256, v.bytes, v.createdAt, v.createdBy, v.title),
+        env.DB.prepare(
+          `UPDATE artifacts SET current_version = ?2 + 1, title = COALESCE(?3, title)
+            WHERE id = ?1 AND current_version = ?2`,
+        ).bind(v.artifactId, v.baseVersion, v.title),
+      ]);
+      return results[2]!.meta.changes === 1;
     },
 
     async readLinked(linkHash) {

@@ -2,10 +2,13 @@
 // production before migration 0002 must keep working against the migrated
 // database. Its statements are copied here from src/store.ts and src/cleanup.ts
 // as of commit b3b9bc8, and must not follow later changes to those files.
+// The viewer's and the clean-up's queries were still these at c777525, the code
+// in production before revising, which a rollback of that deploy would restore.
 import { applyD1Migrations } from "cloudflare:test";
-import { sha256Hex } from "@spectral/core";
+import { publishArtifact, reviseArtifact, sha256Hex, type PublishContext } from "@spectral/core";
 import { beforeAll, describe, expect, it } from "vitest";
-import { call, env, headers, KEY, tool } from "./helpers";
+import { artifactStore } from "../src/store";
+import { call, env, headers, KEY, linkIdOf, META, tool } from "./helpers";
 
 const OLD = {
   insertArtifact: "INSERT INTO artifacts (id, title, current_version, created_at, created_by) VALUES (?, ?, ?, ?, ?)",
@@ -101,5 +104,60 @@ describe("migration 0002", () => {
       title: "Old title",
       html: "<p>old</p>",
     });
+  });
+});
+
+describe("the code from before revising, on artifacts that were revised", () => {
+  const as = (label: string): PublishContext => ({
+    principal: { label },
+    store: artifactStore(env),
+    now: new Date(AT),
+    viewBase: new URL("https://view.invalid"),
+  });
+
+  /** Publishes, saves version 2, restores version 1 as 3 and saves version 4. */
+  async function revisedArtifact(label: string) {
+    const published = await publishArtifact({ title: "t", html: `${META}<p>one</p>` }, as(label));
+    if (!published.ok) throw new Error(published.error.message);
+    const { artifactId, viewUrl } = published.value;
+    const shows: string[] = [];
+    for (const change of [{ html: `${META}<p>two</p>` }, { fromVersion: 1 }, { html: `${META}<p>four</p>` }]) {
+      const result = await reviseArtifact({ artifactId, baseVersion: shows.length + 1, ...change }, as(label));
+      if (!result.ok) throw new Error(result.error.message);
+      const key = await env.DB.prepare(OLD.readLinked).bind(await sha256Hex(linkIdOf(viewUrl))).first<string>("r2_key");
+      shows.push(await (await env.ARTIFACTS.get(key!))!.text());
+    }
+    return { artifactId, shows };
+  }
+
+  const keys = async (artifactId: string) =>
+    (await env.ARTIFACTS.list({ prefix: `artifacts/${artifactId}/` })).objects.map((o) => o.key);
+
+  it("serves the newest version, and cleans up e2e's and only e2e's", async () => {
+    const mine = await revisedArtifact("agent:test");
+    const e2e = await revisedArtifact("e2e");
+    for (const { shows } of [mine, e2e]) {
+      expect(shows).toEqual([`${META}<p>two</p>`, `${META}<p>one</p>`, `${META}<p>four</p>`]);
+    }
+    expect([(await keys(mine.artifactId)).length, (await keys(e2e.artifactId)).length]).toEqual([3, 3]);
+
+    const cutoff = "2026-06-01T00:00:00.000Z";
+    const expired = await env.DB.prepare(`SELECT r2_key FROM versions WHERE artifact_id IN (${EXPIRED})`)
+      .bind(cutoff)
+      .all<{ r2_key: string }>();
+    // The old query names a restored file twice; deleting it twice must not fail.
+    const listed = expired.results.map((r) => r.r2_key).filter((key) => key.includes(e2e.artifactId));
+    expect(listed).toHaveLength(4);
+    await env.ARTIFACTS.delete(expired.results.map((r) => r.r2_key));
+    await env.DB.batch([
+      env.DB.prepare(`DELETE FROM links WHERE artifact_id IN (${EXPIRED})`).bind(cutoff),
+      env.DB.prepare(`DELETE FROM versions WHERE artifact_id IN (${EXPIRED})`).bind(cutoff),
+      env.DB.prepare("DELETE FROM artifacts WHERE created_by = 'e2e' AND created_at < ?").bind(cutoff),
+    ]);
+
+    const rows = async (artifactId: string) =>
+      env.DB.prepare("SELECT COUNT(*) AS n FROM versions WHERE artifact_id = ?").bind(artifactId).first<number>("n");
+    expect([await rows(e2e.artifactId), (await keys(e2e.artifactId)).length]).toEqual([0, 0]);
+    expect([await rows(mine.artifactId), (await keys(mine.artifactId)).length]).toEqual([4, 3]);
   });
 });
