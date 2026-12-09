@@ -32,7 +32,10 @@ export function isUnambiguousJson(text: string): boolean {
       return null;
     }
   };
-  const value = (): boolean => {
+  let depth = 0;
+  // Nesting this deep is no receipt, and would overflow the stack of the parser below.
+  const value = (): boolean => (depth++ < 64 ? nested() : false) && (depth--, true);
+  const nested = (): boolean => {
     skip();
     const c = text[at];
     if (c === '"') return string() !== null;

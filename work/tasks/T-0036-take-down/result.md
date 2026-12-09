@@ -43,6 +43,13 @@ Full `npx vitest run`: 1345 tests (one pinned viewer-request count updated 11 �
 - **B4:** `rollback.test.ts` runs increment 1's clean-up (no `DISTINCT`) on a taken-down `e2e` page with a restored version.
 - Added test time: shell suite 776 checks (+ about 1 s), smoke +2 requests in the new group (≈ 3 s), `takedown.test.ts` +0.1 s.
 
+## Review round 2 (fixes)
+
+1. **One parse per MCP body.** The adapter-level pre-parse is gone. `handleMcp` keeps a clone of the request, and only the `put_back_artifact` handler reads it (once per request, shared by every put-back of a batch) and runs the raw duplicate-key / plain-number scan. Publishes and every other tool are parsed only by the SDK. Measured in Node 26 with a harness that replays the removed step (clone, read chunks, decode, `JSON.parse`) on top of the SDK's own read and parse, ~1 MiB bodies: plain 3.1 ms with the extra step → 2.1 ms now; every character `\uXXXX`-escaped (0.97 MiB) 1.4 ms → 1.3 ms. These are noisy and smaller than the reviewer's 8 → 17 ms (different machine and method); the point is that the extra work is now zero for anything but a put-back. Not measured in workerd CPU.
+2. **MCP batch.** Every call is answered. In a batch whose raw text is ambiguous, each `put_back_artifact` call gets an `invalid_request` tool error (a plain put-back in the same batch is refused too, conservatively; the page stays down), and every other tool is answered as usual. Test: a three-call batch.
+3. **Deep nesting.** The scanner stops at depth 64 (refused, not overflowed), so `[`×200,000 and similar bodies get 400 over HTTP and the page stays down.
+4. **Smoke ownership.** The MCP page's HTML holds a per-run nonce (16 random bytes, hex). Before any take-down the smoke reads the page by the published ID and requires its html to hold the nonce (this replaces the by-link lookup: the viewer check earlier has already shown that the link serves the nonce page, so ID and link name the same page of this run). Test: a first run leaves a real page; a second run is told that page is its own, with a matching ID and link of its own: it fails with no take-down or put-back request, and the earlier page's take-down count is unchanged.
+
 ## Limitations and follow-ups
 
 - `get_artifact`'s `takedown` is the latest ever made, undone or not (per spec's shape); `link.revokedAt` says whether the page is down now. A link revoked by hand with no take-down shows `takedown: null` and `put-back` can't undo it.

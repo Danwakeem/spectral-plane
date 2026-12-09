@@ -1416,15 +1416,21 @@ describe("scripts/smoke takes its own page down and puts it back", () => {
     }
   }, 60_000);
 
-  it("takes down nothing when the MCP publish answer names another page than its link", async () => {
-    const OTHER = "01890000-0000-7000-8000-00000000abcd";
+  it("takes down nothing when the MCP publish answer names another run's page, whose link and ID agree", async () => {
+    // A first run leaves a real page behind; the second is told that page is the one it published.
+    const earlier = [];
+    const first = await smokeAgainst({
+      api: (reply, request) => {
+        if (request.url === "/mcp" && reply.body.includes('"viewUrl"')) earlier.push(reply.body.match(/artifactId\\?":\\?"([0-9a-f-]{36})/)[1]);
+      },
+    });
+    expect(first.code).toBe(0);
     const seen = [];
     const { code, output } = await smokeAgainst({
       api: (reply, request) => {
         seen.push(`${request.method} ${request.url.replace(/[0-9a-f-]{36}/, "ID")}`);
-        // Only the MCP publish answer carries a view URL and an artifact ID in a tool result.
         if (request.url === "/mcp" && reply.body.includes('"viewUrl"')) {
-          reply.body = reply.body.replace(/(artifactId\\?":\\?")[0-9a-f-]{36}/g, `$1${OTHER}`);
+          reply.body = reply.body.replace(/(artifactId\\?":\\?")[0-9a-f-]{36}/g, `$1${earlier[0]}`);
         }
       },
     });
@@ -1432,6 +1438,8 @@ describe("scripts/smoke takes its own page down and puts it back", () => {
     expect(output).not.toContain("smoke: PASS");
     expect(code).toBe(1);
     expect(seen.filter((r) => r.includes("take-down") || r.includes("put-back"))).toEqual([]);
+    // The earlier page is as the first run left it: its link shows it, and it was not taken down by this run.
+    expect(await workers.db.prepare("SELECT COUNT(*) AS n FROM takedowns WHERE artifact_id = ?").bind(earlier[0]).first("n")).toBe(1);
   });
 
   const edit = (from, to) => (r) => (r.body = r.body.replace(from, to));

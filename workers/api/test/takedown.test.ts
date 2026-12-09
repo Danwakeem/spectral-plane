@@ -323,6 +323,43 @@ describe("a receipt that can be read two ways never shows a page", () => {
     expect(await shown(linkId)).toBe(page("one"));
   });
 
+  it("refuses a deeply nested body as invalid, not as a server error, and the page stays down", async () => {
+    const { artifactId, linkId } = await publish();
+    await takeDown(artifactId);
+    for (const raw of ["[".repeat(200_000), `{"takedownId":1,"x":${"[".repeat(5000)}${"]".repeat(5000)}}`, `{"a":`.repeat(3000)]) {
+      expect([raw.slice(0, 12), (await post(artifactId, "put-back", raw)).status]).toEqual([raw.slice(0, 12), 400]);
+      expect(await shown(linkId)).toBeNull();
+    }
+  });
+
+  it("answers every call of an MCP batch: put-backs refused, other tools as usual", async () => {
+    const { artifactId, linkId } = await publish();
+    const stale = await takeDown(artifactId);
+    const current = await takeDown(artifactId);
+    const call_ = (id: number, name: string, args: string) =>
+      `{"jsonrpc":"2.0","id":${id},"method":"tools/call","params":{"name":"${name}","arguments":${args}}}`;
+    const batch = `[${call_(1, "put_back_artifact", `{"artifactId":"${artifactId}","takedownId":${stale},"takedownId":${current}}`)},${call_(
+      2,
+      "get_artifact",
+      `{"artifactId":"${artifactId}"}`,
+    )},${call_(3, "put_back_artifact", `{"artifactId":"${artifactId}","takedownId":${stale}}`)}]`;
+    const reply = await call("/mcp", {
+      method: "POST",
+      headers: headers(KEY, { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }),
+      body: batch,
+    });
+    const text = await reply.text();
+    const messages = (text.startsWith("[") ? JSON.parse(text) : [...text.matchAll(/^data: (.*)$/gm)].flatMap((m) => JSON.parse(m[1]!))).flat();
+        const byId = Object.fromEntries(messages.map((m: any) => [m.id, m.result]));
+    expect(Object.keys(byId).sort()).toEqual(["1", "2", "3"]);
+    expect(byId[1].isError).toBe(true);
+    expect(byId[1].structuredContent.error.code).toBe("invalid_request");
+    expect(byId[2].isError).toBe(false);
+    // Every put-back of a batch that can be read two ways is refused, the plain one too: an answer, never a gap.
+    expect(byId[3].structuredContent.error.code).toBe("invalid_request");
+    expect(await shown(linkId)).toBeNull();
+  });
+
   it("is still answered 401 without a key", async () => {
     const { artifactId } = await publish();
     const n = await takeDown(artifactId);

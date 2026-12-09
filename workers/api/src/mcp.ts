@@ -10,7 +10,7 @@ import {
 import { logEvent } from "@spectral/core/log";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { context, MAX_BODY_BYTES, principalOf, readBody } from "./context";
+import { context, MAX_BODY_BYTES, readBody } from "./context";
 import { AMBIGUOUS_RECEIPT, isUnambiguousJson } from "./strict-json";
 import type { Env } from "./env";
 import { revise } from "./revise";
@@ -42,8 +42,10 @@ function toolResult<T extends object>(result: Result<T>) {
   };
 }
 
-function server(request: Request, env: Env): McpServer {
+function server(request: Request, env: Env, raw: Request): McpServer {
   const mcp = new McpServer({ name: "spectral-api", version: "0.1.0" });
+  // Read once: a batch may hold several put-backs, and a body can be read only once.
+  let rawText: Promise<string | null> | undefined;
   mcp.registerTool(
     "publish_artifact",
     {
@@ -150,7 +152,16 @@ function server(request: Request, env: Env): McpServer {
       }),
     },
     async (input) => {
-      const result = await putBackArtifact(input, await context(request, env));
+      const ctx = await context(request, env);
+      // The SDK has parsed the message with JSON.parse, which keeps the last of a repeated field and
+      // rounds 7.0000000000000001 to 7. A receipt that decides whether a hidden page is shown again
+      // must be unambiguous, so the raw text is checked here, for this call only: in a batch, every
+      // other call is answered as usual.
+      if (ctx.principal) {
+        const text = await (rawText ??= readBody(raw));
+        if (text === null || !isUnambiguousJson(text)) return toolResult({ ok: false, error: AMBIGUOUS_RECEIPT });
+      }
+      const result = await putBackArtifact(input, ctx);
       if (result.ok) logEvent("put_back", 200);
       return toolResult(result);
     },
@@ -158,41 +169,12 @@ function server(request: Request, env: Env): McpServer {
   return mcp;
 }
 
-/**
- * The MCP SDK parses the body with JSON.parse before a tool sees it. A message that
- * calls put_back_artifact is therefore checked here too, on the raw text: if it can be
- * read two ways, the call is refused as a tool error and nothing is put back.
- */
-async function ambiguousPutBack(request: Request, env: Env): Promise<Response | null> {
-  if (request.method !== "POST") return null;
-  const text = await readBody(request.clone());
-  if (text === null) return null; // over the cap: the SDK refuses it
-  let message: unknown;
-  try {
-    message = JSON.parse(text);
-  } catch {
-    return null; // the SDK refuses it
-  }
-  const calls = (Array.isArray(message) ? message : [message]).filter(
-    (m): m is { id?: unknown; method?: unknown; params?: { name?: unknown } } => typeof m === "object" && m !== null,
-  );
-  const put = calls.filter((m) => m.method === "tools/call" && m.params?.name === "put_back_artifact");
-  if (put.length === 0 || isUnambiguousJson(text)) return null;
-  // Without a valid key the tool's own answer (unauthorized) is the right one.
-  if (!(await principalOf(request, env))) return null;
-  const body = { error: AMBIGUOUS_RECEIPT };
-  const result = { content: [{ type: "text", text: JSON.stringify(body) }], structuredContent: body, isError: true };
-  const reply = (m: { id?: unknown }) => ({ jsonrpc: "2.0", id: m.id ?? null, result });
-  return Response.json(Array.isArray(message) ? put.map(reply) : reply(put[0]!), {
-    headers: { "Cache-Control": "no-store" },
-  });
-}
-
-export async function handleMcp(request: Request, env: Env): Promise<Response> {
-  const refused = await ambiguousPutBack(request, env);
-  if (refused) return refused;
+export function handleMcp(request: Request, env: Env): Promise<Response> {
+  // A copy for put_back_artifact alone, which must see the text the SDK parsed (see there).
+  // Nothing reads it unless that tool is called, so no other request is parsed twice.
+  const raw = request.clone();
   // The SDK handler sends no Access-Control-Allow-* header, as the API requires (R-0003 §1.1).
-  return createMcpHandler(() => server(request, env), {
+  return createMcpHandler(() => server(request, env, raw), {
     // The SDK default (4 MiB) would refuse valid html that HTTP accepts.
     maxRequestBodySize: MAX_BODY_BYTES,
   }).fetch(request);

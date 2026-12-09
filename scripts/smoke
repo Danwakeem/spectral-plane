@@ -258,7 +258,10 @@ mcp=("${json[@]}" -H 'Accept: application/json, text/event-stream' -X POST)
 # The share metadata publishing requires, unquoted so that it needs no escaping.
 share='<title>smoke</title><meta name=description content=smoke><meta property=og:title content=smoke><meta property=og:description content=smoke>'
 http_html="<!doctype html><html><head><meta charset=utf-8>$share</head><body><p>smoke http é</p></body></html>"
-mcp_html="<!doctype html>$share<p>smoke mcp</p>"
+# Unique to this run: the take-down checks act only on a page that holds it.
+nonce=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+[[ $nonce =~ ^[0-9a-f]{32}$ ]] || die "no nonce"
+mcp_html="<!doctype html>$share<p>smoke mcp $nonce</p>"
 publish="{\"title\":\"[e2e] smoke http\",\"html\":\"$http_html\"}"
 mcp_publish="{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"publish_artifact\",\"arguments\":{\"title\":\"[e2e] smoke mcp\",\"html\":\"$mcp_html\"}}}"
 # The MCP reply is either JSON or one server-sent event.
@@ -600,12 +603,12 @@ fi
 # --- taking a page down and putting it back (R-0005 Task D) ---
 # Never behind a flag, so every step must pass, whatever PostHog does. Only the page
 # this run published over MCP is changed: the revisions above changed the other one.
-# Nothing is changed until the ID is confirmed to belong to the link this run just got: a
-# publish answer that named another page must never lead to that page being taken down.
-mcp_by_link="{\"link\":\"$mcp_link\"}"
-request "take-down: find the page" yes /v1/artifacts/lookup "${json[@]}" -X POST --data "$mcp_by_link"
+# Nothing is changed until the ID is confirmed to be this run's own page: its html holds the
+# nonce this run wrote into it. A publish answer that named another page (an earlier run's
+# included, whose link and ID would agree) must never lead to that page being taken down.
+request "take-down: find the page" yes "/v1/artifacts/$mcp_id/versions/1"
 want "take-down: find the page" 200
-check "take-down: find the page" ".artifactId == \"$mcp_id\" and .createdBy == \"e2e\" and .version == 1 and (.versions | length) == 1 and .link.revokedAt == null and .takedown == null"
+check "take-down: find the page" ".artifactId == \"$mcp_id\" and .version == 1 and (.html | contains(\"$nonce\"))"
 request "take-down" yes "/v1/artifacts/$mcp_id/take-down" "${json[@]}" -X POST --data '{}'
 want "take-down" 201
 # Exactly an artifact ID and a number, once each.
