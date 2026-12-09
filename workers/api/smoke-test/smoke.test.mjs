@@ -75,7 +75,8 @@ async function proxy(target, mutate, answer = () => undefined) {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const own = answer(request, Buffer.concat(chunks).toString());
-    if (own) return response.writeHead(own.status, { "content-type": "application/json" }).end(own.body);
+    if (own?.drop) return request.socket.destroy();
+    if (own) return response.writeHead(own.status, own.headers).end(own.body);
     const upstream = await fetch(target + request.url, {
       method: request.method,
       headers: keep(Object.entries(request.headers)),
@@ -867,20 +868,33 @@ describe("scripts/smoke updates its page at the same link", () => {
     await expectFailure(mutations, `smoke: FAIL: ${message}`);
   });
 
-  // "Switched off" as each adapter says it. The stand-in answers for the API, so
-  // that, like the real refusal, it saves nothing.
+  // "Switched off" as each adapter says it, byte for byte ("the stand-ins are what
+  // the Worker sends" holds these to the real one). The stand-in answers for the
+  // API, so that, like the real refusal, it saves nothing.
   const REFUSAL = { error: { code: "not_found", message: "updating pages is switched off right now" } };
-  const rpc = (result) => ({ status: 200, body: `data: ${JSON.stringify({ jsonrpc: "2.0", id: 1, ...result })}\n` });
-  const HTTP_OFF = { status: 404, body: JSON.stringify(REFUSAL) };
-  const MCP_OFF = rpc({ result: { isError: true, structuredContent: REFUSAL } });
+  const JSON_HEADERS = { "content-type": "application/json", "cache-control": "no-store" };
+  const SSE_HEADERS = { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform" };
+  const reply = (value, status = 404, headers = JSON_HEADERS) => ({
+    status,
+    headers,
+    body: typeof value === "string" ? value : JSON.stringify(value),
+  });
+  const HTTP_OFF = reply(REFUSAL);
+  const TOOL_ERROR = { content: [{ type: "text", text: JSON.stringify(REFUSAL) }], structuredContent: REFUSAL, isError: true };
+  const ENVELOPE = { result: TOOL_ERROR, jsonrpc: "2.0", id: 1 };
+  /** One server-sent message holding `value`. */
+  const rpc = (value, status = 200, headers = SSE_HEADERS) =>
+    reply(`event: message\ndata: ${typeof value === "string" ? value : JSON.stringify(value)}\n\n`, status, headers);
+  const MCP_OFF = rpc(ENVELOPE);
+
   /** The update steps in the order smoke sends them: three over HTTP, then one over MCP. */
   const SENT = ["update", "conflict", "repeat", "restore"];
 
   /**
-   * Gives `reply` in place of the first `times` sendings of `step`. Counts what
-   * each step sent, and checks that a step sends the same request every time.
+   * Gives `instead` in place of the first `times` sendings of `step`; a list gives
+   * its entries in turn. Counts what each step sent, and records each body.
    */
-  function refusing(step, times, reply = step === "restore" ? MCP_OFF : HTTP_OFF) {
+  function refusing(step, times, instead = step === "restore" ? MCP_OFF : HTTP_OFF) {
     const seen = { count: 0, at: [], bodies: new Set(), versions: [] };
     let current = 0;
     let given = 0;
@@ -895,7 +909,8 @@ describe("scripts/smoke updates its page at the same link", () => {
       seen.count++;
       seen.at.push(Date.now());
       seen.bodies.add(body);
-      return given++ < times ? reply : undefined;
+      const n = given++;
+      return Array.isArray(instead) ? instead[n] : n < times ? instead : undefined;
     };
     seen.api = (r, q) => {
       if (q.method === "GET" && r.body.includes('"versions"')) {
@@ -937,22 +952,150 @@ describe("scripts/smoke updates its page at the same link", () => {
     expect(seen.count).toBe(5);
   });
 
-  const body = (value, status = 404) => ({ status, body: JSON.stringify(value) });
+  // Near the refusal and not it. The next answer would be the real API's, so one
+  // repeat would hide each of these.
+  const TWICE =
+    '{"error":{"code":"internal","message":"update failed"},"error":{"code":"not_found","message":"updating pages is switched off right now"}}';
+  const CONTRADICTING = { content: [{ type: "text", text: '{"error":{"code":"internal","message":"update failed"}}' }] };
   it.each([
-    ["switched off with another status", "update", body(REFUSAL, 503), "revise: update: status 503"],
-    ["another message", "update", body({ error: { code: "not_found", message: "no such artifact" } }), "revise: update: status 404"],
-    ["another code", "update", body({ error: { ...REFUSAL.error, code: "invalid_request" } }), "revise: update: status 404"],
-    ["a field more", "update", body({ ...REFUSAL, live: true }), "revise: update: status 404"],
-    ["two documents", "update", { status: 404, body: HTTP_OFF.body.repeat(2) }, "revise: update: status 404"],
-    ["a conflict", "update", body({ error: { code: "conflict", message: "moved on" } }, 409), "revise: update: status 409"],
-    ["an internal error", "repeat", body({ error: { code: "internal", message: "internal error" } }, 500), "revise: repeat: status 500"],
-    ["another MCP tool error", "restore", rpc({ result: { isError: true, structuredContent: { error: { code: "not_found", message: "no such version" } } } }), "revise: restore: unexpected response body"],
-    ["a JSON-RPC error beside the refusal", "restore", rpc({ error: { code: 1 }, result: { isError: true, structuredContent: REFUSAL } }), "revise: restore: unexpected response body"],
-    ["the refusal not marked an error", "restore", rpc({ result: { isError: false, structuredContent: REFUSAL } }), "revise: restore: unexpected response body"],
-  ])("judges %s at once", async (_name, step, reply, message) => {
-    const seen = refusing(step, 1, reply);
+    ["a member given twice", "update", reply(TWICE), "revise: update: status 404"],
+    ["the refusal with another status", "update", reply(REFUSAL, 503), "revise: update: status 503"],
+    ["a field more", "update", reply({ ...REFUSAL, live: true }), "revise: update: status 404"],
+    ["an internal error", "repeat", reply({ error: { code: "internal", message: "internal error" } }, 500), "revise: repeat: status 500"],
+    ["a reply to another request", "restore", rpc({ ...ENVELOPE, id: 99 }), "revise: restore: unexpected response body"],
+    ["another JSON-RPC version", "restore", rpc({ ...ENVELOPE, jsonrpc: "1.0" }), "revise: restore: unexpected response body"],
+    ["text that says something else", "restore", rpc({ ...ENVELOPE, result: { ...TOOL_ERROR, ...CONTRADICTING } }), "revise: restore: unexpected response body"],
+    ["a batch", "restore", rpc([ENVELOPE]), "revise: restore: unexpected response body"],
+    ["the refusal before a success", "restore", reply(`${MCP_OFF.body}data: {"jsonrpc":"2.0","id":1,"result":{"isError":false}}\n\n`, 200, SSE_HEADERS), "revise: restore: unexpected response body"],
+  ])("judges %s at once", async (_name, step, near, message) => {
+    const seen = refusing(step, 1, near);
     await expectFailure(seen, `smoke: FAIL: ${message}`);
     expect(seen.count).toBe(1);
+  });
+
+  it.each([
+    ["a forbidden header", "update", [HTTP_OFF, { ...HTTP_OFF, headers: { ...JSON_HEADERS, "set-cookie": "a=1" } }], "revise: update: response carries a forbidden header (Set-Cookie, Access-Control-* or SDK-only) (attempt 2)"],
+    ["no answer", "conflict", [HTTP_OFF, HTTP_OFF, { drop: true }], "revise: conflict: request failed (attempt 3)"],
+    ["a reply to another request", "restore", [MCP_OFF, rpc({ ...ENVELOPE, id: 2 })], "revise: restore: unexpected response body (attempt 2)"],
+    ["another status", "repeat", [HTTP_OFF, reply(REFUSAL, 503)], "revise: repeat: status 503, want 201 (attempt 2)"],
+    ["the refusal every time", "conflict", Array(5).fill(HTTP_OFF), "revise: conflict: status 404, want 409 (attempt 5)"],
+  ])("names the attempt that failed with %s", async (_name, step, replies, message) => {
+    const seen = refusing(step, 0, replies);
+    await expectFailure(seen, `smoke: FAIL: ${message}\n`);
+    expect(seen.count).toBe(replies.length);
+  });
+
+  it("names no attempt for a failure after the step that needed one has passed", async () => {
+    const seen = refusing("repeat", 1);
+    const { output } = await smokeAgainst({
+      answer: seen.answer,
+      view: (r) => r.body.includes("smoke http") && seen.count > 0 && (r.body += " "),
+    });
+    expect(output).toContain("smoke: revise: repeat: 2 attempts");
+    expect(output).toContain("smoke: FAIL: revise: view after restore: body differs from the published bytes\n");
+  });
+
+  it("the stand-ins are what the Worker sends", async () => {
+    const instance = await startWorkers({ outbound: posthog(() => false, [], () => false), production: true });
+    try {
+      await instance.publish("<title>t</title><meta name=description content=d><meta property=og:title content=t><meta property=og:description content=d>");
+      const id = await instance.db.prepare("SELECT id FROM artifacts").first("id");
+      const send = async (path, body) => {
+        const response = await fetch(instance.urls.api + path, {
+          method: "POST",
+          headers: { authorization: `Bearer ${KEY}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+          body,
+        });
+        const headers = Object.fromEntries(Object.keys(JSON_HEADERS).map((name) => [name, response.headers.get(name)]));
+        return { status: response.status, headers, body: await response.text() };
+      };
+      expect(await send(`/v1/artifacts/${id}/versions`, '{"baseVersion":1,"fromVersion":1}')).toEqual(HTTP_OFF);
+      const call = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "revise_artifact", arguments: { artifactId: id, baseVersion: 1, fromVersion: 1 } } };
+      expect(await send("/mcp", JSON.stringify(call))).toEqual(MCP_OFF);
+    } finally {
+      await instance.dispose();
+    }
+  });
+
+  // The definition alone, taken from the script: many near misses, no smoke run each.
+  async function judged(adapter, { status, headers, body }) {
+    const dir = await mkdtemp(`${tmpdir()}/smoke-off.`);
+    const lines = Object.entries(headers).flatMap(([name, value]) => [value].flat().map((v) => `${name}: ${v}\r\n`));
+    await writeFile(`${dir}/headers`, `HTTP/1.1 ${status} X\r\n${lines.join("")}\r\n`);
+    await writeFile(`${dir}/body`, body);
+    const parts = ["header_matches", "is_only", "off_over_http", "off_over_mcp"]
+      .map((name) => `eval "$(sed -n '/^${name}() {/,/^}$/p' "$1")"`)
+      .join("; ");
+    const script = `${parts}; eval "$(grep '^refusal=' "$1")"; tmp=$2; status=$3; if off_over_$4; then echo off; else echo judge; fi`;
+    try {
+      return await new Promise((resolve, reject) =>
+        execFile("bash", ["-c", script, "_", path("../../../scripts/smoke"), dir, String(status), adapter], (error, stdout, stderr) =>
+          error ? reject(error) : resolve(stdout + stderr),
+        ),
+      );
+    } finally {
+      await rm(dir, { recursive: true });
+    }
+  }
+  const withHeaders = (answer, change) => ({ ...answer, headers: { ...answer.headers, ...change } });
+  const withBody = (answer, body) => ({ ...answer, body });
+  const inResult = (change) => rpc({ ...ENVELOPE, result: { ...TOOL_ERROR, ...change } });
+  const detail = { error: { code: "not_found", detail: REFUSAL.error.message } };
+
+  it("takes exactly the Worker's two replies for switched off", async () => {
+    expect([await judged("http", HTTP_OFF), await judged("mcp", MCP_OFF)]).toEqual(["off\n", "off\n"]);
+  });
+
+  it.each([
+    ["status 200", reply(REFUSAL, 200)],
+    ["status 201", reply(REFUSAL, 201)],
+    ["status 403", reply(REFUSAL, 403)],
+    ["a member given twice", reply(TWICE)],
+    ["the same member twice", reply('{"error":{"code":"not_found","code":"not_found","message":"updating pages is switched off right now"}}')],
+    ["a field more inside", reply({ error: { ...REFUSAL.error, retry: false } })],
+    ["another code", reply({ error: { ...REFUSAL.error, code: "invalid_request" } })],
+    ["another message", reply({ error: { code: "not_found", message: "no such artifact" } })],
+    ["the text in another field", reply(detail)],
+    ["a batch", reply([REFUSAL])],
+    ["two documents", withBody(HTTP_OFF, HTTP_OFF.body.repeat(2))],
+    ["a newline after it", withBody(HTTP_OFF, `${HTTP_OFF.body}\n`)],
+    ["other spacing", reply(JSON.stringify(REFUSAL, null, 1))],
+    ["a byte order mark", withBody(HTTP_OFF, `\uFEFF${HTTP_OFF.body}`)],
+    ["no body", withBody(HTTP_OFF, "")],
+    ["another content type", withHeaders(HTTP_OFF, { "content-type": "text/html" })],
+    ["a second content type", withHeaders(HTTP_OFF, { "content-type": ["application/json", "text/html"] })],
+    ["a response that may be stored", withHeaders(HTTP_OFF, { "cache-control": "public, max-age=60" })],
+    ["no cache-control", { ...HTTP_OFF, headers: { "content-type": "application/json" } }],
+  ])("does not take %s for switched off over HTTP", async (_name, near) => {
+    expect(await judged("http", near)).toBe("judge\n");
+  });
+
+  it.each([
+    ["status 404", rpc(ENVELOPE, 404)],
+    ["status 202", rpc(ENVELOPE, 202)],
+    ["another id", rpc({ ...ENVELOPE, id: 99 })],
+    ["the id as text", rpc({ ...ENVELOPE, id: "1" })],
+    ["no id", rpc({ result: TOOL_ERROR, jsonrpc: "2.0" })],
+    ["another version", rpc({ ...ENVELOPE, jsonrpc: "1.0" })],
+    ["a field more outside", rpc({ ...ENVELOPE, note: "x" })],
+    ["a field more in the result", inResult({ _meta: {} })],
+    ["an error beside the result", rpc({ ...ENVELOPE, error: { code: 1 } })],
+    ["no tool error", inResult({ isError: false })],
+    ["text that says something else", inResult(CONTRADICTING)],
+    ["no text", inResult({ content: [] })],
+    ["a second text", inResult({ content: [...TOOL_ERROR.content, ...TOOL_ERROR.content] })],
+    ["the refusal only as text", inResult({ structuredContent: {} })],
+    ["the text in another field", inResult({ structuredContent: detail })],
+    ["a member given twice", rpc(JSON.stringify(ENVELOPE).replace('"id":1', '"id":99,"id":1'))],
+    ["a batch", rpc([ENVELOPE])],
+    ["two replies in one message", rpc(JSON.stringify(ENVELOPE).repeat(2))],
+    ["two messages", withBody(MCP_OFF, MCP_OFF.body.repeat(2))],
+    ["no end of message", withBody(MCP_OFF, MCP_OFF.body.slice(0, -1))],
+    ["another event", withBody(MCP_OFF, MCP_OFF.body.replace("event: message", "event: error"))],
+    ["JSON without the message around it", withBody(MCP_OFF, JSON.stringify(ENVELOPE))],
+    ["another content type", withHeaders(MCP_OFF, { "content-type": "application/json" })],
+  ])("does not take %s for switched off over MCP", async (_name, near) => {
+    expect(await judged("mcp", near)).toBe("judge\n");
   });
 
   it("rides out a PostHog that fails 4 lookups in a row", async () => {
