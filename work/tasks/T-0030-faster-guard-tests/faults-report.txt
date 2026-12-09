@@ -14,23 +14,23 @@ ok    status-256 (exit 1)
         FAIL: another config with a second document: 0 results, expected 1
         FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
 ok    status-negative (exit 1)
-        FAIL: worker 4 wrote a malformed record
-        FAIL: another config with a second document: 0 results, expected 1
-        FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
+        FAIL: worker 4's report has bytes that no record has
+        FAIL: script wrangler secret put X: 0 results, expected 1
+        FAIL: escaped script in a workspace: 0 results, expected 1
 ok    status-empty (exit 1)
         FAIL: worker 4 wrote a malformed record
         FAIL: another config with a second document: 0 results, expected 1
         FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
 ok    status-non-numeric (exit 1)
-        FAIL: worker 4 wrote a malformed record
-        FAIL: another config with a second document: 0 results, expected 1
-        FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
+        FAIL: worker 4's report has bytes that no record has
+        FAIL: script wrangler secret put X: 0 results, expected 1
+        FAIL: escaped script in a workspace: 0 results, expected 1
 ok    status-zero-padded (exit 1)
         FAIL: worker 4 wrote a malformed record
         FAIL: another config with a second document: 0 results, expected 1
         FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
 ok    status-changed (exit 1)
-        FAIL: another config with a second document: its status or output differs from what the worker recorded
+        FAIL: another config with a second document: its result differs from what the worker recorded, or is another case's
         deploy-guard.test: 534 passed, 1 failed
 ok    record-missing (exit 1)
         FAIL: another config with a second document: 0 results, expected 1
@@ -44,20 +44,20 @@ ok    record-extra-field (exit 1)
         FAIL: another config with a second document: 0 results, expected 1
         FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
 ok    record-bad-checksum (exit 1)
-        FAIL: worker 4 wrote a malformed record
-        FAIL: another config with a second document: 0 results, expected 1
-        FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
+        FAIL: worker 4's report has bytes that no record has
+        FAIL: script wrangler secret put X: 0 results, expected 1
+        FAIL: escaped script in a workspace: 0 results, expected 1
 ok    record-duplicated (exit 1)
         FAIL: another config with a second document: 2 results, expected 1
         deploy-guard.test: 534 passed, 1 failed
 ok    record-unfinished (exit 1)
         FAIL: worker 2 left an unfinished record
-        FAIL: workers/view/wrangler.jsonc with a second document: 0 results, expected 1
-        FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
+        FAIL: script wrangler versions upload: 0 results, expected 1
+        FAIL: script wrangler --config x deploy: 0 results, expected 1
 ok    record-stray-text (exit 1)
-        FAIL: worker 0 wrote a malformed record
-        FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
-        deploy-guard.test: 535 passed, 2 failed
+        FAIL: worker 0's report has bytes that no record has
+        FAIL: unmodified copy: 0 results, expected 1
+        FAIL: script wrangler dev && wrangler delete: 0 results, expected 1
 ok    record-blank-line (exit 1)
         FAIL: worker 0 wrote a malformed record
         FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
@@ -66,23 +66,53 @@ ok    record-unknown-case (exit 1)
         FAIL: a result for case 9999, which does not exist
         FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
         deploy-guard.test: 535 passed, 2 failed
+ok    record-nul-inside (exit 1)
+        FAIL: worker 4's report has bytes that no record has
+        FAIL: script wrangler secret put X: 0 results, expected 1
+        FAIL: escaped script in a workspace: 0 results, expected 1
+ok    record-nul-tail (exit 1)
+        FAIL: worker 0's report has bytes that no record has
+        FAIL: unmodified copy: 0 results, expected 1
+        FAIL: script wrangler dev && wrangler delete: 0 results, expected 1
+ok    expectations-exchanged (exit 1)
+        FAIL: ungated setup-node: output lacks 'step 'deploy' lacks exactly'
+        FAIL: widened gate: output lacks 'step 'setup-node' lacks exactly'
+        deploy-guard.test: 533 passed, 2 failed
+ok    swapped-one-worker (exit 1)
+        FAIL: ungated setup-node: its result differs from what the worker recorded, or is another case's
+        FAIL: widened gate: its result differs from what the worker recorded, or is another case's
+        deploy-guard.test: 533 passed, 2 failed
+ok    swapped-two-workers (exit 1)
+        FAIL: ungated setup-node: its result differs from what the worker recorded, or is another case's
+        FAIL: ungated install: its result differs from what the worker recorded, or is another case's
+        deploy-guard.test: 533 passed, 2 failed
+ok    misfiled-by-worker (exit 1)
+        FAIL: ungated setup-node: its result differs from what the worker recorded, or is another case's
+        FAIL: widened gate: its result differs from what the worker recorded, or is another case's
+        deploy-guard.test: 533 passed, 2 failed
+ok    output-nul-added (exit 1)
+        FAIL: job limit 37 is within budget: its result differs from what the worker recorded, or is another case's
+        deploy-guard.test: 534 passed, 1 failed
+ok    output-newline-added (exit 1)
+        FAIL: job limit 37 is within budget: its result differs from what the worker recorded, or is another case's
+        deploy-guard.test: 534 passed, 1 failed
 ok    forbidden-message (exit 1)
         FAIL: job limit 37 is within budget: output has 'time budget'
         deploy-guard.test: 534 passed, 1 failed
 ok    output-first-line-only (exit 1)
-        FAIL: job limit 37 is within budget: its status or output differs from what the worker recorded
+        FAIL: job limit 37 is within budget: its result differs from what the worker recorded, or is another case's
         deploy-guard.test: 534 passed, 1 failed
 ok    output-empty (exit 1)
-        FAIL: job limit 37 is within budget: its status or output differs from what the worker recorded
+        FAIL: job limit 37 is within budget: its result differs from what the worker recorded, or is another case's
         deploy-guard.test: 534 passed, 1 failed
 ok    output-half (exit 1)
-        FAIL: job limit 37 is within budget: its status or output differs from what the worker recorded
+        FAIL: job limit 37 is within budget: its result differs from what the worker recorded, or is another case's
         deploy-guard.test: 534 passed, 1 failed
 ok    output-last-byte (exit 1)
-        FAIL: job limit 37 is within budget: its status or output differs from what the worker recorded
+        FAIL: job limit 37 is within budget: its result differs from what the worker recorded, or is another case's
         deploy-guard.test: 534 passed, 1 failed
 ok    output-same-length (exit 1)
-        FAIL: job limit 37 is within budget: its status or output differs from what the worker recorded
+        FAIL: job limit 37 is within budget: its result differs from what the worker recorded, or is another case's
         deploy-guard.test: 534 passed, 1 failed
 ok    output-missing (exit 1)
         FAIL: job limit 37 is within budget: its output is missing
@@ -138,4 +168,4 @@ ok    fixture-edit-misses (exit 1)
         FAIL: fixture: 'no such text' not found in .github/workflows/deploy.yml
         FAIL: 536 checks ran, expected 535 (EXPECTED_CHECKS)
         deploy-guard.test: 535 passed, 2 failed
-faults: 41 of 41 behaved as expected
+faults: 49 of 49 behaved as expected

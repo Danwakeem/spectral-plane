@@ -3,11 +3,11 @@ task: T-0030
 author: worker
 ---
 
-Two worker sessions: the first wrote the change and checkpointed it, the second verified it and, after review round 1 (verdict: fail), fixed how results are judged. All on 2026-12-08.
+Two worker sessions: the first wrote the change and checkpointed it, the second verified it and, after review rounds 1 and 2 (verdict: fail), fixed how results are recorded and judged. All on 2026-12-08.
 
 ## Summary
 
-`scripts/deploy-guard.test.sh` now runs its guard calls in parallel. On a 14-CPU Mac it takes 53 to 57 s, down from 260 s, with 535 passed and 0 failed both times. `scripts/deploy-guard` is unchanged. **In CI the median of seven runs is 90.6 s against 235 s before (61% less), but the margin over the 60% target is thin and depends on the comparison;** see "CI timings".
+`scripts/deploy-guard.test.sh` now runs its guard calls in parallel. On a 14-CPU Mac it takes 53 to 60 s, down from 260 s, with 535 passed and 0 failed both times. `scripts/deploy-guard` is unchanged. **In CI the median of seven runs is 90.6 s against 235 s before (61% less), but the margin over the 60% target is thin and depends on the comparison;** see "CI timings".
 
 ## Baseline
 
@@ -64,11 +64,13 @@ Guard runs were 92% of the time and fixtures 7%, so cheaper fixtures alone could
 How the new harness works:
 
 1. Cases are declared in order, as before. Each builds its fixture in its own directory, as a `cp -R` of a template built once. `passes` and `rejects` only queue the case, then leave the fixture directory so that later commands can't change it.
-2. `min(online CPUs, 8)` workers split the queue by index. A worker captures the guard's output and exit status and writes the output to a file, then a record `INDEX STATUS CRC SIZE`. `CRC SIZE` is `cksum` of the status and the captured output, taken from memory, not from the file. A worker judges nothing.
-3. The parent accepts only a complete, well-formed result. A record must be a whole line with a known case number, a status from 0 to 255 without zero padding, and two numbers. Each case needs exactly one record, its output file, and a checksum that matches the status and the output the parent read. Anything else fails and names the case; a bad line also fails the run by itself. A status of 125 or more (guard not started, or killed) is a failure, as is a worker that exits non-zero. `judge` compares the status only as text, so a failed comparison can't lead to a pass.
+2. `min(online CPUs, 8)` workers split the queue by index. A queue entry holds a number given when the case was queued and its fixture directory. A worker captures the output and exit status of the guard run on the entry's directory, writes the output to a file, then a record `INDEX STATUS CRC SIZE`. `CRC SIZE` is `cksum` of the status, the entry it ran and the captured output, taken from memory, not from the file. A worker judges nothing.
+3. The parent accepts only a complete, well-formed result. A report file may hold only digits, spaces and newlines, and must end with a newline; this is checked on the bytes, because `read` drops NULs. A record must have a known case number, a status from 0 to 255 without zero padding, and two numbers. Each case needs exactly one record, its output file, and a checksum that matches the status, the entry of the case being judged and the bytes of the file. So a result filed under another case fails. Anything else fails too. A status of 125 or more (guard not started, or killed) is a failure, as is a worker that exits non-zero. `judge` compares the status only as text, so a failed comparison can't lead to a pass.
 4. `EXPECTED_CHECKS=535` fails a run whose case list is shorter or longer than expected, for example an empty loop. It must be updated when cases are added. A committed list of labels was not used because of that upkeep, and because `shellcheck scripts/*` would reject a data file there.
 
-**Out of scope:** a worker that deliberately writes a consistent but false record. The checksum detects loss and damage, not forgery. It covers the output as the parent reads it: NUL bytes and trailing newlines are dropped on both sides, as the old suite's `$(...)` dropped them, so a change that consists only of those is neither seen nor able to change a verdict.
+**Threat model** (contract, "Changes"). In scope: accidents between a guard run and its verdict, that is, a worker or guard that crashes, is killed or stops early; a result that is lost, cut short, damaged, repeated or filed under another case; and a shorter case list. Out of scope: results deliberately forged to be consistent, and edits to the judging code, which show in the diff.
+
+**Limits.** `cksum` is a 32-bit CRC, so some other damage could in principle leave it unchanged. For misfiled results this was checked: the 533 entries give 533 distinct checksums, and as the CRC is linear, that holds whatever the output is. Separately from damage, NUL bytes and trailing newlines in the **guard's own output** are dropped when the worker captures it, as the old suite's `$(...)` dropped them. Bytes added to a result file afterwards are damage and fail.
 
 Two cases needed small edits:
 
@@ -83,7 +85,7 @@ Two cases needed small edits:
 | 2. Every case still runs | 535 checks before and after; ordered labels match, with one expected added line |
 | 3. Equivalence | Not required, as the guard is unchanged. Done anyway for the fixtures |
 | 4. At least 30 planted defects | 39 valid defects, each caught by both suites (38 in the full run, 1 added in review round 1) |
-| 5. Failures are visible; deterministic | 39 faults injected by `faults.sh`, each fails the run; 2 controls pass |
+| 5. Failures are visible; deterministic | 47 injections by `faults.sh`, each fails the run; 2 controls pass |
 | 6. `ci-local` and CI | See "`ci-local`" and "CI timings" |
 
 ### Case labels (criterion 2)
@@ -174,6 +176,12 @@ defects: 10 valid, 0 missed, 0 invalid or regressed
 
 `budget-misfires-at-37` makes the guard also report a time budget at 37 minutes. Only the check that a message is absent catches it, in both suites.
 
+**Replay after review round 2** (head `bd214e9`, `defects-sample2-report.txt`): `step-definition-unchecked`, `budget-misfires-at-37`, `name-prefix-unchecked`, `header-allowlist-unchecked` and `asset-symlink-allowed`.
+
+```text
+defects: 5 valid, 0 missed, 0 invalid or regressed
+```
+
 **Eight defects survive both suites.** These gaps existed before this task and are listed under follow-ups. A survivor means no case needs that rule; some may be covered by another rule that rejects the same input.
 
 | Defect | What no case requires |
@@ -189,21 +197,25 @@ defects: 10 valid, 0 missed, 0 invalid or regressed
 
 ### Failures are seen (criterion 5)
 
-`faults.sh` damages the suite or its results, one way per copy of HEAD, runs the whole suite, and checks the exit status, the `FAIL` lines and that no temporary directory is left. `faults-report.txt` is its output on the Mac at `6e94b22`:
+`faults.sh` damages the suite or its results, one way per copy of HEAD, runs the whole suite, and checks the exit status, the `FAIL` lines and that no temporary directory is left. `faults-report.txt` is its output on the Mac at `bd214e9`:
 
 ```text
-faults: 41 of 41 behaved as expected
+faults: 49 of 49 behaved as expected
 ```
 
 | Injected | What the suite reports (exit 1) |
 | --- | --- |
-| Status of an accepted violation set to 99999999999999999999999999 (the reviewer's case), 256, -1, empty, `nope` or `01` | `wrote a malformed record` and `<label>: 0 results` |
-| The same status changed to another valid one (0 to 1) | `<label>: its status or output differs ...` |
+| Status of an accepted violation set to 99999999999999999999999999 (the reviewer's case), 256, empty or `01` | `wrote a malformed record` and `<label>: 0 results` |
+| The same set to -1 or `nope` | `report has bytes that no record has` and `<label>: 0 results` |
+| The same status changed to another valid one (0 to 1) | `<label>: its result differs ...` |
 | Record missing or duplicated | `<label>: 0 results` or `2 results` |
-| Record with a field missing, extra or non-numeric | `wrote a malformed record` and `<label>: 0 results` |
+| Record with a field missing or extra | `wrote a malformed record` and `<label>: 0 results` |
+| Record with a non-numeric field, a NUL inside it, or a NUL-only tail | `report has bytes that no record has`, and every case of that worker has 0 results |
 | Record cut off before its newline | `left an unfinished record` and `<label>: 0 results` |
-| Stray text, a blank line, or a result for case 9999 | `wrote a malformed record` or `a result for case 9999, which does not exist` |
-| Output cut to its first line by the worker (the reviewer's case); cut to nothing, to half or by its last byte; changed at the same length | `<label>: its status or output differs ...` |
+| Stray text; a blank line; a result for case 9999 | `report has bytes that no record has`; `wrote a malformed record`; `a result for case 9999, which does not exist` |
+| Two genuine results swapped, within one worker or across two; a worker that runs two cases and files them crosswise | `<label>: its result differs ... or is another case's` |
+| A NUL or a newline added to a good result's output file | `<label>: its result differs ...` |
+| Output cut to its first line by the worker (the reviewer's case); cut to nothing, to half or by its last byte; changed at the same length | `<label>: its result differs ...` |
 | Output file missing, for a `rejects` or a `passes` case | `<label>: its output is missing` |
 | Wrong expected message; forbidden message present; passing case fails; violation accepted | The label, the reason and the guard's output |
 | A worker killed with SIGKILL or SIGTERM, exiting early with 0 or 1, or all returning at once | Every case without a result, and the worker when its status is non-zero |
@@ -211,24 +223,26 @@ faults: 41 of 41 behaved as expected
 | Emptied loop; skipped case; extra case; nothing queued | `N checks ran, expected 535 (EXPECTED_CHECKS)` |
 | A fixture edit that matches nothing | `fixture: '...' not found in ...` |
 
-The output faults use a guard that also reports the forbidden message, and the status faults one that accepts a violation, so a fault that slipped through would be a false pass. The controls: an unchanged copy passes, and so does a guard whose every output ends with NUL bytes, a non-UTF-8 byte, a carriage return and blank lines.
+The output cuts use a guard that also reports the forbidden message, the status faults one that accepts a violation, and the swaps two cases whose expected messages are exchanged (on its own, that exchange fails both). So a fault that slipped through would be a false pass. The controls: an unchanged copy passes, and so does a guard whose every output ends with NUL bytes, a non-UTF-8 byte, a carriage return and blank lines.
+
+Run against the code of review round 2 (`c695860`), the three misfiling probes, both NUL report probes and both added-byte probes each ended `535 passed, 0 failed`.
 
 In the first session, a "passing case fails" injection passed: it added a `.env` file, which the fixture's `.gitignore` hides from the guard. With `wrangler.toml` instead, it failed as it should.
 
 Other checks:
 
-- **Interrupts** (repeated after the fix): Ctrl-C (INT to the process group), and TERM, HUP or INT, while cases run and while fixtures are built: when the suite has exited, none of its processes remain and no temporary directory is left. A signal to the parent alone stops the workers but not the guard runs already started, which finish on their own. With the real guard that takes under a second; a guard that hung would stay.
+- **Interrupts** (repeated after each fix): Ctrl-C (INT to the process group), and TERM, HUP or INT, while cases run and while fixtures are built: when the suite has exited, none of its processes remain and no temporary directory is left. A signal to the parent alone stops the workers but not the guard runs already started, which finish on their own. With the real guard that takes under a second; a guard that hung would stay.
 - **`EXIT` trap:** logged from a scratch copy, it runs once, in the parent. Workers don't run it.
 - **Determinism:** five clean runs gave byte-identical output, and so did a repeated run with a worker exiting early. Runs where a process is killed by a signal also hold Bash's own `Killed` line, which names a process ID.
 
 ### `ci-local`
 
-`TMPDIR=/tmp scripts/ci-local` on the Mac, base `origin/main` at `b3b9bc8`, head `6e94b22` (the last change to code; later commits change only task records):
+`TMPDIR=/tmp scripts/ci-local` on the Mac, base `origin/main` at `201887d`, head `bd214e9` (the last change to code; later commits change only task records):
 
 ```text
 deploy-guard.test: running 533 cases, 8 at a time (14 CPUs)
 deploy-guard.test: 535 passed, 0 failed
-== summary (head 6e94b2212a79ed2c8bbe2cbf50247c5fffcd8ae5) ==
+== summary (head bd214e95149053b446e8625539a93a8efee73aab) ==
 PASS  1 lint (default bash)
 PASS  2 tests (default bash)
 N/A  3 lint and tests (/bin/bash 3.x)
@@ -331,12 +345,12 @@ Output on the Mac:
 ```text
 deploy-guard.test: running 533 cases, 8 at a time (14 CPUs)
 deploy-guard.test: 535 passed, 0 failed
-TMPDIR=/tmp bash scripts/deploy-guard.test.sh  102.96s user 255.03s system 633% cpu 56.544 total
+TMPDIR=/tmp bash scripts/deploy-guard.test.sh  108.05s user 271.76s system 631% cpu 1:00.15 total
 ```
 
 ## Limitations and follow-ups
 
-- **More CPU time:** locally the new suite uses about 350 to 360 CPU-seconds (102 to 103 user, 248 to 255 system) against about 240 before (79, 160). It is much faster in wall time, but the gain depends on the machine having several CPUs. With one CPU it would be no faster.
+- **More CPU time:** locally the new suite uses about 350 to 380 CPU-seconds (102 to 108 user, 248 to 272 system) against about 240 before (79, 160). It is much faster in wall time, but the gain depends on the machine having several CPUs. With one CPU it would be no faster.
 - All fixtures now exist on disk at once (505 small repositories) until the suite ends.
 - Follow-up: cut processes in `check_deploy_workflow` and `check_time_budget`, about half of each guard run. This would also speed the guard in `deploy.yml`, though only by a fraction of a second there.
 - Follow-up: add cases for the eight surviving defects above, starting with `infra-guard-ignored`.
