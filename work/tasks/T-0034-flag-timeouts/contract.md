@@ -1,7 +1,7 @@
 ---
 id: T-0034
 title: Stop short PostHog delays from switching updating off, and prove updating on the live site
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
