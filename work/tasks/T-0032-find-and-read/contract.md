@@ -1,7 +1,7 @@
 ---
 id: T-0032
 title: Let an agent find and read a published page by its link or ID
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
