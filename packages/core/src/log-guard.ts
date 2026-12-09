@@ -33,23 +33,38 @@ for (let on: object | null = console; on && on !== Object.prototype; on = Object
 export type LogEvent = "publish" | "revise" | "error";
 /** Where a failure was caught. Chosen by the call site, never read from the error. */
 export type ErrorClass = "api_request" | "view_request" | "view_resolve";
+/** Every flag the code reads, so that a flag's name can be logged. */
+export type FlagKey = "spectral-example" | "spectral-revise";
+/** Why PostHog gave no complete answer. */
+export type FlagFailure = "timeout" | "network" | "status" | "quota" | "errors" | "malformed" | "missing";
 
 /**
 /**
- * Prints `{event, status, errorClass?}` if the record holds exactly that, with
- * values from the closed sets; otherwise nothing. Checked here, at write time,
- * and the line is built from the checked values. (Not covered: code that patches
- * JSON.stringify or a prototype's toJSON, which workerd uses to ship every log
- * line, can still change the bytes.)
+ * Prints `{event, status, errorClass?}`, or `{event: "flag", flag, reason}`, if
+ * the record holds exactly that, with values from the closed sets; otherwise
+ * nothing. Checked here, at write time, and the line is built from the checked
+ * values. (Not covered: code that patches JSON.stringify or a prototype's toJSON,
+ * which workerd uses to ship every log line, can still change the bytes.)
  */
 export function writeRecord(record: unknown): void {
   if (typeof record !== "object" || record === null) return;
+  // Each is read once: a getter cannot answer the check and the print differently.
+  const { event, status, errorClass, flag, reason } = record as Record<string, unknown>;
+  const second = event === "flag" ? "flag" : "status";
+  const third = event === "flag" ? "reason" : "errorClass";
   const keys = ownKeys(record);
   for (let i = 0; i < keys.length; i++) {
-    if (keys[i] !== "event" && keys[i] !== "status" && keys[i] !== "errorClass") return;
+    if (keys[i] !== "event" && keys[i] !== second && keys[i] !== third) return;
   }
-  // Each is read once: a getter cannot answer the check and the print differently.
-  const { event, status, errorClass } = record as Record<string, unknown>;
+  if (event === "flag") {
+    if (flag !== "spectral-example" && flag !== "spectral-revise") return;
+    if (
+      reason !== "timeout" && reason !== "network" && reason !== "status" && reason !== "quota" &&
+      reason !== "errors" && reason !== "malformed" && reason !== "missing"
+    ) return;
+    original.log('{"event":"flag","flag":"' + flag + '","reason":"' + reason + '"}');
+    return;
+  }
   if (event !== "publish" && event !== "revise" && event !== "error") return;
   if (typeof status !== "number" || !isInteger(status) || status < 100 || status > 599) return;
   let line = '{"event":"' + event + '","status":' + status;

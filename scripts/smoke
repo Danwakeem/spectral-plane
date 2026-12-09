@@ -491,20 +491,52 @@ sdk_missing "sdk encoded path" "/_sdk/%40ui-sdk/web%400.1.0-beta.23/browser/web.
 sdk_missing "sdk unknown file" /_sdk/unknown.js
 
 # --- updating a page at the same link (R-0005 Task B) ---
-# Only the page this run published is changed. The one answer passed over is
-# "switched off" to the first update, so that PostHog being down cannot undo a
-# deploy. Once that update has worked, every later step must.
-switched_off='.error.code == "not_found" and .error.message == "updating pages is switched off right now"'
+# Only the page this run published is changed. A step answered exactly "switched
+# off" wrote nothing, so it is sent again: one slow answer from PostHog is not a
+# flag that is off. Every other answer is judged at once. The one thing passed
+# over is a first update still off after that, so that PostHog being down cannot
+# undo a deploy. Once that update has worked, every later step must.
+switched_off='{"error":{"code":"not_found","message":"updating pages is switched off right now"}}'
+attempts=5
 revised_html="<!doctype html><html><head><meta charset=utf-8>$share</head><body><p>smoke revised é</p></body></html>"
 printf '%s' "$revised_html" >"$tmp/want-revised"
 update="{\"baseVersion\":1,\"html\":\"$revised_html\"}"
 # saved VERSION: this artifact's VERSION is saved, newest and shown.
 saved() { echo ".artifactId == \"$id\" and .version == $1 and .currentVersion == $1 and .live == true"; }
-# revise LABEL BODY
-revise() { request "$1" yes "/v1/artifacts/$id/versions" "${json[@]}" -X POST --data "$2"; }
+# is_off FILE RESULT: FILE is one JSON document in which RESULT (a jq filter) is
+# the whole "switched off" answer and nothing more.
+is_off() {
+  jq -es --argjson off "$switched_off" 'length == 1 and (.[0] | '"$2"') == $off' "$1" >/dev/null 2>&1
+}
+# over_http LABEL BODY, over_mcp LABEL ARGUMENTS: one revision. Sets $off.
+over_http() {
+  request "$1" yes "/v1/artifacts/$id/versions" "${json[@]}" -X POST --data "$2"
+  off=no
+  if [ "$status" = 404 ] && is_off "$tmp/body" .; then off=yes; fi
+}
+over_mcp() {
+  request "$1" yes /mcp "${mcp[@]}" --data "$(mcp_call revise_artifact "$2")"
+  mcp_body
+  off=no
+  if [ "$status" = 200 ] &&
+    is_off "$tmp/mcp" 'select((has("error") | not) and .result.isError == true) | .result.structuredContent'; then
+    off=yes
+  fi
+}
+# revise over_http|over_mcp LABEL BODY
+revise() {
+  local attempt=1
+  "$@"
+  while [ "$off" = yes ] && [ "$attempt" -lt "$attempts" ]; do
+    sleep "$(in_seconds "$retry_ms")"
+    attempt=$((attempt + 1))
+    "$@"
+  done
+  [ "$attempt" -eq 1 ] || echo "smoke: $2: $attempt attempts"
+}
 
-revise "revise: update" "$update"
-if [ "$status" = 404 ] && jq -e "$switched_off" "$tmp/body" >/dev/null 2>&1; then
+revise over_http "revise: update" "$update"
+if [ "$off" = yes ]; then
   echo "smoke: revise: OFF, not checked"
 else
   want "revise: update" 201
@@ -512,16 +544,14 @@ else
   view_request "revise: view the same link" "$http_path"
   judge_artifact "revise: view the same link" "$tmp/want-revised"
 
-  revise "revise: conflict" "{\"baseVersion\":1,\"html\":\"$mcp_html\"}"
+  revise over_http "revise: conflict" "{\"baseVersion\":1,\"html\":\"$mcp_html\"}"
   want "revise: conflict" 409
   check "revise: conflict" '.error.code == "conflict"'
-  revise "revise: repeat" "$update"
+  revise over_http "revise: repeat" "$update"
   want "revise: repeat" 201
   check "revise: repeat" "$(saved 2)"
 
-  request "revise: restore" yes /mcp "${mcp[@]}" \
-    --data "$(mcp_call revise_artifact "{\"artifactId\":\"$id\",\"baseVersion\":2,\"fromVersion\":1}")"
-  mcp_body
+  revise over_mcp "revise: restore" "{\"artifactId\":\"$id\",\"baseVersion\":2,\"fromVersion\":1}"
   want "revise: restore" 200
   check "revise: restore" "$mcp_result | $(saved 3)" "$tmp/mcp"
   view_request "revise: view after restore" "$http_path"

@@ -64,13 +64,18 @@ function smoke(urls, env = {}) {
   });
 }
 
-/** Passes requests on to one Worker, letting `mutate` alter each response. */
-async function proxy(target, mutate) {
+/**
+ * Passes requests on to one Worker, letting `mutate` alter each response.
+ * A request `answer` gives a reply to never reaches the Worker.
+ */
+async function proxy(target, mutate, answer = () => undefined) {
   const drop = ["host", "connection", "content-length", "transfer-encoding", "keep-alive"];
   const keep = (entries) => Object.fromEntries(entries.filter(([name]) => !drop.includes(name)));
   const server = createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
+    const own = answer(request, Buffer.concat(chunks).toString());
+    if (own) return response.writeHead(own.status, { "content-type": "application/json" }).end(own.body);
     const upstream = await fetch(target + request.url, {
       method: request.method,
       headers: keep(Object.entries(request.headers)),
@@ -85,8 +90,8 @@ async function proxy(target, mutate) {
 }
 
 /** Runs smoke through proxies that alter API (`api`) and viewer (`view`) responses. */
-async function smokeAgainst({ api = () => {}, view = () => {} }, env = {}) {
-  const proxies = { api: await proxy(workers.urls.api, api), view: await proxy(workers.urls.view, view) };
+async function smokeAgainst({ api = () => {}, view = () => {}, answer }, env = {}) {
+  const proxies = { api: await proxy(workers.urls.api, api, answer), view: await proxy(workers.urls.view, view) };
   try {
     return await smoke({ api: proxies.api.url, view: proxies.view.url }, env);
   } finally {
@@ -816,11 +821,11 @@ describe("scripts/smoke updates its page at the same link", () => {
     ["the flag is on for guests only", posthog(() => false, [], (id) => id === "guest")],
     ["the flag does not exist", () => Response.json({ flags: {}, errorsWhileComputingFlags: false })],
     ["PostHog is down", () => new Response("down", { status: 503 })],
-  ])("says it checked nothing, tries once and passes when %s", async (_name, outbound) => {
+  ])("says it checked nothing, after 5 attempts, and passes when %s", async (_name, outbound) => {
     const instance = await startWorkers({ outbound, production: true });
     try {
       const { code, output } = await smoke(instance.urls);
-      expect(reviseLines(output)).toEqual([OFF]);
+      expect(reviseLines(output)).toEqual(["smoke: revise: update: 5 attempts", OFF]);
       expect(output).toContain("smoke: PASS");
       expect(code).toBe(0);
       expect(await instance.db.prepare("SELECT MAX(version) AS n FROM versions").first("n")).toBe(1);
@@ -829,11 +834,6 @@ describe("scripts/smoke updates its page at the same link", () => {
     }
   });
 
-  const switchedOff = (r) =>
-    Object.assign(r, {
-      status: 404,
-      body: '{"error":{"code":"not_found","message":"updating pages is switched off right now"}}',
-    });
   const edit = (from, to) => (r) => (r.body = r.body.replace(from, to));
   const status = (code) => (r) => (r.status = code);
   /** Alters the nth revision over HTTP: the update, the conflict, the repeat. */
@@ -851,23 +851,122 @@ describe("scripts/smoke updates its page at the same link", () => {
   it.each([
     ["no update route", revision(0, (r) => Object.assign(r, { status: 404, body: '{"error":{"code":"not_found","message":"no such route"}}' })), "revise: update: status 404"],
     ["a 404 for the update that does not say switched off", revision(0, status(404)), "revise: update: status 404"],
-    ["switched off with another status", revision(0, (r) => (switchedOff(r), (r.status = 503))), "revise: update: status 503"],
     ["a failing update", revision(0, status(500)), "revise: update: status 500"],
     ["an update of another artifact", revision(0, edit(/"artifactId":"[^"]+"/, '"artifactId":"x"')), "revise: update: unexpected response body"],
     ["an update that is not current", revision(0, edit('"currentVersion":2', '"currentVersion":3')), "revise: update: unexpected response body"],
     ["an update that is not shown", revision(0, edit('"live":true', '"live":false')), "revise: update: unexpected response body"],
     ["a link that still shows the old page", view("smoke revised", (b) => b.replace("smoke revised", "smoke http")), "revise: view the same link: body differs"],
-    ["switched off after the update worked", revision(1, switchedOff), "revise: conflict: status 404"],
     ["a stale update that is saved", revision(1, status(201)), "revise: conflict: status 201"],
     ["a refusal that is not a conflict", revision(1, edit('"code":"conflict"', '"code":"invalid_request"')), "revise: conflict: unexpected response body"],
-    ["switched off for the repeat", revision(2, switchedOff), "revise: repeat: status 404"],
     ["a repeat that is a conflict", revision(2, status(409)), "revise: repeat: status 409"],
     ["a repeat that adds a version", revision(2, edit('"version":2', '"version":3')), "revise: repeat: unexpected response body"],
-    ["switched off for the restore", restore(edit('"isError":false', '"isError":true')), "revise: restore: unexpected response body"],
+    ["a failing restore", restore(edit('"isError":false', '"isError":true')), "revise: restore: unexpected response body"],
     ["a restore of the wrong number", restore(edit('"version":3', '"version":2')), "revise: restore: unexpected response body"],
     ["a version too many", history(edit('"versions":[', '"versions":[{"version":4},')), "revise: history: unexpected response body"],
   ])("fails on %s", async (_name, mutations, message) => {
     await expectFailure(mutations, `smoke: FAIL: ${message}`);
+  });
+
+  // "Switched off" as each adapter says it. The stand-in answers for the API, so
+  // that, like the real refusal, it saves nothing.
+  const REFUSAL = { error: { code: "not_found", message: "updating pages is switched off right now" } };
+  const rpc = (result) => ({ status: 200, body: `data: ${JSON.stringify({ jsonrpc: "2.0", id: 1, ...result })}\n` });
+  const HTTP_OFF = { status: 404, body: JSON.stringify(REFUSAL) };
+  const MCP_OFF = rpc({ result: { isError: true, structuredContent: REFUSAL } });
+  /** The update steps in the order smoke sends them: three over HTTP, then one over MCP. */
+  const SENT = ["update", "conflict", "repeat", "restore"];
+
+  /**
+   * Gives `reply` in place of the first `times` sendings of `step`. Counts what
+   * each step sent, and checks that a step sends the same request every time.
+   */
+  function refusing(step, times, reply = step === "restore" ? MCP_OFF : HTTP_OFF) {
+    const seen = { count: 0, at: [], bodies: new Set(), versions: [] };
+    let current = 0;
+    let given = 0;
+    let previous;
+    seen.answer = (request, body) => {
+      const viaMcp = request.url === "/mcp" && body.includes('"revise_artifact"');
+      if (!viaMcp && !isRevision(request)) return undefined;
+      // A new step begins with another request than the one before.
+      if (previous !== undefined && body !== previous) current++;
+      previous = body;
+      if (SENT[current] !== step) return undefined;
+      seen.count++;
+      seen.at.push(Date.now());
+      seen.bodies.add(body);
+      return given++ < times ? reply : undefined;
+    };
+    seen.api = (r, q) => {
+      if (q.method === "GET" && r.body.includes('"versions"')) {
+        seen.versions = JSON.parse(r.body).versions.map((v) => v.version);
+      }
+    };
+    return seen;
+  }
+
+  it.each(SENT)("runs every check when %s is switched off 4 times, and adds no version", async (step) => {
+    const seen = refusing(step, 4);
+    const { code, output } = await smokeAgainst(seen);
+    const attempts = `smoke: revise: ${step}: 5 attempts`;
+    expect(reviseLines(output).filter((line) => line !== attempts)).toEqual(STEPS);
+    expect(reviseLines(output)).toContain(attempts);
+    expect(output).toContain("smoke: PASS");
+    expect(code).toBe(0);
+    expect([seen.count, seen.bodies.size]).toEqual([5, 1]);
+    expect(seen.versions).toEqual([3, 2, 1]);
+  });
+
+  it("pauses between attempts, prints how many it took, and passes an unchecked first update", async () => {
+    const seen = refusing("update", Infinity);
+    const { code, output } = await smokeAgainst(seen, { SMOKE_RETRY_SECONDS: "0.2" });
+    expect(reviseLines(output)).toEqual(["smoke: revise: update: 5 attempts", OFF]);
+    expect(output).toContain("smoke: PASS");
+    expect(code).toBe(0);
+    expect(seen.count).toBe(5);
+    expect(seen.at.at(-1) - seen.at[0]).toBeGreaterThanOrEqual(800);
+  });
+
+  it.each([
+    ["conflict", "revise: conflict: status 404"],
+    ["repeat", "revise: repeat: status 404"],
+    ["restore", "revise: restore: unexpected response body"],
+  ])("fails when %s stays switched off", async (step, message) => {
+    const seen = refusing(step, Infinity);
+    await expectFailure(seen, `smoke: FAIL: ${message}`);
+    expect(seen.count).toBe(5);
+  });
+
+  const body = (value, status = 404) => ({ status, body: JSON.stringify(value) });
+  it.each([
+    ["switched off with another status", "update", body(REFUSAL, 503), "revise: update: status 503"],
+    ["another message", "update", body({ error: { code: "not_found", message: "no such artifact" } }), "revise: update: status 404"],
+    ["another code", "update", body({ error: { ...REFUSAL.error, code: "invalid_request" } }), "revise: update: status 404"],
+    ["a field more", "update", body({ ...REFUSAL, live: true }), "revise: update: status 404"],
+    ["two documents", "update", { status: 404, body: HTTP_OFF.body.repeat(2) }, "revise: update: status 404"],
+    ["a conflict", "update", body({ error: { code: "conflict", message: "moved on" } }, 409), "revise: update: status 409"],
+    ["an internal error", "repeat", body({ error: { code: "internal", message: "internal error" } }, 500), "revise: repeat: status 500"],
+    ["another MCP tool error", "restore", rpc({ result: { isError: true, structuredContent: { error: { code: "not_found", message: "no such version" } } } }), "revise: restore: unexpected response body"],
+    ["a JSON-RPC error beside the refusal", "restore", rpc({ error: { code: 1 }, result: { isError: true, structuredContent: REFUSAL } }), "revise: restore: unexpected response body"],
+    ["the refusal not marked an error", "restore", rpc({ result: { isError: false, structuredContent: REFUSAL } }), "revise: restore: unexpected response body"],
+  ])("judges %s at once", async (_name, step, reply, message) => {
+    const seen = refusing(step, 1, reply);
+    await expectFailure(seen, `smoke: FAIL: ${message}`);
+    expect(seen.count).toBe(1);
+  });
+
+  it("rides out a PostHog that fails 4 lookups in a row", async () => {
+    let lookups = 0;
+    const answers = posthog(() => false);
+    const flapping = async (request) => {
+      const { flag_keys_to_evaluate: keys } = await request.clone().json();
+      return keys[0] === "spectral-revise" && lookups++ < 4 ? new Response("down", { status: 503 }) : answers(request);
+    };
+    await withWorker(flapping, async (urls) => {
+      const { code, output } = await smoke(urls);
+      expect(reviseLines(output)).toEqual(["smoke: revise: update: 5 attempts", ...STEPS]);
+      expect(code).toBe(0);
+    });
   });
 
   it("fails when the link still shows the update after the restore", async () => {

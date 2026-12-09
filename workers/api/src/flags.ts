@@ -12,15 +12,13 @@ import {
   type ResolutionDetails,
 } from "@openfeature/server-sdk";
 import type { AgentPrincipal } from "@spectral/core";
+import { logFlagFailure, type FlagFailure, type FlagKey } from "@spectral/core/log";
 import type { Env } from "./env";
 
 export const FLAGS_URL = "https://us.i.posthog.com/flags?v=2";
 /** A cached value is never reused this long after it was requested (per isolate). */
 export const FLAG_TTL_MS = 30_000;
-export const FLAG_TIMEOUT_MS = 300;
-
-/** All flags are `spectral-` keys in the shared PostHog project (FDN-016). */
-export type FlagKey = `spectral-${string}`;
+export const FLAG_TIMEOUT_MS = 1_000;
 
 const failed = <T>(value: T, errorCode: ErrorCode): ResolutionDetails<T> => ({
   value,
@@ -58,8 +56,16 @@ export class PostHogFlagsProvider implements Provider {
       return { value: cached.value, reason: StandardResolutionReasons.CACHED };
     }
 
+    // Every lookup that ends without a complete answer says why, and nothing else.
+    const unanswered = (reason: FlagFailure, errorCode = ErrorCode.GENERAL) => {
+      logFlagFailure(flagKey as FlagKey, reason);
+      return failed(defaultValue, errorCode);
+    };
+    // Covers the response body too.
+    const signal = AbortSignal.timeout(FLAG_TIMEOUT_MS);
+    let response: Response | undefined;
     try {
-      const response = await fetch(FLAGS_URL, {
+      response = await fetch(FLAGS_URL, {
         method: "POST",
         redirect: "manual",
         headers: { "Content-Type": "application/json" },
@@ -72,12 +78,11 @@ export class PostHogFlagsProvider implements Provider {
           flag_keys_to_evaluate: [flagKey],
           geoip_disable: true,
         }),
-        // Covers the response body too.
-        signal: AbortSignal.timeout(FLAG_TIMEOUT_MS),
+        signal,
       });
       if (!response.ok) {
         await response.body?.cancel();
-        return failed(defaultValue, ErrorCode.GENERAL);
+        return unanswered("status");
       }
       const body = await response.json<{
         flags: Record<string, { enabled?: unknown }>;
@@ -85,16 +90,16 @@ export class PostHogFlagsProvider implements Provider {
         quotaLimited?: unknown;
       }>();
       // Either of these makes the whole response untrusted.
-      if (body.quotaLimited !== undefined) return failed(defaultValue, ErrorCode.GENERAL);
-      if (body.errorsWhileComputingFlags !== false) return failed(defaultValue, ErrorCode.GENERAL);
-      if (!Object.hasOwn(body.flags, flagKey)) return failed(defaultValue, ErrorCode.FLAG_NOT_FOUND);
+      if (body.quotaLimited !== undefined) return unanswered("quota");
+      if (body.errorsWhileComputingFlags !== false) return unanswered("errors");
+      if (!Object.hasOwn(body.flags, flagKey)) return unanswered("missing", ErrorCode.FLAG_NOT_FOUND);
       const value = body.flags[flagKey]?.enabled;
-      if (typeof value !== "boolean") return failed(defaultValue, ErrorCode.PARSE_ERROR);
+      if (typeof value !== "boolean") return unanswered("malformed", ErrorCode.PARSE_ERROR);
       this.#cache.set(cacheKey, { value, requestedAt });
       return { value, reason: StandardResolutionReasons.TARGETING_MATCH };
     } catch {
-      // Timeout, network error or a body that is not the expected JSON.
-      return failed(defaultValue, ErrorCode.GENERAL);
+      // Timeout, network error or a body that is not the expected JSON. The error itself is not logged.
+      return unanswered(signal.aborted ? "timeout" : response ? "malformed" : "network");
     }
   }
 
@@ -127,6 +132,8 @@ let client: Client | undefined;
 export function resetFlags(): void {
   client = undefined;
 }
+
+export type { FlagKey };
 
 /** Whether a flag is on for this caller. Never throws; off whenever in doubt. */
 export async function isFlagEnabled(env: Env, flagKey: FlagKey, principal: AgentPrincipal | null): Promise<boolean> {

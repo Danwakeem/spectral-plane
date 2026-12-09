@@ -79,7 +79,7 @@ Note that `scripts/vendor-sdk` **removes** the previous version. Before the firs
 
 ## Logging
 
-Both Workers log only through `logEvent` in `packages/core/src/log.ts`. A line holds nothing but an event (`publish`, `error`), an HTTP status and, for errors, a class naming where it was caught (`view_request`, `view_resolve`, `api_request`). `view_resolve` means the API failed to resolve a link: its `ViewResolver` passes the viewer a fixed error, never the original.
+Both Workers log only through `packages/core/src/log.ts`. A line holds nothing but an event (`publish`, `revise`, `error`), an HTTP status and, for errors, a class naming where it was caught (`view_request`, `view_resolve`, `api_request`). The one other line is the API's `flag` event, which names a flag and why its lookup failed ([Feature flags](../api/README.md#feature-flags)). `view_resolve` means the API failed to resolve a link: its `ViewResolver` passes the viewer a fixed error, never the original.
 
 **The control is at run time** (`packages/core/src/log-guard.ts`):
 

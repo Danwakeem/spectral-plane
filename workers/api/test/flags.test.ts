@@ -29,9 +29,25 @@ const on: Stub = () => answer({ [FLAG]: true, [OTHER]: true, [REVISE]: true });
 const off: Stub = () => answer({ [FLAG]: false, [REVISE]: false });
 const unavailable: Stub = () => Promise.reject(new TypeError("network error"));
 const quota: Stub = () => answer({ [FLAG]: true, [REVISE]: true }, { quotaLimited: ["feature_flags"] });
+/** Brings the current lookup's deadline forward, so that no failure case waits it out. */
+let expire: (() => void) | undefined;
 /** Never answers; ends only when the caller's signal aborts, as a real fetch does. */
 const hang: Stub = (_url, init) =>
-  new Promise((_resolve, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason)));
+  new Promise((_resolve, reject) => {
+    init.signal!.addEventListener("abort", () => reject(init.signal!.reason));
+    expire?.();
+  });
+/** Answers "on" after `ms`, unless the caller gives up first. */
+const slow =
+  (ms: number): Stub =>
+  (_url, init) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => resolve(on(_url, init)), ms);
+      init.signal!.addEventListener("abort", () => {
+        clearTimeout(timer);
+        reject(init.signal!.reason);
+      });
+    });
 
 const FAILURES: [string, Stub, ErrorCode?][] = [
   ["a timeout", hang],
@@ -64,6 +80,12 @@ beforeEach(() => {
   resetFlags();
   sent = [];
   stub = off;
+  expire = undefined;
+  vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+    const deadline = new AbortController();
+    expire = () => deadline.abort(new DOMException("timed out", "TimeoutError"));
+    return deadline.signal;
+  });
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     sent.push({ url: String(input), init: init! });
     return stub(String(input), init!);
@@ -106,15 +128,6 @@ describe("fail closed (criterion 1)", () => {
     expect([await f.value(FLAG), await f.value(OTHER)]).toEqual([false, false]);
     stub = on;
     expect([await f.value(FLAG), await f.value(OTHER)]).toEqual([true, true]);
-  });
-
-  it("gives up after 300 ms", async () => {
-    stub = hang;
-    const started = Date.now();
-    expect(await flags().value()).toBe(false);
-    const elapsed = Date.now() - started;
-    expect(elapsed).toBeGreaterThanOrEqual(250);
-    expect(elapsed).toBeLessThan(1500);
   });
 
   it("asks nothing and stays off without a project token", async () => {
@@ -172,13 +185,13 @@ describe("PostHogFlagsProvider", () => {
     expect(sent).toHaveLength(0);
   });
 
-  it("bounds the whole request with a signal of exactly 300 ms", async () => {
+  it("bounds the whole request with a signal of exactly 1,000 ms", async () => {
     const controller = new AbortController();
     const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
     stub = hang;
     const pending = provider().resolveBooleanEvaluation(FLAG, false, context);
     await vi.waitFor(() => expect(sent).toHaveLength(1));
-    expect(timeout.mock.calls).toEqual([[300]]);
+    expect(timeout.mock.calls).toEqual([[1000]]);
     expect(sent[0]!.init.signal).toBe(controller.signal);
     controller.abort();
     expect(await pending).toMatchObject({ value: false, reason: "ERROR" });
@@ -477,6 +490,27 @@ describe("updating pages is behind spectral-revise", () => {
     stub = on;
     expect((await update(await target(), "not-a-key")).status).toBe(401);
     expect(sent).toHaveLength(0);
+  });
+
+  // Real time and the real deadline: the two cases the 1,000 ms limit is about.
+  it("uses an answer that takes 500 ms, which 300 ms would have refused", async () => {
+    vi.mocked(AbortSignal.timeout).mockRestore();
+    const artifactId = await target();
+    stub = slow(500);
+    expect((await update(artifactId)).status).toBe(201);
+  });
+
+  it("gives up on an answer that takes longer than 1,000 ms, and writes nothing", async () => {
+    vi.mocked(AbortSignal.timeout).mockRestore();
+    const artifactId = await target();
+    const before = await written();
+    stub = slow(5000);
+    const started = Date.now();
+    const response = await update(artifactId);
+    expect([response.status, await response.json()]).toEqual([404, SWITCHED_OFF]);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(950);
+    expect(Date.now() - started).toBeLessThan(4000);
+    expect(await written()).toEqual(before);
   });
 
   it("does not stop finding or reading", async () => {
