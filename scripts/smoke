@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Smoke test of the deployed spectral-api and of spectral-view at
-# https://speck.page (R-0003 §3.4, Tasks A, B and D; R-0005 Task A). The log never
+# https://speck.page (R-0003 §3.4, Tasks A, B and D; R-0005 Tasks A and B). The log never
 # contains a response body, a view URL, a link id or the publish key.
 #
 # Env: E2E_PUBLISH_KEY, and either WRANGLER_OUTPUT_FILE_PATH (written by the
@@ -489,5 +489,47 @@ sdk_missing() {
 # Asset serving alone redirects the literal path to this encoded one.
 sdk_missing "sdk encoded path" "/_sdk/%40ui-sdk/web%400.1.0-beta.23/browser/web.js"
 sdk_missing "sdk unknown file" /_sdk/unknown.js
+
+# --- updating a page at the same link (R-0005 Task B) ---
+# Only the page this run published is changed. The one answer passed over is
+# "switched off" to the first update, so that PostHog being down cannot undo a
+# deploy. Once that update has worked, every later step must.
+switched_off='.error.code == "not_found" and .error.message == "updating pages is switched off right now"'
+revised_html="<!doctype html><html><head><meta charset=utf-8>$share</head><body><p>smoke revised é</p></body></html>"
+printf '%s' "$revised_html" >"$tmp/want-revised"
+update="{\"baseVersion\":1,\"html\":\"$revised_html\"}"
+# saved VERSION: this artifact's VERSION is saved, newest and shown.
+saved() { echo ".artifactId == \"$id\" and .version == $1 and .currentVersion == $1 and .live == true"; }
+# revise LABEL BODY
+revise() { request "$1" yes "/v1/artifacts/$id/versions" "${json[@]}" -X POST --data "$2"; }
+
+revise "revise: update" "$update"
+if [ "$status" = 404 ] && jq -e "$switched_off" "$tmp/body" >/dev/null 2>&1; then
+  echo "smoke: revise: OFF, not checked"
+else
+  want "revise: update" 201
+  check "revise: update" "$(saved 2)"
+  view_request "revise: view the same link" "$http_path"
+  judge_artifact "revise: view the same link" "$tmp/want-revised"
+
+  revise "revise: conflict" "{\"baseVersion\":1,\"html\":\"$mcp_html\"}"
+  want "revise: conflict" 409
+  check "revise: conflict" '.error.code == "conflict"'
+  revise "revise: repeat" "$update"
+  want "revise: repeat" 201
+  check "revise: repeat" "$(saved 2)"
+
+  request "revise: restore" yes /mcp "${mcp[@]}" \
+    --data "$(mcp_call revise_artifact "{\"artifactId\":\"$id\",\"baseVersion\":2,\"fromVersion\":1}")"
+  mcp_body
+  want "revise: restore" 200
+  check "revise: restore" "$mcp_result | $(saved 3)" "$tmp/mcp"
+  view_request "revise: view after restore" "$http_path"
+  judge_artifact "revise: view after restore" "$tmp/want-http"
+  # Three versions: the conflict and the repeat added none.
+  request "revise: history" yes "/v1/artifacts/$id"
+  want "revise: history" 200
+  check "revise: history" '.version == 3 and (.versions | map(.version)) == [3, 2, 1]'
+fi
 
 echo "smoke: PASS"

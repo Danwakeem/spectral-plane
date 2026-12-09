@@ -76,6 +76,38 @@ describe("log-guard", () => {
     }
   });
 
+  it("logs a revision as its status alone, over both adapters, and refusals not at all", async () => {
+    const workers = await startWorkers({
+      outbound: () => Response.json({ flags: { "spectral-revise": { enabled: true } }, errorsWhileComputingFlags: false }),
+    });
+    try {
+      const linkId = await workers.publish(`${META}<p>x</p>`);
+      const artifactId = await workers.db.prepare("SELECT id FROM artifacts").first("id");
+      const headers = {
+        Authorization: `Bearer ${KEY}`,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      };
+      const post = (path, body) => fetch(workers.urls.api + path, { method: "POST", headers, body: JSON.stringify(body) });
+      const html = `${META}<p>https://speck.page/a/${linkId}</p>`;
+      const update = (baseVersion) => post(`/v1/artifacts/${artifactId}/versions`, { baseVersion, html, title: linkId });
+      const restore = { name: "revise_artifact", arguments: { artifactId, baseVersion: 2, fromVersion: 1 } };
+
+      const statuses = [(await update(1)).status, (await update(7)).status];
+      await (await post("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: restore })).text();
+
+      await settle();
+      expect(statuses).toEqual([201, 409]);
+      expect(lines(workers.output())).toEqual([
+        'log {"event":"publish","status":201}',
+        'log {"event":"revise","status":201}',
+        'log {"event":"revise","status":200}',
+      ]);
+    } finally {
+      await workers.dispose();
+    }
+  });
+
   it("prints a record of closed-set values only, checked at write time", async () => {
     const workers = await startWorkers({
       apiScript: await bundleSource(`

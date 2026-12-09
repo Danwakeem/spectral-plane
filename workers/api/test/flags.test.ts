@@ -14,6 +14,7 @@ import { call, env, headers, httpPublish, KEY, META, migrate, tool } from "./hel
 type Stub = (url: string, init: RequestInit) => Response | Promise<Response>;
 
 const FLAG = "spectral-example";
+const REVISE = "spectral-revise";
 /** What /healthz answers with every flag off. */
 const healthy = () => ({ status: "ok", version: env.CF_VERSION_METADATA!.id });
 const OTHER = "spectral-other";
@@ -24,10 +25,10 @@ const answer = (enabled: Record<string, boolean>, extra: object = {}) =>
     ...extra,
   });
 
-const on: Stub = () => answer({ [FLAG]: true, [OTHER]: true });
-const off: Stub = () => answer({ [FLAG]: false });
+const on: Stub = () => answer({ [FLAG]: true, [OTHER]: true, [REVISE]: true });
+const off: Stub = () => answer({ [FLAG]: false, [REVISE]: false });
 const unavailable: Stub = () => Promise.reject(new TypeError("network error"));
-const quota: Stub = () => answer({ [FLAG]: true }, { quotaLimited: ["feature_flags"] });
+const quota: Stub = () => answer({ [FLAG]: true, [REVISE]: true }, { quotaLimited: ["feature_flags"] });
 /** Never answers; ends only when the caller's signal aborts, as a real fetch does. */
 const hang: Stub = (_url, init) =>
   new Promise((_resolve, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason)));
@@ -332,6 +333,14 @@ describe("flags cannot change security or authorization (criterion 3, API)", () 
     return { status: response.status, headers: Object.fromEntries(response.headers), body };
   }
 
+  const postVersion = (artifactId: string, key: string | null) =>
+    call(`/v1/artifacts/${artifactId}/versions`, {
+      method: "POST",
+      headers: headers(key, { "Content-Type": "application/json" }),
+      body: JSON.stringify({ baseVersion: 1, html: `${META}<p>y</p>` }),
+    });
+  const UNKNOWN_ID = "00000000-0000-7000-8000-000000000000";
+
   async function observe(artifactId: string) {
     const publish = { title: "t", html: `${META}<p>x</p>` };
     const get = async (path: string, key: string | null) => snapshot(await call(path, { headers: headers(key) }));
@@ -348,6 +357,9 @@ describe("flags cannot change security or authorization (criterion 3, API)", () 
       getUnknown: await get("/v1/artifacts/00000000-0000-7000-8000-000000000000", KEY),
       unknownLink: await get("/a/abcdefghijklmnopqrstuvwxyz", null),
       mcpNoKey: refusal,
+      reviseNoKey: await snapshot(await postVersion(artifactId, null)),
+      reviseBadKey: await snapshot(await postVersion(artifactId, "not-a-key")),
+      mcpReviseNoKey: await tool("revise_artifact", { artifactId, baseVersion: 1, fromVersion: 1 }, null),
     };
   }
 
@@ -368,6 +380,108 @@ describe("flags cannot change security or authorization (criterion 3, API)", () 
     expect(
       [baseline.publishNoKey, baseline.publishBadKey, baseline.getNoKey, baseline.publish, baseline.get, baseline.getUnknown, baseline.unknownLink].map((r) => r.status),
     ).toEqual([401, 401, 401, 201, 200, 404, 404]);
+    expect([baseline.reviseNoKey.status, baseline.reviseBadKey.status]).toEqual([401, 401]);
     for (const state of ["on", "unavailable", "quota"]) expect(observed[state], state).toEqual(baseline);
+  });
+
+  // The flag's own subject: it may refuse a permitted caller, and nothing else.
+  it("never lets a key revise what it may not, and keeps unknown and not permitted alike", async () => {
+    const publish = async (key: string) =>
+      ((await (await httpPublish({ title: "t", html: `${META}<p>x</p>` }, key)).json()) as { artifactId: string })
+        .artifactId;
+    const mine = await publish(KEY);
+    const e2e = await publish("e2e-publish-key");
+    const before = await written();
+    for (const [state, behaviour] of Object.entries({ on, off, unavailable, quota })) {
+      resetFlags();
+      stub = behaviour;
+      for (const [artifactId, key] of [
+        [e2e, KEY],
+        [mine, "e2e-publish-key"],
+      ] as const) {
+        const refused = await snapshot(await postVersion(artifactId, key));
+        expect(refused.status, state).toBe(404);
+        expect(refused, state).toEqual(await snapshot(await postVersion(UNKNOWN_ID, key)));
+        const input = { baseVersion: 1, fromVersion: 1 };
+        expect(await tool("revise_artifact", { artifactId, ...input }, key), state).toEqual(
+          await tool("revise_artifact", { artifactId: UNKNOWN_ID, ...input }, key),
+        );
+      }
+      expect(await written(), state).toEqual(before);
+    }
+  });
+});
+
+/** Every row and file there is. */
+async function written() {
+  const all = async (sql: string) => (await env.DB.prepare(sql).all()).results;
+  return {
+    artifacts: await all("SELECT * FROM artifacts ORDER BY id"),
+    versions: await all("SELECT * FROM versions ORDER BY artifact_id, version"),
+    links: await all("SELECT * FROM links ORDER BY link_hash"),
+    files: (await env.ARTIFACTS.list()).objects.map((o) => `${o.key} ${o.etag}`),
+  };
+}
+
+describe("updating pages is behind spectral-revise", () => {
+  const SWITCHED_OFF = { error: { code: "not_found", message: "updating pages is switched off right now" } };
+
+  async function target() {
+    const response = await httpPublish({ title: "t", html: `${META}<p>x</p>` });
+    return ((await response.json()) as { artifactId: string }).artifactId;
+  }
+  const update = (artifactId: string, key = KEY) =>
+    call(`/v1/artifacts/${artifactId}/versions`, {
+      method: "POST",
+      headers: headers(key, { "Content-Type": "application/json" }),
+      body: JSON.stringify({ baseVersion: 1, html: `${META}<p>y</p>` }),
+    });
+
+  it.each([["off", off], ["missing", () => answer({ [FLAG]: true })] as [string, Stub], ...FAILURES])(
+    "writes nothing and says so on %s",
+    async (_name, failure) => {
+      const artifactId = await target();
+      const before = await written();
+      stub = failure as Stub;
+
+      const response = await update(artifactId);
+      expect([response.status, await response.json()]).toEqual([404, SWITCHED_OFF]);
+      for (const input of [{ baseVersion: 1, html: `${META}<p>y</p>` }, { baseVersion: 1, fromVersion: 1 }]) {
+        const result = await tool("revise_artifact", { artifactId, ...input });
+        expect([result.isError, result.structuredContent]).toEqual([true, SWITCHED_OFF]);
+      }
+      expect(await written()).toEqual(before);
+    },
+  );
+
+  it("is asked for the caller's label, and on for e2e only refuses everyone else", async () => {
+    const asked: unknown[] = [];
+    stub = (_url, init) => {
+      const { distinct_id, flag_keys_to_evaluate } = JSON.parse(init.body as string);
+      asked.push([distinct_id, flag_keys_to_evaluate]);
+      return answer({ [REVISE]: distinct_id === "e2e" });
+    };
+    const mine = await target();
+    expect((await update(mine)).status).toBe(404);
+    const e2e = (
+      (await (await httpPublish({ title: "t", html: META }, "e2e-publish-key")).json()) as { artifactId: string }
+    ).artifactId;
+    expect((await update(e2e, "e2e-publish-key")).status).toBe(201);
+    expect(asked).toEqual([
+      ["agent:test", [REVISE]],
+      ["e2e", [REVISE]],
+    ]);
+  });
+
+  it("is not asked about a caller without a valid key", async () => {
+    stub = on;
+    expect((await update(await target(), "not-a-key")).status).toBe(401);
+    expect(sent).toHaveLength(0);
+  });
+
+  it("does not stop finding or reading", async () => {
+    const artifactId = await target();
+    stub = unavailable;
+    expect((await call(`/v1/artifacts/${artifactId}/versions/1`, { headers: headers(KEY) })).status).toBe(200);
   });
 });

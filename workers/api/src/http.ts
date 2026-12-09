@@ -10,11 +10,13 @@ import { logEvent } from "@spectral/core/log";
 import { context, principalOf, readBody } from "./context";
 import type { Env } from "./env";
 import { isFlagEnabled } from "./flags";
+import { revise } from "./revise";
 
 const STATUS: Record<ErrorCode, number> = {
   invalid_request: 400,
   unauthorized: 401,
   not_found: 404,
+  conflict: 409,
   too_large: 413,
 };
 
@@ -71,6 +73,19 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
     const ctx = await context(request, env);
     const body = await readInput(request);
     return body ? respond(await getArtifact(body.input, ctx)) : tooLarge();
+  }
+
+  const revised = /^\/v1\/artifacts\/([^/]+)\/versions$/.exec(pathname)?.[1];
+  if (request.method === "POST" && revised) {
+    const ctx = await context(request, env);
+    const body = await readInput(request);
+    if (!body) return tooLarge();
+    // The address names the artifact; nothing in the body can name another.
+    const fields = typeof body.input === "object" && body.input !== null ? body.input : {};
+    const result = await revise({ ...fields, artifactId: revised }, ctx, env);
+    if (!result.ok) return errorResponse(result.error);
+    logEvent("revise", 201);
+    return json(result.value, 201);
   }
 
   const [, artifactId, version] = /^\/v1\/artifacts\/([^/]+)(?:\/versions\/([^/]+))?$/.exec(pathname) ?? [];

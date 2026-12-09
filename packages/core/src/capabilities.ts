@@ -8,7 +8,7 @@ export const MAX_HTML_BYTES = 1_048_576;
 export const MAX_TITLE_CODE_POINTS = 200;
 export const MAX_LISTED_VERSIONS = 100;
 
-export type ErrorCode = "unauthorized" | "invalid_request" | "too_large" | "not_found";
+export type ErrorCode = "unauthorized" | "invalid_request" | "too_large" | "not_found" | "conflict";
 export interface CapabilityError {
   code: ErrorCode;
   message: string;
@@ -20,8 +20,10 @@ export interface Context {
   principal: AgentPrincipal | null;
   store: ArtifactStore;
 }
-export interface PublishContext extends Context {
+export interface ReviseContext extends Context {
   now: Date;
+}
+export interface PublishContext extends ReviseContext {
   viewBase: URL;
 }
 
@@ -32,6 +34,15 @@ export interface Published {
   viewUrl: string;
 }
 export type ArtifactMeta = ArtifactRecord;
+export interface Revised {
+  artifactId: string;
+  /** The version this request saved, now or the first time it was sent. */
+  version: number;
+  /** The artifact's newest version now. */
+  currentVersion: number;
+  /** False while the link is revoked: the version is saved but not shown. */
+  live: boolean;
+}
 export interface ArtifactContent {
   artifactId: string;
   version: number;
@@ -48,6 +59,9 @@ const fail = (code: ErrorCode, message: string): Result<never> => ({ ok: false, 
 const unauthorized = () => fail("unauthorized", "a valid publish key is required");
 // One answer for unknown, malformed and not permitted, so that none tells the others apart.
 const noSuchArtifact = () => fail("not_found", "no such artifact");
+const noSuchVersion = () => fail("not_found", "no such version");
+const isVersion = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 
 /**
  * Who may act on an artifact (R-0005 §4): any key on any artifact, except that
@@ -62,20 +76,22 @@ function field(input: unknown, name: string): unknown {
     : undefined;
 }
 
-export async function publishArtifact(input: unknown, ctx: PublishContext): Promise<Result<Published>> {
-  if (!ctx.principal) return unauthorized();
-
-  const rawTitle = field(input, "title");
-  const html = field(input, "html");
+/** The title as it is stored, or why it is refused. */
+function titleOf(raw: unknown): Result<string> {
   // Lone surrogates cannot be stored byte-for-byte as UTF-8, so they are refused.
-  if (typeof rawTitle !== "string" || !rawTitle.isWellFormed()) {
+  if (typeof raw !== "string" || !raw.isWellFormed()) {
     return fail("invalid_request", "title must be a string");
   }
-  const title = rawTitle.trim();
-  const titleLength = [...title].length;
-  if (titleLength === 0 || titleLength > MAX_TITLE_CODE_POINTS) {
+  const title = raw.trim();
+  const length = [...title].length;
+  if (length === 0 || length > MAX_TITLE_CODE_POINTS) {
     return fail("invalid_request", `title must be 1 to ${MAX_TITLE_CODE_POINTS} characters`);
   }
+  return { ok: true, value: title };
+}
+
+/** The bytes of a page new html may become, or why it is refused. */
+async function htmlBytesOf(html: unknown): Promise<Result<Uint8Array>> {
   if (typeof html !== "string" || html === "" || !html.isWellFormed()) {
     return fail("invalid_request", "html must be a non-empty string");
   }
@@ -111,13 +127,23 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
   }
 
   const unshareable = await shareMetadataRefusal(html);
-  if (unshareable) return fail("invalid_request", unshareable);
+  return unshareable ? fail("invalid_request", unshareable) : { ok: true, value: bytes };
+}
+
+export async function publishArtifact(input: unknown, ctx: PublishContext): Promise<Result<Published>> {
+  if (!ctx.principal) return unauthorized();
+
+  const title = titleOf(field(input, "title"));
+  if (!title.ok) return title;
+  const checked = await htmlBytesOf(field(input, "html"));
+  if (!checked.ok) return checked;
+  const bytes = checked.value;
 
   const artifactId = uuidv7(ctx.now);
   const linkId = newLinkId();
   await ctx.store.create({
     artifactId,
-    title,
+    title: title.value,
     version: 1,
     createdAt: ctx.now.toISOString(),
     createdBy: ctx.principal.label,
@@ -172,16 +198,97 @@ export async function readArtifact(input: unknown, ctx: Context): Promise<Result
   const artifactId = field(input, "artifactId");
   const version = field(input, "version");
   if (typeof artifactId !== "string") return fail("invalid_request", "artifactId must be a string");
-  if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1) {
+  if (!isVersion(version)) {
     return fail("invalid_request", "version must be a whole number, 1 or more");
   }
-  const createdBy = ARTIFACT_ID.test(artifactId) ? await ctx.store.creatorOf(artifactId) : null;
-  if (createdBy === null || !mayActOn(ctx.principal, createdBy)) return noSuchArtifact();
+  const state = ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId) : null;
+  if (!state || !mayActOn(ctx.principal, state.createdBy)) return noSuchArtifact();
   const stored = await ctx.store.readVersion(artifactId, version);
-  if (!stored) return fail("not_found", "no such version");
+  if (!stored) return noSuchVersion();
   // ignoreBOM keeps a leading byte order mark; the default would drop it.
   const html = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.html);
   return { ok: true, value: { artifactId, version, title: stored.title, html } };
+}
+
+/**
+ * Saves a new version of an artifact (R-0005 §3), from new `html` or by
+ * restoring `fromVersion` (§5.2). `baseVersion` is the version the caller read:
+ * the update is saved only if the artifact is still at it.
+ */
+export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promise<Result<Revised>> {
+  if (!ctx.principal) return unauthorized();
+  const artifactId = field(input, "artifactId");
+  const base = field(input, "baseVersion");
+  const html = field(input, "html");
+  const fromVersion = field(input, "fromVersion");
+  const rawTitle = field(input, "title");
+
+  if (typeof artifactId !== "string") return fail("invalid_request", "artifactId must be a string");
+  if (!isVersion(base)) {
+    return fail("invalid_request", "baseVersion must be a whole number, 1 or more: the version you read");
+  }
+  if ((html === undefined) === (fromVersion === undefined)) {
+    return fail("invalid_request", "give exactly one of html or fromVersion");
+  }
+  if (fromVersion !== undefined && !isVersion(fromVersion)) {
+    return fail("invalid_request", "fromVersion must be a whole number, 1 or more");
+  }
+  const title = rawTitle === undefined ? null : titleOf(rawTitle);
+  if (title && !title.ok) return title;
+  // A restored page was accepted once, and may predate a rule, so it is not checked again.
+  const checked = html === undefined ? null : await htmlBytesOf(html);
+  if (checked && !checked.ok) return checked;
+
+  const state = ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId) : null;
+  if (!state || !mayActOn(ctx.principal, state.createdBy)) return noSuchArtifact();
+
+  const source = fromVersion === undefined ? null : await ctx.store.versionOf(artifactId, fromVersion);
+  if (fromVersion !== undefined && !source) return noSuchVersion();
+  const content = checked
+    ? { sha256: await sha256Hex(checked.value), bytes: checked.value.byteLength }
+    : { sha256: source!.sha256, bytes: source!.bytes };
+  // null keeps the artifact's title.
+  const newTitle = title?.value ?? source?.title ?? null;
+
+  const saved = async (): Promise<Result<Revised>> => {
+    // Asked after the write: both describe the artifact as it is now.
+    const now = await ctx.store.stateOf(artifactId);
+    if (!now) return noSuchArtifact();
+    const { currentVersion, live } = now;
+    return { ok: true, value: { artifactId, version: base + 1, currentVersion, live } };
+  };
+
+  // This read only saves work; addVersion decides.
+  if (state.currentVersion === base) {
+    if (source && !(await ctx.store.hasFile(source.key))) return noSuchVersion();
+    // The file first, so that no row ever points at nothing. A restore shares its source's file.
+    const key = source ? source.key : await ctx.store.putFile(artifactId, base + 1, checked!.value);
+    const added = await ctx.store.addVersion({
+      artifactId,
+      baseVersion: base,
+      key,
+      ...content,
+      title: newTitle,
+      createdAt: ctx.now.toISOString(),
+      createdBy: ctx.principal.label,
+    });
+    // Refused, the new file stays: after an unclear failure it cannot be known to be unused (§3.3).
+    if (added) return saved();
+  }
+
+  // The artifact has moved on. If it was this very request that moved it, say so again (§3.4).
+  const next = await ctx.store.versionOf(artifactId, base + 1);
+  if (next && next.sha256 === content.sha256 && next.createdBy === ctx.principal.label) {
+    const expected = newTitle ?? (await ctx.store.versionOf(artifactId, base))?.title;
+    if (next.title === expected) return saved();
+  }
+  const now = await ctx.store.stateOf(artifactId);
+  if (!now) return noSuchArtifact();
+  const at = now.currentVersion;
+  return fail(
+    "conflict",
+    `the page is at version ${at}, not ${base}. Read version ${at}, redo your change on it, and send baseVersion ${at}.`,
+  );
 }
 
 /**

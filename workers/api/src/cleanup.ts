@@ -6,7 +6,8 @@ const EXPIRED = "SELECT id FROM artifacts WHERE created_by = 'e2e' AND created_a
 /** Deletes smoke-test artifacts (created_by = 'e2e') older than 24 hours (R-0003 §3.5). */
 export async function deleteExpiredE2e(env: Env, now: Date): Promise<void> {
   const cutoff = new Date(now.getTime() - MAX_AGE_MS).toISOString();
-  const { results } = await env.DB.prepare(`SELECT r2_key FROM versions WHERE artifact_id IN (${EXPIRED})`)
+  // DISTINCT: a restored version shares its source's file.
+  const { results } = await env.DB.prepare(`SELECT DISTINCT r2_key FROM versions WHERE artifact_id IN (${EXPIRED})`)
     .bind(cutoff)
     .all<{ r2_key: string }>();
   // Blobs first: if the rows then fail to delete, the next run finds them again.
