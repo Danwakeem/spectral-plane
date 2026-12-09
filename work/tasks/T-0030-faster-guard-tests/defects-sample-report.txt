@@ -1,0 +1,110 @@
+== control: CONTROL ok; exit old=0 new=0
+== header-unchecked: VALID; exit old=1 new=1
+  old: another environment: guard passed a violation
+  old: no environment: guard passed a violation
+  old: extra trigger   workflow_dispatch:: guard passed a violation
+  old: extra trigger   pull_request:: guard passed a violation
+  old: extra trigger   schedule: [{cron: "0 0 * * *"}]: guard passed a violation
+  old: another branch: guard passed a violation
+  old: tag trigger: guard passed a violation
+  old: cancelling concurrency: guard passed a violation
+  old: no concurrency: guard passed a violation
+  old: masking default shell: guard passed a violation
+  old: job continue-on-error: guard passed a violation
+  old: job limit 37 differs from the required header: guard passed a violation
+  also failed by the new suite: job limit 37 is within budget
+== budget-ignores-rollback: VALID; exit old=1 new=1
+  old: job limit 36: output lacks 'time budget: steps through smoke plus rollback cap 35 min, plus 2 min margin, exceeds the job's 36 min'
+  old: job limit 35: output lacks 'time budget: steps through smoke plus rollback cap 35 min, plus 2 min margin, exceeds the job's 35 min'
+  old: job limit 20: output lacks 'time budget: steps through smoke plus rollback cap 35 min, plus 2 min margin, exceeds the job's 20 min'
+  old: a step cap that breaks the budget: output lacks 'time budget: steps through smoke plus rollback cap 39 min'
+  old: a rollback cap that breaks the budget: output lacks 'time budget: steps through smoke plus rollback cap 39 min'
+== budget-misfires-at-37: VALID; exit old=1 new=1
+  old: job limit 37 is within budget
+== workflow-run-allowed: VALID; exit old=1 new=1
+  old: workflow_run: guard passed a violation
+== second-document-allowed: VALID; exit old=1 new=1
+  old: workers/api/wrangler.jsonc with a second document: output lacks 'workers/api/wrangler.jsonc: must be plain JSON, exactly one object'
+  old: workers/api/wrangler.jsonc with a second document: output lacks 'workers/api/wrangler.jsonc: must be plain JSON, exactly one object'
+  old: workers/api/wrangler.jsonc with a second document: output lacks 'workers/api/wrangler.jsonc: must be plain JSON, exactly one object'
+  old: workers/api/wrangler.jsonc with a second document: output lacks 'workers/api/wrangler.jsonc: must be plain JSON, exactly one object'
+  old: workers/view/wrangler.jsonc with a second document: output lacks 'workers/view/wrangler.jsonc: must be plain JSON, exactly one object'
+  old: workers/view/wrangler.jsonc with a second document: output lacks 'workers/view/wrangler.jsonc: must be plain JSON, exactly one object'
+  old: workers/view/wrangler.jsonc with a second document: output lacks 'workers/view/wrangler.jsonc: must be plain JSON, exactly one object'
+  old: workers/view/wrangler.jsonc with a second document: output lacks 'workers/view/wrangler.jsonc: must be plain JSON, exactly one object'
+  old: another config with a second document: guard passed a violation
+== unlisted-config-allowed: VALID; exit old=1 new=1
+  old: config outside the repository: guard passed a violation
+  old: ignored selected config: guard passed a violation
+== header-use-unchecked: VALID; exit old=1 new=1
+  old: defined or taken from elsewhere: export function withSecurityHeaders() {}: guard passed a violation
+  old: defined or taken from elsewhere: export const h = { withSecurityHeaders() {} };: guard passed a violation
+  old: defined or taken from elsewhere: export const
+  old: defined or taken from elsewhere: import { withSecurityHeaders } from "./elsewhere";: guard passed a violation
+== first-import-unchecked: VALID; exit old=1 new=1
+  old: workers/api/src/index.ts without the guard: guard passed a violation
+  old: workers/api/src/index.ts with code before the guard: import { x } from "./x";: guard passed a violation
+  old: workers/api/src/index.ts with code before the guard: export * from "./x";: guard passed a violation
+  old: workers/api/src/index.ts with code before the guard: const x = 1;: guard passed a violation
+  old: workers/api/src/index.ts with code before the guard: /*
+  old: workers/api/src/index.ts with the guard commented out: guard passed a violation
+  old: no workers/api/src/index.ts: guard passed a violation
+  old: workers/view/src/index.ts without the guard: guard passed a violation
+  old: workers/view/src/index.ts with code before the guard: import { x } from "./x";: guard passed a violation
+  old: workers/view/src/index.ts with code before the guard: export * from "./x";: guard passed a violation
+  old: workers/view/src/index.ts with code before the guard: const x = 1;: guard passed a violation
+  old: workers/view/src/index.ts with code before the guard: /*
+  old: workers/view/src/index.ts with the guard commented out: guard passed a violation
+  old: no workers/view/src/index.ts: guard passed a violation
+== asset-headers-unchecked: VALID; exit old=1 new=1
+  old: no _headers: guard passed a violation
+  old: _headers: no ACAO: guard passed a violation
+  old: _headers: no sandbox: guard passed a violation
+  old: _headers: a looser sandbox: guard passed a violation
+  old: _headers: a looser default-src: guard passed a violation
+  old: _headers: no CORP: guard passed a violation
+  old: _headers: no nosniff: guard passed a violation
+  old: _headers: another cache lifetime: guard passed a violation
+  old: _headers: a wider path: guard passed a violation
+  old: _headers: an extra header: guard passed a violation
+  old: _headers: ACAO on /a/*: guard passed a violation
+  old: _headers: a detach rule: guard passed a violation
+  old: _headers: an extra blank line: guard passed a violation
+== origin-prefix-only: VALID; exit old=1 new=1
+  old: viewer only = "https://speck.page\n": guard passed a violation
+  old: API only = "https://speck.page\n": guard passed a violation
+  old: both, viewer = "https://speck.page\n": guard passed a violation
+  old: both, API = "https://speck.page\n": guard passed a violation
+  old: viewer only = "https://speck.page\r\n": guard passed a violation
+  old: API only = "https://speck.page\r\n": guard passed a violation
+  old: both, viewer = "https://speck.page\r\n": guard passed a violation
+  old: both, API = "https://speck.page\r\n": guard passed a violation
+  old: viewer only = "https://speck.page ": guard passed a violation
+  old: API only = "https://speck.page ": guard passed a violation
+  old: both, viewer = "https://speck.page ": guard passed a violation
+  old: both, API = "https://speck.page ": guard passed a violation
+  old: viewer only = "https://speck.page\t": guard passed a violation
+  old: API only = "https://speck.page\t": guard passed a violation
+  old: both, viewer = "https://speck.page\t": guard passed a violation
+  old: both, API = "https://speck.page\t": guard passed a violation
+  old: viewer only = "https://speck.page\nhttps://speck.page": guard passed a violation
+  old: API only = "https://speck.page\nhttps://speck.page": guard passed a violation
+  old: both, viewer = "https://speck.page\nhttps://speck.page": guard passed a violation
+  old: both, API = "https://speck.page\nhttps://speck.page": guard passed a violation
+  old: viewer only = "https://speck.page\u0000": guard passed a violation
+  old: API only = "https://speck.page\u0000": guard passed a violation
+  old: both, viewer = "https://speck.page\u0000": guard passed a violation
+  old: both, API = "https://speck.page\u0000": guard passed a violation
+  old: viewer only = "https://speck.page/": guard passed a violation
+  old: API only = "https://speck.page/": guard passed a violation
+  old: both, viewer = "https://speck.page/": guard passed a violation
+  old: both, API = "https://speck.page/": guard passed a violation
+  old: viewer only = "https://speck.page/a": guard passed a violation
+  old: API only = "https://speck.page/a": guard passed a violation
+  old: both, viewer = "https://speck.page/a": guard passed a violation
+  old: both, API = "https://speck.page/a": guard passed a violation
+  old: viewer only = "https://speck.page:443": guard passed a violation
+  old: API only = "https://speck.page:443": guard passed a violation
+  old: both, viewer = "https://speck.page:443": guard passed a violation
+  old: both, API = "https://speck.page:443": guard passed a violation
+defects: 10 valid, 0 missed, 0 invalid or regressed

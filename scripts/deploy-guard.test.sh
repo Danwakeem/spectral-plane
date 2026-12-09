@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 # Each fixture is a copy of the real workflow and configs with one violation;
 # the guard must pass the copy and fail every violation, naming it.
+#
+# The guard runs take most of the time, so they run in parallel (T-0030). First,
+# in order, each case builds its own fixture and 'passes' or 'rejects' queues
+# it. Then the workers run the guard on the queue and only record what it did.
+# Last, this shell judges every queued case in order: each needs exactly one
+# well-formed result whose checksum matches, and the total must be
+# EXPECTED_CHECKS. This catches results that are lost, damaged or misfiled by
+# accident, not ones forged to be consistent.
 # GitHub expressions are matched literally.
 # shellcheck disable=SC2016
 set -u
@@ -20,6 +28,9 @@ SDK_DIR=$ASSETS/_sdk/@ui-sdk/web@1.0.0
 BS=$(printf '%b' '\0134') # one backslash, for the escape fixtures
 GATE="        if: steps.fresh.outputs.fresh == 'true'"
 ROLLBACK_IF="        if: failure() && steps.deploy_start.outputs.started == 'true'"
+# Raise or lower this with the cases: it fails a run that silently skips some.
+EXPECTED_CHECKS=535
+MAX_WORKERS=8
 
 passed=0
 failed=0
@@ -30,25 +41,36 @@ not_ok() {
   printf '%s\n' "$out" | sed 's/^/    /'
 }
 
-fixture() {
-  rm -rf "$TMP/repo"
-  mkdir -p "$TMP/repo/.github/workflows" "$TMP/repo/workers/api/src" "$TMP/repo/packages/core"
-  cp "$ROOT/$DEPLOY" "$ROOT/$CI" "$TMP/repo/.github/workflows/"
-  cp "$ROOT/$CONFIG" "$TMP/repo/$CONFIG"
-  mkdir -p "$TMP/repo/workers/view/src"
-  cp "$ROOT/$VIEW_CONFIG" "$TMP/repo/$VIEW_CONFIG"
-  cp "$ROOT"/workers/view/src/*.ts "$TMP/repo/workers/view/src/"
+# The unmodified copy, built once; every fixture starts as a copy of it.
+build_template() {
+  local t=$TMP/template
+  mkdir -p "$t/.github/workflows" "$t/workers/api/src" "$t/packages/core"
+  cp "$ROOT/$DEPLOY" "$ROOT/$CI" "$t/.github/workflows/"
+  cp "$ROOT/$CONFIG" "$t/$CONFIG"
+  mkdir -p "$t/workers/view/src"
+  cp "$ROOT/$VIEW_CONFIG" "$t/$VIEW_CONFIG"
+  cp "$ROOT"/workers/view/src/*.ts "$t/workers/view/src/"
   # The real _headers, with a small stand-in for the vendored tree.
-  mkdir -p "$TMP/repo/$SDK_DIR/browser"
-  cp "$ROOT/$ASSETS/_headers" "$TMP/repo/$ASSETS/"
-  echo 'export {};' >"$TMP/repo/$SDK_DIR/browser/web.js"
-  echo licence >"$TMP/repo/$SDK_DIR/LICENSE"
-  echo notice >"$TMP/repo/$SDK_DIR/NOTICE"
-  cp "$ROOT/workers/api/src/index.ts" "$TMP/repo/workers/api/src/"
-  cp "$ROOT/package.json" "$ROOT/.gitignore" "$TMP/repo/"
-  cp "$ROOT/packages/core/package.json" "$TMP/repo/packages/core/"
-  cd "$TMP/repo" || exit 1
-  git init --quiet
+  mkdir -p "$t/$SDK_DIR/browser"
+  cp "$ROOT/$ASSETS/_headers" "$t/$ASSETS/"
+  echo 'export {};' >"$t/$SDK_DIR/browser/web.js"
+  echo licence >"$t/$SDK_DIR/LICENSE"
+  echo notice >"$t/$SDK_DIR/NOTICE"
+  cp "$ROOT/workers/api/src/index.ts" "$t/workers/api/src/"
+  cp "$ROOT/package.json" "$ROOT/.gitignore" "$t/"
+  cp "$ROOT/packages/core/package.json" "$t/packages/core/"
+  git init --quiet "$t"
+}
+build_template || exit 1
+mkdir "$TMP/queued" "$TMP/out" "$TMP/reports" || exit 1
+
+# A new repository for the next case. Earlier ones stay: they have yet to run.
+fixtures=0
+repo=''
+fixture() {
+  fixtures=$((fixtures + 1))
+  repo=$TMP/$fixtures/repo
+  mkdir "$TMP/$fixtures" && cp -R "$TMP/template" "$repo" && cd "$repo" || exit 1
 }
 
 # replace FILE FROM TO: literal replacement of the first match. A fixture that
@@ -67,20 +89,132 @@ add_to_step() { replace "$DEPLOY" "      - id: $1"$'\n' "      - id: $1"$'\n'"$2
 # drop_gate ID: remove the freshness condition from one step.
 drop_gate() { replace "$DEPLOY" "      - id: $1"$'\n'"$GATE"$'\n' "      - id: $1"$'\n'; }
 
-passes() {
-  if out=$("$BASH" "$HERE/deploy-guard" . 2>&1); then passed=$((passed + 1)); else not_ok "$1: should pass"; fi
+kinds=()
+labels=()
+entries=()
+wanted=()
+unwanted=()
+# The guard runs later, on the fixture as it is now. Leaving it keeps later
+# commands from changing a queued case.
+queue() { # queue KIND LABEL [MESSAGE [ABSENT]]
+  kinds+=("$1")
+  labels+=("$2")
+  entries+=("${#entries[@]}:$repo") # unique, also when cases share a fixture
+  wanted+=("${3-}")
+  unwanted+=("${4-}")
+  cd "$TMP/queued" || exit 1
 }
 
-# rejects LABEL MESSAGE: the guard fails and says MESSAGE.
-rejects() {
-  if out=$("$BASH" "$HERE/deploy-guard" . 2>&1); then
-    not_ok "$1: guard passed a violation"
-    return
+passes() { queue passes "$1"; }
+
+# rejects LABEL MESSAGE [ABSENT]: the guard fails, says MESSAGE and not ABSENT.
+rejects() { queue rejects "$@"; }
+
+# checksum STATUS ENTRY <OUTPUT: what a worker records about the queue entry it
+# ran, and the parent recomputes for the case it judges, so that a result filed
+# under another case does not match.
+checksum() { { printf '%s\n%s\n' "$1" "$2"; cat; } | cksum; }
+
+# run_worker N: every workers-th case from N. It judges nothing. 125 means the
+# guard was never started. Its record is 'INDEX STATUS CRC SIZE'.
+run_worker() {
+  local i entry status output
+  for ((i = $1; i < ${#labels[@]}; i += workers)); do
+    entry=${entries[i]}
+    output=$({ cd "${entry#*:}" || exit 125; exec "$BASH" "$HERE/deploy-guard" .; } 2>&1)
+    status=$?
+    printf '%s' "$output" >"$TMP/out/$i"
+    echo "$i $status $(printf '%s' "$output" | checksum "$status" "$entry")" >>"$TMP/reports/$1"
+  done
+}
+
+# An exit status from 0 to 124: the guard ran to its own end.
+COMPLETED='^([0-9]|[1-9][0-9]|1[01][0-9]|12[0-4])$'
+
+# judge I STATUS: the verdict on one case. STATUS is compared only as text, so
+# no failed comparison can lead to a pass.
+judge() {
+  local label=${labels[$1]} want=${wanted[$1]} absent=${unwanted[$1]}
+  if [[ ! $2 =~ $COMPLETED ]]; then
+    not_ok "$label: the guard did not run to completion (exit $2)"
+  elif [ "${kinds[$1]}" = passes ]; then
+    if [ "$2" = 0 ]; then passed=$((passed + 1)); else not_ok "$label: should pass"; fi
+  elif [ "$2" = 0 ]; then
+    not_ok "$label: guard passed a violation"
+  elif [[ $out != *"$want"* ]]; then
+    not_ok "$label: output lacks '$want'"
+  elif [[ -n $absent && $out == *"$absent"* ]]; then
+    not_ok "$label: output has '$absent'"
+  else
+    passed=$((passed + 1))
   fi
-  case $out in
-    *"$2"*) passed=$((passed + 1)) ;;
-    *) not_ok "$1: output lacks '$2'" ;;
-  esac
+}
+
+run_queued() {
+  local cpus w i status line report pids=() reports=() statuses=() sums=()
+  # A whole record: a case number, an exit status from 0 to 255 and cksum's two
+  # numbers, none zero-padded.
+  local number='(0|[1-9][0-9]{0,9})'
+  local record="^(0|[1-9][0-9]{0,3}) ([0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]) ($number $number)\$"
+  cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null)
+  [[ $cpus =~ ^[1-9][0-9]{0,3}$ ]] || cpus=1
+  workers=$((cpus < MAX_WORKERS ? cpus : MAX_WORKERS))
+  echo "deploy-guard.test: running ${#labels[@]} cases, $workers at a time ($cpus CPUs)"
+  trap 'kill "${pids[@]}" 2>/dev/null; exit 130' HUP INT TERM
+  for ((w = 0; w < workers; w++)); do
+    run_worker "$w" &
+    pids+=("$!")
+  done
+  for w in "${!pids[@]}"; do
+    wait "${pids[w]}"
+    status=$?
+    out=''
+    [ "$status" -eq 0 ] || not_ok "worker $w stopped early (exit $status)"
+  done
+  trap - HUP INT TERM
+
+  for w in "${!pids[@]}"; do
+    report=$TMP/reports/$w
+    [ -f "$report" ] || continue
+    # As bytes first: 'read' drops NULs, and a cut record has no newline.
+    out=''
+    # shellcheck disable=SC2094 # both sides only read the report
+    if ! LC_ALL=C tr -cd '0-9 \n' <"$report" | cmp -s - "$report"; then
+      not_ok "worker $w's report has bytes that no record has"
+      continue
+    elif [ -s "$report" ] && ! [ "$(tail -c 1 "$report" | wc -l)" -eq 1 ]; then
+      not_ok "worker $w left an unfinished record"
+      continue
+    fi
+    while IFS= read -r line; do
+      if [[ $line =~ $record ]]; then
+        i=${BASH_REMATCH[1]}
+        reports[i]=$((${reports[i]-0} + 1))
+        statuses[i]=${BASH_REMATCH[2]}
+        sums[i]=${BASH_REMATCH[3]}
+      else
+        out=$line
+        not_ok "worker $w wrote a malformed record"
+      fi
+    done <"$report"
+  done
+  for i in "${!reports[@]}"; do
+    out=''
+    [ -n "${labels[i]+set}" ] || not_ok "a result for case $i, which does not exist"
+  done
+  for i in "${!labels[@]}"; do
+    out=''
+    [ ! -f "$TMP/out/$i" ] || out=$(<"$TMP/out/$i")
+    if [ "${reports[i]-0}" != 1 ]; then
+      not_ok "${labels[i]}: ${reports[i]-0} results, expected 1"
+    elif [ ! -f "$TMP/out/$i" ]; then
+      not_ok "${labels[i]}: its output is missing"
+    elif [ "$(checksum "${statuses[i]}" "${entries[i]}" <"$TMP/out/$i")" != "${sums[i]}" ]; then
+      not_ok "${labels[i]}: its result differs from what the worker recorded, or is another case's"
+    else
+      judge "$i" "${statuses[i]}"
+    fi
+  done
 }
 
 fixture
@@ -422,7 +556,7 @@ fixture
 dev_script "--config workers/api/nope.jsonc"
 rejects "missing selected config" "does not exist"
 fixture
-cp "$CONFIG" "$TMP/outside.jsonc"
+cp "$CONFIG" ../outside.jsonc
 dev_script "--config ../outside.jsonc"
 rejects "config outside the repository" "not a repository file"
 fixture
@@ -469,10 +603,7 @@ done
 fixture
 replace "$DEPLOY" '    timeout-minutes: 40' '    timeout-minutes: 37'
 rejects "job limit 37 differs from the required header" "differ from the required header"
-case $out in
-  *"time budget"*) not_ok "job limit 37 is within budget" ;;
-  *) passed=$((passed + 1)) ;;
-esac
+rejects "job limit 37 is within budget" "differ from the required header" "time budget"
 fixture
 replace "$DEPLOY" $'        timeout-minutes: 5\n        run: npm ci' $'        timeout-minutes: 9\n        run: npm ci'
 rejects "a step cap that breaks the budget" "time budget: steps through smoke plus rollback cap 39 min"
@@ -798,6 +929,12 @@ else
   not_ok "deploy-guard and smoke name the same origin"
 fi
 
+run_queued
+
 cd "$ROOT" || exit 1
+if [ $((passed + failed)) -ne "$EXPECTED_CHECKS" ]; then
+  out=''
+  not_ok "$((passed + failed)) checks ran, expected $EXPECTED_CHECKS (EXPECTED_CHECKS)"
+fi
 echo "deploy-guard.test: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

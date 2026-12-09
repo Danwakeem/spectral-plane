@@ -1,0 +1,46 @@
+== control: CONTROL ok; exit old=0 new=0
+== step-definition-unchecked: VALID; exit old=1 new=1
+  old: masked rollback: guard passed a violation
+  old: rollback targets: run: scripts/deploy-rollback rollback api=workers/api/wrangler.jsonc: guard passed a violation
+  old: rollback targets: run: scripts/deploy-rollback rollback view=workers/view/wrangler.jsonc: guard passed a violation
+  old: rollback targets: run: scripts/deploy-rollback rollback api=workers/api/wrangler.jsonc view=workers/view/wrangler.jsonc: guard passed a violation
+  old: rollback without API_VERSION: guard passed a violation
+  old: rollback without VIEW_VERSION: guard passed a violation
+  old: view rolled back to the api's version: guard passed a violation
+  old: record: run: scripts/deploy-rollback record api=workers/api/wrangler.jsonc: guard passed a violation
+  old: record: run: scripts/deploy-rollback record view=workers/view/wrangler.jsonc: guard passed a violation
+  old: record: run: scripts/deploy-rollback record api=workers/api/wrangler.jsonc view=workers/view/wrangler.jsonc || true: guard passed a violation
+  old: deploy without:           npx --no-install wrangler deploy --config workers/api/wrangler.jsonc: guard passed a violation
+  old: deploy without:           npx --no-install wrangler deploy --config workers/view/wrangler.jsonc: guard passed a violation
+  old: viewer deployed before the api it binds to: guard passed a violation
+  old: ignored status:           npx --no-install wrangler deploy --config workers/api/wrangler.jsonc | tee log: guard passed a violation
+  old: ignored status:           if npx --no-install wrangler deploy --config workers/api/wrangler.jsonc; then echo; fi: output lacks 'step 'deploy' differs'
+  old: custom shell on deploy: guard passed a violation
+  old: token exposed to npm ci: guard passed a violation
+== budget-misfires-at-37: VALID; exit old=1 new=1
+  old: job limit 37 is within budget
+== name-prefix-unchecked: VALID; exit old=1 new=1
+  old: unprefixed "name": "spectral-api": guard passed a violation
+  old: wrangler.json with name: guard passed a violation
+  old: wrangler.jsonc with name: guard passed a violation
+  old: workers/view/wrangler.jsonc with name: output lacks 'workers/view/wrangler.jsonc: name lacks the spectral- prefix'
+  old: experiments/a/b/c/wrangler.json with name: guard passed a violation
+  old: script --config workers/api/local.jsonc with name: guard passed a violation
+  old: script --config=workers/api/local.jsonc with name: guard passed a violation
+  old: script -c workers/api/local.jsonc with name: guard passed a violation
+  old: script -cworkers/api/local.jsonc with name: guard passed a violation
+  old: script -c=workers/api/local.jsonc with name: guard passed a violation
+  old: script --config workers/api/wrangler.jsonc --config workers/api/local.jsonc with name: guard passed a violation
+  old: script --port 1 -c workers/api/local.jsonc with name: guard passed a violation
+  old: path relative to a workspace package: guard passed a violation
+  old: deploy.yml --config workers/api/local.jsonc with name: output lacks 'workers/api/local.jsonc: name lacks the spectral- prefix'
+  old: deploy.yml --config=workers/api/local.jsonc with name: output lacks 'workers/api/local.jsonc: name lacks the spectral- prefix'
+  old: deploy.yml -c workers/api/local.jsonc with name: output lacks 'workers/api/local.jsonc: name lacks the spectral- prefix'
+  old: deploy.yml deploy-rollback target: output lacks 'workers/api/local.jsonc: name lacks'
+== header-allowlist-unchecked: VALID; exit old=1 new=1
+  old: import outside the allowlist: guard passed a violation
+  old: transitive import outside the allowlist: output lacks 'workers/view/src/header-constants.ts: header module closure: './other' is not on the import allowlist'
+  old: transitive re-export outside the allowlist: output lacks 'is not on the import allowlist'
+== asset-symlink-allowed: VALID; exit old=1 new=1
+  old: a symlinked asset: guard passed a violation
+defects: 5 valid, 0 missed, 0 invalid or regressed

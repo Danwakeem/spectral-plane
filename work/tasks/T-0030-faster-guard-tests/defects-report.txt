@@ -1,0 +1,284 @@
+== control: CONTROL ok; exit old=0 new=0
+== tabs-allowed: MISSED by both (an existing gap); exit old=0 new=0
+== header-unchecked: VALID; exit old=1 new=1
+  old: another environment: guard passed a violation
+  old: no environment: guard passed a violation
+  old: extra trigger   workflow_dispatch:: guard passed a violation
+  old: extra trigger   pull_request:: guard passed a violation
+  old: extra trigger   schedule: [{cron: "0 0 * * *"}]: guard passed a violation
+  old: another branch: guard passed a violation
+  old: tag trigger: guard passed a violation
+  old: cancelling concurrency: guard passed a violation
+  old: no concurrency: guard passed a violation
+  old: masking default shell: guard passed a violation
+  old: job continue-on-error: guard passed a violation
+  old: job limit 37 differs from the required header: guard passed a violation
+  also failed by the new suite: job limit 37 is within budget
+== step-order-unchecked: VALID; exit old=1 new=1
+  old: second job: output lacks 'steps must be exactly'
+  old: deploy_start after deploy: guard passed a violation
+  old: extra step: output lacks 'steps must be exactly'
+  old: extra step without id: guard passed a violation
+== smoke-gate-not-required: VALID; exit old=1 new=1
+  old: ungated smoke: output lacks 'step 'smoke' lacks exactly'
+== rollback-condition-unchecked: VALID; exit old=1 new=1
+  old: rollback if failure(): output lacks 'step 'rollback' lacks exactly'
+  old: rollback if always(): output lacks 'step 'rollback' lacks exactly'
+  old: rollback if steps.deploy_start.outputs.started == 'true': output lacks 'step 'rollback' lacks exactly'
+  old: rollback if failure() && steps.deploy.outputs.started == 'true': output lacks 'step 'rollback' lacks exactly'
+  old: rollback if failure() && steps.deploy_start.outputs.started == 'true' && false: output lacks 'step 'rollback' lacks exactly'
+== rollback-command-unchecked: VALID; exit old=1 new=1
+  old: rollback without the script: output lacks 'does not run scripts/deploy-rollback'
+== continue-on-error-allowed: VALID; exit old=1 new=1
+  old: continue-on-error on deploy: output lacks 'step 'deploy' has continue-on-error'
+  old: continue-on-error on smoke: output lacks 'step 'smoke' has continue-on-error'
+  old: continue-on-error on rollback: output lacks 'step 'rollback' has continue-on-error'
+  old: continue-on-error on migrate: output lacks 'step 'migrate' has continue-on-error'
+  old: continue-on-error on checks: output lacks 'step 'checks' has continue-on-error'
+  old: continue-on-error on fresh: output lacks 'step 'fresh' has continue-on-error'
+  old: continue-on-error on record: output lacks 'step 'record' has continue-on-error'
+== failure-fn-allowed: VALID; exit old=1 new=1
+  old: failure() outside rollback: output lacks 'step 'smoke' uses always() or failure()'
+== deploy-start-wrangler-allowed: VALID; exit old=1 new=1
+  old: wrangler in deploy_start: output lacks 'step 'deploy_start' calls wrangler'
+== checkout-pin-unchecked: VALID; exit old=1 new=1
+  old: unpinned checkout: output lacks 'checkout is not pinned to github.sha'
+== or-masking-allowed: VALID; exit old=1 new=1
+  old: masked:           npx --no-install wrangler deploy --config workers/api/wrangler.jsonc: output lacks 'step 'deploy' masks a failure'
+  old: masked:           npx --no-install wrangler deploy --config workers/view/wrangler.jsonc: output lacks 'step 'deploy' masks a failure'
+  old: masked deploy:           npx --no-install wrangler deploy --config workers/api/wrangler.jsonc || true: output lacks 'step 'deploy' masks a failure'
+== step-definition-unchecked: VALID; exit old=1 new=1
+  old: masked rollback: guard passed a violation
+  old: rollback targets: run: scripts/deploy-rollback rollback api=workers/api/wrangler.jsonc: guard passed a violation
+  old: rollback targets: run: scripts/deploy-rollback rollback view=workers/view/wrangler.jsonc: guard passed a violation
+  old: rollback targets: run: scripts/deploy-rollback rollback api=workers/api/wrangler.jsonc view=workers/view/wrangler.jsonc: guard passed a violation
+  old: rollback without API_VERSION: guard passed a violation
+  old: rollback without VIEW_VERSION: guard passed a violation
+  old: view rolled back to the api's version: guard passed a violation
+  old: record: run: scripts/deploy-rollback record api=workers/api/wrangler.jsonc: guard passed a violation
+  old: record: run: scripts/deploy-rollback record view=workers/view/wrangler.jsonc: guard passed a violation
+  old: record: run: scripts/deploy-rollback record api=workers/api/wrangler.jsonc view=workers/view/wrangler.jsonc || true: guard passed a violation
+  old: deploy without:           npx --no-install wrangler deploy --config workers/api/wrangler.jsonc: guard passed a violation
+  old: deploy without:           npx --no-install wrangler deploy --config workers/view/wrangler.jsonc: guard passed a violation
+  old: viewer deployed before the api it binds to: guard passed a violation
+  old: ignored status:           npx --no-install wrangler deploy --config workers/api/wrangler.jsonc | tee log: guard passed a violation
+  old: ignored status:           if npx --no-install wrangler deploy --config workers/api/wrangler.jsonc; then echo; fi: output lacks 'step 'deploy' differs'
+  old: custom shell on deploy: guard passed a violation
+  old: token exposed to npm ci: guard passed a violation
+== budget-no-margin: VALID; exit old=1 new=1
+  old: job limit 36: output lacks 'time budget: steps through smoke plus rollback cap 35 min, plus 2 min margin, exceeds the job's 36 min'
+  old: job limit 35: output lacks 'time budget: steps through smoke plus rollback cap 35 min, plus 2 min margin, exceeds the job's 35 min'
+  old: job limit 20: output lacks 'time budget: steps through smoke plus rollback cap 35 min, plus 2 min margin, exceeds the job's 20 min'
+  old: a step cap that breaks the budget: output lacks 'time budget: steps through smoke plus rollback cap 39 min'
+  old: a rollback cap that breaks the budget: output lacks 'time budget: steps through smoke plus rollback cap 39 min'
+== budget-ignores-rollback: VALID; exit old=1 new=1
+  old: job limit 36: output lacks 'time budget: steps through smoke plus rollback cap 35 min, plus 2 min margin, exceeds the job's 36 min'
+  old: job limit 35: output lacks 'time budget: steps through smoke plus rollback cap 35 min, plus 2 min margin, exceeds the job's 35 min'
+  old: job limit 20: output lacks 'time budget: steps through smoke plus rollback cap 35 min, plus 2 min margin, exceeds the job's 20 min'
+  old: a step cap that breaks the budget: output lacks 'time budget: steps through smoke plus rollback cap 39 min'
+  old: a rollback cap that breaks the budget: output lacks 'time budget: steps through smoke plus rollback cap 39 min'
+== secrets-in-other-workflow: VALID; exit old=1 new=1
+  old: secret in CI: guard passed a violation
+== reusable-workflow-allowed: MISSED by both (an existing gap); exit old=0 new=0
+== workflow-run-allowed: VALID; exit old=1 new=1
+  old: workflow_run: guard passed a violation
+== u-escape-allowed: MISSED by both (an existing gap); exit old=0 new=0
+== infra-guard-ignored: MISSED by both (an existing gap); exit old=0 new=0
+== missing-deploy-yml-allowed: VALID; exit old=1 new=1
+  old: deploy.yml deleted: guard passed a violation
+== second-document-allowed: VALID; exit old=1 new=1
+  old: workers/api/wrangler.jsonc with a second document: output lacks 'workers/api/wrangler.jsonc: must be plain JSON, exactly one object'
+  old: workers/api/wrangler.jsonc with a second document: output lacks 'workers/api/wrangler.jsonc: must be plain JSON, exactly one object'
+  old: workers/api/wrangler.jsonc with a second document: output lacks 'workers/api/wrangler.jsonc: must be plain JSON, exactly one object'
+  old: workers/api/wrangler.jsonc with a second document: output lacks 'workers/api/wrangler.jsonc: must be plain JSON, exactly one object'
+  old: workers/view/wrangler.jsonc with a second document: output lacks 'workers/view/wrangler.jsonc: must be plain JSON, exactly one object'
+  old: workers/view/wrangler.jsonc with a second document: output lacks 'workers/view/wrangler.jsonc: must be plain JSON, exactly one object'
+  old: workers/view/wrangler.jsonc with a second document: output lacks 'workers/view/wrangler.jsonc: must be plain JSON, exactly one object'
+  old: workers/view/wrangler.jsonc with a second document: output lacks 'workers/view/wrangler.jsonc: must be plain JSON, exactly one object'
+  old: another config with a second document: guard passed a violation
+== build-setting-allowed: VALID; exit old=1 new=1
+  old: config with "build": {"command": "x"}: guard passed a violation
+  old: wrangler.json with build: guard passed a violation
+  old: wrangler.jsonc with build: guard passed a violation
+  old: workers/view/wrangler.jsonc with build: output lacks 'workers/view/wrangler.jsonc: has a forbidden "build"'
+  old: experiments/a/b/c/wrangler.json with build: guard passed a violation
+  old: script --config workers/api/local.jsonc with build: guard passed a violation
+  old: script --config=workers/api/local.jsonc with build: guard passed a violation
+  old: script -c workers/api/local.jsonc with build: guard passed a violation
+  old: script -cworkers/api/local.jsonc with build: guard passed a violation
+  old: script -c=workers/api/local.jsonc with build: guard passed a violation
+  old: script --config workers/api/wrangler.jsonc --config workers/api/local.jsonc with build: guard passed a violation
+  old: script --port 1 -c workers/api/local.jsonc with build: guard passed a violation
+  old: config selected by wrangler types: guard passed a violation
+  old: deploy.yml --config workers/api/local.jsonc with build: output lacks 'workers/api/local.jsonc: has a forbidden "build"'
+  old: deploy.yml --config=workers/api/local.jsonc with build: output lacks 'workers/api/local.jsonc: has a forbidden "build"'
+  old: deploy.yml -c workers/api/local.jsonc with build: output lacks 'workers/api/local.jsonc: has a forbidden "build"'
+== name-prefix-unchecked: VALID; exit old=1 new=1
+  old: unprefixed "name": "spectral-api": guard passed a violation
+  old: wrangler.json with name: guard passed a violation
+  old: wrangler.jsonc with name: guard passed a violation
+  old: workers/view/wrangler.jsonc with name: output lacks 'workers/view/wrangler.jsonc: name lacks the spectral- prefix'
+  old: experiments/a/b/c/wrangler.json with name: guard passed a violation
+  old: script --config workers/api/local.jsonc with name: guard passed a violation
+  old: script --config=workers/api/local.jsonc with name: guard passed a violation
+  old: script -c workers/api/local.jsonc with name: guard passed a violation
+  old: script -cworkers/api/local.jsonc with name: guard passed a violation
+  old: script -c=workers/api/local.jsonc with name: guard passed a violation
+  old: script --config workers/api/wrangler.jsonc --config workers/api/local.jsonc with name: guard passed a violation
+  old: script --port 1 -c workers/api/local.jsonc with name: guard passed a violation
+  old: path relative to a workspace package: guard passed a violation
+  old: deploy.yml --config workers/api/local.jsonc with name: output lacks 'workers/api/local.jsonc: name lacks the spectral- prefix'
+  old: deploy.yml --config=workers/api/local.jsonc with name: output lacks 'workers/api/local.jsonc: name lacks the spectral- prefix'
+  old: deploy.yml -c workers/api/local.jsonc with name: output lacks 'workers/api/local.jsonc: name lacks the spectral- prefix'
+  old: deploy.yml deploy-rollback target: output lacks 'workers/api/local.jsonc: name lacks'
+== preview-bucket-unchecked: MISSED by both (an existing gap); exit old=0 new=0
+== name-flag-allowed: VALID; exit old=1 new=1
+  old: dev flag --name other: guard passed a violation
+== unlisted-config-allowed: VALID; exit old=1 new=1
+  old: config outside the repository: guard passed a violation
+  old: ignored selected config: guard passed a violation
+== rollback-pair-unchecked: VALID; exit old=1 new=1
+  old: deploy.yml deploy-rollback target: output lacks 'workers/api/local.jsonc: name lacks'
+== login-script-allowed: MISSED by both (an existing gap); exit old=0 new=0
+== quoted-wrangler-hidden: VALID; exit old=1 new=1
+  old: quoted wrangler: guard passed a violation
+== header-allowlist-unchecked: VALID; exit old=1 new=1
+  old: import outside the allowlist: guard passed a violation
+  old: transitive import outside the allowlist: output lacks 'workers/view/src/header-constants.ts: header module closure: './other' is not on the import allowlist'
+  old: transitive re-export outside the allowlist: output lacks 'is not on the import allowlist'
+== header-backslash-allowed: VALID; exit old=1 new=1
+  old: Unicode-escaped specifier: output lacks 'backslashes (escape sequences) are not allowed'
+== header-sibling-allowed: VALID; exit old=1 new=1
+  old: a second file answering the specifier: guard passed a violation
+  old: a second file answering for the header module: guard passed a violation
+== header-use-unchecked: VALID; exit old=1 new=1
+  old: defined or taken from elsewhere: export function withSecurityHeaders() {}: guard passed a violation
+  old: defined or taken from elsewhere: export const h = { withSecurityHeaders() {} };: guard passed a violation
+  old: defined or taken from elsewhere: export const
+  old: defined or taken from elsewhere: import { withSecurityHeaders } from "./elsewhere";: guard passed a violation
+== first-import-unchecked: VALID; exit old=1 new=1
+  old: workers/api/src/index.ts without the guard: guard passed a violation
+  old: workers/api/src/index.ts with code before the guard: import { x } from "./x";: guard passed a violation
+  old: workers/api/src/index.ts with code before the guard: export * from "./x";: guard passed a violation
+  old: workers/api/src/index.ts with code before the guard: const x = 1;: guard passed a violation
+  old: workers/api/src/index.ts with code before the guard: /*
+  old: workers/api/src/index.ts with the guard commented out: guard passed a violation
+  old: no workers/api/src/index.ts: guard passed a violation
+  old: workers/view/src/index.ts without the guard: guard passed a violation
+  old: workers/view/src/index.ts with code before the guard: import { x } from "./x";: guard passed a violation
+  old: workers/view/src/index.ts with code before the guard: export * from "./x";: guard passed a violation
+  old: workers/view/src/index.ts with code before the guard: const x = 1;: guard passed a violation
+  old: workers/view/src/index.ts with code before the guard: /*
+  old: workers/view/src/index.ts with the guard commented out: guard passed a violation
+  old: no workers/view/src/index.ts: guard passed a violation
+== console-alias-unchecked: VALID; exit old=1 new=1
+  old: workers/api/wrangler.jsonc: del(.alias.console): guard passed a violation
+  old: workers/api/wrangler.jsonc: .alias.console = "./x.ts": guard passed a violation
+  old: workers/view/wrangler.jsonc: del(.alias.console): guard passed a violation
+  old: workers/view/wrangler.jsonc: .alias.console = "./x.ts": guard passed a violation
+== console-word-allowed: VALID; exit old=1 new=1
+  old: workers/view/src/index.ts: console.log(request.url);: output lacks 'workers/view/src/index.ts: only packages/core/src/log-guard.ts may use console'
+  old: workers/api/src/deep/x.ts: console.log(request.url);: guard passed a violation
+  old: packages/core/src/ids.ts: console.log(request.url);: guard passed a violation
+  old: workers/api/src/y.mjs: console.log(request.url);: guard passed a violation
+  old: workers/view/src/index.ts: console . error(e);: output lacks 'workers/view/src/index.ts: only packages/core/src/log-guard.ts may use console'
+  old: workers/api/src/deep/x.ts: console . error(e);: guard passed a violation
+  old: packages/core/src/ids.ts: console . error(e);: guard passed a violation
+  old: workers/api/src/y.mjs: console . error(e);: guard passed a violation
+  old: workers/view/src/index.ts: const c = console; c.log(e);: output lacks 'workers/view/src/index.ts: only packages/core/src/log-guard.ts may use console'
+  old: workers/api/src/deep/x.ts: const c = console; c.log(e);: guard passed a violation
+  old: packages/core/src/ids.ts: const c = console; c.log(e);: guard passed a violation
+  old: workers/api/src/y.mjs: const c = console; c.log(e);: guard passed a violation
+  old: workers/view/src/index.ts: const { warn } = console;: output lacks 'workers/view/src/index.ts: only packages/core/src/log-guard.ts may use console'
+  old: workers/api/src/deep/x.ts: const { warn } = console;: guard passed a violation
+  old: packages/core/src/ids.ts: const { warn } = console;: guard passed a violation
+  old: workers/api/src/y.mjs: const { warn } = console;: guard passed a violation
+  old: workers/view/src/index.ts: globalThis["console"].log(e);: output lacks 'workers/view/src/index.ts: only packages/core/src/log-guard.ts may use console'
+  old: workers/api/src/deep/x.ts: globalThis["console"].log(e);: guard passed a violation
+  old: packages/core/src/ids.ts: globalThis["console"].log(e);: guard passed a violation
+  old: workers/api/src/y.mjs: globalThis["console"].log(e);: guard passed a violation
+  old: workers/view/src/index.ts: globalThis.console?.info(e);: output lacks 'workers/view/src/index.ts: only packages/core/src/log-guard.ts may use console'
+  old: workers/api/src/deep/x.ts: globalThis.console?.info(e);: guard passed a violation
+  old: packages/core/src/ids.ts: globalThis.console?.info(e);: guard passed a violation
+  old: workers/api/src/y.mjs: globalThis.console?.info(e);: guard passed a violation
+  old: workers/view/src/index.ts: console[level](e);: output lacks 'workers/view/src/index.ts: only packages/core/src/log-guard.ts may use console'
+  old: workers/api/src/deep/x.ts: console[level](e);: guard passed a violation
+  old: packages/core/src/ids.ts: console[level](e);: guard passed a violation
+  old: workers/api/src/y.mjs: console[level](e);: guard passed a violation
+  old: a second log module: guard passed a violation
+== site-setting-allowed: VALID; exit old=1 new=1
+  old: viewer config: .site = {"bucket": "src"}: guard passed a violation
+  old: API config: .site = {"bucket": "src"}: guard passed a violation
+== asset-symlink-allowed: VALID; exit old=1 new=1
+  old: a symlinked asset: guard passed a violation
+== html-asset-allowed: VALID; exit old=1 new=1
+  old: asset index.html: guard passed a violation
+  old: asset a.js.html: guard passed a violation
+  old: asset LICENSE.html: guard passed a violation
+  old: asset .env.html: guard passed a violation
+  old: an ignored .html asset: guard passed a violation
+== asset-headers-unchecked: VALID; exit old=1 new=1
+  old: no _headers: guard passed a violation
+  old: _headers: no ACAO: guard passed a violation
+  old: _headers: no sandbox: guard passed a violation
+  old: _headers: a looser sandbox: guard passed a violation
+  old: _headers: a looser default-src: guard passed a violation
+  old: _headers: no CORP: guard passed a violation
+  old: _headers: no nosniff: guard passed a violation
+  old: _headers: another cache lifetime: guard passed a violation
+  old: _headers: a wider path: guard passed a violation
+  old: _headers: an extra header: guard passed a violation
+  old: _headers: ACAO on /a/*: guard passed a violation
+  old: _headers: a detach rule: guard passed a violation
+  old: _headers: an extra blank line: guard passed a violation
+== sdk-header-case-sensitive: VALID; exit old=1 new=1
+  old: workers/api/src/http.ts sets const h = { "cross-origin-resource-policy": "x" };: guard passed a violation
+  old: workers/view/src/index.ts sets const h = { "cross-origin-resource-policy": "x" };: guard passed a violation
+  old: packages/core/src/x.ts sets const h = { "cross-origin-resource-policy": "x" };: guard passed a violation
+== origin-prefix-only: VALID; exit old=1 new=1
+  old: viewer only = "https://speck.page\n": guard passed a violation
+  old: API only = "https://speck.page\n": guard passed a violation
+  old: both, viewer = "https://speck.page\n": guard passed a violation
+  old: both, API = "https://speck.page\n": guard passed a violation
+  old: viewer only = "https://speck.page\r\n": guard passed a violation
+  old: API only = "https://speck.page\r\n": guard passed a violation
+  old: both, viewer = "https://speck.page\r\n": guard passed a violation
+  old: both, API = "https://speck.page\r\n": guard passed a violation
+  old: viewer only = "https://speck.page ": guard passed a violation
+  old: API only = "https://speck.page ": guard passed a violation
+  old: both, viewer = "https://speck.page ": guard passed a violation
+  old: both, API = "https://speck.page ": guard passed a violation
+  old: viewer only = "https://speck.page\t": guard passed a violation
+  old: API only = "https://speck.page\t": guard passed a violation
+  old: both, viewer = "https://speck.page\t": guard passed a violation
+  old: both, API = "https://speck.page\t": guard passed a violation
+  old: viewer only = "https://speck.page\nhttps://speck.page": guard passed a violation
+  old: API only = "https://speck.page\nhttps://speck.page": guard passed a violation
+  old: both, viewer = "https://speck.page\nhttps://speck.page": guard passed a violation
+  old: both, API = "https://speck.page\nhttps://speck.page": guard passed a violation
+  old: viewer only = "https://speck.page\u0000": guard passed a violation
+  old: API only = "https://speck.page\u0000": guard passed a violation
+  old: both, viewer = "https://speck.page\u0000": guard passed a violation
+  old: both, API = "https://speck.page\u0000": guard passed a violation
+  old: viewer only = "https://speck.page/": guard passed a violation
+  old: API only = "https://speck.page/": guard passed a violation
+  old: both, viewer = "https://speck.page/": guard passed a violation
+  old: both, API = "https://speck.page/": guard passed a violation
+  old: viewer only = "https://speck.page/a": guard passed a violation
+  old: API only = "https://speck.page/a": guard passed a violation
+  old: both, viewer = "https://speck.page/a": guard passed a violation
+  old: both, API = "https://speck.page/a": guard passed a violation
+  old: viewer only = "https://speck.page:443": guard passed a violation
+  old: API only = "https://speck.page:443": guard passed a violation
+  old: both, viewer = "https://speck.page:443": guard passed a violation
+  old: both, API = "https://speck.page:443": guard passed a violation
+== dev-vars-suffix-allowed: MISSED by both (an existing gap); exit old=0 new=0
+== toml-allowed: VALID; exit old=1 new=1
+  old: TOML config: guard passed a violation
+  old: wrangler.toml: guard passed a violation
+  old: experiments/a/b/wrangler.toml: guard passed a violation
+== no-config-allowed: MISSED by both (an existing gap); exit old=0 new=0
+== missing-header-module-allowed: VALID; exit old=1 new=1
+  old: no header module: guard passed a violation
+  old: moved header module: output lacks 'workers/view/src/security-headers.ts: missing'
+defects: 38 valid, 8 missed, 0 invalid or regressed
