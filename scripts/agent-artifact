@@ -123,8 +123,9 @@ esac
 # Everything this run makes sits in one private directory, and a file being
 # written next to OUTPUT_FILE is removed if the run ends before it is in place.
 work=$(mktemp -d "${TMPDIR:-/tmp}/agent-artifact.XXXXXX") || die "cannot create a temporary directory"
-partial=''
-trap 'rm -rf "$work"; [ -z "$partial" ] || rm -f "$partial"' EXIT
+case $work in /*) ;; *) work=$PWD/$work ;; esac # read cd's into OUTPUT_FILE's directory
+partial='' landed=''
+trap 'rm -rf "$work"; [ -z "$partial" ] || rm -f "$partial"; [ -z "$landed" ] || rm -f "$landed"' EXIT
 # A signal ends the run through the EXIT trap, so that nothing is left behind.
 # (SIGKILL cannot be caught: that is why no answer is ever written to disk, and
 # a page is written only after it has been checked.)
@@ -143,14 +144,15 @@ unknown() {
 # 'unreadable'), $rc and $body. The answer lives in memory only, never on disk
 # and never shown. env -i: curl inherits nothing (no proxy or CA override). -q
 # first: no .curlrc, which could trace, retry or follow redirects. No --location,
-# no --retry. curl's messages are discarded.
+# no --retry. curl's messages are discarded. A NUL byte, which a shell variable
+# would drop, becomes a control character, which no JSON document may hold.
 request() {
   local method=$1 url=$2 data=${3-} out=''
   local -a args=(-q --config - --silent --max-time 60 --proto '=https' --max-filesize 8000000
     -A spectral-agent-artifact -X "$method" -w '\n%{http_code}')
   [ -z "$data" ] || args+=(-H 'Content-Type: application/json' --data-binary "@$data")
   out=$(printf 'header = "Authorization: Bearer %s"\n' "$key" |
-    env -i PATH="$PATH" LC_ALL=C curl "${args[@]}" "$url" 2>/dev/null)
+    env -i PATH="$PATH" LC_ALL=C curl "${args[@]}" "$url" 2>/dev/null | tr '\0' '\001')
   rc=$?
   status=${out##*$'\n'}
   [[ $status =~ ^[0-9]{3}$ ]] || status=unreadable
@@ -214,7 +216,7 @@ show() {
 }
 
 read_version() {
-  local +x key='' status='' rc=0 body='' answer='' content='' dir='' name='' real_dir='' real_keys='' bytes='' final=''
+  local +x key='' status='' rc=0 body='' answer='' content='' dir='' name='' real_dir='' real_keys='' bytes=''
   # Nothing is overwritten: not a file, not a symlink (even a dangling one), not a device.
   case $output in
     /dev/* | /proc/*) die "refused: OUTPUT_FILE must not be under /dev or /proc" ;;
@@ -244,17 +246,22 @@ read_version() {
   # run's own, created exclusively in the resolved directory, and linked into
   # place: link(2) never replaces a name. If the name has become a symlink to a
   # directory since the check, ln links inside it: that is detected, undone and refused.
-  final=$real_dir/$name
-  partial=$(mktemp "$real_dir/.agent-artifact.XXXXXX") || die "cannot write in $dir"
+  # From here on only names relative to one directory are used, so that a later
+  # change of the path cannot redirect a write: cd once, and confirm where we are.
+  cd -- "$real_dir" 2>/dev/null && [ "$(pwd -P)" = "$real_dir" ] || die "refused: the directory changed while the page was being fetched; nothing was written"
+  partial=$(mktemp "./.agent-artifact.XXXXXX") || die "cannot write in $dir"
   printf '%s' "$body" | jq -j '.html' >"$partial" 2>/dev/null || die "read failed: the answer was not in the expected form"
-  ln -- "$partial" "$final" 2>/dev/null || die "refused: OUTPUT_FILE already exists: $output"
-  if [ -L "$final" ] || [ ! -f "$final" ] || [ ! "$final" -ef "$partial" ]; then
-    [ ! -d "$final" ] || rm -f "$final/${partial##*/}"
+  # ln -n never follows a symlink at the name. A directory made there since the
+  # check would receive the link: its name is known to the trap, and is checked below.
+  landed=$name/${partial#./}
+  ln -n -- "$partial" "./$name" 2>/dev/null || die "refused: OUTPUT_FILE already exists: $output"
+  if [ -L "./$name" ] || [ ! -f "./$name" ] || [ ! "./$name" -ef "$partial" ]; then
     die "refused: OUTPUT_FILE changed while the page was being written; nothing was written there"
   fi
+  landed=''
   rm -f "$partial"
   partial=''
-  bytes=$(wc -c <"$final" | tr -d ' ')
+  bytes=$(wc -c <"./$name" | tr -d ' ')
   # The file is in place: a failure to print must not turn into a failure of the command.
   trap '' PIPE
   { printf 'read: version %s of %s, %s bytes, written to %s\n' "$version" "$id" "$bytes" "$output"; } 2>/dev/null
@@ -271,7 +278,9 @@ change() {
       /dev/* | /proc/*) die "refused: FILE must be a regular file, not under /dev or /proc" ;;
     esac
     [ -f "$file" ] && [ -r "$file" ] || die "not a readable regular file: $file"
-    # FILE is read once: every check and the update use this private copy.
+    # A credential is refused before it is copied anywhere; the copy is judged
+    # again, in case FILE changed in between. FILE is read once after that.
+    refuse_credential "$file"
     cat <"$file" >"$work/page" || die "cannot copy FILE"
     refuse_credential "$work/page"
     # Judged before a request is built, so that no file of this run holds the key
@@ -294,10 +303,10 @@ change() {
   [ "$rc" -eq 0 ] || unknown "request failed (curl exit $rc, HTTP $status)"
   if [[ $status =~ ^4[0-9][0-9]$ ]]; then refusal "not saved"; fi
   [ "$status" = 201 ] || unknown "the API answered HTTP $status (redirects are not followed)"
-  # Exactly these four fields, each once (jq alone keeps the last of a repeated
-  # field), then the version this request saves; else the answer is not trusted.
+  # Exactly these four fields, each once and none nested (jq alone keeps the last of a
+  # repeated field, and a nested one hides behind it), then their types and the version this request saves; else the answer is not trusted.
   fields=$(printf '%s' "$body" | jq -c --stream . 2>/dev/null |
-    jq -s '[.[] | select(length == 2 and (.[0] | length) == 1) | .[0][0]] | sort == ["artifactId", "currentVersion", "live", "version"]' 2>/dev/null) || fields=''
+    jq -s 'all(.[]; (.[0] | length) == 1) and ([.[] | select(length == 2) | .[0][0]] | sort == ["artifactId", "currentVersion", "live", "version"])' 2>/dev/null) || fields=''
   [ "$fields" = true ] || unknown "the API answered HTTP 201 without a usable answer"
   state=$(printf '%s' "$body" | jq -rs --arg id "$id" --argjson base "$base" '
     select(length == 1) | .[0]

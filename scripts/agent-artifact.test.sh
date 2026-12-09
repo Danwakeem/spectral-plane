@@ -14,7 +14,7 @@ mkdir -p "$TMP/bin" "$TMP/tools" "$TMP/tmp" "$TMP/out"
 
 # Nothing here, or in the script under test, may reach a command it was not given
 # (LES-010): a lost function definition must fail, not run a system command.
-for tool in bash env cat chmod cmp cp find grep head jq ln mkdir mktemp od printf rm sed sort tr wc; do
+for tool in bash env cat chmod cmp cp find grep head jq ln mkdir mktemp mv od printf rm sed sort tr wc; do
   ln -s "$(command -v "$tool")" "$TMP/tools/$tool"
 done
 # shellcheck disable=SC2123 # on purpose: the sandbox
@@ -49,7 +49,8 @@ status=$(read_file "$STUB_DIR/stub-status")
 code=$(read_file "$STUB_DIR/stub-exit")
 # a failing curl has already written what arrived; its messages go to stderr
 echo "curl: (${code:-0}) something near $(read_file "$STUB_DIR/stub-body" | head -c 200)" >&2
-printf '%s\n%s' "$(read_file "$STUB_DIR/stub-body")" "$status"
+read_file "$STUB_DIR/stub-body" # as it is, a NUL byte included
+printf '\n%s' "$status"
 exit "${code:-0}"
 STUB
 } >"$TMP/bin/curl"
@@ -389,10 +390,19 @@ for body in '' 'not json' "${SAVED:0:40}" '{}' '[]' "$SAVED{}" \
   '{"artifactId":"'$ID'","version":3,"currentVersion":3,"currentVersion":9,"live":true}' \
   '{"artifactId":"'$ID'","version":3,"currentVersion":3,"live":false,"live":true}' \
   '{"artifactId":"'$ID'","version":3,"currentVersion":3,"live":true,"extra":1}' \
-  '{"artifactId":"'$ID'","version":{"n":3},"currentVersion":3,"live":true}'; do
+  '{"artifactId":"'$ID'","version":{"n":3},"currentVersion":3,"live":true}' \
+  '{"artifactId":"'$ID'","version":{"other":17},"version":3,"currentVersion":3,"live":true}' \
+  '{"artifactId":"'$ID'","version":3,"currentVersion":3,"live":true,"unexpected":{"other":17}}' \
+  '{"artifactId":["'$ID'"],"version":3,"currentVersion":3,"live":true}'; do
   STUB_STATUS=201 STUB_BODY=$body run update "$ID" --base 2 "$PAGE"
   unknown_outcome "201 body '${body:0:60}'"
 done
+
+# a NUL byte in the answer is not repaired by the shell: unknown outcome
+printf '{"artifactId":"%s","version":\0003,"currentVersion":3,"live":true}' "$ID" >"$TMP/nul-body"
+STUB_STATUS=201 STUB_BODY_FILE="$TMP/nul-body" run update "$ID" --base 2 "$PAGE"
+unknown_outcome "201 with a NUL byte"
+if [[ $out != *"null byte"* ]]; then ok; else bad "the shell warned about a NUL: $out"; fi
 
 # nothing is sent when the request itself is wrong
 refused() {
@@ -409,6 +419,19 @@ for target in "$KEY_FILE" "$TMP/innocent.html" "$SECRETS/github-app.pem" "$SECRE
 done
 BASH_FLAGS=-f run update "$ID" --base 2 "$SECRETS/github-app.pem"
 refused "globbing turned off" "one of the credential files"
+# a credential is refused before it is copied anywhere: no cat runs for it
+mkdir "$TMP/catlog"
+printf '#!/usr/bin/env bash\necho cat >>%q\n%q "$@"\n' "$TMP/cat-called" "$(command -v cat)" >"$TMP/catlog/cat"
+chmod +x "$TMP/catlog/cat"
+for target in "$KEY_FILE" "$SECRETS/github-app.pem" "$TMP/innocent.html"; do
+  rm -f "$TMP/cat-called"
+  RUN_PATH="$TMP/catlog:$TMP/bin:$PATH" run update "$ID" --base 2 "$target"
+  refused "credential ${target##*/} before the copy" "one of the credential files"
+  if [ ! -e "$TMP/cat-called" ]; then ok; else bad "a credential was copied before it was refused: ${target##*/}"; fi
+done
+rm -f "$TMP/cat-called"
+RUN_PATH="$TMP/catlog:$TMP/bin:$PATH" STUB_STATUS=201 STUB_BODY=$SAVED run update "$ID" --base 2 "$PAGE"
+if [ -e "$TMP/cat-called" ]; then ok; else bad "the copy of an ordinary file did not run through the probe"; fi
 printf '<p>%s</p>\n' "$KEY" >"$PAGES/key.html"
 run update "$ID" --base 2 "$PAGES/key.html"
 refused "FILE contains the key" "contains the publish key"
@@ -488,6 +511,16 @@ late "a dangling symlink" "ln -s '$TMP/out/nowhere' '$TMP/out/late'"
 late "a regular file" "printf 'keep me\\n' >'$TMP/out/late'"
 if [ ! -e "$TMP/out/nowhere" ]; then ok; else bad "a dangling symlink was followed"; fi
 rm -rf "$TMP/out/late"
+# the directory itself is swapped for a symlink to another one after the check:
+# read goes to neither, and nothing is written
+mkdir "$TMP/out/sub"
+STUB_HOOK="mv '$TMP/out/sub' '$TMP/out/sub.moved' && ln -s '$TMP/forbidden' '$TMP/out/sub'" STUB_BODY=$(read_body "$PAGES/hard.html" 2) run read "$ID" 2 "$TMP/out/sub/page"
+assert_run "a directory swapped for a symlink" 1 "the directory changed"
+if [ -z "$(find "$TMP/forbidden" "$TMP/out/sub.moved" -mindepth 1)" ]; then ok; else bad "a swapped directory received a file"; fi
+# the page is linked with ln -n (never through a symlink) and relative names only
+rm -f "$TMP/out/page"
+STUB_BODY=$(read_body "$PAGES/hard.html" 2) run read "$ID" 2 "$TMP/out/page"
+if grep -qx -- '-n' "$TMP/child-argv" && grep -qx './page' "$TMP/child-argv"; then ok; else bad "ln -n with relative names was not used: $(tr '\n' ' ' <"$TMP/child-argv")"; fi
 
 # --- the key file (the same rules as agent-publish) ---
 

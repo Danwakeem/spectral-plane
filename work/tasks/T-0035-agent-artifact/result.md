@@ -42,6 +42,13 @@ I also mutated the script five ways (a 4xx treated as success, `--location` adde
 - The sandbox shell denies any command containing the text `scripts/agent-artifact ` (harness rule). I used the edit tool for the docs.
 - Task D adds its two subcommands to the same `case` and reuses `request`, `refusal` and `unknown`.
 
+## Round 2 fixes (verdict: fail)
+
+- **B1:** `update` refuses a credential `FILE` by content before copying it (the copy is judged again afterwards); the signal traps were already installed before the copy. Test: no `cat` runs for three credential inputs.
+- **B2:** `read` now `cd`s once into the validated directory, refuses unless `pwd -P` is unchanged, and uses only relative names; it links with `ln -n` (never through a symlink), and the trap also removes a link that landed in a directory made at the name. Tests: the directory swapped for a symlink (exit 1, nothing written), `ln -n` and relative names in use.
+- **B3:** the 201 check now also requires that no event is nested, then types and `version` = base + 1. NUL bytes become a control character in curl's output, so they are no longer dropped by the shell: exit 3. Tests: nested duplicate, nested extra field, array id, NUL body.
+- Test suite: 464 checks, about 22 s here. Each of four new checks was shown to fail when its fix is removed.
+
 ## Round 1 fixes (verdict: fail)
 
 - **B1:** no answer is written to disk any more: `request` keeps curl's output in memory, and `read` judges the page there, so a page holding the key makes no file. `update` checks the key in FILE's copy before the request file is built. INT, TERM and HUP now end the run through the EXIT trap (exit 130, 143, 129), which removes the private directory and any partial file. Not detected, as ruled: a key in another encoding inside page content.
