@@ -393,7 +393,14 @@ for body in '' 'not json' "${SAVED:0:40}" '{}' '[]' "$SAVED{}" \
   '{"artifactId":"'$ID'","version":{"n":3},"currentVersion":3,"live":true}' \
   '{"artifactId":"'$ID'","version":{"other":17},"version":3,"currentVersion":3,"live":true}' \
   '{"artifactId":"'$ID'","version":3,"currentVersion":3,"live":true,"unexpected":{"other":17}}' \
-  '{"artifactId":["'$ID'"],"version":3,"currentVersion":3,"live":true}'; do
+  '{"artifactId":["'$ID'"],"version":3,"currentVersion":3,"live":true}' \
+  '{"artifactId":"'$ID'","version":+3,"currentVersion":3,"live":true}' \
+  '{"artifactId":"'$ID'","version":03,"currentVersion":3,"live":true}' \
+  '{"artifactId":"'$ID'","version":3.0,"currentVersion":3,"live":true}' \
+  '{"artifactId":"'$ID'","version":3e0,"currentVersion":3,"live":true}' \
+  '{"artifactId":"'$ID'","version":3,"currentVersion":+3,"live":true}' \
+  '{"artifactId":"'$ID'","version":3,"currentVersion":3.00,"live":true}' \
+  '{"artifactId":"'$ID'","version":3,"currentVersion":0.3e1,"live":true}'; do
   STUB_STATUS=201 STUB_BODY=$body run update "$ID" --base 2 "$PAGE"
   unknown_outcome "201 body '${body:0:60}'"
 done

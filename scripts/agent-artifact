@@ -6,8 +6,8 @@
 # only to the host below. No response body is printed: only fields checked for
 # their exact shape, and the API's error code and message, withheld if they
 # resemble the key. A change is sent once: it is never retried. The API validates
-# the title and HTML. Needs cat, cmp, curl, env, find, jq, ln, mktemp, od, rm, tr
-# and wc.
+# the title and HTML. Needs cat, cmp, curl, env, find, grep, jq, ln, mktemp, od, rm,
+# sed, tr and wc.
 # shellcheck disable=SC2016 # jq programs and a literal `show` are not shell expansions
 set +xv # never trace a line that holds the key, even under 'bash -x'
 set +a
@@ -59,7 +59,7 @@ usage_error() {
   exit 2
 }
 
-for tool in cat cmp curl env find jq ln mktemp od rm tr wc; do
+for tool in cat cmp curl env find grep jq ln mktemp od rm sed tr wc; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool not found"
 done
 
@@ -308,6 +308,10 @@ change() {
   fields=$(printf '%s' "$body" | jq -c --stream . 2>/dev/null |
     jq -s 'all(.[]; (.[0] | length) == 1) and ([.[] | select(length == 2) | .[0][0]] | sort == ["artifactId", "currentVersion", "live", "version"])' 2>/dev/null) || fields=''
   [ "$fields" = true ] || unknown "the API answered HTTP 201 without a usable answer"
+  # Numbers as written, before jq normalises them (+2, 02, 2.0 and 1e0 all read as 2):
+  # outside strings, every number must be a plain non-negative integer.
+  fields=$(printf '%s' "$body" | sed -E 's/"([^"\\]|\\.)*"/""/g' | grep -oE '[-+.0-9][-+.0-9eE]*' | grep -vxE '0|[1-9][0-9]*')
+  [ -z "$fields" ] || unknown "the API answered HTTP 201 with a number that is not a plain integer"
   state=$(printf '%s' "$body" | jq -rs --arg id "$id" --argjson base "$base" '
     select(length == 1) | .[0]
     | select(type == "object" and .artifactId == $id and .version == ($base + 1)
