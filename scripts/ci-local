@@ -101,7 +101,7 @@ cleanup() {
 
 if [ "$no_merge" -eq 0 ]; then
   base=${base:-origin/main}
-  base_sha=$(sha "$base") || die "not a commit: '$base' (is it fetched? try: git fetch origin)"
+  base_sha=$(sha "$base") || die "not a commit: '$base' (is it fetched? try: scripts/agent-git fetch origin)"
   head_sha=$(sha HEAD) || die "HEAD has no commit"
   if [ -n "$(git status --porcelain)" ]; then
     echo "ci-local: WARNING: uncommitted changes are NOT tested"

@@ -8,7 +8,7 @@
   // the agent is blocked, reports the need in its result, and the executive escalates it as a founder decision.
   "permissions": [
     // Delivery (FDN-001, AP-024) and identity (FDN-007): agents act on GitHub only as spectral-plane-agents[bot],
-    // through scripts/agent-git and scripts/agent-gh. The usual raw git commands that reach GitHub or create commits, and raw gh,
+    // through scripts/agent-git and scripts/agent-gh. The raw git commands listed here, and raw gh,
     // would use the founder's identity, so they are denied. main changes only via PR (GitHub enforces it for the bot).
     { "action": "shell", "resource": "git push*", "effect": "deny" },
     { "action": "shell", "resource": "git commit*", "effect": "deny" },
@@ -19,7 +19,8 @@
     { "action": "shell", "resource": "git cherry-pick*", "effect": "deny" },
     { "action": "shell", "resource": "git revert*", "effect": "deny" },
     { "action": "shell", "resource": "git tag*", "effect": "deny" },
-    // Reading from GitHub with raw git also uses the founder's sign-in. `git clone` stays allowed for local scratch copies.
+    // Reading from GitHub with raw git can use the founder's sign-in too. Not covered: `git clone`. It stays allowed for local
+    // scratch copies, and these rules can't tell a local clone from one from GitHub. Other git commands that fetch aren't listed either.
     { "action": "shell", "resource": "git fetch*", "effect": "deny" },
     { "action": "shell", "resource": "git pull*", "effect": "deny" },
     { "action": "shell", "resource": "git ls-remote*", "effect": "deny" },
