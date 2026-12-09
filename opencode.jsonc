@@ -34,6 +34,9 @@
     // FDN-024: only the executive publishes artifacts for now (pages are public and there is no revoke tool). A publish
     // always names --title, so this leaves the script's tests usable. Best-effort text matching, not a sandbox.
     { "action": "shell", "resource": "*agent-publish*--title*", "effect": "deny" },
+    // FDN-031 decision 2 (R-0005 §10 Task C): only the executive changes published pages. Every use of the command
+    // has a space after its name, so this leaves `bash scripts/agent-artifact.test.sh` usable. Text matching, not a sandbox.
+    { "action": "shell", "resource": "*scripts/agent-artifact *", "effect": "deny" },
     { "action": "shell", "resource": "*scripts/agent-git push* main", "effect": "deny" },
     { "action": "shell", "resource": "*scripts/agent-git push* main *", "effect": "deny" },
     { "action": "shell", "resource": "*scripts/agent-git push*:main*", "effect": "deny" },
