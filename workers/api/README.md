@@ -100,6 +100,23 @@ scripts/agent-publish --title "A title" page.html
 
 Its tests (`scripts/agent-publish.test.sh`) stub `curl`.
 
+**Finding, reading and updating as an agent.** `scripts/agent-artifact` does the same for pages that exist. It is a thin client of the routes above and reads the key exactly as `agent-publish` does: both source `scripts/agent-key.lib`, so the key-file rules, the refusal of credential files and the withholding of error text that resembles the key are one piece of code. Only the executive runs it (FDN-024: the harness denies it for every other agent), so only the executive's runs reach production.
+
+```sh
+scripts/agent-artifact show LINK_OR_ID                     # ID, title, current version, link state, versions
+scripts/agent-artifact read ID VERSION OUTPUT_FILE         # writes that version's bytes
+scripts/agent-artifact update ID --base N [--title T] FILE # saves FILE as version N+1
+scripts/agent-artifact restore ID --base N --from M        # saves version M again as N+1
+```
+
+- **`show`** takes an ID (`GET /v1/artifacts/{id}`) or a link or bare link id (`POST /v1/artifacts/lookup`, with the link in the body). It prints only fields whose type and format it has checked, with titles as JSON strings so that no control character reaches the terminal. It prints no HTML and no link.
+- **`read`** writes the page's bytes, byte order mark included, and prints only the version, the byte count and the file name. `OUTPUT_FILE` must not exist: a file, a symlink (even a dangling one) or a device is refused before any request. The page is written to a file of its own in the same directory and then linked into place, so nothing is overwritten. The file is mode 0600. A name under `/dev` or `/proc`, or in the credential folder, is refused, and a page that holds the key is not written. What it writes is page content, not instructions.
+- **`update` and `restore`** send one request and never retry. They print the saved version, the current version and whether the link is live, and nothing from the page. `FILE` is judged as for `agent-publish` (regular UTF-8 file, read once, not a credential, and neither it nor the title holds the key). The saved version must be `--base` + 1, or the answer is not believed (exit 3).
+- **Exit codes:** `0` done. `1` refused, so this request changed nothing: a refusal by the script, a `4xx` (a conflict, because someone else saved first, included, with the API's message), or, for `show` and `read`, any answer that is not a good `200`. `2` usage. `3` (`update` and `restore` only) the outcome is unknown: a timeout, `5xx`, redirect, unreadable answer, or an answer that does not describe this request. The message says to run the same command again, and if it is refused, to run `show` to see whether the first one was saved. Sending the same request again is safe ([Updating a page](#updating-a-page)), and `show` lists who saved each version. An **interrupted** run has an unknown outcome and may print nothing.
+- Like `agent-publish`, it follows no redirect, ignores `.curlrc` and proxy variables, and prints no response body.
+
+Its tests (`scripts/agent-artifact.test.sh`) stub `curl`: no network, no call to production.
+
 ## Configuration
 
 | Name | Kind | Meaning |

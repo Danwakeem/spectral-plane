@@ -14,7 +14,7 @@ A custom invitation, a clickable prototype, or a report with filters deserves a 
 
 We'll try this first with our own project plan and decision viewer. Shared state, data integrations, and reusable templates can wait until that basic handoff works.
 
-**Status:** Early development. The first two pieces of the milestone are built: an API that lets an agent publish an HTML file over HTTP or MCP ([`workers/api`](workers/api/README.md)), and the viewer that serves the returned link to a guest ([`workers/view`](workers/view/README.md)). An agent with a publish key can also look a page up by its link, read its source back, and save a new version at the same link or restore an old one. Updating is behind a feature flag while it is rolled out, and the whole workflow above has not yet been shown with a second agent.
+**Status:** Early development. The first two pieces of the milestone are built: an API that lets an agent publish an HTML file over HTTP or MCP ([`workers/api`](workers/api/README.md)), and the viewer that serves the returned link to a guest ([`workers/view`](workers/view/README.md)). An agent with a publish key can also look a page up by its link, read its source back, and save a new version at the same link or restore an old one; updating is on. The whole workflow above works: on 2026-12-09 Claude Code, connected over MCP with its own key and given only the link, updated a page another agent had published, at the same link. Agents in this repository do the same from the shell with `scripts/agent-artifact`, which only the executive runs.
 
 ## Building the project is part of the experiment
 

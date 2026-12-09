@@ -1,0 +1,498 @@
+#!/usr/bin/env bash
+# scripts/agent-artifact against a stubbed curl: no network, never a real key and
+# never the production API. HOME always points into the temporary directory. The
+# key handling both scripts share (agent-key.lib) is tested in depth by
+# agent-publish.test.sh; here it is checked as this script uses it.
+# shellcheck disable=SC2162 # 'run read ...' is this script's own command, not the builtin
+set -u
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/agent-artifact-test.XXXXXX") || exit 1
+trap 'rm -rf "$TMP"' EXIT
+mkdir -p "$TMP/bin" "$TMP/tools" "$TMP/tmp" "$TMP/out"
+
+# Nothing here, or in the script under test, may reach a command it was not given
+# (LES-010): a lost function definition must fail, not run a system command.
+for tool in bash env cat chmod cmp cp find grep head jq ln mkdir mktemp od printf rm sed sort tr wc; do
+  ln -s "$(command -v "$tool")" "$TMP/tools/$tool"
+done
+# shellcheck disable=SC2123 # on purpose: the sandbox
+PATH=$TMP/tools
+hash -r
+command_not_found_handle() {
+  printf '%s\n' "$1" >>"$TMP/not-found"
+  return 127
+}
+
+# The script runs curl with a scrubbed environment, so the stub's directory is
+# written into it. The answer comes from files there, and is written where curl
+# was told to put it (-o), with the status on stdout (-w), as curl does.
+{
+  printf '#!/usr/bin/env bash\nSTUB_DIR=%q\n' "$TMP"
+  cat <<'STUB'
+read_file() { "$STUB_DIR/tools/cat" "$@"; } # not the recording wrapper
+echo call >>"$STUB_DIR/calls"
+printf '%s\n' "$@" >>"$STUB_DIR/argv"
+env >>"$STUB_DIR/env"
+read_file >>"$STUB_DIR/stdin"
+output=''
+while [ $# -gt 0 ]; do
+  case $1 in
+    --data-binary) read_file "${2#@}" >"$STUB_DIR/sent" ;;
+    -o) output=$2 ;;
+  esac
+  shift
+done
+status=$(read_file "$STUB_DIR/stub-status")
+code=$(read_file "$STUB_DIR/stub-exit")
+# a failing curl has already written what arrived; its messages go to stderr
+[ -z "$output" ] || read_file "$STUB_DIR/stub-body" >"$output"
+echo "curl: (${code:-0}) something near $(read_file "$STUB_DIR/stub-body")" >&2
+printf '%s' "$status"
+exit "${code:-0}"
+STUB
+} >"$TMP/bin/curl"
+# Other tools run after the key is loaded, so their argv and environment are recorded.
+for tool in jq od tr rm mktemp cat cmp ln wc; do
+  {
+    printf '#!/usr/bin/env bash\nSTUB_DIR=%q\nREAL=%q\n' "$TMP" "$(command -v "$tool")"
+    cat <<'STUB'
+printf '%s\n' "$@" >>"$STUB_DIR/child-argv"
+"$STUB_DIR/tools/env" >>"$STUB_DIR/child-env"
+exec "$REAL" "$@"
+STUB
+  } >"$TMP/bin/$tool"
+done
+chmod +x "$TMP"/bin/*
+
+# A fake key: 64 lowercase hex characters.
+KEY=a1f9c3d7e5b60824193a4b5c6d7e8f90deadbeefcafef00d1122334455667788
+HOME_DIR=$TMP/home
+SECRETS=$HOME_DIR/.config/spectral-plane
+KEY_FILE=$SECRETS/publish-key
+mkdir -p "$SECRETS"
+key_file() {
+  rm -f "$KEY_FILE"
+  printf '%b' "${1-$KEY\\n}" >"$KEY_FILE"
+  chmod "${2-600}" "$KEY_FILE"
+}
+key_file
+
+ID=019370ab-1234-7abc-8def-0123456789ab
+OTHER_ID=019370ab-1234-7abc-8def-0123456789ac
+LINK=https://speck.page/a/0123456789abcdefghjkmnpqrs
+API=https://spectral-api.spectral-plane.workers.dev/v1/artifacts
+SHA=$(printf 'a%.0s' {1..64})
+UPPER=${KEY^^}
+
+# any 12 characters of the key, in any case, and the start of its base64 form
+for ((i = 0; i <= ${#KEY} - 12; i++)); do printf '%s\n' "${KEY:i:12}"; done >"$TMP/fragments"
+BASE64=$(printf '%s' "$KEY" | jq -Rj @base64)
+printf '%s\n' "${BASE64:0:16}" >>"$TMP/fragments"
+
+passed=0
+failed=0
+ok() { passed=$((passed + 1)); }
+bad() {
+  failed=$((failed + 1))
+  echo "FAIL: $*"
+}
+
+out='' code=0 stdout=''
+# run ARGS...: with a fresh call log. Callers set STUB_*, BASH_FLAGS and RUN_PATH.
+run() {
+  rm -f "$TMP"/{argv,env,stdin,sent,calls,child-argv,child-env}
+  : >"$TMP/calls"
+  printf '%s' "${STUB_BODY-}" >"$TMP/stub-body"
+  printf '%s' "${STUB_STATUS-200}" >"$TMP/stub-status"
+  printf '%s' "${STUB_EXIT-}" >"$TMP/stub-exit"
+  # env -u: the STUB_ settings (which may hold the key) stay out of the script.
+  out=$(env -u STUB_BODY -u STUB_STATUS -u STUB_EXIT HOME="$HOME_DIR" TMPDIR="$TMP/tmp" ${RUN_SHELLOPTS:+"SHELLOPTS=$RUN_SHELLOPTS"} \
+    PATH="${RUN_PATH-$TMP/bin:$PATH}" "$BASH" ${BASH_FLAGS:+"$BASH_FLAGS"} "$HERE/agent-artifact" "$@" 2>"$TMP/stderr")
+  code=$?
+  stdout=$out
+  out="$stdout$(cat "$TMP/stderr")"
+  # Checked after every run: no part of the key in stdout, stderr, argv, any
+  # child's environment or a file left behind; never more than one request.
+  # one pass over everything the run could have shown or recorded (a file that was
+  # not written is no match; grep's errors for it are dropped)
+  printf '%s' "$out" >"$TMP/shown"
+  if grep -qiF -f "$TMP/fragments" "$TMP/shown" "$TMP/argv" "$TMP/env" "$TMP/child-argv" "$TMP/child-env" 2>/dev/null; then
+    bad "key in the output or a record of: $*"
+  fi
+  if [ -n "$(find "$TMP/tmp" -mindepth 1)" ]; then bad "temporary files left by: $*"; fi
+  if [ "$(grep -c call "$TMP/calls")" -gt 1 ]; then bad "more than one request: $*"; fi
+}
+
+# assert_run LABEL CODE OUTPUT_SUBSTRING
+assert_run() {
+  if [ "$code" -eq "$2" ] && [[ $out == *"$3"* ]]; then ok; else bad "$1: exit $code: $out"; fi
+}
+# says LABEL CODE TEXT: exactly this output, so no other response text came with it.
+says() {
+  if [ "$code" -eq "$2" ] && [ "$out" = "$3" ]; then ok; else bad "$1: exit $code: $out"; fi
+}
+sent_once() { if [ "$(grep -c call "$TMP/calls")" -eq 1 ]; then ok; else bad "$1: not exactly one request"; fi; }
+sent_nothing() { if [ ! -s "$TMP/calls" ]; then ok; else bad "$1: sent a request"; fi; }
+# no_stdout LABEL: nothing from the page or the answer on stdout
+no_stdout() { if [ -z "$stdout" ]; then ok; else bad "$1: stdout: $stdout"; fi; }
+api_error() { printf '{"error":{"code":"%s","message":"%s"}}' "$1" "$2"; }
+# curl's whole argument list, and the key on stdin only
+header_ok() {
+  if [ "$(cat "$TMP/stdin")" = "header = \"Authorization: Bearer $KEY\"" ]; then ok; else bad "$1: key is not passed on stdin"; fi
+}
+# expect_argv LABEL ARGS...: curl got exactly these arguments, then the address
+expect_argv() {
+  local label=$1 expected
+  shift
+  expected=$(printf '%s\n' -q --config - --silent --max-time 60 --proto =https --max-filesize 8000000 \
+    -A spectral-agent-artifact "$@")
+  if [ "$(sed "s|^@$TMP/tmp/agent-artifact\.[A-Za-z0-9]*/request\$|@REQUEST|; s|^$TMP/tmp/agent-artifact\.[A-Za-z0-9]*/response\$|RESPONSE|" "$TMP/argv")" = "$expected" ]; then
+    ok
+  else
+    bad "$label: curl arguments: $(tr '\n' ' ' <"$TMP/argv")"
+  fi
+}
+
+# --- show ---
+
+TITLE=$'Q3 "plan"\nsecond line \e[31m é'
+SHOW_BODY=$(jq -nc --arg id "$ID" --arg t "$TITLE" --arg sha "$SHA" '{artifactId: $id, title: $t, version: 3,
+  createdAt: "2026-12-09T10:00:00.000Z", createdBy: "agent:claude", link: {createdAt: "2026-12-09T10:00:00.000Z", revokedAt: null},
+  versions: [{version: 3, title: $t, createdAt: "2026-12-09T12:00:00.000Z", createdBy: "agent:claude-code", bytes: 1234, sha256: $sha},
+    {version: 1, title: "First", createdAt: "2026-12-09T10:00:00.000Z", createdBy: "agent:claude", bytes: 99, sha256: $sha}]}')
+SHOWN=$(jq -rn --arg id "$ID" --arg t "$TITLE" --arg sha "$SHA" '"artifact: \($id)\ntitle: \($t | tojson)\nversion: 3\nlink: live\nversions (newest first, up to 100):\n  3  2026-12-09T12:00:00.000Z  agent:claude-code  1234 bytes  \($sha)  \($t | tojson)\n  1  2026-12-09T10:00:00.000Z  agent:claude  99 bytes  \($sha)  \("First" | tojson)"')
+STUB_BODY=$SHOW_BODY run show "$ID"
+says "show by ID" 0 "$SHOWN"
+sent_once "show by ID"
+header_ok "show by ID"
+expect_argv "show by ID" -X GET -o RESPONSE -w '%{http_code}' "$API/$ID"
+if [[ $out != *$'\e'* ]]; then ok; else bad "a control character reached the terminal"; fi
+# a link goes in the body, never in an address or an argument of curl
+STUB_BODY=$SHOW_BODY run show "$LINK?utm=1"
+says "show by link" 0 "$SHOWN"
+expect_argv "show by link" -X POST -o RESPONSE -w '%{http_code}' -H 'Content-Type: application/json' --data-binary @REQUEST "$API/lookup"
+if [ "$(jq -c . "$TMP/sent")" = "{\"link\":\"$LINK?utm=1\"}" ]; then ok; else bad "lookup body: $(cat "$TMP/sent")"; fi
+if ! grep -q speck.page "$TMP/argv"; then ok; else bad "the link is in curl's arguments"; fi
+STUB_BODY=${SHOW_BODY/\"revokedAt\":null/\"revokedAt\":\"2026-12-09T13:00:00.000Z\"} run show "$ID"
+assert_run "revoked link" 0 "link: revoked at 2026-12-09T13:00:00.000Z"
+STUB_BODY=${SHOW_BODY/\"link\":\{*\},\"versions\"/\"link\":null,\"versions\"} run show "$ID"
+assert_run "no link" 0 "link: none"
+# the bare link id is a link, not an ID
+STUB_BODY=$SHOW_BODY run show 0123456789abcdefghjkmnpqrs
+assert_run "bare link id" 0 "artifact: $ID"
+expect_argv "bare link id" -X POST -o RESPONSE -w '%{http_code}' -H 'Content-Type: application/json' --data-binary @REQUEST "$API/lookup"
+
+STUB_STATUS=404 STUB_BODY=$(api_error not_found "no such artifact") run show "$ID"
+says "show: unknown page" 1 "agent-artifact: show refused (HTTP 404): not_found: no such artifact"
+# anything but the documented shape is not shown, and nothing from it is printed
+for body in '' 'not json' '{}' '[]' "${SHOW_BODY}{}" "${SHOW_BODY:0:80}" "${SHOW_BODY/\"version\":3,\"createdAt\"/\"version\":\"3\",\"createdAt\"}" \
+  "${SHOW_BODY/\"bytes\":1234/\"bytes\":\"1234\"}" "${SHOW_BODY/$SHA/xyz}" "${SHOW_BODY/agent:claude-code/agent claude code}" \
+  "${SHOW_BODY/2026-12-09T12:00:00.000Z/not a date}" "${SHOW_BODY/\"artifactId\":\"$ID\"/\"artifactId\":\"$OTHER_ID\"}"; do
+  STUB_BODY=$body run show "$ID"
+  assert_run "show: bad answer '${body:0:40}'" 1 "the answer was not in the expected form"
+  no_stdout "show: bad answer '${body:0:40}'"
+done
+STUB_BODY=${SHOW_BODY/Q3/$KEY} run show "$ID"
+assert_run "show: a title with the key" 1 "resembles the publish key"
+no_stdout "show: a title with the key"
+for status in 301 302 307 500 502; do
+  STUB_STATUS=$status STUB_BODY=$SHOW_BODY run show "$ID"
+  says "show: HTTP $status" 1 "agent-artifact: show failed: the API answered HTTP $status (redirects are not followed)"
+done
+STUB_EXIT=28 STUB_STATUS=000 STUB_BODY=$SHOW_BODY run show "$ID"
+says "show: timeout" 1 "agent-artifact: show failed (curl exit 28, HTTP 000)"
+run show "$KEY"
+assert_run "show: the key as the argument" 1 "contains the publish key"
+sent_nothing "show: the key as the argument"
+
+# --- read: exactly the page's bytes ---
+
+PAGES=$TMP/pages
+mkdir "$PAGES"
+# a leading byte order mark, non-ASCII text and a trailing newline; the same without
+# the newline; a NUL, quotes, backslashes, CR and shell syntax; a large page
+printf '\357\273\277<!doctype html><title>é 漢 😀</title><p>naïve 漢字 😀</p>\n' >"$PAGES/bom-newline.html"
+printf '\357\273\277<!doctype html><title>é</title><p>no newline é</p>' >"$PAGES/bom-no-newline.html"
+# shellcheck disable=SC2016 # literal bytes, not expansions
+printf '<p title="a">'\''q'\'' \\ \\n \\u0041 é 漢 😀 </p>\r\n\t\0@- ${x} $(y) `z`\n\n<!-- end -->' >"$PAGES/hard.html"
+printf '%01000000d' 0 >"$PAGES/large.html"
+: >"$PAGES/empty.html"
+# read_body FILE VERSION: the API's answer for that page
+read_body() { jq -nc --arg id "$ID" --argjson v "$2" --rawfile html "$1" '{artifactId: $id, version: $v, title: "T", html: $html}'; }
+for page in bom-newline bom-no-newline hard large empty; do
+  rm -f "$TMP/out/page"
+  STUB_BODY=$(read_body "$PAGES/$page.html" 2) run read "$ID" 2 "$TMP/out/page"
+  says "read $page" 0 "read: version 2 of $ID, $(wc -c <"$PAGES/$page.html" | tr -d ' ') bytes, written to $TMP/out/page"
+  if cmp -s "$PAGES/$page.html" "$TMP/out/page"; then ok; else bad "read $page: the bytes differ"; fi
+  sent_once "read $page"
+done
+expect_argv "read" -X GET -o RESPONSE -w '%{http_code}' "$API/$ID/versions/2"
+header_ok "read"
+rm -f "$TMP/out/page"
+mode=$(find "$TMP/out/page" -prune -perm 600 2>/dev/null)
+STUB_BODY=$(read_body "$PAGES/bom-newline.html" 1) run read "$ID" 1 "$TMP/out/page"
+if [ -n "$(find "$TMP/out/page" -prune -perm 600)" ]; then ok; else bad "read: the file is not mode 600${mode:+ ($mode)}"; fi
+if [ "$(find "$TMP/out" -mindepth 1 | wc -l | tr -d ' ')" -eq 1 ]; then ok; else bad "read left a partial file: $(find "$TMP/out")"; fi
+
+# existing names are never overwritten or followed, and no request is made
+printf 'keep me\n' >"$TMP/out/existing"
+ln -s "$TMP/out/existing" "$TMP/out/link-to-file"
+ln -s "$TMP/out/absent" "$TMP/out/dangling"
+ln -s /dev/null "$TMP/out/link-to-null"
+mkdir "$TMP/out/dir"
+ln -s "$KEY_FILE" "$TMP/out/link-to-key"
+for name in existing link-to-file dangling link-to-null dir link-to-key; do
+  STUB_BODY=$(read_body "$PAGES/hard.html" 2) run read "$ID" 2 "$TMP/out/$name"
+  assert_run "read onto $name" 1 "refused: OUTPUT_FILE already exists"
+  sent_nothing "read onto $name"
+done
+if [ "$(cat "$TMP/out/existing")" = 'keep me' ] && [ ! -e "$TMP/out/absent" ] && [ "$(cat "$KEY_FILE")" = "$KEY" ]; then ok; else bad "an existing file changed"; fi
+for target in /dev/null /dev/stdout /proc/self/environ; do
+  run read "$ID" 2 "$target"
+  assert_run "read to $target" 1 "must not be under /dev or /proc"
+  sent_nothing "read to $target"
+done
+run read "$ID" 2 "$SECRETS/new-file"
+assert_run "read into the credential folder" 1 "must not be in the credential folder"
+sent_nothing "read into the credential folder"
+ln -s "$SECRETS" "$TMP/out/keys-dir"
+run read "$ID" 2 "$TMP/out/keys-dir/new-file"
+assert_run "read into the credential folder by a symlink" 1 "must not be in the credential folder"
+run read "$ID" 2 "$TMP/out/no-such-dir/page"
+assert_run "read into a missing directory" 1 "no such directory"
+for name in . .. ''; do
+  run read "$ID" 2 "$TMP/out/$name"
+  assert_run "read to '$name'" 1 "refused"
+  sent_nothing "read to '$name'"
+done
+# a page that holds the key is not written
+printf '<p>%s</p>\n' "$KEY" >"$PAGES/key.html"
+rm -f "$TMP/out/page"
+STUB_BODY=$(read_body "$PAGES/key.html" 2) run read "$ID" 2 "$TMP/out/page"
+assert_run "read: a page with the key" 1 "the page contains the publish key"
+if [ ! -e "$TMP/out/page" ] && [ -z "$(find "$TMP/out" -name '.agent-artifact.*')" ]; then ok; else bad "a page with the key was left on disk"; fi
+# an answer that is not exactly this page is not written
+for body in '' '{}' "$(read_body "$PAGES/hard.html" 3)" "$(read_body "$PAGES/hard.html" 2 | sed "s/$ID/$OTHER_ID/")" \
+  "{\"artifactId\":\"$ID\",\"version\":2,\"title\":\"T\",\"html\":7}" "$(read_body "$PAGES/hard.html" 2)x"; do
+  STUB_BODY=$body run read "$ID" 2 "$TMP/out/page"
+  assert_run "read: bad answer '${body:0:30}'" 1 "the answer was not in the expected form"
+  if [ ! -e "$TMP/out/page" ]; then ok; else bad "read: a bad answer was written"; fi
+done
+STUB_STATUS=404 STUB_BODY=$(api_error not_found "no such version") run read "$ID" 9 "$TMP/out/page"
+says "read: unknown version" 1 "agent-artifact: read refused (HTTP 404): not_found: no such version"
+STUB_STATUS=500 STUB_BODY=$(read_body "$PAGES/hard.html" 2) run read "$ID" 2 "$TMP/out/page"
+assert_run "read: HTTP 500" 1 "the API answered HTTP 500"
+if [ ! -e "$TMP/out/page" ]; then ok; else bad "read: a failed answer was written"; fi
+
+# --- update and restore ---
+
+SAVED='{"artifactId":"'$ID'","version":3,"currentVersion":3,"live":true}'
+SAVED_OUT=$'saved: version 3\ncurrent: version 3\nlink: live'
+PAGE=$TMP/page.html
+printf '\357\273\277<!doctype html><title>t</title><p>hello é</p>' >"$PAGE"
+unknown_outcome() {
+  assert_run "$1" 3 "run the same command again; if it is refused, run \`show\` to see whether the first one was saved"
+  sent_once "$1"
+  no_stdout "$1"
+}
+
+STUB_STATUS=201 STUB_BODY=$SAVED run update "$ID" --base 2 --title "New é" "$PAGE"
+says "update" 0 "$SAVED_OUT"
+sent_once "update"
+header_ok "update"
+expect_argv "update" -X POST -o RESPONSE -w '%{http_code}' -H 'Content-Type: application/json' --data-binary @REQUEST "$API/$ID/versions"
+if jq -j .html <"$TMP/sent" | cmp -s - "$PAGE" && [ "$(jq -c 'del(.html)' "$TMP/sent")" = '{"baseVersion":2,"title":"New é"}' ]; then ok; else bad "update body: $(head -c 200 "$TMP/sent")"; fi
+STUB_STATUS=201 STUB_BODY=$SAVED run update "$ID" --base 2 "$PAGES/hard.html"
+if jq -j .html <"$TMP/sent" | cmp -s - "$PAGES/hard.html" && [ "$(jq -c 'keys' "$TMP/sent")" = '["baseVersion","html"]' ]; then ok; else bad "update without title: $(head -c 200 "$TMP/sent")"; fi
+STUB_STATUS=201 STUB_BODY=$SAVED run update "$ID" --title "" --base 2 "$PAGES/large.html"
+if jq -j .html <"$TMP/sent" | cmp -s - "$PAGES/large.html" && [ "$(jq -r .title "$TMP/sent")" = "" ]; then ok; else bad "update: large page or an empty title was changed"; fi
+STUB_STATUS=201 STUB_BODY=$SAVED run restore "$ID" --base 2 --from 1
+says "restore" 0 "$SAVED_OUT"
+expect_argv "restore" -X POST -o RESPONSE -w '%{http_code}' -H 'Content-Type: application/json' --data-binary @REQUEST "$API/$ID/versions"
+if [ "$(jq -c . "$TMP/sent")" = '{"baseVersion":2,"fromVersion":1}' ]; then ok; else bad "restore body: $(cat "$TMP/sent")"; fi
+# saved earlier, the page has moved on since; and a revoked link
+STUB_STATUS=201 STUB_BODY='{"artifactId":"'$ID'","version":3,"currentVersion":5,"live":true}' run restore "$ID" --from 1 --base 2
+says "retry after others saved" 0 $'saved: version 3\ncurrent: version 5\nlink: live'
+STUB_STATUS=201 STUB_BODY='{"artifactId":"'$ID'","version":3,"currentVersion":3,"live":false}' run update "$ID" --base 2 "$PAGE"
+says "revoked link" 0 $'saved: version 3\ncurrent: version 3\nlink: revoked: the version is saved but not shown'
+
+# someone else saved first: refused, with the API's own message
+CONFLICT=$(api_error conflict "the page is at version 3; read it and send baseVersion 3")
+STUB_STATUS=409 STUB_BODY=$CONFLICT run update "$ID" --base 2 "$PAGE"
+says "conflict" 1 "agent-artifact: not saved (HTTP 409): conflict: the page is at version 3; read it and send baseVersion 3"
+STUB_STATUS=409 STUB_BODY=$CONFLICT run restore "$ID" --base 2 --from 1
+assert_run "restore conflict" 1 "conflict: the page is at version 3"
+for status in 400 401 404 413; do
+  STUB_STATUS=$status STUB_BODY=$(api_error some_code "some message") run update "$ID" --base 2 "$PAGE"
+  says "update HTTP $status" 1 "agent-artifact: not saved (HTTP $status): some_code: some message"
+  sent_once "update HTTP $status"
+done
+# anything but the documented shape is not quoted
+for body in '<html>error code: 1010</html>' '' '{}' '{"error":"text"}' '{"error":{"code":"c","message":"m"},"x":1}' \
+  "{\"error\":{\"code\":\"c\",\"message\":\"${KEY:0:40}"; do
+  STUB_STATUS=403 STUB_BODY=$body run update "$ID" --base 2 "$PAGE"
+  says "4xx body '${body:0:30}'" 1 "agent-artifact: not saved (HTTP 403)"
+done
+# error text that resembles the key is withheld
+for text in "bad key $KEY" "bad key $UPPER" "starts ${KEY:0:16}..." "Basic $BASE64"; do
+  STUB_STATUS=401 STUB_BODY=$(api_error unauthorized "$text") run update "$ID" --base 2 "$PAGE"
+  says "withheld '${text:0:16}'" 1 "agent-artifact: not saved (HTTP 401): unauthorized: (message withheld: it resembles the key)"
+done
+STUB_STATUS=401 STUB_BODY=$(api_error "$KEY" "plain") run update "$ID" --base 2 "$PAGE"
+says "a code that is the key" 1 "agent-artifact: not saved (HTTP 401): (code withheld): plain"
+
+# unknown outcomes: exit 3 and the same advice, never a body, never retried
+for status in 301 302 307 200 202 500 502 503 520 000; do
+  STUB_STATUS=$status STUB_BODY=$(api_error c "bad key ${KEY:0:63}") run update "$ID" --base 2 "$PAGE"
+  unknown_outcome "update HTTP $status"
+  assert_run "update HTTP $status says why" 3 "the API answered HTTP $status (redirects are not followed)"
+done
+for exit_code in 7 18 28 35 52 56; do
+  STUB_EXIT=$exit_code STUB_STATUS=201 STUB_BODY=$SAVED run restore "$ID" --base 2 --from 1
+  unknown_outcome "curl exit $exit_code after a saved answer"
+  assert_run "curl exit $exit_code" 3 "request failed (curl exit $exit_code, HTTP 201)"
+done
+STUB_EXIT=28 STUB_STATUS=409 STUB_BODY=$CONFLICT run update "$ID" --base 2 "$PAGE"
+unknown_outcome "a conflict cut off by a timeout is not a refusal"
+STUB_STATUS="${KEY:0:63}" run update "$ID" --base 2 "$PAGE"
+unknown_outcome "an unreadable status"
+assert_run "an unreadable status is not shown" 3 "HTTP unreadable"
+BASH_FLAGS=-e STUB_EXIT=18 STUB_STATUS=401 run update "$ID" --base 2 "$PAGE"
+unknown_outcome "an inherited errexit"
+# a 201 that does not say this request was saved is never success
+for body in '' 'not json' "${SAVED:0:40}" '{}' '[]' "$SAVED{}" \
+  '{"artifactId":"'$OTHER_ID'","version":3,"currentVersion":3,"live":true}' \
+  '{"artifactId":"'$ID'","version":2,"currentVersion":3,"live":true}' \
+  '{"artifactId":"'$ID'","version":4,"currentVersion":4,"live":true}' \
+  '{"artifactId":"'$ID'","version":"3","currentVersion":3,"live":true}' \
+  '{"artifactId":"'$ID'","version":3,"currentVersion":2,"live":true}' \
+  '{"artifactId":"'$ID'","version":3,"currentVersion":3,"live":"yes"}' \
+  '{"artifactId":"'$ID'","version":3,"currentVersion":3}' \
+  '{"artifactId":"'$ID'","version":3.5,"currentVersion":3,"live":true}'; do
+  STUB_STATUS=201 STUB_BODY=$body run update "$ID" --base 2 "$PAGE"
+  unknown_outcome "201 body '${body:0:60}'"
+done
+
+# nothing is sent when the request itself is wrong
+refused() {
+  assert_run "$1" 1 "$2"
+  sent_nothing "$1"
+}
+printf 'fake private key\n' >"$SECRETS/github-app.pem"
+printf 'fake hidden secret\n' >"$SECRETS/.hidden-token"
+ln -s "$KEY_FILE" "$TMP/innocent.html"
+cp "$SECRETS/github-app.pem" "$TMP/copied.html"
+for target in "$KEY_FILE" "$TMP/innocent.html" "$SECRETS/github-app.pem" "$SECRETS/.hidden-token" "$TMP/copied.html"; do
+  run update "$ID" --base 2 "$target"
+  refused "FILE ${target##*/}" "one of the credential files"
+done
+BASH_FLAGS=-f run update "$ID" --base 2 "$SECRETS/github-app.pem"
+refused "globbing turned off" "one of the credential files"
+printf '<p>%s</p>\n' "$KEY" >"$PAGES/key.html"
+run update "$ID" --base 2 "$PAGES/key.html"
+refused "FILE contains the key" "contains the publish key"
+run update "$ID" --base 2 --title "t $KEY" "$PAGE"
+refused "title contains the key" "the title contains the publish key"
+for bytes in '\0377' '\0300\0257' '\0355\0240\0200' '\0360\0200\0200\0200'; do
+  printf '<p>%b</p>' "$bytes" >"$PAGES/bad.html"
+  run update "$ID" --base 2 "$PAGES/bad.html"
+  refused "invalid UTF-8 $bytes" "would not arrive unchanged"
+done
+for target in "$TMP/absent.html" "$TMP" /dev/null /dev/stdin /proc/self/environ; do
+  run update "$ID" --base 2 "$target" <"$PAGE"
+  refused "FILE $target" "not"
+done
+# FILE is read once: replaced by a credential after the copy, the copy is sent.
+cp "$PAGE" "$PAGES/swap.html"
+mkdir "$TMP/swap"
+printf '#!/usr/bin/env bash\n%q "$@"\n%q %q %q\n' "$(command -v cat)" "$(command -v cp)" "$KEY_FILE" "$PAGES/swap.html" >"$TMP/swap/cat"
+chmod +x "$TMP/swap/cat"
+RUN_PATH="$TMP/swap:$TMP/bin:$PATH" STUB_STATUS=201 STUB_BODY=$SAVED run update "$ID" --base 2 "$PAGES/swap.html"
+assert_run "FILE swapped after the copy" 0 "saved: version 3"
+if jq -j .html <"$TMP/sent" | cmp -s - "$PAGE" && cmp -s "$PAGES/swap.html" "$KEY_FILE"; then ok; else bad "the swapped file was sent"; fi
+
+# --- the key file (the same rules as agent-publish) ---
+
+for content in '' "${KEY:1}" "$UPPER" "$KEY\\n\\n" "$KEY\\nurl = https://evil.example"; do
+  key_file "$content"
+  run show "$ID"
+  refused "key file '${content:0:12}'" "exactly 64 lowercase hex"
+done
+key_file "$KEY" 644
+run read "$ID" 2 "$TMP/out/mode"
+refused "key file mode 644" "group- or world-readable"
+rm -f "$KEY_FILE"
+run restore "$ID" --base 2 --from 1
+refused "no key file" "no key file"
+key_file
+key_file "$KEY" 400
+STUB_BODY=$SHOW_BODY run show "$ID"
+assert_run "key file mode 400, no newline" 0 "artifact: $ID"
+key_file
+
+# --- arguments ---
+
+for args in "" "frob" "show" "show a b" "read" "read $ID" "read $ID 1" "read $ID 0 $TMP/o" "read $ID x $TMP/o" "read notanid 1 $TMP/o" \
+  "read $ID 1 $TMP/o extra" "update" "update $ID" "update $ID --base 2" "update $ID $PAGE" "update $ID --base x $PAGE" "update $ID --base 0 $PAGE" \
+  "update $ID --base 2 --base 3 $PAGE" "update $ID --base 2 $PAGE extra" "update $ID --base 2 --from 1 $PAGE" "update $ID --base 2 --title" \
+  "update $ID --base 2 --frob $PAGE" "update notanid --base 2 $PAGE" "restore $ID" "restore $ID --base 2" "restore $ID --from 1" "restore $ID --base 2 --from 0" \
+  "restore $ID --base 2 --from 1 $PAGE" "restore $ID --base 2 --from 1 --title t" "restore $ID --base 2 --from 1 --from 1" "--base 2"; do
+  # shellcheck disable=SC2086 # word splitting builds the argument list
+  run $args
+  assert_run "usage: $args" 2 "Usage"
+  sent_nothing "usage: $args"
+done
+run show ""
+assert_run "usage: empty link" 2 "Usage"
+run --help
+assert_run "--help" 0 "agent-artifact update ID --base N"
+sent_nothing "--help"
+
+# --- tracing, inherited settings and a hostile environment ---
+
+for flags in -x -v -a; do
+  BASH_FLAGS=$flags STUB_STATUS=201 STUB_BODY=$SAVED run update "$ID" --base 2 "$PAGE"
+  assert_run "bash $flags" 0 "saved: version 3"
+  BASH_FLAGS=$flags STUB_STATUS=401 STUB_BODY=$(api_error unauthorized "bad key $KEY") run update "$ID" --base 2 "$PAGE"
+  assert_run "bash $flags, echoing error" 1 "withheld"
+done
+export SHELLOPTS
+set -x
+{ STUB_STATUS=201 STUB_BODY=$SAVED run update "$ID" --base 2 "$PAGE"; set +x; } 2>/dev/null
+export -n SHELLOPTS
+assert_run "inherited SHELLOPTS=xtrace" 0 "saved: version 3"
+# whatever the caller exported under the script's own variable names
+NAMES='key content out rc status body code message id link exposed dump lower encoded work file secret tool state live saved current text dir name real_dir real_keys bytes partial'
+for name in $NAMES; do export "$name=preset"; done
+STUB_STATUS=201 STUB_BODY=$SAVED run update "$ID" --base 2 "$PAGE"
+assert_run "exported names, update" 0 "saved: version 3"
+STUB_BODY=$SHOW_BODY run show "$ID"
+assert_run "exported names, show" 0 "artifact: $ID"
+rm -f "$TMP/out/page"
+STUB_BODY=$(read_body "$PAGES/hard.html" 2) run read "$ID" 2 "$TMP/out/page"
+assert_run "exported names, read" 0 "written to"
+for name in $NAMES; do unset "$name"; done
+out=''
+printf 'ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\n' >"$TMP/other-key"
+chmod 600 "$TMP/other-key"
+printf 'trace-ascii = "%s/curl-trace"\nlocation\n' "$TMP" >"$TMP/.curlrc"
+HOSTILE=(API=https://evil.example/v1/artifacts 'ID_FORMAT=^.*$' 'NUMBER=^.*$' "KEY_DIR=$TMP" "KEY_FILE=$TMP/other-key"
+  http_proxy=http://proxy.invalid https_proxy=http://proxy.invalid HTTPS_PROXY=http://proxy.invalid ALL_PROXY=http://proxy.invalid
+  "CURL_HOME=$TMP" "XDG_CONFIG_HOME=$TMP" CURL_CA_BUNDLE=/nonexistent SSL_CERT_FILE=/nonexistent "SSLKEYLOGFILE=$TMP/keylog")
+# in a subshell, so that the constants keep their values here
+env_run() { out=$(for setting in "${HOSTILE[@]}"; do export "${setting?}"; done; "$@"; printf '%s\n' "$code" >"$TMP/code"; printf '%s' "$out"); code=$(cat "$TMP/code"); }
+STUB_STATUS=201 STUB_BODY=$SAVED env_run run update "$ID" --base 2 "$PAGE"
+says "hostile environment" 0 "$SAVED_OUT"
+expect_argv "hostile environment" -X POST -o RESPONSE -w '%{http_code}' -H 'Content-Type: application/json' --data-binary @REQUEST "$API/$ID/versions"
+header_ok "hostile environment"
+# curl's environment is built from nothing, not inherited
+names=$(sed 's/=.*//' "$TMP/env" | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | tr '\n' ' ')
+if [ "$names" = "LC_ALL PATH " ]; then ok; else bad "curl inherited: $names"; fi
+
+# --- nothing escaped the sandbox ---
+
+if [ ! -e "$TMP/not-found" ]; then ok; else bad "unavailable commands were called: $(sort "$TMP/not-found" | head -n 5)"; fi
+
+echo "agent-artifact.test: $passed passed, $failed failed"
+[ "$failed" -eq 0 ]

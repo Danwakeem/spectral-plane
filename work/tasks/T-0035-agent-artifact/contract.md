@@ -1,7 +1,7 @@
 ---
 id: T-0035
 title: Give agents a command to show, read, update and restore a published page
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

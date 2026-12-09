@@ -1,0 +1,43 @@
+# T-0035 result
+
+## Files changed
+
+- `scripts/agent-key.lib` (new): the key handling both scripts source: `KEY_DIR`/`KEY_FILE`, `die`, `load_key`, `mentions_key`, `refuse_credential` and `parse_api_error`. All moved out of `agent-publish`.
+- `scripts/agent-publish`: sources the library; behaviour, messages and curl arguments unchanged.
+- `scripts/agent-artifact` (new): `show`, `read`, `update`, `restore`.
+- `scripts/agent-artifact.test.sh` (new): 393 checks against a stubbed `curl`. `ci-local` picks it up through its `scripts/*.test.sh` loop.
+- Docs: `workers/api/README.md` (agent command section), `infra/MANUAL.md` (label `agent:claude-code`, `publish-key-claude-code`, key-file readers), `README.md` (status).
+
+## Criteria
+
+1. `scripts/agent-publish.test.sh` is unmodified and passes (478 passed). `agent-artifact` has the same protections, tested: key only on curl's stdin (never argv, env, output, child records); curl runs under `env -i` with no redirect following; credential files refused for `FILE`; no body printed. Tests also cover tracing (`-x -v -a`, `SHELLOPTS`), exported variable names and a hostile environment.
+2. `read` writes the exact bytes (BOM + non-ASCII with and without trailing newline, NUL, CR, 1 MB, empty) and prints only version, byte count and file name. It refuses an existing file, symlink (live, dangling, to `/dev/null`, to the key file), directory, `/dev`, `/proc` and the credential folder (also through a symlinked directory), before any request. The page goes into a private file next to `OUTPUT_FILE` and is hard-linked into place, so a name is never replaced. A page containing the key is not written.
+3. Exit codes: 0 done; 1 refused (script refusal, any 4xx including 409 with the API's message, and any non-200 for `show`/`read`); 2 usage; 3 unknown (timeout, 5xx, redirect, unreadable status, 201 that doesn't say version = base+1, a 4xx cut off by curl failure) with the required message. Tested, including that a conflict cut off by a timeout is 3, not 1.
+4. `update`/`restore` print `saved`, `current` and the link state (live or revoked) only.
+5. `scripts/ci-local --no-merge` passes locally (all steps PASS). CI timing: see below.
+6. Docs as listed. The root README no longer says "feature flag" or "not yet shown with a second agent".
+
+## Verification
+
+```
+bash scripts/agent-artifact.test.sh   # agent-artifact.test: 393 passed, 0 failed
+bash scripts/agent-publish.test.sh    # agent-publish.test: 478 passed, 0 failed
+shellcheck scripts/*                  # clean
+scripts/ci-local --no-merge           # ci-local: PASS (steps 1,2,4 to 10 PASS, 3 N/A)
+```
+
+I also mutated the script five ways (a 4xx treated as success, `--location` added, version check loosened, `jq -r` instead of `-j`, and `cp` for `ln`). The first four fail the suite; `cp` for `ln` does not, because the existence check runs first and the difference is only a race.
+
+## Timing
+
+- New test: about 18 s on this Mac (the existing publish test takes 28 s here).
+- Baseline work-check job on recent runs: 519 to 741 s (T-0034 branch, main). After: see the PR's CI run; I'll add it to the PR comment.
+
+## Limitations and notes
+
+- The tests stub `curl`; no call was made to production or the real key file (HOME points into a temp directory). The first real run is the executive's.
+- Between the existence check and the hard link a directory could be created at `OUTPUT_FILE`'s name; the link would then land inside it. Nothing is overwritten. Only a local user acting during the run could do it (out of scope).
+- `read` doesn't verify the bytes against the stored sha256 (it is in `show`'s list, not in the read answer).
+- Not tested here: `bash 3.2`; the file is Bash 5 as the other tooling.
+- The sandbox shell denies any command containing the text `scripts/agent-artifact ` (harness rule). I used the edit tool for the docs.
+- Task D adds its two subcommands to the same `case` and reuses `request`, `refusal` and `unknown`.
