@@ -1,7 +1,7 @@
 ---
 id: T-0033
 title: Let an agent update a published page at the same link, and restore an older version
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

@@ -1,0 +1,79 @@
+---
+task: T-0033
+reviewer: reviewer
+verdict: pass-with-notes
+---
+
+## Round 2 — `0de706142266746fad57ccebb3373fd5d74e1a89`
+
+Reviewed the delta from `a1d49a8`: core capability, targeted Worker tests, API README and result only. `git diff --check a1d49a8 HEAD` and `git diff --check origin/main...HEAD` were clean. Local `origin/main` was `f792cfe`; the PR merge-base was `c777525`, and the intervening main commit changes harness policy only. Round 1 evidence below is historical; its blocker is closed.
+
+### Criteria
+
+1. **Future bases refused, no follow-up store I/O.** In both local gated cases, the first real D1 read captured v1 for a request declaring base 2. Another label wrote v2 and the pending request's label wrote matching v3 before release. Both new HTML and restore returned the v1-based `conflict`; the only store call was `stateOf`, with no source/retry lookup, file operation or batch. Unchanged snapshots include artifacts, links, version rows and R2 keys/ETags. The guard in `packages/core/src/capabilities.ts:247–254` is after authorization and before source/retry lookup.
+2. **Valid retries preserved.** A valid base was already observed and the primary's current version cannot decrease for that artifact: publishing initializes it and the guarded batch only increments it (`workers/api/src/store.ts:4–15,108–126`; R-0005 §3.3 disallows replica sessions; §6.5 rules out database restore). A cleaned-up `e2e` artifact is absent, not rolled back to a lower version. The focused test run passed the existing lost-answer, no-commit failure, later-save/revocation, restore and competing identical-write cases. An independent case also held a distinct write at the batch, let another label win, then confirmed the loser and its resends via HTTP and MCP received conflict and added nothing further.
+3. **Adapter parity and authorization.** With the flag on, HTTP gave 409 and MCP `isError: true`, both with `Read version 1, redo your change on it, and send baseVersion 1.` Tested HTML, restore from v1 and restore with an absent source. For each shape, HTTP status/headers/body and the complete MCP result matched unknown IDs in both cross-`e2e` directions. The version in the message is the decision's snapshot; a concurrent save can require another read, but the response does not acknowledge a save.
+4. **Docs.** `workers/api/README.md:61–63,119,124,136` correctly narrows when an uncommitted retry saves and explains up to 30 seconds of cache reuse plus PostHog propagation (`workers/api/src/flags.ts:18–20,54–59`; R-0003 §3.5). Rerunning a transient later smoke failure while the commit is still main's head is consistent with the freshness gate and rollback (`.github/workflows/deploy.yml:29–36,86–101`). Minor accuracy note below.
+5. **Design correction confirmed.** R-0005 §3.3 step 1 (line 149) incorrectly routes all `current != base` to §3.4. That conflates a stale base (eligible for retry lookup) with a future base (the save cannot have happened at the first read). In both gated cases, substituting the `a1d49a8` core returned `ok:true`. The proposed wording in `result.md` is correct; keep the design edit separate.
+6. **CI.** `scripts/agent-gh pr view 56 --json headRefOid,statusCheckRollup` confirmed two green checks on the full new SHA ([PR merge](https://github.com/Danwakeem/spectral-plane/actions/runs/48209361206/job/147981353119), [branch](https://github.com/Danwakeem/spectral-plane/actions/runs/48209354523/job/147981328714)). The PR log identifies the head, `ci-local: PASS`, 1,248 Vitest and 45 browser tests. No duplicate full local CI run needed; deploy evidence is due after merge.
+
+### Adversarial checks
+
+`caffeinate -is npx vitest run --project workers workers/api/test/reviewer-round2.test.ts workers/api/test/revise.test.ts` → **61 passed** (57 committed + 4 scratch cases). Scratch clone: `$TMPDIR/spectral-plane/T-0033/round2/head`. Running just `'future admission'` with the old core in that clone → **2 failed**, expected conflict, received `ok:true` in both. No production requests.
+
+### Alignment
+
+The fix preserves AP-009 and AP-014: it changes a core admission decision, not either adapter or the D1/R2 write protocol. Both future-base cases deterministically exercise the original bug (AP-017). No scope expansion.
+
+### Blocking issues
+
+None. Round 1's future-base race is closed.
+
+### Suggestions
+
+- **CI budget:** both jobs took 13m31s, leaving 89s of the 15-minute limit. In the PR merge log (`scripts/agent-gh run view 48209361206 --job 147981353119 --log`), the 23 dedicated revise smoke cases totaled **25.114s** and 42 new forbidden-header cases for revise responses totaled **43.138s** (sum of reported case durations). That's about **68s** of observed case time, 8.4% of job time, not a controlled before/after estimate; the full smoke suite took 337.883s. Thus Task B's smoke tests meaningfully add time, though the round 2 tests do not (all 57 `revise.test.ts` cases took 1.181s). The Bash test stage took 386s, including roughly 249s from the previous suite's completion to `deploy-guard.test` finishing; T-0030 targets that larger cost.
+- **Smoke README precision:** at line 136, “each later step needs the flag” should say the later **revision requests** do (conflict, repeat and restore), not the viewer and history checks (`scripts/smoke:512–532`). Another isolate may also already be warm. The listed errors are consistent with a timeout, not proof of one; rerunning is a reasonable first response, not a substitute for investigating repeated failures.
+
+## Round 1 — historical
+
+Round 1. Reviewed `a1d49a854bfcb1a4eaa6119c17e6f41711a11902` against the named worktree's `origin/main`, `c777525122868a97142f0be442ee4643408510ae`. `git status --short -b` was clean before review; `git diff --check origin/main` had no output. The viewer source, migrations and workflows are unchanged in that diff.
+
+## Criteria
+
+| # | Verdict | Evidence |
+|---|---|---|
+| 1 | Pass | Scratch `reviewer.test.ts`, `file write order…` (8 cases): same original link resolves to the winning label's exact UTF-8, including BOM and trailing newline; verifies all stored files against their hashes/sizes. Old-store read test checks exact v1 HTML and title after two revisions. |
+| 2 | Pass for valid contenders | Same scratch cases: both two-writer orders and all six three-writer orders, held after distinct R2 writes and before the real D1 batch. Exactly one receipt, all rivals get `conflict`, only rows 1 and 2, both hashes and visible bytes correct. Both update-vs-restore release orders also passed. See blocker for a request whose base is not valid. |
+| 3 | Pass for valid retries | Scratch `ambiguous database call…` (2 cases): commit-then-throw and throw-before-commit, then HTTP replay, another label's save, MCP restore/replay, and revocation. Update replay returned `{version:2,currentVersion:4,live:false}`, restore replay `{version:4,currentVersion:4,live:false}`; different bytes, title or author produced 409, snapshots unchanged. |
+| 4 | Pass | Scratch restore overlap and rollback probes show v3 is the old bytes and title; the origin/main cleanup processes the shared key. `workers/api/test/revise.test.ts` cases “updates a page that increment 1's code created” and “changes nothing when the version or its file is gone” cover old non-shareable HTML and missing files/versions through both adapters. |
+| 5 | **Fail** | Scratch `refuses wrong combinations…` passed HTTP/MCP parity for zero, negative, unsafe, future, string, fraction, both/neither, wrong types and oversized UTF-8. In the ordinary future case, 409 is an unambiguous refusal and the message tells the agent exactly which version to read (`workers/api/README.md:61–63`). The forced future-base race below instead issues a success receipt. |
+| 6 | Pass | Old fixture test writes the old `v1.html` and no version title; `workers/api/src/store.ts:111–122` freezes the old title in the same guarded batch as the update. |
+| 7 | Pass | Scratch revoked-page replay returns `live:false`; actual old readLinked returns null. `workers/api/test/revise.test.ts`, “saves but does not show an update to a page whose link is revoked,” covers fresh update and restore while revoked. |
+| 8 | Pass locally | Independently archived production ref, imported its actual `store.ts` and `cleanup.ts` into scratch, and ran “actual origin/main versions of store and cleanup…” against head-written data. Old viewing and version reads returned right bytes/titles throughout, old viewer still hid a revoked link, old cleanup removed the expired `e2e` artifact, link, version rows and files but left all ordinary rows/files. `scripts/smoke:502–530` uses this run's `$id` and original `$http_path`. No claim about duplicate-key R2 delete in production. |
+| 9 | Pass | Scratch four-state matrix (`on`, `off`, unreachable, stalled until abort), both boundary directions and both transports, includes restores with the flag unavailable. Exact unknown/forbidden HTTP status/headers/body and MCP results match; versions/keys unchanged. Stub saw no link or artifact ID sent to PostHog. `workers/api/src/revise.ts:8–14` checks the flag only with a principal; core authorization is independent. |
+| 10 | Pass | `caffeinate -is npx vitest run --project smoke -t 'runs every step\|a link that still shows the old page\|switched off after the update worked\|tries once and passes when the flag is off'` → four passed. `scripts/smoke:506–532` limits OFF to the first update and compares actual bytes at the original link after update and restore. See operational note. |
+| 11 | Local and GitHub checks passed; deploy evidence pending by design | `scripts/agent-gh pr view 56 --json headRefOid,statusCheckRollup` returned the full SHA above and two `work-check (ubuntu-latest)` successes ([check 1](https://github.com/Danwakeem/spectral-plane/actions/runs/48203966517/job/147963053502), [check 2](https://github.com/Danwakeem/spectral-plane/actions/runs/48203944172/job/147962982442)). Scratch `caffeinate -is scripts/ci-local --no-merge --base c777525122868a97142f0be442ee4643408510ae` → `ci-local: PASS` on the exact head and base, including 1,246 Vitest tests and 45 browser tests. Post-merge deploy log not reviewed. |
+
+## Adversarial checks
+
+- Scratch fixture: `$TMPDIR/spectral-plane/T-0033/review.RNg1cy/probe/workers/api/test/reviewer.test.ts`. Before adding the blocker repro, `caffeinate -is npx vitest run --project workers workers/api/test/reviewer.test.ts` → 18 passed. The gates control releases by promises, not by elapsed time; D1/R2 are local workerd bindings. All pages, links and keys are fixtures.
+- Scratch mutations, reverted after testing: set file names to `v<n>.html` → 8 contention tests failed (two physical objects instead of three/four); dropped author from replay identity → 2 ambiguous-call tests failed (`201` instead of `409`); removed the smoke's updated-byte check → its stale-link rejection test failed. Logs `mutation-{key,author,smoke}.log` are beside the scratch clone.
+- Compared unchanged viewer/migration/workflow paths with the base. Verified links only flow through existing lookup bodies and the viewer URL in `scripts/smoke`; the new HTTP route takes an artifact ID, and `workers/view/test/log-guard.test.mjs:79–110` exercises a marker in title and HTML through both adapters while accepting only closed-set log records.
+- The manual's no-restore rule (`infra/MANUAL.md:56`) reflects R-0005 §6.5, including stopping **both** serving and writes before a future approved procedure and reconciling before restarting. Its state-token date and founder attribution (215–218) stand as contracted; the PostHog expiry (275–278) is approximate, attributed and explicitly unverified rather than presented as a screenshot fact.
+
+## Alignment
+
+The change serves the same-link INIT-003 goal without changing the viewer, adding a migration, or growing into Task C/D/E. Core owns the revision decision and shares publish validation; HTTP/MCP use the same gate (AP-009). R2 object names are immutable, versions/pointer/title change in one guarded D1 batch (AP-014), and the deterministic contention probes exercise meaningful behavior (AP-017). The failure is in the admission versus retry decision, not in the guarded write.
+
+## Blocking issues
+
+**A future `baseVersion` can be reported saved instead of refused (criterion 5; reviewer definition of done).** At v1, send an update declaring `baseVersion:2`. Let its real `stateOf` read v1 and suspend it before `versionOf(3)`. A different label legitimately saves v2, and a caller with the first request's label legitimately saves v3 with the same HTML/title as the pending request. Release the first request. It did not have a valid base at its admission read, yet it returns `ok:true` (HTTP maps that to 201); the store snapshot is unchanged by that first request. Scratch command: `caffeinate -is npx vitest run --project workers workers/api/test/reviewer.test.ts -t 'future base at the admission'` → one failed: expected `ok:false`/`conflict`, received `ok:true`.
+
+`packages/core/src/capabilities.ts:242–243,261–291` sends both `currentVersion < base` and stale `currentVersion > base` to a fresh retry lookup. R-0005 §3.3 broadly says to check for a retry if not at the base; §3.4 describes recognizing an already-committed edit. I verified against the contract's more specific future-base refusal: when the initial primary read is below the claimed base, this cannot be the retry of an edit already committed. Keep equivalent-content matching for valid retry candidates, but reject a future base at that read and add the gated regression test. This does not require a new idempotency key or schema change.
+
+## Suggestions
+
+- **Smoke flag flake, not blocking:** `flags.ts:18–20,54–59,75–76` gives a 30-second per-isolate cache and a 300 ms lookup deadline. A quick same-isolate smoke should usually stay warm, but the later conflict, repeat or restore can hit a cold isolate. The policy injected at `smoke.test.mjs:860,863,866` correctly fails rather than skipping. No production routing/latency sample was taken, so frequency is unknown; the harm is a rollback of a healthy release and a fresh run, not a silent pass or a user-data rewrite. If “every later step” means each logical check must eventually pass, a single repeat of the same request on the **exact** switched-off response (and only that response) would reduce transient false rollbacks without waiving any status/body/bytes assertion. Persistent OFF must still fail. If any later OFF is required to fail immediately, there is no script-only fix consistent with that reading; retain the behavior and rerun the deploy.
+- `workers/api/README.md:63` says an uncommitted retry is “saved now”; qualify that with “if the base is still current,” since a competing commit can make it a conflict. Existing MCP raw internal error text is the separately tracked follow-up, not part of this verdict.
+- Clarify that the write-off guarantee is for evaluations that resolve to off: a cached on decision can remain usable for 30 seconds plus provider propagation (the existing policy in R-0003 §3.5, lines 523–528). The cold/unreachable/slow test is not an instantaneous remote kill-switch claim.
+- **Local runner timing, not a product finding:** the broad Workers/view run (`caffeinate -is npx vitest run --project workers --project view --exclude '**/reviewer.test.ts'`) hit existing 200 ms share-metadata thresholds on the busy host; the unchanged test also failed on the exact `origin/main` archive (`441 < 200` assertion), and the four threshold cases passed when isolated on head. Existing viewer/log tests that timed out at 5000 ms passed in single-case reruns (`-t 'is byte-for-byte identical with a flag on'` and `-t 'drops what a module outside|logs a revision'`). These are not reproduced functional failures.
