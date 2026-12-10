@@ -356,7 +356,9 @@ view_request() {
 # header_matches "name: value": that header exactly once with exactly that value,
 # in a response whose every line is a status line, one whole "name: value" line or
 # blank. A folded or otherwise malformed line, or a stray CR, fails it: a client
-# may read such a header as another value than the one compared here.
+# may read such a header as another value than the one compared here. (Some curl
+# versions join a folded line themselves; the joined value is then what must
+# match, and a fold that adds nothing to it can't be seen.)
 header_matches() {
   # Builtins only: this runs for every header of every viewer response, and the
   # tests run the script hundreds of times (CI time).

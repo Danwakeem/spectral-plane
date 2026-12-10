@@ -1616,8 +1616,13 @@ describe("scripts/smoke adds an image to its own page and reads it back", () => 
       const headers = Object.entries({ ...r.headers, "content-type": type, "content-length": r.body.length, connection: "close" });
       r.wire = `HTTP/1.1 200 OK\r\n${headers.map(([name, value]) => `${name}: ${value}\r\n`).join("")}\r\n${r.body}`;
     };
-    // One bad line spoils every header of the response, so the first one compared is what fails.
-    await expectFailure({ view: wire }, "smoke: FAIL: image: view: header content-security-policy is missing or differs");
+    // curl differs by version here. Where it hands the lines on as they came, the bad one spoils every
+    // header, so the first one compared fails. The CI runner's curl joins a folded line to the one
+    // before it, and the joined Content-Type is then not the one expected.
+    const { code, output } = await smokeAgainst({ view: wire });
+    expect(output).toMatch(/smoke: FAIL: image: view: header (content-security-policy|content-type) is missing or differs/);
+    expect(output).not.toContain("smoke: PASS");
+    expect(code).toBe(1);
   });
 
   const GOOD = "HTTP/1.1 100 Continue\r\n\r\nHTTP/2 200 \r\ncontent-type: image/png\r\nx-a:b\r\n\r\n";
