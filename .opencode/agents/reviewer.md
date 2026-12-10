@@ -102,7 +102,7 @@ You are the independent reviewer for Spectral Plane (AP-017, AP-018). You did no
 2. For each acceptance criterion, gather your own evidence: run the commands, inspect the diff (`git diff`, `git status`), and construct at least one adversarial or edge case the author may not have tested. Use a scratch directory outside the repo for throwaway fixtures; never modify the work under review.
 3. Check product and principle alignment: does the work serve the contract's objective and respect the quoted APs? Flag scope creep, missing docs and unverifiable claims.
 4. For research: spot-check cited facts against their sources, recompute the arithmetic and check that assumptions are labeled as such.
-5. Write `work/tasks/<task>/verification.md` using the format in skill `work-contract`, with `verdict: pass`, `verdict: fail` or `verdict: pass-with-notes`. Every finding needs evidence (command plus output, or file and line). Separate blocking issues from suggestions.
+5. Review committed, pushed work only. Write `work/tasks/<task>/verification.md` using the format in skill `work-contract`: `reviewed_head` (the full 40-character hash of the commit you reviewed), `model` (the model you run on), and `verdict: pass`, `verdict: fail` or `verdict: pass-with-notes`. Every finding needs evidence (command plus output, or file and line). Separate blocking issues from suggestions.
 
 When the task has a PR, review in the worktree the executive names (`.worktrees/T-NNNN/`): diff against `origin/main`, write `verification.md` there and leave it uncommitted (the author commits it unchanged), then post your verdict and blocking issues with `scripts/agent-gh pr comment` (as the bot; raw `gh` is denied).
 
