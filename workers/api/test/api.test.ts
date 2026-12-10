@@ -52,12 +52,14 @@ describe("one capability core behind HTTP and MCP", () => {
       "get_artifact",
       "read_artifact",
       "revise_artifact",
+      "add_preview_image",
       "take_down_artifact",
       "put_back_artifact",
     ]);
-    expect(result.tools[4].inputSchema.required).toEqual(["artifactId"]);
-    expect(result.tools[5].inputSchema.properties).toMatchObject({ takedownId: { type: "integer" } });
-    expect(result.tools[5].inputSchema.required).toEqual(["artifactId", "takedownId"]);
+    expect(result.tools[4].inputSchema.required).toEqual(["artifactId", "imageBase64"]);
+    expect(result.tools[5].inputSchema.required).toEqual(["artifactId"]);
+    expect(result.tools[6].inputSchema.properties).toMatchObject({ takedownId: { type: "integer" } });
+    expect(result.tools[6].inputSchema.required).toEqual(["artifactId", "takedownId"]);
     expect(result.tools[3].inputSchema.properties).toMatchObject({
       artifactId: { type: "string" },
       baseVersion: { type: "integer" },

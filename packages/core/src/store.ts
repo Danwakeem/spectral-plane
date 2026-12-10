@@ -68,6 +68,19 @@ export interface VersionSummary {
   sha256: string;
 }
 
+export type ImageType = "image/png" | "image/jpeg";
+
+export interface NewImage {
+  /** Only the hash of the image id is stored: the id is what lets anyone read it. */
+  idHash: string;
+  artifactId: string;
+  contentType: ImageType;
+  bytes: Uint8Array;
+  sha256: string;
+  createdAt: string;
+  createdBy: string;
+}
+
 /** Persistence the core needs (AP-014). Implemented by the Worker over D1 and R2. */
 export interface ArtifactStore {
   /** Stores the version bytes and all rows, all rows or none. */
@@ -90,6 +103,10 @@ export interface ArtifactStore {
   readVersion(artifactId: string, version: number): Promise<{ title: string; html: Uint8Array } | null>;
   /** The bytes an unrevoked link shows: its pinned version, else the current one. */
   readLinked(linkHash: string): Promise<Uint8Array | null>;
+  /** Stores the file, then its row: never a row without a file. Images are never changed. */
+  addImage(image: NewImage): Promise<void>;
+  /** The image's bytes and type, only while its artifact has a link that is not revoked. */
+  readImage(idHash: string): Promise<{ contentType: string; bytes: Uint8Array } | null>;
   /**
    * Records a new take-down and revokes every link of the artifact, in one
    * transaction. Returns the number of the row this request itself created.

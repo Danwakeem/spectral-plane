@@ -14,6 +14,7 @@ import { context, MAX_BODY_BYTES, readBody } from "./context";
 import { AMBIGUOUS_RECEIPT, isUnambiguousJson } from "./strict-json";
 import type { Env } from "./env";
 import { revise } from "./revise";
+import { addImage } from "./images";
 
 // The schema advertises types and required fields to clients but enforces neither:
 // the core does all validation, so both adapters answer bad input the same way.
@@ -120,6 +121,27 @@ function server(request: Request, env: Env, raw: Request): McpServer {
     async (input) => {
       const result = await revise(input, await context(request, env), env);
       if (result.ok) logEvent("revise", 200);
+      return toolResult(result);
+    },
+  );
+  mcp.registerTool(
+    "add_preview_image",
+    {
+      description:
+        "Add a preview picture for an artifact's link. Returns imageUrl (https://speck.page/i/<imageId>). It does " +
+        "not change the page: next, revise_artifact the page so that its <head> names it: " +
+        '<meta property="og:image" content="<imageUrl>">, with <meta property="og:image:alt" content="…"> and ' +
+        '<meta property="og:url" content="<the page\'s own link>">. A PNG or JPEG of at most 500,000 bytes; 1200×630 ' +
+        "previews well. The file is served exactly as sent, so do not use a photo with location data in it. Anyone " +
+        "with the page's link sees the picture. Every call adds a new image, at a new address.",
+      inputSchema: advertised({
+        artifactId: "The id returned by publish_artifact or get_artifact",
+        imageBase64: "The PNG or JPEG file, as padded base64",
+      }),
+    },
+    async (input) => {
+      const result = await addImage(input, await context(request, env), env);
+      if (result.ok) logEvent("image", 200);
       return toolResult(result);
     },
   );

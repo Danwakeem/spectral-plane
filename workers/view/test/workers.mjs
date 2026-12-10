@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const require = createRequire(import.meta.url);
 export const KEY = "view-test-key";
+/** A key that is not `e2e`, for tests that need an agent's own page. */
+export const AGENT_KEY = "view-agent-key";
 export const VIEW_ORIGIN = "https://spectral-view.local.workers.dev";
 export const API_ORIGIN = "https://spectral-api.local.workers.dev";
 /** Stands in for the id the version metadata binding gives a deployed Worker. */
@@ -71,9 +73,20 @@ async function bundle(worker, entry = `workers/${worker}/src/index.ts`) {
 /**
  * `outbound` receives every outbound request (PostHog's, from the API);
  * `apiScript` replaces spectral-api for fault injection; `entries` bundles another
- * entry file for a Worker.
+ * entry file for a Worker. `persist` keeps D1 and R2 in that directory, so that a
+ * later instance (with `migrate: false`) finds them. `viewPort` fixes the viewer's
+ * port, and `artifactOrigin` is the origin its CSP names.
  */
-export async function startWorkers({ outbound = () => new Response("no network", { status: 599 }), apiScript, entries = {}, production = false } = {}) {
+export async function startWorkers({
+  outbound = () => new Response("no network", { status: 599 }),
+  apiScript,
+  entries = {},
+  production = false,
+  persist,
+  migrate = true,
+  viewPort = 0,
+  artifactOrigin: origin_,
+} = {}) {
   let output = "";
   // Asset settings come from the real config, so a changed one changes the tests.
   const { assets, vars: viewVars } = JSON.parse(await readFile(`${ROOT}workers/view/wrangler.jsonc`, "utf8"));
@@ -81,10 +94,11 @@ export async function startWorkers({ outbound = () => new Response("no network",
   // `production`: the origins the deployed configs name, so that the links and the
   // CSP are the ones prod serves. Otherwise a local one, that no test depends on.
   const viewBase = production ? apiVars.VIEW_BASE : VIEW_ORIGIN;
-  const artifactOrigin = production ? viewVars.ARTIFACT_ORIGIN : VIEW_ORIGIN;
+  const artifactOrigin = origin_ ?? (production ? viewVars.ARTIFACT_ORIGIN : VIEW_ORIGIN);
   const shared = { modules: true, compatibilityDate: "2026-11-01", outboundService: outbound };
   const instance = new Miniflare(
     convertV4MiniflareOptions({
+      ...(persist && { resourcePersistencePath: persist }),
       // Everything either Worker logs.
       handleStructuredLogs: (log) => (output += `${log.level} ${log.message}\n`),
       // The first worker answers on instance.ready.
@@ -97,7 +111,10 @@ export async function startWorkers({ outbound = () => new Response("no network",
           d1Databases: ["DB"],
           r2Buckets: ["ARTIFACTS"],
           bindings: {
-            PUBLISH_KEY_HASHES: JSON.stringify({ e2e: createHash("sha256").update(KEY).digest("hex") }),
+            PUBLISH_KEY_HASHES: JSON.stringify({
+              e2e: createHash("sha256").update(KEY).digest("hex"),
+              "agent:view": createHash("sha256").update(AGENT_KEY).digest("hex"),
+            }),
             VIEW_BASE: viewBase,
             POSTHOG_PROJECT_TOKEN: "phc_test",
             CF_VERSION_METADATA: { id: VERSION, tag: "", timestamp: "2026-01-01T00:00:00.000Z" },
@@ -107,7 +124,7 @@ export async function startWorkers({ outbound = () => new Response("no network",
           ...shared,
           name: "spectral-view",
           script: await bundle("view", entries.view),
-          unsafeDirectSockets: [{ port: 0 }],
+          unsafeDirectSockets: [{ port: viewPort }],
           bindings: { ARTIFACT_ORIGIN: artifactOrigin },
           assets: {
             directory: `${ROOT}workers/view/${assets.directory}`,
@@ -129,7 +146,7 @@ export async function startWorkers({ outbound = () => new Response("no network",
   if (!apiScript) {
     db = await instance.getD1Database("DB", "spectral-api");
     bucket = await instance.getR2Bucket("ARTIFACTS", "spectral-api");
-    for (const statement of await migrationStatements()) await db.prepare(statement).run();
+    if (migrate) for (const statement of await migrationStatements()) await db.prepare(statement).run();
   }
 
   /** Publishes over HTTP and returns the link id. */

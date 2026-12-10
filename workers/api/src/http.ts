@@ -14,6 +14,7 @@ import type { Env } from "./env";
 import { isFlagEnabled } from "./flags";
 import { AMBIGUOUS_RECEIPT, isUnambiguousJson } from "./strict-json";
 import { revise } from "./revise";
+import { addImage } from "./images";
 
 const STATUS: Record<ErrorCode, number> = {
   invalid_request: 400,
@@ -110,6 +111,19 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
     const result = await revise({ ...fields, artifactId: revised }, ctx, env);
     if (!result.ok) return errorResponse(result.error);
     logEvent("revise", 201);
+    return json(result.value, 201);
+  }
+
+  const pictured = /^\/v1\/artifacts\/([^/]+)\/images$/.exec(pathname)?.[1];
+  if (request.method === "POST" && pictured) {
+    const ctx = await context(request, env);
+    const body = await readInput(request);
+    if (!body) return tooLarge();
+    // The address names the artifact; nothing in the body can name another.
+    const fields = typeof body.input === "object" && body.input !== null ? body.input : {};
+    const result = await addImage({ ...fields, artifactId: pictured }, ctx, env);
+    if (!result.ok) return errorResponse(result.error);
+    logEvent("image", 201);
     return json(result.value, 201);
   }
 

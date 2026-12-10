@@ -132,6 +132,39 @@ export function artifactStore(env: Env): ArtifactStore {
       return results[2]!.meta.changes === 1;
     },
 
+    async addImage(image) {
+      const key = `artifacts/${image.artifactId}/images/${crypto.randomUUID()}`;
+      await env.ARTIFACTS.put(key, image.bytes, { httpMetadata: { contentType: image.contentType } });
+      await env.DB.prepare(
+        "INSERT INTO images (id_hash, artifact_id, r2_key, content_type, sha256, bytes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      )
+        .bind(
+          image.idHash,
+          image.artifactId,
+          key,
+          image.contentType,
+          image.sha256,
+          image.bytes.byteLength,
+          image.createdAt,
+          image.createdBy,
+        )
+        .run();
+    },
+
+    async readImage(idHash) {
+      const row = await env.DB.prepare(
+        `SELECT i.r2_key, i.content_type
+           FROM images i
+          WHERE i.id_hash = ?
+            AND EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = i.artifact_id AND l.revoked_at IS NULL)`,
+      )
+        .bind(idHash)
+        .first<{ r2_key: string; content_type: string }>();
+      // A file erased by hand leaves its row behind; that image is gone.
+      const object = row && (await env.ARTIFACTS.get(row.r2_key));
+      return object ? { contentType: row.content_type, bytes: new Uint8Array(await object.arrayBuffer()) } : null;
+    },
+
     async readLinked(linkHash) {
       const row = await env.DB.prepare(
         `SELECT v.r2_key

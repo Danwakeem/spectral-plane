@@ -14,7 +14,7 @@ mkdir -p "$TMP/bin" "$TMP/tools" "$TMP/tmp" "$TMP/out"
 
 # Nothing here, or in the script under test, may reach a command it was not given
 # (LES-010): a lost function definition must fail, not run a system command.
-for tool in bash env cat chmod cmp cp find grep head jq ln mkdir mktemp mv od printf rm sed sort tr wc; do
+for tool in awk base64 bash env cat chmod cmp cp find grep head jq ln mkdir mktemp mv od printf rm sed sort tr wc; do
   ln -s "$(command -v "$tool")" "$TMP/tools/$tool"
 done
 # shellcheck disable=SC2123 # on purpose: the sandbox
@@ -55,7 +55,7 @@ exit "${code:-0}"
 STUB
 } >"$TMP/bin/curl"
 # Other tools run after the key is loaded, so their argv and environment are recorded.
-for tool in jq od tr rm mktemp cat cmp ln wc; do
+for tool in awk jq od tr rm mktemp cat cmp ln wc; do
   {
     printf '#!/usr/bin/env bash\nSTUB_DIR=%q\nREAL=%q\n' "$TMP" "$(command -v "$tool")"
     cat <<'STUB'
@@ -606,6 +606,82 @@ assert_run "put-back: no key file" 1 "no key file"
 sent_nothing "put-back: no key file"
 key_file
 
+# --- image ---
+
+IMAGE_URL=https://speck.page/i/0123456789abcdefghjkmnpqrs
+ADDED='{"imageUrl":"'$IMAGE_URL'"}'
+PICTURE=$PAGES/picture.png
+# every byte value after the PNG signature, so that a re-encoding or a lost byte shows
+for ((i = 0; i < 256; i++)); do printf '%b' "\\0$((i / 64))$((i / 8 % 8))$((i % 8))"; done >"$TMP/all-bytes"
+{ printf '\211PNG\r\n\032\n' && cat "$TMP/all-bytes"; } >"$PICTURE"
+# sent_image FILE: the request holds exactly FILE, as the base64 command writes it
+sent_image() { [ "$(jq -r .imageBase64 "$TMP/sent")" = "$(base64 <"$1" | tr -d '\n')" ]; }
+STUB_STATUS=201 STUB_BODY=$ADDED run image "$ID" "$PICTURE"
+says "image" 0 "image: $IMAGE_URL"
+sent_once "image"
+header_ok "image"
+expect_argv "image" -X POST -w '\n%{http_code}' -H 'Content-Type: application/json' --data-binary @REQUEST "$API/$ID/images"
+if sent_image "$PICTURE" && [ "$(jq -c keys "$TMP/sent")" = '["imageBase64"]' ]; then ok; else bad "image body: $(head -c 100 "$TMP/sent")"; fi
+# the three paddings of base64
+for extra in 1 2 3; do
+  { cat "$PICTURE" && head -c "$extra" "$TMP/all-bytes"; } >"$PAGES/padded.png"
+  STUB_STATUS=201 STUB_BODY=$ADDED run image "$ID" "$PAGES/padded.png"
+  if [ "$code" -eq 0 ] && sent_image "$PAGES/padded.png"; then ok; else bad "image padding +$extra: $code"; fi
+done
+# the type and an empty file are the API's to judge; the size limit is checked here too
+: >"$PAGES/empty.png"
+STUB_STATUS=400 STUB_BODY=$(api_error invalid_request "not a picture") run image "$ID" "$PAGES/empty.png"
+says "image: refused by the API" 1 "agent-artifact: not added (HTTP 400): invalid_request: not a picture"
+if [ "$(jq -c . "$TMP/sent")" = '{"imageBase64":""}' ]; then ok; else bad "empty image body: $(head -c 100 "$TMP/sent")"; fi
+head -c 500000 /dev/zero >"$PAGES/max.png"
+STUB_STATUS=201 STUB_BODY=$ADDED run image "$ID" "$PAGES/max.png"
+if [ "$code" -eq 0 ] && sent_image "$PAGES/max.png"; then ok; else bad "image of 500,000 bytes: $code: $out"; fi
+head -c 500001 /dev/zero >"$PAGES/over.png"
+run image "$ID" "$PAGES/over.png"
+refused "image of 500,001 bytes" "larger than 500,000 bytes"
+for status in 401 404 413; do
+  STUB_STATUS=$status STUB_BODY=$(api_error some_code "some message") run image "$ID" "$PICTURE"
+  says "image HTTP $status" 1 "agent-artifact: not added (HTTP $status): some_code: some message"
+done
+STUB_STATUS=401 STUB_BODY=$(api_error unauthorized "bad key $KEY") run image "$ID" "$PICTURE"
+says "image: withheld" 1 "agent-artifact: not added (HTTP 401): unauthorized: (message withheld: it resembles the key)"
+image_unknown() {
+  assert_run "$1" 3 "run the same command again; it adds a new image"
+  sent_once "$1"
+  no_stdout "$1"
+}
+for status in 200 302 500 000; do
+  STUB_STATUS=$status STUB_BODY=$ADDED run image "$ID" "$PICTURE"
+  image_unknown "image HTTP $status"
+done
+STUB_EXIT=28 STUB_STATUS=201 STUB_BODY=$ADDED run image "$ID" "$PICTURE"
+image_unknown "image: curl exit 28 after a good answer"
+# only exactly one image address on speck.page is believed
+for body in '' 'not json' '{}' '[]' "$ADDED$ADDED" '{"imageUrl":7}' '{"imageUrl":null}' '{"imageUrl":["'$IMAGE_URL'"]}' \
+  '{"imageUrl":"'$IMAGE_URL'","extra":1}' '{"imageUrl":"x","imageUrl":"'$IMAGE_URL'"}' '{"imageUrl":"'$IMAGE_URL'\n"}' \
+  '{"imageUrl":"'$IMAGE_URL'x"}' '{"imageUrl":"'${IMAGE_URL%?}'"}' '{"imageUrl":"https://evil.example/i/0123456789abcdefghjkmnpqrs"}' \
+  '{"imageUrl":"https://speck.page.evil.example/i/0123456789abcdefghjkmnpqrs"}' '{"imageUrl":"https://speck.page/a/0123456789abcdefghjkmnpqrs"}'; do
+  STUB_STATUS=201 STUB_BODY=$body run image "$ID" "$PICTURE"
+  image_unknown "image 201 body '${body:0:60}'"
+done
+RUN_RO=1 STUB_STATUS=201 STUB_BODY=$ADDED run image "$ID" "$PICTURE"
+if [ "$code" -eq 0 ] && [ -z "$out" ]; then ok; else bad "image with unwritable stdout: exit $code: $out"; fi
+# the file rules of update: no credential, no key, a regular file
+for target in "$KEY_FILE" "$TMP/innocent.html" "$SECRETS/github-app.pem" "$TMP/copied.html"; do
+  run image "$ID" "$target"
+  refused "image FILE ${target##*/}" "one of the credential files"
+done
+{ printf '\211PNG\r\n\032\n\377' && printf '%s' "$KEY"; } >"$PAGES/key.png"
+run image "$ID" "$PAGES/key.png"
+refused "image contains the key" "contains the publish key"
+for target in "$TMP/absent.png" "$TMP" /dev/null /proc/self/environ; do
+  run image "$ID" "$target"
+  refused "image FILE $target" "not"
+done
+# shellcheck disable=SC2016 # the stub expands it
+STUB_HOOK='kill -TERM "$("$PS" -o ppid= -p "$PPID" | tr -d " ")"' STUB_STATUS=201 STUB_BODY=$ADDED run image "$ID" "$PICTURE"
+if [ "$code" -eq 143 ] && [ -z "$stdout" ]; then ok; else bad "image interrupted: exit $code: $out"; fi
+
 # --- a confirmed save is never reported as a refusal ---
 
 # standard output that cannot be written to: the save happened, so exit 0
@@ -702,7 +778,7 @@ for args in "" "frob" "show" "show a b" "read" "read $ID" "read $ID 1" "read $ID
   "take-down" "take-down notanid" "take-down $ID extra" "take-down $ID --takedown 7" "take-down $LINK" \
   "put-back" "put-back $ID" "put-back $ID --takedown" "put-back $ID 7" "put-back $ID --takedown 0" "put-back $ID --takedown x" \
   "put-back $ID --takedown 9007199254740992" "put-back $ID --takedown 99999999999999999" "put-back $ID --takedown 7 extra" "put-back --takedown 7 $ID" "put-back notanid --takedown 7" \
-  "put-back $ID --base 2"; do
+  "put-back $ID --base 2" "image" "image $ID" "image notanid $PICTURE" "image $ID $PICTURE extra" "image $LINK $PICTURE"; do
   # shellcheck disable=SC2086 # word splitting builds the argument list
   run $args
   assert_run "usage: $args" 2 "Usage"

@@ -2,6 +2,7 @@
 // No transport types here; HTTP and MCP are adapters.
 export { authenticate, type AgentPrincipal } from "./auth";
 export {
+  addPreviewImage,
   getArtifact,
   publishArtifact,
   putBackArtifact,
@@ -9,7 +10,9 @@ export {
   reviseArtifact,
   takeDownArtifact,
   viewArtifact,
+  viewImage,
   MAX_HTML_BYTES,
+  MAX_IMAGE_BYTES,
   MAX_LISTED_VERSIONS,
   MAX_TITLE_CODE_POINTS,
 } from "./capabilities";

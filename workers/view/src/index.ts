@@ -9,7 +9,10 @@ import { withSecurityHeaders } from "./security-headers";
 
 export interface Env {
   /** spectral-api's ViewResolver entrypoint. */
-  API: { resolve(linkId: string): Promise<Uint8Array | null> };
+  API: {
+    resolve(linkId: string): Promise<Uint8Array | null>;
+    resolveImage(imageId: string): Promise<{ contentType: string; bytes: Uint8Array } | null>;
+  };
   /** This Worker's public origin, named in the CSP. Never taken from the request. */
   ARTIFACT_ORIGIN: string;
   /** The vendored UI SDK and its _headers (assets/). Reached only through sdkFile. */
@@ -42,7 +45,7 @@ function text(body: string, status: number, headers: Record<string, string> = {}
 }
 
 // Search engines and other crawlers get nothing. The bots that build a preview
-// when someone shares a link may fetch artifacts, and nothing else (FDN-028;
+// when someone shares a link may fetch artifacts and their preview images, and nothing else (FDN-028;
 // sources and what is unverified in R-0003 §1.4). Every response but the SDK
 // files still says "X-Robots-Tag: noindex, nofollow". "Allow" comes first for
 // parsers that stop at the first rule that matches.
@@ -56,11 +59,23 @@ const PREVIEW_BOTS = [
   "TelegramBot",
 ];
 const ROBOTS_TXT = `${PREVIEW_BOTS.map((bot) => `User-agent: ${bot}\n`).join("")}Allow: /a/
+Allow: /i/
 Disallow: /
 
 User-agent: *
 Disallow: /
 `;
+
+const notFound = () => text("Not found\n", 404);
+
+// The types a preview image may be, whatever the API says: nothing a browser could run.
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg"]);
+
+/** A publisher's preview image (R-0005 §7). Behind no flag: public pages keep naming it. */
+function picture(image: { contentType: string; bytes: Uint8Array } | null): Response {
+  if (!image || !IMAGE_TYPES.has(image.contentType)) return notFound();
+  return new Response(image.bytes, { headers: { "Content-Type": image.contentType } });
+}
 
 async function route(request: Request, env: Env): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD") {
@@ -68,9 +83,11 @@ async function route(request: Request, env: Env): Promise<Response> {
   }
   const { pathname } = new URL(request.url);
   if (pathname === "/robots.txt") return text(ROBOTS_TXT, 200);
+  const imageId = /^\/i\/([^/]+)$/.exec(pathname)?.[1];
+  if (imageId) return picture(await env.API.resolveImage(imageId));
   const linkId = /^\/a\/([^/]+)$/.exec(pathname)?.[1];
   const html = linkId ? await env.API.resolve(linkId) : null;
-  if (!html) return text("Not found\n", 404);
+  if (!html) return notFound();
   return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
 }
 

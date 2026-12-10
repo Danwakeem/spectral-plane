@@ -32,6 +32,7 @@ aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
 | 6.7 | T-0032 (R-0005 Task A, FDN-031): `getArtifact` takes an ID or a link and lists versions, `readArtifact` is added, the `e2e` key is kept apart (§1.1, §1.2, §1.4), `versions` gains a nullable `title` (§1.3), and the smoke waits for the API version it deployed (§3.4). |
 | 6.8 | T-0033 (R-0005 Task B): `reviseArtifact` adds a version or restores one, behind `spectral-revise` (§1.1, §1.2), new versions get random file names (§1.3), and the smoke updates its own page (§3.4). |
 | 6.9 | T-0034: the flag lookup's timeout is 1,000 ms and a lookup without a complete answer is logged by reason (§3.5); the smoke sends a "switched off" update step again (§3.4). |
+| 6.10 | T-0040 (R-0005 Task E): preview images, added behind `spectral-preview-images` and served by the viewer at `/i/<imageId>` (§1.1, §1.4), and the smoke checks one on its own page (§3.4). |
 
 ## 0. Summary
 
@@ -87,11 +88,12 @@ It sends no `Access-Control-Allow-Origin` and no `Set-Cookie` on any response.
 
 - `GET|HEAD /a/{linkId}`: the artifact.
 - `GET|HEAD /_sdk/...`: static assets.
-- `GET|HEAD /robots.txt`: link-preview bots may fetch `/a/`; everything else is disallowed (§1.4, T-0028).
+- `GET|HEAD /i/{imageId}`: a publisher's preview image, as `image/png` or `image/jpeg` (R-0005 §7, T-0040); the usual 404 unless its page has a link that is not revoked.
+- `GET|HEAD /robots.txt`: link-preview bots may fetch `/a/` and `/i/`; everything else is disallowed (§1.4, T-0028, T-0040).
 - Any other method: 405.
 - Any other path: 404.
 
-It reads with `env.API.resolve(linkId)` on a named `WorkerEntrypoint`. Service bindings let "one Worker … call into another, without going through a publicly-accessible URL" [V: https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/].
+It reads with `env.API.resolve(linkId)` and `env.API.resolveImage(imageId)` on a named `WorkerEntrypoint`. Service bindings let "one Worker … call into another, without going through a publicly-accessible URL" [V: https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/].
 
 **Why the split [R]:**
 
@@ -186,7 +188,8 @@ CREATE INDEX takedowns_artifact ON takedowns (artifact_id, id);
 - **Headers:** `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow` and `Cache-Control: no-store, no-transform` keep links out of referrers, indexes and shared caches.
 - **Link previews (FDN-028, T-0028):**
   - **Publish rule:** the published HTML must have a non-blank `<title>`, `<meta name="description">`, `<meta property="og:title">` and `<meta property="og:description">`. One non-blank copy of each anywhere is enough: tags in comments, in raw text such as scripts and styles, and an SVG's `<title>` don't count. Position is not checked, because deciding where the head ends without a document tree refused valid pages and was slow; authors are told to put the tags in `<head>`. The core refuses a page without them, over HTTP and MCP. A page the runtime's parser can't finish reading is accepted (it gives up on some markup, valid `<select>` content included), and reading stops once all four are found. The publisher writes them: the platform still injects nothing (decision 7). It helps publishers and is not a security control.
-  - **robots.txt:** the bots below may fetch `/a/` and nothing else. Everyone else stays disallowed, and `X-Robots-Tag` is unchanged (every response but the vendored SDK files has it). A shared link's page is fetched by the app it was shared in; the link stays unguessable.
+  - **Preview images (R-0005 §7, T-0040):** a publisher adds a PNG or JPEG to its page with `addPreviewImage` and names the address in `og:image`. The image ID is made like a link ID and only its hash is stored; the address is returned once. Adding is behind `spectral-preview-images`; serving is never flagged, and once images are on for any key but `e2e` neither Worker may go back to a version without the reader (R-0005 §7.6, `workers/api/README.md`). The CSP is unchanged, so a page cannot load `/i/` itself.
+  - **robots.txt:** the bots below may fetch `/a/` and `/i/` and nothing else. Everyone else stays disallowed, and `X-Robots-Tag` is unchanged (every response but the vendored SDK files has it). A shared link's page is fetched by the app it was shared in; the link stays unguessable.
 
     | Token | What the bot's operator documents (retrieved 2026-12-07) |
     | --- | --- |
@@ -198,7 +201,7 @@ CREATE INDEX takedowns_artifact ON takedowns (artifact_id, id);
     | `Discordbot` | No first-party documentation found: token and behaviour **unverified** (third-party reports only). |
     | `TelegramBot` | No first-party documentation found: token and behaviour **unverified** (third-party reports only). |
 
-  - Not tested: what any of these apps actually shows for an artifact link, including whether `noindex` affects its preview.
+  - Not tested: what any of these apps actually shows for an artifact link, including whether `noindex` affects its preview. The check for WhatsApp and Apple Messages is in `workers/view/README.md` ("Real preview check"). LinkedIn is unverified.
 
 ### 1.5 API origin and artifact origin: what is guaranteed
 
