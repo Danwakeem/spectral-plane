@@ -1,12 +1,9 @@
 # Read by scripts/work-check review-gate (key=value lines; never executed).
-# The gate also applies origin/main's copy of this file, so a branch cannot
-# loosen the rules it is judged by.
+# FDN-034 (2026-12-10): agents merge on green CI; the founder merges nothing
+# by default. The gate itself is removed in the next tooling task.
 remote=origin
 main_branch=main
 git_cmd=scripts/agent-git
 gh_cmd=scripts/agent-gh
 merge_policy=agent
-# Changes to these paths are merged by the founder (FDN-022): governance, and
-# the scripts that enforce the gate itself. Space-separated wildcards; '*' also
-# matches '/'.
-owner_merge_paths=AGENTS.md opencode.jsonc .opencode/* .engineering-team/* .github/* scripts/work-check* scripts/ci-local*
+owner_merge_paths=
