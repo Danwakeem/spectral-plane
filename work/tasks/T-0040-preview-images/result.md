@@ -93,7 +93,11 @@ Local, against 18736ab on the same machine:
 | `agent-artifact.test.sh` | 776 checks, 35 s | 886 checks, 44 s |
 | new browser file | — | under 2 s |
 
-The smoke difference is within run-to-run noise plus a few seconds. To keep it down, only one smoke test sends the 500,000-byte image (others use 64 bytes through `SMOKE_LOCAL_IMAGE_BYTES`, read in loopback mode only), and the forbidden-header matrix runs the `robots.txt` gate once, not three times.
+**The first CI run was too slow:** its two jobs took 8m00s and 9m06s, against about 6.5 to 7.5 minutes on recent `main` pushes, mostly because the smoke tests' extra CPU slowed the shell suites running beside them. Local CPU time of the smoke project (user + sys) was 439 s on base and 518 s at that commit.
+
+The fix is in `scripts/smoke`: `header_matches` now uses bash builtins instead of a subshell, `grep` and `tr` for every header of every viewer response. The rule is unchanged (exactly one header of that name, with exactly that value), and the existing header tests cover it. After it the smoke project takes **346 s CPU and 157 s wall** (583 tests), less than base. CI times for the final head are on the PR.
+
+Also to keep it down: only one smoke test sends the 500,000-byte image (others use 64 bytes through `SMOKE_LOCAL_IMAGE_BYTES`, read in loopback mode only), and the forbidden-header matrix runs the `robots.txt` gate once, not three times.
 
 ## Limitations and follow-ups
 

@@ -355,9 +355,16 @@ view_request() {
 
 # header_matches "name: value": that header exactly once with exactly that value.
 header_matches() {
-  local got
-  got=$(grep -i "^${1%%:*}:" "$tmp/headers" | tr -d '\r')
-  [ -n "$got" ] && [ "${got#*: }" = "${1#*: }" ]
+  # Builtins only: this runs for every header of every viewer response, and the
+  # tests run the script hundreds of times (CI time).
+  local name=${1%%:*} line got='' found=0
+  name=${name,,}:
+  while IFS= read -r line || [ -n "$line" ]; do
+    [[ ${line,,} == "$name"* ]] || continue
+    got=${line//$'\r'/}
+    found=$((found + 1))
+  done <"$tmp/headers"
+  [ "$found" -eq 1 ] && [ "${got#*: }" = "${1#*: }" ]
 }
 
 # header_is LABEL "name: value"
