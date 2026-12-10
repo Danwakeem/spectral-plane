@@ -600,6 +600,12 @@ done
 # --- step 11: the review gate ---
 gate="11 review gate"
 t=work/tasks/T-0002-b
+# The shellcheck step is covered above; a stub keeps these runs short.
+mkdir "$TMP/stubbin"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$TMP/stubbin/shellcheck"
+chmod +x "$TMP/stubbin/shellcheck"
+saved_path=$PATH
+PATH="$TMP/stubbin:$PATH"
 # gated_repo: new_repo whose branch holds a task T-0002 reviewed and set to done.
 gated_repo() {
   new_repo
@@ -734,6 +740,45 @@ commit "symlinked task"
 run --no-merge
 expect_code 1 "symlinked task directory"
 expect_out "$t: a task directory must not be a symlink" "symlinked task directory"
+
+# A done task that is renamed or removed is still found.
+gated_repo
+git mv "$t" work/tasks/T-0002-c
+sed 's/^reviewer: .*/reviewer: none/' work/tasks/T-0002-c/contract.md >c && mv c work/tasks/T-0002-c/contract.md
+git rm -qf work/tasks/T-0002-c/verification.md
+echo sneaky >>other.txt
+commit "renamed, review dropped"
+run --no-merge
+expect_code 1 "renamed task, reviewer none"
+expect_out "the reviewer changed in a task whose directory was renamed" "renamed task, reviewer none"
+
+# Added and removed on the branch: the net diff has no trace of it.
+gated_repo
+git rm -qr "$t"
+echo keep >work/tasks/.keep
+commit "task removed"
+run --no-merge
+expect_code 1 "branch-added done task removed"
+expect_out "FAIL  $gate" "branch-added done task removed"
+expect_out "its record has been removed" "branch-added done task removed"
+
+new_repo
+echo keep >work/tasks/.keep
+commit "not a task"
+run --no-merge
+expect_out "the changed paths under work/tasks/ belong to no task" "a file directly under work/tasks"
+expect_out "PASS  $gate" "a file directly under work/tasks"
+
+# An unfinished task with a space in its directory name is left alone.
+new_repo
+mkdir "work/tasks/T-0003-review gate"
+contract | sed 's/^id: .*/id: T-0003/;s/^status: .*/status: in-review/' >"work/tasks/T-0003-review gate/contract.md"
+echo "done" >"work/tasks/T-0003-review gate/result.md"
+commit "space in the name"
+run --no-merge
+expect_code 0 "space in a task directory name"
+expect_out "T-0003 is 'in-review', not done; review-gate not applied" "space in a task directory name"
+PATH=$saved_path
 
 echo "ci-local tests (bash $BASH_VERSION): $passed checks passed, $failed failed"
 [ "$failed" -eq 0 ]

@@ -491,7 +491,16 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 new_gate_repo() {
   new_case
   repo=$D
-  git init -q "$repo"
+  # Most cases use agent_config: build that repository once and copy it.
+  local template=''
+  [ "$*" != "${agent_config[*]}" ] || template=$TMP/gate-template
+  if [ -n "$template" ] && [ -d "$template" ]; then
+    cp -R "$template/." "$repo"
+    cd "$repo" || exit 1
+    D=$repo/work/tasks
+    return
+  fi
+  git init -q --template= "$repo"
   cd "$repo" || exit 1
   git symbolic-ref HEAD refs/heads/main
   mkdir -p .github .opencode work/tasks
@@ -506,6 +515,7 @@ new_gate_repo() {
   git update-ref refs/remotes/origin/main HEAD
   git checkout -q -b t-0001
   D=$repo/work/tasks
+  [ -z "$template" ] || cp -R "$repo" "$template"
 }
 agent_config=("remote=origin" "main_branch=main" "merge_policy=agent"
   "owner_merge_paths=AGENTS.md opencode.jsonc .opencode/* .engineering-team/* .github/*")
@@ -815,6 +825,138 @@ for setting in main_branch=t-0001 remote=elsewhere; do
   reviewed
   gate_fails "but the gate compares with origin/main" "config sets $setting"
 done
+
+# --- a task renamed or removed is still the same task ---
+# renamed_to NAME: move the task directory and follow it.
+renamed_to() {
+  git mv work/tasks/T-0001-a "work/tasks/$1"
+  verdict_file=work/tasks/$1/verification.md
+}
+new_gate_repo "${agent_config[@]}"
+reviewed
+renamed_to T-0001-b
+edit T-0001-b 's/^reviewer:.*/reviewer: none/'
+git rm -qf "$verdict_file"
+echo sneaky >>src.txt
+commit
+gate_fails "the reviewer changed in a task whose directory was renamed" "renamed, reviewer none, verdict removed"
+expect_out "work/tasks/T-0001-b/verification.md: missing" "renamed, reviewer none: still needs a verdict"
+verdict_file=work/tasks/T-0001-a/verification.md
+new_gate_repo "${agent_config[@]}"
+task T-0001-a T-0001 in-review founder
+result T-0001-a
+commit
+renamed_to T-0001-b
+edit T-0001-b 's/^reviewer:.*/reviewer: reviewer/;s/^status:.*/status: done/'
+commit
+verdict_with "$(git rev-parse HEAD)"
+commit
+gate_fails "the reviewer changed in a task whose directory was renamed" "renamed with the founder dropped"
+verdict_file=work/tasks/T-0001-a/verification.md
+new_gate_repo "${agent_config[@]}"
+task T-0001-a T-0001 in-review reviewer
+result T-0001-a
+commit
+renamed_to T-0001-b
+commit
+verdict_with "$(git rev-parse HEAD)"
+edit T-0001-b 's/^status:.*/status: done/'
+commit
+gate_passes agent "renamed before the review, same reviewer"
+verdict_file=work/tasks/T-0001-a/verification.md
+
+# removed LABEL: the task's record is gone, so the gate must fail.
+removed() {
+  commit
+  run review-gate --if-done T-0001
+  expect_code 1 "$1"
+  expect_out "its record has been removed" "$1"
+}
+new_gate_repo "${agent_config[@]}"
+reviewed
+git rm -qr work/tasks/T-0001-a
+echo sneaky >>src.txt
+removed "done task removed"
+new_gate_repo "${agent_config[@]}"
+reviewed
+git rm -q "$contract_file"
+removed "contract of a done task removed"
+new_gate_repo "${agent_config[@]}"
+reviewed
+renamed_to T-0002-a
+verdict_file=work/tasks/T-0001-a/verification.md
+removed "done task renamed to another ID"
+new_gate_repo "${agent_config[@]}"
+task T-0001-a T-0001 in-review reviewer
+commit
+verdict_with "$(git rev-parse HEAD)"
+commit
+git rm -qr work/tasks/T-0001-a
+removed "passed but not done task removed"
+new_gate_repo "${agent_config[@]}"
+task T-0001-a T-0001 proposed reviewer
+commit
+git rm -qr work/tasks/T-0001-a
+commit
+run review-gate --if-done T-0001
+expect_code 0 "unfinished task removed"
+expect_out "never finished; review-gate not applied" "unfinished task removed"
+
+# --- mode and file type after the review ---
+new_gate_repo "${agent_config[@]}"
+reviewed
+chmod +x "$contract_file"
+commit
+gate_fails "$contract_file: file mode or type changed after the review (100644 to 100755)" "contract made executable"
+new_gate_repo "${agent_config[@]}"
+reviewed
+chmod +x "$verdict_file"
+commit
+gate_fails "$verdict_file: file mode or type changed after the review (new to 100755)" "verdict made executable"
+new_gate_repo "${agent_config[@]}"
+reviewed
+cp "$verdict_file" "$TMP/verdict"
+ln -sf "$TMP/verdict" "$verdict_file"
+commit
+gate_fails "$verdict_file: missing, or not a regular file" "verdict replaced by a symlink"
+new_gate_repo "${agent_config[@]}"
+reviewed
+cp "$contract_file" "$TMP/contract"
+ln -sf "$TMP/contract" "$contract_file"
+commit
+gate_fails "$contract_file: file mode or type changed after the review (100644 to 120000)" "contract replaced by a symlink"
+
+# --- the strictest of the branch's, the merge-base's and main's config ---
+# main_config [LINE...]: move origin/main on to a config of LINEs (none: delete it).
+main_config() {
+  git checkout -q main
+  if [ $# -gt 0 ]; then
+    mkdir -p .engineering-team
+    printf '%s\n' "$@" >.engineering-team/config
+  else
+    git rm -q .engineering-team/config
+  fi
+  commit
+  git update-ref refs/remotes/origin/main HEAD
+  git checkout -q t-0001
+}
+new_gate_repo "${agent_config[@]}"
+reviewed
+main_config merge_policy=owner
+gate_passes "owner (merge_policy is 'owner')" "main turned agent merge off after the fork"
+new_gate_repo "${agent_config[@]}"
+reviewed
+main_config merge_policy=agent owner_merge_paths=src.txt
+gate_passes "owner (src.txt matches owner_merge_paths pattern 'src.txt')" "main added an owner path after the fork"
+new_gate_repo "${agent_config[@]}"
+reviewed
+main_config
+gate_passes "owner (merge_policy is 'owner')" "main removed the config after the fork"
+new_gate_repo merge_policy=owner
+printf '%s\n' merge_policy=agent >.engineering-team/config
+reviewed
+main_config merge_policy=agent
+gate_passes "owner (merge_policy is 'owner')" "the merge-base is stricter than main"
 
 # lint accepts the new verification.md keys, and old records without them.
 new_gate_repo

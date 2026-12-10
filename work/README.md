@@ -71,14 +71,15 @@ Rules:
 (FDN-032.) The commit that merges must be the commit that was reviewed. `scripts/work-check review-gate T-NNNN` fails unless:
 
 - the task is `done`, its records pass lint, and nothing is uncommitted;
+- the task hasn't been removed after it was `done` or had a passing verdict, and its reviewer is the same if its directory was renamed;
 - `verification.md` has a passing verdict and a `reviewed_head` that is a full hash of an ancestor of `HEAD`;
-- since `reviewed_head`, only that `verification.md` and the contract's `status:` line have changed. Anything else, including `result.md` or a merge of `main`, needs a new review.
+- since `reviewed_head`, only that `verification.md` and the contract's `status:` line have changed, and neither file's mode or type. Anything else, including `result.md` or a merge of `main`, needs a new review.
 
-A task with `reviewer: none` needs no verdict, unless it named a reviewer earlier on the branch or has a `verification.md`.
+A task with `reviewer: none` needs no verdict, unless it named a reviewer earlier on the branch (in any directory with its ID) or has a `verification.md`.
 
-When it passes it prints who merges. It prints `merge: owner (reason)` if the contract says `reviewer: founder`, if `merge_policy` in [`.engineering-team/config`](../.engineering-team/config) is not `agent`, or if the branch adds, changes, renames or deletes a path matching `owner_merge_paths` (governance files, FDN-022). Otherwise it prints `merge: agent`. Both the branch's copy of the config and `origin/main`'s apply, so a branch can't loosen them. The gate always compares with `origin/main`.
+When it passes it prints who merges. It prints `merge: owner (reason)` if the contract says `reviewer: founder`, if `merge_policy` in [`.engineering-team/config`](../.engineering-team/config) is not `agent`, or if the branch adds, changes, renames or deletes a path matching `owner_merge_paths` (governance files, FDN-022). Otherwise it prints `merge: agent`. The strictest of three copies of the config applies: the branch's, the one where the branch left `origin/main`, and the one at the tip of `origin/main` now. Every copy must say `agent`, and the owner paths of all three count, so a branch can't loosen them and a rule added to `main` later still applies. The gate always compares with `origin/main`, as last fetched, and fails if it can't read it.
 
-CI runs it as step 11 for every task directory the PR changes whose contract says `done`, so a PR that edits an old task's records is gated too. `merge: owner` doesn't fail CI. A task that isn't `done` is not gated, which is why step 5 comes before the merge.
+CI runs it as step 11 for every task ID the PR touched, in its net diff or in any of its commits (added, changed, renamed or removed). It gates those that are `done` or were removed after finishing, so a PR that edits an old task's records is gated too, even if a later commit undoes the edit. `merge: owner` doesn't fail CI. A task that isn't `done` is not gated, which is why step 5 comes before the merge.
 
 ## Agent identity
 
@@ -138,7 +139,7 @@ The test suite's final count is a number of checks (assertions), not of test cas
 
 9. `scripts/infra-guard`: the shape of `infra/` and of `.github/workflows/infra.yml`, and no `tofu` or `terraform` in any other workflow.
 10. `tofu fmt -check`, `tofu init -backend=false -lockfile=readonly` and `tofu validate` in `infra/` (a missing `tofu` is a failure; `init` downloads the locked provider; no credential). The gate's tests run in step 2.
-11. The [review gate](#review-gate), on the PR head (`HEAD^2` of GitHub's merge commit on `pull_request`, else the commit being checked), in a temporary checkout. N/A on `main`, or if the branch changes no task directory. Like default mode, it judges committed files only.
+11. The [review gate](#review-gate), on the PR head (`HEAD^2` of GitHub's merge commit on `pull_request`, else the commit being checked), in a temporary checkout. N/A on `main`, or if no path under `work/tasks/` changed on the branch. Like default mode, it judges committed files only.
 
 Step 7 takes longest, so it starts after step 1 and runs beside steps 2 to 6 (T-0039). Its output is held and printed whole at step 7's place in the log, so a job stopped by its time limit shows none of it. A failure in either lane fails the run.
 

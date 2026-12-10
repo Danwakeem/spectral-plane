@@ -350,36 +350,58 @@ node_result() {
 
 # --- step 11: the review gate (FDN-032) ---
 
-# gate_find: set gate_tasks to the task directories the PR changed that still
-# have a contract. Fails if they cannot be worked out.
-gate_tasks='' gate_tmp=''
+# gate_find: set gate_tasks to the IDs of the tasks the PR touched, and
+# gate_touched if it changed anything under work/tasks. Tasks are found in the net
+# diff and in each commit of the branch, so one renamed or removed still counts.
+# Fails if they cannot be worked out.
+gate_tasks='' gate_tmp='' gate_touched=0
 gate_find() {
-  local fork dir path status=0
+  local fork dir path id status=0
   fork=$(git merge-base "$gate_head" refs/remotes/origin/main) || {
     echo "no merge-base of $gate_head with origin/main (CI: fetch-depth: 0)"
     return 1
   }
   gate_tmp=$(mktemp -d "${TMPDIR:-/tmp}/ci-local-gate.XXXXXX") || return 1
-  git diff-tree -r -z --name-only --no-renames "$fork" "$gate_head" -- work/tasks >"$gate_tmp/changed" || return 1
+  {
+    git diff-tree -r -z --name-only --no-renames "$fork" "$gate_head" -- work/tasks &&
+      git log -z --full-history --diff-merges=c --no-renames --name-only --format= \
+        "refs/remotes/origin/main..$gate_head" -- work/tasks
+  } >"$gate_tmp/changed" || return 1
   while IFS= read -r -d '' path; do
-    dir=${path#work/tasks/}
-    case $dir in
-      */*) dir=${dir%%/*} ;;
-      *)
+    path=${path#$'\n'}
+    [ -n "$path" ] || continue
+    gate_touched=1
+    case $path in
+      work/tasks/*/*)
+        dir=${path#work/tasks/}
+        dir=${dir%%/*}
+        ;;
+      work/tasks/*)
         if [ "$(git ls-tree "$gate_head" -- "$path" | cut -c 1-6)" = 120000 ]; then
           echo "$path: a task directory must not be a symlink"
           status=1
         fi
         continue
         ;;
-    esac
-    case " $gate_tasks " in *" $dir "*) continue ;; esac
-    git cat-file -e "$gate_head:work/tasks/$dir/contract.md" 2>/dev/null || continue
-    case $dir in
-      T-[0-9][0-9][0-9][0-9] | T-[0-9][0-9][0-9][0-9]-*) gate_tasks="$gate_tasks $dir" ;;
       *)
-        echo "work/tasks/$dir: not named T-NNNN or T-NNNN-slug"
-        status=1
+        if [ "$(git ls-tree "$gate_head" -- "$path" | cut -c 1-6)" != 040000 ] &&
+          [ -n "$(git ls-tree "$gate_head" -- "$path")" ]; then
+          echo "$path: must be a directory"
+          status=1
+        fi
+        continue
+        ;;
+    esac
+    case $dir in
+      T-[0-9][0-9][0-9][0-9] | T-[0-9][0-9][0-9][0-9]-*)
+        id=${dir:0:6} # no whitespace, whatever the directory is called
+        case " $gate_tasks " in *" $id "*) ;; *) gate_tasks="$gate_tasks $id" ;; esac
+        ;;
+      *)
+        if git cat-file -e "$gate_head:work/tasks/$dir/contract.md" 2>/dev/null; then
+          echo "work/tasks/$dir: not named T-NNNN or T-NNNN-slug"
+          status=1
+        fi
         ;;
     esac
   done <"$gate_tmp/changed"
@@ -388,10 +410,14 @@ gate_find() {
 
 # Run in a checkout of the PR head, with this tree's work-check.
 gate_run() {
-  local dir status=0
+  local id status=0
+  [ -n "$gate_tasks" ] || {
+    echo "the changed paths under work/tasks/ belong to no task"
+    return 0
+  }
   git -c core.hooksPath=/dev/null worktree add --quiet --detach "$gate_tmp/head" "$gate_head" || return 1
-  for dir in $gate_tasks; do
-    (cd "$gate_tmp/head" && bash "$repo/scripts/work-check" review-gate --if-done "${dir:0:6}") || status=1
+  for id in $gate_tasks; do
+    (cd "$gate_tmp/head" && bash "$repo/scripts/work-check" review-gate --if-done "$id") || status=1
   done
   return "$status"
 }
@@ -409,7 +435,7 @@ review_gate_step() {
   found=$?
   if [ "$found" -ne 0 ]; then
     record FAIL "$name"
-  elif [ -z "$gate_tasks" ]; then
+  elif [ "$gate_touched" -eq 0 ]; then
     echo "the branch changes no task directory"
     record N/A "$name"
   elif gate_run; then

@@ -359,22 +359,40 @@ changed_files() {
   git -C "$repo" diff-tree -r -z --name-only --no-renames --ignore-submodules=none "$1" "$2"
 }
 
-# had_reviewer BASE PATH: true if the contract PATH named a reviewer other than
-# 'none' at BASE or in any commit since.
-had_reviewer() {
-  local commit value
+# task_history BASE TASK: what the branch ever said about TASK, in whatever
+# directory it lived then. Sets review_gate's was_done, was_passed, had_review,
+# had_task, renamed and reviewer_changed.
+task_history() {
+  local commit dir name value first_dir='' first_reviewer=''
   while IFS= read -r commit; do
-    git -C "$repo" cat-file blob "$commit:$2" >"$tmp/blob" 2>/dev/null || continue
-    value=$(field "$tmp/blob" reviewer)
-    [ -z "$value" ] || [ "$value" = none ] || return 0
-  done < <(echo "$1" && git -C "$repo" log --full-history --format=%H "$1..HEAD" -- "$2")
-  return 1
+    while IFS= read -r -d '' dir; do
+      name=${dir#work/tasks/}
+      case $name in "$2" | "$2"-*) ;; *) continue ;; esac
+      if git -C "$repo" cat-file blob "$commit:$dir/verification.md" >"$tmp/blob" 2>/dev/null; then
+        value=$(field "$tmp/blob" verdict)
+        ! one_of "$value" "$VERDICTS" || was_passed=1
+      fi
+      git -C "$repo" cat-file blob "$commit:$dir/contract.md" >"$tmp/blob" 2>/dev/null || continue
+      had_task=1
+      [ "$(field "$tmp/blob" status)" != "done" ] || was_done=1
+      first_dir=${first_dir:-$dir}
+      [ "$dir" = "$first_dir" ] || renamed=1
+      value=$(field "$tmp/blob" reviewer)
+      [ -n "$value" ] || continue
+      [ "$value" = none ] || had_review=1
+      first_reviewer=${first_reviewer:-$value}
+      [ "$value" = "$first_reviewer" ] || reviewer_changed=1
+    done < <(git -C "$repo" ls-tree -z --name-only "$commit" work/tasks/)
+  done < <(echo "$1" && git -C "$repo" rev-list "$1..HEAD")
 }
+
+# entry_mode REV PATH: the tree entry's mode (file type and executable bit).
+entry_mode() { git -C "$repo" ls-tree "$1" -- "$2" | cut -c 1-6; }
 
 # check_reviewed_head: nothing but the verdict and the status may follow it.
 # Uses review_gate's locals.
 check_reviewed_head() {
-  local head path line
+  local head path line old new
   head=$(field "$verification" reviewed_head)
   if [ -z "$head" ]; then
     violation "$rel/verification.md" "no reviewed_head: the reviewer must record the commit it reviewed"
@@ -394,6 +412,12 @@ check_reviewed_head() {
     violation "$rel/verification.md" "reviewed_head '$head' is not an ancestor of HEAD"
     return
   fi
+  for path in "$rel/contract.md" "$rel/verification.md"; do
+    old=$(entry_mode "$head" "$path")
+    new=$(entry_mode HEAD "$path")
+    [ -z "$new" ] || [ "$new" = "${old:-100644}" ] ||
+      violation "$path" "file mode or type changed after the review (${old:-new} to $new)"
+  done
   changed_files "$head" HEAD >"$tmp/changed" || die "cannot diff $head"
   while IFS= read -r -d '' path; do
     case $path in
@@ -415,18 +439,37 @@ check_reviewed_head() {
   done <"$tmp/changed"
 }
 
-# owner_reason BASE: print why the founder must merge, or nothing. Both this
-# tree's config and BASE's apply, so a branch can add rules but not drop them.
+# config_at REV FILE: copy REV's config to FILE, or remove FILE if REV has none.
+config_at() {
+  local entry
+  entry=$(git -C "$repo" ls-tree "$1" -- .engineering-team/config) || die "cannot read $1"
+  if [ -n "$entry" ]; then
+    git -C "$repo" cat-file blob "$1:.engineering-team/config" >"$2" || die "cannot read the config at $1"
+  else
+    rm -f "$2"
+  fi
+}
+
+# owner_reason BASE: print why the founder must merge, or nothing. The strictest
+# of three configs applies: this tree's, BASE's and origin/main's now. So a branch
+# can add rules but not drop them, and a rule added to main later still counts.
 owner_reason() {
-  local base=$1 now=$repo/.engineering-team/config before=$tmp/base-config policy patterns path hit
-  git -C "$repo" cat-file blob "$base:.engineering-team/config" >"$before" 2>/dev/null || rm -f "$before"
+  local base=$1 now=$repo/.engineering-team/config fork=$tmp/fork-config tip=$tmp/tip-config
+  local policy file value patterns path hit
+  config_at "$base" "$fork"
+  config_at "$MAIN_REF" "$tip"
   policy=$(config merge_policy "$now")
-  if [ "$policy" = agent ] && [ -f "$before" ]; then policy=$(config merge_policy "$before"); fi
+  for file in "$fork" "$tip"; do
+    [ "$policy" = agent ] && [ -f "$file" ] || continue
+    policy=$(config merge_policy "$file")
+  done
+  # A config that main has since removed no longer allows anything.
+  if [ -f "$fork" ] && [ ! -f "$tip" ]; then policy=''; fi
   if [ "$policy" != agent ]; then
     echo "merge_policy is '${policy:-owner}'"
     return
   fi
-  patterns="$(config owner_merge_paths "$now") $(config owner_merge_paths "$before")"
+  patterns="$(config owner_merge_paths "$now") $(config owner_merge_paths "$fork") $(config owner_merge_paths "$tip")"
   changed_files "$base" HEAD >"$tmp/pr" || die "cannot diff $base"
   while IFS= read -r -d '' path; do
     if hit=$(matches_any "$path" "$patterns"); then
@@ -440,6 +483,7 @@ owner_reason() {
 review_gate() {
   local task=$1 if_done=$2 repo dir match contract reviewer status verification verdict rel
   local base key value reason=''
+  local was_done=0 was_passed=0 had_review=0 had_task=0 renamed=0 reviewer_changed=0
   violations=0
   repo=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git repository"
   case $task in T-[0-9][0-9][0-9][0-9]) ;; *) die "TASK must be T-NNNN, got '$task'" ;; esac
@@ -449,10 +493,29 @@ review_gate() {
     [ -z "$match" ] || die "more than one directory for $task"
     match=$dir
   done
-  [ -n "$match" ] || die "no task directory for $task in work/tasks"
+  tmp=$(mktemp -d) || die "cannot create a temporary directory"
+  # shellcheck disable=SC2064 # expand now: tmp is set once per run
+  trap "rm -rf '$tmp'" EXIT
+  base=$(git -C "$repo" merge-base HEAD "$MAIN_REF" 2>/dev/null) || base=''
+  [ -z "$base" ] || task_history "$base" "$task"
   rel=${match#"$repo"/}
   contract=$match/contract.md
   verification=$match/verification.md
+
+  # No contract left under this ID: fine only if the task never finished.
+  if [ -z "$match" ] || [ ! -e "$contract" ]; then
+    if [ "$was_done" -eq 1 ] || [ "$was_passed" -eq 1 ]; then
+      violation "$task" "was done or had a passing verdict on this branch, but its record has been removed"
+      echo "work-check: review-gate failed for $task with $violations violation(s); do not merge" >&2
+      return 1
+    fi
+    if [ "$if_done" -eq 1 ] && { [ -z "$match" ] || [ "$had_task" -eq 1 ]; } && [ -n "$base" ]; then
+      echo "work-check: $task has no contract and never finished; review-gate not applied"
+      return 0
+    fi
+    [ -n "$match" ] || die "no task directory for $task in work/tasks"
+  fi
+
   status=''
   [ ! -f "$contract" ] || status=$(field "$contract" status)
   # Only a recognised status other than done skips; anything garbled is checked.
@@ -460,9 +523,6 @@ review_gate() {
     echo "work-check: $task is '$status', not done; review-gate not applied"
     return 0
   fi
-  tmp=$(mktemp -d) || die "cannot create a temporary directory"
-  # shellcheck disable=SC2064 # expand now: tmp is set once per run
-  trap "rm -rf '$tmp'" EXIT
 
   seen_ids=
   lint_task "$match"
@@ -476,14 +536,15 @@ review_gate() {
     [ -z "$value" ] || [ "$value" = "${key#*:}" ] ||
       violation ".engineering-team/config" "${key%:*} is '$value', but the gate compares with origin/main"
   done
-  base=$(git -C "$repo" merge-base HEAD "$MAIN_REF" 2>/dev/null) || base=''
   [ -n "$base" ] || violation "$rel" "cannot find the merge-base with origin/main (run: scripts/agent-git fetch origin)"
 
+  if [ "$renamed" -eq 1 ] && [ "$reviewer_changed" -eq 1 ]; then
+    violation "$rel/contract.md" "the reviewer changed in a task whose directory was renamed"
+  fi
   # 'reviewer: none' needs no verdict, unless the task was ever to be reviewed.
-  if [ "$reviewer" != none ] || [ -e "$verification" ] ||
-    { [ -n "$base" ] && had_reviewer "$base" "$rel/contract.md"; }; then
+  if [ "$reviewer" != none ] || [ -e "$verification" ] || [ "$had_review" -eq 1 ]; then
     if [ ! -f "$verification" ] || [ -L "$verification" ]; then
-      violation "$rel/verification.md" "missing"
+      violation "$rel/verification.md" "missing, or not a regular file"
     else
       verdict=$(field "$verification" verdict)
       one_of "$verdict" "$VERDICTS" || violation "$rel/verification.md" "verdict is '$verdict'"
