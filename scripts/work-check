@@ -28,6 +28,13 @@ Commands:
                 fail if a contract.md that exists at BASE_REF was deleted or
                 changed in any line other than its frontmatter 'status:'
 
+  review-gate [--if-done] TASK
+                before merging TASK (T-NNNN), with its branch checked out: fail
+                unless the verdict passes and nothing but verification.md and
+                the contract's status changed since reviewed_head; then print
+                "merge: agent" or "merge: owner (reason)" (see work/README.md).
+                --if-done: do nothing for a task that is not done
+
 DIR defaults to work/tasks at the root of the current git repository.
 Options: -h, --help
 Exit codes: 0 ok, 1 violations, 2 usage error
@@ -296,12 +303,213 @@ contract_diff() {
   echo "work-check: $count contract(s) unchanged since $base apart from status"
 }
 
+# --- review-gate (FDN-032; ported from ai-marketplace 990b7e2) ---
+
+# The gate always compares with this ref: a branch must not choose its own base.
+MAIN_REF=refs/remotes/origin/main
+
+# config KEY FILE: a value from a config file (key=value lines; never executed).
+config() {
+  [ -f "$2" ] || return 0
+  awk -v key="$1" '{ sub(/\r$/, "") }
+    /^[ \t]*(#|$)/ { next }
+    { i = index($0, "="); if (!i) next
+      k = substr($0, 1, i - 1); gsub(/^[ \t]+|[ \t]+$/, "", k)
+      if (k == key) { v = substr($0, i + 1); gsub(/^[ \t]+|[ \t]+$/, "", v); print v; exit } }' "$2"
+}
+
+# status_only_change OLD NEW: print the first differing line number, ignoring
+# the frontmatter 'status:' value; print nothing when they match.
+status_only_change() {
+  local old=$1 new=$2 line
+  mask_status <"$old" >"$tmp/old"
+  mask_status <"$new" >"$tmp/new" || die "cannot read $new"
+  line=$(first_difference "$tmp/old" "$tmp/new") || die "cannot compare $new"
+  # awk ignores a missing final newline, so compare that separately.
+  if [ -z "$line" ] && [ "$(ends_in_newline "$old")" != "$(ends_in_newline "$new")" ]; then
+    line=$(awk 'END { print NR }' "$tmp/new")
+  fi
+  printf '%s' "$line"
+}
+
+# matches_any PATH "PATTERNS": print the first space-separated wildcard pattern
+# that matches PATH ('*' also matches '/'; 'dir/' means everything under dir).
+matches_any() {
+  local path=$1 pattern
+  set -f
+  for pattern in $2; do
+    pattern=${pattern#./}
+    pattern=${pattern#/}
+    case $pattern in */) pattern="$pattern*" ;; esac
+    # shellcheck disable=SC2254 # the pattern is meant to be a glob
+    case $path in $pattern)
+      set +f
+      printf '%s' "$pattern"
+      return 0
+      ;;
+    esac
+  done
+  set +f
+  return 1
+}
+
+# changed_files FROM TO: every path that differs, NUL-separated. Without rename
+# detection, so a rename shows its old path too.
+changed_files() {
+  git -C "$repo" diff-tree -r -z --name-only --no-renames --ignore-submodules=none "$1" "$2"
+}
+
+# had_reviewer BASE PATH: true if the contract PATH named a reviewer other than
+# 'none' at BASE or in any commit since.
+had_reviewer() {
+  local commit value
+  while IFS= read -r commit; do
+    git -C "$repo" cat-file blob "$commit:$2" >"$tmp/blob" 2>/dev/null || continue
+    value=$(field "$tmp/blob" reviewer)
+    [ -z "$value" ] || [ "$value" = none ] || return 0
+  done < <(echo "$1" && git -C "$repo" log --full-history --format=%H "$1..HEAD" -- "$2")
+  return 1
+}
+
+# check_reviewed_head: nothing but the verdict and the status may follow it.
+# Uses review_gate's locals.
+check_reviewed_head() {
+  local head path line
+  head=$(field "$verification" reviewed_head)
+  if [ -z "$head" ]; then
+    violation "$rel/verification.md" "no reviewed_head: the reviewer must record the commit it reviewed"
+    return
+  fi
+  # A ref such as HEAD would move with the branch, so only a full hash will do.
+  case $head in *[!0-9a-f]*) line=bad ;; *) line='' ;; esac
+  if [ -n "$line" ] || [ "${#head}" -ne 40 ]; then
+    violation "$rel/verification.md" "reviewed_head '$head' must be a full 40-character commit hash"
+    return
+  fi
+  if [ "$(git -C "$repo" cat-file -t "$head" 2>/dev/null)" != commit ]; then
+    violation "$rel/verification.md" "reviewed_head '$head' is not a commit here (fetch it?)"
+    return
+  fi
+  if ! git -C "$repo" merge-base --is-ancestor "$head" HEAD; then
+    violation "$rel/verification.md" "reviewed_head '$head' is not an ancestor of HEAD"
+    return
+  fi
+  changed_files "$head" HEAD >"$tmp/changed" || die "cannot diff $head"
+  while IFS= read -r -d '' path; do
+    case $path in
+      "$rel/verification.md") ;;
+      "$rel/contract.md")
+        if ! git -C "$repo" cat-file blob "$head:$path" >"$tmp/reviewed" 2>/dev/null; then
+          violation "$path" "created after the review"
+        elif ! git -C "$repo" cat-file blob "HEAD:$path" >"$tmp/current" 2>/dev/null; then
+          violation "$path" "deleted after the review"
+        elif has_nul "$tmp/current"; then
+          violation "$path" "contains a NUL byte; contracts must be plain text"
+        else
+          line=$(status_only_change "$tmp/reviewed" "$tmp/current")
+          [ -z "$line" ] || violation "$path:$line" "changed after the review; only 'status:' may change"
+        fi
+        ;;
+      *) violation "$path" "changed after the reviewed commit $head; it needs a new review" ;;
+    esac
+  done <"$tmp/changed"
+}
+
+# owner_reason BASE: print why the founder must merge, or nothing. Both this
+# tree's config and BASE's apply, so a branch can add rules but not drop them.
+owner_reason() {
+  local base=$1 now=$repo/.engineering-team/config before=$tmp/base-config policy patterns path hit
+  git -C "$repo" cat-file blob "$base:.engineering-team/config" >"$before" 2>/dev/null || rm -f "$before"
+  policy=$(config merge_policy "$now")
+  if [ "$policy" = agent ] && [ -f "$before" ]; then policy=$(config merge_policy "$before"); fi
+  if [ "$policy" != agent ]; then
+    echo "merge_policy is '${policy:-owner}'"
+    return
+  fi
+  patterns="$(config owner_merge_paths "$now") $(config owner_merge_paths "$before")"
+  changed_files "$base" HEAD >"$tmp/pr" || die "cannot diff $base"
+  while IFS= read -r -d '' path; do
+    if hit=$(matches_any "$path" "$patterns"); then
+      echo "$path matches owner_merge_paths pattern '$hit'"
+      return
+    fi
+  done <"$tmp/pr"
+}
+
+# review_gate TASK IF_DONE: see usage.
+review_gate() {
+  local task=$1 if_done=$2 repo dir match contract reviewer status verification verdict rel
+  local base key value reason=''
+  violations=0
+  repo=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git repository"
+  case $task in T-[0-9][0-9][0-9][0-9]) ;; *) die "TASK must be T-NNNN, got '$task'" ;; esac
+  match=''
+  for dir in "$repo"/work/tasks/"$task" "$repo"/work/tasks/"$task"-*; do
+    [ -d "$dir" ] || continue
+    [ -z "$match" ] || die "more than one directory for $task"
+    match=$dir
+  done
+  [ -n "$match" ] || die "no task directory for $task in work/tasks"
+  rel=${match#"$repo"/}
+  contract=$match/contract.md
+  verification=$match/verification.md
+  status=''
+  [ ! -f "$contract" ] || status=$(field "$contract" status)
+  # Only a recognised status other than done skips; anything garbled is checked.
+  if [ "$if_done" -eq 1 ] && [ "$status" != "done" ] && one_of "$status" "$STATUSES"; then
+    echo "work-check: $task is '$status', not done; review-gate not applied"
+    return 0
+  fi
+  tmp=$(mktemp -d) || die "cannot create a temporary directory"
+  # shellcheck disable=SC2064 # expand now: tmp is set once per run
+  trap "rm -rf '$tmp'" EXIT
+
+  seen_ids=
+  lint_task "$match"
+  reviewer=$(field "$contract" reviewer)
+  [ "$status" = "done" ] || violation "$rel/contract.md" "status is '$status'; set 'status: done' after a passing verdict, then run review-gate"
+  if [ -n "$(git -C "$repo" status --porcelain --untracked-files=normal)" ]; then
+    violation "$repo" "uncommitted changes; commit verification.md and the status change first"
+  fi
+  for key in remote:origin main_branch:main; do
+    value=$(config "${key%:*}" "$repo/.engineering-team/config")
+    [ -z "$value" ] || [ "$value" = "${key#*:}" ] ||
+      violation ".engineering-team/config" "${key%:*} is '$value', but the gate compares with origin/main"
+  done
+  base=$(git -C "$repo" merge-base HEAD "$MAIN_REF" 2>/dev/null) || base=''
+  [ -n "$base" ] || violation "$rel" "cannot find the merge-base with origin/main (run: scripts/agent-git fetch origin)"
+
+  # 'reviewer: none' needs no verdict, unless the task was ever to be reviewed.
+  if [ "$reviewer" != none ] || [ -e "$verification" ] ||
+    { [ -n "$base" ] && had_reviewer "$base" "$rel/contract.md"; }; then
+    if [ ! -f "$verification" ] || [ -L "$verification" ]; then
+      violation "$rel/verification.md" "missing"
+    else
+      verdict=$(field "$verification" verdict)
+      one_of "$verdict" "$VERDICTS" || violation "$rel/verification.md" "verdict is '$verdict'"
+      check_reviewed_head
+    fi
+  fi
+
+  if [ "$violations" -gt 0 ]; then
+    echo "work-check: review-gate failed for $task with $violations violation(s); do not merge" >&2
+    return 1
+  fi
+  if [ "$reviewer" = founder ]; then
+    reason="the contract asks the founder to verify"
+  else
+    reason=$(owner_reason "$base") || die "cannot decide who merges"
+  fi
+  echo "work-check: review-gate passed for $task"
+  if [ -z "$reason" ]; then echo "merge: agent"; else echo "merge: owner ($reason)"; fi
+}
+
 case ${1-} in
   -h | --help)
     usage
     exit 0
     ;;
-  lint | board | contract-diff) command=$1 ;;
+  lint | board | contract-diff | review-gate) command=$1 ;;
   '')
     usage >&2
     exit 2
@@ -323,6 +531,16 @@ if [ "$command" = contract-diff ]; then
   [ $# -eq 1 ] || die "contract-diff takes exactly one BASE_REF argument"
   case $1 in -*) die "not a commit: '$1'" ;; esac
   contract_diff "$1"
+  exit
+fi
+if [ "$command" = review-gate ]; then
+  if_done=0
+  if [ "${1-}" = --if-done ]; then
+    if_done=1
+    shift
+  fi
+  [ $# -eq 1 ] || die "review-gate takes exactly one TASK argument"
+  review_gate "$1" "$if_done"
   exit
 fi
 [ $# -le 1 ] || die "$command takes at most one DIR argument"

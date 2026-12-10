@@ -483,5 +483,348 @@ run contract-diff base
 expect_code 2 "contract-diff outside a git repository"
 cd "$TMP" || exit 1
 
+# --- review-gate (ported from ai-marketplace 990b7e2, with extra cases) ---
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+
+# new_gate_repo [CONFIG_LINE...]: a repository (cwd) whose origin/main holds the
+# governance files and, if lines are given, .engineering-team/config; on 't-0001'.
+new_gate_repo() {
+  new_case
+  repo=$D
+  git init -q "$repo"
+  cd "$repo" || exit 1
+  git symbolic-ref HEAD refs/heads/main
+  mkdir -p .github .opencode work/tasks
+  echo rules >AGENTS.md
+  echo ci >.github/ci.yml
+  echo agent >".opencode/a b.md"
+  if [ $# -gt 0 ]; then
+    mkdir -p .engineering-team
+    printf '%s\n' "$@" >.engineering-team/config
+  fi
+  commit
+  git update-ref refs/remotes/origin/main HEAD
+  git checkout -q -b t-0001
+  D=$repo/work/tasks
+}
+agent_config=("remote=origin" "main_branch=main" "merge_policy=agent"
+  "owner_merge_paths=AGENTS.md opencode.jsonc .opencode/* .engineering-team/* .github/*")
+verdict_file=work/tasks/T-0001-a/verification.md
+contract_file=work/tasks/T-0001-a/contract.md
+
+# verdict_with HEAD [VERDICT]: write verification.md.
+verdict_with() {
+  printf -- '---\ntask: T-0001\nreviewer: reviewer\nmodel: test\nreviewed_head: %s\nverdict: %s\n---\n' \
+    "$1" "${2:-pass}" >"$verdict_file"
+}
+# reviewed [VERDICT] [REVIEWER]: commit the work (tag 'reviewed'), then the verdict
+# and 'status: done'.
+reviewed() {
+  task T-0001-a T-0001 in-review "${2:-reviewer}"
+  result T-0001-a
+  echo code >>src.txt
+  commit
+  git tag -f reviewed >/dev/null
+  verdict_with "$(git rev-parse reviewed)" "${1:-pass}"
+  edit T-0001-a 's/^status:.*/status: done/'
+  commit
+}
+# gate_passes MERGE LABEL / gate_fails MESSAGE LABEL
+gate_passes() {
+  run review-gate T-0001
+  expect_code 0 "$2"
+  expect_out "review-gate passed for T-0001" "$2"
+  expect_out "merge: $1" "$2"
+}
+gate_fails() {
+  run review-gate T-0001
+  expect_code 1 "$2"
+  expect_out "$1" "$2"
+  expect_out "do not merge" "$2"
+  expect_no_out "merge: " "$2"
+}
+
+new_gate_repo "${agent_config[@]}"
+reviewed
+gate_passes agent "only verification.md and status changed"
+new_gate_repo "${agent_config[@]}"
+reviewed pass-with-notes
+gate_passes agent "pass-with-notes"
+new_gate_repo
+reviewed
+gate_passes "owner (merge_policy is 'owner')" "no config: default policy is owner"
+new_gate_repo merge_policy=owner
+reviewed
+gate_passes "owner (merge_policy is 'owner')" "policy owner"
+new_gate_repo "${agent_config[@]}"
+reviewed pass founder
+gate_passes "owner (the contract asks the founder to verify)" "founder verifies"
+
+# --- anything changed after the review ---
+new_gate_repo "${agent_config[@]}"
+reviewed
+echo sneaky >>src.txt
+commit
+gate_fails "src.txt: changed after the reviewed commit" "code changed after review"
+new_gate_repo "${agent_config[@]}"
+reviewed
+echo more >>work/tasks/T-0001-a/result.md
+commit
+gate_fails "work/tasks/T-0001-a/result.md: changed after the reviewed commit" "result edited after review"
+new_gate_repo "${agent_config[@]}"
+reviewed
+git rm -q src.txt
+commit
+gate_fails "src.txt: changed after the reviewed commit" "file deleted after review"
+new_gate_repo "${agent_config[@]}"
+reviewed
+echo x >"a file.txt"
+commit
+gate_fails "a file.txt: changed after the reviewed commit" "path with spaces added after review"
+# With rename detection only the new, allowed name would show.
+new_gate_repo "${agent_config[@]}"
+verdict_file_text() { printf -- '---\nverdict: pass\nreviewed_head: %s\n---\n' "$1"; }
+task T-0001-a T-0001 in-review reviewer
+result T-0001-a
+verdict_file_text 0000000000000000000000000000000000000000 >src.txt
+commit
+git tag -f reviewed >/dev/null
+git mv src.txt "$verdict_file"
+verdict_file_text "$(git rev-parse reviewed)" >"$verdict_file"
+edit T-0001-a 's/^status:.*/status: done/'
+commit
+gate_fails "src.txt: changed after the reviewed commit" "file renamed to verification.md after review"
+# .gitmodules can tell git to hide a submodule that moved.
+new_gate_repo "${agent_config[@]}"
+printf '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = all\n' >.gitmodules
+git add .gitmodules
+git update-index --add --cacheinfo 160000,1111111111111111111111111111111111111111,sub
+mkdir sub
+git commit -qm submodule
+task T-0001-a T-0001 in-review reviewer
+result T-0001-a
+git add work && git commit -qm work
+git tag -f reviewed >/dev/null
+verdict_with "$(git rev-parse reviewed)"
+edit T-0001-a 's/^status:.*/status: done/'
+git add work
+git update-index --cacheinfo 160000,2222222222222222222222222222222222222222,sub
+git commit -qm verdict
+gate_fails "sub: changed after the reviewed commit" "ignored submodule moved after review"
+
+# --- the contract after the review ---
+new_gate_repo "${agent_config[@]}"
+reviewed
+edit T-0001-a 's/^objective:.*/objective: INIT-999/'
+commit
+gate_fails "$contract_file:5: changed after the review" "contract edited after review"
+new_gate_repo "${agent_config[@]}"
+reviewed
+echo "extra scope" >>"$contract_file"
+commit
+gate_fails "$contract_file:19: changed after the review" "line appended to the contract"
+new_gate_repo "${agent_config[@]}"
+reviewed
+printf '%s' "$(cat "$contract_file")" >c && mv c "$contract_file"
+commit
+gate_fails "changed after the review" "final newline removed from the contract"
+new_gate_repo "${agent_config[@]}"
+reviewed
+printf 'a\0b\n' >>"$contract_file"
+commit
+gate_fails "contains a NUL byte" "NUL byte added to the contract"
+new_gate_repo "${agent_config[@]}"
+echo code >src.txt
+commit
+git tag -f reviewed >/dev/null
+task T-0001-a T-0001 "done" reviewer
+result T-0001-a
+verdict_with "$(git rev-parse reviewed)"
+commit
+gate_fails "$contract_file: created after the review" "contract added after review"
+
+# 'reviewer: none' needs no verdict, but cannot be switched on to drop one.
+new_gate_repo "${agent_config[@]}"
+task T-0001-a T-0001 "done" none
+result T-0001-a
+commit
+gate_passes agent "reviewer none from the start"
+verdict_with "$(git rev-parse HEAD)" fail
+commit
+gate_fails "verdict is 'fail'" "a recorded failing verdict counts even with reviewer none"
+new_gate_repo "${agent_config[@]}"
+reviewed
+edit T-0001-a 's/^reviewer:.*/reviewer: none/'
+echo sneaky >>src.txt
+commit
+gate_fails "src.txt: changed after the reviewed commit" "reviewer set to none after the verdict"
+new_gate_repo "${agent_config[@]}"
+task T-0001-a T-0001 in-review reviewer
+result T-0001-a
+commit
+edit T-0001-a 's/^reviewer:.*/reviewer: none/'
+edit T-0001-a 's/^status:.*/status: done/'
+commit
+gate_fails "$verdict_file: missing" "reviewer set to none before any verdict was committed"
+
+# --- the verdict and reviewed_head ---
+new_gate_repo "${agent_config[@]}"
+reviewed fail
+gate_fails "verdict is 'fail'" "failing verdict"
+new_gate_repo "${agent_config[@]}"
+reviewed
+git rm -q "$verdict_file"
+commit
+gate_fails "$verdict_file: missing" "no verification.md"
+new_gate_repo "${agent_config[@]}"
+reviewed
+sed '/^reviewed_head:/d' "$verdict_file" >v && mv v "$verdict_file"
+commit
+gate_fails "no reviewed_head" "no reviewed_head"
+# bad_head VALUE MESSAGE LABEL: with code changed after review.
+bad_head() {
+  new_gate_repo "${agent_config[@]}"
+  reviewed
+  echo sneaky >>src.txt
+  verdict_with "$1"
+  commit
+  gate_fails "$2" "$3"
+}
+bad_head HEAD "must be a full 40-character commit hash" "reviewed_head HEAD"
+bad_head t-0001 "must be a full 40-character commit hash" "reviewed_head a branch name"
+bad_head abc1234 "must be a full 40-character commit hash" "reviewed_head abbreviated"
+bad_head 0123456789abcdef0123456789abcdef01234567 "is not a commit here" "unknown reviewed_head"
+new_gate_repo "${agent_config[@]}"
+reviewed
+verdict_with "$(git rev-parse 'reviewed^{tree}')"
+commit
+gate_fails "is not a commit here" "reviewed_head is a tree"
+new_gate_repo "${agent_config[@]}"
+reviewed
+git checkout -q -b other main
+echo other >other.txt
+commit
+other=$(git rev-parse HEAD)
+git checkout -q t-0001
+verdict_with "$other"
+commit
+gate_fails "is not an ancestor of HEAD" "reviewed_head not an ancestor"
+
+# --- state of the task and checkout ---
+new_gate_repo "${agent_config[@]}"
+reviewed
+echo dirty >>src.txt
+gate_fails "uncommitted changes" "uncommitted changes"
+new_gate_repo "${agent_config[@]}"
+reviewed
+echo new >untracked.txt
+git config status.showUntrackedFiles no
+gate_fails "uncommitted changes" "untracked file hidden by git config"
+new_gate_repo "${agent_config[@]}"
+reviewed
+edit T-0001-a 's/^status:.*/status: in-review/'
+commit
+gate_fails "status is 'in-review'" "status not done"
+run review-gate --if-done T-0001
+expect_code 0 "--if-done: not done"
+expect_out "review-gate not applied" "--if-done: not done"
+edit T-0001-a 's/^status:.*/status: Done/'
+commit
+run review-gate --if-done T-0001
+expect_code 1 "--if-done: a garbled status is not skipped"
+new_gate_repo "${agent_config[@]}"
+reviewed
+run review-gate --if-done T-0001
+expect_code 0 "--if-done: done"
+expect_out "merge: agent" "--if-done: done"
+git update-ref -d refs/remotes/origin/main
+gate_fails "cannot find the merge-base with origin/main" "origin/main not fetched"
+
+run review-gate T-0009
+expect_code 2 "unknown task"
+expect_out "no task directory for T-0009" "unknown task"
+mkdir work/tasks/T-0001-b
+run review-gate T-0001
+expect_code 2 "two directories for one task"
+expect_out "more than one directory" "two directories for one task"
+run review-gate 7
+expect_code 2 "bad task id"
+run review-gate
+expect_code 2 "no argument"
+run review-gate T-0001 T-0002
+expect_code 2 "extra argument"
+
+# --- who merges ---
+# owner_path PATH PATTERN LABEL SHELL: SHELL changes the branch before the review.
+owner_path() {
+  new_gate_repo "${agent_config[@]}"
+  eval "$4"
+  reviewed
+  gate_passes "owner ($1 matches owner_merge_paths pattern '$2')" "$3"
+}
+owner_path AGENTS.md AGENTS.md "governance file edited" 'echo x >>AGENTS.md'
+owner_path opencode.jsonc opencode.jsonc "governance file added" 'echo x >opencode.jsonc'
+owner_path .github/ci.yml '.github/*' "governance file deleted" 'git rm -q .github/ci.yml'
+owner_path ".opencode/a b.md" '.opencode/*' "path with spaces" 'echo x >>".opencode/a b.md"'
+owner_path AGENTS.md AGENTS.md "governance file renamed away" 'git mv AGENTS.md notes.md'
+owner_path .github/new.yml '.github/*' "renamed into a governance path" 'echo x >n; git add n; git commit -qm n; git mv n .github/new.yml'
+new_gate_repo merge_policy=agent "owner_merge_paths=./AGENTS.md /opencode.jsonc docs/"
+echo x >>AGENTS.md
+reviewed
+gate_passes "owner (AGENTS.md matches owner_merge_paths pattern 'AGENTS.md')" "pattern with ./"
+new_gate_repo merge_policy=agent "owner_merge_paths=docs/ /opencode.jsonc"
+echo x >opencode.jsonc
+reviewed
+gate_passes "owner (opencode.jsonc matches owner_merge_paths pattern 'opencode.jsonc')" "pattern with leading /"
+new_gate_repo merge_policy=agent "owner_merge_paths=docs/"
+mkdir docs && echo x >docs/a
+reviewed
+gate_passes "owner (docs/a matches owner_merge_paths pattern 'docs/*')" "directory pattern"
+new_gate_repo "${agent_config[@]}"
+echo x >AGENTS.md.bak
+reviewed
+gate_passes agent "similar name is not a governance path"
+
+# The branch's own config cannot loosen what origin/main says.
+new_gate_repo "${agent_config[@]}"
+printf '%s\n' merge_policy=agent >.engineering-team/config
+echo x >>AGENTS.md
+reviewed
+run review-gate T-0001
+expect_code 0 "branch empties owner_merge_paths"
+expect_out "merge: owner (" "branch empties owner_merge_paths"
+expect_no_out "merge: agent" "branch empties owner_merge_paths"
+new_gate_repo merge_policy=owner
+printf '%s\n' merge_policy=agent >.engineering-team/config
+reviewed
+gate_passes "owner (merge_policy is 'owner')" "branch turns agent merge on"
+new_gate_repo "${agent_config[@]}"
+git rm -q .engineering-team/config
+reviewed
+gate_passes "owner (merge_policy is 'owner')" "branch deletes the config"
+# The config added by this branch is itself a governance path.
+new_gate_repo
+mkdir -p .engineering-team
+printf '%s\n' "${agent_config[@]}" >.engineering-team/config
+reviewed
+gate_passes "owner (.engineering-team/config matches owner_merge_paths pattern '.engineering-team/*')" "bootstrap"
+# Nor can it pick the ref it is compared with.
+for setting in main_branch=t-0001 remote=elsewhere; do
+  new_gate_repo "${agent_config[@]}"
+  printf '%s\n' "$setting" merge_policy=agent >.engineering-team/config
+  reviewed
+  gate_fails "but the gate compares with origin/main" "config sets $setting"
+done
+
+# lint accepts the new verification.md keys, and old records without them.
+new_gate_repo
+reviewed
+run lint
+expect_code 0 "lint accepts reviewed_head and model"
+sed '/^reviewed_head:/d;/^model:/d' "$verdict_file" >v && mv v "$verdict_file"
+run lint
+expect_code 0 "lint does not require reviewed_head"
+cd "$TMP" || exit 1
+
 summary
 [ "$failed" -eq 0 ]
