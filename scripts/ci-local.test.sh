@@ -445,11 +445,118 @@ unset GUARD_CODE
 for call in ci "run check" test "run test:browser"; do
   export NPM_FAIL=$call
   fails "npm $call failure" "7 node (npm ci, check, test)"
+  expect_out "ci-local: failed: npm $call" "npm $call failure: the silent command is named"
 done
 unset NPM_FAIL
 git rm --quiet scripts/deploy-guard
 commit "drop the guard"
 fails "guard script deleted" "6 deploy guard"
+
+# --- the two lanes: the Node checks run beside steps 2 to 6 ---
+# The stubs meet on a named pipe, so each lane's finishing order is fixed without
+# sleeps. They would hang if the lanes ran one after the other.
+mkfifo "$TMP/gate"
+new_lanes() { # new_lanes GUARD_BODY SUITE_BODY: a product repo with those stubs
+  new_repo
+  printf '#!/usr/bin/env bash\n%s\n' "$1" >scripts/deploy-guard
+  printf '#!/usr/bin/env bash\n%s\n' "$2" >scripts/work-check.test.sh
+  echo '{}' >package.json
+  commit lanes
+  : >"$NPM_LOG"
+}
+# npm stub: NPM_WAIT waits at the pipe before that call, NPM_SIGNAL opens it after.
+# shellcheck disable=SC2016
+{
+  echo '#!/usr/bin/env bash'
+  echo 'echo "$*" >>"$NPM_LOG"'
+  echo '[ -n "${NPM_QUIET-}" ] || echo "npm output: $*"'
+  echo '[ "$*" != "${NPM_WAIT-none}" ] || read -r _ <"$GATE"'
+  echo '[ "$*" != "${NPM_SIGNAL-none}" ] || echo go >"$GATE"'
+  echo 'case $* in "${NPM_FAIL-none}"*) exit 1 ;; esac'
+} >"$TMP/npmbin/npm"
+export GATE="$TMP/gate"
+PATH="$TMP/npmbin:$PATH"
+node_step="7 node (npm ci, check, test)"
+
+# The Node lane finishes last (step 6, the last step beside it, releases it).
+export NPM_WAIT="run test:browser"
+# shellcheck disable=SC2016 # the stubs expand these
+new_lanes 'echo go >"$GATE"' 'exit 0'
+run
+expect_code 0 "node lane last, passing"
+expect_out "PASS  $node_step" "node lane last, passing"
+expect_out "npm output: run test:browser" "node lane last: its output is printed"
+expect_out "node checks took " "node lane last: its time is printed"
+expect_clean "node lane last, passing"
+export NPM_FAIL="run test:browser"
+fails "node lane fails last" "$node_step"
+expect_out "npm output: run test:browser" "node lane fails last: its output is printed"
+export NPM_QUIET=1
+fails "silent node lane fails last" "$node_step"
+expect_out "ci-local: failed: npm run test:browser (exit 1)" "silent node lane fails last: named"
+unset NPM_FAIL NPM_WAIT NPM_QUIET
+
+# The shell lane finishes last: its suite waits for the Node lane's last call.
+export NPM_SIGNAL="run test:browser"
+# shellcheck disable=SC2016 # the stubs expand these
+new_lanes 'exit 0' 'read -r _ <"$GATE"; exit 1'
+fails "shell lane fails last" "2 tests (default bash)"
+expect_out "ci-local: suite failed: scripts/work-check.test.sh" "shell lane fails last: the suite is named"
+expect_out "PASS  $node_step" "shell lane fails last: node still passes"
+export NPM_FAIL="run test:browser"
+fails "both lanes fail" "$node_step"
+expect_out "FAIL  2 tests (default bash)" "both lanes fail"
+unset NPM_FAIL
+# shellcheck disable=SC2016 # the stubs expand these
+new_lanes 'exit 0' 'read -r _ <"$GATE"; exit 0'
+export NPM_FAIL="run test:browser"
+fails "node lane fails first" "$node_step"
+expect_out "PASS  2 tests (default bash)" "node lane fails first"
+unset NPM_FAIL NPM_SIGNAL
+
+# A Node lane killed outright is a failure, not a missing result.
+new_lanes 'exit 0' 'exit 0'
+# shellcheck disable=SC2016 # the stubs expand these
+echo 'kill -KILL "$PPID"' >>"$TMP/npmbin/npm"
+fails "node lane killed" "$node_step"
+
+# An interrupt stops the Node lane too, although it has its own process group.
+# shellcheck disable=SC2016
+{
+  echo '#!/usr/bin/env bash'
+  echo 'echo $$ >"$NPM_PID"'
+  echo 'exec sleep 60'
+} >"$TMP/npmbin/npm"
+export NPM_PID="$TMP/npm.pid"
+for mode in default no-merge; do
+  new_lanes 'exit 0' "while [ ! -s \"$TMP/npm.pid\" ]; do sleep 1; done; : >\"$TMP/started\"; exec sleep 20"
+  rm -f "$TMP/started" "$TMP/npm.pid"
+  before=$(git rev-parse HEAD)
+  set -m
+  if [ "$mode" = default ]; then
+    "$BASH" scripts/ci-local >"$TMP/interrupt.log" 2>&1 &
+  else
+    "$BASH" scripts/ci-local --no-merge >"$TMP/interrupt.log" 2>&1 &
+  fi
+  pid=$!
+  set +m
+  i=0
+  while [ ! -f "$TMP/started" ] && [ "$i" -lt 60 ]; do
+    sleep 1
+    i=$((i + 1))
+  done
+  kill -INT "-$pid"
+  wait "$pid"
+  code=$?
+  out=$(cat "$TMP/interrupt.log")
+  expect_code 130 "interrupt with a Node lane ($mode)"
+  if [ -s "$NPM_PID" ] && ! kill -0 "$(cat "$NPM_PID")" 2>/dev/null; then
+    ok
+  else
+    not_ok "interrupt ($mode): the Node lane is still running"
+  fi
+  expect_clean "interrupt with a Node lane ($mode)"
+done
 PATH=$saved_path
 
 # --- workflow YAML: every file under .github/workflows must parse ---

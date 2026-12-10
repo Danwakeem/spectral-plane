@@ -127,7 +127,7 @@ async function expectFailure(mutations, message, env) {
 }
 
 describe("scripts/smoke", () => {
-  it("passes against both Workers and prints no view URL or key", async () => {
+  it.concurrent("passes against both Workers and prints no view URL or key", async () => {
     const { code, output } = await smoke(workers.urls);
     expect(output.split("\n").filter((line) => line.startsWith("smoke: ok: view "))).toEqual([
       "smoke: ok: view HTTP publish: 200, published bytes, header set",
@@ -148,7 +148,7 @@ describe("scripts/smoke", () => {
   });
 
   const robots = (q) => q.url === "/robots.txt";
-  it.each([
+  it.concurrent.each([
     ["the robots.txt from before preview bots", () => "User-agent: *\nDisallow: /\n"],
     ["a preview bot allowed everywhere", (body) => body.replace("Allow: /a/", "Allow: /")],
     ["everyone allowed", (body) => body.replace("User-agent: *\nDisallow: /", "User-agent: *\nDisallow:")],
@@ -160,7 +160,7 @@ describe("scripts/smoke", () => {
     );
   });
 
-  it.each([
+  it.concurrent.each([
     ["an ACAO header", (r) => (r.headers["access-control-allow-origin"] = "*"), "forbidden header"],
     ["another Access-Control header", (r) => (r.headers["Access-Control-Allow-Credentials"] = "true"), "forbidden header"],
     ["a cookie", (r) => (r.headers["set-cookie"] = "a=1"), "forbidden header"],
@@ -181,7 +181,7 @@ describe("scripts/smoke", () => {
     await expectFailure({ api: mutate }, message);
   });
 
-  it.each([
+  it.concurrent.each([
     ...SECURITY.map((name) => [`no ${name}`, (r) => delete r.headers[name], `header ${name} is missing or differs`]),
     ...SECURITY.map((name) => [`a changed ${name}`, (r) => (r.headers[name] += "x"), `header ${name} is missing or differs`]),
     ["a CSP naming the old workers.dev origin", (r) => (r.headers["content-security-policy"] = r.headers["content-security-policy"].replaceAll(ORIGIN, OLD_ORIGIN)), "viewer ready: header content-security-policy"],
@@ -210,7 +210,7 @@ describe("scripts/smoke", () => {
   const inject = (r) => (r.body = r.body.replace("</body>", `${BEACON}</body>`));
   const ALTERED = "view as a browser: body differs from the published bytes: the page was altered on the way";
 
-  it("fails when only the browser-like request gets an altered page, without printing it", async () => {
+  it.concurrent("fails when only the browser-like request gets an altered page, without printing it", async () => {
     const seen = [];
     const view = (r, q) => {
       if (!asBrowser(q)) return;
@@ -257,7 +257,7 @@ describe("scripts/smoke", () => {
     return { seen, view };
   };
 
-  it.each([
+  it.concurrent.each([
     ["at once", [], 3],
     ["after two old answers", [0, 1], 5],
     ["only after 3 new answers in a row", [0, 3], 7],
@@ -303,7 +303,7 @@ describe("scripts/smoke", () => {
   }, 60_000);
 
   // Each is the previous version's answer with one more thing wrong, once.
-  it.each([
+  it.concurrent.each([
     ["an altered body", (r) => (r.body += " "), "body differs from the published bytes"],
     ["a cookie", (r) => (r.headers["set-cookie"] = "a=1"), "response carries a forbidden header"],
     ["an ACAO header", (r) => (r.headers["access-control-allow-origin"] = "*"), "response carries a forbidden header"],
@@ -358,14 +358,14 @@ describe("scripts/smoke", () => {
     return seen;
   };
 
-  it("asks the viewer 3 times for the gate and then once per check", async () => {
+  it.concurrent("asks the viewer 3 times for the gate and then once per check", async () => {
     const seen = spoil(-1);
     expect((await smokeAgainst({ view: seen.view })).code).toBe(0);
     expect(seen.count).toBe(3 + AFTER_GATE.length);
   });
 
   // The two take-down views (T-0036) are judged by the same functions as the rest: one wrong answer each, for CI time.
-  it.each(AFTER_GATE.flatMap((label, i) => (label.startsWith("take-down") ? WRONG.slice(0, 1) : WRONG).map(([name, wrong]) => [label, name, 3 + i, wrong])))(
+  it.concurrent.each(AFTER_GATE.flatMap((label, i) => (label.startsWith("take-down") ? WRONG.slice(0, 1) : WRONG).map(([name, wrong]) => [label, name, 3 + i, wrong])))(
     "judges %s once: old Cache-Control with %s fails",
     async (label, _name, at, wrong) => {
       const seen = spoil(at, (r) => (oldCache(r), wrong(r)));
@@ -375,7 +375,7 @@ describe("scripts/smoke", () => {
   );
 
   // Review round 1: each of these passed, because the bad answer was retried away.
-  it.each([
+  it.concurrent.each([
     ["an unknown link with artifact bytes", unknown, (r) => (r.body = "<p>smoke mcp</p>"), "view unknown link"],
     ["a missing SDK path with ACAO", (q) => q.url === "/_sdk/unknown.js", (r) => (r.headers["access-control-allow-origin"] = "*"), "sdk unknown file"],
     ["a missing SDK path with a Location", (q) => q.url === "/_sdk/unknown.js", (r) => (r.headers.location = "/x"), "sdk unknown file"],
@@ -403,7 +403,7 @@ describe("scripts/smoke", () => {
   const VIEW_CACHE = "viewer ready: header cache-control";
   // Each is judged on the first answer, although there is a budget to wait in.
   // The next answer would be healthy, so a retry would pass the smoke.
-  it.each([
+  it.concurrent.each([
     ["HTTP 201 with invalid JSON", isHttp, (r) => (r.body = "{"), HTTP_BODY],
     ["HTTP 201 with a stale link and trailing junk", isHttp, (r) => (oldLink(r), (r.body += "x")), HTTP_BODY],
     ["HTTP 201 with two stale documents", isHttp, (r) => (oldLink(r), (r.body += r.body)), HTTP_BODY],
@@ -447,7 +447,7 @@ describe("scripts/smoke", () => {
     "x-content-type-options",
   ];
   const only = (matches, mutate) => (r, q) => matches(q) && mutate(r);
-  it.each([
+  it.concurrent.each([
     ...SDK_NAMES.map((name) => [`no ${name}`, only(SDK_FILE, (r) => delete r.headers[name]), `sdk file: header ${name} is missing or differs`]),
     ...SDK_NAMES.map((name) => [`a changed ${name}`, only(SDK_FILE, (r) => (r.headers[name] += "x")), `sdk file: header ${name} is missing or differs`]),
     ["a second CORS header", only(SDK_FILE, (r) => (r.headers["access-control-allow-credentials"] = "true")), "sdk file: response carries a forbidden header"],
@@ -465,13 +465,13 @@ describe("scripts/smoke", () => {
     await expectFailure({ view }, message);
   });
 
-  it("names the SDK version that core and the viewer serve", async () => {
+  it.concurrent("names the SDK version that core and the viewer serve", async () => {
     const source = await readFile(path("../../../scripts/smoke"), "utf8");
     expect(SDK_VERSIONS).toHaveLength(1);
     expect(source.match(/web(@|%40)[0-9][0-9a-z.-]*/g)).toEqual([`web@${SDK_VERSIONS[0]}`, `web%40${SDK_VERSIONS[0]}`]);
   });
 
-  it("fails when the two links serve each other's bytes", async () => {
+  it.concurrent("fails when the two links serve each other's bytes", async () => {
     let first;
     await expectFailure(
       {
@@ -491,7 +491,7 @@ describe("scripts/smoke", () => {
 
   // Deployed mode with a stand-in curl: the two public hosts are answered by the
   // local Workers, and every request is logged with its host and whether it carries the key.
-  it("reaches the viewer at https://speck.page, the API at its workers.dev URL, and sends the key to the API only", async () => {
+  it.concurrent("reaches the viewer at https://speck.page, the API at its workers.dev URL, and sends the key to the API only", async () => {
     const dir = await mkdtemp(`${tmpdir()}/smoke-output.`);
     const file = `${dir}/out.ndjson`;
     // The viewer's workers.dev entry is no longer needed, and is ignored if present.
@@ -550,7 +550,7 @@ describe("scripts/smoke", () => {
   });
 
   const apiEntry = (version_id) => entry("spectral-api", [API], version_id);
-  it.each([
+  it.concurrent.each([
     ["no version id", [JSON.stringify({ type: "deploy", worker_name: "spectral-api", targets: [API] })]],
     ["a null version id", [apiEntry(null)]],
     ["a version id that is not one", [apiEntry("latest")]],
@@ -576,7 +576,7 @@ describe("scripts/smoke", () => {
     }
   });
 
-  it.each([
+  it.concurrent.each([
     ["another API host", ["https://evil.example"], "spectral-api"],
     ["a look-alike API host", [`${API}.evil.example`], "spectral-api"],
     ["no API deploy entry", [], "spectral-api"],
@@ -629,7 +629,7 @@ describe("scripts/smoke waits for the API version it deployed", { timeout: 30_00
   }
   const onlyHealthz = (seen) => expect(seen.requests.filter((request) => request !== "GET /healthz")).toEqual([]);
 
-  it.each(Object.entries(previous))("waits out %s, then wants 3 new answers in a row", async (_name, change) => {
+  it.concurrent.each(Object.entries(previous))("waits out %s, then wants 3 new answers in a row", async (_name, change) => {
     // Two old, two new, one old: the count starts again.
     const seen = gate((n) => n < 2 || n === 4, change);
     const { code, output } = await smokeAgainst({ api: seen.api });
@@ -641,7 +641,7 @@ describe("scripts/smoke waits for the API version it deployed", { timeout: 30_00
     expect(seen.requests.lastIndexOf("GET /healthz")).toBe(8);
   });
 
-  it.each(Object.entries(previous))("goes back to waiting when the guest gets %s", async (_name, change) => {
+  it.concurrent.each(Object.entries(previous))("goes back to waiting when the guest gets %s", async (_name, change) => {
     const seen = gate(() => false, change, (n) => n === 0);
     const { code, output } = await smokeAgainst({ api: seen.api });
     expect(output).toContain("smoke: PASS");
@@ -707,13 +707,13 @@ describe("scripts/smoke waits for the API version it deployed", { timeout: 30_00
     expect(code).toBe(1);
   }, 60_000);
 
-  it("limits the wait to 60 seconds when deployed", async () => {
+  it.concurrent("limits the wait to 60 seconds when deployed", async () => {
     const source = await readFile(path("../../../scripts/smoke"), "utf8");
     expect(source).toMatch(/^stale_budget=60$/m);
     expect(source.match(/stale_budget=.*/g)).toEqual(["stale_budget=60", "stale_budget=${SMOKE_LOCAL_STALE_SECONDS:-$stale_budget}"]);
   });
 
-  it("asks again while a new version does not serve yet", async () => {
+  it.concurrent("asks again while a new version does not serve yet", async () => {
     const seen = gate((n) => n < 3, (r) => (r.status = 503));
     const { code, output } = await smokeAgainst({ api: seen.api });
     expect(output).toContain("smoke: PASS");
@@ -721,7 +721,7 @@ describe("scripts/smoke waits for the API version it deployed", { timeout: 30_00
     expect(seen.e2e).toBe(6);
   });
 
-  it.each([
+  it.concurrent.each([
     ["a 500", (r) => (r.status = 500), "status 500"],
     ["a 503", (r) => (r.status = 503), "status 503"],
     ["another body", (r) => (r.body = "Hello World"), "unexpected response body"],
@@ -736,7 +736,7 @@ describe("scripts/smoke waits for the API version it deployed", { timeout: 30_00
 });
 
 describe("scripts/smoke finds its page by link and reads it back", () => {
-  it("keeps every link out of API addresses", async () => {
+  it.concurrent("keeps every link out of API addresses", async () => {
     const requests = [];
     const bodies = [];
     const { code, output } = await smokeAgainst({
@@ -767,7 +767,7 @@ describe("scripts/smoke finds its page by link and reads it back", () => {
   const mcpRead = (r, q) => q.url === "/mcp" && r.body.includes('"html"');
   const edit = (from, to) => (r) => (r.body = r.body.replaceAll(from, to));
   const missing = (r) => Object.assign(r, { status: 404 });
-  it.each([
+  it.concurrent.each([
     ["no lookup route", (_r, q) => isLookup(q), missing, "HTTP find by link: status 404"],
     ["another artifact found", (_r, q) => isLookup(q), edit(/"artifactId":"[^"]+"/g, '"artifactId":"x"'), "HTTP find by link: unexpected response body"],
     ["a link in the lookup answer", (_r, q) => isLookup(q), edit('"createdBy":"e2e"', '"createdBy":"/a/x"'), "HTTP find by link: unexpected response body"],
@@ -799,7 +799,7 @@ describe("scripts/smoke updates its page at the same link", () => {
   const isRevision = (q) => q.method === "POST" && /^\/v1\/artifacts\/[^/]+\/versions$/.test(q.url);
   const reviseLines = (output) => output.split("\n").filter((line) => line.includes("revise"));
 
-  it("runs every step, changing only the page this run published", async () => {
+  it.concurrent("runs every step, changing only the page this run published", async () => {
     const published = [];
     const changed = [];
     const { code, output } = await smokeAgainst({
@@ -820,7 +820,7 @@ describe("scripts/smoke updates its page at the same link", () => {
     expect(changed).toEqual(Array(4).fill(published[0]));
   });
 
-  it.each([
+  it.concurrent.each([
     ["the flag is off", posthog(() => false, [], () => false)],
     ["the flag is on for guests only", posthog(() => false, [], (id) => id === "guest")],
     ["the flag does not exist", () => Response.json({ flags: {}, errorsWhileComputingFlags: false })],
@@ -852,7 +852,7 @@ describe("scripts/smoke updates its page at the same link", () => {
   /** Gives the nth view of the link after the update another body. */
   const view = (marker, body) => ({ view: (r) => r.body.includes(marker) && (r.body = body(r.body)) });
 
-  it.each([
+  it.concurrent.each([
     ["no update route", revision(0, (r) => Object.assign(r, { status: 404, body: '{"error":{"code":"not_found","message":"no such route"}}' })), "revise: update: status 404"],
     ["a 404 for the update that does not say switched off", revision(0, status(404)), "revise: update: status 404"],
     ["a failing update", revision(0, status(500)), "revise: update: status 500"],
@@ -923,7 +923,7 @@ describe("scripts/smoke updates its page at the same link", () => {
     return seen;
   }
 
-  it.each(SENT)("runs every check when %s is switched off 4 times, and adds no version", async (step) => {
+  it.concurrent.each(SENT)("runs every check when %s is switched off 4 times, and adds no version", async (step) => {
     const seen = refusing(step, 4);
     const { code, output } = await smokeAgainst(seen);
     const attempts = `smoke: revise: ${step}: 5 attempts`;
@@ -945,7 +945,7 @@ describe("scripts/smoke updates its page at the same link", () => {
     expect(seen.at.at(-1) - seen.at[0]).toBeGreaterThanOrEqual(800);
   });
 
-  it.each([
+  it.concurrent.each([
     ["conflict", "revise: conflict: status 404"],
     ["repeat", "revise: repeat: status 404"],
     ["restore", "revise: restore: unexpected response body"],
@@ -960,7 +960,7 @@ describe("scripts/smoke updates its page at the same link", () => {
   const TWICE =
     '{"error":{"code":"internal","message":"update failed"},"error":{"code":"not_found","message":"updating pages is switched off right now"}}';
   const CONTRADICTING = { content: [{ type: "text", text: '{"error":{"code":"internal","message":"update failed"}}' }] };
-  it.each([
+  it.concurrent.each([
     ["a member given twice", "update", reply(TWICE), "revise: update: status 404"],
     ["the refusal with another status", "update", reply(REFUSAL, 503), "revise: update: status 503"],
     ["a field more", "update", reply({ ...REFUSAL, live: true }), "revise: update: status 404"],
@@ -976,7 +976,7 @@ describe("scripts/smoke updates its page at the same link", () => {
     expect(seen.count).toBe(1);
   });
 
-  it.each([
+  it.concurrent.each([
     ["a forbidden header", "update", [HTTP_OFF, { ...HTTP_OFF, headers: { ...JSON_HEADERS, "set-cookie": "a=1" } }], "revise: update: response carries a forbidden header (Set-Cookie, Access-Control-* or SDK-only) (attempt 2)"],
     ["no answer", "conflict", [HTTP_OFF, HTTP_OFF, { drop: true }], "revise: conflict: request failed (attempt 3)"],
     ["a reply to another request", "restore", [MCP_OFF, rpc({ ...ENVELOPE, id: 2 })], "revise: restore: unexpected response body (attempt 2)"],
@@ -988,7 +988,7 @@ describe("scripts/smoke updates its page at the same link", () => {
     expect(seen.count).toBe(replies.length);
   });
 
-  it("names no attempt for a failure after the step that needed one has passed", async () => {
+  it.concurrent("names no attempt for a failure after the step that needed one has passed", async () => {
     const seen = refusing("repeat", 1);
     const { output } = await smokeAgainst({
       answer: seen.answer,
@@ -998,7 +998,7 @@ describe("scripts/smoke updates its page at the same link", () => {
     expect(output).toContain("smoke: FAIL: revise: view after restore: body differs from the published bytes\n");
   });
 
-  it("the stand-ins are what the Worker sends", async () => {
+  it.concurrent("the stand-ins are what the Worker sends", async () => {
     const instance = await startWorkers({ outbound: posthog(() => false, [], () => false), production: true });
     try {
       await instance.publish("<title>t</title><meta name=description content=d><meta property=og:title content=t><meta property=og:description content=d>");
@@ -1045,11 +1045,11 @@ describe("scripts/smoke updates its page at the same link", () => {
   const inResult = (change) => rpc({ ...ENVELOPE, result: { ...TOOL_ERROR, ...change } });
   const detail = { error: { code: "not_found", detail: REFUSAL.error.message } };
 
-  it("takes exactly the Worker's two replies for switched off", async () => {
+  it.concurrent("takes exactly the Worker's two replies for switched off", async () => {
     expect([await judged("http", HTTP_OFF), await judged("mcp", MCP_OFF)]).toEqual(["off\n", "off\n"]);
   });
 
-  it.each([
+  it.concurrent.each([
     ["status 200", reply(REFUSAL, 200)],
     ["status 201", reply(REFUSAL, 201)],
     ["status 403", reply(REFUSAL, 403)],
@@ -1073,7 +1073,7 @@ describe("scripts/smoke updates its page at the same link", () => {
     expect(await judged("http", near)).toBe("judge\n");
   });
 
-  it.each([
+  it.concurrent.each([
     ["status 404", rpc(ENVELOPE, 404)],
     ["status 202", rpc(ENVELOPE, 202)],
     ["another id", rpc({ ...ENVELOPE, id: 99 })],
@@ -1101,7 +1101,7 @@ describe("scripts/smoke updates its page at the same link", () => {
     expect(await judged("mcp", near)).toBe("judge\n");
   });
 
-  it("rides out a PostHog that fails 4 lookups in a row", async () => {
+  it.concurrent("rides out a PostHog that fails 4 lookups in a row", async () => {
     let lookups = 0;
     const answers = posthog(() => false);
     const flapping = async (request) => {
@@ -1115,7 +1115,7 @@ describe("scripts/smoke updates its page at the same link", () => {
     });
   });
 
-  it("fails when the link still shows the update after the restore", async () => {
+  it.concurrent("fails when the link still shows the update after the restore", async () => {
     let updated;
     await expectFailure(
       {
@@ -1185,7 +1185,7 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
     return { seen, api: mutate, view: mutate };
   }
 
-  it("makes exactly these requests, HEAD and non-200 included", async () => {
+  it.concurrent("makes exactly these requests, HEAD and non-200 included", async () => {
     const { seen, api, view } = nth(-1);
     expect((await smokeAgainst({ api, view })).code).toBe(0);
     expect(seen).toHaveLength(KINDS.length);
@@ -1196,7 +1196,7 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
 
   // On the one SDK file ACAO is expected, and a change to it is a header mismatch
   // (covered above); every other forbidden name is refused there too.
-  it.each(
+  it.concurrent.each(
     KINDS.flatMap((kind, n) =>
       n < KINDS.length - 5 ? FORBIDDEN.map((header) => [header, kind, n]) : [],
     ).filter(
@@ -1212,7 +1212,7 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
   );
 
   // Responses smoke retries past are still responses.
-  it.each([
+  it.concurrent.each([
     ["API version", "api", (q) => q.url === "/healthz"],
     ["viewer ready", "view", (q) => q.url.startsWith("/a/")],
   ])("fails on a forbidden header on a failed attempt at %s", async (label, worker, matches) => {
@@ -1231,7 +1231,7 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
   });
 
   // The reviewer's cases, and the values only /_sdk/ may give a shared header.
-  it.each([
+  it.concurrent.each([
     ["CORP on an API response", "api", (q) => q.url === "/healthz", "cross-origin-resource-policy", "cross-origin", "API version"],
     ["CORP on a viewer 404", "view", (q) => unknown(q), "cross-origin-resource-policy", "cross-origin", "view unknown link"],
     ["CORP on a /a/ 200", "view", (q) => q.method === "GET" && /^\/a\/(?!0{26})/.test(q.url), "cross-origin-resource-policy", "same-site", "viewer ready"],
@@ -1245,13 +1245,13 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
     );
   });
 
-  it("fetches nowhere but through the checking function", async () => {
+  it.concurrent("fetches nowhere but through the checking function", async () => {
     const source = await readFile(path("../../../scripts/smoke"), "utf8");
     expect(source.match(/^[^#\n]*\bcurl /gm)).toHaveLength(1);
   });
 
   // The /_sdk/ exemption is for that prefix only.
-  it.each([
+  it.concurrent.each([
     ["/a/_sdk/x.js", "Access-Control-Allow-Origin: *", "forbidden"],
     ["/v1/_sdk/x", "Access-Control-Allow-Origin: *", "forbidden"],
     ["/_sdk", "Access-Control-Allow-Origin: *", "forbidden"],
@@ -1286,7 +1286,7 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
 });
 
 describe("feature flags in workerd with real outbound fetch", () => {
-  it.each([
+  it.concurrent.each([
     ["off", () => false, "off", "off"],
     ["on for e2e only", (id) => id === "e2e", "off", "on"],
     ["on for everyone", () => true, "on", "on"],
@@ -1302,7 +1302,7 @@ describe("feature flags in workerd with real outbound fetch", () => {
 
   const LATENCY = /^smoke: flag spectral-example for e2e: (?:on|off)\nsmoke: healthz as e2e took (\d+) ms \(includes flag evaluation\)$/m;
 
-  it("prints how long healthz as e2e took, next to the flag line", async () => {
+  it.concurrent("prints how long healthz as e2e took, next to the flag line", async () => {
     const { code, output } = await smoke(workers.urls);
     expect(output).toMatch(LATENCY);
     expect(output.match(/ took \d+ ms/g)).toHaveLength(1);
@@ -1323,7 +1323,7 @@ describe("feature flags in workerd with real outbound fetch", () => {
     expect(other.code).toBe(0);
   }, 30_000);
 
-  it("smoke passes with the flag off when PostHog is failing", async () => {
+  it.concurrent("smoke passes with the flag off when PostHog is failing", async () => {
     await withWorker(() => new Response("down", { status: 503 }), async (urls) => {
       const { code, output } = await smoke(urls);
       expect(output).toContain("smoke: flag spectral-example for e2e: off");
@@ -1331,7 +1331,7 @@ describe("feature flags in workerd with real outbound fetch", () => {
     });
   });
 
-  it("sends PostHog no header or field taken from the caller", async () => {
+  it.concurrent("sends PostHog no header or field taken from the caller", async () => {
     const seen = [];
     await withWorker(posthog(() => true, seen), async ({ api: url }) => {
       const headers = {
@@ -1387,7 +1387,7 @@ describe("scripts/smoke takes its own page down and puts it back", () => {
   const isTakeDown = (q) => q.method === "POST" && /^\/v1\/artifacts\/[^/]+\/take-down$/.test(q.url);
   const isPutBack = (q) => q.method === "POST" && /^\/v1\/artifacts\/[^/]+\/put-back$/.test(q.url);
 
-  it("runs every step on the page this run published over MCP, and no other", async () => {
+  it.concurrent("runs every step on the page this run published over MCP, and no other", async () => {
     const published = [];
     const changed = [];
     const { code, output } = await smokeAgainst({
@@ -1405,7 +1405,7 @@ describe("scripts/smoke takes its own page down and puts it back", () => {
     expect(changed).toEqual([published[0], published[0]]);
   });
 
-  it.each([["PostHog is down", () => new Response("down", { status: 503 })]])("is not switched off, and passes, when %s", async (_name, outbound) => {
+  it.concurrent.each([["PostHog is down", () => new Response("down", { status: 503 })]])("is not switched off, and passes, when %s", async (_name, outbound) => {
     const instance = await startWorkers({ outbound, production: true });
     try {
       const { code, output } = await smoke(instance.urls);
@@ -1416,7 +1416,7 @@ describe("scripts/smoke takes its own page down and puts it back", () => {
     }
   }, 60_000);
 
-  it("takes down nothing when the MCP publish answer names another run's page, whose link and ID agree", async () => {
+  it.concurrent("takes down nothing when the MCP publish answer names another run's page, whose link and ID agree", async () => {
     // A first run leaves a real page behind; the second is told that page is the one it published.
     const earlier = [];
     const first = await smokeAgainst({
@@ -1444,7 +1444,7 @@ describe("scripts/smoke takes its own page down and puts it back", () => {
 
   const edit = (from, to) => (r) => (r.body = r.body.replace(from, to));
   const status = (code) => (r) => (r.status = code);
-  it.each([
+  it.concurrent.each([
     ["no take-down route", isTakeDown, status(404), "take-down: status 404"],
     ["a take-down of another page", isTakeDown, edit(/"artifactId":"[^"]+"/, '"artifactId":"x"'), "take-down: unexpected response body"],
     ["a put-back that conflicts", isPutBack, status(409), "put-back: status 409"],
@@ -1460,7 +1460,7 @@ describe("scripts/smoke takes its own page down and puts it back", () => {
   };
   // Viewer GETs of a link before the take-down's own view: the gate's 3, the HTTP, browser and MCP views, and the 2 revise views.
   const FIRST = 3 + 3 + 2;
-  it.each([
+  it.concurrent.each([
     ["a page that is still shown", afterGate(FIRST, (r) => Object.assign(r, { status: 200, body: "<p>smoke mcp</p>" })), "view the link: status 200, want 404"],
     ["a 404 with another text", afterGate(FIRST, edit("Not found\n", "Gone\n")), "view the link: the answer differs from an unknown link's"],
     ["a page that is not back", afterGate(FIRST + 1, status(404)), "view after put-back: status 404, want 200"],

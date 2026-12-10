@@ -123,6 +123,8 @@ The test suite's final count is a number of checks (assertions), not of test cas
 9. `scripts/infra-guard`: the shape of `infra/` and of `.github/workflows/infra.yml`, and no `tofu` or `terraform` in any other workflow.
 10. `tofu fmt -check`, `tofu init -backend=false -lockfile=readonly` and `tofu validate` in `infra/` (a missing `tofu` is a failure; `init` downloads the locked provider; no credential). The gate's tests run in step 2.
 
+Step 7 takes longest, so it starts after step 1 and runs beside steps 2 to 6 (T-0039). Its output is held and printed whole at step 7's place in the log, so a job stopped by its time limit shows none of it. A failure in either lane fails the run.
+
 Steps 9 and 10 are N/A only in a tree with no `infra/versions.tf`, `infra/inventory.json` or `infra.yml`.
 
 Steps 6 and 7 are N/A only in a tree with no `package.json`, `packages/`, `workers/` or `deploy.yml`.
