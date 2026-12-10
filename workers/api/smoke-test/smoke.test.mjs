@@ -1625,6 +1625,19 @@ describe("scripts/smoke adds an image to its own page and reads it back", () => 
     expect(code).toBe(1);
   });
 
+  it.concurrent("fails on an image whose Content-Type is in an interim response only", async () => {
+    const wire = (r, q) => {
+      if (!isView("GET")(q)) return;
+      const { "content-type": type, ...rest } = r.headers;
+      const headers = Object.entries({ ...rest, "content-length": r.body.length, connection: "close" });
+      r.wire =
+        `HTTP/1.1 103 Early Hints\r\ncontent-type: ${type}\r\n\r\n` +
+        `HTTP/1.1 200 OK\r\n${headers.map(([name, value]) => `${name}: ${value}\r\n`).join("")}\r\n${r.body}`;
+    };
+    await expectFailure({ view: wire }, "smoke: FAIL: image: view: header content-type is missing or differs");
+  });
+
+  const HINTS = "HTTP/1.1 103 Early Hints\r\ncontent-type: image/png\r\n\r\n";
   const GOOD = "HTTP/1.1 100 Continue\r\n\r\nHTTP/2 200 \r\ncontent-type: image/png\r\nx-a:b\r\n\r\n";
   it.concurrent.each([
     ["two well-formed blocks", GOOD, "yes"],
@@ -1633,6 +1646,9 @@ describe("scripts/smoke adds an image to its own page and reads it back", () => 
     ["a space before the colon", GOOD.replace("x-a:b", "x-a : b"), "no"],
     ["a CR inside another header", GOOD.replace("x-a:b", "x-a:b\rc"), "no"],
     ["two CRs at a line end", GOOD.replace("image/png", "image/png\r"), "no"],
+    ["the header in an interim block only", `${HINTS}HTTP/2 200 \r\nx-a:b\r\n\r\n`, "no"],
+    ["another value in an interim block", HINTS.replace("image/png", "text/html") + GOOD, "yes"],
+    ["the header in a trailer only", "HTTP/1.1 200 OK\r\nx-a:b\r\n\r\ncontent-type: image/png\r\n", "no"],
   ])("judges the header lines of %s", async (_name, headers, verdict) => {
     const dir = await mkdtemp(`${tmpdir()}/smoke-lines.`);
     await writeFile(`${dir}/headers`, headers);

@@ -353,7 +353,9 @@ view_request() {
   fetch "$label" "$view" "$path" "$@"
 }
 
-# header_matches "name: value": that header exactly once with exactly that value,
+# header_matches "name: value": that header exactly once with exactly that value
+# in the final response's block (the last status line and the headers after it:
+# an interim response's, such as 103 Early Hints, don't count, nor do trailers),
 # in a response whose every line is a status line, one whole "name: value" line or
 # blank. A folded or otherwise malformed line, or a stray CR, fails it: a client
 # may read such a header as another value than the one compared here. (Some curl
@@ -362,12 +364,18 @@ view_request() {
 header_matches() {
   # Builtins only: this runs for every header of every viewer response, and the
   # tests run the script hundreds of times (CI time).
-  local name=${1%%:*} line got='' found=0
+  local name=${1%%:*} line got='' found=0 block=0
   name=${name,,}:
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'}
     [[ $line != *$'\r'* && $line =~ ^($|HTTP/[0-9.]+\ |[^[:space:]:]+:) ]] || return 1
-    [[ ${line,,} == "$name"* ]] || continue
+    # A status line starts a block afresh, and the blank line after it ends it.
+    if [[ $line =~ ^HTTP/[0-9.]+\  ]]; then
+      got='' found=0 block=1
+    elif [ -z "$line" ]; then
+      block=0
+    fi
+    [[ $block == 1 && ${line,,} == "$name"* ]] || continue
     got=$line
     found=$((found + 1))
   done <"$tmp/headers"

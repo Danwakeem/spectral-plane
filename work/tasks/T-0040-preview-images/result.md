@@ -25,6 +25,10 @@ Also corrected, from the suggestions: the exit-3 list in `workers/api/README.md`
 
 What remains of C7: an upload that **fails** after the sweep (its page was deleted in between) can still leave a file, as any add that fails between the file write and the row insert can. If the sweep itself fails, the rows are already gone, so only a racing file would be left behind. The clean-up now makes one R2 list call for each expired `e2e` page.
 
+## Review round 2
+
+The reviewer failed `6bbaa8b` on one point: the smoke passed an image whose `Content-Type` came only in a `103 Early Hints` interim response. `header_matches`, which judges every required header, now looks only at the final response's block: the last status line and the headers up to the blank line. Tests: the reviewer's case over a raw socket through the whole smoke, and three block cases against the function alone. The checks for headers that must be **absent** still read every block.
+
 ## Acceptance criteria
 
 | # | Met by |
