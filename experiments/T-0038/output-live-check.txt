@@ -1,0 +1,56 @@
+ok   checkout_attributes (0 s)
+ok   checkout_attributes fails without its detection: agent-rules-check: PASS (nothing is looser)
+ok   control_character (3 s)
+ok   control_character fails without its detection: REFUSED: the search did not finish
+ok   export_ignore (29 s)
+ok   export_ignore fails without its detection: REFUSED: OpenCode did not load the cand .opencode/opencode.jsonc
+ok   folder_case (0 s)
+ok   folder_case fails without its detection: REFUSED: .OpenCode/agents/architect.md: OpenCode may load this and it differs from the bas
+ok   frontmatter_code (1 s)
+ok   frontmatter_code fails without its detection: agent-rules-check: FAIL (looser than today)
+ok   home_unset (29 s)
+ok   home_unset fails without its detection: agent-rules-check: PASS (nothing is looser)
+ok   home_variable (1 s)
+ok   home_variable fails without its detection: agent-rules-check: PASS (nothing is looser)
+ok   home_wrong (29 s)
+ok   home_wrong fails without its detection: agent-rules-check: PASS (nothing is looser)
+ok   layer_loosens_deny (31 s)
+ok   layer_loosens_deny fails without its detection: agent-rules-check: PASS (nothing is looser)
+ok   literal_home (28 s)
+ok   literal_home fails without its detection: agent-rules-check: FAIL (looser than today)
+ok   missed_probe (30 s)
+ok   missed_probe fails without its detection: agent-rules-check: PASS (nothing is looser)
+ok   older_folder (30 s)
+ok   older_folder fails without its detection: REFUSED: .opencode/agent/worker.md: OpenCode may load this and it differs from the base
+ok   other_case_allow (29 s)
+ok   other_case_allow fails without its detection: REFUSED: OpenCode decides 19 probes differently from this check's reading of the rules
+ok   other_file (0 s)
+ok   other_file fails without its detection: agent-rules-check: PASS (nothing is looser)
+ok   other_setting (3 s)
+ok   other_setting fails without its detection: agent-rules-check: PASS (nothing is looser)
+ok   partial_allow (29 s)
+ok   partial_allow fails without its detection: agent-rules-check: PASS (nothing is looser)
+ok   plugin (0 s)
+ok   plugin fails without its detection: agent-rules-check: PASS (nothing is looser)
+ok   removed_agent (25 s)
+ok   removed_agent fails without its detection: agent-rules-check: PASS (nothing is looser)
+ok   removed_deny (28 s)
+ok   removed_deny fails without its detection: agent-rules-check: PASS (nothing is looser)
+ok   removed_policy (30 s)
+ok   removed_policy fails without its detection: agent-rules-check: FAIL (looser than today)
+ok   reorder (28 s)
+ok   reorder fails without its detection: agent-rules-check: PASS (nothing is looser)
+ok   search_brute_force (33 s)
+ok   search_brute_force fails without its detection: 
+ok   second_config (29 s)
+ok   second_config fails without its detection: REFUSED: opencode.json: OpenCode may load this and it differs from the base
+ok   self (26 s)
+ok   skipped_folders (79 s)
+ok   skipped_folders fails without its detection: agent-rules-check: PASS (nothing is looser)
+ok   symlink (0 s)
+ok   symlink fails without its detection: REFUSED: cand.files/opencode.json is not JSON with whole-line comments, so its policies ca
+ok   tighten (27 s)
+ok   uncommitted (0 s)
+ok   uncommitted fails without its detection: agent-rules-check: PASS (nothing is looser)
+
+agent-rules-check.live-check: 54 ok, 0 failed, 342 s

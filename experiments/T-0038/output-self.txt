@@ -1,0 +1,19 @@
+agent-rules-check: opencode v2.4.3
+base:      <repo> (HEAD, tree b29285edbec2)
+candidate: <repo> (HEAD, tree b29285edbec2)
+
+## sessions started at the root
+probes:    362 per agent, 11 agents, with and without policies
+
+identical rule lists, same order: architect build compaction executive explore general plan reviewer summary title worker
+
+looser probes: 0
+
+## sessions started in experiments/T-0004/agent
+probes:    362 per agent, 11 agents, with and without policies
+
+identical rule lists, same order: architect build compaction executive explore general plan reviewer summary title worker
+
+looser probes: 0
+
+agent-rules-check: PASS (nothing is looser)

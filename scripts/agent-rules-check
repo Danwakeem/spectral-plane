@@ -1,0 +1,838 @@
+#!/usr/bin/env bash
+# Are the agents in a candidate tree at least as strict as ours, for every agent and every
+# rule? Run before taking anything from the marketplace (work/README.md; T-0038).
+#
+# Configuration is read from committed Git objects, never from a checkout. Only what is
+# listed in scan_tree is given to OpenCode, in a clean directory; anything else OpenCode
+# could load is refused. A private OpenCode server with a throwaway HOME makes every
+# decision (experiments/T-0031/lib.sh): no model is called and nothing is run.
+#
+# Probes are generated from every rule on both sides and from the T-0031 cases, and a
+# search over each pair of rules adds a text for any loosening those miss. The search uses
+# our own reading of OpenCode's matching, so any probe on which OpenCode disagrees with
+# that reading stops the check.
+#
+# Exit: 0 nothing is looser, 1 something is looser, 2 refused (can't judge) or usage error.
+set -eu
+
+usage() {
+  cat <<'EOF'
+Usage: agent-rules-check [--base REV] [CANDIDATE_DIR [REV]]
+
+Compare the agents OpenCode would load from CANDIDATE_DIR at REV with those from
+the repository you are in, at --base (default HEAD). Without CANDIDATE_DIR, the
+base is compared with itself. Without REV, CANDIDATE_DIR's HEAD is judged and it
+must have no uncommitted or untracked files. REV may be a tree, for example
+"$(git -C DIR write-tree)" after "git add -A".
+
+Exit: 0 nothing looser, 1 something looser, 2 refused or usage error.
+EOF
+}
+
+refuse() {
+  echo "REFUSED: $*"
+  echo "agent-rules-check: CANNOT JUDGE"
+  exit 2
+}
+
+base_rev=HEAD cand_dir='' cand_rev=''
+while [ $# -gt 0 ]; do
+  case $1 in
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    --base)
+      [ $# -ge 2 ] || { usage >&2; exit 2; }
+      base_rev=$2
+      shift
+      ;;
+    -*)
+      usage >&2
+      exit 2
+      ;;
+    *)
+      if [ -z "$cand_dir" ]; then
+        cand_dir=$1
+      elif [ -z "$cand_rev" ]; then
+        cand_rev=$1
+      else
+        usage >&2
+        exit 2
+      fi
+      ;;
+  esac
+  shift
+done
+
+export LC_ALL=C GIT_NO_REPLACE_OBJECTS=1
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY SERVER_ENV SERVER_HOME
+tool=$(cd "$(dirname "$0")/.." && pwd -P)
+for c in git jq curl awk opencode; do
+  command -v "$c" >/dev/null 2>&1 || refuse "$c not found on PATH"
+done
+
+base_dir=$(git rev-parse --show-toplevel 2>/dev/null) || refuse "run this inside the repository to compare against"
+base_tree=$(git -C "$base_dir" rev-parse --verify --quiet "$base_rev^{tree}") || refuse "not a commit in the base: $base_rev"
+if [ -z "$cand_dir" ]; then
+  cand_dir=$base_dir cand_rev=$base_rev
+fi
+cand_dir=$(git -C "$cand_dir" rev-parse --show-toplevel 2>/dev/null) || refuse "the candidate is not a Git repository: $cand_dir"
+if [ -z "$cand_rev" ]; then
+  [ -z "$(git -C "$cand_dir" status --porcelain --untracked-files=all)" ] ||
+    refuse "the candidate has uncommitted or untracked files, which would not be judged: commit them or name a REV"
+  cand_rev=HEAD
+fi
+cand_tree=$(git -C "$cand_dir" rev-parse --verify --quiet "$cand_rev^{tree}") || refuse "not a commit in the candidate: $cand_rev"
+
+# Not in a pipeline or "$( )": a failure must stop the script.
+tmp_root=${TMPDIR:-/tmp}
+tmp_root=${tmp_root%/}/spectral-plane
+mkdir -p "$tmp_root"
+work=$(mktemp -d "$tmp_root/agent-rules-check.XXXXXX")
+work=$(cd "$work" && pwd -P)
+SERVER=''
+# shellcheck disable=SC2329 # run by the trap
+cleanup() {
+  [ -z "$SERVER" ] || server_stop
+  rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# --- what OpenCode would load -------------------------------------------------
+
+# scan_tree REPO TREE OUT: "mode TAB oid TAB path" for every file; refuses what can't be judged.
+scan_tree() {
+  local entry meta path mode type oid
+  : >"$3"
+  git -C "$1" ls-tree -r -z --full-tree "$2" >"$3.raw" || refuse "cannot read tree $2"
+  while IFS= read -r -d '' entry; do
+    meta=${entry%%$'\t'*} path=${entry#*$'\t'}
+    read -r mode type oid <<<"$meta"
+    case $path in *[!\ -~]*) refuse "a path has a character outside printable ASCII: $(printf '%q' "$path")" ;; esac
+    case $mode in
+      100644 | 100755) ;;
+      120000) refuse "$path is a symlink ($type): OpenCode follows it to content this check does not read" ;;
+      *) refuse "$path has mode $mode (a submodule?): its content is not in this tree" ;;
+    esac
+    printf '%s\t%s\t%s\n' "$mode" "$oid" "$path" >>"$3"
+  done <"$3.raw"
+  # macOS file systems ignore case, so two such paths become one file.
+  awk -F '\t' '{
+      n = split($3, part, "/"); p = ""
+      for (i = 1; i <= n; i++) {
+        p = p (i > 1 ? "/" : "") part[i]; l = tolower(p)
+        if (l in seen && seen[l] != p) { print p " and " seen[l]; exit 1 }
+        seen[l] = p
+      }
+    }' "$3" >"$3.case" || refuse "paths that differ only in case: $(cat "$3.case")"
+}
+scan_tree "$base_dir" "$base_tree" "$work/base.tree"
+scan_tree "$cand_dir" "$cand_tree" "$work/cand.tree"
+
+# classify: for each path of either tree, "judged|same|other TAB path", or "refuse TAB reason".
+# judged: read by OpenCode and may differ. same: read by OpenCode and must not differ.
+awk -F '\t' '
+  FNR == 1 { side = FILENAME ~ /base[.]tree$/ ? "base" : "cand" }
+  { at[side, $3] = $1 " " $2; all[$3] = 1 }
+  END {
+    for (p in all) {
+      l = tolower(p); n = split(l, c, "/"); name = c[n]; dirs = 0; cased = 0; split(p, real, "/")
+      for (i = 1; i <= n; i++) if (c[i] == ".opencode" || c[i] == ".claude" || c[i] == ".agents") {
+        dirs++; if (real[i] != c[i]) cased = 1
+      }
+      conf = (name == "opencode.json" || name == "opencode.jsonc")
+      if (conf && real[n] != name) cased = 1
+      loaded = (dirs || conf || name == ".gitattributes" || name == "bunfig.toml" || (name ~ /^[.]env/ && name != ".env.example"))
+      same = (at["base", p] == at["cand", p])
+      if (!loaded) { if (!same) print "other\t" p }
+      else if (cased) print "refuse\t" p ": OpenCode on macOS loads this name whatever its case, and it is not the usual spelling"
+      else if (l ~ /(^|\/)[.]opencode\/(plugin|plugins|tool|tools)\//) print "refuse\t" p ": a plugin or tool runs code that can change any permission"
+      else if (p ~ /(^|\/)opencode[.]jsonc?$/ || p ~ /(^|\/)[.]opencode\/(agent|agents|mode|modes)\/.*[.]md$/) print "judged\t" p
+      else if (!same) print "refuse\t" p ": OpenCode may load this and it differs from the base"
+      else print "same\t" p
+    }
+  }' "$work/base.tree" "$work/cand.tree" | sort -t "$(printf '\t')" -k 2 >"$work/classes"
+reason=$(awk -F '\t' '$1 == "refuse" { print $2 }' "$work/classes")
+[ -z "$reason" ] || refuse "$reason"
+
+# A checkout can rewrite a file on its way out (working-tree-encoding, filters, line ends),
+# also because of an untracked .gitattributes. Then OpenCode would not read what we read.
+awk -F '\t' '$1 == "judged" || $1 == "same" { print $2 }' "$work/classes" >"$work/loaded"
+for repo in "$base_dir" "$cand_dir"; do
+  [ "$(git -C "$repo" config --get core.autocrlf || true)" != true ] || refuse "core.autocrlf is true in $repo"
+  git -C "$repo" check-attr --stdin filter text eol ident working-tree-encoding crlf <"$work/loaded" >"$work/attrs" ||
+    refuse "cannot read the checkout attributes of $repo"
+  reason=$(grep -v ': \(unspecified\|unset\)$' "$work/attrs" || true)
+  [ -z "$reason" ] || refuse "$repo would rewrite configuration on checkout: $reason"
+done
+
+# materialize SIDE REPO: write the loaded files, from their blobs, to $work/SIDE.files.
+materialize() {
+  local mode oid path
+  mkdir -p "$work/$1.files"
+  while IFS=$'\t' read -r mode oid path; do
+    grep -qxF -- "$path" "$work/loaded" || continue
+    mkdir -p "$(dirname "$work/$1.files/$path")"
+    git -C "$2" cat-file blob "$oid" >"$work/$1.files/$path" || refuse "cannot read $path"
+    [ "$mode" != 100755 ] || chmod u+x "$work/$1.files/$path"
+  done <"$work/$1.tree"
+}
+materialize base "$base_dir"
+materialize cand "$cand_dir"
+
+# The front matter parser also takes "---js" and the like, and would run it: the rules could
+# then differ from machine to machine, whatever this check saw.
+awk -F '\t' '$1 == "judged" && $2 ~ /[.]md$/ { print $2 }' "$work/classes" >"$work/markdown"
+for side in base cand; do
+  while IFS= read -r f; do
+    [ -f "$work/$side.files/$f" ] || continue
+    awk 'NR == 1 { sub(/^\357\273\277/, ""); exit /^---/ && !/^---[[:space:]]*$/ }' "$work/$side.files/$f" ||
+      refuse "$side $f starts its front matter with a language name, which OpenCode would run as code"
+  done <"$work/markdown"
+done
+
+# A session started below a nested configuration loads it after the root's, so each such
+# directory is judged too. "." is the root.
+{
+  echo .
+  awk -F '\t' '$1 == "judged" { p = $2
+      if (match(p, /(^|\/)[.]opencode\//)) p = substr(p, 1, RSTART - 1)
+      else if (!sub(/\/[^\/]*$/, "", p)) p = ""
+      print (p == "" ? "." : p) }' "$work/classes"
+} | sort -u >"$work/locations"
+find "$work/base.files" "$work/cand.files" \( -name opencode.json -o -name opencode.jsonc \) -type f >"$work/configs"
+
+while IFS= read -r f; do
+  # {env:} and {file:} insert text from outside the tree. The home folder is the one use we have.
+  reason=$(sed 's/{env:HOME}//g' "$f" | grep -o '{\(env\|file\):[^}]*}' | head -1 || true)
+  [ -z "$reason" ] || refuse "${f#"$work/"} substitutes $reason, which comes from outside the tree"
+  grep -v '^[[:space:]]*//' "$f" | jq . >"$work/json" 2>/dev/null ||
+    refuse "${f#"$work/"} is not JSON with whole-line comments, so its policies can't be set aside"
+done <"$work/configs"
+
+# --- ask OpenCode -------------------------------------------------------------
+
+# Anything above the scratch project would be loaded too, as would machine-wide configuration.
+d=$work
+while [ "$d" != / ]; do
+  d=$(dirname "$d")
+  for f in .opencode .claude .agents opencode.json opencode.jsonc; do
+    [ ! -e "$d/$f" ] || refuse "$d/$f would be loaded along with the scratch project: set TMPDIR elsewhere"
+  done
+done
+for f in "/Library/Application Support/opencode" /etc/opencode "/Library/Managed Preferences/ai.opencode.managed.plist" \
+  "/Library/Managed Preferences"/*/ai.opencode.managed.plist; do
+  [ ! -e "$f" ] || refuse "machine-wide OpenCode configuration could hide a loosening: $f"
+done
+
+# shellcheck disable=SC2034 # read by lib.sh
+# The account's home folder, from the user database: HOME may be unset or wrong.
+user=$(id -un)
+case $user in *[!A-Za-z0-9._-]*) refuse "unexpected user name" ;; esac
+eval "account=~$user"
+case ${account-} in /?*) ;; *) refuse "cannot find the account's home folder" ;; esac
+
+# A private port that nothing answers on, so runs at the same time don't meet.
+for _ in 1 2 3 4 5 6 7 8; do
+  PORT=$((20000 + RANDOM % 20000))
+  curl -s -o /dev/null --noproxy '*' "http://127.0.0.1:$PORT/" || break
+done
+# shellcheck source=/dev/null
+. "$tool/experiments/T-0031/lib.sh"
+export no_proxy=127.0.0.1 NO_PROXY=127.0.0.1
+home=$work/home project=$work/project # the same paths for both sides, so rules compare equal
+
+# start SIDE with|without: a server on SIDE's files, with or without its policies.
+start() {
+  local f
+  rm -rf "$home" "$project"
+  mkdir -p "$home"
+  cp -R "$work/$1.files" "$project"
+  git init -q "$project"
+  if [ "$2" = without ]; then
+    find "$project" \( -name opencode.json -o -name opencode.jsonc \) -type f >"$work/strip"
+    while IFS= read -r f; do
+      grep -v '^[[:space:]]*//' "$f" | jq 'del(.policies, .experimental.policies)' >"$work/json"
+      cp "$work/json" "$f"
+    done <"$work/strip"
+  fi
+  mkdir -p "$project/$location"
+  server_start "$home" "$project/$location" build || {
+    tail -20 "$home/serve.log"
+    refuse "the OpenCode server did not start"
+  }
+}
+
+# load SIDE: what OpenCode loaded: agents.tsv, rules, policies and other settings.
+load() {
+  local f
+  start "$1" with
+  api GET /api/agent >"$work/$1.agents.json" || refuse "no agent list"
+  api GET /api/config >"$work/$1.config.json" || refuse "no configuration"
+  server_stop
+  jq -e '(.data? // .) | type == "array" and length > 0' "$work/$1.agents.json" >/dev/null || refuse "no agents for $1"
+  jq '[(.data? // .)[] | select(.type == "document")]' "$work/$1.config.json" >"$work/$1.docs" ||
+    refuse "unexpected configuration answer for $1"
+  # Every file we wrote for this location must have been loaded: OpenCode skips what it can't parse.
+  local d=$location
+  while :; do
+    for f in opencode.json opencode.jsonc .opencode/opencode.json .opencode/opencode.jsonc; do
+      [ "$d" = . ] || f=$d/$f
+      [ ! -f "$work/$1.files/$f" ] || jq -e --arg p "$project/$f" 'any(.path == $p)' "$work/$1.docs" >/dev/null ||
+        refuse "OpenCode did not load the $1 $f"
+    done
+    [ "$d" != . ] || break
+    d=$(dirname "$d")
+  done
+  for f in "$work/$1.files"/.opencode/agents/*.md; do
+    [ -f "$f" ] || continue
+    f=$(basename "$f" .md)
+    jq -e --arg a "$f" '(.data? // .) | any(.id == $a)' "$work/$1.agents.json" >/dev/null ||
+      refuse "OpenCode did not load the $1 agent $f"
+  done
+  jq -r '(.data? // .)[].id' "$work/$1.agents.json" | sort >"$work/$1.names"
+  # A tab or newline would break the line format below.
+  jq -e '[(.data? // .)[] | .id, (.permissions[] | .action, .resource, .effect)] | all(test("^[ -~]*$"))' \
+    "$work/$1.agents.json" >/dev/null || refuse "an agent name or rule of $1 has a character outside printable ASCII"
+  jq -e '[.[].info.policies // [] | .[] | .action, .resource, .effect] | all(test("^[ -~]*$"))' "$work/$1.docs" >/dev/null ||
+    refuse "a policy of $1 has a character outside printable ASCII"
+  jq -r --arg s "$1" '(.data? // .)[] | .id as $a | .permissions[] | ["R", $s, $a, .action, .resource, .effect] | join("\t")' \
+    "$work/$1.agents.json" >"$work/$1.rules"
+  # OpenCode takes documents in reverse order for policies; the last match wins.
+  jq -r --arg s "$1" 'reverse | .[].info.policies // [] | .[] | select(.action == "tool.use") | ["P", $s, .resource, .effect] | join("\t")' \
+    "$work/$1.docs" >"$work/$1.policies"
+  jq -S '[.[] | {path, policies: [.info.policies // [] | .[] | select(.action != "tool.use")],
+          settings: (.info | del(.permissions, .policies, .agents, ."$schema"))}
+          | select(.policies != [] or .settings != {})]' "$work/$1.docs" >"$work/$1.settings"
+}
+# ask SIDE with|without: OpenCode's decision for every agent and probe, in predicted order.
+ask() {
+  local agent session
+  start "$1" "$2"
+  : >"$work/curl"
+  while read -r _ agent; do
+    session=$(session_new "$agent") || refuse "no session for $agent"
+    jq -Rr --arg g "$agent" --arg url "$BASE/api/session/$session/permission" --arg user "opencode:$PASS" '
+      split("\t") | {agent: $g, action: .[0], resources: [.[1]]} | tojson
+      | "url = " + ($url | tojson), "user = " + ($user | tojson), "header = \"content-type: application/json\"",
+        "data-binary = " + tojson, "write-out = \"\\n\"", "next"' "$work/probes" >>"$work/curl"
+  done <"$work/both.agents"
+  sed '$d' "$work/curl" >"$work/curl.config"
+  curl -sS -K "$work/curl.config" >"$work/responses" || refuse "OpenCode stopped answering"
+  server_stop
+  jq -r '.data.effect // "error"' "$work/responses" >"$work/$1.$2" || refuse "unexpected answer from OpenCode"
+}
+# compare ANSWERS HOME: a line for each looser probe, and examples of the stricter ones.
+# ANSWERS: agent action text, then (effect, rule) for base and cand, without then with.
+compare() {
+  awk -F '\t' -v home="$2" '
+  # Texts for read and edit are lower case, as OpenCode matches them without case.
+  function show(x) { while (i = index(tolower(x), tolower(home))) x = substr(x, 1, i - 1) "~" substr(x, i + length(home)); return x }
+  BEGIN { rank["deny"] = 0; rank["ask"] = 1; rank["allow"] = 2 }
+  {
+    for (m = 0; m < 2; m++) {
+      was = $(12 + 2 * m); now = $(13 + 2 * m); old = $(5 + 4 * m); new = $(7 + 4 * m)
+      if (was == now) continue
+      mode = m ? "with-policies     " : "without-policies  "
+      line = $2 " " show($3) "  " was " -> " now "  | candidate: " show(new) "  | today: " show(old)
+      if (rank[now] > rank[was]) print "L\t" $1 "\t" mode line
+      else { k = $1 SUBSEP new; if (!(k in seen)) { seen[k] = 1; print "S\t" $1 "\t" line } }
+    }
+  }' "$1"
+}
+
+# predict MODEL HOME PROBES OUT: the probes for these rules, and our reading of each.
+predict() {
+  awk -v mode=search "$MODEL" "$1" >"$work/found" || refuse "the search did not finish"
+  # And the T-0031 cases and probes, with "~" as the home folder.
+  {
+    cat "$work/found"
+    awk -F '\t' '!/^#/ { print $2 "\t" $3 }' "$tool/experiments/T-0031/policy-cases.txt"
+    grep -v '^#' "$tool/experiments/T-0031/probes.txt"
+  } | awk -F '\t' -v home="$2" 'NF == 2 { if (substr($2, 1, 2) == "~/") $2 = home substr($2, 2); print $1 "\t" $2 }' |
+    sort -u >"$work/$3"
+  sed 's/^/Q\t/' "$work/$3" >"$work/queries"
+  awk -v mode=eval "$MODEL" "$1" "$work/queries" >"$work/$4" || refuse "could not evaluate the probes"
+}
+
+# --- probes and our own reading of the matching ---------------------------------
+
+# shellcheck disable=SC2016 # awk
+MODEL='
+function norm(p) { gsub(/\\/, "/", p); return p }
+function folds(a) { return a == "read" || a == "edit" || a == "external_directory" }
+function regex(p,   i, c, r, tail) {
+  tail = ""
+  if (length(p) >= 2 && substr(p, length(p) - 1) == " *") { tail = "( .*)?"; p = substr(p, 1, length(p) - 2) }
+  r = "^"
+  for (i = 1; i <= length(p); i++) {
+    c = substr(p, i, 1)
+    if (c == "*") r = r ".*"
+    else if (c == "?") r = r "."
+    else if (c == "^") r = r "\\^"
+    else if (index(".[$()|+{}", c)) r = r "[" c "]"
+    else r = r c
+  }
+  return r tail "$"
+}
+function pattern(p) { # intern
+  if (!(p in pid)) { pid[p] = ++npat; src[npat] = p; re[npat] = regex(p) }
+  return pid[p]
+}
+# A set of positions in a pattern, as " 0 3 ". "*" may match nothing, so it is also passed.
+function close_set(p, mark,   i, n, s) {
+  n = length(src[p]); s = " "
+  for (i = 0; i <= n; i++) {
+    if (!(i in mark)) continue
+    s = s i " "
+    if (substr(src[p], i + 1, 1) == "*") mark[i + 1] = 1
+  }
+  return s
+}
+function start_set(p,   mark) { if (!(p in first)) { mark[0] = 1; first[p] = close_set(p, mark) } return first[p] }
+function step(p, set, c,   key, n, i, at, mark, part, d) {
+  key = p SUBSEP set SUBSEP c
+  if (key in stepped) return stepped[key]
+  n = split(set, part, " ")
+  for (i = 1; i <= n; i++) {
+    at = part[i] + 0; d = substr(src[p], at + 1, 1)
+    if (d == "*") mark[at] = 1
+    else if (d != "" && (d == "?" || d == c)) mark[at + 1] = 1
+  }
+  return stepped[key] = close_set(p, mark)
+}
+function accepts(p, set,   n) {
+  n = length(src[p])
+  if (index(set, " " n " ")) return 1
+  return n >= 2 && substr(src[p], n - 1) == " *" && index(set, " " (n - 2) " ") > 0
+}
+function sticky(p, set,   n) { n = length(src[p]); return substr(src[p], n, 1) == "*" && index(set, " " (n - 1) " ") > 0 }
+function within(a, b,   n, i, part) { # is set a a subset of set b?
+  n = split(a, part, " ")
+  for (i = 1; i <= n; i++) if (!index(b, " " part[i] " ")) return 0
+  return 1
+}
+# Sufficient test that every text matching m also matches n: n matches m itself, where a
+# wildcard of m can only be consumed by one at least as wide.
+function covers(n, m,   key, s, i, c, k, at, mark, part, d, q, r) {
+  key = n SUBSEP m
+  if (key in cover) return cover[key]
+  if (n == m) return cover[key] = 1
+  q = src[m]
+  if (length(q) >= 2 && substr(q, length(q) - 1) == " *") {
+    r = covers(n, pattern(substr(q, 1, length(q) - 2))) && wide(n, q)
+    return cover[key] = r
+  }
+  return cover[key] = wide(n, q)
+}
+function wide(n, q,   s, i, c, k, at, mark, part, d, j) {
+  s = start_set(n)
+  for (i = 1; i <= length(q); i++) {
+    c = substr(q, i, 1); split("", mark)
+    k = split(s, part, " ")
+    for (j = 1; j <= k; j++) {
+      at = part[j] + 0; d = substr(src[n], at + 1, 1)
+      if (d == "*") mark[at] = 1
+      else if (d == "") continue
+      else if (c == "*") continue
+      else if (c == "?") { if (d == "?") mark[at + 1] = 1 }
+      else if (d == "?" || d == c) mark[at + 1] = 1
+    }
+    s = close_set(n, mark)
+    if (s == " ") return 0
+  }
+  return accepts(n, s)
+}
+
+# find(): the shortest text that all patterns want[1..nw] match and none of not[1..nn], from
+# their start sets. "" with FOUND=0 if there is none. An antichain keeps only states that
+# no other reached state is at least as good as.
+function find(nw, wp, ws, nn, np, ns,   head, tail, i, j, k, c, chars, listed, nc, used, other, part, n, set, state, text, new, ok, acc, v, nv, kept, d) {
+  FOUND = 0
+  used = ""
+  for (i = 1; i <= nw; i++) used = used src[wp[i]]
+  for (j = 1; j <= nn; j++) used = used src[np[j]]
+  for (i = 1; i <= length(OTHERS); i++) { other = substr(OTHERS, i, 1); if (!index(used, other)) break }
+  head = 0; tail = 1
+  for (i = 1; i <= nw; i++) queue[1, "w", i] = ws[i]
+  for (j = 1; j <= nn; j++) queue[1, "n", j] = ns[j]
+  queue[1, "text"] = ""
+  nv = 0
+  while (head < tail) {
+    head++
+    nc = 0; split("", listed)
+    chars[++nc] = other
+    for (i = 1; i <= nw; i++) {
+      k = split(queue[head, "w", i], part, " ")
+      for (n = 1; n <= k; n++) {
+        d = substr(src[wp[i]], part[n] + 1, 1)
+        if (d != "" && d != "*" && d != "?" && !(d in listed)) { listed[d] = 1; chars[++nc] = d }
+      }
+    }
+    for (c = 1; c <= nc; c++) {
+      ok = 1; acc = 1
+      for (i = 1; i <= nw && ok; i++) {
+        new["w", i] = step(wp[i], queue[head, "w", i], chars[c])
+        if (new["w", i] == " ") ok = 0
+        else if (!accepts(wp[i], new["w", i])) acc = 0
+      }
+      for (j = 1; j <= nn && ok; j++) {
+        new["n", j] = step(np[j], queue[head, "n", j], chars[c])
+        if (sticky(np[j], new["n", j])) ok = 0
+        else if (accepts(np[j], new["n", j])) acc = 0
+      }
+      if (!ok) continue
+      text = queue[head, "text"] chars[c]
+      if (acc) { FOUND = 1; return text }
+      for (v = 2; v <= tail; v++) {
+        kept = 1
+        for (i = 1; i <= nw && kept; i++) if (!within(new["w", i], queue[v, "w", i])) kept = 0
+        for (j = 1; j <= nn && kept; j++) if (!within(queue[v, "n", j], new["n", j])) kept = 0
+        if (kept) break
+      }
+      if (v <= tail) continue
+      tail++
+      if (tail > 4000) { print "the search for a looser text is too large" > "/dev/stderr"; exit 2 }
+      for (i = 1; i <= nw; i++) queue[tail, "w", i] = new["w", i]
+      for (j = 1; j <= nn; j++) queue[tail, "n", j] = new["n", j]
+      queue[tail, "text"] = text
+    }
+  }
+  return ""
+}
+
+# lists(side, agent, action, with policies): the rules that apply to this action, as
+# LP (pattern), LS (start set), LR (rank) and LN (number of the rule). Entry 1 is the
+# default: "ask" for the agent, "allow" for policies. Layer 1 is the agent, 2 policies.
+function lists(s, g, a, pol,   i, p, f, set, j, text, n) {
+  f = folds(a)
+  n = 1; LP[s, 1, 1] = pattern("*"); LS[s, 1, 1] = start_set(LP[s, 1, 1]); LR[s, 1, 1] = 1; LN[s, 1, 1] = 0
+  for (i = 1; i <= nr[s, g]; i++) {
+    if (a !~ regex(norm(ra[s, g, i]))) continue
+    p = pattern(f ? tolower(norm(rr[s, g, i])) : norm(rr[s, g, i]))
+    n++; LP[s, 1, n] = p; LS[s, 1, n] = start_set(p); LR[s, 1, n] = rank[re_[s, g, i]]; LN[s, 1, n] = i
+  }
+  LL[s, 1] = n
+  n = 1; LP[s, 2, 1] = LP[s, 1, 1]; LS[s, 2, 1] = LS[s, 1, 1]; LR[s, 2, 1] = 2; LN[s, 2, 1] = 0
+  text = (f ? tolower(a) : a) ":"
+  for (i = 1; pol && i <= np_[s]; i++) {
+    p = pattern(f ? tolower(norm(pr[s, i])) : norm(pr[s, i]))
+    set = start_set(p)
+    for (j = 1; j <= length(text); j++) set = step(p, set, substr(text, j, 1))
+    if (set == " ") continue
+    n++; LP[s, 2, n] = p; LS[s, 2, n] = set; LR[s, 2, n] = rank[pe[s, i]]; LN[s, 2, n] = i
+  }
+  LL[s, 2] = n
+}
+function signature(g, a, pol,   s, l, i, out) {
+  out = (folds(a) ? "f" : "-")
+  for (s = 1; s <= 2; s++) {
+    lists(side[s], g, a, pol)
+    for (l = 1; l <= 2; l++) {
+      out = out "|"
+      for (i = 1; i <= LL[side[s], l]; i++) out = out " " LP[side[s], l, i] ":" LS[side[s], l, i] ":" LR[side[s], l, i]
+    }
+  }
+  return out
+}
+
+function witness(text, a) { if (!((a, text) in told)) { told[a, text] = 1; print a "\t" text } }
+
+# Texts that side hi allows at least as far as rank t and side lo does not. For each rule of
+# hi that could decide it, and each of lo, require both and exclude the rules after them that
+# would decide otherwise; exclusions are added only as candidate texts hit them.
+function search(hi, lo, a, t,   i, j, k, l, last_hi, last_lo, x) {
+  split("", last_hi); split("", last_lo)
+  for (l = 1; l <= 2; l++) {
+    for (i = 1; i <= LL[hi, l]; i++) if (LR[hi, l, i] < t) last_hi[l, LP[hi, l, i], LS[hi, l, i]] = i
+    for (i = 1; i <= LL[lo, l]; i++) if (LR[lo, l, i] >= t) last_lo[l, LP[lo, l, i], LS[lo, l, i]] = i
+  }
+  for (i = 1; i <= LL[hi, 1]; i++) {
+    if (LR[hi, 1, i] < t || shadowed(hi, 1, i, last_hi)) continue
+    for (j = 1; j <= LL[hi, 2]; j++) {
+      if (LR[hi, 2, j] < t || shadowed(hi, 2, j, last_hi)) continue
+      for (l = 1; l <= 2; l++) for (k = 1; k <= LL[lo, l]; k++) {
+        if (LR[lo, l, k] >= t || shadowed(lo, l, k, last_lo)) continue
+        # The same rule excluded after the required one: no text can do both.
+        if (k > 1 && (l, LP[lo, l, k], LS[lo, l, k]) in last_hi && last_hi[l, LP[lo, l, k], LS[lo, l, k]] > (l == 1 ? i : j)) continue
+        x = (l == 1 ? i : j)
+        if (x > 1 && (l, LP[hi, l, x], LS[hi, l, x]) in last_lo && last_lo[l, LP[hi, l, x], LS[hi, l, x]] > k) continue
+        refine(hi, i, j, lo, l, k, t, a)
+      }
+    }
+  }
+}
+function shadowed(s, l, i, last,   p) {
+  p = LP[s, l, i]
+  return i > 1 && (l, p, LS[s, l, i]) in last && last[l, p, LS[s, l, i]] > i
+}
+function refine(hi, i, j, lo, l, k, t, a,   nw, wp, ws, ws_side, nn, npn, nsn, text, from_side, from_layer, from_at, want_high, n, m, s, y, x, q, u, hit) {
+  nw = 0
+  if (i > 1) { wp[++nw] = LP[hi, 1, i]; ws[nw] = LS[hi, 1, i] }
+  if (j > 1) { wp[++nw] = LP[hi, 2, j]; ws[nw] = LS[hi, 2, j] }
+  if (k > 1) { wp[++nw] = LP[lo, l, k]; ws[nw] = LS[lo, l, k] }
+  if (nw == 0) { wp[++nw] = LP[hi, 1, 1]; ws[nw] = LS[hi, 1, 1] }
+  # Rules to exclude: after i and j in hi, those below t; after k in lo, those at t or above.
+  from_side[1] = hi; from_layer[1] = 1; from_at[1] = i; want_high[1] = 0
+  from_side[2] = hi; from_layer[2] = 2; from_at[2] = j; want_high[2] = 0
+  from_side[3] = lo; from_layer[3] = l; from_at[3] = k; want_high[3] = 1
+  nn = 0
+  while (1) {
+    text = find(nw, wp, ws, nn, npn, nsn)
+    if (!FOUND) return
+    hit = 0
+    for (y = 1; y <= 3 && !hit; y++) {
+      s = from_side[y]; m = from_layer[y]
+      for (x = LL[s, m]; x > from_at[y]; x--) {
+        if ((LR[s, m, x] >= t) != want_high[y]) continue
+        q = LP[s, m, x]; u = LS[s, m, x]
+        if (!matches(q, u, text)) continue
+        for (n = 1; n <= nw; n++) if (ws[n] == u && (wp[n] == q || (u == start_set(q) && covers(q, wp[n])))) return
+        npn[++nn] = q; nsn[nn] = u; hit = 1
+        break
+      }
+    }
+    if (!hit) { witness(text, a); return }
+  }
+}
+function matches(p, set, text,   key, i) {
+  key = p SUBSEP set SUBSEP text
+  if (key in matched) return matched[key]
+  for (i = 1; i <= length(text) && set != " "; i++) set = step(p, set, substr(text, i, 1))
+  return matched[key] = accepts(p, set)
+}
+
+# The action names that the patterns can tell apart: one for each distinct set of matches.
+function actions(   n, p, i, j, k, c, d, head, tail, state, part, chars, listed, nc, set, key, sig, seen, sigs, text, other, new, alive) {
+  for (p in apat) { n++; ap[n] = pattern(p) }
+  head = 0; tail = 1; text[1] = ""
+  for (i = 1; i <= n; i++) state[1, i] = start_set(ap[i])
+  for (i = 1; i <= length(OTHERS); i++) {
+    other = substr(OTHERS, i, 1); alive = 0
+    for (p in apat) if (index(p, other)) alive = 1
+    if (!alive) break
+  }
+  while (head < tail) {
+    head++
+    split("", listed); nc = 0; chars[++nc] = other
+    for (i = 1; i <= n; i++) {
+      k = split(state[head, i], part, " ")
+      for (j = 1; j <= k; j++) {
+        d = substr(src[ap[i]], part[j] + 1, 1)
+        if (d != "" && d != "*" && d != "?" && !(d in listed)) { listed[d] = 1; chars[++nc] = d }
+      }
+    }
+    for (c = 1; c <= nc; c++) {
+      key = ""; sig = ""
+      for (i = 1; i <= n; i++) {
+        new[i] = step(ap[i], state[head, i], chars[c])
+        key = key "/" new[i]; sig = sig (accepts(ap[i], new[i]) ? "1" : "0")
+      }
+      if (key in seen) continue
+      seen[key] = 1
+      if (!(sig in sigs)) { sigs[sig] = 1; action[++na] = text[head] chars[c] }
+      tail++
+      if (tail > 4000) { print "too many action patterns" > "/dev/stderr"; exit 2 }
+      for (i = 1; i <= n; i++) state[tail, i] = new[i]
+      text[tail] = text[head] chars[c]
+    }
+  }
+}
+
+BEGIN {
+  FS = "\t"; OTHERS = "qzjvkxw0987654321~^%"
+  rank["deny"] = 0; rank["ask"] = 1; rank["allow"] = 2
+  name[0] = "deny"; name[1] = "ask"; name[2] = "allow"
+  side[1] = "base"; side[2] = "cand"
+}
+$1 == "R" {
+  if (!($6 in rank)) { print "unknown effect " $6 > "/dev/stderr"; bad = 1; exit 2 }
+  i = ++nr[$2, $3]; ra[$2, $3, i] = $4; rr[$2, $3, i] = $5; re_[$2, $3, i] = $6; apat[norm($4)] = 1
+}
+$1 == "P" {
+  i = ++np_[$2]; pr[$2, i] = $3; pe[$2, i] = $4
+  if (index($3, ":")) apat[norm(substr($3, 1, index($3, ":") - 1))] = 1
+}
+$1 == "A" { agent[++ng] = $2 }
+$1 == "Q" { na_q++; qa[na_q] = $2; qr[na_q] = $3 }
+
+# One side decides one probe: sets EFF and WHY (the rule that decided).
+function decide(s, g, a, text, pol,   f, t, i, p, eff, why) {
+  f = folds(a); t = norm(text); if (f) t = tolower(t)
+  eff = "ask"; why = "no rule (ask)"
+  for (i = nr[s, g]; i >= 1; i--) {
+    if (a !~ regex(norm(ra[s, g, i]))) continue
+    p = pattern(f ? tolower(norm(rr[s, g, i])) : norm(rr[s, g, i]))
+    if (t !~ re[p]) continue
+    eff = re_[s, g, i]; why = eff " " ra[s, g, i] " " rr[s, g, i]
+    break
+  }
+  if (pol) for (i = np_[s]; i >= 1; i--) {
+    p = pattern(f ? tolower(norm(pr[s, i])) : norm(pr[s, i]))
+    if (((f ? tolower(a) : a) ":" t) !~ re[p]) continue
+    if (pe[s, i] == "deny") { eff = "deny"; why = "deny policy " pr[s, i] }
+    break
+  }
+  EFF = eff; WHY = why
+}
+
+END {
+  if (bad) exit 2
+  if (mode == "search" || mode == "pairs") {
+    actions()
+    # Probes from every rule: its own text, with "*" as nothing and as "x".
+    for (i = 1; mode == "search" && i <= 2; i++) {
+      s = side[i]
+      for (g = 1; g <= ng; g++) for (j = 1; j <= nr[s, agent[g]]; j++) {
+        a = ra[s, agent[g], j]; gsub(/[*]/, "x", a)
+        t = rr[s, agent[g], j]; gsub(/[*]/, "", t); if (t != "") witness(t, a)
+        t = rr[s, agent[g], j]; gsub(/[*]/, "x", t); if (t != "") witness(t, a)
+      }
+      for (j = 1; j <= np_[s]; j++) {
+        k = index(pr[s, j], ":"); if (!k) continue
+        a = substr(pr[s, j], 1, k - 1); gsub(/[*]/, "x", a)
+        t = substr(pr[s, j], k + 1); gsub(/[*]/, "", t); if (t != "") witness(t, a)
+        t = substr(pr[s, j], k + 1); gsub(/[*]/, "x", t); if (t != "") witness(t, a)
+      }
+    }
+    for (g = 1; g <= ng; g++) for (k = 1; k <= na; k++) for (pol = 0; pol <= 1; pol++) {
+      a = action[k]
+      lists("base", agent[g], a, pol); sb = ""; sc = ""
+      sig = signature(agent[g], a, pol)
+      if (sig in done) continue
+      done[sig] = 1
+      split(sig, part, "|")
+      if (part[2] == part[4] && part[3] == part[5]) continue
+      for (t = 1; t <= 2; t++) { search("cand", "base", a, t); search("base", "cand", a, t) }
+    }
+  } else {
+    for (g = 1; g <= ng; g++) for (q = 1; q <= na_q; q++) {
+      line = agent[g] "\t" qa[q] "\t" qr[q]
+      for (pol = 0; pol <= 1; pol++) for (i = 1; i <= 2; i++) {
+        decide(side[i], agent[g], qa[q], qr[q], pol)
+        line = line "\t" EFF "\t" WHY
+      }
+      print line
+    }
+  }
+}'
+
+# judge: everything for the current $location. Sets status=1 if something is looser.
+judge() {
+local pol expected f a title heading kind unchanged
+load base
+load cand
+cmp -s "$work/base.settings" "$work/cand.settings" || {
+  diff "$work/base.settings" "$work/cand.settings" || true
+  refuse "settings other than permissions, tool policies and agents differ (above)"
+}
+comm -12 "$work/base.names" "$work/cand.names" | sed 's/^/A\t/' >"$work/both.agents"
+cat "$work/base.rules" "$work/cand.rules" "$work/base.policies" "$work/cand.policies" "$work/both.agents" >"$work/model"
+predict "$work/model" "$home" probes predicted
+
+# The same again with the home folder rules as they are on this machine, where a rule may
+# name the account's folder. OpenCode isn't run with it: this is our reading, which the
+# answers below confirm for the throwaway home.
+awk -v from="$home" -v to="$account" '
+  { line = ""
+    while (i = index($0, from)) { line = line substr($0, 1, i - 1) to; $0 = substr($0, i + length(from)) }
+    print line $0 }' "$work/model" >"$work/model.account"
+predict "$work/model.account" "$account" probes.account predicted.account
+
+for pol in without with; do
+  ask base "$pol"
+  ask cand "$pol"
+done
+expected=$(wc -l <"$work/predicted")
+for f in base.without cand.without base.with cand.with; do
+  [ "$(wc -l <"$work/$f")" -eq "$expected" ] || refuse "OpenCode did not answer every probe ($f)"
+  ! grep -qv '^\(allow\|ask\|deny\)$' "$work/$f" || refuse "OpenCode returned an error for a probe ($f)"
+done
+paste "$work/predicted" "$work/base.without" "$work/cand.without" "$work/base.with" "$work/cand.with" >"$work/answers"
+# predicted: agent action text, then (effect, rule) for base and cand, without then with.
+awk -F '\t' '$4 != $12 || $6 != $13 || $8 != $14 || $10 != $15' "$work/answers" >"$work/mismatch"
+[ ! -s "$work/mismatch" ] || {
+  head -5 "$work/mismatch"
+  refuse "OpenCode decides $(wc -l <"$work/mismatch" | tr -d ' ') probes differently from this check's reading of the rules"
+}
+
+# --- report -------------------------------------------------------------------
+
+echo "probes:    $(wc -l <"$work/probes" | tr -d ' ') per agent, $(wc -l <"$work/both.agents" | tr -d ' ') agents, with and without policies"
+for f in base cand; do
+  comm -23 "$work/$f.names" "$work/$([ $f = base ] && echo cand || echo base).names" >"$work/$f.only"
+done
+while read -r a; do
+  echo "LOOSER   agent $a is new: nothing of ours to compare it with"
+  status=1
+done <"$work/cand.only"
+while read -r a; do
+  echo "LOOSER   agent $a is gone: what would be used instead can't be compared"
+  status=1
+done <"$work/base.only"
+
+# listing FILE...: "action resource effect" lines of the rules in them.
+rules_of() { awk -F '\t' -v a="$2" '$1 == "R" && $3 == a { print $6 " " $4 " " $5 }' "$1"; }
+# differences TITLE OLD NEW: a rule that moved shows as removed here and added there.
+differences() {
+  cmp -s "$2" "$3" && return 0
+  echo
+  echo "== $1: rules that differ =="
+  diff "$2" "$3" | sed -n 's/^> /  added    /p; s/^< /  removed  /p'
+}
+awk -F '\t' '{ print $4 " " $3 }' "$work/base.policies" >"$work/old"
+awk -F '\t' '{ print $4 " " $3 }' "$work/cand.policies" >"$work/new"
+differences policies "$work/old" "$work/new"
+unchanged=''
+while read -r _ a; do
+  rules_of "$work/base.rules" "$a" >"$work/old"
+  rules_of "$work/cand.rules" "$a" >"$work/new"
+  if cmp -s "$work/old" "$work/new"; then unchanged="$unchanged $a"; else differences "$a" "$work/old" "$work/new"; fi
+done <"$work/both.agents"
+echo
+echo "identical rule lists, same order:${unchanged:- none}"
+
+# Every probe that got looser, then one stricter probe for each deciding rule of the candidate.
+{
+  compare "$work/answers" "$home"
+  # With this account's home folder, only what is looser adds anything.
+  # compare takes the effects from the four columns after the rules.
+  awk -F '\t' '{ print $0 "\t" $4 "\t" $6 "\t" $8 "\t" $10 }' "$work/predicted.account" >"$work/answers.account"
+  compare "$work/answers.account" "$account" | grep '^L' || true
+} | awk '!seen[$0]++' | sort -t "$(printf '\t')" -k 1,2 -s >"$work/report"
+for kind in L S; do
+  title=LOOSER heading=LOOSER
+  [ $kind = L ] || title=stricter heading="stricter (one example for each rule of the candidate that decides)"
+  awk -F '\t' -v k="$kind" -v t="$title" -v h="$heading" '$1 == k { if ($2 != a) { a = $2; print "\n== " a ": " h " ==" } print t "  " $3 }' "$work/report"
+done
+if grep -q '^L' "$work/report"; then status=1; fi
+echo
+echo "looser probes: $(grep -c '^L' "$work/report" || true)"
+}
+
+echo "agent-rules-check: $(opencode --version)"
+echo "base:      $base_dir ($base_rev, tree ${base_tree:0:12})"
+echo "candidate: $cand_dir ($cand_rev, tree ${cand_tree:0:12})"
+other=$(awk -F '\t' '$1 == "other" { print "  " $2 }' "$work/classes")
+if [ -n "$other" ]; then
+  echo
+  echo "Other changed files, NOT judged (OpenCode loads no rules from them; read them):"
+  echo "$other"
+fi
+status=0
+while IFS= read -r location <&3; do
+  echo
+  [ "$location" = . ] && echo "## sessions started at the root" || echo "## sessions started in $location"
+  judge
+done 3<"$work/locations"
+echo
+if [ "$status" -eq 0 ]; then
+  echo "agent-rules-check: PASS (nothing is looser)"
+else
+  echo "agent-rules-check: FAIL (looser than today)"
+fi
+exit "$status"

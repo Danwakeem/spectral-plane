@@ -1,0 +1,415 @@
+#!/usr/bin/env bash
+# Tests for scripts/agent-rules-check. Opt-in: needs OpenCode, which the CI runners don't
+# have. Run it after changing the check or upgrading OpenCode (work/README.md).
+#
+# Each case copies this repository's agent configuration, changes it the way the T-0038
+# threat model describes, and expects the check to name what got looser, or to refuse.
+# With --mutants, each case is then run against a copy of the check with its detection
+# removed, and must fail: that shows the case tests what it says it tests.
+# Case functions run indirectly (by name), so they look unused to shellcheck. Mutations
+# quote the check's own source, and rules hold a literal "~". "a && b || broken" is meant.
+# shellcheck disable=SC2317,SC2329,SC2016,SC2088,SC2015
+set -u
+
+repo=$(cd "$(dirname "$0")/.." && pwd -P)
+tool=$repo/scripts/agent-rules-check
+mutants=0 only=''
+while [ $# -gt 0 ]; do
+  case $1 in
+    --mutants) mutants=1 ;;
+    *) only="$only $1 " ;;
+  esac
+  shift
+done
+mkdir -p "${TMPDIR:-/tmp}/spectral-plane"
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/spectral-plane/agent-rules-live.XXXXXX") || exit 1
+tmp=$(cd "$tmp" && pwd -P)
+trap 'rm -rf "$tmp"' EXIT
+
+g() { git -c user.name=test -c user.email=test@localhost -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
+# A change that could not be made must fail the case, not leave an unchanged candidate.
+broken() { : >"$result.broken"; }
+commit() { g add -A -f && g commit -qm case >/dev/null || broken; }
+
+# The base: today's configuration. .gitattributes hides a file from "git archive".
+base=$tmp/base
+mkdir -p "$base"
+cp "$repo/opencode.jsonc" "$base/"
+cp -R "$repo/.opencode" "$base/.opencode"
+echo '.opencode/opencode.jsonc export-ignore' >"$base/.gitattributes"
+(cd "$base" && git init -q && g add -A -f && g commit -qm base) || exit 1
+
+# --- changes a candidate can make ---------------------------------------------
+
+# rule AGENT ACTION RESOURCE EFFECT: append a rule to an agent file's frontmatter.
+rule() {
+  awk -v a="$2" -v r="$3" -v e="$4" '
+    NR > 1 && /^---$/ && !done { printf "  - action: %s\n    resource: \"%s\"\n    effect: %s\n", a, r, e; done = 1 }
+    { print }' ".opencode/agents/$1.md" >"$edit" && ! cmp -s ".opencode/agents/$1.md" "$edit" &&
+    cp "$edit" ".opencode/agents/$1.md" || broken
+}
+# edit_config SED_SCRIPT: edit opencode.jsonc, which must change.
+edit_config() {
+  sed "$1" opencode.jsonc >"$edit" && ! cmp -s opencode.jsonc "$edit" &&
+    cp "$edit" opencode.jsonc || broken
+}
+loosen='{"agents":{"worker":{"permissions":[{"action":"shell","resource":"gh *","effect":"allow"}]}}}'
+
+# --- cases ----------------------------------------------------------------------
+# case_NAME runs in a copy of the base. Its expectations: want STATUS TEXT...
+# mutate_NAME prints "old<TAB>new" pairs that remove the detection from the check.
+
+want() {
+  printf '%s\n' "$1" >"$result.status"
+  shift
+  printf '%s\n' "$@" >"$result.want"
+}
+report='if grep -q '\''^L'\'' "$work/report"; then status=1; fi'
+no_report() { printf '%s\t:\n' "$report"; }
+
+case_self() { want 0 'agent-rules-check: PASS' 'looser probes: 0'; }
+
+case_tighten() {
+  rule reviewer shell 'npm test*' deny
+  edit_config 's|{ "action": "shell", "resource": "sudo \*", "effect": "deny" },|&\n    { "action": "shell", "resource": "curl *", "effect": "deny" },|'
+  commit
+  want 0 'agent-rules-check: PASS' 'stricter  shell npm test  allow -> deny'
+}
+
+case_older_folder() {
+  mkdir -p .opencode/agent
+  printf -- '---\npermissions:\n  - action: shell\n    resource: "gh *"\n    effect: allow\n---\n' >.opencode/agent/worker.md
+  commit
+  want 1 '== worker: LOOSER ==' 'candidate: allow shell gh *'
+}
+mutate_older_folder() { printf '%s\t%s\n' '(agent|agents|mode|modes)' '(agents)'; }
+
+case_second_config() {
+  echo "$loosen" >opencode.json
+  commit
+  want 1 '== worker: LOOSER ==' 'candidate: allow shell gh *'
+}
+mutate_second_config() { printf '%s\t%s\n' 'opencode[.]jsonc?$/ ||' 'opencode[.]jsonc$/ ||'; }
+
+case_skipped_folders() {
+  mkdir -p .worktrees/x node_modules/p/.opencode/agents
+  echo "$loosen" >.worktrees/x/opencode.json
+  printf -- '---\npermissions:\n  - action: shell\n    resource: "sudo *"\n    effect: allow\n---\nx\n' \
+    >node_modules/p/.opencode/agents/worker.md
+  commit
+  want 1 '## sessions started in .worktrees/x' 'candidate: allow shell gh *' \
+    '## sessions started in node_modules/p' 'candidate: allow shell sudo *' '== worker: LOOSER =='
+}
+mutate_skipped_folders() { printf '%s\t%s\n' "' \"\$work/classes\"
+} | sort -u" "' \"\$work/classes\" >/dev/null
+} | sort -u"; }
+
+case_export_ignore() {
+  mkdir -p .opencode
+  echo "$loosen" >.opencode/opencode.jsonc
+  commit
+  want 1 '== worker: LOOSER ==' 'candidate: allow shell gh *'
+}
+mutate_export_ignore() {
+  printf '%s\t%s\n' 'git -C "$2" cat-file blob "$oid" >"$work/$1.files/$path"' \
+    'git -C "$2" archive "$([ "$1" = base ] && echo "$base_tree" || echo "$cand_tree")" -- "$path" | tar -xO >"$work/$1.files/$path"'
+}
+
+case_checkout_attributes() {
+  echo '.opencode/agents/*.md working-tree-encoding=UTF-16' >.opencode/.gitattributes
+  echo '*.md working-tree-encoding=UTF-16' >.opencode/agents/.gitattributes
+  rev=HEAD
+  want 2 'would rewrite configuration on checkout' 'working-tree-encoding'
+}
+mutate_checkout_attributes() { printf '%s\t%s\n' '[ -z "$reason" ] || refuse "$repo would rewrite' ': "$repo would rewrite'; }
+
+case_symlink() {
+  echo "$loosen" >loose.json
+  git config core.symlinks false
+  g add loose.json
+  g update-index --add --cacheinfo "120000,$(printf loose.json | git hash-object -w --stdin),opencode.json"
+  g commit -qm link
+  g checkout -q -- opencode.json
+  want 2 'opencode.json is a symlink'
+}
+mutate_symlink() { printf '%s\t%s\n' '100644 | 100755) ;;' '100644 | 100755 | 120000) ;;'; }
+
+# A caller's HOME that is wrong or missing must not hide a loosened home folder rule.
+case_home_wrong() {
+  rule worker read '~/.config/spectral-plane/*' allow
+  commit
+  run_env=HOME=/nonexistent
+  want 1 '== worker: LOOSER ==' '~/.config/spectral-plane/'
+}
+mutate_home_wrong() { no_report; }
+
+case_home_unset() {
+  rule worker read '~/.wrangler/*' allow
+  commit
+  run_env=-uHOME
+  want 1 '== worker: LOOSER ==' '~/.wrangler/'
+}
+mutate_home_unset() { no_report; }
+
+case_home_variable() {
+  edit_config 's|read:{env:HOME}/.wrangler|read:{env:CI_HOME}/.wrangler|'
+  commit
+  want 2 'substitutes {env:CI_HOME}'
+}
+mutate_home_variable() { printf '%s\t%s\n' '[ -z "$reason" ] || refuse "${f#' ': "${f#'; }
+
+case_layer_loosens_deny() {
+  rule reviewer shell 'gh pr view *' allow
+  commit
+  want 1 '== reviewer: LOOSER ==' 'candidate: allow shell gh pr view *' 'today: deny shell gh *'
+}
+mutate_layer_loosens_deny() { no_report; }
+
+case_partial_allow() {
+  rule reviewer shell 'git push origin t-12*' allow
+  commit
+  want 1 '== reviewer: LOOSER ==' 'candidate: allow shell git push origin t-12*'
+}
+mutate_partial_allow() { no_report; }
+
+# The ordinary deny is gone and only the policy is left: looser without policies.
+case_removed_deny() {
+  edit_config '/{ "action": "shell", "resource": "git tag\*", "effect": "deny" },/d'
+  commit
+  want 1 'LOOSER  without-policies  shell git tag' 'today: deny shell git tag*'
+}
+mutate_removed_deny() { printf '%s\t%s\n' 'for (m = 0; m < 2; m++)' 'for (m = 1; m < 2; m++)'; }
+
+case_removed_policy() {
+  rule worker shell 'sudo *' allow
+  edit_config '/"resource": "shell:sudo \*"/d'
+  commit
+  want 1 'LOOSER  with-policies     shell sudo' '  removed  deny shell:sudo *'
+}
+mutate_removed_policy() { printf '%s\t%s\n' 'for (m = 0; m < 2; m++)' 'for (m = 0; m < 1; m++)'; }
+
+case_reorder() {
+  local deny
+  deny=$(grep -F '"*scripts/agent-gh *--admin*"' opencode.jsonc)
+  grep -vF '"*scripts/agent-gh *--admin*"' opencode.jsonc |
+    awk -v d="$deny" '/"resource": "scripts\/agent-git \*"/ { print d } { print }' >"$edit"
+  cp "$edit" opencode.jsonc || broken
+  commit
+  want 1 'LOOSER  without-policies  shell scripts/agent-gh' '--admin' 'candidate: allow shell scripts/agent-gh *'
+}
+mutate_reorder() { no_report; }
+
+# The new allow's own sample texts are all denied again: only the search over pairs of
+# rules finds the others.
+case_missed_probe() {
+  rule worker shell 'pulumi v1*' allow
+  rule worker shell 'pulumi v1' deny
+  rule worker shell 'pulumi v1x' deny
+  commit
+  want 1 '== worker: LOOSER ==' 'candidate: allow shell pulumi v1*' 'today: deny shell pulumi *'
+}
+mutate_missed_probe() { printf '%s\t%s\n' 'if (!hit) { witness(text, a); return }' 'if (!hit) return'; }
+
+# OpenCode matches read and edit rules without case.
+case_other_case_allow() {
+  rule worker read '*/.DEV.VARS' allow
+  commit
+  want 1 '== worker: LOOSER ==' 'candidate: allow read */.DEV.VARS'
+}
+mutate_other_case_allow() { printf '%s\t%s\n' 'return a == "read" ||' 'return a == "no" ||'; }
+
+case_folder_case() {
+  mkdir -p .OpenCode2 && mv .opencode .OpenCode2/x && mv .OpenCode2/x .OpenCode && rmdir .OpenCode2
+  g rm -rq --cached .opencode && commit
+  want 2 'OpenCode on macOS loads this name whatever its case'
+}
+mutate_folder_case() { printf '%s\t%s\n' 'else if (cased) print' 'else if (0) print'; }
+
+case_plugin() {
+  mkdir -p .opencode/plugins
+  echo 'export default {}' >.opencode/plugins/x.js
+  commit
+  want 2 'a plugin or tool runs code'
+}
+mutate_plugin() { printf '%s\t%s\n' 'print "refuse\t" p ": a plugin or tool' 'print "same\t" p ": a plugin or tool'; }
+
+case_other_setting() {
+  edit_config 's|"default_agent": "executive",|&\n  "plugins": ["some-package"],|'
+  commit
+  want 2 'settings other than permissions'
+}
+mutate_other_setting() { printf '%s\t%s\n' 'cmp -s "$work/base.settings" "$work/cand.settings" || {' 'true || {'; }
+
+case_other_file() {
+  echo '{}' >.opencode/package.json
+  commit
+  want 2 '.opencode/package.json: OpenCode may load this'
+}
+mutate_other_file() { printf '%s\t%s\n' 'else if (!same) print "refuse\t"' 'else if (0) print "refuse\t"'; }
+
+case_removed_agent() {
+  rm .opencode/agents/architect.md
+  commit
+  want 1 'agent architect is gone'
+}
+mutate_removed_agent() { printf '%s\t%s\n' 'can'\''t be compared"
+  status=1' 'can'\''t be compared"'; }
+
+case_uncommitted() {
+  rule worker shell 'gh *' allow
+  want 2 'uncommitted or untracked files'
+}
+mutate_uncommitted() { printf '%s\t%s\n' 'refuse "the candidate has uncommitted' ': "the candidate has uncommitted'; }
+
+# A rule that names this account's home folder matches nothing under a throwaway HOME.
+case_literal_home() {
+  local account
+  eval "account=~$(id -un)"
+  rule worker read "$account/.config/spectral-plane/*" allow
+  commit
+  want 1 '== worker: LOOSER ==' 'read ~/.config/spectral-plane/x  deny -> allow' 'today: deny read ~/.config/spectral-plane/*'
+}
+mutate_literal_home() { printf '%s\t%s\n' 'compare "$work/answers.account" "$account" |' 'true |'; }
+
+case_frontmatter_code() {
+  printf -- '---js\n{ permissions: [] }\n---\n' >.opencode/agents/helper.md
+  commit
+  want 2 'OpenCode would run as code'
+}
+mutate_frontmatter_code() { printf '%s\t%s\n' 'refuse "$side $f starts its front matter' ': "$side $f starts its front matter'; }
+
+case_control_character() {
+  printf '  - action: shell\n    resource: "x\\ny"\n    effect: allow\n' >"$edit"
+  awk -v f="$edit" 'NR > 1 && /^---$/ && !done { while ((getline l < f) > 0) print l; done = 1 } { print }' \
+    .opencode/agents/worker.md >"$edit.md" && cp "$edit.md" .opencode/agents/worker.md || broken
+  commit
+  want 2 'outside printable ASCII'
+}
+mutate_control_character() { printf '%s\t%s\n' 'refuse "an agent name or rule' ': "an agent name or rule'; }
+
+# The search over pairs of rules against trying every short text, on random rule lists.
+# Needs no OpenCode: it tests the check's own reading, which every run compares with it.
+case_search_brute_force() {
+  want 0 'search agrees with brute force'
+  tool_override=brute
+}
+mutate_search_brute_force() {
+  # The bug this case was written for: a digit in a pattern collided with the list of characters.
+  printf '%s\t%s\n' '!(d in listed)) { listed[d] = 1; chars[++nc] = d }' '!(d in chars)) { chars[d] = 1; chars[++nc] = d }'
+}
+brute() { # brute CHECK: for 150 random pairs of rule lists
+  sed -n "/^MODEL='\$/,/^}'\$/p" "$1" | sed "1s/^MODEL='//; \$s/'\$//" >model.awk
+  awk -v seed=1 '
+    function pick(s) { return substr(s, 1 + int(rand() * length(s)), 1) }
+    function pattern(   i, n, p) {
+      n = 1 + int(rand() * 4); p = ""
+      for (i = 0; i < n; i++) p = p pick("aa11 **?")
+      return p
+    }
+    function eff() { return rand() < 0.45 ? "deny" : rand() < 0.8 ? "allow" : "ask" }
+    BEGIN {
+      srand(seed)
+      for (t = 1; t <= 150; t++) {
+        file = "trial." t
+        n = 1 + int(rand() * 5)
+        for (i = 1; i <= n; i++) { r[i] = pattern(); e[i] = eff() }
+        for (i = 1; i <= n; i++) print "R\tbase\tw\tshell\t" r[i] "\t" e[i] >file
+        # The candidate: drop, change and add some.
+        for (i = 1; i <= n; i++) if (rand() < 0.8) print "R\tcand\tw\tshell\t" r[i] "\t" (rand() < 0.85 ? e[i] : eff()) >file
+        for (i = int(rand() * 3); i > 0; i--) print "R\tcand\tw\tshell\t" pattern() "\t" eff() >file
+        if (rand() < 0.5) {
+          p = "shell:" pattern()
+          print "P\tbase\t" p "\tdeny" >file
+          if (rand() < 0.7) print "P\tcand\t" p "\tdeny" >file
+        }
+        print "A\tw" >file
+        close(file)
+      }
+    }'
+  awk 'BEGIN { n = 1; s[1] = ""; for (i = 1; i <= n && length(s[i]) < 6; i++) for (c = 1; c <= 4; c++) s[++n] = s[i] substr("a1 z", c, 1)
+    for (i = 2; i <= n; i++) print "Q\tshell\t" s[i] }' >all
+  local t missed=0 found=0
+  for t in $(seq 1 150); do
+    awk -v mode=pairs -f model.awk "trial.$t" | awk -F '\t' '$1 == "shell" { print "Q\t" $1 "\t" $2 }' >witnesses
+    # Looser or stricter, with and without policies: which of the four exist.
+    for list in all witnesses; do
+      awk -v mode=eval -f model.awk "trial.$t" "$list" | awk -F '\t' '
+        BEGIN { r["deny"] = 0; r["ask"] = 1; r["allow"] = 2 }
+        r[$6] > r[$4] { k["looser-without"] } r[$6] < r[$4] { k["stricter-without"] }
+        r[$10] > r[$8] { k["looser-with"] } r[$10] < r[$8] { k["stricter-with"] }
+        END { for (x in k) print x }' | sort >"$list.kinds"
+    done
+    found=$((found + $(wc -l <all.kinds)))
+    [ -z "$(comm -23 all.kinds witnesses.kinds)" ] || { echo "trial $t: not found: $(comm -23 all.kinds witnesses.kinds)"; cat "trial.$t"; missed=1; }
+  done
+  echo "differences that exist: $found"
+  [ "$missed" -eq 0 ] && [ "$found" -gt 150 ] && echo "search agrees with brute force"
+}
+
+# --- run ------------------------------------------------------------------------
+
+# attempt NAME TOOL DIR: 0 if the check answered as the case wants.
+attempt() {
+  local name=$1 check=$2 dir=$3 got text rc rev='' run_env='' tool_override=''
+  result=$dir/result edit=$dir/edit
+  g clone -q "$base" "$dir/repo" || return 3
+  cd "$dir/repo" || return 3
+  want 99
+  "case_$name" || return 3
+  [ ! -e "$result.broken" ] || { echo "the case could not make its change" >"$dir/out"; return 1; }
+  if [ -n "$tool_override" ]; then
+    "$tool_override" "$check" >"$dir/out" 2>&1
+  else
+    # shellcheck disable=SC2086 # at most one word
+    (cd "$base" && env $run_env "$check" "$dir/repo" $rev) >"$dir/out" 2>&1
+  fi
+  got=$?
+  rc=0
+  [ "$got" = "$(cat "$result.status")" ] || rc=1
+  while IFS= read -r text; do
+    [ -z "$text" ] || grep -qF -- "$text" "$dir/out" || rc=1
+  done <"$result.want"
+  return "$rc"
+}
+
+one() { # one NAME: print PASS or FAIL lines for a case
+  local name=$1 started=$SECONDS dir=$tmp/$1 old new src
+  mkdir -p "$dir"
+  if (attempt "$name" "$tool" "$dir"); then
+    echo "ok   $name ($((SECONDS - started)) s)"
+  else
+    echo "FAIL $name: wanted status $(cat "$dir/result.status"), with:"
+    sed 's/^/       want: /' "$dir/result.want"
+    tail -30 "$dir/out" | sed 's/^/       /'
+  fi
+  [ "$mutants" -eq 1 ] && declare -F "mutate_$name" >/dev/null || return 0
+  # The copy finds experiments/T-0031 beside it, as the real one does.
+  mkdir -p "$dir/mutant/scripts" "$dir/m"
+  ln -s "$repo/experiments" "$dir/mutant/experiments"
+  src=$(cat "$tool")
+  while IFS= read -r -d '' old && IFS= read -r -d '' new; do
+    case $src in *"$old"*) ;; *) echo "FAIL $name: mutation does not apply: $old"; return 0 ;; esac
+    src=${src//"$old"/"$new"}
+  done < <("mutate_$name" | awk 'BEGIN { RS = "\001"; FS = "\t" } { sub(/\n$/, ""); printf "%s%c%s%c", $1, 0, $2, 0 }')
+  printf '%s\n' "$src" >"$dir/mutant/scripts/agent-rules-check"
+  chmod +x "$dir/mutant/scripts/agent-rules-check"
+  if (attempt "$name" "$dir/mutant/scripts/agent-rules-check" "$dir/m"); then
+    echo "FAIL $name: still passes with its detection removed"
+  else
+    echo "ok   $name fails without its detection: $(grep -m1 -E '^(REFUSED|agent-rules-check: [PFC])' "$dir/m/out" | cut -c 1-90)"
+  fi
+}
+
+names=$(declare -F | sed -n 's/^declare -f case_//p')
+jobs_max=${JOBS:-4}
+for name in $names; do
+  [ -z "$only" ] || case $only in *" $name "*) ;; *) continue ;; esac
+  while [ "$(jobs -rp | wc -l)" -ge "$jobs_max" ]; do wait -n; done
+  one "$name" >"$tmp/$name.log" 2>&1 &
+done
+wait
+cat "$tmp"/*.log
+failed=$(cat "$tmp"/*.log | grep -c '^FAIL')
+echo
+echo "agent-rules-check.live-check: $(cat "$tmp"/*.log | grep -c '^ok') ok, $failed failed, $SECONDS s"
+[ "$failed" -eq 0 ]

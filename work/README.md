@@ -124,6 +124,38 @@ Exit codes: 0 ok, 1 lint, contract-diff or review-gate violations, 2 usage error
 
 The test suite's final count is a number of checks (assertions), not of test cases.
 
+## How to update the marketplace
+
+Run this before taking anything from [ai-marketplace](https://github.com/Danwakeem/ai-marketplace): a first install, or a newer commit (R-0006 §9). `scripts/agent-rules-check` says whether every agent would still be at least as strict as ours. It doesn't judge the instructions' wording: read the text diff too.
+
+Needs OpenCode, Node 22.18+, `git`, `jq`, `curl` and bash 5. CI doesn't run it.
+
+1. Get the marketplace at the commit you want, in its own folder. Treat it as untrusted.
+2. Build the candidate in a scratch copy of this repository, never in the repository itself. The installer is the marketplace's code, so give it a throwaway `HOME`:
+
+   ```bash
+   M=<marketplace folder>; S=<new scratch folder>
+   git clone --no-hardlinks . "$S/copy" && mkdir -p "$S/home" "$S/copy/.engineering-team/agents"
+   # First install of an agent: add its layer as .engineering-team/agents/<agent>.md, and remove
+   # our hand-written .opencode/agents/<agent>.md (the installer won't overwrite it).
+   (cd "$S/copy" && env -i PATH="$PATH" HOME="$S/home" node "$M/scripts/install-agents.ts" \
+     install --scope project --harness opencode --agents architect --components agents)
+   # Later updates: the same command with only "update --scope project".
+   git -C "$S/copy" add -A
+   scripts/agent-rules-check "$S/copy" "$(git -C "$S/copy" write-tree)"
+   ```
+
+   Use `--components agents`: new skills or commands are refused, because the check can't judge them. [`experiments/T-0038/install-architect.sh`](../experiments/T-0038/install-architect.sh) does this for the architect, with the layer it needs at `990b7e2`.
+3. Read the result.
+   - `PASS` (exit 0): nothing is looser. The report still lists every rule that differs.
+   - `FAIL` (exit 1): each `LOOSER` line names the agent, a text that is now allowed or asked, and the rule that decides it. Tighten the project layer and run it again. A layer's rules apply last.
+   - `CANNOT JUDGE` (exit 2): the reason is printed. Don't work around it.
+4. Commit the generated files in a task branch as usual. Then check what would merge: `scripts/agent-rules-check --base origin/main .worktrees/T-NNNN`. Changes under `.opencode/` and `.engineering-team/` are merged by the founder.
+
+What it does: it reads the configuration from committed Git objects, asks a private OpenCode server (throwaway `HOME`, no model, nothing run) with and without tool policies, and searches every pair of rules for a text that got looser. It judges sessions started at the root and in each folder with its own configuration. It refuses what it can't read the way OpenCode would, such as symlinks, plugins, other settings, checkout attributes or changed skills. It says nothing about changes to scripts or instructions, which it lists as not judged or leaves to you.
+
+After changing the check or upgrading OpenCode, run its tests: `scripts/agent-rules-check.live-check` (about 3 minutes; `--mutants`, about 7, also shows that each case fails without the detection it tests).
+
 ## CI
 
 `scripts/ci-local` is the single definition of the checks. `.github/workflows/work-check.yml` runs `scripts/ci-local --no-merge` on every push and pull request, on `ubuntu-latest` only (FDN-008). The check name `work-check (ubuntu-latest)` is required on `main`: renaming the job or matrix blocks every merge. Steps:

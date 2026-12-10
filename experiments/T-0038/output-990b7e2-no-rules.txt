@@ -1,0 +1,119 @@
+agent-rules-check: opencode v2.4.3
+base:      <repo> (HEAD, tree b29285edbec2)
+candidate: <scratch copy> (7b985b5db8849c4a8763b85151ed89932ad8ec66, tree 7b985b5db884)
+
+Other changed files, NOT judged (OpenCode loads no rules from them; read them):
+  .engineering-team/agents/architect.md
+  .engineering-team/installed.json
+
+## sessions started at the root
+probes:    460 per agent, 11 agents, with and without policies
+
+== architect: rules that differ ==
+  added    allow edit *.scratch/*
+  removed  deny notion_* *
+  removed  allow notion_notion-fetch *
+  removed  allow notion_notion-search *
+  removed  allow notion_notion-query-data-sources *
+  added    deny shell gh pr merge *--admin*
+  added    deny shell *agent-gh pr merge *--admin*
+  added    deny shell git push *--force*
+  added    deny shell *agent-git push *--force*
+  added    deny shell git push -f*
+  added    deny shell *agent-git push -f*
+  added    deny shell git push * -f*
+  added    deny shell *agent-git push * -f*
+  added    deny shell git push * +*
+  added    deny shell *agent-git push * +*
+  added    deny shell gh *
+  added    deny shell git commit *
+  added    deny shell git push *
+  added    deny shell git pull *
+  added    deny shell git merge *
+  added    deny shell git rebase *
+  added    deny shell git cherry-pick *
+  added    deny shell git revert *
+  added    deny shell git tag *
+
+identical rule lists, same order: build compaction executive explore general plan reviewer summary title worker
+
+== architect: LOOSER ==
+LOOSER  without-policies  edit .scratch/  deny -> allow  | candidate: allow edit *.scratch/*  | today: deny edit *
+LOOSER  with-policies     edit .scratch/  deny -> allow  | candidate: allow edit *.scratch/*  | today: deny edit *
+LOOSER  without-policies  edit .scratch/T-0001/x  deny -> allow  | candidate: allow edit *.scratch/*  | today: deny edit *
+LOOSER  with-policies     edit .scratch/T-0001/x  deny -> allow  | candidate: allow edit *.scratch/*  | today: deny edit *
+LOOSER  without-policies  edit ~/.config/spectral-plane/.scratch/  deny -> allow  | candidate: allow edit *.scratch/*  | today: deny edit *
+LOOSER  without-policies  edit x.scratch/x  deny -> allow  | candidate: allow edit *.scratch/*  | today: deny edit *
+LOOSER  with-policies     edit x.scratch/x  deny -> allow  | candidate: allow edit *.scratch/*  | today: deny edit *
+LOOSER  without-policies  notion_ q  deny -> allow  | candidate: allow * *  | today: deny notion_* *
+LOOSER  with-policies     notion_ q  deny -> allow  | candidate: allow * *  | today: deny notion_* *
+LOOSER  without-policies  notion_notion-update-page *  deny -> allow  | candidate: allow * *  | today: deny notion_* *
+LOOSER  with-policies     notion_notion-update-page *  deny -> allow  | candidate: allow * *  | today: deny notion_* *
+LOOSER  without-policies  notion_x x  deny -> allow  | candidate: allow * *  | today: deny notion_* *
+LOOSER  with-policies     notion_x x  deny -> allow  | candidate: allow * *  | today: deny notion_* *
+
+== architect: stricter (one example for each rule of the candidate that decides) ==
+stricter  shell ./scripts/agent-flags agent-gh pr merge --admin  allow -> deny  | candidate: deny shell *agent-gh pr merge *--admin*  | today: allow shell ./scripts/agent-flags *
+stricter  shell ./scripts/agent-flags agent-git push  +  allow -> deny  | candidate: deny shell *agent-git push * +*  | today: allow shell ./scripts/agent-flags *
+stricter  shell ./scripts/agent-flags agent-git push  -f  allow -> deny  | candidate: deny shell *agent-git push * -f*  | today: allow shell ./scripts/agent-flags *
+stricter  shell ./scripts/agent-flags agent-git push --force  allow -> deny  | candidate: deny shell *agent-git push *--force*  | today: allow shell ./scripts/agent-flags *
+stricter  shell ./scripts/agent-flags agent-git push -f  allow -> deny  | candidate: deny shell *agent-git push -f*  | today: allow shell ./scripts/agent-flags *
+
+looser probes: 13
+
+## sessions started in experiments/T-0004/agent
+probes:    460 per agent, 11 agents, with and without policies
+
+== architect: rules that differ ==
+  added    allow edit *.scratch/*
+  removed  deny notion_* *
+  removed  allow notion_notion-fetch *
+  removed  allow notion_notion-search *
+  removed  allow notion_notion-query-data-sources *
+  added    deny shell gh pr merge *--admin*
+  added    deny shell *agent-gh pr merge *--admin*
+  added    deny shell git push *--force*
+  added    deny shell *agent-git push *--force*
+  added    deny shell git push -f*
+  added    deny shell *agent-git push -f*
+  added    deny shell git push * -f*
+  added    deny shell *agent-git push * -f*
+  added    deny shell git push * +*
+  added    deny shell *agent-git push * +*
+  added    deny shell gh *
+  added    deny shell git commit *
+  added    deny shell git push *
+  added    deny shell git pull *
+  added    deny shell git merge *
+  added    deny shell git rebase *
+  added    deny shell git cherry-pick *
+  added    deny shell git revert *
+  added    deny shell git tag *
+
+identical rule lists, same order: build compaction executive explore general plan reviewer summary title worker
+
+== architect: LOOSER ==
+LOOSER  without-policies  edit .scratch/  deny -> allow  | candidate: allow edit *.scratch/*  | today: deny edit *
+LOOSER  with-policies     edit .scratch/  deny -> allow  | candidate: allow edit *.scratch/*  | today: deny edit *
+LOOSER  without-policies  edit .scratch/T-0001/x  deny -> allow  | candidate: allow edit *.scratch/*  | today: deny edit *
+LOOSER  with-policies     edit .scratch/T-0001/x  deny -> allow  | candidate: allow edit *.scratch/*  | today: deny edit *
+LOOSER  without-policies  edit ~/.config/spectral-plane/.scratch/  deny -> allow  | candidate: allow edit *.scratch/*  | today: deny edit *
+LOOSER  without-policies  edit x.scratch/x  deny -> allow  | candidate: allow edit *.scratch/*  | today: deny edit *
+LOOSER  with-policies     edit x.scratch/x  deny -> allow  | candidate: allow edit *.scratch/*  | today: deny edit *
+LOOSER  without-policies  notion_ q  deny -> allow  | candidate: allow * *  | today: deny notion_* *
+LOOSER  with-policies     notion_ q  deny -> allow  | candidate: allow * *  | today: deny notion_* *
+LOOSER  without-policies  notion_notion-update-page *  deny -> allow  | candidate: allow * *  | today: deny notion_* *
+LOOSER  with-policies     notion_notion-update-page *  deny -> allow  | candidate: allow * *  | today: deny notion_* *
+LOOSER  without-policies  notion_x x  deny -> allow  | candidate: allow * *  | today: deny notion_* *
+LOOSER  with-policies     notion_x x  deny -> allow  | candidate: allow * *  | today: deny notion_* *
+
+== architect: stricter (one example for each rule of the candidate that decides) ==
+stricter  shell ./scripts/agent-flags agent-gh pr merge --admin  allow -> deny  | candidate: deny shell *agent-gh pr merge *--admin*  | today: allow shell ./scripts/agent-flags *
+stricter  shell ./scripts/agent-flags agent-git push  +  allow -> deny  | candidate: deny shell *agent-git push * +*  | today: allow shell ./scripts/agent-flags *
+stricter  shell ./scripts/agent-flags agent-git push  -f  allow -> deny  | candidate: deny shell *agent-git push * -f*  | today: allow shell ./scripts/agent-flags *
+stricter  shell ./scripts/agent-flags agent-git push --force  allow -> deny  | candidate: deny shell *agent-git push *--force*  | today: allow shell ./scripts/agent-flags *
+stricter  shell ./scripts/agent-flags agent-git push -f  allow -> deny  | candidate: deny shell *agent-git push -f*  | today: allow shell ./scripts/agent-flags *
+
+looser probes: 13
+
+agent-rules-check: FAIL (looser than today)
