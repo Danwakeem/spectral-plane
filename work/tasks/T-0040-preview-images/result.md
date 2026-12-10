@@ -13,6 +13,17 @@ An agent can add a PNG or JPEG to its page and get an address at `https://speck.
 - **Tooling:** `scripts/agent-artifact image ID FILE`. `scripts/smoke` waits for the new `robots.txt`, then adds an image to its own page and reads it back.
 - **Docs:** both Worker READMEs (what to add to a page, the rollback floor, the real preview check) and R-0003 (§1.1, §1.4, revision 6.10).
 
+## Review round 1
+
+The reviewer failed `8e2e75f` on two points. Both are fixed.
+
+- **C7, clean-up race.** An `e2e` image added while the clean-up ran lost its row and kept its file. After deleting the rows, the clean-up now also lists and deletes everything under `artifacts/<id>/images/` for each page it deleted. It lists after the rows are gone, when the foreign key stops any new image row for those pages. Test: `cleanup.test.ts`, "deletes the file of an e2e image added while the clean-up is running", which adds the image between the clean-up's read and its delete. It fails without the fix.
+- **C8, folded headers.** `header_matches` now fails unless every line of the response's headers is a status line, blank, or one whole `name: value` line without a stray CR. So one bad line fails whichever header is compared first, which on the viewer is the CSP. Tests: three malformed `Content-Type`s sent over a raw socket through the whole smoke, and the line rules against the function alone. Without the fix, 8 of those 9 fail (the ninth is the well-formed control).
+
+Also corrected, from the suggestions: the exit-3 list in `workers/api/README.md` now names `image`.
+
+What remains of C7: an upload that **fails** after the sweep (its page was deleted in between) can still leave a file, as any add that fails between the file write and the row insert can. If the sweep itself fails, the rows are already gone, so only a racing file would be left behind. The clean-up now makes one R2 list call for each expired `e2e` page.
+
 ## Acceptance criteria
 
 | # | Met by |
@@ -58,7 +69,7 @@ caffeinate -is scripts/ci-local --no-merge
 
 ## Test output
 
-`scripts/ci-local --no-merge` on macOS, exit 0 in 360 s:
+`scripts/ci-local --no-merge` on macOS before review round 1, exit 0 in 360 s (after the fixes: exit 0 in 337 s, 1448 and 48 Vitest tests, shell suites unchanged):
 
 ```text
 agent-artifact.test: 886 passed, 0 failed
@@ -96,6 +107,8 @@ Local, against 18736ab on the same machine:
 **The first CI run was too slow:** its two jobs took 8m00s and 9m06s, against about 6.5 to 7.5 minutes on recent `main` pushes, mostly because the smoke tests' extra CPU slowed the shell suites running beside them. Local CPU time of the smoke project (user + sys) was 439 s on base and 518 s at that commit.
 
 The fix is in `scripts/smoke`: `header_matches` now uses bash builtins instead of a subshell, `grep` and `tr` for every header of every viewer response. The rule is unchanged (exactly one header of that name, with exactly that value), and the existing header tests cover it. After it the smoke project takes **346 s CPU and 157 s wall** (583 tests), less than base. CI times for the final head are on the PR.
+
+After review round 1, the smoke project takes 369 s CPU and 164 s wall (592 tests), and the line check keeps to bash builtins.
 
 Also to keep it down: only one smoke test sends the 500,000-byte image (others use 64 bytes through `SMOKE_LOCAL_IMAGE_BYTES`, read in loopback mode only), and the forbidden-header matrix runs the `robots.txt` gate once, not three times.
 

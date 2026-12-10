@@ -84,6 +84,7 @@ it("deletes every version and file of a revised e2e artifact, each file once, an
 
   const deleted: string[] = [];
   const recording = {
+    list: (options: R2ListOptions) => env.ARTIFACTS.list(options),
     delete: async (keys: string[]) => {
       deleted.push(...keys);
       await env.ARTIFACTS.delete(keys);
@@ -159,4 +160,42 @@ it("deletes an expired e2e artifact's images, rows and files, and no image of an
     [1, 1],
   ]);
   expect((await env.ARTIFACTS.list({ prefix: `artifacts/${expired}/` })).objects).toEqual([]);
+});
+
+it("deletes the file of an e2e image added while the clean-up is running", async () => {
+  const expired = await publishAged("e2e", DAY_MS + 1);
+  const theirs = await publishAged("agent:test", 25 * 3_600_000);
+  const add = async (artifactId: string, label: string) => {
+    const result = await addPreviewImage(
+      { artifactId, imageBase64: "iVBORw0KGgo=" },
+      { principal: { label }, store: artifactStore(env), now: NOW, viewBase: new URL("https://view.invalid") },
+    );
+    if (!result.ok) throw new Error(result.error.message);
+  };
+  await add(theirs, "agent:test");
+  const files = async (artifactId: string) =>
+    (await env.ARTIFACTS.list({ prefix: `artifacts/${artifactId}/images/` })).objects.length;
+
+  // The add completes after the clean-up has read the files to delete, and before it deletes the rows.
+  let added = false;
+  const racing = {
+    list: (options: R2ListOptions) => env.ARTIFACTS.list(options),
+    delete: async (keys: string[]) => {
+      if (!added) {
+        added = true;
+        await add(expired, "e2e");
+        expect(await files(expired)).toBe(1);
+        expect(keys.filter((key) => key.includes("/images/") && key.includes(expired))).toEqual([]);
+      }
+      await env.ARTIFACTS.delete(keys);
+    },
+  } as unknown as R2Bucket;
+  await worker.scheduled(createScheduledController({ scheduledTime: NOW, cron: "17 3 * * *" }), {
+    ...env,
+    ARTIFACTS: racing,
+  });
+
+  expect(added).toBe(true);
+  expect(await files(expired)).toBe(0);
+  expect(await files(theirs)).toBe(1);
 });

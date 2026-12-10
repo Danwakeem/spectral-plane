@@ -90,6 +90,8 @@ async function proxy(target, mutate, answer = () => undefined) {
     const body = Buffer.from(await upstream.arrayBuffer()).toString(encoding);
     const reply = { status: upstream.status, headers: keep([...upstream.headers]), body };
     await mutate(reply, request);
+    // `wire` replaces the whole response, byte for byte: Node refuses to write a malformed header.
+    if (reply.wire) return request.socket.end(reply.wire, encoding);
     response.writeHead(reply.status, reply.headers).end(reply.body, encoding);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -1601,6 +1603,43 @@ describe("scripts/smoke adds an image to its own page and reads it back", () => 
     ["a HEAD of another type", view("HEAD", (r) => (r.headers["content-type"] = "text/plain")), "image: view HEAD: header content-type is missing or differs"],
   ])("fails on %s", async (_name, mutations, message) => {
     await expectFailure(mutations, `smoke: FAIL: ${message}`);
+  });
+
+  // On the wire, as only a raw socket can send it. Each puts something else into the image's Content-Type.
+  it.concurrent.each([
+    ["folded onto a second line", "image/png\r\n ; charset=text/html"],
+    ["folded with a tab", "image/png\r\n\ttext/html"],
+    ["broken by a bare CR", "image/\rpng"],
+  ])("fails on an image whose Content-Type is %s", async (_name, type) => {
+    const wire = (r, q) => {
+      if (!isView("GET")(q)) return;
+      const headers = Object.entries({ ...r.headers, "content-type": type, "content-length": r.body.length, connection: "close" });
+      r.wire = `HTTP/1.1 200 OK\r\n${headers.map(([name, value]) => `${name}: ${value}\r\n`).join("")}\r\n${r.body}`;
+    };
+    // One bad line spoils every header of the response, so the first one compared is what fails.
+    await expectFailure({ view: wire }, "smoke: FAIL: image: view: header content-security-policy is missing or differs");
+  });
+
+  const GOOD = "HTTP/1.1 100 Continue\r\n\r\nHTTP/2 200 \r\ncontent-type: image/png\r\nx-a:b\r\n\r\n";
+  it.concurrent.each([
+    ["two well-formed blocks", GOOD, "yes"],
+    ["a continuation of another header", GOOD.replace("x-a:b", "x-a:b\r\n c"), "no"],
+    ["a line without a colon", GOOD.replace("x-a:b", "junk"), "no"],
+    ["a space before the colon", GOOD.replace("x-a:b", "x-a : b"), "no"],
+    ["a CR inside another header", GOOD.replace("x-a:b", "x-a:b\rc"), "no"],
+    ["two CRs at a line end", GOOD.replace("image/png", "image/png\r"), "no"],
+  ])("judges the header lines of %s", async (_name, headers, verdict) => {
+    const dir = await mkdtemp(`${tmpdir()}/smoke-lines.`);
+    await writeFile(`${dir}/headers`, headers);
+    const script = `eval "$(sed -n '/^header_matches() {/,/^}$/p' "$1")"; tmp=$2; if header_matches 'content-type: image/png'; then echo yes; else echo no; fi`;
+    try {
+      const output = await new Promise((resolve, reject) =>
+        execFile("bash", ["-c", script, "_", path("../../../scripts/smoke"), dir], (error, stdout) => (error ? reject(error) : resolve(stdout))),
+      );
+      expect(output).toBe(`${verdict}\n`);
+    } finally {
+      await rm(dir, { recursive: true });
+    }
   });
 
   it.concurrent.each([
