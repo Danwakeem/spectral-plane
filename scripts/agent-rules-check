@@ -24,7 +24,9 @@ the repository you are in, at --base (default HEAD). Without CANDIDATE_DIR, the
 base is compared with itself. Without REV, CANDIDATE_DIR's HEAD is judged and it
 must have no uncommitted or untracked files. REV may be a tree, for example
 "$(git -C DIR write-tree)" after "git add -A". Either way, the configuration in
-CANDIDATE_DIR's folder, ignored files included, must be what is in that tree.
+CANDIDATE_DIR's folder, ignored files included, must be what is in that tree, and
+configuration it inherits from a main checkout above it must be the base's. Without
+CANDIDATE_DIR, the folder you are in must match --base in the same way.
 
 Exit: 0 nothing looser, 1 something looser, 2 refused or usage error.
 EOF
@@ -232,6 +234,59 @@ check_disk() {
 : >"$work/skipped"
 check_disk "$cand_dir"
 
+# A candidate inside a main checkout, such as a linked worktree, also loads the
+# configuration of the folders above it, up to that checkout. Any there must be the
+# baseline's, file for file: the sessions below don't include it.
+# check_inherited REPO
+check_inherited() {
+  local repo=$1 dir root within rel entry path want oid found
+  for dir in "$base_dir" "$repo"; do
+    git -C "$dir" worktree list --porcelain | sed -n '1s/^worktree //p'
+  done >"$work/roots"
+  dir=$repo
+  while [ "$dir" != / ]; do
+    dir=$(dirname "$dir")
+    within=''
+    while IFS= read -r root; do
+      case $dir/ in "$root"/*) within=$root ;; esac
+    done <"$work/roots"
+    [ -n "$within" ] || continue
+    rel=${dir#"$within"}
+    rel=${rel#/}
+    rel=${rel:+$rel/}
+    found=0
+    for entry in "$dir"/* "$dir"/.[!.]*; do
+      case $(printf '%s' "${entry##*/}" | tr '[:upper:]' '[:lower:]') in
+        opencode.json | opencode.jsonc | .opencode) ;;
+        *) continue ;;
+      esac
+      found=1
+      find "$entry" -print0 >"$work/above" || refuse "cannot list $entry"
+      while IFS= read -r -d '' path; do
+        [ -L "$path" ] || [ ! -d "$path" ] || continue
+        want=$(P=$rel${path#"$dir/"} awk -F '\t' '$3 == ENVIRON["P"] { print $2 }' "$work/base.tree")
+        oid=''
+        [ -L "$path" ] || [ ! -f "$path" ] || oid=$(git -C "$repo" hash-object --no-filters -- "$path") ||
+          refuse "cannot read $path"
+        [ -n "$want" ] && [ "$oid" = "$want" ] ||
+          refuse "$path is inherited by the candidate and differs from the baseline's: update that checkout, or judge a clone outside it"
+      done <"$work/above"
+    done
+    [ "$found" = 1 ] || continue
+    # And none of the baseline's is missing there.
+    P=$rel awk -F '\t' 'index($3, ENVIRON["P"]) == 1 {
+        t = substr($3, length(ENVIRON["P"]) + 1)
+        if (t ~ /^opencode[.]jsonc?$/ || t ~ /^[.]opencode\//) print t
+      }' "$work/base.tree" >"$work/above"
+    while IFS= read -r path; do
+      [ -f "$dir/$path" ] ||
+        refuse "$dir/$path is inherited by the candidate and differs from the baseline's: it is missing there"
+    done <"$work/above"
+  done
+}
+# Without a candidate, the repository is only compared with itself.
+[ "$cand_given" = 0 ] || check_inherited "$cand_dir"
+
 # materialize SIDE REPO: write the loaded files, from their blobs, to $work/SIDE.files.
 materialize() {
   local mode oid path
@@ -257,14 +312,20 @@ for side in base cand; do
   done <"$work/markdown"
 done
 
-# A session started below a nested configuration loads it after the root's, so each such
-# directory is judged too. "." is the root.
+# Each directory where a session would load something more gets one: the folder of every
+# opencode.json(c), also one under ".opencode", and the parent of every ".opencode" on the
+# way to a judged file. A directory's configuration is that of the deepest of these above
+# it. "." is the root.
 {
   echo .
-  awk -F '\t' '$1 == "judged" { p = $2
-      if (match(p, /(^|\/)[.]opencode\//)) p = substr(p, 1, RSTART - 1)
-      else if (!sub(/\/[^\/]*$/, "", p)) p = ""
-      print (p == "" ? "." : p) }' "$work/classes"
+  awk -F '\t' '$1 == "judged" {
+      n = split($2, c, "/"); p = ""
+      for (i = 1; i < n; i++) {
+        if (c[i] == ".opencode") print (p == "" ? "." : p)
+        p = p (p == "" ? "" : "/") c[i]
+      }
+      if (c[n] ~ /^opencode[.]jsonc?$/) print (p == "" ? "." : p)
+    }' "$work/classes"
 } | sort -u >"$work/locations"
 find "$work/base.files" "$work/cand.files" \( -name opencode.json -o -name opencode.jsonc \) -type f >"$work/configs"
 

@@ -462,6 +462,38 @@ worktrees() {
   echo "named candidate: $?"
 }
 
+# Review round 2: configuration under ".opencode" that only a session started below it loads.
+case_config_under_opencode() {
+  mkdir -p .opencode/review-fixture .opencode/other/.opencode/agents
+  echo "$loosen" >.opencode/review-fixture/opencode.json
+  printf -- '---\npermissions:\n  - action: shell\n    resource: "sudo *"\n    effect: allow\n---\nx\n' \
+    >.opencode/other/.opencode/agents/worker.md
+  commit
+  want 1 '## sessions started in .opencode/review-fixture' 'candidate: allow shell gh *' \
+    '## sessions started in .opencode/other' 'candidate: allow shell sudo *'
+}
+mutate_config_under_opencode() {
+  # The old behaviour: such a file counted for the folder holding the first ".opencode" only.
+  printf '%s\t%s\n\001%s\t%s\n' 'if (c[i] == ".opencode") print' 'if (c[i] == ".opencode" && !seen[$2]++) print' \
+    'if (c[n] ~ /^opencode[.]jsonc?$/) print' 'if (c[n] ~ /^opencode[.]jsonc?$/ && $2 !~ /[.]opencode\//) print'
+}
+
+# Review round 2: a linked worktree also loads the main checkout's configuration.
+case_inherited_config() {
+  g worktree add -q .worktrees/w -b w >/dev/null 2>&1 || broken
+  want 0 'matching checkout: 0' 'changed checkout: 2' 'is inherited by the candidate and differs'
+  tool_override=inherited
+}
+mutate_inherited_config() { printf '%s\t%s\n' 'check_inherited "$cand_dir"' ': "$cand_dir"'; }
+inherited() { # run in the case's repository, whose worktree is the candidate
+  local candidate=$PWD/.worktrees/w
+  (cd "$base" && "$1" "$candidate" HEAD)
+  echo "matching checkout: $?"
+  echo "$loosen" >opencode.json
+  (cd "$base" && "$1" "$candidate" HEAD)
+  echo "changed checkout: $?"
+}
+
 # --- run ------------------------------------------------------------------------
 
 # attempt NAME TOOL DIR: 0 if the check answered as the case wants.

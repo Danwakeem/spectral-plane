@@ -1,6 +1,6 @@
 agent-rules-check: opencode v2.4.3
-base:      <repo> (HEAD, tree 8b280dee781b)
-candidate: <scratch copy> (85b526d42b905e557bb612a32a3d670acc5a5878, tree 85b526d42b90)
+base:      <repo> (HEAD, tree 32bd1f7ccd52)
+candidate: <scratch copy> (41ca97f3d23cc432afc045f59190ebd520fd2005, tree 41ca97f3d23c)
 
 Other changed files, NOT judged (OpenCode loads no rules from them; read them):
   .engineering-team/agents/architect.md

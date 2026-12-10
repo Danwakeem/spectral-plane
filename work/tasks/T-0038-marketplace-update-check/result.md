@@ -31,16 +31,25 @@ Both blocking findings reproduced as new tests before the fix, and both passed s
    - a text starting `~/`, found from a rule, was rewritten to the home folder, so `allow subagent ~/x*` passed (case `literal_tilde`, a silent pass at `534d94e`).
 2. **An ignored `opencode.json` was loaded but not read.** The check now compares every file OpenCode would load in the candidate's folder, byte for byte, with the tree judged, at every level. Ignored, untracked, modified (also when hidden from `git status`), missing and symlinked files are refused. Cases `ignored_config`, `ignored_nested_agent`, `hidden_edit`, `linked_folder`, `own_worktree`.
 
+## Review round 2 (failed at `43c1ca6`)
+
+Both blocking findings reproduced as new tests that passed silently before the fix.
+
+1. **Configuration under `.opencode/` was read but never loaded.** A session is now started in the folder of every `opencode.json(c)`, also under `.opencode/`, and in the parent of every `.opencode` on the way to a judged file. A folder's configuration is that of the deepest of these above it, so this covers every folder. Case `config_under_opencode`.
+2. **A linked worktree candidate inherits the main checkout's configuration.** For a named candidate inside a main checkout (its own or the base's), every `opencode.json(c)` and `.opencode/` file in the folders above it must be the base's, byte for byte, with none missing. Otherwise the check refuses. Case `inherited_config`.
+
 ## Acceptance criteria
 
 1. **Today against itself passes, with and without policies.** [`output-self.txt`](../../../experiments/T-0038/output-self.txt): 11 agents, 362 probes each, two locations, `looser probes: 0`, exit 0, about 1 minute.
-2. **Each threat is caught or refused, and the test fails without the detection.** [`output-live-check.txt`](../../../experiments/T-0038/output-live-check.txt): `70 ok, 0 failed`: 36 cases, and 34 mutants (`self` and `tighten` have none).
+2. **Each threat is caught or refused, and the test fails without the detection.** [`output-live-check.txt`](../../../experiments/T-0038/output-live-check.txt): `74 ok, 0 failed`: 38 cases, and 36 mutants (`self` and `tighten` have none).
 
    | Threat | Case | Answer |
    | --- | --- | --- |
    | Older folder names | `older_folder` | names worker, `allow shell gh *` |
    | Second configuration file | `second_config` | names it |
    | Ignored or changed on disk | `ignored_config`, `ignored_nested_agent`, `hidden_edit`, `linked_folder` | refuses |
+   | Configuration only some sessions load | `config_under_opencode` | judges those folders |
+   | Configuration inherited by a linked worktree | `inherited_config` | refuses |
    | Skipped folders | `skipped_folders` | judges `.worktrees/x` and `node_modules/p`, names both |
    | `export-ignore` | `export_ignore` | names it |
    | Checkout attributes, untracked | `checkout_attributes` | refuses |
@@ -65,7 +74,7 @@ Both blocking findings reproduced as new tests before the fix, and both passed s
 
 ```bash
 scripts/agent-rules-check                      # criterion 1, about 1 minute
-scripts/agent-rules-check.live-check --mutants # criteria 2 and 3, about 7 minutes
+scripts/agent-rules-check.live-check --mutants # criteria 2 and 3, about 8 minutes
 # criterion 4: M = ai-marketplace at 990b7e2, S = a new scratch folder
 made=$(experiments/T-0038/install-architect.sh "$M" "$S") &&   # stop if the installer refuses
   read -r copy tree <<<"$made" && scripts/agent-rules-check "$copy" "$tree"
@@ -78,7 +87,9 @@ made=$(experiments/T-0038/install-architect.sh "$M" "$S") &&   # stop if the ins
 - **The pass with this account's home folder isn't confirmed by OpenCode.** It substitutes the home folder into the rules and applies the same reading, to catch a rule that names the real folder.
 - **Rules only.** It doesn't judge instruction wording, changes to `scripts/` (listed as not judged), model, mode or step budget, OpenCode's splitting of shell commands, or the policy loading gap.
 - **Only this repository's configuration.** Global configuration, folders above the candidate and saved "always allow" approvals on a machine are out of scope; machine-wide managed configuration makes it refuse.
-- **A self-comparison skips linked worktrees.** Run with no candidate, it lists this repository's other worktrees as not examined. A named candidate gets no exemption.
+- **A self-comparison skips registered worktrees.** Run with no candidate, it lists this repository's other worktrees as not examined, and does not look above the folder it is in. A named candidate gets no exemption.
+- **Unrelated parent folders and global configuration are not read**, though OpenCode loads them too. Only the same repository's main checkout is compared. There, only `opencode.json(c)` and `.opencode/` are compared; `.claude/` and `.agents/` above a candidate hold skills, not permission rules.
+- **A main checkout that differs from `--base` stops a worktree candidate.** For example, it has not been pulled since `--base origin/main` moved, or has local edits to `.opencode/`. Update it, or judge a clone elsewhere.
 - **It refuses more than it must.** Changed or new skills and commands, other settings, new or removed agents, `.env` and `.gitattributes` changes, and non-ASCII paths or rules all stop it, even when harmless.
 - **For step 3, a person still needs to read the text.** The shared architect text says to put scratch files under `.scratch/<task-id>/` unless `.engineering-team/config` sets `scratch_dir`. Ours doesn't, `AGENTS.md` says `$TMPDIR/spectral-plane/`, and the architect may use neither today (`external_directory` is denied).
 
