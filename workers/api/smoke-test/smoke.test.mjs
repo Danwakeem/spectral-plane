@@ -935,7 +935,7 @@ describe("scripts/smoke updates its page at the same link", () => {
     expect(seen.versions).toEqual([3, 2, 1]);
   });
 
-  it.concurrent("pauses between attempts, prints how many it took, and passes an unchecked first update", async () => {
+  it("pauses between attempts, prints how many it took, and passes an unchecked first update", async () => {
     const seen = refusing("update", Infinity);
     const { code, output } = await smokeAgainst(seen, { SMOKE_RETRY_SECONDS: "0.2" });
     expect(reviseLines(output)).toEqual(["smoke: revise: update: 5 attempts", OFF]);

@@ -445,6 +445,7 @@ unset GUARD_CODE
 for call in ci "run check" test "run test:browser"; do
   export NPM_FAIL=$call
   fails "npm $call failure" "7 node (npm ci, check, test)"
+  expect_out "ci-local: failed: npm $call" "npm $call failure: the silent command is named"
 done
 unset NPM_FAIL
 git rm --quiet scripts/deploy-guard
@@ -468,7 +469,7 @@ new_lanes() { # new_lanes GUARD_BODY SUITE_BODY: a product repo with those stubs
 {
   echo '#!/usr/bin/env bash'
   echo 'echo "$*" >>"$NPM_LOG"'
-  echo 'echo "npm output: $*"'
+  echo '[ -n "${NPM_QUIET-}" ] || echo "npm output: $*"'
   echo '[ "$*" != "${NPM_WAIT-none}" ] || read -r _ <"$GATE"'
   echo '[ "$*" != "${NPM_SIGNAL-none}" ] || echo go >"$GATE"'
   echo 'case $* in "${NPM_FAIL-none}"*) exit 1 ;; esac'
@@ -490,7 +491,10 @@ expect_clean "node lane last, passing"
 export NPM_FAIL="run test:browser"
 fails "node lane fails last" "$node_step"
 expect_out "npm output: run test:browser" "node lane fails last: its output is printed"
-unset NPM_FAIL NPM_WAIT
+export NPM_QUIET=1
+fails "silent node lane fails last" "$node_step"
+expect_out "ci-local: failed: npm run test:browser (exit 1)" "silent node lane fails last: named"
+unset NPM_FAIL NPM_WAIT NPM_QUIET
 
 # The shell lane finishes last: its suite waits for the Node lane's last call.
 export NPM_SIGNAL="run test:browser"

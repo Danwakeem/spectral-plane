@@ -291,7 +291,17 @@ node_checks() {
     echo "npm not found on PATH (install the Node.js version in .nvmrc)"
     return 1
   }
-  npm ci --ignore-scripts --no-audit --no-fund && npm run check && npm test && npm run test:browser
+  npm_step ci --ignore-scripts --no-audit --no-fund && npm_step run check && npm_step test &&
+    npm_step run test:browser
+}
+
+# npm_step ARGS...: npm, naming the command if it fails, as it may print nothing.
+npm_step() {
+  local status
+  npm "$@"
+  status=$?
+  [ "$status" -eq 0 ] || echo "ci-local: failed: npm $* (exit $status)"
+  return "$status"
 }
 
 # Step 7 is the longest, so it runs beside steps 2 to 6 instead of after them. Its
