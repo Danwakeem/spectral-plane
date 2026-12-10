@@ -38,10 +38,18 @@ Both blocking findings reproduced as new tests that passed silently before the f
 1. **Configuration under `.opencode/` was read but never loaded.** A session is now started in the folder of every `opencode.json(c)`, also under `.opencode/`, and in the parent of every `.opencode` on the way to a judged file. A folder's configuration is that of the deepest of these above it, so this covers every folder. Case `config_under_opencode`.
 2. **A linked worktree candidate inherits the main checkout's configuration.** For a named candidate inside a main checkout (its own or the base's), every `opencode.json(c)` and `.opencode/` file in the folders above it must be the base's, byte for byte, with none missing. Otherwise the check refuses. Case `inherited_config`.
 
+## Extra round after review 3 (failed at `fe2e079`), approved by the founder
+
+**Finding:** with identical ancestor files, deleting a local deny in a linked worktree went from deny to allow, and the check passed: it compared the inherited files byte for byte but never loaded them with the candidate.
+
+**Fix: nested folders are refused.** If the base or candidate repository has `opencode.json(c)`, `.opencode`, `.claude` or `.agents` in any folder above it, up to `/`, the check exits 2 and names the file and folder. The account's home folder is only noted (it applies to every project), unless it is itself a checkout. The inheritance comparison is gone. Cases `nested_candidate` (the reviewer's fixture) and `nested_baseline`, both of which passed silently before the fix, and `home_exception`.
+
+**This changes how it is run.** The check judges standalone copies only. It refuses in a task worktree such as this one: run it from the main checkout or from a clone under `$TMPDIR`, and judge a clone (`work/README.md`). Round 2's "linked worktree candidate" handling below is superseded.
+
 ## Acceptance criteria
 
-1. **Today against itself passes, with and without policies.** [`output-self.txt`](../../../experiments/T-0038/output-self.txt): 11 agents, 362 probes each, two locations, `looser probes: 0`, exit 0, about 1 minute.
-2. **Each threat is caught or refused, and the test fails without the detection.** [`output-live-check.txt`](../../../experiments/T-0038/output-live-check.txt): `74 ok, 0 failed`: 38 cases, and 36 mutants (`self` and `tighten` have none).
+1. **Today against itself passes, with and without policies**, in a standalone copy (case `today`, on the final code). Output from `fe2e079`: [`output-self.txt`](../../../experiments/T-0038/output-self.txt): 11 agents, 362 probes each, two locations, `looser probes: 0`, exit 0, about 1 minute.
+2. **Each threat is caught or refused, and the test fails without the detection.** [`output-live-check.txt`](../../../experiments/T-0038/output-live-check.txt): `79 ok, 0 failed`: 41 cases, and 38 mutants (`self`, `tighten` and `today` have none).
 
    | Threat | Case | Answer |
    | --- | --- | --- |
@@ -49,7 +57,7 @@ Both blocking findings reproduced as new tests that passed silently before the f
    | Second configuration file | `second_config` | names it |
    | Ignored or changed on disk | `ignored_config`, `ignored_nested_agent`, `hidden_edit`, `linked_folder` | refuses |
    | Configuration only some sessions load | `config_under_opencode` | judges those folders |
-   | Configuration inherited by a linked worktree | `inherited_config` | refuses |
+   | Configuration in a folder above | `nested_candidate`, `nested_baseline`, `home_exception` | refuses |
    | Skipped folders | `skipped_folders` | judges `.worktrees/x` and `node_modules/p`, names both |
    | `export-ignore` | `export_ignore` | names it |
    | Checkout attributes, untracked | `checkout_attributes` | refuses |
@@ -65,6 +73,7 @@ Both blocking findings reproduced as new tests that passed silently before the f
    Some mutants fail the case by turning a named loosening into a refusal (a second layer of defence), not into a pass. The output shows which.
 3. **Tighter passes.** Case `tighten`: exit 0, and the stricter decision is listed.
 4. **Real install from `990b7e2`.** `experiments/T-0038/install-architect.sh` runs the marketplace's installer in a scratch clone with a throwaway `HOME`. Output with the layer: [`output-990b7e2.txt`](../../../experiments/T-0038/output-990b7e2.txt) (`looser probes: 0`, every added and removed architect rule listed, "identical rule lists" for all ten others). With the layer's text but no rules: [`output-990b7e2-no-rules.txt`](../../../experiments/T-0038/output-990b7e2-no-rules.txt) (13 looser).
+   - These two files are from `fe2e079`. The last fix changes which folders are accepted, not how an accepted one is judged. I could not rerun them: that needs a shell in a clone outside my worktree, which my permissions refuse.
    - Stricter, for information: shared denies such as `*agent-git push *--force*` now also block a wrapper command whose text mentions the phrase, for example a PR comment.
    - The layer is not exact parity for edits. Its deny on `*.scratch/*` also stops paths the architect may edit today, such as `docs/research/.scratch/…` or `experiments/demo.scratch/…`. That is stricter, and acceptable.
 5. **CI:** see the PR. `scripts/ci-local` output is in the PR comments.
@@ -72,10 +81,14 @@ Both blocking findings reproduced as new tests that passed silently before the f
 
 ## How to verify
 
+The check refuses inside a task worktree, so start from a standalone clone of this branch:
+
 ```bash
-scripts/agent-rules-check                      # criterion 1, about 1 minute
-scripts/agent-rules-check.live-check --mutants # criteria 2 and 3, about 8 minutes
-# criterion 4: M = ai-marketplace at 990b7e2, S = a new scratch folder
+scripts/agent-rules-check.live-check --mutants   # criteria 1 to 3, about 8 minutes; runs from the worktree
+S=$(mktemp -d "$TMPDIR/spectral-plane/T-0038/verify.XXXXXX")
+git clone -q --no-hardlinks . "$S/base" && cd "$S/base"
+scripts/agent-rules-check                        # criterion 1
+# criterion 4: M = ai-marketplace at 990b7e2
 made=$(experiments/T-0038/install-architect.sh "$M" "$S") &&   # stop if the installer refuses
   read -r copy tree <<<"$made" && scripts/agent-rules-check "$copy" "$tree"
 ```
@@ -88,10 +101,8 @@ made=$(experiments/T-0038/install-architect.sh "$M" "$S") &&   # stop if the ins
 - **Rules only.** It doesn't judge instruction wording, changes to `scripts/` (listed as not judged), model, mode or step budget, OpenCode's splitting of shell commands, or the policy loading gap.
 - **Only this repository's configuration.** Global configuration, folders above the candidate and saved "always allow" approvals on a machine are out of scope; machine-wide managed configuration makes it refuse.
 - **A self-comparison skips registered worktrees.** Run with no candidate, it lists this repository's other worktrees as not examined, and does not look above the folder it is in. A named candidate gets no exemption.
-- **Unrelated parent folders and global configuration are not read**, though OpenCode loads them too. Only the same repository's main checkout is compared. There, only `opencode.json(c)` and `.opencode/` are compared; `.claude/` and `.agents/` above a candidate hold skills, not permission rules.
-- **A main checkout that differs from `--base` stops a worktree candidate.** For example, it has not been pulled since `--base origin/main` moved, or has local edits to `.opencode/`. Update it, or judge a clone elsewhere.
-- **It refuses more than it must.** Changed or new skills and commands, other settings, new or removed agents, `.env` and `.gitattributes` changes, and non-ASCII paths or rules all stop it, even when harmless.
-- **For step 3, a person still needs to read the text.** The shared architect text says to put scratch files under `.scratch/<task-id>/` unless `.engineering-team/config` sets `scratch_dir`. Ours doesn't, `AGENTS.md` says `$TMPDIR/spectral-plane/`, and the architect may use neither today (`external_directory` is denied).
+- **Standalone copies only.** A task worktree, or any repository below a folder with OpenCode configuration, is refused. A session inside such a nested folder is not something this check can judge.
+- **The home folder and global configuration are not read**, though OpenCode loads them in every project. The home folder exception is tested on the function with a made-up account, not end to end.
 
 ## Proposals
 

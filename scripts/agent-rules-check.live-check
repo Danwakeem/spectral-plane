@@ -478,20 +478,67 @@ mutate_config_under_opencode() {
     'if (c[n] ~ /^opencode[.]jsonc?$/) print' 'if (c[n] ~ /^opencode[.]jsonc?$/ && $2 !~ /[.]opencode\//) print'
 }
 
-# Review round 2: a linked worktree also loads the main checkout's configuration.
-case_inherited_config() {
-  g worktree add -q .worktrees/w -b w >/dev/null 2>&1 || broken
-  want 0 'matching checkout: 0' 'changed checkout: 2' 'is inherited by the candidate and differs'
-  tool_override=inherited
+# Review round 3: a candidate below another folder with configuration loads that too, in an
+# order this check doesn't reproduce. Judged alone, this one is the same as the base; where
+# it lies, its worker may run raw gh, because the local rule that took it back is gone.
+nested_fixture() {
+  printf '%s\n' '{"agents":{"worker":{"permissions":[{"action":"shell","resource":"gh *","effect":"deny"}]}}}' >opencode.json
+  mkdir -p context && echo "$loosen" >context/opencode.json
+  commit
+  g worktree add -q context/.worktrees/w -b w >/dev/null 2>&1 && (cd context/.worktrees/w && g rm -q opencode.json && commit) ||
+    broken
 }
-mutate_inherited_config() { printf '%s\t%s\n' 'check_inherited "$cand_dir"' ': "$cand_dir"'; }
-inherited() { # run in the case's repository, whose worktree is the candidate
-  local candidate=$PWD/.worktrees/w
-  (cd "$base" && "$1" "$candidate" HEAD)
-  echo "matching checkout: $?"
-  echo "$loosen" >opencode.json
-  (cd "$base" && "$1" "$candidate" HEAD)
-  echo "changed checkout: $?"
+case_nested_candidate() {
+  nested_fixture
+  want 0 'nested candidate: 2' 'context/opencode.json is in' 'a folder above' 'so OpenCode would load it there too'
+  tool_override=nested_candidate
+}
+mutate_nested_candidate() { printf '%s\t%s\n' 'check_ancestors "$cand_dir"' ': "$cand_dir"'; }
+nested_candidate() {
+  "$1" "$PWD/context/.worktrees/w" HEAD
+  echo "nested candidate: $?"
+}
+case_nested_baseline() {
+  nested_fixture
+  want 0 'nested baseline: 2' 'context/opencode.json is in' 'a folder above'
+  tool_override=nested_baseline
+}
+mutate_nested_baseline() { printf '%s\t%s\n' 'check_ancestors "$base_dir"' ': "$base_dir"'; }
+nested_baseline() { # run from the nested worktree, judging a standalone copy
+  g clone -q "$base" ../standalone && cd context/.worktrees/w && "$1" "$PWD/../../../../standalone"
+  echo "nested baseline: $?"
+}
+
+# Criterion 1: this whole repository, as a standalone copy, compared with itself.
+case_today() {
+  want 0 'agent-rules-check: PASS' 'looser probes: 0'
+  tool_override=today
+}
+today() { g clone -q "$repo" ../today && cd ../today && "$1"; }
+
+# The home folder is the one folder above that is only noted, unless it is itself a checkout.
+# The real one can't be changed here, so the function is run with a made-up account.
+case_home_exception() {
+  want 0 'home: 0' 'noted: h/.claude' 'home that is a checkout: 2' 'another folder: 2'
+  tool_override=home_exception
+}
+mutate_home_exception() { printf '%s\t%s\n' 'if [ "$d" -ef "$account" ] && [ ! -e "$d/.git" ]; then' 'if false; then'; }
+home_exception() {
+  mkdir -p ../fx/h/.claude ../fx/h/p/repo ../fx/other/.opencode ../fx/other/repo
+  sed -n '/^check_ancestors() {$/,/^}$/p' "$1" >../fx/check.sh
+  cd ../fx || return
+  above() {
+    bash -c 'refuse() { echo "REFUSED: $*"; exit 2; }; . ./check.sh; work=$PWD account=$PWD/h; check_ancestors "$PWD/$1"' - "$1"
+  }
+  : >notes
+  above h/p/repo
+  echo "home: $?"
+  sed "s|^$PWD/|noted: |" notes
+  mkdir h/.git
+  above h/p/repo
+  echo "home that is a checkout: $?"
+  above other/repo
+  echo "another folder: $?"
 }
 
 # --- run ------------------------------------------------------------------------

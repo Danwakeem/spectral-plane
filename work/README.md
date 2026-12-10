@@ -131,10 +131,10 @@ Run this before taking anything from [ai-marketplace](https://github.com/Danwake
 Needs OpenCode, Node 22.18+, `git`, `jq`, `curl` and bash 5. CI doesn't run it.
 
 1. Get the marketplace at the commit you want, in its own folder. Treat it as untrusted.
-2. Build the candidate in a scratch copy of this repository, never in the repository itself. The installer is the marketplace's code, so give it a throwaway `HOME`:
+2. Build the candidate in a scratch copy of this repository, never in the repository itself. Make `$S` outside any repository: `mkdir -p "$TMPDIR/spectral-plane/T-NNNN" && S=$(mktemp -d "$TMPDIR/spectral-plane/T-NNNN/rules.XXXXXX")`. Run these commands from the main checkout. The installer is the marketplace's code, so give it a throwaway `HOME`:
 
    ```bash
-   M=<marketplace folder>; S=<new scratch folder>
+   M=<marketplace folder>   # and S as made above
    git clone --no-hardlinks . "$S/copy" && mkdir -p "$S/home" "$S/copy/.engineering-team/agents"
    # First install of an agent: add its layer as .engineering-team/agents/<agent>.md, and remove
    # our hand-written .opencode/agents/<agent>.md (the installer won't overwrite it).
@@ -150,9 +150,16 @@ Needs OpenCode, Node 22.18+, `git`, `jq`, `curl` and bash 5. CI doesn't run it.
    - `PASS` (exit 0): nothing is looser. The report still lists every rule that differs.
    - `FAIL` (exit 1): each `LOOSER` line names the agent, a text that is now allowed or asked, and the rule that decides it. Tighten the project layer and run it again. A layer's rules apply last.
    - `CANNOT JUDGE` (exit 2): the reason is printed. Don't work around it.
-4. Commit the generated files in a task branch as usual. Then check what would merge: `scripts/agent-rules-check --base origin/main .worktrees/T-NNNN`. Changes under `.opencode/` and `.engineering-team/` are merged by the founder.
+4. Commit the generated files in a task branch as usual. Then check what would merge, in another copy outside any repository, from the **main checkout** (after `scripts/agent-git fetch origin`):
 
-What it does: it reads the configuration from committed Git objects, requires the candidate's folder to hold exactly that configuration at every level (an ignored `opencode.json` is refused too), asks a private OpenCode server (throwaway `HOME`, no model, nothing run) with and without tool policies, and searches every pair of rules for a text that got looser. It judges sessions started at the root and in each folder where more configuration loads, including folders under `.opencode/`. A candidate inside the main checkout (a task worktree) also inherits that checkout's `opencode.json(c)` and `.opencode/`: they must match `--base` exactly, so with `--base origin/main` update the main checkout first. It does not examine global configuration or other folders above the candidate. Run with no candidate, the folder you are in must still hold `--base`'s configuration; it skips this repository's other worktrees and lists them (name one to judge it), and does not look above. It refuses what it can't read the way OpenCode would, such as symlinks, plugins, other settings, checkout attributes or changed skills. It says nothing about changes to scripts or instructions, which it lists as not judged or leaves to you.
+   ```bash
+   git clone --no-hardlinks --branch <task branch> . "$S/merge"
+   scripts/agent-rules-check --base origin/main "$S/merge"
+   ```
+
+   Changes under `.opencode/` and `.engineering-team/` are merged by the founder.
+
+What it does: it reads the configuration from committed Git objects, requires the candidate's folder to hold exactly that configuration at every level (an ignored `opencode.json` is refused too), asks a private OpenCode server (throwaway `HOME`, no model, nothing run) with and without tool policies, and searches every pair of rules for a text that got looser. It judges sessions started at the root and in each folder where more configuration loads, including folders under `.opencode/`. It judges standalone copies only: if the base or candidate folder has `opencode.json(c)`, `.opencode`, `.claude` or `.agents` in any folder above it, it exits 2 and names the file, because OpenCode would load that too. So it refuses to run in, or judge, a task worktree. Your home folder and global configuration are noted or left out, not examined. Run with no candidate, the folder you are in must still hold `--base`'s configuration; it skips this repository's linked worktrees and lists them. It refuses what it can't read the way OpenCode would, such as symlinks, plugins, other settings, checkout attributes or changed skills. It says nothing about changes to scripts or instructions, which it lists as not judged or leaves to you.
 
 After changing the check or upgrading OpenCode, run its tests: `scripts/agent-rules-check.live-check` (about 3 minutes; `--mutants`, about 8, also shows that each case fails without the detection it tests).
 
