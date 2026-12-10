@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # How an agent finds, reads, updates, restores, takes down and puts back a
-# published page without ever seeing the publish key (R-0005 §10, Tasks C and D). A thin client of the /v1 routes in
+# published page, and gives it a preview picture, without ever seeing the publish
+# key (R-0005 §10, Tasks C, D and E). A thin client of the /v1 routes in
 # workers/api/README.md (AP-009); the key handling is shared with agent-publish.
 # The key never enters argv or any environment and is passed to curl on stdin,
 # only to the host below. No response body is printed: only fields checked for
 # their exact shape, and the API's error code and message, withheld if they
 # resemble the key. A change is sent once: it is never retried. The API validates
-# the title and HTML. Needs cat, cmp, curl, env, find, grep, jq, ln, mktemp, od, rm,
-# sed, tr and wc.
+# the title, HTML and image. Needs awk, cat, cmp, curl, env, find, grep, jq, ln,
+# mktemp, od, rm, sed, tr and wc.
 # shellcheck disable=SC2016 # jq programs and a literal `show` are not shell expansions
 set +xv # never trace a line that holds the key, even under 'bash -x'
 set +a
@@ -42,6 +43,7 @@ Usage:
   agent-artifact restore ID --base N --from M
   agent-artifact take-down ID
   agent-artifact put-back ID --takedown N
+  agent-artifact image ID FILE
 
 show     prints the page's ID, title, current version, whether its link is live,
          the latest take-down (its number, who and when) and its versions (newest
@@ -60,6 +62,11 @@ take-down  hides the page: its link then answers exactly like one that never
 put-back undoes take-down N. It works only while N is the page's latest take-down:
          if someone took the page down again since, nothing changes and the exit
          code is 1. Running it again with the latest number works again.
+image    adds FILE (a PNG or JPEG of at most 500,000 bytes) as a preview picture
+          of the page and prints its address. It doesn't change the page: update it
+          next, naming the address in <meta property="og:image">. The file is served
+          exactly as it is, so don't use a photo with location data in it. Every run
+          adds a new image.
 update and restore print the saved version, the current version and whether the
 link is live, and nothing from the page. The publish key is read from
 ~/.config/spectral-plane/publish-key (64 lowercase hex characters, mode 0600).
@@ -68,7 +75,8 @@ Exit codes: 0 done, 1 refused: this request changed nothing, 2 usage error,
 3 the outcome of update, restore or put-back is unknown: run the same command
 again; if it is refused, run `show` to see whether the first one was saved. After
 an unknown take-down: take the page down again and use the number the new answer
-gives (the first one may or may not have been made).
+gives (the first one may or may not have been made). After an unknown image: run
+the same command again (an unused image left behind does no harm).
 EOF
 }
 
@@ -77,7 +85,7 @@ usage_error() {
   exit 2
 }
 
-for tool in cat cmp curl env find grep jq ln mktemp od rm sed tr wc; do
+for tool in awk cat cmp curl env find grep jq ln mktemp od rm sed tr wc; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool not found"
 done
 
@@ -99,6 +107,11 @@ case $command in
     [ $# -eq 3 ] || usage_error
     id=$1 version=$2 output=$3
     [[ $id =~ $ID_FORMAT ]] && [[ $version =~ $NUMBER ]] && [ -n "$output" ] || usage_error
+    ;;
+  image)
+    [ $# -eq 2 ] || usage_error
+    id=$1 file=$2
+    [[ $id =~ $ID_FORMAT ]] && [ -n "$file" ] || usage_error
     ;;
   take-down)
     [ $# -eq 1 ] || usage_error
@@ -165,7 +178,10 @@ trap 'exit 143' TERM
 
 unknown() {
   echo "agent-artifact: $1" >&2
-  if [ "$command" = take-down ]; then
+  if [ "$command" = image ]; then
+    echo "agent-artifact: the outcome is unknown: the image may have been added. Not retried." >&2
+    echo 'agent-artifact: run the same command again; it adds a new image, and an unused one does no harm.' >&2
+  elif [ "$command" = take-down ]; then
     echo "agent-artifact: the outcome is unknown: the page may have been taken down. Not retried." >&2
     echo 'agent-artifact: take the page down again, and use the number the new answer gives. Every take-down has its own number, so do not guess one; `show` tells the latest.' >&2
   else
@@ -371,6 +387,73 @@ change() {
   exit 0
 }
 
+# check_image FILE: refuses FILE if it is a credential or too large to be an image.
+check_image() {
+  local bytes
+  refuse_credential "$1"
+  bytes=$(wc -c <"$1" | tr -d ' ') || die "cannot read FILE"
+  [ "$bytes" -le 500000 ] || die "refused: FILE is larger than 500,000 bytes"
+}
+
+# add_image: one request, sent once. The API judges the type and the size.
+add_image() {
+  local +x key='' status='' rc=0 body='' content='' fields='' url=''
+  load_key
+  case $file in
+    /dev/* | /proc/*) die "refused: FILE must be a regular file, not under /dev or /proc" ;;
+  esac
+  [ -f "$file" ] && [ -r "$file" ] || die "not a readable regular file: $file"
+  # Judged before it is copied, and the copy again; FILE is read once after that.
+  check_image "$file"
+  cat <"$file" >"$work/page" || die "cannot copy FILE"
+  check_image "$work/page"
+  # Bytes, not characters: some tools refuse a picture's bytes in a UTF-8 locale,
+  # and a check that could not run must not pass. (A NUL could only hide the key
+  # by splitting it.)
+  local LC_ALL=C
+  content=$(LC_ALL=C tr -d '\0' <"$work/page") || die "cannot read FILE"
+  [[ $content != *"$key"* ]] || die "refused: FILE contains the publish key"
+  content=''
+  # Base64 of the bytes: jq would replace those that are not UTF-8, and the
+  # base64 command is not POSIX.
+  od -An -v -tu1 <"$work/page" | awk '
+    function d(i) { return substr("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", i + 1, 1) }
+    BEGIN { printf "{\"imageBase64\":\"" }
+    {
+      for (i = 1; i <= NF; i++) {
+        n = n * 256 + $i
+        if (++held == 3) {
+          printf "%s%s%s%s", d(int(n / 262144)), d(int(n / 4096) % 64), d(int(n / 64) % 64), d(n % 64)
+          n = 0
+          held = 0
+        }
+      }
+    }
+    END {
+      if (held == 1) printf "%s%s==", d(int(n / 4)), d((n % 4) * 16)
+      if (held == 2) printf "%s%s%s=", d(int(n / 1024)), d(int(n / 16) % 64), d((n % 16) * 4)
+      printf "\"}"
+    }' >"$work/request" || die "cannot build the request"
+
+  request POST "$API/$id/images" "$work/request"
+  [ "$rc" -eq 0 ] || unknown "request failed (curl exit $rc, HTTP $status)"
+  if [[ $status =~ ^4[0-9][0-9]$ ]]; then refusal "not added"; fi
+  [ "$status" = 201 ] || unknown "the API answered HTTP $status (redirects are not followed)"
+  # Exactly this one field, once and not nested, and exactly an image address.
+  fields=$(printf '%s' "$body" | jq -c --stream . 2>/dev/null |
+    jq -s 'all(.[]; (.[0] | length) == 1) and ([.[] | select(length == 2) | .[0][0]] == ["imageUrl"])' 2>/dev/null) || fields=''
+  [ "$fields" = true ] || unknown "the API answered HTTP 201 without a usable answer"
+  url=$(printf '%s' "$body" | jq -rs '
+    select(length == 1) | .[0] | select(type == "object") | .imageUrl
+    | select(type == "string" and test("\\Ahttps://speck\\.page/i/[0-9a-hjkmnp-tv-z]{26}\\z"))' 2>/dev/null) || url=''
+  [ -n "$url" ] || unknown "the API answered HTTP 201 without a usable answer"
+  ! mentions_key "$url" || unknown "the API answered HTTP 201 with an address that resembles the publish key"
+  # It is added: a failure to print must not turn into exit 1.
+  trap '' PIPE
+  { printf 'image: %s\n' "$url"; } 2>/dev/null
+  exit 0
+}
+
 # hide: take-down and put-back. One request, sent once. The answer must be exactly
 # {artifactId, takedownId}, with this page's ID and, for put-back, this take-down's
 # number; anything else is an unknown outcome, never a success.
@@ -421,4 +504,5 @@ case $command in
   read) read_version ;;
   update | restore) change ;;
   take-down | put-back) hide ;;
+  image) add_image ;;
 esac

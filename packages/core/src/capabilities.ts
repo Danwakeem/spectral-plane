@@ -2,11 +2,14 @@ import type { AgentPrincipal } from "./auth";
 import { newLinkId, sha256Hex, uuidv7 } from "./ids";
 import { shareMetadataRefusal } from "./share-metadata";
 import { SDK_DECODE_ROUNDS, SDK_VERSIONS, sdkRefusal } from "./sdk";
-import type { ArtifactRecord, ArtifactStore } from "./store";
+import type { ArtifactRecord, ArtifactStore, ImageType } from "./store";
 
 export const MAX_HTML_BYTES = 1_048_576;
 export const MAX_TITLE_CODE_POINTS = 200;
 export const MAX_LISTED_VERSIONS = 100;
+export const MAX_IMAGE_BYTES = 500_000;
+/** The length of MAX_IMAGE_BYTES in padded base64: anything longer is too large. */
+const MAX_IMAGE_BASE64 = 4 * Math.ceil(MAX_IMAGE_BYTES / 3);
 
 export type ErrorCode = "unauthorized" | "invalid_request" | "too_large" | "not_found" | "conflict";
 export interface CapabilityError {
@@ -48,12 +51,22 @@ export interface TakenDown {
   /** The number of the take-down this request made, or undid. */
   takedownId: number;
 }
+export interface AddedImage {
+  /** Returned here and nowhere else; only its id's hash is stored. */
+  imageUrl: string;
+}
 export interface ArtifactContent {
   artifactId: string;
   version: number;
   title: string;
   html: string;
 }
+
+/** What a file of each accepted type starts with. SVG can hold scripts, so it is not one. */
+const IMAGE_SIGNATURES: [ImageType, number[]][] = [
+  ["image/png", [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]],
+  ["image/jpeg", [0xff, 0xd8, 0xff]],
+];
 
 /** The link ids newLinkId() mints: 26 lowercase Crockford base32 characters. */
 const LINK_ID = /^[0-9a-hjkmnp-tv-z]{26}$/;
@@ -353,6 +366,73 @@ export async function putBackArtifact(input: unknown, ctx: ReviseContext): Promi
         "that is not the latest take-down of this page, so nothing was changed. Run get_artifact to see the latest " +
           "one, and put back that one if you mean to.",
       );
+}
+
+/**
+ * The bytes and type of an image, or why they are refused. The type comes from the
+ * bytes only. Base64 is the standard alphabet, padded, without whitespace.
+ */
+function imageOf(text: unknown): Result<{ bytes: Uint8Array; contentType: ImageType }> {
+  const notBase64 = () => fail("invalid_request", "imageBase64 must be a PNG or JPEG file as padded base64");
+  const tooBig = () => fail("too_large", `the image must be at most ${MAX_IMAGE_BYTES} bytes`);
+  if (typeof text !== "string" || text === "") return notBase64();
+  // Before decoding, so that a huge string costs nothing.
+  if (text.length > MAX_IMAGE_BASE64) return tooBig();
+  // The decoder skips whitespace, which would let one file be written many ways.
+  if (/\s/.test(text)) return notBase64();
+  let bytes: Uint8Array;
+  try {
+    // Native in workerd and Node, but not yet in the ES2024 types. A loop over atob costs far more CPU.
+    const decoder = Uint8Array as unknown as {
+      fromBase64(text: string, options: { lastChunkHandling: "strict" }): Uint8Array;
+    };
+    bytes = decoder.fromBase64(text, { lastChunkHandling: "strict" });
+  } catch {
+    return notBase64();
+  }
+  if (bytes.byteLength > MAX_IMAGE_BYTES) return tooBig();
+  const contentType = IMAGE_SIGNATURES.find(([, start]) => start.every((byte, i) => bytes[i] === byte))?.[0];
+  return contentType
+    ? { ok: true, value: { bytes, contentType } }
+    : fail("invalid_request", "the image must be a PNG or JPEG file; the type is read from its bytes");
+}
+
+/**
+ * Stores a preview picture for an artifact (R-0005 §7) and returns its address, for
+ * the page's og:image. The page itself is not touched. Every call makes a new image.
+ */
+export async function addPreviewImage(input: unknown, ctx: PublishContext): Promise<Result<AddedImage>> {
+  if (!ctx.principal) return unauthorized();
+  const artifactId = field(input, "artifactId");
+  if (typeof artifactId !== "string") return fail("invalid_request", "artifactId must be a string");
+  const image = imageOf(field(input, "imageBase64"));
+  if (!image.ok) return image;
+  if (!(await actableState(artifactId, ctx))) return noSuchArtifact();
+
+  const imageId = newLinkId();
+  await ctx.store.addImage({
+    idHash: await sha256Hex(imageId),
+    artifactId,
+    ...image.value,
+    sha256: await sha256Hex(image.value.bytes),
+    createdAt: ctx.now.toISOString(),
+    createdBy: ctx.principal.label,
+  });
+  return { ok: true, value: { imageUrl: new URL(`/i/${imageId}`, ctx.viewBase).href } };
+}
+
+/**
+ * Reads an image by its id. Holding the id is the authorization. Malformed and
+ * unknown ids, and images of a page that is taken down, are one answer.
+ */
+export async function viewImage(
+  input: unknown,
+  ctx: Pick<Context, "store">,
+): Promise<Result<{ contentType: string; bytes: Uint8Array }>> {
+  const imageId = field(input, "imageId");
+  const image =
+    typeof imageId === "string" && LINK_ID.test(imageId) ? await ctx.store.readImage(await sha256Hex(imageId)) : null;
+  return image ? { ok: true, value: image } : fail("not_found", "no such image");
 }
 
 /**

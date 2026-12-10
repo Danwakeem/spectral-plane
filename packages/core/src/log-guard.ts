@@ -30,11 +30,11 @@ for (let on: object | null = console; on && on !== Object.prototype; on = Object
   }
 }
 
-export type LogEvent = "publish" | "revise" | "take_down" | "put_back" | "error";
+export type LogEvent = "publish" | "revise" | "take_down" | "put_back" | "image" | "error";
 /** Where a failure was caught. Chosen by the call site, never read from the error. */
 export type ErrorClass = "api_request" | "view_request" | "view_resolve";
 /** Every flag the code reads, so that a flag's name can be logged. */
-export type FlagKey = "spectral-example" | "spectral-revise";
+export type FlagKey = "spectral-example" | "spectral-revise" | "spectral-preview-images";
 /** Why PostHog gave no complete answer. */
 export type FlagFailure = "timeout" | "network" | "status" | "quota" | "errors" | "malformed" | "missing";
 
@@ -57,7 +57,7 @@ export function writeRecord(record: unknown): void {
     if (keys[i] !== "event" && keys[i] !== second && keys[i] !== third) return;
   }
   if (event === "flag") {
-    if (flag !== "spectral-example" && flag !== "spectral-revise") return;
+    if (flag !== "spectral-example" && flag !== "spectral-revise" && flag !== "spectral-preview-images") return;
     if (
       reason !== "timeout" && reason !== "network" && reason !== "status" && reason !== "quota" &&
       reason !== "errors" && reason !== "malformed" && reason !== "missing"
@@ -66,7 +66,8 @@ export function writeRecord(record: unknown): void {
     return;
   }
   if (
-    event !== "publish" && event !== "revise" && event !== "take_down" && event !== "put_back" && event !== "error"
+    event !== "publish" && event !== "revise" && event !== "take_down" && event !== "put_back" &&
+    event !== "image" && event !== "error"
   ) return;
   if (typeof status !== "number" || !isInteger(status) || status < 100 || status > 599) return;
   let line = '{"event":"' + event + '","status":' + status;

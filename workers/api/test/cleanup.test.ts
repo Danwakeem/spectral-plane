@@ -1,5 +1,5 @@
 import { createScheduledController } from "cloudflare:test";
-import { publishArtifact, reviseArtifact, takeDownArtifact } from "@spectral/core";
+import { addPreviewImage, publishArtifact, reviseArtifact, takeDownArtifact } from "@spectral/core";
 import { beforeAll, expect, it } from "vitest";
 import worker from "../src/index";
 import { artifactStore } from "../src/store";
@@ -124,4 +124,39 @@ it("deletes an expired e2e artifact together with its take-downs, and keeps ever
   expect([await takedowns(recent), await takedowns(theirs)]).toEqual(kept);
   const left = await env.DB.prepare("SELECT id FROM artifacts WHERE id IN (?, ?, ?)").bind(expired, recent, theirs).all();
   expect(left.results.map((r) => r.id).sort()).toEqual([recent, theirs].sort());
+});
+
+it("deletes an expired e2e artifact's images, rows and files, and no image of anyone else's", async () => {
+  const expired = await publishAged("e2e", DAY_MS + 1);
+  const recent = await publishAged("e2e", 0);
+  const theirs = await publishAged("agent:test", 25 * 3_600_000);
+  const add = async (artifactId: string, label: string) => {
+    const result = await addPreviewImage(
+      { artifactId, imageBase64: "iVBORw0KGgo=" },
+      { principal: { label }, store: artifactStore(env), now: NOW, viewBase: new URL("https://view.invalid") },
+    );
+    if (!result.ok) throw new Error(result.error.message);
+  };
+  await add(expired, "e2e");
+  await add(expired, "e2e");
+  await add(recent, "e2e");
+  await add(theirs, "agent:test");
+  const images = async (artifactId: string) => [
+    (await env.DB.prepare("SELECT * FROM images WHERE artifact_id = ?").bind(artifactId).all()).results.length,
+    (await env.ARTIFACTS.list({ prefix: `artifacts/${artifactId}/images/` })).objects.length,
+  ];
+  expect([await images(expired), await images(recent), await images(theirs)]).toEqual([
+    [2, 2],
+    [1, 1],
+    [1, 1],
+  ]);
+
+  await worker.scheduled(createScheduledController({ scheduledTime: NOW, cron: "17 3 * * *" }), env);
+
+  expect([await images(expired), await images(recent), await images(theirs)]).toEqual([
+    [0, 0],
+    [1, 1],
+    [1, 1],
+  ]);
+  expect((await env.ARTIFACTS.list({ prefix: `artifacts/${expired}/` })).objects).toEqual([]);
 });

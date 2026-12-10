@@ -5,7 +5,14 @@
 // The viewer's and the clean-up's queries were still these at c777525, the code
 // in production before revising, which a rollback of that deploy would restore.
 import { applyD1Migrations } from "cloudflare:test";
-import { publishArtifact, reviseArtifact, sha256Hex, takeDownArtifact, type PublishContext } from "@spectral/core";
+import {
+  addPreviewImage,
+  publishArtifact,
+  reviseArtifact,
+  sha256Hex,
+  takeDownArtifact,
+  type PublishContext,
+} from "@spectral/core";
 import { beforeAll, describe, expect, it } from "vitest";
 import { artifactStore } from "../src/store";
 import { call, env, headers, KEY, linkIdOf, META, tool } from "./helpers";
@@ -63,6 +70,7 @@ describe("migration 0002", () => {
       "0001_init.sql",
       "0002_version_title.sql",
       "0003_takedowns.sql",
+      "0004_images.sql",
     ]);
     expect(after).toEqual([...before, { name: "title", notnull: 0, dflt_value: null }]);
   });
@@ -257,5 +265,44 @@ describe("the code from before take-downs, on pages that were taken down", () =>
   it("depends on the database enforcing foreign keys: a take-down of no artifact cannot be stored", async () => {
     const insert = env.DB.prepare("INSERT INTO takedowns (artifact_id, created_at, created_by) VALUES (?, ?, ?)");
     await expect(insert.bind("01890000-0000-7000-8000-00000000ffff", AT, "x").run()).rejects.toThrow();
+  });
+});
+
+// The code in production before preview images (T-0040), and increment 1's, must still
+// clean up once pages have images. Their statements are those of src/cleanup.ts at commit
+// 18736ab and at b3b9bc8, and must not follow later changes. Neither names `images`: the
+// rows go by the cascade, and the files stay, which is accepted (R-0005 §7.3).
+describe("the clean-ups from before images, on pages that have them", () => {
+  it.each([
+    ["production's", `SELECT DISTINCT r2_key FROM versions WHERE artifact_id IN (${EXPIRED})`],
+    ["increment 1's", `SELECT r2_key FROM versions WHERE artifact_id IN (${EXPIRED})`],
+  ])("%s deletes an e2e page with an image, and keeps everyone else's page and image", async (_name, select) => {
+    const made = async (label: string) => {
+      const ctx = { principal: { label }, store: artifactStore(env), now: new Date(AT), viewBase: new URL("https://view.invalid") };
+      const published = await publishArtifact({ title: "t", html: `${META}<p>${label}</p>` }, ctx);
+      if (!published.ok) throw new Error(published.error.message);
+      const { artifactId } = published.value;
+      const added = await addPreviewImage({ artifactId, imageBase64: "iVBORw0KGgo=" }, ctx);
+      if (!added.ok) throw new Error(added.error.message);
+      return artifactId;
+    };
+    const mine = await made("agent:test");
+    const e2e = await made("e2e");
+    const rows = async (table: string, artifactId: string) =>
+      env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE artifact_id = ?`).bind(artifactId).first<number>("n");
+
+    const cutoff = "2026-06-01T00:00:00.000Z";
+    const keys = await env.DB.prepare(select).bind(cutoff).all<{ r2_key: string }>();
+    expect(keys.results.filter((k) => k.r2_key.includes("/images/"))).toEqual([]);
+    await env.ARTIFACTS.delete(keys.results.map((k) => k.r2_key));
+    await env.DB.batch([
+      env.DB.prepare(`DELETE FROM links WHERE artifact_id IN (${EXPIRED})`).bind(cutoff),
+      env.DB.prepare(`DELETE FROM versions WHERE artifact_id IN (${EXPIRED})`).bind(cutoff),
+      env.DB.prepare("DELETE FROM artifacts WHERE created_by = 'e2e' AND created_at < ?").bind(cutoff),
+    ]);
+
+    expect(await env.DB.prepare(OLD.find).bind(e2e).first()).toBeNull();
+    expect([await rows("images", e2e), await rows("images", mine), await rows("versions", mine)]).toEqual([0, 1, 1]);
+    expect((await env.ARTIFACTS.list({ prefix: `artifacts/${mine}/` })).objects).toHaveLength(2);
   });
 });

@@ -1,7 +1,7 @@
 ---
 id: T-0040
 title: Let an agent add a preview picture to a published page, served at speck.page/i/
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

@@ -18,8 +18,8 @@ beforeAll(async () => {
 });
 afterAll(() => workers?.dispose());
 
-/** Stands in for PostHog: `enabled(distinctId)` decides spectral-example, `revise` spectral-revise. */
-function posthog(enabled, seen = [], revise = () => true) {
+/** Stands in for PostHog: `enabled(distinctId)` decides spectral-example, `revise` spectral-revise, `images` spectral-preview-images. */
+function posthog(enabled, seen = [], revise = () => true, images = () => true) {
   return async (request) => {
     const body = await request.json();
     seen.push({ url: request.url, headers: [...request.headers.keys()].sort(), body });
@@ -27,6 +27,7 @@ function posthog(enabled, seen = [], revise = () => true) {
       flags: {
         "spectral-example": { enabled: enabled(body.distinct_id) },
         "spectral-revise": { enabled: revise(body.distinct_id) },
+        "spectral-preview-images": { enabled: images(body.distinct_id) },
       },
       errorsWhileComputingFlags: false,
     });
@@ -56,6 +57,8 @@ function smoke(urls, env = {}) {
           SMOKE_LOCAL_VIEW_URL: urls.view,
           SMOKE_LOCAL_VERSION: VERSION,
           SMOKE_RETRY_SECONDS: "0",
+          // The largest-image step runs at its real size in one test only (CI time).
+          SMOKE_LOCAL_IMAGE_BYTES: "64",
           ...env,
         },
       },
@@ -82,9 +85,12 @@ async function proxy(target, mutate, answer = () => undefined) {
       headers: keep(Object.entries(request.headers)),
       body: chunks.length ? Buffer.concat(chunks) : undefined,
     });
-    const reply = { status: upstream.status, headers: keep([...upstream.headers]), body: await upstream.text() };
+    // An image is bytes, one per character, so that it passes through unchanged.
+    const encoding = upstream.headers.get("content-type")?.startsWith("image/") ? "latin1" : "utf8";
+    const body = Buffer.from(await upstream.arrayBuffer()).toString(encoding);
+    const reply = { status: upstream.status, headers: keep([...upstream.headers]), body };
     await mutate(reply, request);
-    response.writeHead(reply.status, reply.headers).end(reply.body);
+    response.writeHead(reply.status, reply.headers).end(reply.body, encoding);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   return { url: `http://127.0.0.1:${server.address().port}`, server };
@@ -102,7 +108,7 @@ async function smokeAgainst({ api = () => {}, view = () => {}, answer }, env = {
 
 const OTHER_VERSION = "99999999-8888-4777-8666-555555555555";
 
-const NO_SECRETS = [/\/a\/[0-9a-z]{26}/, new RegExp(KEY)];
+const NO_SECRETS = [/\/a\/[0-9a-z]{26}/, /\/i\/[0-9a-z]{26}/, new RegExp(KEY)];
 
 const SECURITY = [
   "content-security-policy",
@@ -141,7 +147,7 @@ describe("scripts/smoke", () => {
       "smoke: ok: sdk encoded path: 404, header set, no redirect",
       "smoke: ok: sdk unknown file: 404, header set, no redirect",
     ]);
-    expect(output).toContain("smoke: ok: robots.txt: preview bots may fetch /a/, others nothing");
+    expect(output).toContain("smoke: ok: robots.txt: preview bots may fetch /a/ and /i/, others nothing");
     expect(output).toContain("smoke: PASS");
     expect(code).toBe(0);
     for (const secret of NO_SECRETS) expect(output).not.toMatch(secret);
@@ -151,6 +157,8 @@ describe("scripts/smoke", () => {
   it.concurrent.each([
     ["the robots.txt from before preview bots", () => "User-agent: *\nDisallow: /\n"],
     ["a preview bot allowed everywhere", (body) => body.replace("Allow: /a/", "Allow: /")],
+    ["images allowed to everyone", (body) => body.replace("User-agent: *\nDisallow: /", "User-agent: *\nAllow: /i/\nDisallow: /")],
+    ["the previous rules with a line more", (body) => body.replace("Allow: /i/\n", "") + "\n"],
     ["everyone allowed", (body) => body.replace("User-agent: *\nDisallow: /", "User-agent: *\nDisallow:")],
     ["a preview bot missing", (body) => body.replace("User-agent: Discordbot\n", "")],
   ])("fails on %s", async (_name, change) => {
@@ -332,6 +340,9 @@ describe("scripts/smoke", () => {
     "view MCP publish",
     "view HEAD",
     "view unknown link",
+    // A gate of its own: 3 answers in a row with the new rules.
+    "robots.txt",
+    "robots.txt",
     "robots.txt",
     "sdk file",
     "sdk encoded path",
@@ -340,6 +351,8 @@ describe("scripts/smoke", () => {
     "revise: view after restore",
     "take-down: view the link",
     "take-down: view after put-back",
+    "image: view",
+    "image: view HEAD",
   ];
   const WRONG = [
     ["nothing else wrong", () => {}],
@@ -361,11 +374,14 @@ describe("scripts/smoke", () => {
   it.concurrent("asks the viewer 3 times for the gate and then once per check", async () => {
     const seen = spoil(-1);
     expect((await smokeAgainst({ view: seen.view })).code).toBe(0);
-    expect(seen.count).toBe(3 + AFTER_GATE.length);
+    // And the largest image, which is read back but not judged.
+    expect(seen.count).toBe(3 + AFTER_GATE.length + 1);
   });
 
-  // The two take-down views (T-0036) are judged by the same functions as the rest: one wrong answer each, for CI time.
-  it.concurrent.each(AFTER_GATE.flatMap((label, i) => (label.startsWith("take-down") ? WRONG.slice(0, 1) : WRONG).map(([name, wrong]) => [label, name, 3 + i, wrong])))(
+  // The take-down and image views are judged by the same functions as the rest, as are the 2nd
+  // and 3rd robots.txt answers: one wrong answer each, for CI time.
+  const few = (label, i) => /^(take-down|image)/.test(label) || AFTER_GATE.indexOf(label) !== i;
+  it.concurrent.each(AFTER_GATE.flatMap((label, i) => (few(label, i) ? WRONG.slice(0, 1) : WRONG).map(([name, wrong]) => [label, name, 3 + i, wrong])))(
     "judges %s once: old Cache-Control with %s fails",
     async (label, _name, at, wrong) => {
       const seen = spoil(at, (r) => (oldCache(r), wrong(r)));
@@ -1155,6 +1171,8 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
     "view HEAD",
     "view unknown link",
     "robots.txt",
+    "robots.txt",
+    "robots.txt",
     "sdk file",
     "sdk encoded path",
     "sdk unknown file",
@@ -1172,6 +1190,12 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
     "take-down: view the link",
     "put-back",
     "take-down: view after put-back",
+    // Task E, counted likewise.
+    "image: add",
+    "image: view",
+    "image: view HEAD",
+    "image: add largest",
+    "image: view largest",
   ];
   const FORBIDDEN = ["Access-Control-Allow-X1", "access-control-allow-origin", "ACCESS-CONTROL-MAX-AGE", "Set-Cookie", "set-cookie2", "Cross-Origin-Resource-Policy"];
 
@@ -1198,10 +1222,13 @@ describe("scripts/smoke checks every response for forbidden headers", () => {
   // (covered above); every other forbidden name is refused there too.
   it.concurrent.each(
     KINDS.flatMap((kind, n) =>
-      n < KINDS.length - 5 ? FORBIDDEN.map((header) => [header, kind, n]) : [],
+      n < KINDS.length - 10 ? FORBIDDEN.map((header) => [header, kind, n]) : [],
     ).filter(
       // CORP on the SDK file is its own header too (a changed value is covered above).
-      ([header, kind]) => !(kind === "sdk file" && ["access-control-allow-origin", "Cross-Origin-Resource-Policy"].includes(header)),
+      // The 2nd and 3rd answers of the robots.txt gate go through the same function (CI time).
+      ([header, kind, n]) =>
+        !(kind === "sdk file" && ["access-control-allow-origin", "Cross-Origin-Resource-Policy"].includes(header)) &&
+        !(kind === "robots.txt" && KINDS.indexOf(kind) !== n),
     ),
   )(
     "fails on %s on the response to: %s",
@@ -1466,5 +1493,128 @@ describe("scripts/smoke takes its own page down and puts it back", () => {
     ["a page that is not back", afterGate(FIRST + 1, status(404)), "view after put-back: status 404, want 200"],
   ])("fails on %s", async (_name, mutations, message) => {
     await expectFailure(mutations, `smoke: FAIL: take-down: ${message}`);
+  });
+});
+
+describe("scripts/smoke waits for the viewer that serves images", { timeout: 30_000 }, () => {
+  const PREVIOUS = (body) => body.replace("Allow: /i/\n", "");
+  const SPENT = "smoke: FAIL: robots.txt: no 3 responses in a row with the new rules within the";
+  /** Answers robots.txt request `n` (0-based) as the previous version where `old(n)`. */
+  const versions = (old, change = PREVIOUS) => {
+    const seen = { count: 0 };
+    seen.view = (r, q) => {
+      if (q.url === "/robots.txt" && old(seen.count++)) r.body = change(r.body);
+    };
+    return seen;
+  };
+
+  it.concurrent.each([
+    ["after two previous answers", [0, 1], 5],
+    ["only after 3 new answers in a row", [0, 3], 7],
+  ])("opens %s, and only then checks an image", async (_name, old, polls) => {
+    const seen = versions((n) => old.includes(n));
+    const { code, output } = await smokeAgainst({ view: seen.view });
+    expect(output).toContain("smoke: ok: image: view: 200, the bytes added, image/png, header set");
+    expect(code).toBe(0);
+    expect(seen.count).toBe(polls);
+  });
+
+  it("fails after the limit on a viewer that stays the previous one", async () => {
+    const seen = versions(() => true);
+    await expectFailure({ view: seen.view }, `${SPENT} 3 s stale budget`, { SMOKE_LOCAL_STALE_SECONDS: "3", SMOKE_RETRY_SECONDS: "0.2" });
+    expect(seen.count).toBeGreaterThan(1);
+  });
+
+  it.concurrent("waits for nothing but the previous text exactly", async () => {
+    const seen = versions((n) => n === 0, (body) => `${PREVIOUS(body)}\n`);
+    await expectFailure({ view: seen.view }, "smoke: FAIL: robots.txt: body differs from the expected rules");
+    expect(seen.count).toBe(1);
+  });
+});
+
+describe("scripts/smoke adds an image to its own page and reads it back", () => {
+  const imageLines = (output) => output.split("\n").filter((line) => /^smoke: (ok: )?image:/.test(line));
+  const CHECKED = [
+    "smoke: ok: image: add",
+    "smoke: ok: image: view: 200, the bytes added, image/png, header set",
+    "smoke: ok: image: view HEAD: 200, image/png, header set",
+  ];
+  const LARGEST = /^smoke: image: largest allowed \((\d+) bytes\), not judged: (.*)$/;
+  const isAdd = (q) => q.method === "POST" && /^\/v1\/artifacts\/[^/]+\/images$/.test(q.url);
+  const isView = (method) => (q) => q.method === method && q.url.startsWith("/i/");
+
+  it("reads back the largest image at its real size, and prints no address", async () => {
+    const added = [];
+    const { code, output } = await smokeAgainst(
+      { api: (reply, request) => isAdd(request) && added.push(request.url.split("/")[3]) },
+      { SMOKE_LOCAL_IMAGE_BYTES: "" },
+    );
+    expect(imageLines(output).slice(0, 3)).toEqual(CHECKED);
+    expect(LARGEST.exec(imageLines(output)[3]).slice(1)).toEqual([
+      "500000",
+      expect.stringMatching(/^add: status 200 after [0-9.]+ s; read: status 200, the bytes added$/),
+    ]);
+    expect(output).toContain("smoke: PASS");
+    expect(code).toBe(0);
+    for (const secret of NO_SECRETS) expect(output).not.toMatch(secret);
+    // On the page the take-down checks proved to be this run's own.
+    expect(added).toHaveLength(1);
+    // The small image and the largest, both on one page: the one that was taken down and put back.
+    const row = await workers.db
+      .prepare("SELECT (SELECT COUNT(*) FROM images WHERE artifact_id = ?1) AS images, (SELECT COUNT(*) FROM takedowns WHERE artifact_id = ?1) AS takedowns")
+      .bind(added[0])
+      .first();
+    expect(row).toEqual({ images: 2, takedowns: 1 });
+  });
+
+  it.concurrent.each([
+    ["off", () => new Response("never"), false],
+    ["unreachable", () => new Response("down", { status: 503 }), true],
+  ])("passes, saying it did not check, when the flag is %s", async (_name, down, unreachable) => {
+    const outbound = unreachable ? down : posthog(() => false, [], () => true, () => false);
+    await withWorker(outbound, async (urls) => {
+      const { code, output } = await smoke(urls);
+      expect(imageLines(output)).toEqual(["smoke: image: add: 5 attempts", "smoke: image: OFF, not checked"]);
+      expect(output).toContain("smoke: PASS");
+      expect(code).toBe(0);
+    });
+  });
+
+  const add = (change) => ({ api: (r, q) => isAdd(q) && change(r) });
+  const view = (method, change) => ({ view: (r, q) => isView(method)(q) && change(r) });
+  const edit = (from, to) => (r) => (r.body = r.body.replace(from, to));
+  const status = (code) => (r) => (r.status = code);
+  it.concurrent.each([
+    ["no image route", add((r) => Object.assign(r, { status: 404, body: '{"error":{"code":"not_found","message":"no such route"}}' })), "image: add: status 404"],
+    ["the update's switched-off answer", add((r) => Object.assign(r, { status: 404, body: '{"error":{"code":"not_found","message":"updating pages is switched off right now"}}' })), "image: add: status 404"],
+    ["a failing add", add(status(500)), "image: add: status 500"],
+    ["an answer with a field more", add(edit("{", '{"extra":1,')), "image: add: unexpected response body"],
+    ["two answers", add((r) => (r.body += r.body)), "image: add: unexpected response body"],
+    ["an address on another host", add(edit("https://speck.page/i/", "https://evil.example/i/")), "image: add: the address is not an image on the deployed viewer"],
+    ["an address that is a page", add(edit("/i/", "/a/")), "image: add: the address is not an image on the deployed viewer"],
+    ["a viewer without /i/", view("GET", status(404)), "image: view: status 404, want 200"],
+    ["another run's picture", view("GET", edit(/s[0-9a-f]{32}/, "s".padEnd(33, "0"))), "image: view: body differs from the bytes added"],
+    ["a picture with a byte more", view("GET", (r) => (r.body += "x")), "image: view: body differs from the bytes added"],
+    ["another type", view("GET", (r) => (r.headers["content-type"] = "text/html")), "image: view: header content-type is missing or differs"],
+    ["no sandbox", view("GET", (r) => delete r.headers["content-security-policy"]), "image: view: header content-security-policy is missing or differs"],
+    ["no HEAD", view("HEAD", status(404)), "image: view HEAD: status 404, want 200"],
+    ["a HEAD of another type", view("HEAD", (r) => (r.headers["content-type"] = "text/plain")), "image: view HEAD: header content-type is missing or differs"],
+  ])("fails on %s", async (_name, mutations, message) => {
+    await expectFailure(mutations, `smoke: FAIL: ${message}`);
+  });
+
+  it.concurrent.each([
+    ["refused", (r) => (r.body = "error code: 1102") && (r.status = 503), "add: status 503 after [0-9.]+ s, no image address"],
+    ["read back wrong", null, "add: status 200 after [0-9.]+ s; read: status 200, other bytes"],
+  ])("prints, without judging it, that the largest image was %s", async (_name, change, outcome) => {
+    let views = 0;
+    const mutations = change
+      ? { api: (r, q) => q.url === "/mcp" && r.body.includes("imageUrl") && change(r) }
+      : { view: (r, q) => isView("GET")(q) && views++ === 1 && (r.body += "x") };
+    const { code, output } = await smokeAgainst(mutations);
+    expect(imageLines(output).slice(0, 3)).toEqual(CHECKED);
+    expect(LARGEST.exec(imageLines(output)[3])[2]).toMatch(new RegExp(`^${outcome}$`));
+    expect(output).toContain("smoke: PASS");
+    expect(code).toBe(0);
   });
 });

@@ -7,14 +7,18 @@ const EXPIRED = "SELECT id FROM artifacts WHERE created_by = 'e2e' AND created_a
 export async function deleteExpiredE2e(env: Env, now: Date): Promise<void> {
   const cutoff = new Date(now.getTime() - MAX_AGE_MS).toISOString();
   // DISTINCT: a restored version shares its source's file.
-  const { results } = await env.DB.prepare(`SELECT DISTINCT r2_key FROM versions WHERE artifact_id IN (${EXPIRED})`)
-    .bind(cutoff)
+  const { results } = await env.DB.prepare(
+    `SELECT DISTINCT r2_key FROM versions WHERE artifact_id IN (${EXPIRED})
+     UNION ALL SELECT r2_key FROM images WHERE artifact_id IN (${EXPIRED})`,
+  )
+    .bind(cutoff, cutoff)
     .all<{ r2_key: string }>();
   // Blobs first: if the rows then fail to delete, the next run finds them again.
   for (let i = 0; i < results.length; i += 1000) {
     await env.ARTIFACTS.delete(results.slice(i, i + 1000).map((r) => r.r2_key));
   }
   await env.DB.batch([
+    env.DB.prepare(`DELETE FROM images WHERE artifact_id IN (${EXPIRED})`).bind(cutoff),
     env.DB.prepare(`DELETE FROM links WHERE artifact_id IN (${EXPIRED})`).bind(cutoff),
     env.DB.prepare(`DELETE FROM versions WHERE artifact_id IN (${EXPIRED})`).bind(cutoff),
     env.DB.prepare("DELETE FROM artifacts WHERE created_by = 'e2e' AND created_at < ?").bind(cutoff),

@@ -1,6 +1,6 @@
 # spectral-view
 
-The artifact origin (R-0003 §1). Published HTML is untrusted, so it is served by its own Worker on its own origin, with no storage bindings. It reads one thing, through one RPC method: `env.API.resolve(linkId)` on `spectral-api`'s `ViewResolver` entrypoint, which calls the core's `viewArtifact` capability (AP-009).
+The artifact origin (R-0003 §1). Published HTML is untrusted, so it is served by its own Worker on its own origin, with no storage bindings. It reads two things, through two RPC methods on `spectral-api`'s `ViewResolver` entrypoint: `env.API.resolve(linkId)`, a page, and `env.API.resolveImage(imageId)`, a [preview image](#preview-images-i), which call the core's `viewArtifact` and `viewImage` capabilities (AP-009).
 
 ## Routes
 
@@ -8,7 +8,9 @@ The artifact origin (R-0003 §1). Published HTML is untrusted, so it is served b
 | --- | --- |
 | `GET`/`HEAD /a/<linkId>`, known and not revoked | `200`, the published bytes as `text/html; charset=utf-8` |
 | `GET`/`HEAD /a/<linkId>`, unknown, revoked, taken down or malformed | `404 Not found` (one identical answer; taking a page down only revokes its links, so the viewer is unchanged, [R-0005 §6](../../docs/research/R-0005-init003-increment2-design.md)) |
-| `GET`/`HEAD /robots.txt` | `200`; link-preview bots may fetch `/a/`, everything else is disallowed ([R-0003 §1.4](../../docs/research/R-0003-init003-increment1-design.md)) |
+| `GET`/`HEAD /i/<imageId>`, an image of a page with a link that is not revoked | `200`, the added bytes as `image/png` or `image/jpeg` |
+| `GET`/`HEAD /i/<imageId>`, unknown, malformed or of a page that is taken down | `404 Not found`, the same answer as for a page |
+| `GET`/`HEAD /robots.txt` | `200`; link-preview bots may fetch `/a/` and `/i/`, everything else is disallowed ([R-0003 §1.4](../../docs/research/R-0003-init003-increment1-design.md)) |
 | `GET`/`HEAD` exactly a vendored SDK file | `200`, from the asset directory, with the [SDK headers](#the-ui-sdk-_sdk) |
 | `GET`/`HEAD` anything else | `404 Not found` |
 | Any other method | `405 Method not allowed`, `Allow: GET, HEAD` |
@@ -30,6 +32,24 @@ Rules for changing this code:
 - **Never set a cookie** on any `workers.dev` or `speck.page` host (R-0003 decision 7), and never inject anything into an artifact.
 - **Log nothing taken from a request or an error.** The path holds the capability, and an error may repeat it. See [Logging](#logging). Workers observability is off in `wrangler.jsonc`.
 - The header values are written out again, independently, in the tests and in `scripts/smoke`. Change all of them together.
+
+## Preview images (`/i/`)
+
+A publisher's picture for the preview of its page's link (R-0005 §7; adding one is [in the API](../api/README.md#preview-images)). The viewer serves the bytes exactly as they were added, with the type the API read from them, and only as `image/png` or `image/jpeg`. The whole security header set applies, so a file that is also HTML runs nothing: it is declared an image, `nosniff` forbids guessing otherwise, and the CSP sandboxes the document (`browser-test/images.test.mjs`). **A page cannot load `/i/` itself:** the CSP is unchanged. Pages embed pictures as `data:` URLs; `/i/` is for previews.
+
+**The reader is behind no flag and must stay.** A public page holds its picture's address and is served byte for byte, so removing `/i/` or `resolveImage` would break the picture for good (R-0005 §7.6; the rollback floor is in [`workers/api`](../api/README.md#deploy)).
+
+## Real preview check
+
+Whether chat apps show the picture can only be checked by hand, after images are switched on for everyone. **The founder** does the pasting; agents don't send messages.
+
+1. The executive publishes a **made-up** page (no real content), adds a made-up picture of 1200 × 630 under 500,000 bytes (`scripts/agent-artifact image ID FILE`), and updates the page so that its `<head>` names it ([what to add](../api/README.md#preview-images)), `og:url` included. Only then does the founder get the page's link.
+2. **WhatsApp:** paste the link into the message field of any chat, **do not send it**, wait for the preview above the field, then clear the field. WhatsApp [documents](https://developers.facebook.com/docs/whatsapp/link-previews) that the preview appears there.
+3. **Apple Messages:** paste the link into the message field of any conversation, **do not send it**, wait for the preview, then clear the field.
+4. **Pass**, for each app: the preview shows the made-up page's **title and the picture**. A description is welcome but not required (Apple Messages showed none in the founder's earlier test). A title with a generic icon, or no preview, is a **fail**: record which, and what was shown.
+5. Record the result for each app in `work/tasks/T-0040-preview-images/` (the `result.md` or a follow-up note), without the link.
+
+Apps may keep an old preview of a link they have seen, so use a link that was never pasted before the picture was added. **LinkedIn is unverified:** nothing is claimed for it beyond following its documentation, and no other app is tried.
 
 ## The UI SDK (`/_sdk/`)
 
@@ -79,7 +99,7 @@ Note that `scripts/vendor-sdk` **removes** the previous version. Before the firs
 
 ## Logging
 
-Both Workers log only through `packages/core/src/log.ts`. A line holds nothing but an event (`publish`, `revise`, `error`), an HTTP status and, for errors, a class naming where it was caught (`view_request`, `view_resolve`, `api_request`). The one other line is the API's `flag` event, which names a flag and why its lookup failed ([Feature flags](../api/README.md#feature-flags)). `view_resolve` means the API failed to resolve a link: its `ViewResolver` passes the viewer a fixed error, never the original.
+Both Workers log only through `packages/core/src/log.ts`. A line holds nothing but an event (`publish`, `revise`, `take_down`, `put_back`, `image`, `error`), an HTTP status and, for errors, a class naming where it was caught (`view_request`, `view_resolve`, `api_request`). The one other line is the API's `flag` event, which names a flag and why its lookup failed ([Feature flags](../api/README.md#feature-flags)). `view_resolve` means the API failed to resolve a link: its `ViewResolver` passes the viewer a fixed error, never the original.
 
 **The control is at run time** (`packages/core/src/log-guard.ts`):
 
@@ -133,7 +153,9 @@ To try it by hand, run `npm run dev` (API) and `npm run dev:view` (viewer) in tw
 | `test/view.test.mjs` | headers on every path and failure, routing, bindings, logs, flag-state matrix |
 | `test/sdk.test.mjs` | the vendored files against the npm package, `/_sdk/` serving and routing, the pass-through, publish refusals |
 | `browser-test/sdk.test.mjs` | the SDK in Chromium under the sandbox CSP, and its failure without ACAO |
-| `test/robots.test.mjs` | `robots.txt` under the RFC 9309 matching rules: preview bots reach `/a/` only, everyone else nothing |
+| `test/robots.test.mjs` | `robots.txt` under the RFC 9309 matching rules: preview bots reach `/a/` and `/i/` only, everyone else nothing |
+| `test/images.test.mjs` | `/i/`: bytes, type and headers; take-down; the flag off or PostHog down; a rollback to the Workers from before images (`test/fixtures/before-images/`) |
+| `browser-test/images.test.mjs` | a PNG holding HTML runs nothing at `/i/`; a page cannot load `/i/` |
 | `test/security-headers.test.mjs` | the header function ignores extra arguments and reads no other global |
 | `test/origin.test.mjs` | `ARTIFACT_ORIGIN` equals `VIEW_BASE` in the configs; both Workers on those values: HTTP and MCP links on `https://speck.page`, a CSP naming `https://speck.page/_sdk/` and no `workers.dev` |
 | `browser-test/old-address.test.mjs` | an SDK artifact opened where the CSP names another origin (the old `workers.dev` address) loses its components; a plain page renders |
@@ -141,4 +163,4 @@ To try it by hand, run `npm run dev` (API) and `npm run dev:view` (viewer) in tw
 
 ## Deploy
 
-By `.github/workflows/deploy.yml` only, after `spectral-api`, in the same step. `scripts/smoke` checks both published links (one also with a browser's navigation headers, which must get exactly the published bytes), `HEAD`, an unknown link, the exact `robots.txt`, one SDK file and two missing `/_sdk/` paths against the deployed viewer at `https://speck.page`, and requires every link and the CSP to name that origin. Before those checks, one readiness gate polls the plain view of one artifact until 3 answers in a row carry the new `Cache-Control`, for at most 60 seconds; it waits only for an answer that is right except that `Cache-Control` is plain `no-store`. After the gate each request is made once, so a request still answered by an old version fails the smoke, and `scripts/deploy-rollback` rolls back every Worker that changed. See [`workers/api`](../api/README.md#deploy).
+By `.github/workflows/deploy.yml` only, after `spectral-api`, in the same step. `scripts/smoke` checks both published links (one also with a browser's navigation headers, which must get exactly the published bytes), `HEAD`, an unknown link, the exact `robots.txt` (after waiting, for at most 60 seconds, for 3 answers in a row with the new rules; only the previous rules' exact text is waited for), a preview image on its own page (`GET` and `HEAD`), one SDK file and two missing `/_sdk/` paths against the deployed viewer at `https://speck.page`, and requires every link and the CSP to name that origin. Before those checks, one readiness gate polls the plain view of one artifact until 3 answers in a row carry the new `Cache-Control`, for at most 60 seconds; it waits only for an answer that is right except that `Cache-Control` is plain `no-store`. After the gate each request is made once, so a request still answered by an old version fails the smoke, and `scripts/deploy-rollback` rolls back every Worker that changed. See [`workers/api`](../api/README.md#deploy).

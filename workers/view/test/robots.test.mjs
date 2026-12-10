@@ -1,5 +1,6 @@
 // robots.txt as served, read with the matching rules of RFC 9309: link-preview
-// bots may fetch artifacts and nothing else, everyone else nothing (FDN-028).
+// bots may fetch artifacts and their preview images and nothing else, everyone else
+// nothing (FDN-028, R-0005 §7.3).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { startWorkers } from "./workers.mjs";
 
@@ -57,12 +58,14 @@ const PREVIEW_BOTS = [
   "TelegramBot",
 ];
 const ARTIFACT = "/a/0123456789abcdefghjkmnpqrs";
-const ELSEWHERE = ["/", "/a", "/ab", "/A/x", "/b/a/x", "/_sdk/@ui-sdk/web@0.1.0-beta.23/browser/web.js", "/favicon.ico"];
+const IMAGE = "/i/0123456789abcdefghjkmnpqrs";
+const ELSEWHERE = ["/", "/a", "/i", "/ab", "/A/x", "/I/x", "/b/a/x", "/b/i/x", "/_sdk/@ui-sdk/web@0.1.0-beta.23/browser/web.js", "/favicon.ico"];
 
 describe("robots.txt", () => {
-  it.each(PREVIEW_BOTS)("lets %s fetch artifacts and nothing else", (bot) => {
+  it.each(PREVIEW_BOTS)("lets %s fetch artifacts, their images and nothing else", (bot) => {
     for (const token of [bot, bot.toLowerCase()]) {
       expect(allowed(robots, token, ARTIFACT)).toBe(true);
+      expect(allowed(robots, token, IMAGE)).toBe(true);
       for (const path of ELSEWHERE) expect(allowed(robots, token, path), path).toBe(false);
     }
   });
@@ -70,7 +73,7 @@ describe("robots.txt", () => {
   it.each(["Googlebot", "bingbot", "GPTBot", "ClaudeBot", "Slackbot", "meta-externalagent", "facebot", "Applebot", "*"])(
     "lets %s fetch nothing",
     (bot) => {
-      for (const path of [ARTIFACT, ...ELSEWHERE]) expect(allowed(robots, bot, path), path).toBe(false);
+      for (const path of [ARTIFACT, IMAGE, ...ELSEWHERE]) expect(allowed(robots, bot, path), path).toBe(false);
     },
   );
 
@@ -81,7 +84,9 @@ describe("robots.txt", () => {
   it("puts Allow before Disallow, for a parser that stops at the first match", () => {
     for (const { rules } of groups(robots)) {
       expect(rules.at(-1)).toEqual({ allow: false, path: "/" });
-      expect(rules.slice(0, -1).every((r) => r.allow && r.path === "/a/")).toBe(true);
+      const allows = rules.slice(0, -1);
+      expect(allows.every((r) => r.allow)).toBe(true);
+      expect(["", "/a/,/i/"]).toContain(allows.map((r) => r.path).join(","));
     }
   });
 });

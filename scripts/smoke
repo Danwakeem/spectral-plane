@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Smoke test of the deployed spectral-api and of spectral-view at
-# https://speck.page (R-0003 §3.4, Tasks A, B and D; R-0005 Tasks A, B and D). The log never
-# contains a response body, a view URL, a link id or the publish key.
+# https://speck.page (R-0003 §3.4, Tasks A, B and D; R-0005 Tasks A, B, D and E). The log never
+# contains a response body, a view URL, a link id, an image address or the publish key.
 #
 # Env: E2E_PUBLISH_KEY, and either WRANGLER_OUTPUT_FILE_PATH (written by the
 # deploy step) or, for tests, SMOKE_LOCAL_URL and SMOKE_LOCAL_VIEW_URL
 # (http://127.0.0.1:PORT; links and the CSP must still name https://speck.page)
 # and SMOKE_LOCAL_VERSION (the API version /healthz must report).
+# SMOKE_LOCAL_IMAGE_BYTES (tests only) shrinks the largest-image step.
 set -u
 
 # Set while an update step is past its first attempt, so that a failure names it.
@@ -35,6 +36,8 @@ view_origin=https://speck.page
 # Seconds each readiness gate may take while a Worker version is being replaced
 # (overridable in loopback tests only).
 stale_budget=60
+# The largest preview image the API takes (R-0005 §7.3).
+largest_bytes=500000
 if [ -n "${SMOKE_LOCAL_URL-}" ]; then
   for url in "$SMOKE_LOCAL_URL" "${SMOKE_LOCAL_VIEW_URL-}"; do
     [[ $url =~ ^http://127\.0\.0\.1:[0-9]+$ ]] || die "SMOKE_LOCAL_URL and SMOKE_LOCAL_VIEW_URL must be loopback"
@@ -43,6 +46,7 @@ if [ -n "${SMOKE_LOCAL_URL-}" ]; then
   view=$SMOKE_LOCAL_VIEW_URL
   version=${SMOKE_LOCAL_VERSION-}
   stale_budget=${SMOKE_LOCAL_STALE_SECONDS:-$stale_budget}
+  largest_bytes=${SMOKE_LOCAL_IMAGE_BYTES:-$largest_bytes}
 else
   [ -f "${WRANGLER_OUTPUT_FILE_PATH-}" ] || die "no wrangler output file"
   # The key is only ever sent to our own API Worker, and never to the viewer.
@@ -447,16 +451,39 @@ if grep -q 'smoke' "$tmp/body"; then die "view unknown link: body carries artifa
 cp "$tmp/body" "$tmp/unknown-body"
 echo "smoke: ok: view unknown link: 404, header set"
 
-# Link-preview bots may fetch artifacts and nothing else; written out here so
-# that smoke does not trust the Worker's own text (FDN-028).
-printf 'User-agent: %s\n' Slackbot-LinkExpanding Twitterbot facebookexternalhit WhatsApp LinkedInBot \
-  Discordbot TelegramBot >"$tmp/want-robots"
-printf 'Allow: /a/\nDisallow: /\n\nUser-agent: *\nDisallow: /\n' >>"$tmp/want-robots"
-view_request "robots.txt" /robots.txt
-want "robots.txt" 200
-view_headers "robots.txt"
-cmp -s "$tmp/body" "$tmp/want-robots" || die "robots.txt: body differs from the expected rules"
-echo "smoke: ok: robots.txt: preview bots may fetch /a/, others nothing"
+# Link-preview bots may fetch artifacts, their preview images and nothing else;
+# written out here so that smoke does not trust the Worker's own text (FDN-028).
+# robots_txt PATH...: the file that allows those paths.
+robots_txt() {
+  printf 'User-agent: %s\n' Slackbot-LinkExpanding Twitterbot facebookexternalhit WhatsApp LinkedInBot \
+    Discordbot TelegramBot
+  printf 'Allow: %s\n' "$@"
+  printf 'Disallow: /\n\nUser-agent: *\nDisallow: /\n'
+}
+robots_txt /a/ /i/ >"$tmp/want-robots"
+robots_txt /a/ >"$tmp/previous-robots"
+# The viewer that serves /i/ is the one that allows it (R-0005 §10 Task E). Before
+# any image is checked, wait for 3 answers in a row with the new rules. The one
+# answer waited for is the previous version's exact text; anything else fails.
+ready=0
+gate_start "robots.txt: no 3 responses in a row with the new rules"
+while :; do
+  gate_limit
+  view_request "robots.txt" /robots.txt "${limit[@]}"
+  gate_left
+  want "robots.txt" 200
+  view_headers "robots.txt"
+  if cmp -s "$tmp/body" "$tmp/want-robots"; then
+    ready=$((ready + 1))
+  elif cmp -s "$tmp/body" "$tmp/previous-robots"; then
+    ready=0
+  else
+    die "robots.txt: body differs from the expected rules"
+  fi
+  [ "$ready" -lt 3 ] || break
+  gate_pause
+done
+echo "smoke: ok: robots.txt: preview bots may fetch /a/ and /i/, others nothing"
 
 # --- the self-hosted UI SDK (R-0003 §4, Task C) ---
 sdk_file=/_sdk/@ui-sdk/web@0.1.0-beta.23/browser/web.js
@@ -552,8 +579,9 @@ over_mcp() {
   ! off_over_mcp || off=yes
   mcp_body
 }
-# revise over_http|over_mcp LABEL BODY: sends one step. Until its check passes, a
-# failure after the first attempt names the attempt.
+# revise SEND LABEL BODY: sends one flagged step (an update here, adding an image
+# below) with over_http, over_mcp or add_image. Until its check passes, a failure
+# after the first attempt names the attempt.
 revise() {
   local attempt=1
   attempt_note=''
@@ -629,5 +657,77 @@ want "put-back" 200
 one "put-back" ".artifactId == \"$mcp_id\" and .takedownId == $takedown_id and keys == [\"artifactId\", \"takedownId\"]"
 view_request "take-down: view after put-back" "$mcp_path"
 judge_artifact "take-down: view after put-back" "$tmp/want-mcp"
+
+# --- preview images (R-0005 §7, Task E) ---
+# Added to the page the take-down checks proved to be this run's own (it holds the
+# nonce), and read back from the viewer. Adding is behind a flag, reading is not.
+# The one answer passed over is "switched off" to adding, as for updates.
+image_refusal='{"error":{"code":"not_found","message":"adding preview images is switched off right now"}}'
+# The PNG signature and one byte: 9 bytes, so that their base64 can be put before
+# the base64 of the ASCII that follows (the nonce, or the filler).
+png_head=iVBORw0KGgpz
+printf '\211PNG\r\n\032\ns%s' "$nonce" >"$tmp/image"
+jq -n --arg head "$png_head" --arg rest "$nonce" '{imageBase64: ($head + ($rest | @base64))}' >"$tmp/image-request" ||
+  die "image: cannot build the request"
+
+# add_image LABEL REQUEST_FILE: one attempt. Sets $off.
+add_image() {
+  local refusal=$image_refusal
+  request "$1" yes "/v1/artifacts/$mcp_id/images" "${json[@]}" -X POST --data-binary "@$2"
+  off=no
+  ! off_over_http || off=yes
+}
+# image_path URL: sets $path, if URL is an image address on the deployed viewer.
+image_path() {
+  path=${1#"$view_origin"}
+  [[ $1 == "$view_origin/i/"* && $path =~ ^/i/[0-9a-hjkmnp-tv-z]{26}$ ]]
+}
+# judge_image LABEL FILE: 200, exactly FILE's bytes as a PNG, with the header set.
+judge_image() {
+  want "$1" 200
+  view_headers "$1"
+  header_is "$1" "content-type: image/png"
+  cmp -s "$tmp/body" "$2" || die "$1: body differs from the bytes added"
+}
+
+revise add_image "image: add" "$tmp/image-request"
+if [ "$off" = yes ]; then
+  attempt_note=''
+  echo "smoke: image: OFF, not checked"
+else
+  want "image: add" 201
+  one "image: add" 'keys == ["imageUrl"] and (.imageUrl | type == "string")'
+  image_path "$(jq -r .imageUrl "$tmp/body")" || die "image: add: the address is not an image on the deployed viewer"
+  image=$path
+  view_request "image: view" "$image"
+  judge_image "image: view" "$tmp/image"
+  echo "smoke: ok: image: view: 200, the bytes added, image/png, header set"
+  view_request "image: view HEAD" "$image" --head
+  want "image: view HEAD" 200
+  view_headers "image: view HEAD"
+  header_is "image: view HEAD" "content-type: image/png"
+  echo "smoke: ok: image: view HEAD: 200, image/png, header set"
+
+  # The largest image allowed, over MCP, where the CPU limit is tightest (R-0005
+  # §12 Q3). Its outcome is printed and not judged: a failure here is the founder's
+  # decision, not a reason to roll back.
+  jq -jn --argjson n "$((largest_bytes - 9))" '"a" * $n' >"$tmp/fill" || die "image: cannot build the largest image"
+  { printf '\211PNG\r\n\032\ns' && cat "$tmp/fill"; } >"$tmp/largest"
+  jq -n --arg id "$mcp_id" --arg head "$png_head" --rawfile fill "$tmp/fill" \
+    '{jsonrpc: "2.0", id: 1, method: "tools/call", params: {name: "add_preview_image",
+      arguments: {artifactId: $id, imageBase64: ($head + ($fill | @base64))}}}' >"$tmp/largest-request" ||
+    die "image: cannot build the largest request"
+  fetch "image: add largest" "$api" /mcp -H "@$tmp/auth" "${mcp[@]}" --data-binary "@$tmp/largest-request"
+  outcome="add: status $status after $elapsed s"
+  mcp_body
+  if image_path "$(jq -r "$mcp_result | .imageUrl" "$tmp/mcp" 2>/dev/null)"; then
+    view_request "image: view largest" "$path"
+    outcome="$outcome; read: status $status"
+    if cmp -s "$tmp/body" "$tmp/largest"; then outcome="$outcome, the bytes added"; else outcome="$outcome, other bytes"; fi
+  else
+    outcome="$outcome, no image address"
+  fi
+  echo "smoke: image: largest allowed ($largest_bytes bytes), not judged: $outcome"
+fi
 
 echo "smoke: PASS"
