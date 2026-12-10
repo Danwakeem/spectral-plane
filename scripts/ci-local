@@ -208,7 +208,8 @@ run_tests() {
   local suite status=0
   for suite in scripts/*.test.sh; do
     [ -f "$suite" ] || { echo "no test suites match scripts/*.test.sh"; return 1; }
-    "$1" "$suite" || status=1
+    # Named here too: a suite can fail without printing why.
+    "$1" "$suite" || { status=1; echo "ci-local: suite failed: $suite"; }
   done
   return "$status"
 }

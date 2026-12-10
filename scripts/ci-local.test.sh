@@ -497,6 +497,7 @@ export NPM_SIGNAL="run test:browser"
 # shellcheck disable=SC2016 # the stubs expand these
 new_lanes 'exit 0' 'read -r _ <"$GATE"; exit 1'
 fails "shell lane fails last" "2 tests (default bash)"
+expect_out "ci-local: suite failed: scripts/work-check.test.sh" "shell lane fails last: the suite is named"
 expect_out "PASS  $node_step" "shell lane fails last: node still passes"
 export NPM_FAIL="run test:browser"
 fails "both lanes fail" "$node_step"
