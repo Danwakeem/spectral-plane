@@ -1,7 +1,7 @@
 ---
 id: T-0037
 title: Block a merge unless the reviewed commit is what merges, and say who may merge it
-status: in-review
+status: done
 objective: INIT-001
 assignee: worker
 reviewer: reviewer
