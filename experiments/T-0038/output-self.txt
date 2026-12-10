@@ -1,6 +1,6 @@
 agent-rules-check: opencode v2.4.3
-base:      <repo> (HEAD, tree b29285edbec2)
-candidate: <repo> (HEAD, tree b29285edbec2)
+base:      <repo> (HEAD, tree 8b280dee781b)
+candidate: <repo> (HEAD, tree 8b280dee781b)
 
 ## sessions started at the root
 probes:    362 per agent, 11 agents, with and without policies

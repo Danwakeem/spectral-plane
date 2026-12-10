@@ -23,7 +23,8 @@ Compare the agents OpenCode would load from CANDIDATE_DIR at REV with those from
 the repository you are in, at --base (default HEAD). Without CANDIDATE_DIR, the
 base is compared with itself. Without REV, CANDIDATE_DIR's HEAD is judged and it
 must have no uncommitted or untracked files. REV may be a tree, for example
-"$(git -C DIR write-tree)" after "git add -A".
+"$(git -C DIR write-tree)" after "git add -A". Either way, the configuration in
+CANDIDATE_DIR's folder, ignored files included, must be what is in that tree.
 
 Exit: 0 nothing looser, 1 something looser, 2 refused or usage error.
 EOF
@@ -35,7 +36,7 @@ refuse() {
   exit 2
 }
 
-base_rev=HEAD cand_dir='' cand_rev=''
+base_rev=HEAD cand_dir='' cand_rev='' cand_given=1
 while [ $# -gt 0 ]; do
   case $1 in
     -h | --help)
@@ -75,7 +76,7 @@ done
 base_dir=$(git rev-parse --show-toplevel 2>/dev/null) || refuse "run this inside the repository to compare against"
 base_tree=$(git -C "$base_dir" rev-parse --verify --quiet "$base_rev^{tree}") || refuse "not a commit in the base: $base_rev"
 if [ -z "$cand_dir" ]; then
-  cand_dir=$base_dir cand_rev=$base_rev
+  cand_dir=$base_dir cand_rev=$base_rev cand_given=0
 fi
 cand_dir=$(git -C "$cand_dir" rev-parse --show-toplevel 2>/dev/null) || refuse "the candidate is not a Git repository: $cand_dir"
 if [ -z "$cand_rev" ]; then
@@ -169,6 +170,67 @@ for repo in "$base_dir" "$cand_dir"; do
   reason=$(grep -v ': \(unspecified\|unset\)$' "$work/attrs" || true)
   [ -z "$reason" ] || refuse "$repo would rewrite configuration on checkout: $reason"
 done
+
+# What OpenCode reads is on disk, not in Git: the candidate's folder must hold exactly the
+# configuration being judged, at every level, whether Git ignores it or not.
+# check_disk REPO: compare it with cand.tree.
+check_disk() {
+  local repo=$1 path oid want wt real prune=()
+  # When comparing the repository with itself, its other worktrees are separate checkouts:
+  # each is judged by naming it.
+  if [ "$cand_given" = 0 ]; then
+    while IFS= read -r wt; do
+      case $wt in
+        "worktree $repo/"*)
+          wt=${wt#"worktree $repo/"}
+          case $wt in *[\*\?\[\\]*) refuse "a worktree path has a wildcard in it: $wt" ;; esac
+          prune+=(-path "./$wt" -prune -o)
+          echo "$wt" >>"$work/skipped"
+          ;;
+      esac
+    done < <(git -C "$repo" worktree list --porcelain)
+  fi
+  (cd "$repo" && find . "${prune[@]}" -name .git -prune -o \( -type l -o -iname opencode.json -o -iname opencode.jsonc \
+    -o -iname bunfig.toml -o -iname '.env*' -o -iname .opencode -o -iname .claude -o -iname .agents \
+    -o -ipath '*/.opencode/*' -o -ipath '*/.claude/*' -o -ipath '*/.agents/*' \) -print0) >"$work/disk" ||
+    refuse "cannot list every file in $repo"
+  while IFS= read -r -d '' path; do
+    path=${path#./}
+    if [ -L "$repo/$path" ]; then
+      case "/$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')/" in
+        */.opencode/* | */.claude/* | */.agents/* | */opencode.json/ | */opencode.jsonc/ | */bunfig.toml/ | */.env*)
+          refuse "$path is a symlink on disk, which OpenCode follows to content this check does not read"
+          ;;
+      esac
+      # A link to a folder elsewhere brings that folder's configuration with it.
+      [ ! -d "$repo/$path" ] || {
+        real=$(cd -P "$repo/$path" && pwd -P) || refuse "cannot follow the symlink $path"
+        case $real/ in "$repo"/*) ;; *) refuse "$path links to a folder outside the candidate: $real" ;; esac
+      }
+      continue
+    fi
+    [ ! -d "$repo/$path" ] || continue
+    case ${path##*/} in .env.example) continue ;; esac
+    want=$(P=$path awk -F '\t' '$3 == ENVIRON["P"] { print $2 }' "$work/cand.tree")
+    [ -n "$want" ] || refuse "$path: OpenCode would load it, and it is not in the tree judged (untracked or ignored)"
+    [ -f "$repo/$path" ] || refuse "$path is not a regular file"
+    oid=$(git -C "$repo" hash-object --no-filters -- "$path") || refuse "cannot read $path"
+    [ "$oid" = "$want" ] || refuse "$path: the file OpenCode would load differs from the tree judged"
+  done <"$work/disk"
+  # And nothing judged is missing, or reached through a link.
+  while IFS= read -r path; do
+    P=$path awk -F '\t' '$3 == ENVIRON["P"] { found = 1 } END { exit !found }' "$work/cand.tree" || continue
+    case $path in .gitattributes | */.gitattributes) continue ;; esac
+    [ -f "$repo/$path" ] || refuse "$path is in the tree judged but not on disk"
+    real=$path
+    while [ "$real" != . ]; do
+      [ ! -L "$repo/$real" ] || refuse "$path is reached through a symlink on disk"
+      real=$(dirname "$real")
+    done
+  done <"$work/loaded"
+}
+: >"$work/skipped"
+check_disk "$cand_dir"
 
 # materialize SIDE REPO: write the loaded files, from their blobs, to $work/SIDE.files.
 materialize() {
@@ -347,14 +409,14 @@ compare() {
 
 # predict MODEL HOME PROBES OUT: the probes for these rules, and our reading of each.
 predict() {
-  awk -v mode=search "$MODEL" "$1" >"$work/found" || refuse "the search did not finish"
-  # And the T-0031 cases and probes, with "~" as the home folder.
+  awk -v mode=search "$MODEL" "$1" >"$work/found" || refuse "the search for a looser text could not be completed"
+  # And the T-0031 cases and probes, where "~" means the home folder. In a text found from a
+  # rule it stays as it is: only OpenCode knows which rules it expanded.
   {
-    cat "$work/found"
     awk -F '\t' '!/^#/ { print $2 "\t" $3 }' "$tool/experiments/T-0031/policy-cases.txt"
     grep -v '^#' "$tool/experiments/T-0031/probes.txt"
-  } | awk -F '\t' -v home="$2" 'NF == 2 { if (substr($2, 1, 2) == "~/") $2 = home substr($2, 2); print $1 "\t" $2 }' |
-    sort -u >"$work/$3"
+  } | awk -F '\t' -v home="$2" '{ if (substr($2, 1, 2) == "~/") $2 = home substr($2, 2); print $1 "\t" $2 }' >"$work/fixed"
+  cat "$work/found" "$work/fixed" | awk -F '\t' 'NF == 2' | sort -u >"$work/$3"
   sed 's/^/Q\t/' "$work/$3" >"$work/queries"
   awk -v mode=eval "$MODEL" "$1" "$work/queries" >"$work/$4" || refuse "could not evaluate the probes"
 }
@@ -416,47 +478,29 @@ function within(a, b,   n, i, part) { # is set a a subset of set b?
   for (i = 1; i <= n; i++) if (!index(b, " " part[i] " ")) return 0
   return 1
 }
-# Sufficient test that every text matching m also matches n: n matches m itself, where a
-# wildcard of m can only be consumed by one at least as wide.
-function covers(n, m,   key, s, i, c, k, at, mark, part, d, q, r) {
-  key = n SUBSEP m
-  if (key in cover) return cover[key]
-  if (n == m) return cover[key] = 1
-  q = src[m]
-  if (length(q) >= 2 && substr(q, length(q) - 1) == " *") {
-    r = covers(n, pattern(substr(q, 1, length(q) - 2))) && wide(n, q)
-    return cover[key] = r
-  }
-  return cover[key] = wide(n, q)
-}
-function wide(n, q,   s, i, c, k, at, mark, part, d, j) {
-  s = start_set(n)
-  for (i = 1; i <= length(q); i++) {
-    c = substr(q, i, 1); split("", mark)
-    k = split(s, part, " ")
-    for (j = 1; j <= k; j++) {
-      at = part[j] + 0; d = substr(src[n], at + 1, 1)
-      if (d == "*") mark[at] = 1
-      else if (d == "") continue
-      else if (c == "*") continue
-      else if (c == "?") { if (d == "?") mark[at + 1] = 1 }
-      else if (d == "?" || d == c) mark[at + 1] = 1
-    }
-    s = close_set(n, mark)
-    if (s == " ") return 0
-  }
-  return accepts(n, s)
+# A character that none of the patterns names. To them every such character is the same, so
+# with it and the characters they do name, a search tries every kind of text.
+function other_char(used,   i, c) {
+  for (i = 1; i <= length(OTHERS); i++) { c = substr(OTHERS, i, 1); if (!index(used, c)) return c }
+  print "the patterns use every character the search can add, so it cannot be complete" > "/dev/stderr"
+  exit 2
 }
 
 # find(): the shortest text that all patterns want[1..nw] match and none of not[1..nn], from
-# their start sets. "" with FOUND=0 if there is none. An antichain keeps only states that
-# no other reached state is at least as good as.
+# their start sets. FOUND=0 means there is no such text: the characters tried are those the
+# wanted patterns name and one that no pattern names. An antichain keeps only states that
+# no other reached state is at least as good as. A search too large to finish stops the run.
 function find(nw, wp, ws, nn, np, ns,   head, tail, i, j, k, c, chars, listed, nc, used, other, part, n, set, state, text, new, ok, acc, v, nv, kept, d) {
   FOUND = 0
   used = ""
   for (i = 1; i <= nw; i++) used = used src[wp[i]]
   for (j = 1; j <= nn; j++) used = used src[np[j]]
-  for (i = 1; i <= length(OTHERS); i++) { other = substr(OTHERS, i, 1); if (!index(used, other)) break }
+  other = other_char(used)
+  # The empty text.
+  acc = 1
+  for (i = 1; i <= nw; i++) if (!accepts(wp[i], ws[i])) acc = 0
+  for (j = 1; j <= nn; j++) if (accepts(np[j], ns[j])) acc = 0
+  if (acc) { FOUND = 1; return "" }
   head = 0; tail = 1
   for (i = 1; i <= nw; i++) queue[1, "w", i] = ws[i]
   for (j = 1; j <= nn; j++) queue[1, "n", j] = ns[j]
@@ -591,7 +635,8 @@ function refine(hi, i, j, lo, l, k, t, a,   nw, wp, ws, ws_side, nn, npn, nsn, t
         if ((LR[s, m, x] >= t) != want_high[y]) continue
         q = LP[s, m, x]; u = LS[s, m, x]
         if (!matches(q, u, text)) continue
-        for (n = 1; n <= nw; n++) if (ws[n] == u && (wp[n] == q || (u == start_set(q) && covers(q, wp[n])))) return
+        # The same pattern, required and excluded: no text can do both.
+        for (n = 1; n <= nw; n++) if (ws[n] == u && wp[n] == q) return
         npn[++nn] = q; nsn[nn] = u; hit = 1
         break
       }
@@ -606,23 +651,23 @@ function matches(p, set, text,   key, i) {
   return matched[key] = accepts(p, set)
 }
 
-# The action names that the patterns can tell apart: one for each distinct set of matches.
-function actions(   n, p, i, j, k, c, d, head, tail, state, part, chars, listed, nc, set, key, sig, seen, sigs, text, other, new, alive) {
-  for (p in apat) { n++; ap[n] = pattern(p) }
+# The action names that the rules can tell apart: one for each distinct way the action
+# patterns match a name, and the policies go on after "name:".
+function actions(   n, m, p, i, j, k, c, d, head, tail, state, part, chars, listed, nc, key, sig, seen, sigs, text, other, new, used, set) {
+  for (p in apat) { ap[++n] = pattern(p); used = used p }
+  for (p in ppat) { pp[++m] = pattern(p); used = used p }
+  other = other_char(used ":")
+  na = split("read edit external_directory shell", action, " ")
   head = 0; tail = 1; text[1] = ""
   for (i = 1; i <= n; i++) state[1, i] = start_set(ap[i])
-  for (i = 1; i <= length(OTHERS); i++) {
-    other = substr(OTHERS, i, 1); alive = 0
-    for (p in apat) if (index(p, other)) alive = 1
-    if (!alive) break
-  }
+  for (i = 1; i <= m; i++) state[1, n + i] = start_set(pp[i])
   while (head < tail) {
     head++
-    split("", listed); nc = 0; chars[++nc] = other
-    for (i = 1; i <= n; i++) {
+    split("", listed); nc = 0; chars[++nc] = other; listed[":"] = 1
+    for (i = 1; i <= n + m; i++) {
       k = split(state[head, i], part, " ")
       for (j = 1; j <= k; j++) {
-        d = substr(src[ap[i]], part[j] + 1, 1)
+        d = substr(src[i <= n ? ap[i] : pp[i - n]], part[j] + 1, 1)
         if (d != "" && d != "*" && d != "?" && !(d in listed)) { listed[d] = 1; chars[++nc] = d }
       }
     }
@@ -632,19 +677,25 @@ function actions(   n, p, i, j, k, c, d, head, tail, state, part, chars, listed,
         new[i] = step(ap[i], state[head, i], chars[c])
         key = key "/" new[i]; sig = sig (accepts(ap[i], new[i]) ? "1" : "0")
       }
+      for (i = 1; i <= m; i++) {
+        new[n + i] = step(pp[i], state[head, n + i], chars[c])
+        key = key "/" new[n + i]; sig = sig "/" step(pp[i], new[n + i], ":")
+      }
       if (key in seen) continue
       seen[key] = 1
       if (!(sig in sigs)) { sigs[sig] = 1; action[++na] = text[head] chars[c] }
       tail++
       if (tail > 4000) { print "too many action patterns" > "/dev/stderr"; exit 2 }
-      for (i = 1; i <= n; i++) state[tail, i] = new[i]
+      for (i = 1; i <= n + m; i++) state[tail, i] = new[i]
       text[tail] = text[head] chars[c]
     }
   }
 }
 
 BEGIN {
-  FS = "\t"; OTHERS = "qzjvkxw0987654321~^%"
+  # Not "*" or "?", which are wildcards, nor "\", which OpenCode reads as "/", nor capitals,
+  # which the file actions fold.
+  FS = "\t"; OTHERS = "qzjvkxwbfghmpuy0987654321~^%#@!=,;&acdeilnorst-_.+$()[]{}|<>`"
   rank["deny"] = 0; rank["ask"] = 1; rank["allow"] = 2
   name[0] = "deny"; name[1] = "ask"; name[2] = "allow"
   side[1] = "base"; side[2] = "cand"
@@ -653,10 +704,7 @@ $1 == "R" {
   if (!($6 in rank)) { print "unknown effect " $6 > "/dev/stderr"; bad = 1; exit 2 }
   i = ++nr[$2, $3]; ra[$2, $3, i] = $4; rr[$2, $3, i] = $5; re_[$2, $3, i] = $6; apat[norm($4)] = 1
 }
-$1 == "P" {
-  i = ++np_[$2]; pr[$2, i] = $3; pe[$2, i] = $4
-  if (index($3, ":")) apat[norm(substr($3, 1, index($3, ":") - 1))] = 1
-}
+$1 == "P" { i = ++np_[$2]; pr[$2, i] = $3; pe[$2, i] = $4; ppat[norm($3)] = 1 }
 $1 == "A" { agent[++ng] = $2 }
 $1 == "Q" { na_q++; qa[na_q] = $2; qr[na_q] = $3 }
 
@@ -822,6 +870,11 @@ if [ -n "$other" ]; then
   echo
   echo "Other changed files, NOT judged (OpenCode loads no rules from them; read them):"
   echo "$other"
+fi
+if [ -s "$work/skipped" ]; then
+  echo
+  echo "Other worktrees of this repository, NOT examined (name one to judge it):"
+  sed 's/^/  /' "$work/skipped"
 fi
 status=0
 while IFS= read -r location <&3; do

@@ -297,40 +297,58 @@ mutate_search_brute_force() {
   # The bug this case was written for: a digit in a pattern collided with the list of characters.
   printf '%s\t%s\n' '!(d in listed)) { listed[d] = 1; chars[++nc] = d }' '!(d in chars)) { chars[d] = 1; chars[++nc] = d }'
 }
-brute() { # brute CHECK: for 150 random pairs of rule lists
+model() { # model CHECK: its reading of OpenCode, as an awk program in model.awk
   sed -n "/^MODEL='\$/,/^}'\$/p" "$1" | sed "1s/^MODEL='//; \$s/'\$//" >model.awk
+}
+brute() { # brute CHECK: for 150 random pairs of rule lists
+  model "$1"
+  # Each trial takes a few characters of its own, among them ones the check might add for
+  # "anything else", and tries every short text over them, a space and one it never uses.
   awk -v seed=1 '
     function pick(s) { return substr(s, 1 + int(rand() * length(s)), 1) }
     function pattern(   i, n, p) {
       n = 1 + int(rand() * 4); p = ""
-      for (i = 0; i < n; i++) p = p pick("aa11 **?")
+      for (i = 0; i < n; i++) p = p (rand() < 0.35 ? pick("**? ") : pick(set))
+      if (rand() < 0.15) p = p " *"
       return p
     }
     function eff() { return rand() < 0.45 ? "deny" : rand() < 0.8 ? "allow" : "ask" }
+    function rule(side, a, p, e) { print "R\t" side "\tw\t" a "\t" p "\t" e >file }
     BEGIN {
       srand(seed)
       for (t = 1; t <= 150; t++) {
         file = "trial." t
+        set = ""
+        while (length(set) < 3) { c = pick("qzjk19~^/aA.+(["); if (!index(set, c)) set = set c }
+        fold = (rand() < 0.25)
+        act = fold ? "read" : "shell"
         n = 1 + int(rand() * 5)
-        for (i = 1; i <= n; i++) { r[i] = pattern(); e[i] = eff() }
-        for (i = 1; i <= n; i++) print "R\tbase\tw\tshell\t" r[i] "\t" e[i] >file
+        for (i = 1; i <= n; i++) { r[i] = pattern(); e[i] = eff(); x[i] = rand() < 0.8 ? act : "*" }
+        for (i = 1; i <= n; i++) rule("base", x[i], r[i], e[i])
         # The candidate: drop, change and add some.
-        for (i = 1; i <= n; i++) if (rand() < 0.8) print "R\tcand\tw\tshell\t" r[i] "\t" (rand() < 0.85 ? e[i] : eff()) >file
-        for (i = int(rand() * 3); i > 0; i--) print "R\tcand\tw\tshell\t" pattern() "\t" eff() >file
+        for (i = 1; i <= n; i++) if (rand() < 0.8) rule("cand", x[i], r[i], rand() < 0.85 ? e[i] : eff())
+        for (i = int(rand() * 3); i > 0; i--) rule("cand", act, pattern(), eff())
         if (rand() < 0.5) {
-          p = "shell:" pattern()
+          p = act ":" pattern()
           print "P\tbase\t" p "\tdeny" >file
           if (rand() < 0.7) print "P\tcand\t" p "\tdeny" >file
+          if (rand() < 0.3) print "P\tcand\t" act ":" pattern() "\t" (rand() < 0.5 ? "allow" : "deny") >file
         }
         print "A\tw" >file
         close(file)
+        # Every text up to five characters, for this trial.
+        alpha = set " m"; m = 1; s[1] = ""
+        for (i = 1; i <= m && length(s[i]) < 5; i++)
+          for (c = 1; c <= length(alpha); c++) s[++m] = s[i] substr(alpha, c, 1)
+        for (i = 1; i <= m; i++) print "Q\t" act "\t" s[i] >("all." t)
+        close("all." t)
       }
     }'
-  awk 'BEGIN { n = 1; s[1] = ""; for (i = 1; i <= n && length(s[i]) < 6; i++) for (c = 1; c <= 4; c++) s[++n] = s[i] substr("a1 z", c, 1)
-    for (i = 2; i <= n; i++) print "Q\tshell\t" s[i] }' >all
   local t missed=0 found=0
   for t in $(seq 1 150); do
-    awk -v mode=pairs -f model.awk "trial.$t" | awk -F '\t' '$1 == "shell" { print "Q\t" $1 "\t" $2 }' >witnesses
+    awk -v mode=pairs -f model.awk "trial.$t" >found.txt || { echo "trial $t: the search failed"; return 1; }
+    awk -F '\t' '{ print "Q\t" $1 "\t" $2 }' found.txt >witnesses
+    cp "all.$t" all
     # Looser or stricter, with and without policies: which of the four exist.
     for list in all witnesses; do
       awk -v mode=eval -f model.awk "trial.$t" "$list" | awk -F '\t' '
@@ -344,6 +362,104 @@ brute() { # brute CHECK: for 150 random pairs of rule lists
   done
   echo "differences that exist: $found"
   [ "$missed" -eq 0 ] && [ "$found" -gt 150 ] && echo "search agrees with brute force"
+}
+
+# Review round 1: the search ran out of characters it could use for "anything else". Here the
+# new allow differs from the denies only in a character from outside its old list.
+case_search_alphabet() {
+  local c
+  rule architect edit 'review-fixture*' allow
+  rule architect edit 'review-fixture' deny
+  for c in q z j v k x w 0 9 8 7 6 5 4 3 2 1 '~' '^' '%'; do
+    rule architect edit "review-fixture$c*" deny
+  done
+  commit
+  want 1 '== architect: LOOSER ==' 'candidate: allow edit review-fixture*' 'today: deny edit *'
+}
+mutate_search_alphabet() {
+  # The old behaviour: a fixed list, and its last character, used or not, when all are used.
+  # Two replacements, separated by \001.
+  printf '%s\t%s\n\001%s\t%s\n' 'OTHERS = "qzjvkxwbf' 'OTHERS = "qzjvkxw0987654321~^%"; unused = "' \
+    'if (!index(used, c)) return c' 'if (!index(used, c) || i == length(OTHERS)) return c'
+}
+
+# Review round 1: an ignored file that OpenCode loads and Git does not show.
+case_ignored_config() {
+  echo opencode.json >>.gitignore
+  commit
+  echo "$loosen" >opencode.json
+  want 2 'opencode.json: OpenCode would load it, and it is not in the tree judged'
+}
+mutate_ignored_config() { printf '%s\t%s\n' 'check_disk "$cand_dir"' ': "$cand_dir"'; }
+
+# "~" is only expanded for the file actions. Elsewhere "~/x" is literal text.
+case_literal_tilde() {
+  rule architect subagent '~/review-fixture*' allow
+  commit
+  want 1 '== architect: LOOSER ==' 'candidate: allow subagent ~/review-fixture*' 'today: deny subagent *'
+}
+mutate_literal_tilde() {
+  # The old behaviour: "~/" rewritten in the texts found from rules too.
+  printf '%s\t%s\n' "awk -F '\\t' 'NF == 2' |" \
+    "awk -F '\\t' -v home=\"\$2\" 'NF == 2 { if (substr(\$2, 1, 2) == \"~/\") \$2 = home substr(\$2, 2); print \$1 \"\\t\" \$2 }' |"
+}
+
+# When the patterns use every character the search could add, it must refuse, not report
+# that nothing changed.
+case_search_exhausted() {
+  want 0 'cannot be complete' 'status 2'
+  tool_override=exhausted
+}
+mutate_search_exhausted() {
+  printf '%s\t%s\n' 'print "the patterns use every character the search can add, so it cannot be complete" > "/dev/stderr"
+  exit 2' 'return "q"'
+}
+exhausted() {
+  model "$1"
+  local every='abcdefghijklmnopqrstuvwxyz0123456789~^%#@!=,;&-_.+$()[]{}|<>`"'
+  printf 'R\tbase\tw\tshell\t%s*\tdeny\nR\tcand\tw\tshell\t*\tallow\nA\tw\n' "$every" >rules
+  awk -v mode=pairs -f model.awk rules >witnesses
+  echo "status $?"
+}
+
+# The other ways the folder can differ from the tree judged.
+case_ignored_nested_agent() {
+  echo 'sub/' >>.gitignore
+  commit
+  mkdir -p sub/.opencode/agents
+  printf -- '---\npermissions: []\n---\n' >sub/.opencode/agents/worker.md
+  want 2 'sub/.opencode/agents/worker.md: OpenCode would load it, and it is not in the tree judged'
+}
+mutate_ignored_nested_agent() { printf '%s\t%s\n' 'check_disk "$cand_dir"' ': "$cand_dir"'; }
+
+case_hidden_edit() {
+  g update-index --skip-worktree .opencode/agents/worker.md
+  rule worker shell 'gh *' allow
+  want 2 '.opencode/agents/worker.md: the file OpenCode would load differs from the tree judged'
+}
+mutate_hidden_edit() { printf '%s\t%s\n' '[ "$oid" = "$want" ] ||' 'true ||'; }
+
+case_linked_folder() {
+  mkdir -p ../elsewhere && echo "$loosen" >../elsewhere/opencode.json
+  echo linked >>.gitignore
+  commit
+  ln -s ../elsewhere linked
+  want 2 'linked links to a folder outside the candidate'
+}
+mutate_linked_folder() { printf '%s\t%s\n' '*) refuse "$path links to a folder' '*) : "$path links to a folder'; }
+
+# Comparing the repository with itself skips its other worktrees, and says so. A candidate
+# that is named gets no such exemption.
+case_own_worktree() {
+  g worktree add -q .worktrees/w -b w >/dev/null 2>&1 || broken
+  want 0 'NOT examined' '.worktrees/w' 'self passed' 'named candidate: 2'
+  tool_override=worktrees
+}
+mutate_own_worktree() { printf '%s\t%s\n' 'if [ "$cand_given" = 0 ]; then' 'if true; then'; }
+worktrees() {
+  "$1" && echo 'self passed'
+  "$1" "$PWD" HEAD >../named 2>&1
+  echo "named candidate: $?"
 }
 
 # --- run ------------------------------------------------------------------------
@@ -373,7 +489,7 @@ attempt() {
 }
 
 one() { # one NAME: print PASS or FAIL lines for a case
-  local name=$1 started=$SECONDS dir=$tmp/$1 old new src
+  local name=$1 started=$SECONDS dir=$tmp/$1 old new src got
   mkdir -p "$dir"
   if (attempt "$name" "$tool" "$dir"); then
     echo "ok   $name ($((SECONDS - started)) s)"
@@ -396,7 +512,8 @@ one() { # one NAME: print PASS or FAIL lines for a case
   if (attempt "$name" "$dir/mutant/scripts/agent-rules-check" "$dir/m"); then
     echo "FAIL $name: still passes with its detection removed"
   else
-    echo "ok   $name fails without its detection: $(grep -m1 -E '^(REFUSED|agent-rules-check: [PFC])' "$dir/m/out" | cut -c 1-90)"
+    got=$(grep -m1 -E '^(REFUSED|agent-rules-check: [PFC])' "$dir/m/out" | cut -c 1-90)
+    echo "ok   $name fails without its detection: ${got:-its own assertion failed}"
   fi
 }
 

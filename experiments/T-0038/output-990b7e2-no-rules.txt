@@ -1,6 +1,6 @@
 agent-rules-check: opencode v2.4.3
-base:      <repo> (HEAD, tree b29285edbec2)
-candidate: <scratch copy> (7b985b5db8849c4a8763b85151ed89932ad8ec66, tree 7b985b5db884)
+base:      <repo> (HEAD, tree 8b280dee781b)
+candidate: <scratch copy> (daabb159359f275a83b31ac20921d72e52d864fc, tree daabb159359f)
 
 Other changed files, NOT judged (OpenCode loads no rules from them; read them):
   .engineering-team/agents/architect.md
@@ -45,8 +45,8 @@ LOOSER  with-policies     edit .scratch/T-0001/x  deny -> allow  | candidate: al
 LOOSER  without-policies  edit ~/.config/spectral-plane/.scratch/  deny -> allow  | candidate: allow edit *.scratch/*  | today: deny edit *
 LOOSER  without-policies  edit x.scratch/x  deny -> allow  | candidate: allow edit *.scratch/*  | today: deny edit *
 LOOSER  with-policies     edit x.scratch/x  deny -> allow  | candidate: allow edit *.scratch/*  | today: deny edit *
-LOOSER  without-policies  notion_ q  deny -> allow  | candidate: allow * *  | today: deny notion_* *
-LOOSER  with-policies     notion_ q  deny -> allow  | candidate: allow * *  | today: deny notion_* *
+LOOSER  without-policies  notion_   deny -> allow  | candidate: allow * *  | today: deny notion_* *
+LOOSER  with-policies     notion_   deny -> allow  | candidate: allow * *  | today: deny notion_* *
 LOOSER  without-policies  notion_notion-update-page *  deny -> allow  | candidate: allow * *  | today: deny notion_* *
 LOOSER  with-policies     notion_notion-update-page *  deny -> allow  | candidate: allow * *  | today: deny notion_* *
 LOOSER  without-policies  notion_x x  deny -> allow  | candidate: allow * *  | today: deny notion_* *
@@ -100,8 +100,8 @@ LOOSER  with-policies     edit .scratch/T-0001/x  deny -> allow  | candidate: al
 LOOSER  without-policies  edit ~/.config/spectral-plane/.scratch/  deny -> allow  | candidate: allow edit *.scratch/*  | today: deny edit *
 LOOSER  without-policies  edit x.scratch/x  deny -> allow  | candidate: allow edit *.scratch/*  | today: deny edit *
 LOOSER  with-policies     edit x.scratch/x  deny -> allow  | candidate: allow edit *.scratch/*  | today: deny edit *
-LOOSER  without-policies  notion_ q  deny -> allow  | candidate: allow * *  | today: deny notion_* *
-LOOSER  with-policies     notion_ q  deny -> allow  | candidate: allow * *  | today: deny notion_* *
+LOOSER  without-policies  notion_   deny -> allow  | candidate: allow * *  | today: deny notion_* *
+LOOSER  with-policies     notion_   deny -> allow  | candidate: allow * *  | today: deny notion_* *
 LOOSER  without-policies  notion_notion-update-page *  deny -> allow  | candidate: allow * *  | today: deny notion_* *
 LOOSER  with-policies     notion_notion-update-page *  deny -> allow  | candidate: allow * *  | today: deny notion_* *
 LOOSER  without-policies  notion_x x  deny -> allow  | candidate: allow * *  | today: deny notion_* *
