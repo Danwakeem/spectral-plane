@@ -135,19 +135,32 @@ fi
 #   pull_request: HEAD is the merge commit, so HEAD^1 is the PR base
 #   main:         HEAD^1 is the previous main
 #   branch:       the merge-base with origin/main covers the whole branch
-if [ -z "$base" ]; then
-  if [ -z "$context" ]; then
-    if [ "${GITHUB_EVENT_NAME-}" = pull_request ]; then
-      context=pull_request
+if [ -z "$context" ]; then
+  if [ "${GITHUB_EVENT_NAME-}" = pull_request ]; then
+    context=pull_request
+  else
+    if [ -n "${GITHUB_EVENT_NAME-}" ]; then
+      ref=${GITHUB_REF_NAME-}
     else
-      if [ -n "${GITHUB_EVENT_NAME-}" ]; then
-        ref=${GITHUB_REF_NAME-}
-      else
-        ref=$(git symbolic-ref --quiet --short HEAD) # empty when detached
-      fi
-      if [ "$ref" = main ]; then context=main; else context=branch; fi
+      ref=$(git symbolic-ref --quiet --short HEAD) # empty when detached
     fi
+    if [ "$ref" = main ]; then context=main; else context=branch; fi
   fi
+fi
+
+# The commit the review gate judges: the PR's head, never GitHub's merge commit.
+# Empty on main, where there is no PR left to gate.
+if [ -n "$head" ]; then
+  gate_head=$head # passed in by default mode
+else
+  case $context in
+    main) gate_head='' ;;
+    pull_request) gate_head=$(sha 'HEAD^2') || gate_head='HEAD^2' ;; # missing: fails
+    *) gate_head=$(sha HEAD) ;;
+  esac
+fi
+
+if [ -z "$base" ]; then
   case $context in
     branch) base=$(git merge-base HEAD origin/main) || base='' ;;
     *) base='HEAD^1' ;;
@@ -335,6 +348,109 @@ node_result() {
   return "$status"
 }
 
+# --- step 11: the review gate (FDN-032) ---
+
+# gate_find: set gate_tasks to the IDs of the tasks the PR touched, and
+# gate_touched if it changed anything under work/tasks. Tasks are found in the net
+# diff and in each commit of the branch, so one renamed or removed still counts.
+# Fails if they cannot be worked out.
+gate_tasks='' gate_tmp='' gate_touched=0
+gate_find() {
+  local fork dir path id status=0
+  fork=$(git merge-base "$gate_head" refs/remotes/origin/main) || {
+    echo "no merge-base of $gate_head with origin/main (CI: fetch-depth: 0)"
+    return 1
+  }
+  gate_tmp=$(mktemp -d "${TMPDIR:-/tmp}/ci-local-gate.XXXXXX") || return 1
+  {
+    git diff-tree -r -z --name-only --no-renames "$fork" "$gate_head" -- work/tasks &&
+      git log -z --full-history --diff-merges=c --no-renames --name-only --format= \
+        "refs/remotes/origin/main..$gate_head" -- work/tasks
+  } >"$gate_tmp/changed" || return 1
+  while IFS= read -r -d '' path; do
+    path=${path#$'\n'}
+    [ -n "$path" ] || continue
+    gate_touched=1
+    case $path in
+      work/tasks/*/*)
+        dir=${path#work/tasks/}
+        dir=${dir%%/*}
+        ;;
+      work/tasks/*)
+        if [ "$(git ls-tree "$gate_head" -- "$path" | cut -c 1-6)" = 120000 ]; then
+          echo "$path: a task directory must not be a symlink"
+          status=1
+        fi
+        continue
+        ;;
+      *)
+        if [ "$(git ls-tree "$gate_head" -- "$path" | cut -c 1-6)" != 040000 ] &&
+          [ -n "$(git ls-tree "$gate_head" -- "$path")" ]; then
+          echo "$path: must be a directory"
+          status=1
+        fi
+        continue
+        ;;
+    esac
+    case $dir in
+      T-[0-9][0-9][0-9][0-9] | T-[0-9][0-9][0-9][0-9]-*)
+        id=${dir:0:6} # no whitespace, whatever the directory is called
+        case " $gate_tasks " in *" $id "*) ;; *) gate_tasks="$gate_tasks $id" ;; esac
+        ;;
+      *)
+        if git cat-file -e "$gate_head:work/tasks/$dir/contract.md" 2>/dev/null; then
+          echo "work/tasks/$dir: not named T-NNNN or T-NNNN-slug"
+          status=1
+        fi
+        ;;
+    esac
+  done <"$gate_tmp/changed"
+  return "$status"
+}
+
+# Run in a checkout of the PR head, with this tree's work-check.
+gate_run() {
+  local id status=0
+  [ -n "$gate_tasks" ] || {
+    echo "the changed paths under work/tasks/ belong to no task"
+    return 0
+  }
+  git -c core.hooksPath=/dev/null worktree add --quiet --detach "$gate_tmp/head" "$gate_head" || return 1
+  for id in $gate_tasks; do
+    (cd "$gate_tmp/head" && bash "$repo/scripts/work-check" review-gate --if-done "$id") || status=1
+  done
+  return "$status"
+}
+
+review_gate_step() {
+  local name="11 review gate" found
+  echo
+  if [ -z "$gate_head" ]; then
+    echo "step 11 is not applicable: on main there is no pull request to gate"
+    record N/A "$name"
+    return
+  fi
+  echo "== $name =="
+  gate_find
+  found=$?
+  if [ "$found" -ne 0 ]; then
+    record FAIL "$name"
+  elif [ "$gate_touched" -eq 0 ]; then
+    echo "the branch changes no task directory"
+    record N/A "$name"
+  elif gate_run; then
+    record PASS "$name"
+  else
+    record FAIL "$name"
+  fi
+}
+
+gate_stop() {
+  [ -n "$gate_tmp" ] || return 0
+  [ ! -e "$gate_tmp/head" ] || git worktree remove -f -f "$gate_tmp/head" >/dev/null 2>&1
+  rm -rf "$gate_tmp"
+}
+
 # EXIT trap: an interrupted run leaves no Node process or log behind.
 node_stop() {
   if [ -n "$node_pid" ]; then
@@ -344,7 +460,7 @@ node_stop() {
   [ -z "$node_log" ] || rm -f "$node_log"
 }
 
-trap node_stop EXIT
+trap 'node_stop; gate_stop' EXIT
 step "1 lint (default bash)" bash scripts/work-check lint
 ! product_present || node_start
 step "2 tests (default bash)" run_tests bash
@@ -379,6 +495,7 @@ else
   record N/A "9 infra guard"
   record N/A "10 OpenTofu (fmt, init -backend=false, validate)"
 fi
+review_gate_step
 
 echo
 echo "== summary (head $head) =="

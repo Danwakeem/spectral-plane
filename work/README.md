@@ -45,9 +45,10 @@ Both fail rather than fall back to another identity. The founder's own `git` and
 1. **Executive** creates the task branch and worktree, then commits the contract with `status: in-progress`:
    `scripts/agent-git fetch origin && git worktree add .worktrees/T-NNNN -b t-nnnn-slug origin/main`, committing with `scripts/agent-git commit`
 2. **Assignee** (worker or architect) works only inside `.worktrees/T-NNNN/`. It commits with the task ID in the message, writes `result.md`, sets `status: in-review`, pushes (`scripts/agent-git push -u origin t-nnnn-slug`) and opens a PR (`scripts/agent-gh pr create`). The PR body links the contract and summarizes the result.
-3. **Reviewer** verifies in the same worktree and writes `verification.md` there without committing. It also posts a summary with `scripts/agent-gh pr comment`.
+3. **Reviewer** verifies in the same worktree and writes `verification.md` there without committing. Its frontmatter records `reviewed_head`, the full 40-character hash of the commit reviewed (`git rev-parse HEAD`), and `model`, the model that did the review. It also posts a summary with `scripts/agent-gh pr comment`.
 4. **Assignee** handles feedback. On `fail` or a failed CI run (`scripts/agent-gh pr checks`, `scripts/agent-gh run view --log-failed`) it fixes, commits, pushes and asks for re-verification. After `pass` or `pass-with-notes`, it commits `verification.md` unchanged, sets `status: done`, and pushes.
-5. **Assignee merges** when CI is green and the verdict passes: `scripts/agent-gh pr merge N --squash --delete-branch --repo Danwakeem/spectral-plane` (`--repo` makes `gh` skip local git). It then reports to the executive, who removes the worktree (`git worktree remove .worktrees/T-NNNN`) and updates the executive log.
+5. **Assignee checks the [review gate](#review-gate)** on the committed branch: `scripts/agent-git fetch origin && scripts/work-check review-gate T-NNNN`.
+6. **Assignee merges** only when CI is green and the gate prints `merge: agent`: `scripts/agent-gh pr merge N --squash --delete-branch --repo Danwakeem/spectral-plane` (`--repo` makes `gh` skip local git). On `merge: owner (…)` it reports to the executive and the founder merges. After the merge it reports to the executive, who removes the worktree (`git worktree remove .worktrees/T-NNNN`) and updates the executive log.
 
 ### Outage procedure
 
@@ -65,6 +66,21 @@ Rules:
 - Never use `--admin`, force-push, or merge a PR with failing or pending checks (if runs never appear, see Outage procedure).
 - "Green" means every CI check on the PR passes (see CI below), including both required checks, in addition to the task's own test commands. Push and `pull_request` runs both include `contract-diff`.
 
+### Review gate
+
+(FDN-032.) The commit that merges must be the commit that was reviewed. `scripts/work-check review-gate T-NNNN` fails unless:
+
+- the task is `done`, its records pass lint, and nothing is uncommitted;
+- the task hasn't been removed after it was `done` or had a passing verdict, and its reviewer is the same if its directory was renamed;
+- `verification.md` has a passing verdict and a `reviewed_head` that is a full hash of an ancestor of `HEAD`;
+- since `reviewed_head`, only that `verification.md` and the contract's `status:` line have changed, and neither file's mode or type. Anything else, including `result.md` or a merge of `main`, needs a new review.
+
+A task with `reviewer: none` needs no verdict, unless it named a reviewer earlier on the branch (in any directory with its ID) or has a `verification.md`.
+
+When it passes it prints who merges. It prints `merge: owner (reason)` if the contract says `reviewer: founder`, if `merge_policy` in [`.engineering-team/config`](../.engineering-team/config) is not `agent`, or if the branch adds, changes, renames or deletes a path matching `owner_merge_paths` (governance files, FDN-022). Otherwise it prints `merge: agent`. The strictest of three copies of the config applies: the branch's, the one where the branch left `origin/main`, and the one at the tip of `origin/main` now. Every copy must say `agent`, and the owner paths of all three count, so a branch can't loosen them and a rule added to `main` later still applies. The gate always compares with `origin/main`, as last fetched, and fails if it can't read it.
+
+CI runs it as step 11 for every task ID the PR touched, in its net diff or in any of its commits (added, changed, renamed or removed). It gates those that are `done` or were removed after finishing, so a PR that edits an old task's records is gated too, even if a later commit undoes the edit. `merge: owner` doesn't fail CI. A task that isn't `done` is not gated, which is why step 5 comes before the merge.
+
 ## Agent identity
 
 The GitHub App `spectral-plane-agents` is installed on this repository only. Its credentials are `~/.config/spectral-plane/github-app.json` and `github-app.pem` (owner-only; never print, copy or commit the key or a token).
@@ -81,6 +97,7 @@ The GitHub App `spectral-plane-agents` is installed on this repository only. Its
 scripts/work-check lint [DIR]    # validate task records
 scripts/work-check board [DIR]   # list tasks by status: id, status, assignee, title
 scripts/work-check contract-diff BASE_REF   # guard existing contracts against edits
+scripts/work-check review-gate T-NNNN       # reviewed commit is what merges; who may merge
 scripts/work-check --help
 bash scripts/work-check.test.sh  # test the tool itself (also run with /bin/bash)
 scripts/ci-local [--base REF] [--no-merge [--context CONTEXT]]   # run every CI check
@@ -95,13 +112,13 @@ scripts/ci-local [--base REF] [--no-merge [--context CONTEXT]]   # run every CI 
 - a known `status`, and a `reviewer` of `reviewer`, `founder` or `none`;
 - every `##` section of the contract template except `Changes`.
 
-It also requires `result.md` for `in-review` and `done` tasks, and a `verification.md` with verdict `pass` or `pass-with-notes` for `done` tasks unless `reviewer: none`.
+`lint` accepts `reviewed_head` and `model` in `verification.md` but doesn't require them; only the review gate needs `reviewed_head`. It also requires `result.md` for `in-review` and `done` tasks, and a `verification.md` with verdict `pass` or `pass-with-notes` for `done` tasks unless `reviewer: none`.
 
 Frontmatter support is limited to single-line `key: value` pairs (lists inline as `[A, B]`, optional trailing `# comment`).
 
 `contract-diff` compares every `work/tasks/*/contract.md` that exists at `BASE_REF` with the working tree of the current repository. It fails, naming `file:line`, if one differs in anything but its frontmatter `status:` line, or was deleted, renamed or replaced by a symlink. New contracts are allowed. Locally, use `git merge-base origin/main HEAD` as `BASE_REF` so that later changes on `main` are not reported.
 
-Exit codes: 0 ok, 1 lint or contract-diff violations, 2 usage error (including no command, a missing `DIR` or an unknown `BASE_REF`). `board` does not validate; run `lint` for that.
+Exit codes: 0 ok, 1 lint, contract-diff or review-gate violations, 2 usage error (including no command, a missing `DIR` or an unknown `BASE_REF`). `board` does not validate; run `lint` for that.
 
 `scripts/infra-drift-github` is an on-demand, read-only check of the GitHub `production` and `infra` environments ([`infra/MANUAL.md`](../infra/MANUAL.md)). It needs the network, so `ci-local` runs only its offline test. `scripts/shadowing.test.sh` fails if a function in any shell file under `scripts/` is named like a command; rename the function.
 
@@ -122,6 +139,7 @@ The test suite's final count is a number of checks (assertions), not of test cas
 
 9. `scripts/infra-guard`: the shape of `infra/` and of `.github/workflows/infra.yml`, and no `tofu` or `terraform` in any other workflow.
 10. `tofu fmt -check`, `tofu init -backend=false -lockfile=readonly` and `tofu validate` in `infra/` (a missing `tofu` is a failure; `init` downloads the locked provider; no credential). The gate's tests run in step 2.
+11. The [review gate](#review-gate), on the PR head (`HEAD^2` of GitHub's merge commit on `pull_request`, else the commit being checked), in a temporary checkout. N/A on `main`, or if no path under `work/tasks/` changed on the branch. Like default mode, it judges committed files only.
 
 Step 7 takes longest, so it starts after step 1 and runs beside steps 2 to 6 (T-0039). Its output is held and printed whole at step 7's place in the log, so a job stopped by its time limit shows none of it. A failure in either lane fails the run.
 
