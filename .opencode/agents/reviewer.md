@@ -21,22 +21,40 @@ permissions:
     resource: "*scripts/agent-gh *"
     effect: deny
   - action: shell
-    resource: "*scripts/agent-gh pr view*"
+    resource: "scripts/agent-gh pr view*"
     effect: allow
   - action: shell
-    resource: "*scripts/agent-gh pr diff*"
+    resource: "./scripts/agent-gh pr view*"
     effect: allow
   - action: shell
-    resource: "*scripts/agent-gh pr checks*"
+    resource: "scripts/agent-gh pr diff*"
     effect: allow
   - action: shell
-    resource: "*scripts/agent-gh pr comment*"
+    resource: "./scripts/agent-gh pr diff*"
     effect: allow
   - action: shell
-    resource: "*scripts/agent-gh run view*"
+    resource: "scripts/agent-gh pr checks*"
     effect: allow
   - action: shell
-    resource: "*scripts/agent-gh run list*"
+    resource: "./scripts/agent-gh pr checks*"
+    effect: allow
+  - action: shell
+    resource: "scripts/agent-gh pr comment*"
+    effect: allow
+  - action: shell
+    resource: "./scripts/agent-gh pr comment*"
+    effect: allow
+  - action: shell
+    resource: "scripts/agent-gh run view*"
+    effect: allow
+  - action: shell
+    resource: "./scripts/agent-gh run view*"
+    effect: allow
+  - action: shell
+    resource: "scripts/agent-gh run list*"
+    effect: allow
+  - action: shell
+    resource: "./scripts/agent-gh run list*"
     effect: allow
   - action: shell
     resource: "*scripts/agent-git commit*"
