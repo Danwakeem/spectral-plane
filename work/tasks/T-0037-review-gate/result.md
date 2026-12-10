@@ -57,7 +57,7 @@ bash scripts/work-check.test.sh
 bash scripts/ci-local.test.sh
 ```
 
-After the round 1 fixes:
+After the round 1 fixes. The test counts are from local runs and match CI; the step summary is from CI on `98899fa`. In the local `ci-local` run, step 10 failed because `tofu init` hung downloading the provider for about nine minutes and I stopped it; steps 1 to 9 and 11 passed. CI jobs on `98899fa` took 8m26s and 8m30s.
 
 ```text
 ci-local tests (bash 5.3.20(1)-release): 262 checks passed, 0 failed
