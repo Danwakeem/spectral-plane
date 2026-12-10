@@ -84,6 +84,8 @@ author: <agent>
 ---
 task: T-NNNN
 reviewer: <agent or founder>
+model: <model the reviewer ran on>
+reviewed_head: <full 40-character SHA of the reviewed commit>
 verdict: pass            # pass | pass-with-notes | fail
 ---
 
@@ -99,4 +101,4 @@ verdict: pass            # pass | pass-with-notes | fail
 
 Review rounds (LES-004, LES-005): from round 3, the executive narrows review scope to open findings; a second instance of the same defect class gets a class-level fix with generated tests.
 
-A task may move to `done` only when `verification.md` has `verdict: pass` or `pass-with-notes`, or when the contract says `reviewer: none`.
+A task may move to `done` only when `verification.md` has `verdict: pass` or `pass-with-notes`, or when the contract says `reviewer: none`. After the verdict, only `verification.md` (committed unchanged) and the contract's `status:` line may change. `scripts/work-check review-gate T-NNNN` checks this in CI and prints who merges: `merge: agent`, or `merge: owner (...)` for paths in `owner_merge_paths` of `.engineering-team/config`.
