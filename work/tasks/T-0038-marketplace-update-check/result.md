@@ -99,8 +99,8 @@ made=$(experiments/T-0038/install-architect.sh "$M" "$S") &&   # stop if the ins
 - **The search trusts our reading of the matching.** Every run compares that reading with OpenCode on a few hundred probes per agent, not on every text. Rerun the live check after upgrading OpenCode.
 - **The pass with this account's home folder isn't confirmed by OpenCode.** It substitutes the home folder into the rules and applies the same reading, to catch a rule that names the real folder.
 - **Rules only.** It doesn't judge instruction wording, changes to `scripts/` (listed as not judged), model, mode or step budget, OpenCode's splitting of shell commands, or the policy loading gap.
-- **Only this repository's configuration.** Global configuration, folders above the candidate and saved "always allow" approvals on a machine are out of scope; machine-wide managed configuration makes it refuse.
-- **A self-comparison skips registered worktrees.** Run with no candidate, it lists this repository's other worktrees as not examined, and does not look above the folder it is in. A named candidate gets no exemption.
+- **Only this repository's configuration.** Global configuration and saved "always allow" approvals on a machine are out of scope; machine-wide managed configuration makes it refuse.
+- **A self-comparison skips registered worktrees.** Run with no candidate, it lists this repository's other worktrees inside it as not examined. A named candidate gets no exemption.
 - **Standalone copies only.** A task worktree, or any repository below a folder with OpenCode configuration, is refused. A session inside such a nested folder is not something this check can judge.
 - **The home folder and global configuration are not read**, though OpenCode loads them in every project. The home folder exception is tested on the function with a made-up account, not end to end.
 
