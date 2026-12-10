@@ -5,7 +5,7 @@
 // The viewer's and the clean-up's queries were still these at c777525, the code
 // in production before revising, which a rollback of that deploy would restore.
 import { applyD1Migrations } from "cloudflare:test";
-import { publishArtifact, reviseArtifact, sha256Hex, type PublishContext } from "@spectral/core";
+import { publishArtifact, reviseArtifact, sha256Hex, takeDownArtifact, type PublishContext } from "@spectral/core";
 import { beforeAll, describe, expect, it } from "vitest";
 import { artifactStore } from "../src/store";
 import { call, env, headers, KEY, linkIdOf, META, tool } from "./helpers";
@@ -59,7 +59,11 @@ beforeAll(async () => {
 
 describe("migration 0002", () => {
   it("only adds a nullable column to versions", () => {
-    expect(env.TEST_MIGRATIONS.map((m) => m.name)).toEqual(["0001_init.sql", "0002_version_title.sql"]);
+    expect(env.TEST_MIGRATIONS.map((m) => m.name)).toEqual([
+      "0001_init.sql",
+      "0002_version_title.sql",
+      "0003_takedowns.sql",
+    ]);
     expect(after).toEqual([...before, { name: "title", notnull: 0, dflt_value: null }]);
   });
 
@@ -159,5 +163,99 @@ describe("the code from before revising, on artifacts that were revised", () => 
       env.DB.prepare("SELECT COUNT(*) AS n FROM versions WHERE artifact_id = ?").bind(artifactId).first<number>("n");
     expect([await rows(e2e.artifactId), (await keys(e2e.artifactId)).length]).toEqual([0, 0]);
     expect([await rows(mine.artifactId), (await keys(mine.artifactId)).length]).toEqual([4, 3]);
+  });
+});
+
+// The code in production before take-downs (T-0036) must keep working against the
+// migrated database, with take-downs in it: the viewer's query keeps a page down, and the
+// nightly clean-up deletes an e2e page that has take-downs (R-0005 §6.2, "the rollback case").
+// The statements are those of src/store.ts and src/cleanup.ts as of commit 3da3bc0 (the
+// code in production when this was written) and must not follow later changes to those files.
+describe("the code from before take-downs, on pages that were taken down", () => {
+  const CURRENT_READ_LINKED = OLD.readLinked; // unchanged since increment 1, and at 3da3bc0
+  const CLEANUP = {
+    r2Keys: `SELECT DISTINCT r2_key FROM versions WHERE artifact_id IN (${EXPIRED})`,
+    links: `DELETE FROM links WHERE artifact_id IN (${EXPIRED})`,
+    versions: `DELETE FROM versions WHERE artifact_id IN (${EXPIRED})`,
+    artifacts: "DELETE FROM artifacts WHERE created_by = 'e2e' AND created_at < ?",
+  };
+  const as = (label: string): PublishContext => ({
+    principal: { label },
+    store: artifactStore(env),
+    now: new Date(AT),
+    viewBase: new URL("https://view.invalid"),
+  });
+
+  async function publishedAndDown(label: string, takeDowns: number) {
+    const published = await publishArtifact({ title: "t", html: `${META}<p>${label}</p>` }, as(label));
+    if (!published.ok) throw new Error(published.error.message);
+    const { artifactId, viewUrl } = published.value;
+    for (let i = 0; i < takeDowns; i++) {
+      const down = await takeDownArtifact({ artifactId }, as(label));
+      if (!down.ok) throw new Error(down.error.message);
+    }
+    return { artifactId, linkHash: await sha256Hex(linkIdOf(viewUrl)) };
+  }
+  const takedownRows = async (artifactId: string) =>
+    env.DB.prepare("SELECT COUNT(*) AS n FROM takedowns WHERE artifact_id = ?").bind(artifactId).first<number>("n");
+
+  it("keeps a taken-down page down, and deletes an e2e page with take-downs, with its rows", async () => {
+    const mine = await publishedAndDown("agent:test", 2);
+    const e2e = await publishedAndDown("e2e", 3);
+    expect([await takedownRows(mine.artifactId), await takedownRows(e2e.artifactId)]).toEqual([2, 3]);
+
+    // The viewer: a taken-down page is not served by the old query either.
+    for (const { linkHash } of [mine, e2e]) {
+      expect(await env.DB.prepare(CURRENT_READ_LINKED).bind(linkHash).first()).toBeNull();
+    }
+
+    const cutoff = "2026-06-01T00:00:00.000Z";
+    const keys = await env.DB.prepare(CLEANUP.r2Keys).bind(cutoff).all<{ r2_key: string }>();
+    expect(keys.results.filter((k) => k.r2_key.includes(e2e.artifactId))).toHaveLength(1);
+    await env.ARTIFACTS.delete(keys.results.map((k) => k.r2_key));
+    // The old clean-up never names takedowns: only the cascade removes them.
+    await env.DB.batch([
+      env.DB.prepare(CLEANUP.links).bind(cutoff),
+      env.DB.prepare(CLEANUP.versions).bind(cutoff),
+      env.DB.prepare(CLEANUP.artifacts).bind(cutoff),
+    ]);
+
+    expect([await takedownRows(e2e.artifactId), await takedownRows(mine.artifactId)]).toEqual([0, 2]);
+    expect(await env.DB.prepare(OLD.find).bind(e2e.artifactId).first()).toBeNull();
+    expect(await env.DB.prepare(OLD.find).bind(mine.artifactId).first()).toMatchObject({ link_revoked_at: AT });
+    expect(await env.DB.prepare(CURRENT_READ_LINKED).bind(mine.linkHash).first()).toBeNull();
+  });
+
+  it("increment 1's clean-up (no DISTINCT, a restored file listed twice) deletes a taken-down e2e page", async () => {
+    const published = await publishArtifact({ title: "t", html: `${META}<p>one</p>` }, as("e2e"));
+    if (!published.ok) throw new Error(published.error.message);
+    const { artifactId, viewUrl } = published.value;
+    for (const change of [{ html: `${META}<p>two</p>` }, { fromVersion: 1 }]) {
+      const done = await reviseArtifact({ artifactId, baseVersion: change.html ? 1 : 2, ...change }, as("e2e"));
+      if (!done.ok) throw new Error(done.error.message);
+    }
+    for (let i = 0; i < 2; i++) await takeDownArtifact({ artifactId }, as("e2e"));
+    expect(await env.DB.prepare(OLD.readLinked).bind(await sha256Hex(linkIdOf(viewUrl))).first()).toBeNull();
+
+    const cutoff = "2026-06-01T00:00:00.000Z";
+    // As increment 1 wrote it, at b3b9bc8: every version row, so a restored file is named twice.
+    const keys = await env.DB.prepare(`SELECT r2_key FROM versions WHERE artifact_id IN (${EXPIRED})`)
+      .bind(cutoff)
+      .all<{ r2_key: string }>();
+    expect(keys.results.filter((k) => k.r2_key.includes(artifactId))).toHaveLength(3);
+    await env.ARTIFACTS.delete(keys.results.map((k) => k.r2_key));
+    await env.DB.batch([
+      env.DB.prepare(`DELETE FROM links WHERE artifact_id IN (${EXPIRED})`).bind(cutoff),
+      env.DB.prepare(`DELETE FROM versions WHERE artifact_id IN (${EXPIRED})`).bind(cutoff),
+      env.DB.prepare("DELETE FROM artifacts WHERE created_by = 'e2e' AND created_at < ?").bind(cutoff),
+    ]);
+    expect(await takedownRows(artifactId)).toBe(0);
+    expect(await env.DB.prepare(OLD.find).bind(artifactId).first()).toBeNull();
+    expect((await env.ARTIFACTS.list({ prefix: `artifacts/${artifactId}/` })).objects).toEqual([]);
+  });
+
+  it("depends on the database enforcing foreign keys: a take-down of no artifact cannot be stored", async () => {
+    const insert = env.DB.prepare("INSERT INTO takedowns (artifact_id, created_at, created_by) VALUES (?, ?, ?)");
+    await expect(insert.bind("01890000-0000-7000-8000-00000000ffff", AT, "x").run()).rejects.toThrow();
   });
 });

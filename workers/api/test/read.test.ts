@@ -73,6 +73,7 @@ describe("a page published by one key is found and read by another", () => {
       createdAt: expect.any(String),
       createdBy: "agent:test",
       link: { createdAt: expect.any(String), revokedAt: null },
+      takedown: null,
       versions: [
         {
           version: 1,

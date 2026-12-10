@@ -43,6 +43,11 @@ export interface Revised {
   /** False while the link is revoked: the version is saved but not shown. */
   live: boolean;
 }
+export interface TakenDown {
+  artifactId: string;
+  /** The number of the take-down this request made, or undid. */
+  takedownId: number;
+}
 export interface ArtifactContent {
   artifactId: string;
   version: number;
@@ -293,6 +298,61 @@ export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promis
   }
   const now = await ctx.store.stateOf(artifactId);
   return now ? conflict(now.currentVersion, base) : noSuchArtifact();
+}
+
+/** The artifact a take-down or put-back is about, if this caller may act on it. */
+async function actableState(artifactId: unknown, ctx: ReviseContext) {
+  const state =
+    typeof artifactId === "string" && ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId) : null;
+  return state && ctx.principal && mayActOn(ctx.principal, state.createdBy) ? state : null;
+}
+
+/**
+ * Hides a page: its link then answers exactly as one that never existed (R-0005
+ * §6.1). Every call is a new take-down with a new number, never a replay of an
+ * earlier one, so a late duplicate errs on the side of hidden (§6.2).
+ */
+export async function takeDownArtifact(input: unknown, ctx: ReviseContext): Promise<Result<TakenDown>> {
+  if (!ctx.principal) return unauthorized();
+  const artifactId = field(input, "artifactId");
+  if (typeof artifactId !== "string") return fail("invalid_request", "artifactId must be a string");
+  if (!(await actableState(artifactId, ctx))) return noSuchArtifact();
+  // The number is the one the store's own write created, never one asked for afterwards.
+  const takedownId = await ctx.store.takeDown({
+    artifactId,
+    at: ctx.now.toISOString(),
+    by: ctx.principal.label,
+  });
+  return { ok: true, value: { artifactId, takedownId } };
+}
+
+/**
+ * Undoes one take-down, by its number. Works exactly while that take-down is the
+ * page's latest; a late or repeated request can never undo a newer one (§6.2).
+ * Asking again with the latest number succeeds again.
+ */
+export async function putBackArtifact(input: unknown, ctx: ReviseContext): Promise<Result<TakenDown>> {
+  if (!ctx.principal) return unauthorized();
+  const artifactId = field(input, "artifactId");
+  const takedownId = field(input, "takedownId");
+  if (typeof artifactId !== "string") return fail("invalid_request", "artifactId must be a string");
+  if (!isVersion(takedownId)) {
+    return fail("invalid_request", "takedownId must be a whole number, 1 or more: the number the take-down gave");
+  }
+  if (!(await actableState(artifactId, ctx))) return noSuchArtifact();
+  const done = await ctx.store.putBack({
+    artifactId,
+    takedownId,
+    at: ctx.now.toISOString(),
+    by: ctx.principal.label,
+  });
+  return done
+    ? { ok: true, value: { artifactId, takedownId } }
+    : fail(
+        "conflict",
+        "that is not the latest take-down of this page, so nothing was changed. Run get_artifact to see the latest " +
+          "one, and put back that one if you mean to.",
+      );
 }
 
 /**

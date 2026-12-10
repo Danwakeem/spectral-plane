@@ -1,4 +1,4 @@
-import type { ArtifactRecord, ArtifactStore, StoredVersion, VersionSummary } from "@spectral/core";
+import type { ArtifactRecord, ArtifactStore, StoredVersion, Takedown, VersionSummary } from "@spectral/core";
 import type { Env } from "./env";
 
 // These tables are never read through withSession: a lagging copy could show what
@@ -37,7 +37,7 @@ export function artifactStore(env: Env): ArtifactStore {
 
     async find(artifactId, versionLimit) {
       // One transaction, so the current version and the history agree.
-      const [artifact, versions] = await env.DB.batch<Record<string, string | number | null>>([
+      const [artifact, versions, takedowns] = await env.DB.batch<Record<string, string | number | null>>([
         env.DB.prepare(
           `SELECT a.id, a.title, a.current_version, a.created_at, a.created_by,
                   l.created_at AS link_created_at, l.revoked_at AS link_revoked_at
@@ -51,6 +51,10 @@ export function artifactStore(env: Env): ArtifactStore {
             WHERE v.artifact_id = ?
             ORDER BY v.version DESC LIMIT ?`,
         ).bind(artifactId, versionLimit),
+        env.DB.prepare(
+          `SELECT id, created_at AS createdAt, created_by AS createdBy
+             FROM takedowns WHERE artifact_id = ? ORDER BY id DESC LIMIT 1`,
+        ).bind(artifactId),
       ]);
       const row = artifact!.results[0];
       if (!row) return null;
@@ -63,6 +67,7 @@ export function artifactStore(env: Env): ArtifactStore {
         link: row.link_created_at
           ? { createdAt: row.link_created_at as string, revokedAt: row.link_revoked_at as string | null }
           : null,
+        takedown: (takedowns!.results[0] as unknown as Takedown | undefined) ?? null,
         versions: versions!.results as unknown as VersionSummary[],
       };
       return record;
@@ -142,6 +147,39 @@ export function artifactStore(env: Env): ArtifactStore {
       // Rows are written only after their blob, so this is damage, not "no such link".
       if (!object) throw new Error("a linked version has no stored bytes");
       return new Uint8Array(await object.arrayBuffer());
+    },
+
+    async takeDown({ artifactId, at, by }) {
+      const [inserted] = await env.DB.batch<{ id: number }>([
+        env.DB.prepare("INSERT INTO takedowns (artifact_id, created_at, created_by) VALUES (?1, ?2, ?3) RETURNING id").bind(
+          artifactId,
+          at,
+          by,
+        ),
+        env.DB.prepare("UPDATE links SET revoked_at = ?2 WHERE artifact_id = ?1").bind(artifactId, at),
+      ]);
+      // The row this very statement created. Never a later SELECT MAX(id): another
+      // take-down may have come in between (R-0005 §6.2).
+      const id = inserted!.results[0]?.id;
+      if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) throw new Error("a take-down was not numbered");
+      return id;
+    },
+
+    async putBack({ artifactId, takedownId, at, by }) {
+      // Both statements repeat the condition: one that matches nothing does not fail the batch.
+      const results = await env.DB.batch([
+        env.DB.prepare(
+          `UPDATE takedowns SET undone_at = ?3, undone_by = ?4
+            WHERE id = ?2 AND artifact_id = ?1 AND undone_at IS NULL
+              AND id = (SELECT MAX(id) FROM takedowns WHERE artifact_id = ?1)`,
+        ).bind(artifactId, takedownId, at, by),
+        env.DB.prepare(
+          `UPDATE links SET revoked_at = NULL
+            WHERE artifact_id = ?1 AND ?2 = (SELECT MAX(id) FROM takedowns WHERE artifact_id = ?1)`,
+        ).bind(artifactId, takedownId),
+      ]);
+      // A repeat with the latest number changes no take-down but still matches the links.
+      return results[1]!.meta.changes > 0;
     },
   };
 }

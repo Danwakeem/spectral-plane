@@ -177,7 +177,7 @@ SHOW_BODY=$(jq -nc --arg id "$ID" --arg t "$TITLE" --arg sha "$SHA" '{artifactId
   createdAt: "2026-12-09T10:00:00.000Z", createdBy: "agent:claude", link: {createdAt: "2026-12-09T10:00:00.000Z", revokedAt: null},
   versions: [{version: 3, title: $t, createdAt: "2026-12-09T12:00:00.000Z", createdBy: "agent:claude-code", bytes: 1234, sha256: $sha},
     {version: 1, title: "First", createdAt: "2026-12-09T10:00:00.000Z", createdBy: "agent:claude", bytes: 99, sha256: $sha}]}')
-SHOWN=$(jq -rn --arg id "$ID" --arg t "$TITLE" --arg sha "$SHA" '"artifact: \($id)\ntitle: \($t | tojson)\nversion: 3\nlink: live\nversions (newest first, up to 100):\n  3  2026-12-09T12:00:00.000Z  agent:claude-code  1234 bytes  \($sha)  \($t | tojson)\n  1  2026-12-09T10:00:00.000Z  agent:claude  99 bytes  \($sha)  \("First" | tojson)"')
+SHOWN=$(jq -rn --arg id "$ID" --arg t "$TITLE" --arg sha "$SHA" '"artifact: \($id)\ntitle: \($t | tojson)\nversion: 3\nlink: live\ntake-down: none\nversions (newest first, up to 100):\n  3  2026-12-09T12:00:00.000Z  agent:claude-code  1234 bytes  \($sha)  \($t | tojson)\n  1  2026-12-09T10:00:00.000Z  agent:claude  99 bytes  \($sha)  \("First" | tojson)"')
 STUB_BODY=$SHOW_BODY run show "$ID"
 says "show by ID" 0 "$SHOWN"
 sent_once "show by ID"
@@ -198,6 +198,18 @@ assert_run "no link" 0 "link: none"
 STUB_BODY=$SHOW_BODY run show 0123456789abcdefghjkmnpqrs
 assert_run "bare link id" 0 "artifact: $ID"
 expect_argv "bare link id" -X POST -w '\n%{http_code}' -H 'Content-Type: application/json' --data-binary @REQUEST "$API/lookup"
+
+# the latest take-down: its number, who and when; the page's link is revoked
+DOWN_BODY=$(jq -c '.takedown = {id: 7, createdAt: "2026-12-09T13:00:00.000Z", createdBy: "agent:other"}
+  | .link.revokedAt = "2026-12-09T13:00:00.000Z"' <<<"$SHOW_BODY")
+STUB_BODY=$DOWN_BODY run show "$ID"
+assert_run "show: a taken-down page" 0 $'link: revoked at 2026-12-09T13:00:00.000Z\ntake-down: latest is 7, by agent:other at 2026-12-09T13:00:00.000Z'
+for edit in '.takedown.id = "7"' '.takedown.id = 7.5' '.takedown.createdBy = "a b"' 'del(.takedown.createdBy)' \
+  '.takedown.extra = 1' '.takedown = "7"'; do
+  STUB_BODY=$(jq -c "$edit" <<<"$DOWN_BODY") run show "$ID"
+  assert_run "show: bad take-down ($edit)" 1 "the answer was not in the expected form"
+  no_stdout "show: bad take-down ($edit)"
+done
 
 STUB_STATUS=404 STUB_BODY=$(api_error not_found "no such artifact") run show "$ID"
 says "show: unknown page" 1 "agent-artifact: show refused (HTTP 404): not_found: no such artifact"
@@ -462,6 +474,138 @@ RUN_PATH="$TMP/swap:$TMP/bin:$PATH" STUB_STATUS=201 STUB_BODY=$SAVED run update 
 assert_run "FILE swapped after the copy" 0 "saved: version 3"
 if jq -j .html <"$TMP/sent" | cmp -s - "$PAGE" && cmp -s "$PAGES/swap.html" "$KEY_FILE"; then ok; else bad "the swapped file was sent"; fi
 
+# --- take-down and put-back ---
+
+TD='{"artifactId":"'$ID'","takedownId":7}'
+TD_OUT=$'taken down: take-down 7\nlink: down, as if it never existed\nput back with: agent-artifact put-back '"$ID"$' --takedown 7'
+PB_OUT=$'put back: take-down 7 undone\nlink: live'
+STUB_STATUS=201 STUB_BODY=$TD run take-down "$ID"
+says "take-down" 0 "$TD_OUT"
+sent_once "take-down"
+header_ok "take-down"
+expect_argv "take-down" -X POST -w '\n%{http_code}' -H 'Content-Type: application/json' --data-binary @REQUEST "$API/$ID/take-down"
+if [ "$(cat "$TMP/sent")" = '{}' ]; then ok; else bad "take-down body: $(cat "$TMP/sent")"; fi
+STUB_STATUS=200 STUB_BODY=$TD run put-back "$ID" --takedown 7
+says "put-back" 0 "$PB_OUT"
+sent_once "put-back"
+header_ok "put-back"
+expect_argv "put-back" -X POST -w '\n%{http_code}' -H 'Content-Type: application/json' --data-binary @REQUEST "$API/$ID/put-back"
+if [ "$(jq -c . "$TMP/sent")" = '{"takedownId":7}' ]; then ok; else bad "put-back body: $(cat "$TMP/sent")"; fi
+# a number is shown as the API gave it, however large, as long as it is a plain integer
+STUB_STATUS=201 STUB_BODY='{"takedownId":123456789012345,"artifactId":"'$ID'"}' run take-down "$ID"
+assert_run "take-down: a large number, fields in another order" 0 "taken down: take-down 123456789012345"
+
+# every receipt the API can issue, up to the largest safe integer, is one the command prints and accepts
+for big in 1000000000 123456789012345 1234567890123456 9007199254740991; do
+  STUB_STATUS=201 STUB_BODY='{"artifactId":"'$ID'","takedownId":'$big'}' run take-down "$ID"
+  assert_run "take-down: receipt $big" 0 "taken down: take-down $big"
+  # the instruction it printed, run as printed
+  printed=${out##*--takedown }
+  STUB_STATUS=200 STUB_BODY='{"artifactId":"'$ID'","takedownId":'$big'}' run put-back "$ID" --takedown "$printed"
+  says "put-back with the printed receipt $big" 0 $'put back: take-down '$big$' undone\nlink: live'
+  if [ "$(jq -c . "$TMP/sent")" = '{"takedownId":'$big'}' ]; then ok; else bad "put-back $big body: $(cat "$TMP/sent")"; fi
+done
+# refused: nothing changed, with the API's own message
+STALE=$(api_error conflict "that is not the latest take-down of this page, so nothing was changed.")
+STUB_STATUS=409 STUB_BODY=$STALE run put-back "$ID" --takedown 6
+says "put-back: not the latest" 1 "agent-artifact: not put back (HTTP 409): conflict: that is not the latest take-down of this page, so nothing was changed."
+sent_once "put-back: not the latest"
+for status in 400 401 404 413; do
+  STUB_STATUS=$status STUB_BODY=$(api_error some_code "some message") run take-down "$ID"
+  says "take-down HTTP $status" 1 "agent-artifact: not taken down (HTTP $status): some_code: some message"
+  STUB_STATUS=$status STUB_BODY=$(api_error some_code "some message") run put-back "$ID" --takedown 7
+  says "put-back HTTP $status" 1 "agent-artifact: not put back (HTTP $status): some_code: some message"
+done
+for text in "bad key $KEY" "starts ${KEY:0:16}..." "Basic $BASE64"; do
+  STUB_STATUS=401 STUB_BODY=$(api_error unauthorized "$text") run take-down "$ID"
+  says "take-down: withheld '${text:0:16}'" 1 "agent-artifact: not taken down (HTTP 401): unauthorized: (message withheld: it resembles the key)"
+done
+
+# unknown outcomes. A take-down is never retried, and its advice is to take the page down
+# again and use the new number; a put-back is safe to repeat. Never a body, never a success.
+down_unknown() {
+  assert_run "$1" 3 "take the page down again, and use the number the new answer gives"
+  sent_once "$1"
+  no_stdout "$1"
+  if [[ $out != *"run the same command again"* ]]; then ok; else bad "$1: advised the same command again: $out"; fi
+}
+for status in 302 200 500 000; do
+  STUB_STATUS=$status STUB_BODY=$(api_error c "bad key ${KEY:0:63}") run take-down "$ID"
+  down_unknown "take-down HTTP $status"
+  assert_run "take-down HTTP $status says why" 3 "the API answered HTTP $status (redirects are not followed)"
+done
+# the success status of the other command is not this one's success
+for status in 201 301 502; do
+  STUB_STATUS=$status STUB_BODY=$TD run put-back "$ID" --takedown 7
+  unknown_outcome "put-back HTTP $status"
+done
+for exit_code in 28 56; do
+  STUB_EXIT=$exit_code STUB_STATUS=201 STUB_BODY=$TD run take-down "$ID"
+  down_unknown "take-down: curl exit $exit_code after a good answer"
+done
+STUB_EXIT=28 STUB_STATUS=200 STUB_BODY=$TD run put-back "$ID" --takedown 7
+unknown_outcome "put-back: curl exit 28 after a good answer"
+STUB_EXIT=28 STUB_STATUS=409 STUB_BODY=$STALE run put-back "$ID" --takedown 6
+unknown_outcome "a conflict cut off by a timeout is not a refusal"
+BASH_FLAGS=-e STUB_EXIT=18 STUB_STATUS=401 run take-down "$ID"
+down_unknown "take-down: an inherited errexit"
+# an answer that does not say this request's number for this page is never success
+for body in '' 'not json' "${TD:0:30}" '{}' '[]' "$TD{}" '{"artifactId":"'$ID'"}' '{"takedownId":7}' \
+  '{"artifactId":"'$OTHER_ID'","takedownId":7}' '{"artifactId":["'$ID'"],"takedownId":7}' \
+  '{"artifactId":"'$ID'","takedownId":"7"}' '{"artifactId":"'$ID'","takedownId":0}' '{"artifactId":"'$ID'","takedownId":-7}' \
+  '{"artifactId":"'$ID'","takedownId":7.5}' '{"artifactId":"'$ID'","takedownId":null}' '{"artifactId":"'$ID'","takedownId":true}' \
+  '{"artifactId":"'$ID'","takedownId":{"id":7}}' '{"artifactId":"'$ID'","takedownId":[7]}' \
+  '{"artifactId":"'$ID'","takedownId":7,"takedownId":9}' '{"artifactId":"'$ID'","takedownId":9,"takedownId":7}' \
+  '{"artifactId":"'$ID'","takedownId":7,"extra":1}' '{"artifactId":"'$ID'","takedownId":7,"x":{"takedownId":9}}' \
+  '{"artifactId":"'$ID'","takedownId":+7}' '{"artifactId":"'$ID'","takedownId":07}' '{"artifactId":"'$ID'","takedownId":7.0}' \
+  '{"artifactId":"'$ID'","takedownId":7e0}' '{"artifactId":"'$ID'","takedownId":0.7e1}' '{"artifactId":"'$ID'","takedownId":1234567890123456789}' \
+  '{"artifactId":"'$ID'","takedownId":9007199254740993}'; do
+  STUB_STATUS=201 STUB_BODY=$body run take-down "$ID"
+  down_unknown "take-down 201 body '${body:0:60}'"
+done
+# the same checks run for put-back: a sample of the bodies, one of each kind
+for body in '' '{}' "$TD{}" '{"artifactId":"'$OTHER_ID'","takedownId":7}' '{"artifactId":"'$ID'","takedownId":"7"}' \
+  '{"artifactId":"'$ID'","takedownId":7,"takedownId":9}' '{"artifactId":"'$ID'","takedownId":7,"extra":1}' '{"artifactId":"'$ID'","takedownId":7.0}'; do
+  STUB_STATUS=200 STUB_BODY=$body run put-back "$ID" --takedown 7
+  unknown_outcome "put-back 200 body '${body:0:60}'"
+done
+# put-back says which take-down it undid: another number is not this request's success
+STUB_STATUS=200 STUB_BODY='{"artifactId":"'$ID'","takedownId":8}' run put-back "$ID" --takedown 7
+unknown_outcome "put-back answered for another number"
+STUB_STATUS=200 STUB_BODY='{"artifactId":"'$ID'","takedownId":7}' run put-back "$ID" --takedown 70
+unknown_outcome "put-back answered for a number that merely starts the same"
+printf '{"artifactId":"%s","takedownId":\0007}' "$ID" >"$TMP/nul-body"
+STUB_STATUS=201 STUB_BODY_FILE="$TMP/nul-body" run take-down "$ID"
+down_unknown "take-down: 201 with a NUL byte"
+
+# a confirmed answer is never reported as a refusal, and a signal leaves nothing behind
+RUN_RO=1 STUB_STATUS=201 STUB_BODY=$TD run take-down "$ID"
+if [ "$code" -eq 0 ] && [ -z "$out" ]; then ok; else bad "take-down with unwritable stdout: exit $code: $out"; fi
+RUN_RO=1 STUB_STATUS=200 STUB_BODY=$TD run put-back "$ID" --takedown 7
+if [ "$code" -eq 0 ] && [ -z "$out" ]; then ok; else bad "put-back with unwritable stdout: exit $code: $out"; fi
+# shellcheck disable=SC2016 # the stub expands it
+HOOK_CODE='kill -%s "$("$PS" -o ppid= -p "$PPID" | tr -d " ")"'
+for sig in TERM INT; do
+  case $sig in TERM) want=143 ;; INT) want=130 ;; esac
+  # shellcheck disable=SC2059 # the template is ours
+  STUB_HOOK=$(printf "$HOOK_CODE" "$sig") STUB_STATUS=201 STUB_BODY=$TD run take-down "$ID"
+  if [ "$code" -eq "$want" ] && [ -z "$stdout" ]; then ok; else bad "take-down interrupted by $sig: exit $code (wanted $want): $out"; fi
+done
+for flags in -x -v -a; do
+  BASH_FLAGS=$flags STUB_STATUS=200 STUB_BODY=$TD run put-back "$ID" --takedown 7
+  assert_run "put-back: bash $flags" 0 "put back: take-down 7 undone"
+done
+# the key file rules apply to both
+key_file "$KEY" 644
+run take-down "$ID"
+assert_run "take-down: key file mode 644" 1 "group- or world-readable"
+sent_nothing "take-down: key file mode 644"
+rm -f "$KEY_FILE"
+run put-back "$ID" --takedown 7
+assert_run "put-back: no key file" 1 "no key file"
+sent_nothing "put-back: no key file"
+key_file
+
 # --- a confirmed save is never reported as a refusal ---
 
 # standard output that cannot be written to: the save happened, so exit 0
@@ -554,7 +698,11 @@ for args in "" "frob" "show" "show a b" "read" "read $ID" "read $ID 1" "read $ID
   "read $ID 1 $TMP/o extra" "update" "update $ID" "update $ID --base 2" "update $ID $PAGE" "update $ID --base x $PAGE" "update $ID --base 0 $PAGE" \
   "update $ID --base 2 --base 3 $PAGE" "update $ID --base 2 $PAGE extra" "update $ID --base 2 --from 1 $PAGE" "update $ID --base 2 --title" \
   "update $ID --base 2 --frob $PAGE" "update notanid --base 2 $PAGE" "restore $ID" "restore $ID --base 2" "restore $ID --from 1" "restore $ID --base 2 --from 0" \
-  "restore $ID --base 2 --from 1 $PAGE" "restore $ID --base 2 --from 1 --title t" "restore $ID --base 2 --from 1 --from 1" "--base 2"; do
+  "restore $ID --base 2 --from 1 $PAGE" "restore $ID --base 2 --from 1 --title t" "restore $ID --base 2 --from 1 --from 1" "--base 2" \
+  "take-down" "take-down notanid" "take-down $ID extra" "take-down $ID --takedown 7" "take-down $LINK" \
+  "put-back" "put-back $ID" "put-back $ID --takedown" "put-back $ID 7" "put-back $ID --takedown 0" "put-back $ID --takedown x" \
+  "put-back $ID --takedown 9007199254740992" "put-back $ID --takedown 99999999999999999" "put-back $ID --takedown 7 extra" "put-back --takedown 7 $ID" "put-back notanid --takedown 7" \
+  "put-back $ID --base 2"; do
   # shellcheck disable=SC2086 # word splitting builds the argument list
   run $args
   assert_run "usage: $args" 2 "Usage"

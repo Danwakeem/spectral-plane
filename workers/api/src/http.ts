@@ -1,7 +1,9 @@
 import {
   getArtifact,
   publishArtifact,
+  putBackArtifact,
   readArtifact,
+  takeDownArtifact,
   type CapabilityError,
   type ErrorCode,
   type Result,
@@ -10,6 +12,7 @@ import { logEvent } from "@spectral/core/log";
 import { context, principalOf, readBody } from "./context";
 import type { Env } from "./env";
 import { isFlagEnabled } from "./flags";
+import { AMBIGUOUS_RECEIPT, isUnambiguousJson } from "./strict-json";
 import { revise } from "./revise";
 
 const STATUS: Record<ErrorCode, number> = {
@@ -35,14 +38,14 @@ const tooLarge = () => errorResponse({ code: "too_large", message: "request body
 const respond = (result: Result<unknown>) => (result.ok ? json(result.value) : errorResponse(result.error));
 
 /** The JSON body, or null if it is over the transport cap. */
-async function readInput(request: Request): Promise<{ input: unknown } | null> {
+async function readInput(request: Request): Promise<{ input: unknown; text: string } | null> {
   const body = await readBody(request);
   if (body === null) return null;
   try {
-    return { input: JSON.parse(body) };
+    return { input: JSON.parse(body), text: body };
   } catch {
     // Left undefined: the core rejects it, after checking authorization.
-    return { input: undefined };
+    return { input: undefined, text: body };
   }
 }
 
@@ -73,6 +76,28 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
     const ctx = await context(request, env);
     const body = await readInput(request);
     return body ? respond(await getArtifact(body.input, ctx)) : tooLarge();
+  }
+
+  // Never behind a flag (R-0005 §6.3): both work whether or not PostHog answers.
+  const [, hidden, hide] = /^\/v1\/artifacts\/([^/]+)\/(take-down|put-back)$/.exec(pathname) ?? [];
+  if (request.method === "POST" && hidden) {
+    const ctx = await context(request, env);
+    const body = await readInput(request);
+    if (!body) return tooLarge();
+    // The address names the artifact; nothing in the body can name another.
+    const fields = typeof body.input === "object" && body.input !== null ? body.input : {};
+    if (hide === "take-down") {
+      const result = await takeDownArtifact({ artifactId: hidden }, ctx);
+      if (!result.ok) return errorResponse(result.error);
+      logEvent("take_down", 201);
+      return json(result.value, 201);
+    }
+    // A receipt that can be read two ways is refused, so that it can never show a hidden page.
+    if (ctx.principal && !isUnambiguousJson(body.text)) return errorResponse(AMBIGUOUS_RECEIPT);
+    const result = await putBackArtifact({ ...fields, artifactId: hidden }, ctx);
+    if (!result.ok) return errorResponse(result.error);
+    logEvent("put_back", 200);
+    return json(result.value);
   }
 
   const revised = /^\/v1\/artifacts\/([^/]+)\/versions$/.exec(pathname)?.[1];

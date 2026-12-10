@@ -56,6 +56,17 @@ The account also holds unrelated founder resources (other Workers, and the R2 bu
 - **Do not restore it** (R-0005 §6.5). A Time Travel restore overwrites the database in place: pages taken down since would show again at once, and updates saved since would be forgotten and their version numbers used again. **Nobody restores the production database under this design.** Any restore needs a separate procedure, approved by the founder, that stops both serving and writing first, and starts them again only when take-downs, migrations and history have been reconciled; repeating the take-downs afterwards is not enough. That procedure does not exist yet, so a damaged database is reported to the founder and nothing is restored.
 - **Replacing it** destroys artifact metadata; it needs a founder decision.
 
+#### Erasing a page for good (founder only, by hand; R-0005 §6.4)
+
+Taking a page down hides it and can be undone; it deletes nothing. For content that must never come back:
+
+1. **Take the page down** (an agent can, with `take_down_artifact`, or the executive with `scripts/agent-artifact take-down ID`), and note its artifact ID.
+2. In the Cloudflare dashboard, open R2, bucket `spectral-artifacts-prod`, and delete everything under `artifacts/<artifactId>/`. Every version of the page is there.
+3. If the title is private too, replace it in D1, in `artifacts` and in `versions` (both hold titles).
+4. **Never put the page back.** It would show an error, not the page.
+
+An old title can be recovered from D1's Time Travel for 7 days on the Free plan (30 on Workers Paid), which is no reason to restore: see the rule above. The pages themselves are not in D1.
+
 ### R2 bucket
 
 - **Name:** `spectral-artifacts-prod`. R2 is subscribed on the account, so usage above the free tier is billed.

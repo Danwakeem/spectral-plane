@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Smoke test of the deployed spectral-api and of spectral-view at
-# https://speck.page (R-0003 §3.4, Tasks A, B and D; R-0005 Tasks A and B). The log never
+# https://speck.page (R-0003 §3.4, Tasks A, B and D; R-0005 Tasks A, B and D). The log never
 # contains a response body, a view URL, a link id or the publish key.
 #
 # Env: E2E_PUBLISH_KEY, and either WRANGLER_OUTPUT_FILE_PATH (written by the
@@ -258,7 +258,10 @@ mcp=("${json[@]}" -H 'Accept: application/json, text/event-stream' -X POST)
 # The share metadata publishing requires, unquoted so that it needs no escaping.
 share='<title>smoke</title><meta name=description content=smoke><meta property=og:title content=smoke><meta property=og:description content=smoke>'
 http_html="<!doctype html><html><head><meta charset=utf-8>$share</head><body><p>smoke http é</p></body></html>"
-mcp_html="<!doctype html>$share<p>smoke mcp</p>"
+# Unique to this run: the take-down checks act only on a page that holds it.
+nonce=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+[[ $nonce =~ ^[0-9a-f]{32}$ ]] || die "no nonce"
+mcp_html="<!doctype html>$share<p>smoke mcp $nonce</p>"
 publish="{\"title\":\"[e2e] smoke http\",\"html\":\"$http_html\"}"
 mcp_publish="{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"publish_artifact\",\"arguments\":{\"title\":\"[e2e] smoke mcp\",\"html\":\"$mcp_html\"}}}"
 # The MCP reply is either JSON or one server-sent event.
@@ -316,6 +319,8 @@ want "MCP publish" 200
 published "$view_origin" "$mcp_result" "$tmp/mcp" || die "MCP publish_artifact: unexpected response body"
 echo "smoke: ok: MCP publish_artifact"
 mcp_link=$(jq -r .result.structuredContent.viewUrl "$tmp/mcp")
+# The page the take-down checks use: revising changes the other one (published() checked its shape).
+mcp_id=$(jq -r .result.structuredContent.artifactId "$tmp/mcp")
 
 request "MCP find by link" yes /mcp "${mcp[@]}" --data "$(mcp_call get_artifact "$by_link")"
 mcp_body
@@ -439,6 +444,7 @@ view_request "view unknown link" /a/00000000000000000000000000
 want "view unknown link" 404
 view_headers "view unknown link"
 if grep -q 'smoke' "$tmp/body"; then die "view unknown link: body carries artifact bytes"; fi
+cp "$tmp/body" "$tmp/unknown-body"
 echo "smoke: ok: view unknown link: 404, header set"
 
 # Link-preview bots may fetch artifacts and nothing else; written out here so
@@ -593,5 +599,35 @@ else
   want "revise: history" 200
   check "revise: history" '.version == 3 and (.versions | map(.version)) == [3, 2, 1]'
 fi
+
+# --- taking a page down and putting it back (R-0005 Task D) ---
+# Never behind a flag, so every step must pass, whatever PostHog does. Only the page
+# this run published over MCP is changed: the revisions above changed the other one.
+# Nothing is changed until the ID is confirmed to be this run's own page: its html holds the
+# nonce this run wrote into it. A publish answer that named another page (an earlier run's
+# included, whose link and ID would agree) must never lead to that page being taken down.
+request "take-down: find the page" yes "/v1/artifacts/$mcp_id/versions/1"
+want "take-down: find the page" 200
+check "take-down: find the page" ".artifactId == \"$mcp_id\" and .version == 1 and (.html | contains(\"$nonce\"))"
+request "take-down" yes "/v1/artifacts/$mcp_id/take-down" "${json[@]}" -X POST --data '{}'
+want "take-down" 201
+# Exactly an artifact ID and a number, once each.
+one "take-down" ".artifactId == \"$mcp_id\" and (.takedownId | type == \"number\" and . == floor and . >= 1) and keys == [\"artifactId\", \"takedownId\"]"
+takedown_id=$(jq -r .takedownId "$tmp/body")
+[[ $takedown_id =~ ^[1-9][0-9]{0,14}$ ]] || die "take-down: unexpected response body"
+
+# A taken-down link answers as one that never existed: the same status, text and header set.
+view_request "take-down: view the link" "$mcp_path"
+want "take-down: view the link" 404
+view_headers "take-down: view the link"
+header_is "take-down: view the link" "content-type: text/plain; charset=utf-8"
+cmp -s "$tmp/body" "$tmp/unknown-body" || die "take-down: view the link: the answer differs from an unknown link's"
+echo "smoke: ok: take-down: view the link: 404 as an unknown link, header set"
+
+request "put-back" yes "/v1/artifacts/$mcp_id/put-back" "${json[@]}" -X POST --data "{\"takedownId\":$takedown_id}"
+want "put-back" 200
+one "put-back" ".artifactId == \"$mcp_id\" and .takedownId == $takedown_id and keys == [\"artifactId\", \"takedownId\"]"
+view_request "take-down: view after put-back" "$mcp_path"
+judge_artifact "take-down: view after put-back" "$tmp/want-mcp"
 
 echo "smoke: PASS"

@@ -7,7 +7,7 @@ The artifact origin (R-0003 §1). Published HTML is untrusted, so it is served b
 | Request | Answer |
 | --- | --- |
 | `GET`/`HEAD /a/<linkId>`, known and not revoked | `200`, the published bytes as `text/html; charset=utf-8` |
-| `GET`/`HEAD /a/<linkId>`, unknown, revoked or malformed | `404 Not found` (one identical answer) |
+| `GET`/`HEAD /a/<linkId>`, unknown, revoked, taken down or malformed | `404 Not found` (one identical answer; taking a page down only revokes its links, so the viewer is unchanged, [R-0005 §6](../../docs/research/R-0005-init003-increment2-design.md)) |
 | `GET`/`HEAD /robots.txt` | `200`; link-preview bots may fetch `/a/`, everything else is disallowed ([R-0003 §1.4](../../docs/research/R-0003-init003-increment1-design.md)) |
 | `GET`/`HEAD` exactly a vendored SDK file | `200`, from the asset directory, with the [SDK headers](#the-ui-sdk-_sdk) |
 | `GET`/`HEAD` anything else | `404 Not found` |

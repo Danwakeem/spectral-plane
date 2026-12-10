@@ -151,6 +151,12 @@ CREATE TABLE links     (link_hash TEXT PRIMARY KEY, artifact_id TEXT NOT NULL RE
                         created_at TEXT NOT NULL, revoked_at TEXT);
 -- Migration 0002 (T-0032); NULL in older rows, where the title is the artifact's.
 ALTER TABLE versions ADD COLUMN title TEXT;
+-- Migration 0003 (T-0036, R-0005 §6.2): one row per take-down. ON DELETE CASCADE, because D1 enforces
+-- foreign keys and the nightly clean-up deletes `artifacts` rows without naming this table.
+CREATE TABLE takedowns (id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+                        created_at TEXT NOT NULL, created_by TEXT NOT NULL, undone_at TEXT, undone_by TEXT);
+CREATE INDEX takedowns_artifact ON takedowns (artifact_id, id);
 ```
 
 - **Publish order:**
@@ -169,14 +175,14 @@ ALTER TABLE versions ADD COLUMN title TEXT;
   - The internal `artifactId` (UUIDv7) never appears in public URLs.
 - **Only `SHA-256(linkId)` is stored.** The platform writes the plaintext link in exactly one place: the publish response. It can also arrive from outside: in the body of a lookup (below), which is not kept, and in a title or HTML where the publisher wrote it, which is stored and returned as written.
   - `publishArtifact` mints the link inside the same D1 batch and returns `viewUrl` once.
-  - `getArtifact` returns metadata and link status (created and revoked timestamps), **never a URL**. The server cannot reconstruct one.
+  - `getArtifact` returns metadata and link status (created and revoked timestamps) and, since T-0036, the latest take-down as `{id, createdAt, createdBy}` (or `null`), **never a URL**. The server cannot reconstruct one.
   - `getArtifact` also **accepts** a link, in a request body only: it hashes the link ID and looks it up, revoked or not (R-0005 §3.1). It repeats no link, and `readArtifact` returns the stored HTML, including any link the publisher wrote in it.
   - A publisher who loses the URL republishes. Re-minting links is increment 3 (guest links).
 - **Logging rule:**
   - Never log a full `/a/<linkId>` path or a `viewUrl`.
   - The viewer logs at most `link_hash[0:8]`.
   - Leave Workers invocation and request logging off for `spectral-view` unless the founder accepts that Cloudflare-side logs may hold capability URLs [I].
-- **Lookup:** unknown, revoked and malformed ids all return the same 404 (§1.5 invariant).
+- **Lookup:** unknown, revoked (a page taken down is revoked, R-0005 §6.1) and malformed ids all return the same 404 (§1.5 invariant).
 - **Headers:** `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow` and `Cache-Control: no-store, no-transform` keep links out of referrers, indexes and shared caches.
 - **Link previews (FDN-028, T-0028):**
   - **Publish rule:** the published HTML must have a non-blank `<title>`, `<meta name="description">`, `<meta property="og:title">` and `<meta property="og:description">`. One non-blank copy of each anywhere is enough: tags in comments, in raw text such as scripts and styles, and an SVG's `<title>` don't count. Position is not checked, because deciding where the head ends without a document tree refused valid pages and was slow; authors are told to put the tags in `<head>`. The core refuses a page without them, over HTTP and MCP. A page the runtime's parser can't finish reading is accepted (it gives up on some markup, valid `<select>` content included), and reading stops once all four are found. The publisher writes them: the platform still injects nothing (decision 7). It helps publishers and is not a security control.

@@ -39,6 +39,13 @@ export interface ArtifactState {
   live: boolean;
 }
 
+/** One take-down of a page (R-0005 §6.2). Its id is the receipt for putting the page back. */
+export interface Takedown {
+  id: number;
+  createdAt: string;
+  createdBy: string;
+}
+
 export interface ArtifactRecord {
   artifactId: string;
   title: string;
@@ -46,6 +53,8 @@ export interface ArtifactRecord {
   createdAt: string;
   createdBy: string;
   link: { createdAt: string; revokedAt: string | null } | null;
+  /** The latest take-down ever made, undone or not (`link.revokedAt` says whether the page is down now). */
+  takedown: Takedown | null;
   /** Newest first. A version without a title of its own shows the artifact's. */
   versions: VersionSummary[];
 }
@@ -81,4 +90,14 @@ export interface ArtifactStore {
   readVersion(artifactId: string, version: number): Promise<{ title: string; html: Uint8Array } | null>;
   /** The bytes an unrevoked link shows: its pinned version, else the current one. */
   readLinked(linkHash: string): Promise<Uint8Array | null>;
+  /**
+   * Records a new take-down and revokes every link of the artifact, in one
+   * transaction. Returns the number of the row this request itself created.
+   */
+  takeDown(takedown: { artifactId: string; at: string; by: string }): Promise<number>;
+  /**
+   * Puts the page back, in one transaction, exactly when `takedownId` is the
+   * artifact's latest take-down. False if it is not: nothing was changed.
+   */
+  putBack(putBack: { artifactId: string; takedownId: number; at: string; by: string }): Promise<boolean>;
 }

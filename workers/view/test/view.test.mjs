@@ -463,3 +463,75 @@ describe("flags cannot change what the viewer answers", () => {
     expect(baseline.valid.body).toBe(PAGE);
   });
 });
+
+// R-0005 §6 and Task D, criteria 1 and 5, through the real API and the real viewer.
+describe("a taken-down page", () => {
+  it("answers as a link that never existed on both hosts, then shows the page again, with PostHog unreachable", async () => {
+    let asked = 0;
+    const instance = await startWorkers({ outbound: () => (asked++, new Response("down", { status: 599 })) });
+    try {
+      const linkId = await instance.publish(PAGE);
+      const artifactId = await instance.db.prepare("SELECT id FROM artifacts").first("id");
+      const api = (path, body, mcp) =>
+        fetch(instance.urls.api + path, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+          body: JSON.stringify(mcp ? { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: mcp, arguments: body } } : body),
+        });
+      const hosts = [undefined, "speck.page", new URL(VIEW_ORIGIN).host];
+      const answer = async (method, id, host) => {
+        const response = await send(instance.urls.view, method, `/a/${id}`, host ? { host } : {});
+        delete response.headers.date;
+        return response;
+      };
+      const unknown = newLinkId();
+
+      for (const method of ["GET", "HEAD"]) {
+        for (const host of hosts) expect((await answer(method, linkId, host)).status).toBe(200);
+      }
+
+      const down = await api(`/v1/artifacts/${artifactId}/take-down`, {});
+      expect(down.status).toBe(201);
+      const { takedownId } = await down.json();
+      for (const method of ["GET", "HEAD"]) {
+        for (const host of hosts) {
+          const taken = await answer(method, linkId, host);
+          expect(taken.status).toBe(404);
+          expect(taken, `${method} ${host}`).toEqual(await answer(method, unknown, host));
+          exactly(taken.headers, TEXT);
+        }
+      }
+
+      // The same, through the other adapter: a second take-down, then its put-back.
+      const mcpDown = await (await api("/mcp", { artifactId }, "take_down_artifact")).text();
+      expect(mcpDown).toContain('"takedownId":');
+      expect((await api(`/v1/artifacts/${artifactId}/put-back`, { takedownId })).status).toBe(409);
+      expect((await answer("GET", linkId)).status).toBe(404);
+      const second = Number(/"takedownId":(\d+)/.exec(mcpDown)[1]);
+      expect(second).toBeGreaterThan(takedownId);
+      expect((await api(`/v1/artifacts/${artifactId}/put-back`, { takedownId: second })).status).toBe(200);
+      await (await api("/mcp", { artifactId, takedownId: second }, "put_back_artifact")).text();
+      for (const method of ["GET", "HEAD"]) {
+        for (const host of hosts) {
+          const back = await answer(method, linkId, host);
+          expect(back.status).toBe(200);
+          expect(back.body).toBe(method === "HEAD" ? "" : PAGE);
+        }
+      }
+
+      // Neither capability asked PostHog anything, and each logged its status alone.
+      expect(asked).toBe(0);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(instance.output().split("\n").filter(Boolean)).toEqual([
+        'log {"event":"publish","status":201}',
+        'log {"event":"take_down","status":201}',
+        'log {"event":"take_down","status":200}',
+        'log {"event":"put_back","status":200}',
+        'log {"event":"put_back","status":200}',
+      ]);
+      expect(instance.output()).not.toContain(linkId);
+    } finally {
+      await instance.dispose();
+    }
+  });
+});

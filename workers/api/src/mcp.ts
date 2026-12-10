@@ -1,14 +1,17 @@
 import {
   getArtifact,
   publishArtifact,
+  putBackArtifact,
   readArtifact,
   SHARE_METADATA_EXAMPLE,
+  takeDownArtifact,
   type Result,
 } from "@spectral/core";
 import { logEvent } from "@spectral/core/log";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { context, MAX_BODY_BYTES } from "./context";
+import { context, MAX_BODY_BYTES, readBody } from "./context";
+import { AMBIGUOUS_RECEIPT, isUnambiguousJson } from "./strict-json";
 import type { Env } from "./env";
 import { revise } from "./revise";
 
@@ -39,8 +42,10 @@ function toolResult<T extends object>(result: Result<T>) {
   };
 }
 
-function server(request: Request, env: Env): McpServer {
+function server(request: Request, env: Env, raw: Request): McpServer {
   const mcp = new McpServer({ name: "spectral-api", version: "0.1.0" });
+  // Read once: a batch may hold several put-backs, and a body can be read only once.
+  let rawText: Promise<string | null> | undefined;
   mcp.registerTool(
     "publish_artifact",
     {
@@ -66,7 +71,8 @@ function server(request: Request, env: Env): McpServer {
     {
       description:
         "Look up an artifact by its artifactId or by its link: give exactly one. Returns its title, current " +
-        "version number, link status and history (the newest 100 versions). Never returns a view URL.",
+        "version number, link status, the latest take-down ({id, createdAt, createdBy}, or null) and history " +
+        "(the newest 100 versions). Never returns a view URL.",
       inputSchema: advertised(
         {
           artifactId: "The id returned by publish_artifact",
@@ -117,12 +123,58 @@ function server(request: Request, env: Env): McpServer {
       return toolResult(result);
     },
   );
+  mcp.registerTool(
+    "take_down_artifact",
+    {
+      description:
+        "Take a page down: its link then answers exactly like a link that never existed, for everyone. The page " +
+        "can still be read and updated with a key, and put back later at the same link. Returns takedownId, the " +
+        "number of this take-down: keep it, put_back_artifact needs it. If you get no answer, call this again " +
+        "and use the number of the new answer: every call is a new take-down. Use it when a page should not be public.",
+      inputSchema: advertised({ artifactId: "The id returned by get_artifact" }),
+    },
+    async (input) => {
+      const result = await takeDownArtifact(input, await context(request, env));
+      if (result.ok) logEvent("take_down", 200);
+      return toolResult(result);
+    },
+  );
+  mcp.registerTool(
+    "put_back_artifact",
+    {
+      description:
+        "Put a taken-down page back at the same link. takedownId is the number take_down_artifact gave, or the " +
+        "latest take-down get_artifact shows. It works only while that is the page's latest take-down: if someone " +
+        "took the page down again since, you get a conflict and nothing changes. Sending the same call again is safe.",
+      inputSchema: advertised({
+        artifactId: "The id returned by get_artifact",
+        takedownId: { type: "integer", description: "The number of the take-down to undo" },
+      }),
+    },
+    async (input) => {
+      const ctx = await context(request, env);
+      // The SDK has parsed the message with JSON.parse, which keeps the last of a repeated field and
+      // rounds 7.0000000000000001 to 7. A receipt that decides whether a hidden page is shown again
+      // must be unambiguous, so the raw text is checked here, for this call only: in a batch, every
+      // other call is answered as usual.
+      if (ctx.principal) {
+        const text = await (rawText ??= readBody(raw));
+        if (text === null || !isUnambiguousJson(text)) return toolResult({ ok: false, error: AMBIGUOUS_RECEIPT });
+      }
+      const result = await putBackArtifact(input, ctx);
+      if (result.ok) logEvent("put_back", 200);
+      return toolResult(result);
+    },
+  );
   return mcp;
 }
 
 export function handleMcp(request: Request, env: Env): Promise<Response> {
+  // A copy for put_back_artifact alone, which must see the text the SDK parsed (see there).
+  // Nothing reads it unless that tool is called, so no other request is parsed twice.
+  const raw = request.clone();
   // The SDK handler sends no Access-Control-Allow-* header, as the API requires (R-0003 §1.1).
-  return createMcpHandler(() => server(request, env), {
+  return createMcpHandler(() => server(request, env, raw), {
     // The SDK default (4 MiB) would refuse valid html that HTTP accepts.
     maxRequestBodySize: MAX_BODY_BYTES,
   }).fetch(request);
