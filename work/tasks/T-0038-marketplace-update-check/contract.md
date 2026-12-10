@@ -1,7 +1,7 @@
 ---
 id: T-0038
 title: Check that a marketplace install leaves every agent's permissions at least as strict as today's
-status: in-progress
+status: in-review
 objective: INIT-001
 assignee: worker
 reviewer: reviewer
