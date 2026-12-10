@@ -293,7 +293,49 @@ node_checks() {
   npm ci --ignore-scripts --no-audit --no-fund && npm run check && npm test && npm run test:browser
 }
 
+# Step 7 is the longest, so it runs beside steps 2 to 6 instead of after them. Its
+# output goes to a file, printed whole at step 7's place, where wait collects its
+# exit status. It has its own process group, so an interrupt can stop all of it.
+node_pid='' node_log=''
+node_start() {
+  node_log=$(mktemp "${TMPDIR:-/tmp}/ci-local-node.XXXXXX") || return
+  set -m
+  {
+    started=$SECONDS
+    node_checks
+    status=$?
+    echo "node checks took $((SECONDS - started)) s"
+    exit "$status"
+  } </dev/null >"$node_log" 2>&1 &
+  node_pid=$!
+  set +m
+}
+
+node_result() {
+  [ -n "$node_pid" ] || {
+    echo "the Node checks did not start"
+    return 1
+  }
+  local status
+  wait "$node_pid"
+  status=$?
+  node_pid=''
+  cat "$node_log" || status=1
+  return "$status"
+}
+
+# EXIT trap: an interrupted run leaves no Node process or log behind.
+node_stop() {
+  if [ -n "$node_pid" ]; then
+    kill -TERM -- "-$node_pid" 2>/dev/null
+    wait "$node_pid" 2>/dev/null
+  fi
+  [ -z "$node_log" ] || rm -f "$node_log"
+}
+
+trap node_stop EXIT
 step "1 lint (default bash)" bash scripts/work-check lint
+! product_present || node_start
 step "2 tests (default bash)" run_tests bash
 if [ "$old_bash" -eq 1 ]; then
   step "3 lint and tests (/bin/bash 3.x)" old_bash_checks
@@ -306,7 +348,7 @@ step "4 shellcheck" lint_scripts
 step "5 contract-diff" contract_guard
 if product_present; then
   step "6 deploy guard" bash scripts/deploy-guard
-  step "7 node (npm ci, check, test)" node_checks
+  step "7 node (npm ci, check, test)" node_result
 else
   echo
   record N/A "6 deploy guard"
