@@ -1,7 +1,7 @@
 ---
 id: T-0039
 title: Bring the work-check CI job well under its 15-minute limit without weakening any check
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
