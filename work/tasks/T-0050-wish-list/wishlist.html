@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wish list</title>
+<meta name="description" content="A wish list. Tap a gift to say you are getting it, so nobody doubles up.">
+<meta property="og:title" content="Wish list">
+<meta property="og:description" content="A wish list. Tap a gift to say you are getting it, so nobody doubles up.">
+<style>
+  :root { color-scheme: light dark; --bg: #fffdf8; --fg: #1d1b16; --muted: #6b665a; --line: #d9d3c4; --accent: #1f6f5c; --on: #fff; --warn: #9a3412; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #17160f; --fg: #f1eee4; --muted: #a8a392; --line: #3a372b; --accent: #5cc4a8; --on: #10231d; --warn: #fdba74; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 1rem; background: var(--bg); color: var(--fg); font: 1.125rem/1.45 system-ui, sans-serif; }
+  main { max-width: 36rem; margin: 0 auto; }
+  h1 { font-size: 1.6rem; margin: 0 0 1rem; }
+  button { font: inherit; font-weight: 600; min-height: 3rem; padding: 0.6rem 1.1rem; border-radius: 0.6rem; border: 2px solid var(--accent); background: var(--accent); color: var(--on); cursor: pointer; }
+  button.plain { background: transparent; color: var(--accent); }
+  .row { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+  ul { list-style: none; margin: 1rem 0 0; padding: 0; }
+  li { border: 1px solid var(--line); border-radius: 0.8rem; padding: 0.9rem 1rem; margin-bottom: 0.75rem; }
+  .name { font-weight: 700; }
+  .taken .name { text-decoration: line-through; color: var(--muted); }
+  .note, .hint, .msg { color: var(--muted); margin: 0.25rem 0 0; }
+  .msg { color: var(--warn); font-weight: 600; }
+  li { overflow-wrap: anywhere; }
+  li a { color: var(--accent); }
+  li button { margin-top: 0.6rem; }
+  #status { min-height: 1.5rem; color: var(--warn); font-weight: 600; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Wish list</h1>
+  <section id="ask">
+    <p>Are you a guest?</p>
+    <div class="row">
+      <button id="yes" type="button">Yes</button>
+      <button id="no" type="button" class="plain">No, it's my list</button>
+    </div>
+  </section>
+  <p id="hiding" class="hint" hidden>Hiding which gifts are taken, so the surprise stays. To look anyway, reload this page and answer "Yes".</p>
+  <p id="status" role="status"></p>
+  <ul id="list"></ul>
+</main>
+<script type="application/json" id="gifts">/*GIFTS*/[]</script>
+<script>
+  // The gifts are data, never markup: every field is shown with textContent.
+  const gifts = JSON.parse(document.getElementById("gifts").textContent);
+  const address = new URL("/s/" + location.pathname.split("/").pop(), location.href);
+  const listEl = document.getElementById("list");
+  const statusEl = document.getElementById("status");
+  let guest = false;
+  let slots = null;           // null: the state is not shown (owner, or nothing read yet)
+  // Made once per page load: two takes of one gift never carry equal values, so the store refuses the second.
+  const mark = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
+  const mine = new Set();     // gifts this visit marked; nothing is stored between visits
+  const messages = new Map(); // a note under a gift, until the next change to it
+
+  const slotName = (index) => "gift." + (index + 1);
+  const isTaken = (slot) => !!slot && !!slot.value && slot.value.taken === true;
+
+  function render() {
+    const items = gifts.map((gift, index) => {
+      const li = document.createElement("li");
+      const name = document.createElement("div");
+      name.className = "name";
+      name.textContent = String(gift.name);
+      li.append(name);
+      if (gift.note) { const n = document.createElement("p"); n.className = "note"; n.textContent = String(gift.note); li.append(n); }
+      if (typeof gift.link === "string" && gift.link.startsWith("https://")) {
+        const p = document.createElement("p"); p.className = "note";
+        const a = document.createElement("a"); a.href = gift.link; a.rel = "noopener noreferrer"; a.target = "_blank"; a.textContent = "See it online";
+        p.append(a); li.append(p);
+      }
+      if (guest && slots) {
+        const key = slotName(index);
+        const slot = slots[key];
+        if (!slot) {
+          const p = document.createElement("p"); p.className = "hint"; p.textContent = "Not available to mark."; li.append(p);
+        } else if (isTaken(slot)) {
+          li.className = "taken";
+          if (mine.has(key)) {
+            const p = document.createElement("p"); p.className = "hint"; p.textContent = "Marked as taken"; li.append(p);
+            li.append(button("Not any more", "plain", () => write(key, false)));
+          } else {
+            const p = document.createElement("p"); p.className = "hint"; p.textContent = "Taken"; li.append(p);
+          }
+        } else {
+          li.append(button("I'm getting this", "", () => write(key, true)));
+        }
+        if (messages.has(key)) { const m = document.createElement("p"); m.className = "msg"; m.textContent = messages.get(key); li.append(m); }
+      }
+      return li;
+    });
+    listEl.replaceChildren(...items);
+  }
+
+  function button(label, className, onclick) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = className; b.textContent = label; b.onclick = onclick;
+    return b;
+  }
+
+  // Read the state. On a failure, say so and leave the screen as it is.
+  async function load() {
+    try {
+      const response = await fetch(address);
+      if (!response.ok) { statusEl.textContent = "Could not read what is taken. Try again in a moment."; return false; }
+      slots = (await response.json()).slots || {};
+      statusEl.textContent = "";
+      render();
+      return true;
+    } catch (e) {
+      statusEl.textContent = "Could not read what is taken. Try again in a moment.";
+      return false;
+    }
+  }
+
+  async function write(key, taken) {
+    const slot = slots && slots[key];
+    if (!slot) return;
+    let response;
+    try {
+      response = await fetch(address, { method: "POST", body: JSON.stringify({ key, value: taken ? { taken: true, mark } : { taken: false }, baseSeq: slot.seq }) });
+    } catch (e) {
+      statusEl.textContent = "Could not save that. Nothing changed. Try again.";
+      return;
+    }
+    if (response.status === 409) {
+      mine.delete(key);
+      if (await load()) { messages.set(key, "Someone just took this one"); render(); }
+      return;
+    }
+    if (!response.ok) { statusEl.textContent = "Could not save that. Nothing changed. Try again."; return; }
+    messages.delete(key);
+    if (taken) mine.add(key); else mine.delete(key);
+    statusEl.textContent = "";
+    await load();
+  }
+
+  document.getElementById("yes").onclick = () => {
+    document.getElementById("ask").hidden = true;
+    guest = true;
+    render();
+    load();
+  };
+  document.getElementById("no").onclick = () => {
+    document.getElementById("ask").hidden = true;
+    document.getElementById("hiding").hidden = false;
+    render();
+  };
+</script>
+</body>
+</html>

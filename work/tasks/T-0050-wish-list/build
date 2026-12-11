@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Fill wishlist.html from a JSON list of gifts.
+# Usage: build [GIFTS.json]   (default gifts.json next to this script)
+# Writes the page to stdout; prints the slots to create to stderr, one JSON line per slot:
+#   {"key":"gift.1","value":{"taken":false}}
+# Each gift: {"name": "...", "note": "optional", "link": "optional, https:// only"}
+set -euo pipefail
+dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+gifts=${1:-$dir/gifts.json}
+jq -e 'type == "array" and length > 0 and all(.[]; type == "object" and (.name | type == "string" and length > 0))' "$gifts" >/dev/null ||
+  { echo "build: $gifts must be a non-empty JSON array of {name, note?, link?}" >&2; exit 2; }
+# "<" becomes <, so no gift text can close the script element or open a tag.
+data=$(jq -c '[.[] | {name, note, link} | with_entries(select(.value != null))]' "$gifts" | sed 's/</\\u003c/g')
+marker='/*GIFTS*/[]'
+while IFS= read -r line || [ -n "$line" ]; do
+  if [[ $line == *"$marker"* ]]; then
+    printf '%s\n' "${line%%"$marker"*}$data${line#*"$marker"}"
+  else
+    printf '%s\n' "$line"
+  fi
+done <"$dir/wishlist.html"
+jq -c 'to_entries[] | {key: ("gift." + ((.key + 1) | tostring)), value: {taken: false}}' "$gifts" >&2
