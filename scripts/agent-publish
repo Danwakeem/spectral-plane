@@ -58,6 +58,7 @@ file=$3
 for tool in cat cmp curl env find jq mktemp od rm tr; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool not found"
 done
+setup_curl_env
 case $file in
   /dev/* | /proc/*) die "refused: FILE must be a regular file, not under /dev or /proc" ;;
 esac
@@ -89,11 +90,11 @@ main() {
   content=$(<"$work/request")
   [[ $content != *"$key"* ]] || die "refused: the title or FILE contains the publish key"
 
-  # env -i: curl inherits nothing (no proxy or CA override). -q first: no .curlrc,
+  # env -i: curl inherits nothing (no proxy or CA override, unless SPECTRAL_AGENT_PROXY=session). -q first: no .curlrc,
   # which could trace, retry or follow redirects. No --location, no --retry.
   # curl's messages are discarded and a failed response is never shown.
   out=$(printf 'header = "Authorization: Bearer %s"\n' "$key" |
-    env -i PATH="$PATH" LC_ALL=C curl -q --config - --silent --max-time 60 --proto '=https' \
+    env -i "${CURL_ENV[@]}" curl -q --config - --silent --max-time 60 --proto '=https' \
       -X POST -H 'Content-Type: application/json' -A spectral-agent-publish \
       --data-binary "@$work/request" -w '\n%{http_code}' "$URL" 2>/dev/null)
   rc=$?

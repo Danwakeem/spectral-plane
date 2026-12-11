@@ -135,7 +135,8 @@ describe("criterion 3: take-down and put-back, as the page sees them", () => {
     await page.evaluate(() => (document.title = "clicked"));
     await page.click("#pick");
     await page.waitForFunction(() => document.title === "answered 404");
-    expect(await page.textContent("#shown")).toBe("no state");
+    // The page sets its title, then reads its state again: wait for what that read shows.
+    await page.waitForFunction(() => document.getElementById("shown").textContent === "no state");
     expect((await agent(`/v1/artifacts/${fresh.artifactId}/put-back`, { takedownId: down.body.takedownId })).status).toBe(200);
     await page.reload();
     await page.waitForFunction(() => document.title === "shown");
