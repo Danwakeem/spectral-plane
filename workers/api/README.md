@@ -19,11 +19,11 @@ npm test        # Worker tests in local workerd, and scripts/smoke against the W
 
 ## Publish API
 
-The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools; MCP `initialize` and `tools/list` do not. `/healthz` needs no key (but see [Feature flags](#feature-flags)). Send a descriptive `User-Agent`: Cloudflare's Browser Integrity Check rejects some library defaults with error 1010 before the Worker runs.
+The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools; MCP `initialize` and `tools/list` do not. `/healthz` needs no key. Send a descriptive `User-Agent`: Cloudflare's Browser Integrity Check rejects some library defaults with error 1010 before the Worker runs.
 
 | Route | Body | Success |
 | --- | --- | --- |
-| `GET /healthz` | | `200 {"status":"ok","version":"<Worker version id>"}`, plus `"example":true` while `spectral-example` is on for the caller |
+| `GET /healthz` | | `200 {"status":"ok","version":"<Worker version id>"}` |
 | `POST /v1/artifacts` | `{"title","html"}` | `201 {"artifactId","version":1,"viewUrl"}` |
 | `GET /v1/artifacts/{artifactId}` | | `200 {"artifactId","title","version","createdAt","createdBy","link":{"createdAt","revokedAt"},"takedown":{"id","createdAt","createdBy"} or null,"versions":[…]}` |
 | `POST /v1/artifacts/lookup` | `{"link"}` | the same `200` |
@@ -178,7 +178,7 @@ New behaviour ships off and is turned on with a PostHog flag, read through OpenF
 
 - **Fails closed.** Off on a timeout (1,000 ms), network error, non-2xx, malformed body, unknown flag, `quotaLimited`, or `errorsWhileComputingFlags` (which distrusts the whole response). It never throws.
 - **A valid mistaken toggle is not caught**: PostHog saying `true` turns the feature on.
-- **Cache:** only successful, complete answers, per isolate, per flag and distinct id, for 30 seconds. After turning a flag off, `true` may be served for that long plus PostHog's own propagation time. Failures are not cached, so each flagged request retries, and while PostHog is slow or down each one (`/healthz` included) can take up to 1,000 ms longer.
+- **Cache:** only successful, complete answers, per isolate, per flag and distinct id, for 30 seconds. After turning a flag off, `true` may be served for that long plus PostHog's own propagation time. Failures are not cached, so each flagged request retries, and while PostHog is slow or down each one can take up to 1,000 ms longer.
 - **Why it was off:** a lookup without a complete answer logs `{"event":"flag","flag":"spectral-…","reason":"…"}`, where `reason` is `timeout`, `network`, `status` (not 2xx), `quota`, `errors` (`errorsWhileComputingFlags`), `malformed` or `missing` (no such flag in the answer). Nothing else is in the line: no caller and nothing PostHog said. A complete "off" logs nothing, and without a project token nothing is asked or logged. `wrangler.jsonc` does not enable Workers Logs, so expect to see the line only in the live log stream while someone is watching (the dashboard's setting has not been checked). A new flag must be added to the list in `packages/core/src/log-guard.ts`, which the types require.
 - **What PostHog receives:** the public token, the flag key and a distinct id: the publish-key label (`agent:<name>` or `e2e`), or `guest` for no key, a wrong key or any other label. The id is also sent as the `distinct_id` person property, so targeting matches without any event. GeoIP is disabled and no events are sent.
 - **Provider:** a thin one over `/flags`. The official `@posthog/openfeature-node-provider` loads in `workerd` but returns `true` from a response marked `errorsWhileComputingFlags: true`.
@@ -187,8 +187,6 @@ New behaviour ships off and is turned on with a PostHog flag, read through OpenF
 **`spectral-preview-images`** switches [adding a preview image](#preview-images) on, in the same way: asked for after the publish key, and off (also whenever PostHog cannot be asked) it stores nothing and answers `404 {"error":{"code":"not_found","message":"adding preview images is switched off right now"}}`. **Reading an image has no flag.**
 
 **`spectral-revise`** switches [updating](#updating-a-page) on. It is asked for after the publish key, so it cannot change who may do what; finding and reading are not behind it. While it resolves to off (also whenever PostHog cannot be asked), nothing is written and a valid key gets `404 {"error":{"code":"not_found","message":"updating pages is switched off right now"}}` (MCP: the same error). It is not an instant stop: an "on" answer is cached (see **Cache** above), so updates can be accepted for up to 30 seconds after the flag is turned off, plus PostHog's own propagation time. A retry of an update saved earlier is refused too; `get_artifact` shows whether it was saved. A key whose label is neither `e2e` nor `agent:<name>` (such as `founder`) is `guest` to PostHog, so it can update only once the flag is on for everyone.
-
-**Example flag.** `spectral-example` adds `"example": true` to `/healthz`. `/healthz` is unauthenticated, so the distinct id is the label of a valid publish key when one is sent (the smoke test sends the `e2e` key) and `guest` otherwise. `scripts/smoke` prints `smoke: flag spectral-example for guest: on|off` and `… for e2e: on|off`, and passes either way. Task T-0016 removes it.
 
 **Managing flags.** Agents use only `scripts/agent-flags` (`--help`): `list`, `create` (always off), `target` (`e2e`, `agent:NAME`), `rollout 100|0` and `delete`, for `spectral-` keys in PostHog project 27169. It refuses a key file that is group- or world-readable or names another project or host. Its tests (`scripts/agent-flags.test.sh`) stub `curl`. If executing it directly fails with "No such file or directory" although the file exists, run `bash scripts/agent-flags …`.
 

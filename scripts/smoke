@@ -196,11 +196,6 @@ gate_pause() {
   sleep "$(in_seconds $((retry_ms < left ? retry_ms : left)))"
 }
 
-# The flag-gated value (R-0003 Task E) is reported, never judged: either is a pass.
-flag_state() {
-  if jq -e '.example == true' "$tmp/body" >/dev/null 2>&1; then echo on; else echo off; fi
-}
-
 # api_probe LABEL AUTH(yes|no): one /healthz. Sets $answer: new (the version this
 # run deployed), old (healthy, but another version or none) or unhealthy. A new
 # version can take a few seconds to serve, so up to 9 unhealthy answers are asked
@@ -239,8 +234,6 @@ while :; do
   api_probe "API version" yes
   if [ "$answer" = new ]; then ready=$((ready + 1)); else ready=0; fi
   if [ "$ready" -ge 3 ]; then
-    e2e_flag=$(flag_state)
-    e2e_ms=$(awk -v s="$elapsed" 'BEGIN { printf "%d", s * 1000 }')
     api_probe healthz no
     [ "$answer" != new ] || break
     ready=0
@@ -249,10 +242,6 @@ while :; do
 done
 echo "smoke: ok: healthz"
 echo "smoke: ok: API version: the deployed one answered 3 times in a row as e2e, then once as a guest"
-echo "smoke: flag spectral-example for guest: $(flag_state)"
-echo "smoke: flag spectral-example for e2e: $e2e_flag"
-# Evidence for the flag timeout, never judged: the whole request, flag evaluation included.
-echo "smoke: healthz as e2e took $e2e_ms ms (includes flag evaluation)"
 
 json=(-H 'Content-Type: application/json')
 mcp=("${json[@]}" -H 'Accept: application/json, text/event-stream' -X POST)

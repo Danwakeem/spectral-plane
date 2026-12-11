@@ -9,9 +9,8 @@ import {
   type Result,
 } from "@spectral/core";
 import { logEvent } from "@spectral/core/log";
-import { context, principalOf, readBody } from "./context";
+import { context, readBody } from "./context";
 import type { Env } from "./env";
-import { isFlagEnabled } from "./flags";
 import { AMBIGUOUS_RECEIPT, isUnambiguousJson } from "./strict-json";
 import { revise } from "./revise";
 import { addImage } from "./images";
@@ -55,11 +54,8 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
   const route = `${request.method} ${pathname}`;
 
   if (route === "GET /healthz") {
-    // The example flag (R-0003 Task E): no key needed; a valid publish key picks the
-    // flag's distinct id (its label), anything else is "guest".
-    const example = await isFlagEnabled(env, "spectral-example", await principalOf(request, env));
     // The version tells the smoke test which deploy is answering.
-    return json({ status: "ok", version: env.CF_VERSION_METADATA?.id, ...(example && { example: true }) });
+    return json({ status: "ok", version: env.CF_VERSION_METADATA?.id });
   }
 
   if (route === "POST /v1/artifacts") {
