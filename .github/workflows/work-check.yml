@@ -36,6 +36,51 @@ jobs:
       # Pinned and checksum-verified; no credential reaches this workflow.
       - run: scripts/infra-install-tofu
 
-      # All checks live in the script, so CI and local runs cannot drift.
-      - name: Checks
-        run: scripts/ci-local --no-merge
+      - name: Task records
+        run: scripts/work-check lint
+
+      # GitHub checks out the merge of the pull request: HEAD^1 is the base, HEAD^2 the PR head.
+      - name: Contracts and review gate
+        if: github.event_name == 'pull_request'
+        run: scripts/work-check pr HEAD^2 HEAD^1
+
+      # Started here and collected in the last step, so they run beside the steps between.
+      - name: Start the tests of the scripts that changed
+        id: scripts
+        run: |
+          (scripts/test-scripts HEAD^1 >"$RUNNER_TEMP/scripts.log" 2>&1; echo $? >"$RUNNER_TEMP/scripts.status") &
+
+      - name: Shellcheck
+        run: shellcheck scripts/*
+
+      # GitHub rejects a workflow that is not valid YAML before any step runs, and no check shows it.
+      - name: Workflow YAML
+        run: |
+          for f in .github/workflows/*.yml; do
+            ruby -ryaml -e 'YAML.parse_stream(File.read(ARGV[0]), filename: ARGV[0])' "$f" || exit 1
+          done
+
+      - name: Deploy and infra guards
+        run: scripts/deploy-guard && scripts/infra-guard
+
+      - name: Infra (format, validate)
+        run: scripts/infra-validate
+
+      - name: Install
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Types and lint
+        run: npm run check
+
+      - name: Tests
+        run: npm test
+
+      - name: Browser tests
+        run: npm run test:browser
+
+      - name: Tests of the scripts that changed
+        if: always() && steps.scripts.conclusion == 'success'
+        run: |
+          while [ ! -e "$RUNNER_TEMP/scripts.status" ]; do sleep 1; done
+          cat "$RUNNER_TEMP/scripts.log"
+          exit "$(cat "$RUNNER_TEMP/scripts.status")"

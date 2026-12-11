@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Run the test suites of the scripts that changed since BASE (see work/README.md).
+# Each scripts/NAME.test.sh tests one script with its own fixtures, so it can only
+# change its answer when that script, the suite or a file the script reads changes.
+set -u
+
+usage() {
+  cat <<'USAGE'
+Usage: test-scripts [BASE]
+
+Runs scripts/NAME.test.sh for every script changed since the commit BASE
+(committed or not). Without BASE, runs every suite.
+Exit codes: 0 the suites pass (or none was needed), 1 a suite failed, 2 usage error
+USAGE
+}
+
+case ${1-} in
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  -*)
+    usage >&2
+    exit 2
+    ;;
+esac
+[ $# -le 1 ] || {
+  usage >&2
+  exit 2
+}
+
+repo=$(git rev-parse --show-toplevel 2>/dev/null) || {
+  echo "test-scripts: not inside a git repository" >&2
+  exit 2
+}
+cd "$repo" || exit 2
+
+all=1 changed=''
+if [ $# -eq 1 ]; then
+  changed=$(git -c core.quotePath=false diff --name-only --no-renames "$1" -- scripts) || {
+    echo "test-scripts: not a commit: '$1' (CI: fetch-depth: 0)" >&2
+    exit 2
+  }
+  all=0
+fi
+
+# needed SUITE: does the change touch what SUITE tests?
+needed() {
+  local stem=${1#scripts/} path extra name
+  stem=${stem%.test.sh}
+  [ "$all" -eq 0 ] || return 0
+  case $stem in
+    agent-identity) extra='agent-git agent-gh gh-agent-token' ;;
+    agent-artifact | agent-publish | agent-flags) extra='agent-key.lib' ;;
+    shadowing) # it reads every script
+      [ -z "$changed" ] || return 0
+      extra=''
+      ;;
+    *) extra='' ;;
+  esac
+  while IFS= read -r path; do
+    case $path in "scripts/$stem" | "scripts/$stem".*) return 0 ;; esac
+    for name in $extra; do [ "$path" != "scripts/$name" ] || return 0; done
+  done <<<"$changed"
+  return 1
+}
+
+status=0 skipped=''
+for suite in scripts/*.test.sh; do
+  [ -f "$suite" ] || continue
+  needed "$suite" || {
+    skipped="$skipped ${suite#scripts/}"
+    continue
+  }
+  echo "== $suite =="
+  # Named here too: a suite can fail without printing why.
+  bash "$suite" || {
+    status=1
+    echo "test-scripts: suite failed: $suite"
+  }
+done
+[ -z "$skipped" ] || echo "test-scripts: unchanged since the base, not run:$skipped"
+exit "$status"

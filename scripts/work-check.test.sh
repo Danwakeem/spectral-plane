@@ -177,9 +177,17 @@ new_case
 task T-0001-a T-0001 ready worker
 rejects "rule 5" T-0001-a/contract.md "invalid reviewer 'worker'"
 
+# --- risk: optional; boundary needs a threat model ---
+new_case
+task T-0001-a T-0001 ready reviewer
+edit T-0001-a 's/^assignee: worker$/&\
+risk: boundary/'
+rejects "risk boundary" T-0001-a/contract.md "missing heading '## Threat model', required when risk is 'boundary'"
+edit T-0001-a 's/^risk: boundary$/risk: scary/'
+rejects "risk value" T-0001-a/contract.md "invalid risk 'scary'"
+
 # --- rule 6: headings ---
-for heading in Objective Rationale 'Relevant decisions' Scope Non-goals \
-  'Acceptance criteria' Dependencies 'Budget \/ stopping condition'; do
+for heading in Objective Scope 'Acceptance criteria' 'Budget \/ stopping condition'; do
   new_case
   task T-0001-a T-0001 ready reviewer
   edit T-0001-a "/^## $heading\$/d"
@@ -966,6 +974,40 @@ expect_code 0 "lint accepts reviewed_head and model"
 sed '/^reviewed_head:/d;/^model:/d' "$verdict_file" >v && mv v "$verdict_file"
 run lint
 expect_code 0 "lint does not require reviewed_head"
+
+# --- pr: what CI runs on a pull request ---
+new_gate_repo "${agent_config[@]}"
+reviewed
+run pr HEAD origin/main
+expect_code 0 "pr: reviewed task"
+expect_out "review-gate passed for T-0001" "pr: reviewed task"
+expect_out "work-check: pr checks passed" "pr: reviewed task"
+echo sneaky >>src.txt
+commit
+run pr HEAD origin/main
+expect_code 1 "pr: code changed after the review"
+expect_out "src.txt: changed after the reviewed commit" "pr: code changed after the review"
+expect_out "pr checks failed; do not merge" "pr: code changed after the review"
+
+new_gate_repo "${agent_config[@]}"
+echo code >>src.txt
+commit
+run pr HEAD origin/main
+expect_code 0 "pr: no task changed"
+expect_out "the branch changes no task directory" "pr: no task changed"
+
+new_gate_repo "${agent_config[@]}"
+task T-0002-b T-0002 ready reviewer
+commit
+git update-ref refs/remotes/origin/main HEAD
+edit T-0002-b 's/^title:.*/title: Something easier/'
+commit
+run pr HEAD origin/main
+expect_code 1 "pr: an existing contract rewritten"
+expect_out "pr checks failed" "pr: an existing contract rewritten"
+
+run pr HEAD
+expect_code 2 "pr: needs HEAD and BASE"
 cd "$TMP" || exit 1
 
 summary

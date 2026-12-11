@@ -53,7 +53,7 @@ Where tests go, and how to run only what you touched:
 | A step in `scripts/smoke` | one passing and one failing case in `workers/api/smoke-test/smoke.test.mjs` | `npx vitest run --project smoke` |
 | A script in `scripts/` | its `scripts/NAME.test.sh`, main path only | `bash scripts/NAME.test.sh` |
 
-CI on the pull request is the full check. Don't run all of `scripts/ci-local` before every push; use it when GitHub Actions is down (`work/README.md`, "Outage procedure").
+CI on the pull request is the full check. Before pushing, run only the tests for what you changed. If GitHub Actions is down, see `work/README.md`, "Outage procedure".
 
 ## Binding rules for every agent
 
@@ -83,7 +83,7 @@ The effects rule applies to any React code we write; it doesn't choose React for
   - reset state by changing a component's `key`.
 - **Never use `setTimeout` or `setInterval` to solve a problem**, such as waiting for a render, hiding a race or polling. Wait for the event, promise or state that says the thing happened. For visual timing, use CSS transitions and animations.
 - If you see no other way, stop and report it. Don't add an exception or a lint suppression.
-- The first change that adds React code also adds a lint check for both rules, outside tests, to `scripts/ci-local` (AP-017).
+- The first change that adds React code also adds a lint check for both rules, outside tests, to `.github/workflows/work-check.yml` (AP-017).
 
 ## Repository tooling
 

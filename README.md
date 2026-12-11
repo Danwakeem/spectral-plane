@@ -35,4 +35,4 @@ scripts/work-check board
 scripts/work-check lint
 ```
 
-For the full local CI suite, install ShellCheck, `jq`, Ruby and the Node version in `.nvmrc`, then run `scripts/ci-local --no-merge`.
+CI on the pull request is the full check; its steps are listed in `work/README.md` ("CI") and each runs locally with ShellCheck, `jq`, Ruby and the Node version in `.nvmrc`.

@@ -89,7 +89,7 @@ rejects "a committed .terraform file" "must not be committed"
 for run in 'tofu -chdir=infra apply -auto-approve' 'tofu plan' 'terraform apply' 'TOFU_X=1 /usr/bin/tofu state rm x' \
   'scripts/infra-install-tofu && tofu apply' 'tofu validate'; do
   fixture
-  replace "$OTHER" 'run: scripts/ci-local --no-merge' "run: $run"
+  replace "$OTHER" 'run: scripts/work-check lint' "run: $run"
   rejects "another workflow runs: $run" "only .github/workflows/infra.yml may run tofu"
 done
 fixture
@@ -351,7 +351,7 @@ if [ -z "$out" ]; then good; else not_ok "deploy-guard accepts the real infra.ym
 deploy_guard "$OTHER"
 if [ -z "$out" ]; then good; else not_ok "deploy-guard accepts the install step in work-check.yml"; fi
 fixture
-replace "$OTHER" 'run: scripts/ci-local --no-merge' 'run: tofu apply'
+replace "$OTHER" 'run: scripts/work-check lint' 'run: tofu apply'
 deploy_guard "$OTHER"
 if [[ $out == *"only .github/workflows/infra.yml may run tofu"* ]]; then good; else not_ok "deploy-guard rejects tofu elsewhere"; fi
 fixture

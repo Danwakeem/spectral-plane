@@ -24,41 +24,33 @@ objective: <initiative ID from the executive log, e.g. INIT-001>
 assignee: worker         # worker | architect | executive
 reviewer: reviewer       # reviewer | founder | none (none only for non-novel, deterministic changes)
 aps: [AP-017, AP-007]
+risk: standard           # optional. boundary: the task touches publish keys, take-down or what the public viewer serves
 ---
 
 ## Objective
-<the outcome, in one or two sentences>
-
-## Rationale
-<why now; how it serves the initiative>
-
-## Relevant decisions
-- AP-0XX <name>: <one-line quote or summary of the part that applies>
+<the outcome, in one or two sentences; why now, if it isn't obvious>
 
 ## Scope
-- <what is in>
-
-## Non-goals
-- <what is explicitly out>
+- <what is in, and anything explicitly out>
+- <the decision that applies, quoted in one line: AP-0XX ...>
 
 ## Acceptance criteria
-1. <observable, checkable criterion>
-
-## Dependencies
-- <tasks, decisions or access required; "none" if none>
-
-## Threat model (optional; required for verification-heavy work)
-<what failure modes are in scope, e.g. harness bugs or agent cheating, and what is explicitly out of scope>
-
-## Reviewer definition of done (optional)
-<what the reviewer must establish to pass; which findings block and which are suggestions>
+1. <three to five criteria a person or agent could observe by using the feature>
 
 ## Budget / stopping condition
 <step budget, time box, or the point at which to stop and report>
-
-## Changes
-<dated notes if scope changes after work starts; otherwise "none">
+Review rounds: 1
 ```
+
+Those four sections are required. Add one of these only when it has something to say:
+
+- `## Dependencies`: tasks, decisions or access the work needs.
+- `## Threat model`: required when `risk: boundary`. What an attacker could try, and what is out of scope.
+- `## Changes`: dated notes if scope changes after work starts.
+
+## What blocks
+
+A review finding blocks only if an acceptance criterion fails when the feature is used the way a person or agent would use it, if existing behaviour breaks, or if one of the three boundaries is open (`AGENTS.md`, "What matters now"). Everything else is a suggestion and never needs another round. A later round re-checks only the earlier blocking issues.
 
 ## result.md template
 
@@ -92,13 +84,13 @@ verdict: pass            # pass | pass-with-notes | fail
 ## Criteria
 <criterion → verdict → evidence (command + output, or file:line)>
 ## Adversarial checks
-<what you tried beyond the author's tests, and what happened>
+<only for `risk: boundary`: what you tried beyond the author's tests, and what happened; otherwise "not applicable">
 ## Alignment
 <fit with objective and quoted APs>
 ## Blocking issues
 ## Suggestions
 ```
 
-Review (FDN-034): one round by default, for novel product features, focused on whether the feature works end to end. Tooling and other non-novel changes use `reviewer: none`. Keep contracts short: objective, scope, a few acceptance criteria that a user or agent could observe, and a threat model only when the task touches a real security boundary (publish keys, take-down, what the public viewer serves).
+Review (FDN-034): one round by default, for novel product features, focused on whether the feature works end to end. Tooling and other non-novel changes use `reviewer: none`. Keep contracts short: a contract that needs more than a screen is usually two tasks.
 
 A task may move to `done` only when `verification.md` has `verdict: pass` or `pass-with-notes`, or when the contract says `reviewer: none`. Agents merge on green CI.
