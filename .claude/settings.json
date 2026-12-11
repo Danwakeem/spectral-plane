@@ -2,6 +2,11 @@
   "permissions": {
     "allow": [
       "Bash(gh api -X PUT repos/Danwakeem/spectral-plane/pulls/*/merge -f merge_method=squash)",
+      "Bash(git fetch -q origin)",
+      "Bash(git worktree list)",
+      "Bash(scripts/work-check board)",
+      "Bash(scripts/work-check lint)",
+      "Bash(gh api repos/Danwakeem/spectral-plane/pulls?state=open*)",
       "mcp__Notion__notion-fetch",
       "mcp__Notion__notion-search",
       "mcp__Notion__notion-query-data-sources",
