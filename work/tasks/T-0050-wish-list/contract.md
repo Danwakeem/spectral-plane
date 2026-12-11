@@ -34,3 +34,6 @@ Prove shared state with the use it was designed for (R-0007 §3.2, decisions 5 a
 ## Budget / stopping condition
 About 50 tool steps. If the page cannot work under the viewer's policy without a platform change, stop and report what is missing.
 Review rounds: 1
+
+## Changes
+- 2026-12-11 (executive, after review round 1): a take no longer sends the literal `{"taken": true}`. The store answers a repeat of the same value with `200` even when `baseSeq` is stale, so two guests could both appear to take one gift. A take sends `{"taken": true, "mark": "<random hex made once for each page load with crypto.getRandomValues>"}`; a gift counts as taken when `value.taken` is `true`; "Not any more" still sends `{"taken": false}`. The check's mock must answer an equal value with `200` and the held `seq`, as the real store does (`workers/api/src/store.ts`). Review rounds: 2.
