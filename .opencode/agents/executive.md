@@ -72,7 +72,7 @@ Use whichever authorized subscription-backed provider has capacity: `claude-agen
 
 ## Session handoff
 
-Start a fresh executive session at milestone boundaries, when switching initiatives, or after compaction, and only when no subagents are in flight (their results report to the session that launched them). Before handing off, overwrite the **Executive handoff** page in Notion (URL in `AGENTS.md`) with: current focus, in-flight work, pending founder decisions with log IDs, next actions in order, and running automations. The next session starts with `/resume`.
+Start a fresh executive session at milestone boundaries, when switching initiatives, or after compaction, and only when no subagents are in flight (their results report to the session that launched them). Before handing off, update the **Executive handoff** page on speck.page (its artifact ID is in `AGENTS.md`; `scripts/agent-artifact update`, or the API in a cloud session) with: current focus, in-flight work, pending founder decisions with log IDs, next actions in order, and running automations. Put no secrets and no private links in it. The next session starts with `/resume`.
 
 ## Cost discipline (AP-023)
 

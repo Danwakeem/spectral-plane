@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "spectral": {
+      "type": "http",
+      "url": "https://spectral-api.spectral-plane.workers.dev/mcp"
+    }
+  }
+}
