@@ -2,9 +2,30 @@
 task: T-0051
 reviewer: reviewer
 model: claude-opus-5-5
-reviewed_head: 3dc85bbadd09237815d122cda51aa87129912afc
+reviewed_head: ca22af0851be9453154b26295baf23fdda40c21e
 verdict: pass-with-notes
 ---
+
+## Round 2 (head `ca22af0851be9453154b26295baf23fdda40c21e`)
+
+CI failed on PR #88 in `workers/view/test/state.test.mjs`, in the test "refuses what is not valid, with the limits of agents". The error was `TypeError: fetch failed`, caused by `write EPIPE`. The executive changed one line of that test. Since round 1 (`3dc85bb`), these files changed:
+
+- `verification.md` (round 1, committed unchanged);
+- the contract's `status:` line (`in-review` to `done`);
+- `git diff 19d52bd ca22af0`, which touches only `workers/view/test/state.test.mjs`: the case `["a huge body", "x".repeat(2_000_000), 413]` became `["a body many times over the limit", "x".repeat(64_000), 413]`, with a comment saying why.
+
+**The diagnosis is right.** `cappedBody` in `workers/view/src/index.ts` (lines 93-110) reads chunks only while `length <= MAX_STATE_BODY` (4,096). It then calls `reader.cancel()` and answers `413` without reading the rest. With 2 MB, the viewer answered and closed the connection while the client was still sending, so the client's write could fail with `EPIPE`. That is a race in the T-0047 test, not a product fault. The refusal of an unread body is the intended behaviour.
+
+**The test still proves what it was for.** 64,000 bytes is about 15 times the cap, so the request still takes the path where the viewer stops reading early and cancels. The test still checks the `413` and its `error.code`. Neither the old size nor the new one could prove that the viewer leaves the rest unread: that is a property of `cappedBody`, which I read and which this commit does not change.
+
+**Can 64,000 bytes still race?** Much less likely. Here the loopback TCP buffers are `tcp_wmem` default 16,384 and `tcp_rmem` default 131,072, so a 64 KB body normally fits in the receive side and the client finishes writing before the refusal arrives. A small risk remains in theory: if the viewer closes with unread bytes, the connection can be reset. I did not reproduce the failure, with either size.
+
+**Runs.** No product code changed. Nothing outside the T-0051 records and this one test changed.
+
+- `npx vitest run --project view`, 5 times: each run gave `Test Files 10 passed (10)`, `Tests 395 passed (395)`.
+- `npx vitest run --project view workers/view/test/state.test.mjs`, 15 times: `15 passed runs, 0 failed runs`.
+
+Round 1's findings, below, still apply unchanged. The verdict stays **pass-with-notes**, with no blocking findings.
 
 ## Verdict
 
