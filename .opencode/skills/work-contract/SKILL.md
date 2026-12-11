@@ -99,6 +99,6 @@ verdict: pass            # pass | pass-with-notes | fail
 ## Suggestions
 ```
 
-Review rounds (LES-004, LES-005): from round 3, the executive narrows review scope to open findings; a second instance of the same defect class gets a class-level fix with generated tests.
+Review (FDN-034): one round by default, for novel product features, focused on whether the feature works end to end. Tooling and other non-novel changes use `reviewer: none`. Keep contracts short: objective, scope, a few acceptance criteria that a user or agent could observe, and a threat model only when the task touches a real security boundary (publish keys, take-down, what the public viewer serves).
 
-A task may move to `done` only when `verification.md` has `verdict: pass` or `pass-with-notes`, or when the contract says `reviewer: none`. After the verdict, only `verification.md` (committed unchanged) and the contract's `status:` line may change. `scripts/work-check review-gate T-NNNN` checks this in CI and prints who merges: `merge: agent`, or `merge: owner (...)` for paths in `owner_merge_paths` of `.engineering-team/config`.
+A task may move to `done` only when `verification.md` has `verdict: pass` or `pass-with-notes`, or when the contract says `reviewer: none`. Agents merge on green CI.
