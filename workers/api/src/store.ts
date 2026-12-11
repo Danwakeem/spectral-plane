@@ -1,4 +1,12 @@
-import type { ArtifactRecord, ArtifactStore, StoredVersion, Takedown, VersionSummary } from "@spectral/core";
+import type {
+  ArtifactRecord,
+  ArtifactStore,
+  StoredChange,
+  StoredSlot,
+  StoredVersion,
+  Takedown,
+  VersionSummary,
+} from "@spectral/core";
 import type { Env } from "./env";
 
 // These tables are never read through withSession: a lagging copy could show what
@@ -196,6 +204,87 @@ export function artifactStore(env: Env): ArtifactStore {
       const id = inserted!.results[0]?.id;
       if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) throw new Error("a take-down was not numbered");
       return id;
+    },
+
+    async changeSlot(c) {
+      // One transaction. The change is inserted only if the slot is still at baseSeq and the page is
+      // under its limits; the slot then follows the page's newest change, and only if that is this
+      // slot's. Every statement repeats its own condition: one that matches nothing does not fail a batch.
+      const slotSeq = "COALESCE((SELECT seq FROM state_slots WHERE artifact_id = a.id AND key = ?2), 0)";
+      const newest = "(SELECT MAX(seq) FROM state_changes WHERE artifact_id = ?1)";
+      const results = await env.DB.batch<{ seq: number }>([
+        env.DB.prepare(
+          `INSERT INTO state_changes (artifact_id, seq, key, value, created_at, created_by)
+           SELECT a.id, COALESCE((SELECT MAX(seq) FROM state_changes WHERE artifact_id = a.id), 0) + 1,
+                  ?2, ?3, ?4, ?5
+             FROM artifacts a
+            WHERE a.id = ?1
+              AND ${slotSeq} = ?6
+              AND (?3 IS NOT NULL OR ?6 > 0)
+              AND NOT EXISTS (SELECT 1 FROM state_slots WHERE artifact_id = a.id AND key = ?2 AND value IS ?3)
+              AND (?6 > 0 OR ?3 IS NULL OR (SELECT COUNT(*) FROM state_slots WHERE artifact_id = a.id) < ?7)
+           RETURNING seq`,
+        ).bind(c.artifactId, c.key, c.value, c.at, c.by, c.baseSeq, c.maxSlots),
+        c.value === null
+          ? env.DB.prepare(
+              `DELETE FROM state_slots
+                WHERE artifact_id = ?1 AND key = ?2
+                  AND EXISTS (SELECT 1 FROM state_changes n
+                               WHERE n.artifact_id = ?1 AND n.key = ?2 AND n.value IS NULL
+                                 AND n.seq = ${newest} AND n.seq > state_slots.seq)`,
+            ).bind(c.artifactId, c.key)
+          : env.DB.prepare(
+              `INSERT INTO state_slots (artifact_id, key, value, seq, updated_at, updated_by)
+               SELECT n.artifact_id, n.key, n.value, n.seq, n.created_at, n.created_by
+                 FROM state_changes n
+                WHERE n.artifact_id = ?1 AND n.key = ?2 AND n.value IS NOT NULL AND n.seq = ${newest}
+               ON CONFLICT (artifact_id, key) DO UPDATE
+                  SET value = excluded.value, seq = excluded.seq,
+                      updated_at = excluded.updated_at, updated_by = excluded.updated_by
+                WHERE excluded.seq > state_slots.seq`,
+            ).bind(c.artifactId, c.key),
+        env.DB.prepare(
+          `DELETE FROM state_changes WHERE artifact_id = ?1 AND seq <= ${newest} - ?2`,
+        ).bind(c.artifactId, c.keepChanges),
+      ]);
+      const seq = results[0]!.results[0]?.seq;
+      if (typeof seq === "number") return { kind: "done", seq };
+
+      // Nothing was written. Why is read now, which is only for the answer: it changes nothing.
+      const [page, slot, count] = await env.DB.batch<Record<string, string | number | null>>([
+        env.DB.prepare(
+          "SELECT (SELECT MAX(seq) FROM state_changes WHERE artifact_id = a.id) AS seq FROM artifacts a WHERE a.id = ?",
+        ).bind(c.artifactId),
+        env.DB.prepare("SELECT value, seq FROM state_slots WHERE artifact_id = ? AND key = ?").bind(c.artifactId, c.key),
+        env.DB.prepare("SELECT COUNT(*) AS n FROM state_slots WHERE artifact_id = ?").bind(c.artifactId),
+      ]);
+      if (!page!.results[0]) return { kind: "gone" };
+      const held = slot!.results[0] as { value: string; seq: number } | undefined;
+      if (c.value === null) {
+        // A slot that is gone is as asked, which is what a repeated removal finds.
+        return held ? { kind: "conflict", seq: held.seq } : { kind: "unchanged", seq: (page!.results[0].seq as number | null) ?? 0 };
+      }
+      if (held?.value === c.value) return { kind: "unchanged", seq: held.seq };
+      if ((held?.seq ?? 0) !== c.baseSeq) return { kind: "conflict", seq: held?.seq ?? 0 };
+      return (count!.results[0]!.n as number) >= c.maxSlots ? { kind: "full" } : { kind: "conflict", seq: held?.seq ?? 0 };
+    },
+
+    async readSlots(artifactId, afterSeq) {
+      const [newest, slots, changes] = await env.DB.batch<Record<string, string | number | null>>([
+        env.DB.prepare("SELECT MAX(seq) AS seq FROM state_changes WHERE artifact_id = ?").bind(artifactId),
+        env.DB.prepare(
+          "SELECT key, value, seq, updated_at AS at, updated_by AS by FROM state_slots WHERE artifact_id = ? ORDER BY key",
+        ).bind(artifactId),
+        env.DB.prepare(
+          `SELECT seq, key, value, created_at AS at, created_by AS by
+             FROM state_changes WHERE artifact_id = ?1 AND ?2 IS NOT NULL AND seq > ?2 ORDER BY seq`,
+        ).bind(artifactId, afterSeq),
+      ]);
+      return {
+        seq: (newest!.results[0]!.seq as number | null) ?? 0,
+        slots: slots!.results as unknown as StoredSlot[],
+        changes: changes!.results as unknown as StoredChange[],
+      };
     },
 
     async putBack({ artifactId, takedownId, at, by }) {

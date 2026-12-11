@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Smoke test of the deployed spectral-api and of spectral-view at
-# https://speck.page (R-0003 §3.4, Tasks A, B and D; R-0005 Tasks A, B, D and E). The log never
+# https://speck.page (R-0003 §3.4, Tasks A, B and D; R-0005 Tasks A, B, D and E; R-0007 Task S1). The log never
 # contains a response body, a view URL, a link id, an image address or the publish key.
 #
 # Env: E2E_PUBLISH_KEY, and either WRANGLER_OUTPUT_FILE_PATH (written by the
@@ -744,6 +744,63 @@ else
     outcome="$outcome, no image address"
   fi
   echo "smoke: image: largest allowed ($largest_bytes bytes), not judged: $outcome"
+fi
+
+# --- slots of state on a page (R-0007 Task S1) ---
+# On the page this run published over MCP: created, read over both adapters, changed, refused from
+# an old number, repeated, and removed. Writing is behind a flag, reading is not. The one answer
+# passed over is "switched off" to the first write, as for updates and images; once that has worked,
+# every later step must. The page and its state are deleted by the nightly clean-up, as the page is.
+state_refusal='{"error":{"code":"not_found","message":"page state is switched off right now"}}'
+
+# state_set LABEL BODY: one attempt to change a slot over HTTP. Sets $off.
+state_set() {
+  local refusal=$state_refusal
+  request "$1" yes "/v1/artifacts/$mcp_id/state" "${json[@]}" -X POST --data "$2"
+  off=no
+  ! off_over_http || off=yes
+}
+# state_read LABEL: reads the page's state over HTTP into $tmp/body.
+state_read() {
+  local body=${2-'{}'}
+  request "$1" yes "/v1/artifacts/$mcp_id/state/read" "${json[@]}" -X POST --data "$body"
+  want "$1" 200
+}
+
+revise state_set "state: create" '{"key":"smoke","value":{"n":1,"text":"é"},"baseSeq":0}'
+if [ "$off" = yes ]; then
+  attempt_note=''
+  echo "smoke: state: OFF, not checked"
+else
+  want "state: create" 200
+  one "state: create" ".artifactId == \"$mcp_id\" and .key == \"smoke\" and .seq == 1 and keys == [\"artifactId\", \"key\", \"seq\"]"
+  state_read "state: read"
+  check "state: read" ".artifactId == \"$mcp_id\" and .seq == 1 and .changes == [] and (.slots | length) == 1 and
+    (.slots[0] | .key == \"smoke\" and .value == {n: 1, text: \"é\"} and .seq == 1 and .by == \"e2e\")"
+  # The same answer over MCP.
+  cp "$tmp/body" "$tmp/state-http" || die "state: cannot keep the answer"
+  request "state: read over MCP" yes /mcp "${mcp[@]}" --data "$(mcp_call read_state "{\"artifactId\":\"$mcp_id\"}")"
+  want "state: read over MCP" 200
+  mcp_body
+  jq -e --slurpfile http "$tmp/state-http" "$mcp_result == \$http[0]" "$tmp/mcp" >/dev/null 2>&1 ||
+    die "state: read over MCP: the answer differs from HTTP's"
+  echo "smoke: ok: state: read over MCP: the same answer as over HTTP"
+
+  state_set "state: change" '{"key":"smoke","value":{"n":2},"baseSeq":1}'
+  want "state: change" 200
+  one "state: change" ".key == \"smoke\" and .seq == 2"
+  state_set "state: conflict" '{"key":"smoke","value":{"n":3},"baseSeq":1}'
+  want "state: conflict" 409
+  one "state: conflict" '.error.code == "conflict"'
+  state_set "state: repeat" '{"key":"smoke","value":{"n":2},"baseSeq":1}'
+  want "state: repeat" 200
+  one "state: repeat" ".key == \"smoke\" and .seq == 2"
+  state_set "state: remove" '{"key":"smoke","value":null,"baseSeq":2}'
+  want "state: remove" 200
+  one "state: remove" ".key == \"smoke\" and .seq == 3"
+  # Three changes: the conflict and the repeat recorded none.
+  state_read "state: read after" '{"afterSeq":0}'
+  check "state: read after" ".seq == 3 and .slots == [] and (.changes | map([.seq, .key, .value]) == [[1, \"smoke\", {n: 1, text: \"é\"}], [2, \"smoke\", {n: 2}], [3, \"smoke\", null]])"
 fi
 
 echo "smoke: PASS"

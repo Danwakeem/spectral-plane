@@ -101,6 +101,25 @@ Hides a page that should not be public, and shows it again at the same link (R-0
 - This helps publishers; it is not a security control. A tag outside `<head>` publishes, but a preview app may not read it.
 - `og:image` is optional: publishing does not require a picture. To add one, see [Preview images](#preview-images).
 
+### Page state
+
+Named slots of small state on a page (R-0007 §4, Task S1), for an agent with a key. Pages and guests cannot reach them yet. Writing is behind the flag [`spectral-state`](#feature-flags); reading is not. `scripts/agent-artifact state` is the command-line way.
+
+| Route | MCP tool | Body | Success |
+| --- | --- | --- | --- |
+| `POST /v1/artifacts/{artifactId}/state` | `set_state` | `{"key","value","baseSeq"}` | `200 {"artifactId","key","seq"}` |
+| `POST /v1/artifacts/{artifactId}/state/read` | `read_state` | `{"afterSeq"}`, optional | `200 {"artifactId","seq","slots":[{"key","value","seq","at","by"}],"changes":[{"seq","key","value","at","by"}]}` |
+
+- **A slot** has a name (1 to 64 characters from `a-z`, `0-9`, `.`, `_` and `-`) and a value: any JSON value of at most 2,048 bytes written out. It is stored and returned, never interpreted. A page holds at most 100 slots. `"value": null` removes the slot; leaving `value` out is `invalid_request`.
+- **Each page counts its changes.** Every accepted change gets the page's next number (`seq`), and a slot remembers the number of its last change. `read_state` returns the page's newest number as `seq`.
+- **`baseSeq` is required:** the slot's `seq` as you read it, 0 for a slot that does not exist. If the slot has changed since (or exists, for 0, or is gone, for more than 0) the answer is `conflict` (409) and nothing is written. Read the state, redo the change on it, and send the `seq` the message names.
+- **Sending a change again is safe.** If the slot already holds exactly that value, the answer is `200` with the slot's `seq` and nothing is recorded, whatever `baseSeq` says. Removing a slot that is not there is the same: `200`, nothing recorded, and `seq` is the page's newest number. A removal from a number the slot has moved on from is `conflict`.
+- **Limits** (`too_large`, 413): a value over 2,048 bytes (the same message over both adapters) and a new slot on a page that already holds 100. A bad name or `baseSeq`, or no `value`, is `invalid_request`. Changing or removing a slot of a full page works.
+- **History:** the last 1,000 changes of a page are kept, with the time and the key's label (`by`). `read_state` returns `changes` after `afterSeq`, oldest first, a removal with `value: null`. Without `afterSeq` it returns `changes: []`; `afterSeq: 0` returns all that are kept.
+- **Who:** as for revising. `not_found` is one answer for unknown, malformed and not permitted pages: `e2e` reaches only state of pages `e2e` made, and no other key reaches those. Both routes are refused from a web page like every `/v1` route.
+- **Updating or restoring a page does not touch its state.** Erasing a page's row deletes its state (`ON DELETE CASCADE`, migration `0005`).
+- Each change is one D1 batch (the check, the change, the slot and the clean-up of old changes), so a take-down or a competing change cannot land in between. Storage is D1 only.
+
 ### Preview images
 
 A picture for the preview when the page's link is shared (R-0005 §7). The page must name the picture's full address, so the order is: **publish the page, add the image, then [update the page](#updating-a-page) to name it.** Do all three before handing the link over, so that no app sees the page without its picture. Adding is behind the flag [`spectral-preview-images`](#feature-flags).
@@ -149,6 +168,9 @@ scripts/agent-artifact restore ID --base N --from M        # saves version M aga
 scripts/agent-artifact take-down ID                        # hides the page; prints the take-down's number
 scripts/agent-artifact put-back ID --takedown N            # shows it again, if N is the latest take-down
 scripts/agent-artifact image ID FILE                       # adds a preview picture; prints its address
+scripts/agent-artifact state ID [--after N]                # a page's slots, and the changes after N
+scripts/agent-artifact state ID set KEY --base N JSON      # creates or changes a slot (N is 0 for a new one)
+scripts/agent-artifact state ID remove KEY --base N        # removes a slot
 ```
 
 - **`show`** takes an ID (`GET /v1/artifacts/{id}`) or a link or bare link id (`POST /v1/artifacts/lookup`, with the link in the body). It prints only fields whose type and format it has checked, with titles as JSON strings so that no control character reaches the terminal. It prints no HTML and no link.
@@ -186,6 +208,8 @@ New behaviour ships off and is turned on with a PostHog flag, read through OpenF
 
 **`spectral-preview-images`** switches [adding a preview image](#preview-images) on, in the same way: asked for after the publish key, and off (also whenever PostHog cannot be asked) it stores nothing and answers `404 {"error":{"code":"not_found","message":"adding preview images is switched off right now"}}`. **Reading an image has no flag.**
 
+**`spectral-state`** switches [writing page state](#page-state) on, in the same way: asked for after the publish key, and off (also whenever PostHog cannot be asked) it writes nothing and answers `404 {"error":{"code":"not_found","message":"page state is switched off right now"}}` (MCP: the same error). **Reading state has no flag**, and neither do authorization, validation and the limits.
+
 **`spectral-revise`** switches [updating](#updating-a-page) on. It is asked for after the publish key, so it cannot change who may do what; finding and reading are not behind it. While it resolves to off (also whenever PostHog cannot be asked), nothing is written and a valid key gets `404 {"error":{"code":"not_found","message":"updating pages is switched off right now"}}` (MCP: the same error). It is not an instant stop: an "on" answer is cached (see **Cache** above), so updates can be accepted for up to 30 seconds after the flag is turned off, plus PostHog's own propagation time. A retry of an update saved earlier is refused too; `get_artifact` shows whether it was saved. A key whose label is neither `e2e` nor `agent:<name>` (such as `founder`) is `guest` to PostHog, so it can update only once the flag is on for everyone.
 
 **Managing flags.** Agents use only `scripts/agent-flags` (`--help`): `list`, `create` (always off), `target` (`e2e`, `agent:NAME`), `rollout 100|0` and `delete`, for `spectral-` keys in PostHog project 27169. It refuses a key file that is group- or world-readable or names another project or host. Its tests (`scripts/agent-flags.test.sh`) stub `curl`. If executing it directly fails with "No such file or directory" although the file exists, run `bash scripts/agent-flags …`.
@@ -202,6 +226,8 @@ Only `.github/workflows/deploy.yml` deploys, on every push to `main`: freshness 
 - **MCP:** status `200`, `Content-Type: text/event-stream`, and one message (`event: message`, one `data:` line, a blank line) whose data is the compact JSON-RPC `2.0` reply to the request's own id, with `result` holding only `isError: true`, `structuredContent` (that JSON) and one text item (the same JSON as text).
 
 Every other answer is judged at once. If the **first** update is still off, the smoke prints `smoke: revise: OFF, not checked` and passes, so that PostHog being down cannot undo a deploy. After the first update has worked, every later step must pass. **A risk:** only the later update requests (conflict, repeat and restore) ask for the flag again, not viewing the link or reading the history. The flag's 30-second cache is per isolate, so one of them can reach an isolate that asks PostHog anew; if all 5 attempts are refused, the smoke fails and a healthy release is rolled back. **Remedy:** if the log shows only a later update step failing after 5 attempts, and the flag is still on for `e2e`, run the deploy again (re-run the `deploy` run; it deploys only while that commit is still the head of `main`).
+
+**The smoke's state checks** come last, on the page the take-down checks proved to be this run's own, with the same `OFF` rule as updates: a first change answered exactly `404` "page state is switched off right now" is sent again (up to 5 attempts), and if it is still off the smoke prints `smoke: state: OFF, not checked` and passes. Otherwise every step must pass: create a slot, read it over HTTP and over MCP (the same answer), change it, get a conflict from the old number, send the change again (success, `seq` unchanged), remove it, and read the three changes. The log shows `smoke: ok: state: …` lines. For these to run, `spectral-state` must be on for `e2e`; the page and its state are deleted by the nightly clean-up.
 
 **The smoke's take-down checks** follow, with no flag and no `OFF`: every step must pass whatever PostHog does. They change only the page this run published over MCP (the updates above changed the other one): take it down (`201`, exactly `{artifactId, takedownId}`), view its link (`404`, the viewer's header set, and the same body as the unknown link checked earlier), put it back with that number (`200`, the same two fields), and view the link again (`200`, exactly the published bytes). The log shows `smoke: ok: take-down`, `smoke: ok: take-down: view the link: 404 as an unknown link, header set`, `smoke: ok: put-back` and `smoke: ok: take-down: view after put-back: …`; after a deploy, check that these lines are there, because a green run alone is not proof they ran.
 

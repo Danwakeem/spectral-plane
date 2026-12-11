@@ -81,6 +81,50 @@ export interface NewImage {
   createdBy: string;
 }
 
+/** One change to one slot of a page's state (R-0007 §4.1). */
+export interface SlotChange {
+  artifactId: string;
+  key: string;
+  /** The value as JSON text; null removes the slot. */
+  value: string | null;
+  /** The change number the writer last saw for this slot; 0 for a slot that does not exist. */
+  baseSeq: number;
+  at: string;
+  by: string;
+  /** A new slot is refused once the page holds this many. */
+  maxSlots: number;
+  /** Changes more than this many behind the newest are deleted. */
+  keepChanges: number;
+}
+
+/**
+ * What a change did. `done` recorded it; `unchanged` found the slot already as asked (a repeat, or a
+ * removal of a slot that is gone) and recorded nothing; `conflict` found the slot at another number
+ * (`seq`, 0 if it does not exist); `full` refused a new slot; `gone` found no such page.
+ */
+export type SlotChangeOutcome =
+  | { kind: "done" | "unchanged"; seq: number }
+  | { kind: "conflict"; seq: number }
+  | { kind: "full" | "gone" };
+
+export interface StoredSlot {
+  key: string;
+  /** JSON text, as stored. */
+  value: string;
+  seq: number;
+  at: string;
+  by: string;
+}
+
+export interface StoredChange {
+  seq: number;
+  key: string;
+  /** JSON text; null for a removal. */
+  value: string | null;
+  at: string;
+  by: string;
+}
+
 /** Persistence the core needs (AP-014). Implemented by the Worker over D1 and R2. */
 export interface ArtifactStore {
   /** Stores the version bytes and all rows, all rows or none. */
@@ -117,4 +161,15 @@ export interface ArtifactStore {
    * artifact's latest take-down. False if it is not: nothing was changed.
    */
   putBack(putBack: { artifactId: string; takedownId: number; at: string; by: string }): Promise<boolean>;
+  /**
+   * Applies one change to a slot, in one transaction, only if the slot is still at `baseSeq` and the
+   * page is under its limits: the change gets the page's next number, the slot takes it, and old
+   * changes are deleted. Anything else changes nothing.
+   */
+  changeSlot(change: SlotChange): Promise<SlotChangeOutcome>;
+  /** The page's newest change number (0 for none), its slots by key, and its changes after `afterSeq` (none for null). */
+  readSlots(
+    artifactId: string,
+    afterSeq: number | null,
+  ): Promise<{ seq: number; slots: StoredSlot[]; changes: StoredChange[] }>;
 }
