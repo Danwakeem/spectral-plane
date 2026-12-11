@@ -41,7 +41,9 @@ export default defineConfig({
       // each may take much longer than alone. Tests that measure time, or have a short stale budget, run alone.
       { test: { name: "smoke", environment: "node", include: ["workers/*/smoke-test/**/*.test.mjs"], testTimeout: 30_000 } },
       // spectral-view and spectral-api together, joined by the real service binding.
-      { test: { name: "view", environment: "node", include: ["workers/view/test/**/*.test.mjs"] } },
+      // Its tests start real Workers, some several times over, and CI runs the script suites beside them:
+      // one that takes 2 seconds alone passed the default 5 on a busy runner (main, 2026-12-11).
+      { test: { name: "view", environment: "node", include: ["workers/view/test/**/*.test.mjs"], testTimeout: 30_000 } },
     ],
   },
 });
