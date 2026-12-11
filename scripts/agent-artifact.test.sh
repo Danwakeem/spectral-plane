@@ -77,6 +77,7 @@ echo 1000000 >"$TMP/clock"
   printf '#!/usr/bin/env bash\nSTUB_DIR=%q\n' "$TMP"
   cat <<'STUB'
 echo "$1" >>"$STUB_DIR/sleeps"
+[ ! -e "$STUB_DIR/sleep-fails" ] || exit 1
 echo $(($("$STUB_DIR/tools/cat" "$STUB_DIR/clock") + $1)) >"$STUB_DIR/clock"
 STUB
 } >"$TMP/bin/sleep"
@@ -750,11 +751,16 @@ done
 STUB_EXIT=28 STUB_STATUS=000 run state "$ID" remove wish.1 --base 4
 assert_run "state remove: timeout" 3 "the outcome is unknown"
 for body in '' 'not json' '{}' "${STATE_SET%\}},\"extra\":1}" '{"artifactId":"'$ID'","key":"other","seq":5}' '{"artifactId":"'$OTHER_ID'","key":"wish.1","seq":5}' \
-  '{"artifactId":"'$ID'","key":"wish.1","seq":"5"}' '{"artifactId":"'$ID'","key":"wish.1","seq":5.0}' '{"artifactId":"'$ID'","key":"wish.1","seq":0}'; do
+  '{"artifactId":"'$ID'","key":"wish.1","seq":"5"}' '{"artifactId":"'$ID'","key":"wish.1","seq":0}'; do
   STUB_BODY=$body run state "$ID" set wish.1 --base 4 '1'
   assert_run "state set: bad answer '${body:0:40}'" 3 "the API answered HTTP 200 with"
   no_stdout "state set: bad answer '${body:0:40}'"
 done
+# a number written as 5.0 is not a plain integer: this exact message, then the unknown-outcome note
+STUB_BODY='{"artifactId":"'$ID'","key":"wish.1","seq":5.0}' run state "$ID" set wish.1 --base 4 '1'
+# shellcheck disable=SC2016 # the backticks are text
+says "state set: seq 5.0" 3 "agent-artifact: the API answered HTTP 200 with a number that is not a plain integer"$'\n'"agent-artifact: the outcome is unknown: the change may have been written. Not retried."$'\n''agent-artifact: run the same command again: sent twice, a change is recorded once. If it is refused as a conflict, run `state` to see whether the first one was written.'
+no_stdout "state set: seq 5.0"
 for edit in '.seq = "4"' '.slots[0].by = "a b"' '.slots[0].key = "A"' '.slots[0].seq = 0' 'del(.slots[0].at)' '.extra = 1' '.artifactId = "'$OTHER_ID'"' '.changes = {}'; do
   STUB_BODY=$(jq -c "$edit" <<<"$STATE_BODY") run state "$ID"
   assert_run "state: bad answer ($edit)" 1 "the answer was not in the expected form"
@@ -834,6 +840,15 @@ wait_run 4
 assert_run "wait: refusal" 1 'agent-artifact: state refused (HTTP 404): not_found: no such page'
 if [ "$(asks)" -eq 1 ] && [ ! -e "$TMP/sleeps" ]; then ok; else bad "wait: a refusal ends the wait: $(asks) asks"; fi
 no_stdout "wait: refusal"
+
+# a sleep that fails ends the wait with one line, not a tight loop of asks
+printf '%s' "$EMPTY_STATE" >"$TMP/stub-body.1"
+: >"$TMP/sleep-fails"
+wait_run 4
+rm -f "$TMP/sleep-fails"
+says "wait: sleep fails" 1 "agent-artifact: cannot wait: sleep failed"
+no_stdout "wait: sleep fails"
+if [ "$(asks)" -eq 1 ]; then ok; else bad "wait: sleep fails: $(asks) asks"; fi
 
 # no key: one clear line, nothing sent
 rm -f "$KEY_FILE"
@@ -1025,6 +1040,10 @@ for setting in SPECTRAL_AGENT_PROXY=yes SPECTRAL_AGENT_PROXY=Session; do
   says "proxy $setting" 1 "agent-artifact: SPECTRAL_AGENT_PROXY must be exactly 'session' (or unset)"
   sent_nothing "proxy $setting"
 done
+# --help does not look at the proxy setting
+proxy_run SPECTRAL_AGENT_PROXY=yes -- --help
+assert_run "--help with a bad proxy setting" 0 "agent-artifact update ID --base N"
+sent_nothing "--help with a bad proxy setting"
 proxy_run SPECTRAL_AGENT_PROXY=session HTTPS_PROXY= https_proxy= -- show "$ID"
 says "proxy on without a proxy" 1 "agent-artifact: SPECTRAL_AGENT_PROXY=session but this session has no HTTPS_PROXY"
 sent_nothing "proxy on without a proxy"

@@ -113,7 +113,6 @@ usage_error() {
 for tool in awk cat cmp curl env find grep jq ln mktemp od rm sed tr wc; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool not found"
 done
-setup_curl_env
 
 [ $# -ge 1 ] || usage_error
 command=$1
@@ -227,6 +226,7 @@ case $command in
     ;;
   *) usage_error ;;
 esac
+setup_curl_env
 
 # Everything this run makes sits in one private directory, and a file being
 # written next to OUTPUT_FILE is removed if the run ends before it is in place.
@@ -599,7 +599,7 @@ wait_state() {
     [ "$left" -le 30 ] || left=30
     # in the background, so that a signal ends the run at once
     sleep "$left" &
-    wait "$!"
+    wait "$!" || die "cannot wait: sleep failed"
   done
 }
 

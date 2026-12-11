@@ -369,15 +369,15 @@ describe("scripts/smoke with waiting switched off", () => {
 });
 
 describe("scripts/smoke with guest writes switched off", () => {
-  it.concurrent("says what it did not check, and passes, when only guests are off", async () => {
+  it.concurrent("fails at the guest change: guest writes are on in production, so off is a failure", async () => {
     // Agent state is on, as for e2e today; the flag asked for a guest is off.
     await withWorker(posthog([], () => true, () => true, (id) => id !== "guest"), async (urls) => {
       const { code, output } = await smoke(urls);
-      expect(output).toContain("smoke: state: guest writes OFF, not checked");
       expect(output).toContain("smoke: ok: state: guest reads");
-      expect(output).not.toContain("smoke: ok: state: guest change");
-      expect(output).toContain("smoke: PASS");
-      expect(code).toBe(0);
+      expect(output).toMatch(/smoke: FAIL: state: guest change: status 404, want 200 \(attempt 5\)/);
+      expect(output).not.toContain("guest writes OFF");
+      expect(output).not.toContain("smoke: PASS");
+      expect(code).toBe(1);
     });
   });
 });

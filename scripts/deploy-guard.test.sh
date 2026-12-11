@@ -29,7 +29,7 @@ BS=$(printf '%b' '\0134') # one backslash, for the escape fixtures
 GATE="        if: steps.fresh.outputs.fresh == 'true'"
 ROLLBACK_IF="        if: failure() && steps.deploy_start.outputs.started == 'true'"
 # Raise or lower this with the cases: it fails a run that silently skips some.
-EXPECTED_CHECKS=535
+EXPECTED_CHECKS=537
 MAX_WORKERS=8
 
 passed=0
@@ -875,6 +875,16 @@ done
 fixture
 module workers/api/src/x.ts 'h.set("Cache-Control", "no-store"); h.set("X-Content-Type-Options", "nosniff");'
 passes "headers both sets share"
+
+# Access-Control-Allow-Origin is the viewer's /s/ header: its constants module may name it, no other file may.
+fixture
+headers
+printf '%s\n' 'export const STATE_CORS: [string, string] = ["Access-Control-Allow-Origin", "*"];' >>"$C"
+passes "header-constants.ts names Access-Control-Allow-Origin"
+fixture
+headers
+printf '%s\n' 'export const STATE_CORS = "Access-Control-Allow-Origin";' >workers/view/src/state.ts
+rejects "another viewer file names Access-Control-Allow-Origin" "workers/view/src/state.ts: names an SDK-only header or value"
 
 # --- the artifact origin in both Workers (T-0022) ---
 # The unmodified copy passes (above) with both vars on the production origin.

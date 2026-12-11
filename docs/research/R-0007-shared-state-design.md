@@ -123,7 +123,7 @@ Reply: `D8: not now` or `D8: design them`.
 - **Not protected:** the key's use. The environment adds it to **every** request from the session to that host, with or without an `Authorization` header [V: the executive and the reviewer, 2026-12-11]. So anything in a session that can send a request acts with the key: any agent or subagent, any command, any script a dependency runs, and **any web page opened in a browser inside the session**.
 - **Shown by the reviewer [V: `verification.md`, 2026-12-11]:** a page in a headless browser sent a plain cross-site `POST` to the API and got the answer only a keyed request gets. The API checks neither where a request comes from nor its content type. Such a page can't read the answers, but it can publish, update or take down a page whose ID it knows, and it can call `/mcp`.
 - **Why this matters:** R-0003 §1.5 G1 rests on "browsers never attach it automatically". In a cloud session, they now do.
-- **The fix is T-0043,** a separate task the executive has started: the API refuses a keyed request that carries an `Origin` header, or whose body isn't `Content-Type: application/json`, with a browser test. A browser always sends `Origin` on a cross-site `POST`, and can't send that content type across sites without asking first, which the API never allows. After T-0043, a web page in a session can no longer use the key. Agents, commands and scripts in the session still can; that is what the key is for. A page can still cause keyed `GET` requests, for example with an image tag; they change nothing, and the page can't read their answers [I].
+- **The fix is T-0043,** a separate task the executive has started: the API treats a request that carries an `Origin` or a `Sec-Fetch-Site` header as having no key, on `/v1` and on MCP, so it answers as for a missing key (`401 unauthorized`), with a browser test. A browser sends `Origin` on a cross-site `POST` and `Sec-Fetch-Site` on every request it makes. The rule doesn't look at the body's content type. After T-0043, a web page in a session can no longer use the key. Agents, commands and scripts in the session still can; that is what the key is for. A page can still cause keyed `GET` requests, for example with an image tag; they change nothing, and the page can't read their answers [I].
 - **Until T-0043 is live:** a cloud session should open no page in a browser except on speck.page, where the page's sandbox blocks the request.
 
 **The decision.**
@@ -456,7 +456,7 @@ Only Chromium was tried. Firefox and Safari are not verified [A]; task S2 says w
 
 ## 11. Build plan
 
-**The order is T-0043, then H, and S1 → S2 → S3.** T-0043 is the executive's separate task (decision 9): the API refuses a keyed request that carries an `Origin` header or isn't `Content-Type: application/json`, with a browser test. It is not part of this plan and nothing here repeats it. **H and S2 depend on it.** S1 can be built beside it. The inbox works after S3.
+**The order is T-0043, then H, and S1 → S2 → S3.** T-0043 is the executive's separate task (decision 9): the API treats a request with an `Origin` or a `Sec-Fetch-Site` header as having no key, on `/v1` and on MCP, with a browser test. It is not part of this plan and nothing here repeats it. **H and S2 depend on it.** S1 can be built beside it. The inbox works after S3.
 
 **The smallest first slice the founder can use for real:**
 

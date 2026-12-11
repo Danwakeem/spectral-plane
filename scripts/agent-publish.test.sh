@@ -507,6 +507,11 @@ names=$(sed 's/=.*//' "$TMP/env" | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | tr '\
 if [ "$names" = "CURL_CA_BUNDLE HTTPS_PROXY LC_ALL PATH " ]; then ok; else bad "proxy on: curl got: $names"; fi
 if grep -qx "HTTPS_PROXY=$PROXY" "$TMP/env" && grep -qx 'CURL_CA_BUNDLE=/ca.crt' "$TMP/env"; then ok; else bad "proxy on: wrong values"; fi
 if [ "$(cat "$TMP/stdin")" = "header = \"Authorization: Bearer $KEY\"" ]; then ok; else bad "proxy on: key is not on stdin"; fi
+# --help does not look at the proxy setting
+out=$(export SPECTRAL_AGENT_PROXY=yes; run --help; printf '%s\n' "$code" >"$TMP/code"; printf '%s' "$out")
+code=$(cat "$TMP/code")
+assert_run "--help with a bad proxy setting" 0 "--title TITLE FILE"
+sent_nothing "--help with a bad proxy setting"
 proxy_run SPECTRAL_AGENT_PROXY=1 "HTTPS_PROXY=$PROXY" --
 says "proxy bad value" 1 "agent-publish: SPECTRAL_AGENT_PROXY must be exactly 'session' (or unset)"
 sent_nothing "proxy bad value"
