@@ -18,6 +18,7 @@ import type { Env } from "./env";
 import { revise } from "./revise";
 import { addImage } from "./images";
 import { changeState } from "./state";
+import { registerWait } from "./wait";
 
 // The schema advertises types and required fields to clients but enforces neither:
 // the core does all validation, so both adapters answer bad input the same way.
@@ -238,6 +239,7 @@ function server(request: Request, env: Env, raw: Request): McpServer {
     },
     async (input) => toolResult(await readState(input, await context(request, env))),
   );
+  registerWait(mcp, request, env, advertised);
   return mcp;
 }
 

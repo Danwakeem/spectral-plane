@@ -18,8 +18,8 @@ beforeAll(async () => {
 });
 afterAll(() => workers?.dispose());
 
-/** Stands in for PostHog: `revise(distinctId)` decides spectral-revise, `images` spectral-preview-images, `state` spectral-state. */
-function posthog(seen = [], revise = () => true, images = () => true, state = () => true) {
+/** Stands in for PostHog: `revise(distinctId)` decides spectral-revise, `images` spectral-preview-images, `state` spectral-state, `wait` spectral-wait. */
+function posthog(seen = [], revise = () => true, images = () => true, state = () => true, wait = () => true) {
   return async (request) => {
     const body = await request.json();
     seen.push({ url: request.url, headers: [...request.headers.keys()].sort(), body });
@@ -28,6 +28,7 @@ function posthog(seen = [], revise = () => true, images = () => true, state = ()
         "spectral-revise": { enabled: revise(body.distinct_id) },
         "spectral-preview-images": { enabled: images(body.distinct_id) },
         "spectral-state": { enabled: state(body.distinct_id) },
+        "spectral-wait": { enabled: wait(body.distinct_id) },
       },
       errorsWhileComputingFlags: false,
     });
@@ -168,6 +169,11 @@ describe("scripts/smoke", () => {
       "smoke: ok: state: agent reads the guest's change",
       "smoke: ok: state: taken down: 404 as an unknown link, over GET and POST",
       "smoke: ok: state: after put-back",
+      "smoke: ok: wait: start",
+      "smoke: ok: wait: check, nothing new",
+      "smoke: ok: wait: without tasks",
+      "smoke: ok: wait: check, changed",
+      "smoke: ok: wait: changed already",
       "smoke: PASS",
     ]) {
       expect(output.split("\n")).toContain(line);
@@ -212,6 +218,13 @@ describe("scripts/smoke", () => {
     ["an image of another type", (r, q) => q.method === "GET" && q.url.startsWith("/i/") && (r.headers["content-type"] = "text/html"), "image: view: header content-type is missing or differs"],
   ])("fails on a viewer with %s, without leaking secrets", async (_name, mutate, message) => {
     await expectFailure({ view: mutate }, message);
+  });
+
+  it.concurrent.each([
+    ["a wait that is never woken", (r, q) => q.headers["mcp-method"] === "tasks/get" && (r.body = r.body.replace('"status":"completed"', '"status":"working"')), "wait: check, changed: unexpected response body"],
+    ["a wait that offers no task", (r, q) => q.headers["mcp-name"] === "wait_for_state" && (r.body = r.body.replace('"resultType":"task"', '"resultType":"complete"')), "wait: start: unexpected response body"],
+  ])("fails on an API with %s, without leaking secrets", async (_name, mutate, message) => {
+    await expectFailure({ api: mutate }, message);
   });
 
   it.concurrent("names the SDK version that core and the viewer serve", async () => {
@@ -336,6 +349,19 @@ describe("scripts/smoke with a feature switched off", () => {
       expect(output).not.toContain("smoke: ok: revise:");
       expect(output).not.toContain("smoke: ok: image:");
       expect(output).not.toContain("smoke: ok: state:");
+      expect(output).toContain("smoke: PASS");
+      expect(code).toBe(0);
+    });
+  });
+});
+
+describe("scripts/smoke with waiting switched off", () => {
+  it.concurrent("says what it did not check, and passes, when only waiting is off", async () => {
+    await withWorker(posthog([], () => true, () => true, () => true, () => false), async (urls) => {
+      const { code, output } = await smoke(urls);
+      expect(output).toContain("smoke: wait: OFF, not checked");
+      expect(output).not.toContain("smoke: ok: wait:");
+      expect(output).toContain("smoke: ok: state: after put-back");
       expect(output).toContain("smoke: PASS");
       expect(code).toBe(0);
     });
