@@ -812,8 +812,8 @@ else
 
   # --- state through the viewer, for a page's own script (R-0007 Task S2) ---
   # /s/<link id> on the viewer, with no key. Reading is never behind a flag. A guest's write is behind
-  # the same flag as an agent's, asked with the id "guest", so "switched off" is the one answer passed
-  # over to the first guest write, as above; once that write has worked, every later step must.
+  # the same flag as an agent's, asked with the id "guest". It is on in production, so every guest step
+  # must pass: "switched off" fails the smoke at "state: guest change".
   state_path="/s/${mcp_path#/a/}"
   [[ $state_path =~ ^/s/[0-9a-z]{26}$ ]] || die "state: no state address"
 
@@ -864,59 +864,54 @@ else
   check "state: guest reads" '.seq == 4 and (.slots | keys) == ["guest"] and .slots.guest == {value: {n: 0, text: "é"}, seq: 4, at: .slots.guest.at, by: "agent"}'
 
   revise guest_set "state: guest change" '{"key":"guest","value":{"n":1},"baseSeq":4}'
-  if [ "$off" = yes ]; then
-    attempt_note=''
-    echo "smoke: state: guest writes OFF, not checked"
-  else
-    guest_judged "state: guest change" 200
-    one "state: guest change" '. == {key: "guest", seq: 5}'
-    guest_view "state: guest reads the change"
-    check "state: guest reads the change" '.seq == 5 and .slots.guest.value == {n: 1} and .slots.guest.seq == 5 and .slots.guest.by == "guest"'
-    # A second guest holding the old number is told that the slot changed, and nothing is written.
-    guest_set "state: guest conflict" '{"key":"guest","value":{"n":2},"baseSeq":4}'
-    guest_judged "state: guest conflict" 409
-    one "state: guest conflict" '.error.code == "conflict"'
-    guest_set "state: guest repeat" '{"key":"guest","value":{"n":1},"baseSeq":4}'
-    guest_judged "state: guest repeat" 200
-    one "state: guest repeat" '. == {key: "guest", seq: 5}'
-    # A guest never creates a slot, and never removes one: null is a value.
-    guest_set "state: guest creates" '{"key":"made-by-guest","value":1,"baseSeq":1}'
-    guest_judged "state: guest creates" 404
-    one "state: guest creates" '.error.code == "not_found"'
-    guest_set "state: guest null" '{"key":"guest","value":null,"baseSeq":5}'
-    guest_judged "state: guest null" 200
-    one "state: guest null" '. == {key: "guest", seq: 6}'
-    guest_view "state: guest reads null"
-    check "state: guest reads null" '(.slots | keys) == ["guest"] and .slots.guest.value == null and .slots.guest.by == "guest"'
-    guest_set "state: guest bad body" 'not json'
-    guest_judged "state: guest bad body" 400
-    one "state: guest bad body" '.error.code == "invalid_request"'
-    # The agent sees who made the change, with the label it has.
-    state_read "state: agent reads the guest's change" '{"afterSeq":3}'
-    check "state: agent reads the guest's change" '.seq == 6 and (.slots | map(.key == "guest" and .by == "guest" and .seq == 6) == [true]) and
-      (.changes | map([.seq, .by]) == [[4, "e2e"], [5, "guest"], [6, "guest"]])'
+  guest_judged "state: guest change" 200
+  one "state: guest change" '. == {key: "guest", seq: 5}'
+  guest_view "state: guest reads the change"
+  check "state: guest reads the change" '.seq == 5 and .slots.guest.value == {n: 1} and .slots.guest.seq == 5 and .slots.guest.by == "guest"'
+  # A second guest holding the old number is told that the slot changed, and nothing is written.
+  guest_set "state: guest conflict" '{"key":"guest","value":{"n":2},"baseSeq":4}'
+  guest_judged "state: guest conflict" 409
+  one "state: guest conflict" '.error.code == "conflict"'
+  guest_set "state: guest repeat" '{"key":"guest","value":{"n":1},"baseSeq":4}'
+  guest_judged "state: guest repeat" 200
+  one "state: guest repeat" '. == {key: "guest", seq: 5}'
+  # A guest never creates a slot, and never removes one: null is a value.
+  guest_set "state: guest creates" '{"key":"made-by-guest","value":1,"baseSeq":1}'
+  guest_judged "state: guest creates" 404
+  one "state: guest creates" '.error.code == "not_found"'
+  guest_set "state: guest null" '{"key":"guest","value":null,"baseSeq":5}'
+  guest_judged "state: guest null" 200
+  one "state: guest null" '. == {key: "guest", seq: 6}'
+  guest_view "state: guest reads null"
+  check "state: guest reads null" '(.slots | keys) == ["guest"] and .slots.guest.value == null and .slots.guest.by == "guest"'
+  guest_set "state: guest bad body" 'not json'
+  guest_judged "state: guest bad body" 400
+  one "state: guest bad body" '.error.code == "invalid_request"'
+  # The agent sees who made the change, with the label it has.
+  state_read "state: agent reads the guest's change" '{"afterSeq":3}'
+  check "state: agent reads the guest's change" '.seq == 6 and (.slots | map(.key == "guest" and .by == "guest" and .seq == 6) == [true]) and
+    (.changes | map([.seq, .by]) == [[4, "e2e"], [5, "guest"], [6, "guest"]])'
 
-    # A taken-down page's state answers as an unknown link, to a read and to a write; put back, it is there.
-    request "state: take-down" yes "/v1/artifacts/$mcp_id/take-down" "${json[@]}" -X POST --data '{}'
-    want "state: take-down" 201
-    state_takedown_id=$(jq -r .takedownId "$tmp/body")
-    [[ $state_takedown_id =~ ^[1-9][0-9]{0,14}$ ]] || die "state: take-down: unexpected response body"
-    for state_method in GET POST; do
-      state_data=()
-      [ "$state_method" = GET ] || state_data=(--data '{"key":"guest","value":1,"baseSeq":6}')
-      view_request "state: taken down over $state_method" "$state_path" -X "$state_method" ${state_data[@]+"${state_data[@]}"}
-      want "state: taken down over $state_method" 404
-      view_headers "state: taken down over $state_method"
-      header_is "state: taken down over $state_method" "content-type: text/plain; charset=utf-8"
-      cmp -s "$tmp/body" "$tmp/unknown-body" || die "state: taken down over $state_method: the answer differs from an unknown link's"
-      no_location "state: taken down over $state_method"
-    done
-    echo "smoke: ok: state: taken down: 404 as an unknown link, over GET and POST"
-    request "state: put-back" yes "/v1/artifacts/$mcp_id/put-back" "${json[@]}" -X POST --data "{\"takedownId\":$state_takedown_id}"
-    want "state: put-back" 200
-    guest_view "state: after put-back"
-    check "state: after put-back" '.seq == 6 and .slots.guest.seq == 6'
-  fi
+  # A taken-down page's state answers as an unknown link, to a read and to a write; put back, it is there.
+  request "state: take-down" yes "/v1/artifacts/$mcp_id/take-down" "${json[@]}" -X POST --data '{}'
+  want "state: take-down" 201
+  state_takedown_id=$(jq -r .takedownId "$tmp/body")
+  [[ $state_takedown_id =~ ^[1-9][0-9]{0,14}$ ]] || die "state: take-down: unexpected response body"
+  for state_method in GET POST; do
+    state_data=()
+    [ "$state_method" = GET ] || state_data=(--data '{"key":"guest","value":1,"baseSeq":6}')
+    view_request "state: taken down over $state_method" "$state_path" -X "$state_method" ${state_data[@]+"${state_data[@]}"}
+    want "state: taken down over $state_method" 404
+    view_headers "state: taken down over $state_method"
+    header_is "state: taken down over $state_method" "content-type: text/plain; charset=utf-8"
+    cmp -s "$tmp/body" "$tmp/unknown-body" || die "state: taken down over $state_method: the answer differs from an unknown link's"
+    no_location "state: taken down over $state_method"
+  done
+  echo "smoke: ok: state: taken down: 404 as an unknown link, over GET and POST"
+  request "state: put-back" yes "/v1/artifacts/$mcp_id/put-back" "${json[@]}" -X POST --data "{\"takedownId\":$state_takedown_id}"
+  want "state: put-back" 200
+  guest_view "state: after put-back"
+  check "state: after put-back" '.seq == 6 and .slots.guest.seq == 6'
 fi
 
 echo "smoke: PASS"

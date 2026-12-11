@@ -1,7 +1,7 @@
 ---
 id: T-0051
 title: Clean-ups the reviewers suggested for the state work
-status: ready
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
