@@ -2,7 +2,7 @@
 task: T-0048
 reviewer: reviewer
 model: claude-opus-5-5
-reviewed_head: 571225d989d2fbcad50563a08c8191187d34a84a
+reviewed_head: 338039bd0fdf3ebe78088aa751e93254477cd081
 verdict: pass-with-notes
 ---
 
@@ -57,3 +57,21 @@ None. Default behaviour is byte-for-byte unchanged, the opt-in passes exactly th
 - **Precedence when both proxies are set:** the script prefers `HTTPS_PROXY` over `https_proxy`; curl itself prefers lowercase `https_proxy`. Only matters if the two differ, which a cloud session does not do.
 - **README:** the placeholder command assumes `~/.config/spectral-plane` exists; a `mkdir -p` (mode 700) in front would make it copy-pasteable in a fresh session.
 - The two long comment lines edited in `agent-artifact` and `agent-publish` now exceed the surrounding wrap width (cosmetic).
+
+## Round 2 (merge of main and a browser-test fix)
+
+Head `338039bd0fdf3ebe78088aa751e93254477cd081` (`git rev-parse HEAD`). Round 1 above reviewed `571225d`; two commits came after the round-1 verification commit `b0cdb3f`.
+
+- **Merge `5378574` (parents `b0cdb3f`, origin/main `51b348a`): clean, no hand edits.** `git merge-tree --write-tree b0cdb3f 51b348a` gives tree `6a00d72c…`, identical to `git rev-parse 5378574^{tree}`. `git show --stat 5378574` lists only `vitest.config.ts`, brought in from main. `git diff origin/main...HEAD --stat`: T-0048's 5 scripts/tests, `workers/api/README.md`, its 3 task files, and `workers/view/browser-test/state.test.mjs` (+2/−1). Nothing else.
+- **`338039b` (test fix): the race is real, and the fix is sound.** In the page script the click handler runs `document.title = "answered " + response.status` and only then `await show()`, which on a 404 sets `#shown` to "no state". Waiting only for the title and then reading `#shown` can read the old `"free" by agent`, which is the CI failure. The new `waitForFunction` waits for `#shown === "no state"`, so the read is no longer racy. Nothing is weaker: the wait for the title "answered 404" stays, and it proves the write got the plain 404. The new wait fails on timeout if the re-read never gives "no state". The post-put-back check (`value: "free", by: "e2e"`, so the 404 write did not land) is unchanged.
+
+Commands:
+
+```
+npm run test:browser 2>&1 | grep -a "Test Files\|Tests \|FAIL"
+  -> Test Files  7 passed (7) / Tests  66 passed (66)
+PATH=/usr/bin:/bin bash scripts/agent-artifact.test.sh </dev/null 2>&1 | tail -1
+  -> agent-artifact.test: 1020 passed, 0 failed
+```
+
+Verdict: **pass-with-notes** (unchanged; the round-1 suggestions still apply). Nothing is blocking.
