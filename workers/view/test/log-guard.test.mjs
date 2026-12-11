@@ -24,11 +24,8 @@ describe("log-guard", () => {
       await settle();
       expect(workers.output()).not.toContain(secret);
       expect(workers.output()).not.toContain("leaked:");
-      // The guard's own two: the publish, and healthz's flag lookup, which reaches no PostHog here.
-      expect(lines(workers.output())).toEqual([
-        'log {"event":"publish","status":201}',
-        'log {"event":"flag","flag":"spectral-example","reason":"status"}',
-      ]);
+      // The guard's own: the publish.
+      expect(lines(workers.output())).toEqual(['log {"event":"publish","status":201}']);
     } finally {
       await workers.dispose();
     }
@@ -196,7 +193,7 @@ describe("log-guard", () => {
           ]) writeRecord(bad);
           let asked = 0;
           writeRecord({ ...flagged, get reason() { return asked++ ? s : "quota"; } });
-          writeRecord({ ...flagged, flag: "spectral-example", toJSON: undefined });
+          writeRecord({ ...flagged, flag: "spectral-preview-images", toJSON: undefined });
           writeRecord(flagged);
           logEvent(s, 500);
           logEvent("error", 500, s);

@@ -410,7 +410,7 @@ describe("contract criterion 4: injected errors through the real RPC binding", (
 // Carried-forward requirement (c): the viewer half of the Task E matrix.
 describe("flags cannot change what the viewer answers", () => {
   const answer = (enabled, extra = {}) =>
-    Response.json({ flags: { "spectral-example": { enabled } }, errorsWhileComputingFlags: false, ...extra });
+    Response.json({ flags: { "spectral-revise": { enabled } }, errorsWhileComputingFlags: false, ...extra });
   const states = {
     on: () => answer(true),
     off: () => answer(false),
@@ -422,8 +422,19 @@ describe("flags cannot change what the viewer answers", () => {
     let asked = 0;
     const instance = await startWorkers({ outbound: () => (asked++, outbound()) });
     try {
-      const example = (await (await fetch(`${instance.urls.api}/healthz`)).json()).example === true;
       const { valid, revoked, unknown } = await links(instance);
+      // Shows the state: an update of a page of its own, which the flag allows or refuses.
+      const probe = await instance.publish(PAGE);
+      const artifactId = await instance.db
+        .prepare("SELECT artifact_id FROM links WHERE link_hash = ?")
+        .bind(hashOf(probe))
+        .first("artifact_id");
+      const update = await fetch(`${instance.urls.api}/v1/artifacts/${artifactId}/versions`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ baseVersion: 1, html: PAGE }),
+      });
+      const revises = update.status === 201;
       const seen = {};
       for (const [label, method, path] of [
         ["valid", "GET", `/a/${valid}`],
@@ -439,7 +450,7 @@ describe("flags cannot change what the viewer answers", () => {
         delete response.headers.date;
         seen[label] = response;
       }
-      return { example, asked, seen };
+      return { revises, asked, seen };
     } finally {
       await instance.dispose();
     }
@@ -450,7 +461,7 @@ describe("flags cannot change what the viewer answers", () => {
     for (const [name, outbound] of Object.entries(states)) results[name] = await observe(outbound);
     // The states really differed.
     expect(Object.values(results).map((r) => r.asked > 0)).toEqual([true, true, true, true]);
-    expect(Object.values(results).map((r) => r.example)).toEqual([true, false, false, false]);
+    expect(Object.values(results).map((r) => r.revises)).toEqual([true, false, false, false]);
 
     const baseline = results.off.seen;
     for (const [name, { seen }] of Object.entries(results)) expect(seen, name).toEqual(baseline);

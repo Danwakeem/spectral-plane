@@ -7,25 +7,24 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SDK_VERSIONS } from "../../../packages/core/src/sdk.ts";
-import { KEY, startWorkers, VERSION } from "../../view/test/workers.mjs";
+import { KEY, META, startWorkers, VERSION } from "../../view/test/workers.mjs";
 
 const path = (p) => fileURLToPath(new URL(p, import.meta.url));
 let workers;
 
 beforeAll(async () => {
   // The origins the deployed configs name: smoke requires links and the CSP to name them.
-  workers = await startWorkers({ outbound: posthog(() => false), production: true });
+  workers = await startWorkers({ outbound: posthog(), production: true });
 });
 afterAll(() => workers?.dispose());
 
-/** Stands in for PostHog: `enabled(distinctId)` decides spectral-example, `revise` spectral-revise, `images` spectral-preview-images. */
-function posthog(enabled, seen = [], revise = () => true, images = () => true) {
+/** Stands in for PostHog: `revise(distinctId)` decides spectral-revise, `images` spectral-preview-images. */
+function posthog(seen = [], revise = () => true, images = () => true) {
   return async (request) => {
     const body = await request.json();
     seen.push({ url: request.url, headers: [...request.headers.keys()].sort(), body });
     return Response.json({
       flags: {
-        "spectral-example": { enabled: enabled(body.distinct_id) },
         "spectral-revise": { enabled: revise(body.distinct_id) },
         "spectral-preview-images": { enabled: images(body.distinct_id) },
       },
@@ -306,7 +305,7 @@ describe("scripts/smoke when deployed", () => {
 // look like a checked one.
 describe("scripts/smoke with a feature switched off", () => {
   it.concurrent("says what it did not check, and passes, when updating and images are off", async () => {
-    await withWorker(posthog(() => false, [], () => false, () => false), async (urls) => {
+    await withWorker(posthog([], () => false, () => false), async (urls) => {
       const { code, output } = await smoke(urls);
       expect(output).toContain("smoke: revise: OFF, not checked");
       expect(output).toContain("smoke: image: OFF, not checked");
@@ -319,29 +318,34 @@ describe("scripts/smoke with a feature switched off", () => {
 });
 
 describe("feature flags in workerd with real outbound fetch", () => {
-  it.concurrent("smoke reports the flag on for e2e only", async () => {
-    await withWorker(posthog((id) => id === "e2e"), async (urls) => {
-      const { code, output } = await smoke(urls);
-      expect(output).toContain("smoke: flag spectral-example for guest: off");
-      expect(output).toContain("smoke: flag spectral-example for e2e: on");
-      expect(output).toContain("smoke: PASS");
-      expect(code).toBe(0);
+  /** Publishes a page, then gives the way to update it: the request a flag decides. */
+  async function page(url, extra = {}) {
+    const headers = { authorization: `Bearer ${KEY}`, "content-type": "application/json", ...extra };
+    const published = await fetch(`${url}/v1/artifacts`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ title: "t", html: `${META}<p>x</p>` }),
     });
-  });
+    const { artifactId } = await published.json();
+    return (query = "") =>
+      fetch(`${url}/v1/artifacts/${artifactId}/versions${query}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ baseVersion: 1, html: `${META}<p>y</p>` }),
+      });
+  }
 
   it.concurrent("sends PostHog no header or field taken from the caller", async () => {
     const seen = [];
-    await withWorker(posthog(() => true, seen), async ({ api: url }) => {
-      const headers = {
-        authorization: `Bearer ${KEY}`,
+    await withWorker(posthog(seen), async ({ api: url }) => {
+      const update = await page(url, {
         cookie: "session=private",
         "user-agent": "private-agent/1",
         "x-forwarded-for": "203.0.113.9",
         referer: "https://speck.page/a/abcdefghijklmnopqrstuvwxyz",
-      };
-      const response = await fetch(`${url}/healthz?link=private`, { headers });
-      expect(await response.json()).toEqual({ status: "ok", version: VERSION, example: true });
-      await fetch(`${url}/healthz`, { headers });
+      });
+      expect((await update("?link=private")).status).toBe(201);
+      await update();
     });
     // One request, not repeated for the cached call, and no event capture.
     expect(seen).toHaveLength(1);
@@ -353,7 +357,7 @@ describe("feature flags in workerd with real outbound fetch", () => {
       api_key: "phc_test",
       distinct_id: "e2e",
       person_properties: { distinct_id: "e2e" },
-      flag_keys_to_evaluate: ["spectral-example"],
+      flag_keys_to_evaluate: ["spectral-revise"],
       geoip_disable: true,
     });
   });
@@ -361,13 +365,14 @@ describe("feature flags in workerd with real outbound fetch", () => {
   it("gives up on a slow PostHog and answers with the flag off", async () => {
     const slow = async () => {
       await new Promise((resolve) => setTimeout(resolve, 3000));
-      return Response.json({ flags: { "spectral-example": { enabled: true } }, errorsWhileComputingFlags: false });
+      return Response.json({ flags: { "spectral-revise": { enabled: true } }, errorsWhileComputingFlags: false });
     };
     await withWorker(slow, async ({ api: url }) => {
+      const update = await page(url);
       const started = Date.now();
-      const response = await fetch(`${url}/healthz`);
-      expect(await response.json()).toEqual({ status: "ok", version: VERSION });
-      expect(response.status).toBe(200);
+      const response = await update();
+      expect(response.status).toBe(404);
+      expect((await response.json()).error.message).toBe("updating pages is switched off right now");
       expect(Date.now() - started).toBeLessThan(2000);
     });
   });

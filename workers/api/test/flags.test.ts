@@ -13,10 +13,9 @@ import { call, env, headers, httpPublish, KEY, META, migrate, tool } from "./hel
 
 type Stub = (url: string, init: RequestInit) => Response | Promise<Response>;
 
-const FLAG = "spectral-example";
+/** The flag the client's own tests ask for; no route reads it in these tests. */
+const FLAG = "spectral-preview-images";
 const REVISE = "spectral-revise";
-/** What /healthz answers with every flag off. */
-const healthy = () => ({ status: "ok", version: env.CF_VERSION_METADATA!.id });
 const OTHER = "spectral-other";
 const answer = (enabled: Record<string, boolean>, extra: object = {}) =>
   Response.json({
@@ -60,7 +59,7 @@ const FAILURES: [string, Stub, ErrorCode?][] = [
       () => new Response(JSON.stringify({ flags: { [FLAG]: { enabled: true } }, errorsWhileComputingFlags: false }), { status }),
     ],
   ),
-  ["malformed JSON", () => new Response('{"flags":{"spectral-example":{"enabled":true}', { status: 200 })],
+  ["malformed JSON", () => new Response(`{"flags":{"${FLAG}":{"enabled":true}`, { status: 200 })],
   ["a null body", () => Response.json(null)],
   ["no flags object", () => Response.json({ errorsWhileComputingFlags: false })],
   ["a non-boolean value", () => Response.json({ flags: { [FLAG]: { enabled: "true" } }, errorsWhileComputingFlags: false }), ErrorCode.PARSE_ERROR],
@@ -280,15 +279,21 @@ describe("cache bound (criterion 2)", () => {
 });
 
 describe("identifiers sent to PostHog (criterion 4)", () => {
+  // An update is the flagged request. Without a valid key no flag is asked for (see
+  // "is not asked about a caller without a valid key"); "guest" is the mapping below.
   it.each([
     ["an agent key", "test-publish-key", "agent:test"],
     ["the e2e key", "e2e-publish-key", "e2e"],
-    ["no key", null, "guest"],
-    ["a wrong key", "not-a-key", "guest"],
   ])("sends only token, flag key and distinct id for %s", async (_name, key, distinctId) => {
-    const extra = { Cookie: "a=1", "User-Agent": "private/1", "CF-Connecting-IP": "203.0.113.9" };
-    await call("/healthz?link=abcdefghijklmnopqrstuvwxyz", { headers: headers(key, extra) });
-    await call("/healthz", { headers: headers(key, extra) });
+    const extra = { Cookie: "a=1", "User-Agent": "private/1", "CF-Connecting-IP": "203.0.113.9", "Content-Type": "application/json" };
+    const update = (query: string) =>
+      call(`/v1/artifacts/00000000-0000-7000-8000-000000000000/versions${query}`, {
+        method: "POST",
+        headers: headers(key, extra),
+        body: JSON.stringify({ baseVersion: 1, html: `${META}<p>y</p>` }),
+      });
+    await update("?link=abcdefghijklmnopqrstuvwxyz");
+    await update("");
     expect(sent.map((s) => s.url)).toContain(FLAGS_URL);
     expect(sent.every((s) => s.url === FLAGS_URL)).toBe(true); // no event capture
     const { init } = sent[0]!;
@@ -299,7 +304,7 @@ describe("identifiers sent to PostHog (criterion 4)", () => {
       api_key: "phc_test",
       distinct_id: distinctId,
       person_properties: { distinct_id: distinctId },
-      flag_keys_to_evaluate: [FLAG],
+      flag_keys_to_evaluate: [REVISE],
       geoip_disable: true,
     });
   });
@@ -315,25 +320,6 @@ describe("identifiers sent to PostHog (criterion 4)", () => {
     ["not agent:claude", "guest"],
   ])("maps the key label %s to %s", (label, distinctId) => {
     expect(flagDistinctId({ label })).toBe(distinctId);
-  });
-});
-
-describe("the gated behaviour on /healthz", () => {
-  const health = async (key: string | null = null) => {
-    const response = await call("/healthz", { headers: headers(key) });
-    return [response.status, await response.json()];
-  };
-
-  it("adds example only for the distinct id the flag is on for", async () => {
-    stub = (_url, init) => answer({ [FLAG]: JSON.parse(init.body as string).distinct_id === "e2e" });
-    expect(await health("e2e-publish-key")).toEqual([200, { ...healthy(), example: true }]);
-    expect(await health()).toEqual([200, healthy()]);
-    expect(await health(KEY)).toEqual([200, healthy()]);
-  });
-
-  it.each(FAILURES)("answers 200 without it on %s", async (_name, failure) => {
-    stub = failure;
-    expect(await health("e2e-publish-key")).toEqual([200, healthy()]);
   });
 });
 
@@ -359,8 +345,10 @@ describe("flags cannot change security or authorization (criterion 3, API)", () 
     const get = async (path: string, key: string | null) => snapshot(await call(path, { headers: headers(key) }));
     const health = await call("/healthz", { headers: headers("e2e-publish-key") });
     const refusal = await tool("publish_artifact", publish, null);
+    // Shows the state: a page of its own, so that an accepted update changes nothing compared below.
+    const probe = ((await (await httpPublish(publish)).json()) as { artifactId: string }).artifactId;
     return {
-      example: ((await health.json()) as { example?: boolean }).example === true,
+      revises: (await postVersion(probe, KEY)).status === 201,
       healthHeaders: Object.fromEntries([...health.headers].filter(([k]) => k !== "content-length")),
       publishNoKey: await snapshot(await httpPublish(publish, null)),
       publishBadKey: await snapshot(await httpPublish(publish, "not-a-key")),
@@ -380,13 +368,13 @@ describe("flags cannot change security or authorization (criterion 3, API)", () 
     const { artifactId } = (await (await httpPublish({ title: "t", html: `${META}<p>x</p>` })).json()) as {
       artifactId: string;
     };
-    const observed: Record<string, Omit<Awaited<ReturnType<typeof observe>>, "example">> = {};
+    const observed: Record<string, Omit<Awaited<ReturnType<typeof observe>>, "revises">> = {};
     for (const [state, behaviour] of Object.entries({ on, off, unavailable, quota })) {
       resetFlags();
       stub = behaviour;
-      const { example, ...rest } = await observe(artifactId);
+      const { revises, ...rest } = await observe(artifactId);
       // The state really is in effect.
-      expect(example, state).toBe(state === "on");
+      expect(revises, state).toBe(state === "on");
       observed[state] = rest;
     }
     const baseline = observed.off!;
