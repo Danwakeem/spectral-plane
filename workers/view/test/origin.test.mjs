@@ -77,7 +77,9 @@ describe("both Workers under the production configuration", () => {
     expect(response.status).toBe(200);
     const csp = response.headers.get("content-security-policy");
     expect(csp).toContain(`script-src 'unsafe-inline' ${ORIGIN}/_sdk/;`);
-    expect(csp.match(/https:\/\/[^\s;]+/g)).toEqual(Array(4).fill(`${ORIGIN}/_sdk/`));
+    // The four SDK sources, and the one address a page may call for its state (R-0007 §5).
+    expect(csp).toContain(`connect-src ${ORIGIN}/s/;`);
+    expect(csp.match(/https:\/\/[^\s;]+/g)).toEqual([...Array(4).fill(`${ORIGIN}/_sdk/`), `${ORIGIN}/s/`]);
     expect(csp).not.toContain("workers.dev");
   });
 });

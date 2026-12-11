@@ -1,7 +1,7 @@
 ---
 id: T-0047
 title: Let a published page read and change its own state (R-0007 Task S2)
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

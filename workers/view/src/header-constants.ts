@@ -3,7 +3,7 @@
 
 /** Stands for "<artifact origin>/_sdk/" in the policy. */
 export const SDK_SOURCE = "{sdk}";
-/** Stands for "<artifact origin>/s/" in the policy: the one address a page may send requests to (R-0007 §5). */
+/** Stands for "<artifact origin>/s/" in the policy: the one address a page may send requests to (R-0007 section 5). */
 export const STATE_SOURCE = "{state}";
 
 export const CSP = [
@@ -33,3 +33,7 @@ export const SECURITY_HEADERS: [string, string][] = [
   ["Cross-Origin-Opener-Policy", "same-origin"],
   ["Permissions-Policy", "camera=(), microphone=(), geolocation=(), usb=(), payment=(), clipboard-read=()"],
 ];
+
+// What a /s/ answer adds to the set above, so that a sandboxed page (whose origin is null) may read it.
+// This is the one place the viewer names a CORS header (scripts/deploy-guard).
+export const STATE_ANSWER_HEADERS: [string, string][] = [["Access-Control-Allow-Origin", "*"]];

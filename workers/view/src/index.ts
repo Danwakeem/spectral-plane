@@ -5,6 +5,7 @@ import "@spectral/core/log-guard";
 // Logging goes through logEvent only: the path holds the capability (R-0003 §1.4).
 import { logEvent } from "@spectral/core/log";
 import { SDK_FILES } from "@spectral/core/sdk-files";
+import { STATE_ANSWER_HEADERS } from "./header-constants";
 import { withSecurityHeaders } from "./security-headers";
 
 export interface Env {
@@ -124,7 +125,7 @@ async function state(request: Request, env: Env, linkId: string): Promise<Respon
   if (!answer) response = notFound();
   else if (answer.ok) response = Response.json(answer.value);
   else response = Response.json({ error: answer.error }, { status: STATE_STATUS[answer.error.code] ?? 500 });
-  response.headers.set("Access-Control-Allow-Origin", "*");
+  for (const [name, value] of STATE_ANSWER_HEADERS) response.headers.set(name, value);
   return response;
 }
 

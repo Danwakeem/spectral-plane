@@ -86,6 +86,9 @@ function judged(response, status) {
   expect(response.headers["access-control-allow-origin"]).toBe("*");
   expect(Object.keys(response.headers).filter((h) => h.startsWith("access-control-"))).toEqual(["access-control-allow-origin"]);
   expect(response.headers["set-cookie"]).toBeUndefined();
+  // Nothing meant only for /_sdk/ files, but the one CORS header.
+  expect(response.headers["cross-origin-resource-policy"]).toBeUndefined();
+  expect(response.headers["content-security-policy"]).not.toContain("sandbox;");
   expect(response.headers.location).toBeUndefined();
   expect(response.headers["content-security-policy"]).toContain(CSP_STATE);
   expect(response.headers["x-content-type-options"]).toBe("nosniff");
