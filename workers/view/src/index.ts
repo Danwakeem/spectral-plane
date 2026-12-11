@@ -12,12 +12,19 @@ export interface Env {
   API: {
     resolve(linkId: string): Promise<Uint8Array | null>;
     resolveImage(imageId: string): Promise<{ contentType: string; bytes: Uint8Array } | null>;
+    /** A page's state for a guest, or null for a link that is unknown or taken down. */
+    readState(linkId: string): Promise<StateAnswer>;
+    /** A guest's change, from the request body as sent. Null as readState. */
+    writeState(linkId: string, body: Uint8Array): Promise<StateAnswer>;
   };
   /** This Worker's public origin, named in the CSP. Never taken from the request. */
   ARTIFACT_ORIGIN: string;
   /** The vendored UI SDK and its _headers (assets/). Reached only through sdkFile. */
   ASSETS: { fetch(request: Request): Promise<Response> };
 }
+
+/** What the API says of a page's state (workers/api/src/view.ts). */
+type StateAnswer = { ok: true; value: unknown } | { ok: false; error: { code: string; message: string } } | null;
 
 const SDK = new Set(SDK_FILES);
 
@@ -77,11 +84,62 @@ function picture(image: { contentType: string; bytes: Uint8Array } | null): Resp
   return new Response(image.bytes, { headers: { "Content-Type": image.contentType } });
 }
 
+// The cap on a guest's request body, checked in the core too (R-0007 §4.2).
+const MAX_STATE_BODY = 4096;
+const STATE_STATUS: Record<string, number> = { invalid_request: 400, not_found: 404, conflict: 409, too_large: 413 };
+
+/** At most MAX_STATE_BODY + 1 bytes of the body: enough for the core to see that it is too long. */
+async function cappedBody(request: Request): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  const reader = request.body?.getReader();
+  while (reader && length <= MAX_STATE_BODY) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    length += value.byteLength;
+  }
+  await reader?.cancel();
+  const body = new Uint8Array(Math.min(length, MAX_STATE_BODY + 1));
+  let at = 0;
+  for (const chunk of chunks) {
+    const part = chunk.subarray(0, body.length - at);
+    body.set(part, at);
+    at += part.length;
+  }
+  return body;
+}
+
+/**
+ * A page's state (R-0007 §4.2). A link that is unknown or taken down gets the same plain 404 as
+ * /a/. Everything else is JSON, never a redirect. Any origin may read the answer, because the page
+ * runs in a sandbox whose origin is "null"; requests carry no cookie, and the API sends no such permission.
+ */
+async function state(request: Request, env: Env, linkId: string): Promise<Response> {
+  const answer =
+    request.method === "POST"
+      ? await env.API.writeState(linkId, await cappedBody(request))
+      : await env.API.readState(linkId);
+  let response: Response;
+  if (!answer) response = notFound();
+  else if (answer.ok) response = Response.json(answer.value);
+  else response = Response.json({ error: answer.error }, { status: STATE_STATUS[answer.error.code] ?? 500 });
+  response.headers.set("Access-Control-Allow-Origin", "*");
+  return response;
+}
+
 async function route(request: Request, env: Env): Promise<Response> {
+  const { pathname } = new URL(request.url);
+  const stateId = /^\/s\/([^/]+)$/.exec(pathname)?.[1];
+  if (stateId) {
+    if (request.method === "GET" || request.method === "HEAD" || request.method === "POST") {
+      return state(request, env, stateId);
+    }
+    return text("Method not allowed\n", 405, { Allow: "GET, HEAD, POST" });
+  }
   if (request.method !== "GET" && request.method !== "HEAD") {
     return text("Method not allowed\n", 405, { Allow: "GET, HEAD" });
   }
-  const { pathname } = new URL(request.url);
   if (pathname === "/robots.txt") return text(ROBOTS_TXT, 200);
   const imageId = /^\/i\/([^/]+)$/.exec(pathname)?.[1];
   if (imageId) return picture(await env.API.resolveImage(imageId));

@@ -3,6 +3,8 @@
 
 /** Stands for "<artifact origin>/_sdk/" in the policy. */
 export const SDK_SOURCE = "{sdk}";
+/** Stands for "<artifact origin>/s/" in the policy: the one address a page may send requests to (R-0007 §5). */
+export const STATE_SOURCE = "{state}";
 
 export const CSP = [
   "sandbox allow-scripts",
@@ -12,7 +14,7 @@ export const CSP = [
   "img-src data: blob: {sdk}",
   "font-src data: {sdk}",
   "media-src data: blob:",
-  "connect-src 'none'",
+  "connect-src {state}",
   "form-action 'none'",
   "frame-src 'none'",
   "worker-src 'none'",

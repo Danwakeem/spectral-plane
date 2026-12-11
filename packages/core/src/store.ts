@@ -107,6 +107,33 @@ export type SlotChangeOutcome =
   | { kind: "conflict"; seq: number }
   | { kind: "full" | "gone" };
 
+/**
+ * One change to an existing slot by a guest of a page, found through its link (R-0007 §4.2). The
+ * page is named by the link hash alone, and the link must not be revoked: the check is part of the
+ * write. A guest never creates or removes a slot.
+ */
+export interface GuestSlotChange {
+  linkHash: string;
+  key: string;
+  /** The value as JSON text. Never null: a guest's `null` is the value `null`, and the slot stays. */
+  value: string;
+  baseSeq: number;
+  at: string;
+  /** Guest changes recorded at or after this time count toward `maxSince`. */
+  since: string;
+  maxSince: number;
+  keepChanges: number;
+}
+
+/**
+ * What a guest's change did: as for SlotChangeOutcome, and `missing` found no such slot, `limit`
+ * found the page at its guest limit, and `gone` found no live link.
+ */
+export type GuestSlotOutcome =
+  | { kind: "done" | "unchanged"; seq: number }
+  | { kind: "conflict"; seq: number }
+  | { kind: "gone" | "missing" | "limit" };
+
 export interface StoredSlot {
   key: string;
   /** JSON text, as stored. */
@@ -167,6 +194,12 @@ export interface ArtifactStore {
    * changes are deleted. Anything else changes nothing.
    */
   changeSlot(change: SlotChange): Promise<SlotChangeOutcome>;
+  /** Whether a link exists and is not revoked. */
+  isLinkLive(linkHash: string): Promise<boolean>;
+  /** Like changeSlot, for a guest: one transaction that also requires the link live, the slot to exist and the daily limit. */
+  changeSlotAsGuest(change: GuestSlotChange): Promise<GuestSlotOutcome>;
+  /** The page's newest change number and its slots, read through a link that is not revoked; null if there is none. */
+  readLinkedSlots(linkHash: string): Promise<{ seq: number; slots: StoredSlot[] } | null>;
   /** The page's newest change number (0 for none), its slots by key, and its changes after `afterSeq` (none for null). */
   readSlots(
     artifactId: string,

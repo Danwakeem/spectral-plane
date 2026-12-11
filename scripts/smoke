@@ -67,7 +67,7 @@ trap 'rm -rf "$tmp"' EXIT
 # The header set, written out here so that smoke does not trust the Worker's own.
 sdk="$view_origin/_sdk/"
 security_headers=(
-  "content-security-policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' $sdk; style-src 'unsafe-inline' $sdk; img-src data: blob: $sdk; font-src data: $sdk; media-src data: blob:; connect-src 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; webrtc 'block'"
+  "content-security-policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' $sdk; style-src 'unsafe-inline' $sdk; img-src data: blob: $sdk; font-src data: $sdk; media-src data: blob:; connect-src $view_origin/s/; form-action 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; webrtc 'block'"
   "referrer-policy: no-referrer"
   "x-content-type-options: nosniff"
   "x-robots-tag: noindex, nofollow"
@@ -113,11 +113,17 @@ sdk_only_header() {
 }
 
 # forbidden_headers PATH HEADER_FILE: true if the response has a header it may
-# not. A cookie nowhere; outside /_sdk/, no CORS header (matched on the start of
+# not. A cookie nowhere; outside /_sdk/ and /s/, no CORS header (matched on the start of
 # the name, R-0003 §3.4) and nothing SDK-only.
 forbidden_headers() {
   grep -qiE '^set-cookie2?[[:space:]]*:' "$2" && return 0
   [[ $1 != /_sdk/* ]] || return 1
+  # /s/ answers carry one, so that a page may read them; no other CORS header.
+  if [[ $1 == /s/* ]]; then
+    ! grep -iE '^access-control-' "$2" | grep -viE '^access-control-allow-origin:[[:space:]]*\*[[:space:]]*$' | grep -q . || return 0
+    sdk_only_header "$2"
+    return
+  fi
   grep -qiE '^access-control-' "$2" || sdk_only_header "$2"
 }
 
@@ -801,6 +807,111 @@ else
   # Three changes: the conflict and the repeat recorded none.
   state_read "state: read after" '{"afterSeq":0}'
   check "state: read after" ".seq == 3 and .slots == [] and (.changes | map([.seq, .key, .value]) == [[1, \"smoke\", {n: 1, text: \"é\"}], [2, \"smoke\", {n: 2}], [3, \"smoke\", null]])"
+
+
+  # --- state through the viewer, for a page's own script (R-0007 Task S2) ---
+  # /s/<link id> on the viewer, with no key. Reading is never behind a flag. A guest's write is behind
+  # the same flag as an agent's, asked with the id "guest", so "switched off" is the one answer passed
+  # over to the first guest write, as above; once that write has worked, every later step must.
+  state_path="/s/${mcp_path#/a/}"
+  [[ $state_path =~ ^/s/[0-9a-z]{26}$ ]] || die "state: no state address"
+
+  # An unknown link: the same bytes and type as an unknown page, a header set, no redirect.
+  for state_method in GET POST; do
+    view_request "state: unknown link over $state_method" /s/00000000000000000000000000 -X "$state_method" --data '{}'
+    want "state: unknown link over $state_method" 404
+    view_headers "state: unknown link over $state_method"
+    header_is "state: unknown link over $state_method" "content-type: text/plain; charset=utf-8"
+    cmp -s "$tmp/body" "$tmp/unknown-body" || die "state: unknown link over $state_method: the answer differs from an unknown page's"
+    no_location "state: unknown link over $state_method"
+  done
+  echo "smoke: ok: state: unknown link: 404 as an unknown page, header set, over GET and POST"
+
+  # guest_view LABEL: reads the state as a guest. 200, JSON, the header set, one CORS header.
+  guest_view() {
+    view_request "$1" "$state_path"
+    want "$1" 200
+    view_headers "$1"
+    header_is "$1" "content-type: application/json"
+    header_is "$1" "access-control-allow-origin: *"
+    no_location "$1"
+  }
+  # guest_set LABEL BODY: one attempt to change a slot as a guest, the body as plain text. Sets $off.
+  guest_set() {
+    view_request "$1" "$state_path" -X POST -H 'Content-Type: text/plain' --data "$2"
+    off=no
+    if [ "$status" = 404 ] && header_matches 'content-type: application/json' && is_only "$tmp/body" "$state_refusal"; then
+      off=yes
+    fi
+  }
+  # guest_judged LABEL STATUS: the answer in hand has this status, is JSON, and has the header set.
+  guest_judged() {
+    want "$1" "$2"
+    view_headers "$1"
+    header_is "$1" "content-type: application/json"
+    header_is "$1" "access-control-allow-origin: *"
+    no_location "$1"
+  }
+
+  # A slot made by an agent, and read by a guest: values and numbers as stored, the maker as "agent".
+  state_set "state: create a slot for guests" '{"key":"guest","value":{"n":0,"text":"é"},"baseSeq":0}'
+  want "state: create a slot for guests" 200
+  one "state: create a slot for guests" '.key == "guest" and .seq == 4'
+  guest_view "state: guest reads"
+  check "state: guest reads" '.seq == 4 and (.slots | keys) == ["guest"] and .slots.guest == {value: {n: 0, text: "é"}, seq: 4, at: .slots.guest.at, by: "agent"}'
+
+  revise guest_set "state: guest change" '{"key":"guest","value":{"n":1},"baseSeq":4}'
+  if [ "$off" = yes ]; then
+    attempt_note=''
+    echo "smoke: state: guest writes OFF, not checked"
+  else
+    guest_judged "state: guest change" 200
+    one "state: guest change" '. == {key: "guest", seq: 5}'
+    guest_view "state: guest reads the change"
+    check "state: guest reads the change" '.seq == 5 and .slots.guest.value == {n: 1} and .slots.guest.seq == 5 and .slots.guest.by == "guest"'
+    # A second guest holding the old number is told that the slot changed, and nothing is written.
+    guest_set "state: guest conflict" '{"key":"guest","value":{"n":2},"baseSeq":4}'
+    guest_judged "state: guest conflict" 409
+    one "state: guest conflict" '.error.code == "conflict"'
+    guest_set "state: guest repeat" '{"key":"guest","value":{"n":1},"baseSeq":4}'
+    guest_judged "state: guest repeat" 200
+    one "state: guest repeat" '. == {key: "guest", seq: 5}'
+    # A guest never creates a slot, and never removes one: null is a value.
+    guest_set "state: guest creates" '{"key":"made-by-guest","value":1,"baseSeq":1}'
+    guest_judged "state: guest creates" 404
+    one "state: guest creates" '.error.code == "not_found"'
+    guest_set "state: guest null" '{"key":"guest","value":null,"baseSeq":5}'
+    guest_judged "state: guest null" 200
+    one "state: guest null" '. == {key: "guest", seq: 6}'
+    guest_view "state: guest reads null"
+    check "state: guest reads null" '(.slots | keys) == ["guest"] and .slots.guest.value == null and .slots.guest.by == "guest"'
+    guest_set "state: guest bad body" 'not json'
+    guest_judged "state: guest bad body" 400
+    one "state: guest bad body" '.error.code == "invalid_request"'
+    # The agent sees who made the change, with the label it has.
+    state_read "state: agent reads the guest's change" '{"afterSeq":3}'
+    check "state: agent reads the guest's change" '.seq == 6 and (.slots | map(.key == "guest" and .by == "guest" and .seq == 6) == [true]) and
+      (.changes | map([.seq, .by]) == [[4, "e2e"], [5, "guest"], [6, "guest"]])'
+
+    # A taken-down page's state answers as an unknown link, to a read and to a write; put back, it is there.
+    request "state: take-down" yes "/v1/artifacts/$mcp_id/take-down" "${json[@]}" -X POST --data '{}'
+    want "state: take-down" 201
+    state_takedown_id=$(jq -r .takedownId "$tmp/body")
+    [[ $state_takedown_id =~ ^[1-9][0-9]{0,14}$ ]] || die "state: take-down: unexpected response body"
+    for state_method in GET POST; do
+      view_request "state: taken down over $state_method" "$state_path" -X "$state_method" --data '{"key":"guest","value":1,"baseSeq":6}'
+      want "state: taken down over $state_method" 404
+      view_headers "state: taken down over $state_method"
+      header_is "state: taken down over $state_method" "content-type: text/plain; charset=utf-8"
+      cmp -s "$tmp/body" "$tmp/unknown-body" || die "state: taken down over $state_method: the answer differs from an unknown link's"
+      no_location "state: taken down over $state_method"
+    done
+    echo "smoke: ok: state: taken down: 404 as an unknown link, over GET and POST"
+    request "state: put-back" yes "/v1/artifacts/$mcp_id/put-back" "${json[@]}" -X POST --data "{\"takedownId\":$state_takedown_id}"
+    want "state: put-back" 200
+    guest_view "state: after put-back"
+    check "state: after put-back" '.seq == 6 and .slots.guest.seq == 6'
+  fi
 fi
 
 echo "smoke: PASS"

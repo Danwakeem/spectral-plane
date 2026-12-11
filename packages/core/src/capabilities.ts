@@ -15,6 +15,13 @@ export const MAX_STATE_SLOTS = 100;
 export const MAX_STATE_VALUE_BYTES = 2048;
 export const MAX_STATE_KEY_LENGTH = 64;
 export const MAX_STATE_CHANGES = 1000;
+/** Changes by guests a page accepts in a day. A change made with a key is neither counted nor limited (R-0007 decision 5). */
+export const MAX_GUEST_CHANGES_PER_DAY = 200;
+/** The body of a guest's change, checked before it is parsed: the largest value with its name (R-0007 §4.2). */
+export const MAX_STATE_BODY_BYTES = 4096;
+const DAY_MS = 86_400_000;
+/** The message of the one `not_found` that means "no live link". The viewer answers it as it answers any unknown link. */
+export const NO_SUCH_LINK = "no such link";
 /** A slot name: lowercase letters, digits, `.`, `_` and `-` (R-0007 §4.1). */
 const STATE_KEY = new RegExp(`^[a-z0-9._-]{1,${MAX_STATE_KEY_LENGTH}}$`);
 
@@ -71,6 +78,21 @@ export interface PageState {
   slots: { key: string; value: unknown; seq: number; at: string; by: string }[];
   /** Changes after `afterSeq`, oldest first; a removal has `value: null`. Empty when `afterSeq` is not given. */
   changes: { seq: number; key: string; value: unknown; at: string; by: string }[];
+}
+/** What a guest sees of a page's state: values by slot name, never a key's label (R-0007 §4.2). */
+export interface GuestState {
+  seq: number;
+  slots: Record<string, { value: unknown; seq: number; at: string; by: "agent" | "guest" }>;
+}
+export interface GuestStateSet {
+  key: string;
+  seq: number;
+}
+export interface GuestContext {
+  store: ArtifactStore;
+  now: Date;
+  /** Asked once the request is valid and its link is live, and only then: whether guests may write now. */
+  writesEnabled: () => Promise<boolean>;
 }
 export interface AddedImage {
   /** Returned here and nowhere else; only its id's hash is stored. */
@@ -482,6 +504,94 @@ export async function readState(input: unknown, ctx: Context): Promise<Result<Pa
       })),
     },
   };
+}
+
+/**
+ * What a guest of a page sees of its state. Holding the link is the authorization. Malformed,
+ * unknown, revoked and taken-down links are one answer. Never behind a flag.
+ */
+export async function viewState(input: unknown, ctx: Pick<Context, "store">): Promise<Result<GuestState>> {
+  const linkId = field(input, "linkId");
+  const read =
+    typeof linkId === "string" && LINK_ID.test(linkId) ? await ctx.store.readLinkedSlots(await sha256Hex(linkId)) : null;
+  if (!read) return fail("not_found", NO_SUCH_LINK);
+  return {
+    ok: true,
+    value: {
+      seq: read.seq,
+      slots: Object.fromEntries(
+        read.slots.map((s) => [
+          s.key,
+          { value: JSON.parse(s.value) as unknown, seq: s.seq, at: s.at, by: s.by === "guest" ? "guest" : "agent" },
+        ]),
+      ),
+    },
+  };
+}
+
+/**
+ * A guest changes the value of a slot an agent created (R-0007 §4.1, §4.2). Holding the link is the
+ * authorization, and no key is involved. `body` is the request's bytes, as sent: JSON text of
+ * `{key, value, baseSeq}`. A guest never creates or removes a slot, so a missing one is `not_found`,
+ * and `null` is stored as the value `null`. A guest's `null` is a value like any other.
+ * Order: the link's shape, the body, the link being live, then the flag, then one write that checks
+ * the link again. So what a taken-down link answers never depends on the flag.
+ */
+export async function writeState(input: unknown, ctx: GuestContext): Promise<Result<GuestStateSet>> {
+  const linkId = field(input, "linkId");
+  const body = field(input, "body");
+  if (typeof linkId !== "string" || !LINK_ID.test(linkId)) return fail("not_found", NO_SUCH_LINK);
+  const linkHash = await sha256Hex(linkId);
+  if (!(body instanceof Uint8Array)) return fail("invalid_request", "the body must be JSON text");
+  if (body.byteLength > MAX_STATE_BODY_BYTES) return fail("too_large", `the body must be at most ${MAX_STATE_BODY_BYTES} bytes`);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body));
+  } catch {
+    return fail("invalid_request", 'the body must be JSON text: {"key": …, "value": …, "baseSeq": …}');
+  }
+  const key = field(parsed, "key");
+  const baseSeq = field(parsed, "baseSeq");
+  if (typeof key !== "string" || !STATE_KEY.test(key)) {
+    return fail("invalid_request", `key must be 1 to ${MAX_STATE_KEY_LENGTH} characters from a-z, 0-9, ".", "_" and "-"`);
+  }
+  if (!isCount(baseSeq) || baseSeq < 1) {
+    return fail("invalid_request", "baseSeq must be a whole number, 1 or more: the slot's seq as you read it");
+  }
+  if (!Object.hasOwn(parsed as object, "value")) return fail("invalid_request", "value is required: any JSON value");
+  const text = JSON.stringify((parsed as { value: unknown }).value);
+  if (new TextEncoder().encode(text).byteLength > MAX_STATE_VALUE_BYTES) {
+    return fail("too_large", `value must be at most ${MAX_STATE_VALUE_BYTES} bytes written out as JSON`);
+  }
+
+  if (!(await ctx.store.isLinkLive(linkHash))) return fail("not_found", NO_SUCH_LINK);
+  if (!(await ctx.writesEnabled())) return fail("not_found", "page state is switched off right now");
+  const outcome = await ctx.store.changeSlotAsGuest({
+    linkHash,
+    key,
+    value: text,
+    baseSeq,
+    at: ctx.now.toISOString(),
+    since: new Date(ctx.now.getTime() - DAY_MS).toISOString(),
+    maxSince: MAX_GUEST_CHANGES_PER_DAY,
+    keepChanges: MAX_STATE_CHANGES,
+  });
+  switch (outcome.kind) {
+    case "done":
+    case "unchanged":
+      return { ok: true, value: { key, seq: outcome.seq } };
+    case "conflict":
+      return fail(
+        "conflict",
+        `the slot "${key}" has changed since you read it (it is at seq ${outcome.seq}, not ${baseSeq}). Read the state again.`,
+      );
+    case "missing":
+      return fail("not_found", `no slot "${key}": only the page's agent creates slots`);
+    case "limit":
+      return fail("too_large", `this page has reached its limit of ${MAX_GUEST_CHANGES_PER_DAY} changes by guests in a day`);
+    case "gone":
+      return fail("not_found", NO_SUCH_LINK);
+  }
 }
 
 /**

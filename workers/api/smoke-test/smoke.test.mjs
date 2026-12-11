@@ -189,7 +189,7 @@ describe("scripts/smoke", () => {
 
   it.concurrent.each([
     ["no CSP", (r) => delete r.headers["content-security-policy"], "header content-security-policy is missing or differs"],
-    ["a weaker CSP", (r) => (r.headers["content-security-policy"] = r.headers["content-security-policy"].replace("connect-src 'none'", "connect-src *")), "header content-security-policy"],
+    ["a weaker CSP", (r) => (r.headers["content-security-policy"] = r.headers["content-security-policy"].replace("connect-src https://speck.page/s/", "connect-src *")), "header content-security-policy"],
     ["a cookie", (r) => (r.headers["set-cookie"] = "a=1"), "viewer ready: response carries a forbidden header"],
     ["changed bytes", (r, q) => q.method === "GET" && (r.body += " "), "body differs"],
     ["an unknown link answering 200", (r, q) => unknown(q) && (r.status = 200), "view unknown link: status 200"],
