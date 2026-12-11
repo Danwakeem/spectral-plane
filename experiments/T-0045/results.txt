@@ -1,0 +1,115 @@
+T-0045 experiment results, 2026-12-11 (UTC times). Claude Code 2.1.345, model: the small one (--model haiku).
+Made by experiments/T-0045/run.sh; the raw logs stayed in the scratch folder.
+
+=== 1. notify: legacy era, five unrequested notifications after the turn ended ===
+--- server: received (in) and sent (out)
+   13:36:32	start	
+   13:36:32	in	server/discover
+   13:36:32	out	Method not found
+   13:36:32	in	initialize
+   13:36:32	out	result:ok
+   13:36:32	in	notifications/initialized
+   13:36:32	in	tools/list
+   13:36:32	out	result:ok
+   13:36:32	in	resources/list
+   13:36:32	out	result:ok
+   13:36:34	in	tools/call
+   13:36:34	out	result:ok
+   13:36:39	out	notifications/resources/updated
+   13:36:39	out	notifications/resources/list_changed
+   13:36:39	out	notifications/tools/list_changed
+   13:36:39	out	notifications/message
+   13:36:39	out	notifications/claude/channel
+   13:36:39	in	tools/list
+   13:36:39	out	result:ok
+--- Claude Code output (stream events and status lines left out)
+13:36:32	system	init	
+13:36:33	assistant		null
+13:36:33	assistant		ToolSearch
+13:36:33	user		[{"type":"tool_reference","tool_name":"mcp__toy__poke"}]
+13:36:34	assistant		mcp__toy__poke
+13:36:34	user		[{"type":"text","text":"poked"}]
+13:36:35	assistant		IDLE
+13:36:37	result	success	
+
+=== 2. task-cloud: modern era, the cloud session's environment left as it is ===
+--- server: received (in) and sent (out)
+   13:35:16	start	
+   13:35:16	in	server/discover
+   13:35:16	out	result:complete
+   13:35:16	in	subscriptions/listen
+   13:35:16	out	notifications/subscriptions/acknowledged
+   13:35:16	in	server/discover
+   13:35:16	out	result:complete
+   13:35:16	in	resources/list
+   13:35:16	out	result:complete
+   13:35:16	in	tools/list
+   13:35:16	out	result:complete
+   13:35:18	in	tools/call
+   13:35:18	out	result:complete
+--- Claude Code output (stream events and status lines left out)
+13:35:16	system	init	
+13:35:17	assistant		null
+13:35:18	assistant		ToolSearch
+13:35:18	user		[{"type":"tool_reference","tool_name":"mcp__toy__wait_for_answer"}]
+13:35:18	assistant		mcp__toy__wait_for_answer
+13:35:18	user		[{"type":"text","text":"TOY-NO-TASKS: this call did not offer tasks."}]
+13:35:19	assistant		WAITING
+13:35:22	result	success	
+
+=== 3. task: modern era, the cloud-session variables unset ===
+--- server: received (in) and sent (out)
+   13:37:12	start	
+   13:37:12	in	server/discover
+   13:37:12	out	result:complete
+   13:37:12	in	subscriptions/listen
+   13:37:12	out	notifications/subscriptions/acknowledged
+   13:37:12	in	server/discover
+   13:37:12	out	result:complete
+   13:37:12	in	resources/list
+   13:37:12	out	result:complete
+   13:37:12	in	tools/list
+   13:37:12	out	result:complete
+   13:37:16	in	tools/call
+   13:37:16	out	result:working
+   13:37:16	in	tasks/get
+   13:37:16	out	result:working
+   13:37:18	in	tasks/get
+   13:37:18	out	result:working
+   13:37:20	in	tasks/get
+   13:37:20	out	result:working
+   13:37:22	in	tasks/get
+   13:37:22	out	result:working
+   13:37:24	in	tasks/get
+   13:37:24	out	result:working
+   13:37:26	in	tasks/get
+   13:37:26	out	result:working
+   13:37:28	in	tasks/get
+   13:37:28	out	result:working
+   13:37:30	in	tasks/get
+   13:37:30	out	result:working
+   13:37:32	in	tasks/get
+   13:37:32	out	result:working
+   13:37:34	in	tasks/get
+   13:37:34	out	result:working
+   13:37:36	in	tasks/get
+   13:37:36	out	result:completed
+--- Claude Code output (stream events and status lines left out)
+13:37:12	system	init	
+13:37:15	assistant		null
+13:37:15	assistant		ToolSearch
+13:37:15	user		[{"type":"tool_reference","tool_name":"mcp__toy__wait_for_answer"}]
+13:37:16	assistant		mcp__toy__wait_for_answer
+13:37:16	system	background_tasks_changed	
+13:37:16	system	task_started	
+13:37:16	user		[{"type":"text","text":"MCP tool \\"toy/wait_for_answer\\" started server-side task toy-1. It was moved to the background as task ku886d0q1 and keeps running on the server; you'll receive a notification with the result when it completes, and you can keep working in the meantime. To stop it, use TaskStop with task_id \\"ku8
+13:37:16	system	task_progress	
+13:37:17	assistant		WAITING
+13:37:17	result	success	
+13:37:36	system	task_updated	
+13:37:36	system	task_notification	
+13:37:36	system	background_tasks_changed	
+13:37:36	system	init	
+13:37:38	assistant		null
+13:37:39	assistant		The background wait finished with the result "TOY-ANSWER-7421: the founder answered yes." I don't know which question that answer belongs to, since my only instruction was to call the tool once and reply WAITING. I haven't taken any action based on it. If you meant it for something specific, tell me what it should app
+13:37:39	result	success	
