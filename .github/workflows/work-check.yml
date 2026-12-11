@@ -44,8 +44,11 @@ jobs:
         if: github.event_name == 'pull_request'
         run: scripts/work-check pr HEAD^2 HEAD^1
 
-      - name: Tests of the scripts that changed
-        run: scripts/test-scripts HEAD^1
+      # Started here and collected in the last step, so they run beside the steps between.
+      - name: Start the tests of the scripts that changed
+        id: scripts
+        run: |
+          (scripts/test-scripts HEAD^1 >"$RUNNER_TEMP/scripts.log" 2>&1; echo $? >"$RUNNER_TEMP/scripts.status") &
 
       - name: Shellcheck
         run: shellcheck scripts/*
@@ -74,3 +77,10 @@ jobs:
 
       - name: Browser tests
         run: npm run test:browser
+
+      - name: Tests of the scripts that changed
+        if: always() && steps.scripts.conclusion == 'success'
+        run: |
+          while [ ! -e "$RUNNER_TEMP/scripts.status" ]; do sleep 1; done
+          cat "$RUNNER_TEMP/scripts.log"
+          exit "$(cat "$RUNNER_TEMP/scripts.status")"

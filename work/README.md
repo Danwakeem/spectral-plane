@@ -132,7 +132,7 @@ The test suite's final count is a number of checks (assertions), not of test cas
 
 1. `scripts/work-check lint`.
 2. On a pull request, `scripts/work-check pr HEAD^2 HEAD^1`: `contract-diff` against the base, then `review-gate --if-done` for every task the branch touched, in a checkout of the PR head (FDN-032). `merge: owner` doesn't fail it.
-3. `scripts/test-scripts HEAD^1`: the `scripts/*.test.sh` suites the change touches. A suite runs when its script, the suite itself or a file its script reads changed; `shadowing.test.sh` runs when anything under `scripts/` changed. The rest are listed as not run. Without an argument it runs every suite.
+3. `scripts/test-scripts HEAD^1`, started here and collected after the last step so it runs beside the others: the `scripts/*.test.sh` suites the change touches. A suite runs when its script, the suite itself or a file its script reads changed; `shadowing.test.sh` runs when anything under `scripts/` changed. The rest are listed as not run. Without an argument it runs every suite.
 4. `shellcheck scripts/*`.
 5. Every workflow file parses as YAML. GitHub rejects an invalid workflow before any step runs, and no check on the pull request shows it.
 6. `scripts/deploy-guard` and `scripts/infra-guard`.
