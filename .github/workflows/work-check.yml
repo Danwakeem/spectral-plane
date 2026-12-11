@@ -81,6 +81,16 @@ jobs:
       - name: Tests of the scripts that changed
         if: always() && steps.scripts.conclusion == 'success'
         run: |
-          while [ ! -e "$RUNNER_TEMP/scripts.status" ]; do sleep 1; done
+          # A suite that hangs must show its log, not run into the job's time limit and lose it.
+          waited=0
+          while [ ! -e "$RUNNER_TEMP/scripts.status" ] && [ "$waited" -lt 480 ]; do
+            sleep 1
+            waited=$((waited + 1))
+          done
           cat "$RUNNER_TEMP/scripts.log"
+          [ -e "$RUNNER_TEMP/scripts.status" ] || {
+            echo "The script tests did not finish in 8 minutes. Their log so far is above; what is still running:"
+            ps -eo pid,ppid,etimes,stat,args --forest | grep -v ' \[' | tail -n 60
+            exit 1
+          }
           exit "$(cat "$RUNNER_TEMP/scripts.status")"
