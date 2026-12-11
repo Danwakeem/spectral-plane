@@ -1,7 +1,7 @@
 ---
 id: T-0046
 title: A script that waits for a page's state to change (R-0008 Task W1)
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
