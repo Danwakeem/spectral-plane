@@ -160,6 +160,14 @@ describe("scripts/smoke", () => {
       "smoke: ok: state: read over MCP: the same answer as over HTTP",
       "smoke: ok: state: conflict",
       "smoke: ok: state: read after",
+      "smoke: ok: state: unknown link: 404 as an unknown page, header set, over GET and POST",
+      "smoke: ok: state: guest reads",
+      "smoke: ok: state: guest change",
+      "smoke: ok: state: guest conflict",
+      "smoke: ok: state: guest reads null",
+      "smoke: ok: state: agent reads the guest's change",
+      "smoke: ok: state: taken down: 404 as an unknown link, over GET and POST",
+      "smoke: ok: state: after put-back",
       "smoke: PASS",
     ]) {
       expect(output.split("\n")).toContain(line);
@@ -189,12 +197,18 @@ describe("scripts/smoke", () => {
 
   it.concurrent.each([
     ["no CSP", (r) => delete r.headers["content-security-policy"], "header content-security-policy is missing or differs"],
-    ["a weaker CSP", (r) => (r.headers["content-security-policy"] = r.headers["content-security-policy"].replace("connect-src 'none'", "connect-src *")), "header content-security-policy"],
+    ["a weaker CSP", (r) => (r.headers["content-security-policy"] = r.headers["content-security-policy"].replace("connect-src https://speck.page/s/", "connect-src *")), "header content-security-policy"],
     ["a cookie", (r) => (r.headers["set-cookie"] = "a=1"), "viewer ready: response carries a forbidden header"],
     ["changed bytes", (r, q) => q.method === "GET" && (r.body += " "), "body differs"],
     ["an unknown link answering 200", (r, q) => unknown(q) && (r.status = 200), "view unknown link: status 200"],
     ["everyone allowed in robots.txt", (r, q) => q.url === "/robots.txt" && (r.body = r.body.replace("User-agent: *\nDisallow: /", "User-agent: *\nDisallow:")), "robots.txt: body differs from the expected rules"],
     ["changed SDK bytes", (r, q) => q.url.startsWith("/_sdk/@ui-sdk/") && (r.body += " "), "sdk file: body differs from the vendored file"],
+    ["a state answer a page may not read", (r, q) => q.url.startsWith("/s/") && q.method === "GET" && r.status === 200 && delete r.headers["access-control-allow-origin"], "state: guest reads: header access-control-allow-origin is missing or differs"],
+    ["a state answer that allows credentials", (r, q) => q.url.startsWith("/s/") && (r.headers["access-control-allow-credentials"] = "true"), "state: unknown link over GET: response carries a forbidden header"],
+    ["an unknown state link answering 200", (r, q) => q.url === `/s/${"0".repeat(26)}` && Object.assign(r, { status: 200 }), "state: unknown link over GET: status 200"],
+    ["a guest write that ignores an old number", (r, q) => q.method === "POST" && q.url.startsWith("/s/") && r.status === 409 && Object.assign(r, { status: 200 }), "state: guest conflict: status 200"],
+    ["a guest who may create a slot", (r, q) => q.method === "POST" && q.url.startsWith("/s/") && r.status === 404 && r.body.includes("no slot") && Object.assign(r, { status: 200, body: "{\"key\":\"made-by-guest\",\"seq\":9}" }), "state: guest creates: status 200"],
+    ["a taken-down page that still shows its state", (r, q) => q.method === "GET" && q.url.startsWith("/s/") && r.status === 404 && r.body === "Not found\n" && Object.assign(r, { status: 200, headers: { ...r.headers, "content-type": "application/json" }, body: "{\"seq\":0,\"slots\":{}}" }), "state: unknown link over GET: status 200"],
     ["an image of another type", (r, q) => q.method === "GET" && q.url.startsWith("/i/") && (r.headers["content-type"] = "text/html"), "image: view: header content-type is missing or differs"],
   ])("fails on a viewer with %s, without leaking secrets", async (_name, mutate, message) => {
     await expectFailure({ view: mutate }, message);
@@ -322,6 +336,20 @@ describe("scripts/smoke with a feature switched off", () => {
       expect(output).not.toContain("smoke: ok: revise:");
       expect(output).not.toContain("smoke: ok: image:");
       expect(output).not.toContain("smoke: ok: state:");
+      expect(output).toContain("smoke: PASS");
+      expect(code).toBe(0);
+    });
+  });
+});
+
+describe("scripts/smoke with guest writes switched off", () => {
+  it.concurrent("says what it did not check, and passes, when only guests are off", async () => {
+    // Agent state is on, as for e2e today; the flag asked for a guest is off.
+    await withWorker(posthog([], () => true, () => true, (id) => id !== "guest"), async (urls) => {
+      const { code, output } = await smoke(urls);
+      expect(output).toContain("smoke: state: guest writes OFF, not checked");
+      expect(output).toContain("smoke: ok: state: guest reads");
+      expect(output).not.toContain("smoke: ok: state: guest change");
       expect(output).toContain("smoke: PASS");
       expect(code).toBe(0);
     });

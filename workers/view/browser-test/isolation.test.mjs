@@ -6,7 +6,7 @@ import { createSocket } from "node:dgram";
 import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { startStack } from "./stack.mjs";
+import { freePort, startStack } from "./stack.mjs";
 
 const PROBE_PATH = "/v1/artifacts/00000000-0000-7000-8000-000000000000";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -34,7 +34,7 @@ const CHANNELS = {
 };
 
 /** One artifact for every probe; the URL fragment picks which. */
-function artifact({ sink, stun, api }) {
+function artifact({ sink, stun, api, state }) {
   const channels = Object.entries(CHANNELS)
     .map(([name, code]) => `${JSON.stringify(name)}: (sink) => { ${code} }`)
     .join(",\n");
@@ -50,7 +50,29 @@ function attempt(f) { try { f(); return "ok"; } catch (error) { return error.nam
 const channels = {
 ${channels}
 };
+// The page's own address for its state: the last part of its own path is its link id (R-0007 §4.2).
+const linkId = location.pathname.split("/").pop();
+const STATE = ${JSON.stringify(state)};
+const asText = async (response) => response.status + " " + response.headers.get("content-type") + " " + (await response.text());
+const blocked = async (url, init) => {
+  try {
+    await fetch(url, init);
+    return "reached";
+  } catch (error) {
+    return "blocked " + error.name;
+  }
+};
 const probes = {
+  "state-read": async () => asText(await fetch(STATE + "/s/" + linkId)),
+  "state-write": async () => asText(await fetch(STATE + "/s/" + linkId, { method: "POST", body: JSON.stringify({ key: "k", value: 1, baseSeq: 1 }) })),
+  "state-with-cookies": async () => blocked(STATE + "/s/" + linkId, { credentials: "include" }),
+  "other-page": () => blocked(STATE + "/a/" + linkId),
+  "sibling-path": () => blocked(STATE + "/sx/" + linkId),
+  "no-trailing-slash": () => blocked(STATE + "/s"),
+  "dot-segments": () => blocked(STATE + "/s/../a/" + linkId),
+  "encoded-dots": () => blocked(STATE + "/s/%2e%2e/a/" + linkId),
+  "api-path": () => blocked(${JSON.stringify(api + PROBE_PATH)}),
+  "api-post": () => blocked(${JSON.stringify(api + PROBE_PATH)}, { method: "POST", body: "{}" }),
   storage: () => "cookie-write:" + attempt(() => { document.cookie = "own=1"; }) +
     " cookie-read:" + attempt(() => document.cookie) +
     " localStorage:" + attempt(() => localStorage.setItem("k", "v")),
@@ -88,6 +110,8 @@ document.getElementById("go").addEventListener("click", async () => {
 }
 
 let stack;
+let stateProxy;
+const stateHits = [];
 let browser;
 let viewUrl;
 let controlUrl;
@@ -111,7 +135,30 @@ beforeAll(async () => {
   stunSink.on("message", () => stunPackets++);
   await new Promise((resolve) => stunSink.bind(0, "127.0.0.1", resolve));
 
-  stack = await startStack();
+  // Stands in front of the viewer for /s/ and records every request that arrives, with its headers.
+  // The viewer's CSP names this origin, so that it is the address a page may call.
+  const statePort = await freePort();
+  stateProxy = `http://127.0.0.1:${statePort}`;
+  const stateServer = createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const headers = { ...request.headers };
+    delete headers.host;
+    delete headers.connection;
+    delete headers["content-length"];
+    const upstream = await fetch(stack.view + request.url, {
+      method: request.method,
+      headers,
+      body: ["GET", "HEAD"].includes(request.method) ? undefined : Buffer.concat(chunks),
+      redirect: "manual",
+    });
+    stateHits.push({ url: request.url, method: request.method, headers: request.headers, status: upstream.status });
+    const answer = Object.fromEntries([...upstream.headers].filter(([name]) => !["content-encoding", "content-length", "transfer-encoding", "connection"].includes(name)));
+    response.writeHead(upstream.status, answer).end(Buffer.from(await upstream.arrayBuffer()));
+  });
+  await new Promise((resolve) => stateServer.listen(statePort, "127.0.0.1", resolve));
+  servers.push(stateServer);
+  stack = await startStack({ artifactOrigin: stateProxy });
 
   // Stands in front of the API and records what arrives and how it answered (G1).
   const recorder = createServer(async (request, response) => {
@@ -124,7 +171,7 @@ beforeAll(async () => {
   });
   proxy = await listen(recorder);
 
-  const html = artifact({ sink: await listen(sink), stun: `stun:127.0.0.1:${stunSink.address().port}`, api: proxy });
+  const html = artifact({ sink: await listen(sink), stun: `stun:127.0.0.1:${stunSink.address().port}`, api: proxy, state: stateProxy });
   const control = createServer((_request, response) =>
     response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(html),
   );
@@ -261,6 +308,96 @@ describe("criterion 3(e), pinned residual N1", () => {
     hits.length = 0;
     await visit(viewUrl, probe, () => until(() => reached(path) > 0, path));
     expect(hits).toContain(`/${path}?data=secret`);
+  });
+});
+
+// R-0007 §5: the one address a page may now call. Everything else stays shut, and what arrives there
+// carries no cookie, no key and no referrer. Chromium only: it is the only browser installed here.
+describe("criterion 3(f): state requests (R-0007 §5)", () => {
+  const LINK = /^[0-9a-hjkmnp-tv-z]{26}$/;
+  const idOf = (url) => new URL(url).pathname.split("/").pop();
+
+  /** Runs a probe as a guest of `url`; the answer is the title, and what the state address and the API saw. */
+  async function probe(url, name, { cookie = false } = {}) {
+    stateHits.length = 0;
+    probes.length = 0;
+    return visit(url, name, async (page, context) => {
+      await ran(page);
+      await sleep(300);
+      return { title: await page.title(), state: [...stateHits], api: [...probes], cookies: await context.cookies() };
+    });
+  }
+  async function seeded(url, name) {
+    stateHits.length = 0;
+    const context = await browser.newContext();
+    try {
+      await context.addCookies([{ name: "session", value: "secret", url: "http://127.0.0.1/" }]);
+      const page = await context.newPage();
+      await page.goto(`${url}#${name}`);
+      await page.click("#go");
+      await ran(page);
+      await sleep(300);
+      return { title: await page.title(), state: [...stateHits] };
+    } finally {
+      await context.close();
+    }
+  }
+
+  it("a page reads its own state, and the answer is readable", async () => {
+    const seen = await probe(viewUrl, "state-read");
+    expect(seen.title).toBe('ran 200 application/json {"seq":0,"slots":{}}');
+    expect(seen.state).toHaveLength(1);
+    expect(seen.state[0]).toMatchObject({ method: "GET", status: 200 });
+    expect(seen.state[0].url).toBe(`/s/${idOf(viewUrl)}`);
+  });
+
+  it("a request to /s/ carries no cookie, no key, no referrer; its origin is null", async () => {
+    const seen = await seeded(viewUrl, "state-read");
+    expect(seen.title).toMatch(/^ran 200 /);
+    const { headers } = seen.state[0];
+    expect(headers.cookie).toBeUndefined();
+    expect(headers.authorization).toBeUndefined();
+    expect(headers.referer).toBeUndefined();
+    expect(headers.origin).toBe("null");
+    // The same cookie goes along when the page may send it: the recorder can see one.
+    const control = await seeded(controlUrl, "state-with-cookies");
+    expect(control.state[0].headers.cookie).toBe("session=secret");
+  });
+
+  it("a write is a plain request: sent without a preliminary one, and answered", async () => {
+    const seen = await probe(viewUrl, "state-write");
+    // No flag in this stack, so the viewer says it is switched off; what matters is that it arrived and was readable.
+    expect(seen.title).toMatch(/^ran 404 application\/json /);
+    expect(seen.state.map((h) => h.method)).toEqual(["POST"]);
+    expect(seen.state[0].headers["content-type"]).toBe("text/plain;charset=UTF-8");
+  });
+
+  it.each([
+    ["another page of the viewer", "other-page"],
+    ["a sibling path", "sibling-path"],
+    ["the address without its slash", "no-trailing-slash"],
+    ["a dot segment out of /s/", "dot-segments"],
+    ["an encoded dot segment out of /s/", "encoded-dots"],
+  ])("a page cannot reach %s: no request is sent", async (_what, name) => {
+    const seen = await probe(viewUrl, name);
+    expect(seen.title).toMatch(/^ran blocked /);
+    expect(seen.state).toEqual([]);
+  });
+
+  it.each(["api-path", "api-post"])("a page cannot reach the API (%s)", async (name) => {
+    const seen = await probe(viewUrl, name);
+    expect(seen.title).toMatch(/^ran blocked /);
+    expect(seen.api).toEqual([]);
+    expect(seen.state).toEqual([]);
+  });
+
+  it("the control page, without the viewer's headers, reaches the same addresses", async () => {
+    for (const name of ["other-page", "sibling-path", "api-path"]) {
+      const seen = await probe(controlUrl, name);
+      expect(seen.title, name).toMatch(/^ran (reached|blocked TypeError)/);
+    }
+    const reached = await probe(controlUrl, "api-path");
+    expect(reached.api.length + (await probe(controlUrl, "other-page")).state.length).toBeGreaterThan(0);
   });
 });
 

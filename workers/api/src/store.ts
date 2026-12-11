@@ -269,6 +269,94 @@ export function artifactStore(env: Env): ArtifactStore {
       return (count!.results[0]!.n as number) >= c.maxSlots ? { kind: "full" } : { kind: "conflict", seq: held?.seq ?? 0 };
     },
 
+    async isLinkLive(linkHash) {
+      const row = await env.DB.prepare("SELECT 1 AS live FROM links WHERE link_hash = ? AND revoked_at IS NULL")
+        .bind(linkHash)
+        .first();
+      return row !== null;
+    },
+
+    async changeSlotAsGuest(c) {
+      // As changeSlot, one transaction, but the page is found through its link, which must not be
+      // revoked, in the very statement that records the change. The slot must exist. And the page
+      // must have fewer than maxSince guest changes since `since`. Nothing here can create a slot.
+      const live = "l.link_hash = ?1 AND l.revoked_at IS NULL";
+      const artifact = "(SELECT artifact_id FROM links WHERE link_hash = ?1 AND revoked_at IS NULL)";
+      const newest = `(SELECT MAX(seq) FROM state_changes WHERE artifact_id = ${artifact})`;
+      const results = await env.DB.batch<{ seq: number }>([
+        env.DB.prepare(
+          `INSERT INTO state_changes (artifact_id, seq, key, value, created_at, created_by)
+           SELECT l.artifact_id, COALESCE((SELECT MAX(seq) FROM state_changes WHERE artifact_id = l.artifact_id), 0) + 1,
+                  ?2, ?3, ?4, 'guest'
+             FROM links l
+            WHERE ${live}
+              AND ?5 > 0
+              AND (SELECT seq FROM state_slots WHERE artifact_id = l.artifact_id AND key = ?2) = ?5
+              AND NOT EXISTS (SELECT 1 FROM state_slots WHERE artifact_id = l.artifact_id AND key = ?2 AND value = ?3)
+              AND (SELECT COUNT(*) FROM state_changes
+                    WHERE artifact_id = l.artifact_id AND created_by = 'guest' AND created_at >= ?6) < ?7
+           RETURNING seq`,
+        ).bind(c.linkHash, c.key, c.value, c.at, c.baseSeq, c.since, c.maxSince),
+        env.DB.prepare(
+          `INSERT INTO state_slots (artifact_id, key, value, seq, updated_at, updated_by)
+           SELECT n.artifact_id, n.key, n.value, n.seq, n.created_at, n.created_by
+             FROM state_changes n
+            WHERE n.artifact_id = ${artifact} AND n.key = ?2 AND n.value IS NOT NULL AND n.seq = ${newest}
+              AND EXISTS (SELECT 1 FROM state_slots WHERE artifact_id = n.artifact_id AND key = ?2)
+           ON CONFLICT (artifact_id, key) DO UPDATE
+              SET value = excluded.value, seq = excluded.seq,
+                  updated_at = excluded.updated_at, updated_by = excluded.updated_by
+            WHERE excluded.seq > state_slots.seq`,
+        ).bind(c.linkHash, c.key),
+        env.DB.prepare(`DELETE FROM state_changes WHERE artifact_id = ${artifact} AND seq <= ${newest} - ?2`).bind(
+          c.linkHash,
+          c.keepChanges,
+        ),
+      ]);
+      const seq = results[0]!.results[0]?.seq;
+      if (typeof seq === "number") return { kind: "done", seq };
+
+      // Nothing was written. Why is read now, only for the answer.
+      const [page, slot, count] = await env.DB.batch<Record<string, string | number | null>>([
+        env.DB.prepare("SELECT artifact_id AS id FROM links WHERE link_hash = ? AND revoked_at IS NULL").bind(c.linkHash),
+        env.DB.prepare(
+          `SELECT s.value, s.seq FROM state_slots s JOIN links l ON l.artifact_id = s.artifact_id
+            WHERE l.link_hash = ? AND l.revoked_at IS NULL AND s.key = ?`,
+        ).bind(c.linkHash, c.key),
+        env.DB.prepare(
+          `SELECT COUNT(*) AS n FROM state_changes n JOIN links l ON l.artifact_id = n.artifact_id
+            WHERE l.link_hash = ? AND l.revoked_at IS NULL AND n.created_by = 'guest' AND n.created_at >= ?`,
+        ).bind(c.linkHash, c.since),
+      ]);
+      if (!page!.results[0]) return { kind: "gone" };
+      const held = slot!.results[0] as { value: string; seq: number } | undefined;
+      if (!held) return { kind: "missing" };
+      if (held.value === c.value) return { kind: "unchanged", seq: held.seq };
+      if (held.seq !== c.baseSeq) return { kind: "conflict", seq: held.seq };
+      return (count!.results[0]!.n as number) >= c.maxSince ? { kind: "limit" } : { kind: "conflict", seq: held.seq };
+    },
+
+    async readLinkedSlots(linkHash) {
+      // One transaction: the check that the link is live and the reads agree.
+      const [live, newest, slots] = await env.DB.batch<Record<string, string | number | null>>([
+        env.DB.prepare("SELECT artifact_id AS id FROM links WHERE link_hash = ? AND revoked_at IS NULL").bind(linkHash),
+        env.DB.prepare(
+          `SELECT MAX(c.seq) AS seq FROM state_changes c JOIN links l ON l.artifact_id = c.artifact_id
+            WHERE l.link_hash = ? AND l.revoked_at IS NULL`,
+        ).bind(linkHash),
+        env.DB.prepare(
+          `SELECT s.key, s.value, s.seq, s.updated_at AS at, s.updated_by AS by
+             FROM state_slots s JOIN links l ON l.artifact_id = s.artifact_id
+            WHERE l.link_hash = ? AND l.revoked_at IS NULL ORDER BY s.key`,
+        ).bind(linkHash),
+      ]);
+      if (!live!.results[0]) return null;
+      return {
+        seq: (newest!.results[0]!.seq as number | null) ?? 0,
+        slots: slots!.results as unknown as StoredSlot[],
+      };
+    },
+
     async readSlots(artifactId, afterSeq) {
       const [newest, slots, changes] = await env.DB.batch<Record<string, string | number | null>>([
         env.DB.prepare("SELECT MAX(seq) AS seq FROM state_changes WHERE artifact_id = ?").bind(artifactId),

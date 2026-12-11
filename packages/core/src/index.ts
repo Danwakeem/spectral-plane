@@ -13,6 +13,11 @@ export {
   takeDownArtifact,
   viewArtifact,
   viewImage,
+  viewState,
+  writeState,
+  MAX_GUEST_CHANGES_PER_DAY,
+  MAX_STATE_BODY_BYTES,
+  NO_SUCH_LINK,
   MAX_HTML_BYTES,
   MAX_IMAGE_BYTES,
   MAX_LISTED_VERSIONS,
@@ -25,5 +30,6 @@ export {
 export type * from "./capabilities";
 export { SDK_VERSIONS } from "./sdk";
 export { SHARE_METADATA_EXAMPLE } from "./share-metadata";
+export { STATE_PAGE_EXAMPLE } from "./state-example";
 export { sha256Hex, newLinkId, uuidv7 } from "./ids";
 export type * from "./store";

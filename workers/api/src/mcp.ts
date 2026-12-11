@@ -5,6 +5,7 @@ import {
   readArtifact,
   readState,
   SHARE_METADATA_EXAMPLE,
+  STATE_PAGE_EXAMPLE,
   takeDownArtifact,
   type Result,
 } from "@spectral/core";
@@ -56,7 +57,11 @@ function server(request: Request, env: Env, raw: Request): McpServer {
         "Publish a single-file HTML artifact. Returns its viewUrl once; it cannot be retrieved later. " +
         "The html must have share metadata, for the preview when the link is shared: a non-blank title, " +
         "description, og:title and og:description. Put them in <head>, early in the document. For example:\n" +
-        SHARE_METADATA_EXAMPLE,
+        SHARE_METADATA_EXAMPLE +
+        "\nA page can keep state with set_state: slots you create, which its script reads and changes with " +
+        "fetch on /s/<its link id> (the last part of its own path). Show a value with textContent, never as " +
+        "HTML; treat a failed request as no state. For example:\n" +
+        STATE_PAGE_EXAMPLE,
       inputSchema: advertised({
         title: "1 to 200 characters",
         html: "The complete HTML document, at most 1 MiB of UTF-8",
@@ -200,7 +205,10 @@ function server(request: Request, env: Env, raw: Request): McpServer {
         "you last read for the slot (read_state), or 0 for a new slot: if the slot has changed since you get a " +
         "conflict, and must read it and redo your change. Sending the same call again is safe: it is recorded once. " +
         "The value is stored and never interpreted. A page that shows a value must show it as text (textContent), " +
-        "never as HTML.",
+        "never as HTML. Only you create or remove a slot; the page's guests, through its script, may change the " +
+        "value of a slot you created (at most 200 changes a day), and their changes show as by guest. A page " +
+        "reads and changes its slots like this:\n" +
+        STATE_PAGE_EXAMPLE,
       inputSchema: advertised(
         {
           artifactId: "The id returned by publish_artifact or get_artifact",

@@ -13,7 +13,7 @@ const securityHeaders = (origin) => ({
   "content-security-policy":
     `sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' ${origin}/_sdk/; ` +
     `style-src 'unsafe-inline' ${origin}/_sdk/; img-src data: blob: ${origin}/_sdk/; font-src data: ${origin}/_sdk/; ` +
-    "media-src data: blob:; connect-src 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; " +
+    `media-src data: blob:; connect-src ${origin}/s/; form-action 'none'; frame-src 'none'; worker-src 'none'; ` +
     "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; webrtc 'block'",
   "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff",
