@@ -11,6 +11,13 @@ export const MAX_IMAGE_BYTES = 500_000;
 /** The length of MAX_IMAGE_BYTES in padded base64: anything longer is too large. */
 const MAX_IMAGE_BASE64 = 4 * Math.ceil(MAX_IMAGE_BYTES / 3);
 
+export const MAX_STATE_SLOTS = 100;
+export const MAX_STATE_VALUE_BYTES = 2048;
+export const MAX_STATE_KEY_LENGTH = 64;
+export const MAX_STATE_CHANGES = 1000;
+/** A slot name: lowercase letters, digits, `.`, `_` and `-` (R-0007 §4.1). */
+const STATE_KEY = new RegExp(`^[a-z0-9._-]{1,${MAX_STATE_KEY_LENGTH}}$`);
+
 export type ErrorCode = "unauthorized" | "invalid_request" | "too_large" | "not_found" | "conflict";
 export interface CapabilityError {
   code: ErrorCode;
@@ -50,6 +57,20 @@ export interface TakenDown {
   artifactId: string;
   /** The number of the take-down this request made, or undid. */
   takedownId: number;
+}
+export interface StateSet {
+  artifactId: string;
+  key: string;
+  /** The page's change number of this slot's last change: this request's, or the one it repeats. */
+  seq: number;
+}
+export interface PageState {
+  artifactId: string;
+  /** The page's newest change number; 0 if it has never had a change. */
+  seq: number;
+  slots: { key: string; value: unknown; seq: number; at: string; by: string }[];
+  /** Changes after `afterSeq`, oldest first; a removal has `value: null`. Empty when `afterSeq` is not given. */
+  changes: { seq: number; key: string; value: unknown; at: string; by: string }[];
 }
 export interface AddedImage {
   /** Returned here and nowhere else; only its id's hash is stored. */
@@ -366,6 +387,101 @@ export async function putBackArtifact(input: unknown, ctx: ReviseContext): Promi
         "that is not the latest take-down of this page, so nothing was changed. Run get_artifact to see the latest " +
           "one, and put back that one if you mean to.",
       );
+}
+
+const isCount = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+/**
+ * Creates a slot, changes its value, or removes it (`value: null`) on a page this caller may revise
+ * (R-0007 §4.1). `baseSeq` is the change number the caller last saw for the slot, 0 for a new one:
+ * if the slot has changed since, nothing is written. The same change sent again succeeds and is
+ * recorded once. The value is any JSON value of at most 2,048 bytes, stored and never interpreted.
+ */
+export async function setState(input: unknown, ctx: ReviseContext): Promise<Result<StateSet>> {
+  if (!ctx.principal) return unauthorized();
+  const artifactId = field(input, "artifactId");
+  const key = field(input, "key");
+  const baseSeq = field(input, "baseSeq");
+  if (typeof artifactId !== "string") return fail("invalid_request", "artifactId must be a string");
+  if (typeof key !== "string" || !STATE_KEY.test(key)) {
+    return fail("invalid_request", `key must be 1 to ${MAX_STATE_KEY_LENGTH} characters from a-z, 0-9, ".", "_" and "-"`);
+  }
+  if (!isCount(baseSeq)) {
+    return fail("invalid_request", "baseSeq must be a whole number, 0 or more: the slot's seq as you read it, 0 for a new slot");
+  }
+  if (!(typeof input === "object" && input !== null && Object.hasOwn(input, "value"))) {
+    return fail("invalid_request", "value is required: any JSON value, or null to remove the slot");
+  }
+  const value = (input as { value: unknown }).value;
+  let text: string | null = null;
+  if (value !== null) {
+    try {
+      text = JSON.stringify(value) ?? null;
+    } catch {
+      text = null;
+    }
+    if (text === null) return fail("invalid_request", "value must be a JSON value");
+    if (new TextEncoder().encode(text).byteLength > MAX_STATE_VALUE_BYTES) {
+      return fail("too_large", `value must be at most ${MAX_STATE_VALUE_BYTES} bytes written out as JSON`);
+    }
+  }
+
+  if (!(await actableState(artifactId, ctx))) return noSuchArtifact();
+  const outcome = await ctx.store.changeSlot({
+    artifactId,
+    key,
+    value: text,
+    baseSeq,
+    at: ctx.now.toISOString(),
+    by: ctx.principal.label,
+    maxSlots: MAX_STATE_SLOTS,
+    keepChanges: MAX_STATE_CHANGES,
+  });
+  switch (outcome.kind) {
+    case "done":
+    case "unchanged":
+      return { ok: true, value: { artifactId, key, seq: outcome.seq } };
+    case "conflict":
+      return fail(
+        "conflict",
+        outcome.seq === 0
+          ? `the slot "${key}" does not exist, so baseSeq ${baseSeq} is out of date. Read the state, and send baseSeq 0 to create it.`
+          : `the slot "${key}" is at seq ${outcome.seq}, not ${baseSeq}. Read the state, redo your change on it, and send baseSeq ${outcome.seq}.`,
+      );
+    case "full":
+      return fail("too_large", `a page holds at most ${MAX_STATE_SLOTS} slots`);
+    case "gone":
+      return noSuchArtifact();
+  }
+}
+
+/** The slots of a page, and the changes after `afterSeq` if it is given (R-0007 §4.2). Never behind a flag. */
+export async function readState(input: unknown, ctx: Context): Promise<Result<PageState>> {
+  if (!ctx.principal) return unauthorized();
+  const artifactId = field(input, "artifactId");
+  const afterSeq = field(input, "afterSeq") ?? null;
+  if (typeof artifactId !== "string") return fail("invalid_request", "artifactId must be a string");
+  if (afterSeq !== null && !isCount(afterSeq)) {
+    return fail("invalid_request", "afterSeq must be a whole number, 0 or more, or left out");
+  }
+  const state = ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId) : null;
+  if (!state || !mayActOn(ctx.principal, state.createdBy)) return noSuchArtifact();
+  const read = await ctx.store.readSlots(artifactId, afterSeq);
+  return {
+    ok: true,
+    value: {
+      artifactId,
+      seq: read.seq,
+      slots: read.slots.map((s) => ({ key: s.key, value: JSON.parse(s.value), seq: s.seq, at: s.at, by: s.by })),
+      changes: read.changes.map((c) => ({
+        seq: c.seq,
+        key: c.key,
+        value: c.value === null ? null : JSON.parse(c.value),
+        at: c.at,
+        by: c.by,
+      })),
+    },
+  };
 }
 
 /**

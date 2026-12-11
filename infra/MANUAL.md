@@ -62,7 +62,7 @@ Taking a page down hides it and can be undone; it deletes nothing. For content t
 
 1. **Take the page down** (an agent can, with `take_down_artifact`, or the executive with `scripts/agent-artifact take-down ID`), and note its artifact ID.
 2. In the Cloudflare dashboard, open R2, bucket `spectral-artifacts-prod`, and delete everything under `artifacts/<artifactId>/`. Every version of the page is there.
-3. If the title is private too, replace it in D1, in `artifacts` and in `versions` (both hold titles).
+3. If the title is private too, replace it in D1, in `artifacts` and in `versions` (both hold titles). If the page has state, its slots and changes (R-0007) are in `state_slots` and `state_changes`: they hold values that may be private too, and are deleted with the `artifacts` row (`ON DELETE CASCADE`), or by hand with `DELETE FROM state_slots WHERE artifact_id = '<artifactId>'` and the same on `state_changes`.
 4. **Never put the page back.** It would show an error, not the page.
 
 An old title can be recovered from D1's Time Travel for 7 days on the Free plan (30 on Workers Paid), which is no reason to restore: see the rule above. The pages themselves are not in D1.

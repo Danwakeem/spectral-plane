@@ -55,7 +55,18 @@ describe("one capability core behind HTTP and MCP", () => {
       "add_preview_image",
       "take_down_artifact",
       "put_back_artifact",
+      "set_state",
+      "read_state",
     ]);
+    expect(result.tools[7].inputSchema.properties).toMatchObject({
+      artifactId: { type: "string" },
+      key: { type: "string" },
+      baseSeq: { type: "integer" },
+    });
+    // The value may be any JSON: no type is advertised for it.
+    expect(result.tools[7].inputSchema.properties.value.type).toBeUndefined();
+    expect(result.tools[7].inputSchema.required).toEqual(["artifactId", "key", "value", "baseSeq"]);
+    expect(result.tools[8].inputSchema.required).toEqual(["artifactId"]);
     expect(result.tools[4].inputSchema.required).toEqual(["artifactId", "imageBase64"]);
     expect(result.tools[5].inputSchema.required).toEqual(["artifactId"]);
     expect(result.tools[6].inputSchema.properties).toMatchObject({ takedownId: { type: "integer" } });

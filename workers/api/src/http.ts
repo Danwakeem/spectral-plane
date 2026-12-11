@@ -3,6 +3,7 @@ import {
   publishArtifact,
   putBackArtifact,
   readArtifact,
+  readState,
   takeDownArtifact,
   type CapabilityError,
   type ErrorCode,
@@ -14,6 +15,7 @@ import type { Env } from "./env";
 import { AMBIGUOUS_RECEIPT, isUnambiguousJson } from "./strict-json";
 import { revise } from "./revise";
 import { addImage } from "./images";
+import { changeState } from "./state";
 
 const STATUS: Record<ErrorCode, number> = {
   invalid_request: 400,
@@ -121,6 +123,17 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
     if (!result.ok) return errorResponse(result.error);
     logEvent("image", 201);
     return json(result.value, 201);
+  }
+
+  const [, stated, stateRead] = /^\/v1\/artifacts\/([^/]+)\/state(\/read)?$/.exec(pathname) ?? [];
+  if (request.method === "POST" && stated) {
+    const ctx = await context(request, env);
+    const body = await readInput(request);
+    if (!body) return tooLarge();
+    // The address names the artifact; nothing in the body can name another.
+    const fields = typeof body.input === "object" && body.input !== null ? body.input : {};
+    if (stateRead) return respond(await readState({ ...fields, artifactId: stated }, ctx));
+    return respond(await changeState({ ...fields, artifactId: stated }, ctx, env));
   }
 
   const [, artifactId, version] = /^\/v1\/artifacts\/([^/]+)(?:\/versions\/([^/]+))?$/.exec(pathname) ?? [];

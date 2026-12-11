@@ -18,8 +18,8 @@ beforeAll(async () => {
 });
 afterAll(() => workers?.dispose());
 
-/** Stands in for PostHog: `revise(distinctId)` decides spectral-revise, `images` spectral-preview-images. */
-function posthog(seen = [], revise = () => true, images = () => true) {
+/** Stands in for PostHog: `revise(distinctId)` decides spectral-revise, `images` spectral-preview-images, `state` spectral-state. */
+function posthog(seen = [], revise = () => true, images = () => true, state = () => true) {
   return async (request) => {
     const body = await request.json();
     seen.push({ url: request.url, headers: [...request.headers.keys()].sort(), body });
@@ -27,6 +27,7 @@ function posthog(seen = [], revise = () => true, images = () => true) {
       flags: {
         "spectral-revise": { enabled: revise(body.distinct_id) },
         "spectral-preview-images": { enabled: images(body.distinct_id) },
+        "spectral-state": { enabled: state(body.distinct_id) },
       },
       errorsWhileComputingFlags: false,
     });
@@ -156,6 +157,9 @@ describe("scripts/smoke", () => {
       "smoke: ok: take-down: view the link: 404 as an unknown link, header set",
       "smoke: ok: take-down: view after put-back: 200, published bytes, header set",
       "smoke: ok: image: view: 200, the bytes added, image/png, header set",
+      "smoke: ok: state: read over MCP: the same answer as over HTTP",
+      "smoke: ok: state: conflict",
+      "smoke: ok: state: read after",
       "smoke: PASS",
     ]) {
       expect(output.split("\n")).toContain(line);
@@ -176,6 +180,9 @@ describe("scripts/smoke", () => {
     ["a failing update", (r, q) => q.method === "POST" && q.url.endsWith("/versions") && (r.status = 500), "revise: update: status 500"],
     ["no take-down route", (r, q) => q.url.endsWith("/take-down") && (r.status = 404), "take-down: status 404"],
     ["a failing image add", (r, q) => q.url.endsWith("/images") && (r.status = 500), "image: add: status 500"],
+    ["a failing state change", (r, q) => q.method === "POST" && q.url.endsWith("/state") && (r.status = 500), "state: create: status 500"],
+    ["a state change that is not refused from an old number", (r, q) => q.url.endsWith("/state") && r.status === 409 && Object.assign(r, { status: 200 }), "state: conflict: status 200"],
+    ["a state read that forgets a change", (r, q) => q.url.endsWith("/state/read") && r.body.includes('"changes":[{') && (r.body = r.body.replace('"seq":3', '"seq":2')), "state: read after: unexpected response body"],
   ])("fails on an API with %s, without leaking secrets", async (_name, mutate, message) => {
     await expectFailure({ api: mutate }, message);
   });
@@ -306,13 +313,15 @@ describe("scripts/smoke when deployed", () => {
 // A feature that is switched off is reported, not failed: a stale run must not
 // look like a checked one.
 describe("scripts/smoke with a feature switched off", () => {
-  it.concurrent("says what it did not check, and passes, when updating and images are off", async () => {
-    await withWorker(posthog([], () => false, () => false), async (urls) => {
+  it.concurrent("says what it did not check, and passes, when updating, images and state are off", async () => {
+    await withWorker(posthog([], () => false, () => false, () => false), async (urls) => {
       const { code, output } = await smoke(urls);
       expect(output).toContain("smoke: revise: OFF, not checked");
       expect(output).toContain("smoke: image: OFF, not checked");
+      expect(output).toContain("smoke: state: OFF, not checked");
       expect(output).not.toContain("smoke: ok: revise:");
       expect(output).not.toContain("smoke: ok: image:");
+      expect(output).not.toContain("smoke: ok: state:");
       expect(output).toContain("smoke: PASS");
       expect(code).toBe(0);
     });
