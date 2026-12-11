@@ -33,6 +33,7 @@ aps: [AP-009, AP-002, AP-008, AP-012, AP-017, AP-024, AP-025]
 | 6.8 | T-0033 (R-0005 Task B): `reviseArtifact` adds a version or restores one, behind `spectral-revise` (§1.1, §1.2), new versions get random file names (§1.3), and the smoke updates its own page (§3.4). |
 | 6.9 | T-0034: the flag lookup's timeout is 1,000 ms and a lookup without a complete answer is logged by reason (§3.5); the smoke sends a "switched off" update step again (§3.4). |
 | 6.10 | T-0040 (R-0005 Task E): preview images, added behind `spectral-preview-images` and served by the viewer at `/i/<imageId>` (§1.1, §1.4), and the smoke checks one on its own page (§3.4). |
+| 6.11 | T-0043: the API treats a request carrying `Origin` or `Sec-Fetch-Site` as keyless, because a session's network may add a publish key to a web page's requests; G1's assumption that browsers never attach a key is now enforced (§1.5), and the smoke checks it. |
 
 ## 0. Summary
 

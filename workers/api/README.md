@@ -19,7 +19,7 @@ npm test        # Worker tests in local workerd, and scripts/smoke against the W
 
 ## Publish API
 
-The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools; MCP `initialize` and `tools/list` do not. `/healthz` needs no key. Send a descriptive `User-Agent`: Cloudflare's Browser Integrity Check rejects some library defaults with error 1010 before the Worker runs.
+The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools; MCP `initialize` and `tools/list` do not. A request that carries an `Origin` or a `Sec-Fetch-Site` header is answered as if it had no key (`401 unauthorized`, or the same `isError` result over MCP), whatever key it holds: browsers add those headers themselves and a page cannot remove them, and the network may add a key to a page's requests. `curl`, Node and MCP clients send neither. One check in `src/context.ts` covers both adapters, and it is not behind a flag. `/healthz` needs no key. Send a descriptive `User-Agent`: Cloudflare's Browser Integrity Check rejects some library defaults with error 1010 before the Worker runs.
 
 | Route | Body | Success |
 | --- | --- | --- |

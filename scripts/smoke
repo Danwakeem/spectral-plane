@@ -328,6 +328,11 @@ request "HTTP publish without a key" no /v1/artifacts "${json[@]}" -X POST --dat
 want "HTTP publish without a key" 401
 echo "smoke: ok: HTTP publish without a key is 401"
 
+# A request made by a web page is refused as keyless even with a valid key (T-0043).
+request "HTTP lookup from a web page" yes /v1/artifacts/lookup "${json[@]}" -H 'Origin: https://example.invalid' -X POST --data "$by_link"
+want "HTTP lookup from a web page" 401
+check "HTTP lookup from a web page is refused as keyless" '.error.code == "unauthorized"'
+
 request "MCP publish without a key" no /mcp "${mcp[@]}" --data "$mcp_publish"
 want "MCP publish without a key" 200
 mcp_body
