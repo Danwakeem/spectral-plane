@@ -715,7 +715,7 @@ says "state remove" 0 "state: wish.1 removed, seq 5"
 if [ "$(jq -c . "$TMP/sent")" = '{"key":"wish.1","value":null,"baseSeq":4}' ]; then ok; else bad "state remove body: $(cat "$TMP/sent")"; fi
 
 # refused: nothing was written, with the API's own message
-STUB_STATUS=409 STUB_BODY=$(api_error conflict 'the slot "wish.1" is at seq 4, not 2.') run state "$ID" set wish.1 --base 2 '1'
+STUB_STATUS=409 STUB_BODY=$(api_error conflict 'the slot \"wish.1\" is at seq 4, not 2.') run state "$ID" set wish.1 --base 2 '1'
 says "state set: conflict" 1 'agent-artifact: not changed (HTTP 409): conflict: the slot "wish.1" is at seq 4, not 2.'
 sent_once "state set: conflict"
 STUB_STATUS=404 STUB_BODY=$(api_error not_found "page state is switched off right now") run state "$ID" remove wish.1 --base 4
@@ -731,7 +731,7 @@ assert_run "state remove: timeout" 3 "the outcome is unknown"
 for body in '' 'not json' '{}' "${STATE_SET%\}},\"extra\":1}" '{"artifactId":"'$ID'","key":"other","seq":5}' '{"artifactId":"'$OTHER_ID'","key":"wish.1","seq":5}' \
   '{"artifactId":"'$ID'","key":"wish.1","seq":"5"}' '{"artifactId":"'$ID'","key":"wish.1","seq":5.0}' '{"artifactId":"'$ID'","key":"wish.1","seq":0}'; do
   STUB_BODY=$body run state "$ID" set wish.1 --base 4 '1'
-  assert_run "state set: bad answer '${body:0:40}'" 3 "without a usable answer"
+  assert_run "state set: bad answer '${body:0:40}'" 3 "the API answered HTTP 200 with"
   no_stdout "state set: bad answer '${body:0:40}'"
 done
 for edit in '.seq = "4"' '.slots[0].by = "a b"' '.slots[0].key = "A"' '.slots[0].seq = 0' 'del(.slots[0].at)' '.extra = 1' '.artifactId = "'$OTHER_ID'"' '.changes = {}'; do

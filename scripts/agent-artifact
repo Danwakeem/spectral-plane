@@ -146,7 +146,8 @@ case $command in
           [ $# -eq 5 ] && [ "$3" = --base ] || usage_error
           is_seq "$4" || usage_error
           state_op=set skey=$2 base=$4 svalue=$5
-          jq -n --argjson value "$svalue" '$value' >/dev/null 2>&1 || usage_error
+          # on stdin, not as an argument: the value is not yet known to be free of the key
+          [ "$(printf '%s' "$svalue" | jq -s 'length == 1' 2>/dev/null)" = true ] || usage_error
           ;;
         remove)
           [ $# -eq 4 ] && [ "$3" = --base ] || usage_error
