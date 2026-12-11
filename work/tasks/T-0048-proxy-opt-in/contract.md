@@ -1,7 +1,7 @@
 ---
 id: T-0048
 title: Let the artifact scripts use a session's proxy when asked to
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
