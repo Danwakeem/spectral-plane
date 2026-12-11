@@ -2,9 +2,73 @@
 task: T-0050
 reviewer: reviewer
 model: claude-opus-5-5
-reviewed_head: 0c5a3af2e3fc8052343737a38583a95f49b1470f
-verdict: fail
+reviewed_head: ca4262e9dfa6c5fc22c6c51f0d6db572a7e56d0e
+verdict: pass-with-notes
 ---
+
+# Round 2 (head `ca4262e9dfa6c5fc22c6c51f0d6db572a7e56d0e`)
+
+`git rev-parse HEAD` -> `ca4262e9dfa6c5fc22c6c51f0d6db572a7e56d0e`; `git status --short` was empty before I edited this file. `git diff 0c5a3af ca4262e --stat`: only files in `work/tasks/T-0050-wish-list/`: `check.mjs` (+22/−13), `contract.md` (+3, a "## Changes" note by the executive: a take sends `{"taken": true, "mark": <random hex per page load>}`, review rounds 2), `result.md` (round-2 notes), `verification.md` (my round-1 file, committed unchanged), `wishlist.html` (+3/−1: `overflow-wrap: anywhere` on `li`, a `mark` of 8 bytes from `crypto.getRandomValues` made once per load, and the take's value `taken ? { taken: true, mark } : { taken: false }`).
+
+## Criteria (round 2)
+
+```
+cd work/tasks/T-0050-wish-list && NODE_PATH=$(npm root -g) node check.mjs
+  -> 12 PASS lines, incl. "take: … slot holds {taken:true} and a 16-hex mark",
+     "conflict: second guest sees the message and the list refreshed (struck through, no button)",
+     "failed write (500, plain-text 404, 413): says so and the list is unchanged"; exit 0
+./build gifts.json >/dev/null      -> gift.1 … gift.5, each {"taken":false}; exit 0
+shellcheck build                    -> no output, exit 0
+scripts/work-check lint             -> work-check: 46 task(s) ok
+grep -nE "setTimeout|setInterval|requestAnimationFrame|innerHTML|outerHTML|insertAdjacentHTML|document\.write|localStorage|sessionStorage|indexedDB|cookie" wishlist.html
+                                    -> no match (exit 1)
+```
+
+1. Builder: **met** (unchanged since round 1; template change is CSS and script only).
+2. Chromium check: **met.** The mock now follows the real store's order (`check.mjs:47-49`: missing -> 404, equal value -> 200 with the held `seq`, stale `baseSeq` -> 409), which is `workers/api/src/store.ts:333-335`. The conflict step passes against it. The mock is now faithful on every point I listed in round 1; taken-down (plain-text 404) and the daily limit (413) are covered in the failed-write step.
+3. No timer, no storage, no `innerHTML` of outside values: **met** (grep above). The owner path is unchanged and still reads no state.
+4. `scripts/work-check lint`: **met.**
+5. After merge; not reviewed.
+
+### My own real-rule probe
+
+`/tmp/spectral-plane/T-0050/round2.3dKgMi/probe.mjs`: my own mock written from `changeSlotAsGuest` (not the worker's), the real CSP, the built page. It records every real change.
+
+```
+1 B after stale take: "…blue kettle…\n\nTaken\n\nSomeone just took this one" class=taken
+1 B buttons on gift: 0 slot keeps A mark: true mark c82d45156dd2f943
+1 B after reload: "…blue kettle…\n\nTaken" class=taken
+2 A after double tap: "…<b>&\"x…\n\nMarked as taken\n\nNot any more" class=taken
+2 changes recorded: 1
+3a after failed send: "Test gift: garden gloves\nI'm getting this" class=null
+3a after retry: "Test gift: garden gloves\n\nMarked as taken\n\nNot any more" class=taken
+3b after lost answer + retry: "…a good book…\n\nMarked as taken\n\nNot any more" class=taken
+3b extra changes from retry: 0 status: ""
+4 D after A took and gave back: "…blue kettle…\n\nI'm getting this\n\nSomeone just took this one" class=null
+errors: []
+exit 0
+```
+
+- **Round-1 blocking issue fixed.** Guest B's stale take is a real 409; B sees "Someone just took this one", the gift struck through, and no button, so B cannot free A's gift (also not after a reload). The slot keeps A's mark.
+- **A guest's own double tap** (two clicks before any answer) records one change and ends on "Marked as taken" with "Not any more", with no conflict message: the second request carries the same mark, so the store answers it 200 unchanged.
+- **Retry:** a send that never reached the store says "Could not save that…" and leaves the gift as it was; tapping again takes it. A send the store recorded but whose answer was lost, then retried with the old `baseSeq`, answers 200 (same mark), records nothing more, and ends on "Marked as taken" with the status line cleared.
+- No page errors; `crypto.getRandomValues` works under the viewer's sandboxed CSP.
+
+### Does the take step assert the mark?
+
+No. The take step's label (`check.mjs:90`) says "slot holds {taken:true} and a 16-hex mark", but its assertion (`:91`) checks only `taken === true` and the "Not any more" button. The mark is asserted one step later, in the conflict step (`:97`, `/^[0-9a-f]{16}$/.test(slots["gift.1"].value.mark)`), after B's 409, so it is proven by the run, but the label claims a check the line doesn't make. Not blocking (suggestion below).
+
+## Blocking issues (round 2)
+
+None.
+
+## Suggestions (round 2)
+
+- Move the mark test from the conflict step into the take step's assertion (`check.mjs:91`), so the line checks what it prints.
+- Any 409 says "Someone just took this one", also when the gift is free again: probe case 4 (guest D loaded, A took and gave the gift back, D taps) shows "I'm getting this" next to "Someone just took this one". Harmless (D can tap again), but the message could be shown only when the re-read gift is taken, or say "Someone just changed this one".
+- Round-1 suggestions still open: gift text containing `/_sdk/` or `@ui-sdk/web` would make publishing refuse the page. The long-name overflow is fixed (`li { overflow-wrap: anywhere; }`).
+
+# Round 1 (head `0c5a3af2e3fc8052343737a38583a95f49b1470f`, verdict `fail`)
 
 ## Criteria
 
