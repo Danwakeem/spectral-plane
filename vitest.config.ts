@@ -37,7 +37,7 @@ export default defineConfig({
         test: { name: "workers", include: ["workers/api/test/**/*.test.ts"] },
       },
       // Runs scripts/smoke against the bundled Worker served by Miniflare.
-      // Most of its tests run concurrently, beside the shell suites in ci-local, so
+      // Most of its tests run concurrently, so
       // each may take much longer than alone. Tests that measure time, or have a short stale budget, run alone.
       { test: { name: "smoke", environment: "node", include: ["workers/*/smoke-test/**/*.test.mjs"], testTimeout: 30_000 } },
       // spectral-view and spectral-api together, joined by the real service binding.

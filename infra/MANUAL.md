@@ -252,7 +252,7 @@ There are exactly these two environments.
 - **Change:** repository Settings > Environments. Secrets: `gh secret set <NAME> --env <environment>`. A new secret name must also be used by that environment's workflow (and its guard), or the drift check reports it.
 - **Never delete an environment** to reset it: its secrets and branch rule go with it, and a job that names a missing environment creates an unprotected one.
 
-**Drift check** (needs the network, so it is on demand and not part of `ci-local`):
+**Drift check** (needs the network, so it is on demand and not part of CI):
 
 ```sh
 scripts/infra-drift-github   # agents and founder; no credential
