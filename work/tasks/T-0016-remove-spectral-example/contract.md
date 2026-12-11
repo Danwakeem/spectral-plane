@@ -1,10 +1,10 @@
 ---
 id: T-0016
 title: Remove the spectral-example flag and its gated behaviour
-status: proposed
+status: in-progress
 objective: INIT-003
 assignee: worker
-reviewer: reviewer
+reviewer: none
 aps: [AP-017, AP-024]
 ---
 
@@ -38,4 +38,4 @@ Every flag has a task that removes it (R-0003 §3.5 lifecycle; §7 Task E criter
 About 40 tool steps.
 
 ## Changes
-none
+- 2026-12-11 (executive, before work started): started at the founder's request. The dependency is met: `spectral-revise` and `spectral-preview-images` cover the flag path in production, and both stay (the founder dropped Task F on 2026-12-11). `reviewer: none` per FDN-034: this removes a demonstration flag and adds no feature; it merges on green CI. `/healthz` keeps `status` and `version`. In a cloud session `scripts/agent-flags` has no key, so the executive deletes the flag in PostHog after the deploy (criterion 3) and records it in the executive log.
