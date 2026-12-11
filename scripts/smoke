@@ -775,6 +775,7 @@ state_read() {
 }
 
 revise state_set "state: create" '{"key":"smoke","value":{"n":1,"text":"é"},"baseSeq":0}'
+state_off=$off
 if [ "$off" = yes ]; then
   attempt_note=''
   echo "smoke: state: OFF, not checked"
@@ -912,6 +913,61 @@ else
   want "state: put-back" 200
   guest_view "state: after put-back"
   check "state: after put-back" '.seq == 6 and .slots.guest.seq == 6'
+fi
+
+# --- waiting for a change of state, over MCP (R-0008 Task W2) ---
+# wait_for_state is behind the flag spectral-wait. While it is off the tool says "waiting is switched
+# off right now", and this step is skipped with a note. Once the tool has answered, every later step
+# must pass. It needs a page whose state may be changed, so it runs only where state is on.
+if [ "$state_off" = no ]; then
+  # wait_mcp LABEL METHOD NAME PARAMS TASKS(yes|no): one request of the 2026-07-28 revision, as Claude
+  # Code sends it. TASKS says whether the caller offers tasks. The answer is left in $tmp/mcp.
+  wait_mcp() {
+    local capabilities='{}'
+    [ "$5" = no ] || capabilities='{"extensions":{"io.modelcontextprotocol/tasks":{}}}'
+    request "$1" yes /mcp "${mcp[@]}" -H 'MCP-Protocol-Version: 2026-07-28' -H "Mcp-Method: $2" -H "Mcp-Name: $3" \
+      --data "$(jq -cn --arg method "$2" --argjson params "$4" --argjson capabilities "$capabilities" \
+        '{jsonrpc: "2.0", id: 1, method: $method, params: ($params + {_meta: {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientInfo": {name: "smoke", version: "1"},
+          "io.modelcontextprotocol/clientCapabilities": $capabilities}})}')"
+    want "$1" 200
+    mcp_body
+  }
+  # wait_start: the first call, offering tasks. Sets $off if waiting is switched off.
+  wait_start() {
+    wait_mcp "wait: start" tools/call wait_for_state "{\"name\":\"wait_for_state\",\"arguments\":{\"artifactId\":\"$mcp_id\",\"afterSeq\":$wait_seq}}" yes
+    off=no
+    jq -e '.result.isError == true and .result.structuredContent.error.message == "waiting is switched off right now"' \
+      "$tmp/mcp" >/dev/null 2>&1 && off=yes
+    return 0
+  }
+  state_read "wait: read the number"
+  wait_seq=$(jq -r .seq "$tmp/body")
+  [[ $wait_seq =~ ^[0-9]{1,15}$ ]] || die "wait: no change number"
+  revise wait_start "wait: start"
+  if [ "$off" = yes ]; then
+    attempt_note=''
+    echo "smoke: wait: OFF, not checked"
+  else
+    check "wait: start" '.result.resultType == "task" and .result.status == "working" and .result.pollIntervalMs == 30000 and
+      (.result.taskId | type == "string" and length < 128)' "$tmp/mcp"
+    wait_task=$(jq -r .result.taskId "$tmp/mcp")
+    wait_wanted="{\"taskId\":\"$wait_task\"}"
+    wait_mcp "wait: check, nothing new" tasks/get "$wait_task" "$wait_wanted" yes
+    check "wait: check, nothing new" '.result.status == "working" and (.result | has("result") | not)' "$tmp/mcp"
+    # A caller that does not offer tasks gets an answer at once, with no changes.
+    wait_mcp "wait: without tasks" tools/call wait_for_state "{\"name\":\"wait_for_state\",\"arguments\":{\"artifactId\":\"$mcp_id\",\"afterSeq\":$wait_seq}}" no
+    check "wait: without tasks" ".result.isError == false and .result.structuredContent.seq == $wait_seq and .result.structuredContent.changes == []" "$tmp/mcp"
+    state_set "wait: change" '{"key":"wait","value":{"n":1},"baseSeq":0}'
+    want "wait: change" 200
+    wait_mcp "wait: check, changed" tasks/get "$wait_task" "$wait_wanted" yes
+    check "wait: check, changed" ".result.status == \"completed\" and .result.result.isError == false and
+      (.result.result.structuredContent.changes | map([.seq, .key, .value]) == [[$wait_seq + 1, \"wait\", {n: 1}]])" "$tmp/mcp"
+    # With the change already there, the call answers at once, with it.
+    wait_mcp "wait: changed already" tools/call wait_for_state "{\"name\":\"wait_for_state\",\"arguments\":{\"artifactId\":\"$mcp_id\",\"afterSeq\":$wait_seq}}" yes
+    check "wait: changed already" ".result.resultType == \"complete\" and (.result.structuredContent.changes | length) == 1" "$tmp/mcp"
+  fi
 fi
 
 echo "smoke: PASS"
