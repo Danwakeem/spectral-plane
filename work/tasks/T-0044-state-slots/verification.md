@@ -2,7 +2,7 @@
 task: T-0044
 reviewer: reviewer
 model: claude-opus-5-5
-reviewed_head: 10323cf1453f334ef8449712ac848fac8b143242
+reviewed_head: 735876830bc07273d1a0b036a3d6abab07fd9e32
 verdict: pass-with-notes
 ---
 
@@ -101,3 +101,21 @@ shellcheck scripts/agent-artifact scripts/agent-artifact.test.sh
 The case "state set: the key as the value" (test lines 745-746) passes. It exits 1 with "contains the publish key".
 
 **Verdict (round 2): pass-with-notes, unchanged.** The commit blocks nothing. The round 1 precondition still applies: `work-check` must be green on CI for this head before merging.
+
+## Round 3 (CI workflow fix)
+
+Scope: only `git diff 10323cf..HEAD -- .github/workflows/work-check.yml` (commits `de25368` and `7358768`; head `735876830bc07273d1a0b036a3d6abab07fd9e32`). I ran stand-in commands in a scratch directory, with each step's body saved as a script file and run with `bash --noprofile --norc -eo pipefail FILE`, as GitHub Actions runs it.
+
+**(a) The start step records the result in both cases.** A stand-in suite that exits 0 wrote status `0`, and one that exits 3 wrote status `3`. The step itself exited 0 both times. The old form, `(cmd; echo $? >status) &` under `bash -e`, wrote no status file when the stand-in failed. That is the cause of the stall, reproduced.
+
+**(b) The collecting step can't loop forever.** I extracted its body from the workflow and changed only the limit from 480 to 3. Status `0` gave exit 0, status `3` gave exit 3, and no status file gave exit 1 after about 3 s. The log is printed first in all three cases, and with no status the process list follows it. An empty status file, which needs a read between file creation and the write, gives `exit ""`, which is exit 2. That still fails. The limit is 480 s inside the job's 15-minute `timeout-minutes`.
+
+**(c) `env --default-signal=INT` is valid.** `env --version` says GNU coreutils 9.4, the version on ubuntu-24.04. `env --help` lists `--default-signal[=SIG]`. When the parent ignores INT (`trap '' INT`), a child shows `SigIgn: …0002`. Run through `env --default-signal=INT`, it shows `SigIgn: 0`. Only INT's handling changes. The arguments, environment, stdout/stderr redirection and exit status pass through unchanged. I didn't reproduce the runner's ignored INT here (a background job here doesn't ignore it), so the fix for the two INT tests is shown by the mechanism, not by a runner run.
+
+**(d) The YAML parses.** `ruby -ryaml -e 'YAML.parse_stream(File.read(ARGV[0]))' .github/workflows/work-check.yml` exits 0.
+
+**(e) No check is weaker.** A failing suite now makes the job fail with the suite's own status. Before this fix it hung until the job's time limit. A hung suite fails with exit 1. The `if: always() && steps.scripts.conclusion == 'success'` condition is unchanged.
+
+Suggestion, not blocking: write the status to a temporary name and `mv` it into place, so the collecting step never reads an empty file. Today that case fails safely.
+
+**Verdict (round 3): pass-with-notes, unchanged.** Nothing blocks. The precondition still applies: `work-check` must be green on CI for this head (it shows the two INT tests passing on the runner) before merging.
