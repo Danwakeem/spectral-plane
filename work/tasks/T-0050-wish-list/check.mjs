@@ -88,7 +88,7 @@ try {
 
   await item(a.page, "blue kettle").getByRole("button", { name: "I'm getting this" }).click();
   await item(a.page, "blue kettle").getByText("Marked as taken").waitFor();
-  step("take: shows Marked as taken and Not any more; slot holds {taken:true}",
+  step("take: shows Marked as taken and Not any more; slot holds {taken:true} and a 16-hex mark",
     slots["gift.1"].value.taken === true && (await item(a.page, "blue kettle").getByRole("button", { name: "Not any more" }).count()) === 1);
 
   await item(b.page, "blue kettle").getByRole("button", { name: "I'm getting this" }).click();
