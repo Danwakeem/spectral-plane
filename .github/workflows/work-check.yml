@@ -48,7 +48,13 @@ jobs:
       - name: Start the tests of the scripts that changed
         id: scripts
         run: |
-          (scripts/test-scripts HEAD^1 >"$RUNNER_TEMP/scripts.log" 2>&1; echo $? >"$RUNNER_TEMP/scripts.status") &
+          # The result is recorded even when a suite fails (this step runs under bash -e). The
+          # interrupt signal is ignored here, and a suite tests what its script does on one.
+          (
+            status=0
+            env --default-signal=INT scripts/test-scripts HEAD^1 >"$RUNNER_TEMP/scripts.log" 2>&1 || status=$?
+            echo "$status" >"$RUNNER_TEMP/scripts.status"
+          ) &
 
       - name: Shellcheck
         run: shellcheck scripts/*
