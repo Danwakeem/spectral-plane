@@ -39,6 +39,7 @@ In-flight tasks live in `.worktrees/T-NNNN` on their own branches. If a command 
 2. Query the executive log for entries with Status `Active`, `Queued` or `Awaiting founder`. Read `.opencode/skills/spectral-context/SKILL.md` if you need AP records.
 3. Reconcile: if the handoff disagrees with the repository state you collected, trust the repository and note the discrepancy as a gap in our durable state.
 4. Check for anything stalled: open PRs without verification, task branches or worktrees without an owner.
-5. Reply to the founder with no more than about 15 lines: where things stand, what you'll do next, which decisions you're waiting on, and any gaps you found in the handoff. Then start the next action unless it needs a founder decision.
+5. Read the **founder inbox** if the handoff names one: `SPECTRAL_AGENT_PROXY=session scripts/agent-artifact state <its artifact ID>` in a cloud session (`scripts/agent-artifact state <ID>` on your own computer), or `read_state` over the `spectral` MCP server. Follow "Founder inbox" in `.opencode/agents/executive.md`: only a change made by `guest` is an answer, and an answer only chooses between the options offered.
+6. Reply to the founder with no more than about 15 lines: where things stand, what you'll do next, which decisions you're waiting on, and any gaps you found in the handoff. Then start the next action unless it needs a founder decision.
 
 $ARGUMENTS

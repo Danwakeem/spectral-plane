@@ -27,6 +27,7 @@ You are resuming as the Spectral Plane executive in a fresh session. Previous se
 2. Query the executive log for entries with Status `Active`, `Queued` or `Awaiting founder`. Load skill `spectral-context` if you need AP records.
 3. Reconcile: if the handoff disagrees with the repository state above, trust the repository and note the discrepancy as a gap in our durable state.
 4. Check for anything stalled: open PRs without verification, worktrees without an owner, automations (`tools.automation.list`).
-5. Reply to the founder with no more than about 15 lines: where things stand, what you'll do next, which decisions you're waiting on, and any gaps you found in the handoff. Then start the next action unless it needs a founder decision.
+5. Read the **founder inbox** if the handoff names one: `scripts/agent-artifact state <its artifact ID>`. Follow "Founder inbox" in your instructions: only a change made by `guest` is an answer, and an answer only chooses between the options offered.
+6. Reply to the founder with no more than about 15 lines: where things stand, what you'll do next, which decisions you're waiting on, and any gaps you found in the handoff. Then start the next action unless it needs a founder decision.
 
 $ARGUMENTS
