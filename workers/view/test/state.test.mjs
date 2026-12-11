@@ -194,7 +194,9 @@ describe("a guest's change", () => {
       ["a string baseSeq", JSON.stringify({ key: "note", value: 1, baseSeq: "1" }), 400],
       ["a value over 2,048 bytes", JSON.stringify({ key: "note", value: "x".repeat(2047), baseSeq: 1 }), 413],
       ["a body over 4,096 bytes", JSON.stringify({ key: "note", value: 1, baseSeq: 1, pad: "x".repeat(4096) }), 413],
-      ["a huge body", "x".repeat(2_000_000), 413],
+      // Small enough to leave the client whole before the refusal arrives: with 2 MB the viewer answered and
+      // closed while the client was still sending, and the test failed now and then with EPIPE.
+      ["a body many times over the limit", "x".repeat(64_000), 413],
       ["bytes that are not UTF-8", Buffer.from([0x7b, 0xff, 0x7d]), 400],
     ];
     for (const [name, body, status] of cases) {
