@@ -1,7 +1,7 @@
 ---
 id: T-0042
 title: Design shared state for a page, serving the founder action inbox and the wish list
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: architect
 reviewer: reviewer
