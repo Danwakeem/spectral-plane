@@ -1,0 +1,7 @@
+[
+  {"name": "Test gift: blue kettle", "note": "Any shade of blue", "link": "https://example.com/kettle"},
+  {"name": "Test gift: <b>&\"x", "note": "Name made to break naive HTML"},
+  {"name": "Test gift: garden gloves", "link": "http://example.com/not-https"},
+  {"name": "Test gift: board game"},
+  {"name": "Test gift: a good book", "note": "Surprise me"}
+]

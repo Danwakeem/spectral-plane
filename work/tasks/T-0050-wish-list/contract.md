@@ -1,7 +1,7 @@
 ---
 id: T-0050
 title: A wish list page that keeps what is taken, to prove shared state with two people
-status: ready
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
