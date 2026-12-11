@@ -52,7 +52,7 @@ Both fail rather than fall back to another identity. The founder's own `git` and
 
 ### Outage procedure
 
-(FDN-005, amended 2026-12-02.) `main` requires the check `work-check (ubuntu-latest)` (Linux only since FDN-008). Push-triggered runs on the PR head satisfy it, so a broken `pull_request` trigger alone doesn't block a merge.
+(FDN-005, amended 2026-12-02.) `main` requires the check `work-check (ubuntu-latest)` (Linux only since FDN-008). The `pull_request` run on the PR provides it; a branch with no PR gets no run.
 
 If no passing required checks appear for the PR head within 15 minutes, or githubstatus.com reports Actions as not operational:
 
@@ -64,7 +64,7 @@ Agents never use `--admin`. Never treat a local pass as overriding a failed GitH
 Rules:
 - In a PR, assignees may change only the `status:` line of an existing `contract.md`. Scope changes go back to the executive.
 - Never use `--admin`, force-push, or merge a PR with failing or pending checks (if runs never appear, see Outage procedure).
-- "Green" means every CI check on the PR passes (see CI below), including both required checks, in addition to the task's own test commands. Push and `pull_request` runs both include `contract-diff`.
+- "Green" means every CI check on the PR passes (see CI below), including both required checks, in addition to the task's own test commands.
 
 ### Review gate
 
@@ -126,10 +126,10 @@ The test suite's final count is a number of checks (assertions), not of test cas
 
 ## CI
 
-`scripts/ci-local` is the single definition of the checks. `.github/workflows/work-check.yml` runs `scripts/ci-local --no-merge` on every push and pull request, on `ubuntu-latest` only (FDN-008). The check name `work-check (ubuntu-latest)` is required on `main`: renaming the job or matrix blocks every merge. Steps:
+`scripts/ci-local` is the single definition of the checks. `.github/workflows/work-check.yml` runs `scripts/ci-local --no-merge` on every pull request and on every push to `main`, on `ubuntu-latest` only (FDN-008). The check name `work-check (ubuntu-latest)` is required on `main`: renaming the job or matrix blocks every merge. Steps:
 
 1. `work-check lint` under the default bash.
-2. Every `scripts/*.test.sh` under the default bash.
+2. The `scripts/*.test.sh` suites the change touches, under the default bash. A suite runs when its script, the suite itself or a file its script reads changed since the base (the same base as step 5); `shadowing.test.sh` runs when anything under `scripts/` changed. The rest are listed as not run. `CI_LOCAL_ALL_SUITES=1` runs every suite, as does a run with no base.
 3. Lint and tests under `/bin/bash` 3.x: opt-in with `CI_LOCAL_BASH32=1` (macOS only), otherwise reported as N/A.
 4. `shellcheck scripts/*` (a missing shellcheck is a failure).
 5. `work-check contract-diff` against the base. With `--no-merge` the base follows the context: `HEAD^1` for `pull_request` and for `main` (the previous `main`); the merge-base with `origin/main` for any other branch (CI checks out full history for this). The context comes from `GITHUB_EVENT_NAME` and `GITHUB_REF_NAME`, else the checked-out branch; `--context pull_request|main|branch` overrides it.

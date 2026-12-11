@@ -17,6 +17,44 @@ Spectral Plane is a personal software platform for durable, agent-agnostic AI ar
 
 Reference principles by AP ID (e.g. "per AP-017"). Your task contract quotes the APs relevant to your task; fetch others from Notion only when you need them.
 
+## What matters now
+
+Stage: one user (the founder), no outside users, a $15 monthly budget. Judge work, and review it, against this stage.
+
+- **Matters:** the feature in the contract works end to end, for real; nothing that worked before breaks; the three security boundaries hold: publish keys, take-down, and what the public viewer serves.
+- **Doesn't block yet:** protocol edge cases no real client sends, hypothetical scale, hardening of our own tooling, and tests of tests. Note them as suggestions and move on.
+- A review finding blocks only if an acceptance criterion fails when the feature is used the way a person or agent would use it, if existing behaviour breaks, or if one of the three boundaries is open. Everything else is a suggestion and never needs another round.
+
+## Code map
+
+Read this before the long documents. `workers/api/README.md` and `workers/view/README.md` are the reference; `docs/research/` is history and design reasoning, read only the section a contract names.
+
+| Where | What |
+| --- | --- |
+| `packages/core/src/capabilities.ts` | Every capability (`publishArtifact`, `getArtifact`, `readArtifact`, `reviseArtifact`, `takeDownArtifact`, `putBackArtifact`, `addPreviewImage`, `viewArtifact`, `viewImage`). The only place that validates input and authorizes callers (AP-009). Returns `Result<T>`; no HTTP or MCP types. |
+| `packages/core/src/store.ts` | The storage interface the capabilities use. |
+| `workers/api/src/store.ts` | That interface on D1 (rows) and R2 (files). Schema: `workers/api/migrations/` (add-only, applied before the code deploys). |
+| `workers/api/src/http.ts`, `mcp.ts` | Thin adapters: parse, call the capability, map the `Result` to a response. Both must answer the same way. |
+| `workers/api/src/flags.ts` | PostHog feature flags, failing closed. Manage flags with `scripts/agent-flags`. |
+| `workers/api/src/view.ts` | The RPC entrypoint the viewer calls. |
+| `workers/view/src/index.ts` | `speck.page`: serves `/a/<linkId>`, `/i/<imageId>`, `/_sdk/…` and `robots.txt` with a fixed security header set. No storage of its own. |
+| `scripts/smoke` | The post-deploy check of production, run by `deploy.yml`. A failure rolls the deploy back. |
+| `infra/` | OpenTofu, applied only by CI. |
+
+To add a capability: write it in `capabilities.ts` (and the store, plus a migration if it needs one), export it from `packages/core/src/index.ts`, add the HTTP route and the MCP tool, add a step to `scripts/smoke`, and document it in `workers/api/README.md`.
+
+Where tests go, and how to run only what you touched:
+
+| Change | Test | Run |
+| --- | --- | --- |
+| A capability or adapter | `workers/api/test/*.test.ts` (in workerd) | `npx vitest run --project workers` |
+| What the viewer serves | `workers/view/test/*.test.mjs` | `npx vitest run --project view` |
+| What a browser does with a page | `workers/view/browser-test/` | `npm run test:browser` |
+| A step in `scripts/smoke` | one passing and one failing case in `workers/api/smoke-test/smoke.test.mjs` | `npx vitest run --project smoke` |
+| A script in `scripts/` | its `scripts/NAME.test.sh`, main path only | `bash scripts/NAME.test.sh` |
+
+CI on the pull request is the full check. Don't run all of `scripts/ci-local` before every push; use it when GitHub Actions is down (`work/README.md`, "Outage procedure").
+
 ## Binding rules for every agent
 
 - Approved APs are binding. Research candidates, proposals and open questions are not decisions. Never present a hypothesis as a decision.

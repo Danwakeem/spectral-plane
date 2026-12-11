@@ -216,14 +216,45 @@ step() { # step NAME COMMAND...
   if "$@"; then record PASS "$name"; else record FAIL "$name"; fi
 }
 
-# run_tests BASH: run every test suite; finding none is a failure.
+# suite_needed SUITE: does the change under test touch what SUITE tests? Each
+# suite tests one script with its own fixtures, so it can only change its answer
+# when that script, the suite or a file the script reads changes. Without a base,
+# or with CI_LOCAL_ALL_SUITES=1, every suite is needed.
+changed_scripts=''
+suite_needed() {
+  local stem=${1#scripts/} path extra name
+  stem=${stem%.test.sh}
+  [ "${CI_LOCAL_ALL_SUITES:-0}" != 1 ] && [ -n "$base_sha" ] || return 0
+  case $stem in
+    agent-identity) extra='agent-git agent-gh gh-agent-token' ;;
+    agent-artifact | agent-publish | agent-flags) extra='agent-key.lib' ;;
+    ci-local) extra='work-check' ;;
+    shadowing) # it reads every script
+      [ -z "$changed_scripts" ] || return 0
+      extra=''
+      ;;
+    *) extra='' ;;
+  esac
+  while IFS= read -r path; do
+    case $path in "scripts/$stem" | "scripts/$stem".*) return 0 ;; esac
+    for name in $extra; do [ "$path" != "scripts/$name" ] || return 0; done
+  done <<<"$changed_scripts"
+  return 1
+}
+
+# run_tests BASH: run the test suites the change needs; finding none is a failure.
 run_tests() {
-  local suite status=0
+  local suite status=0 skipped=''
+  if [ -n "$base_sha" ]; then
+    changed_scripts=$(git -c core.quotePath=false diff --name-only --no-renames "$base_sha" HEAD -- scripts) || base_sha=''
+  fi
   for suite in scripts/*.test.sh; do
     [ -f "$suite" ] || { echo "no test suites match scripts/*.test.sh"; return 1; }
+    suite_needed "$suite" || { skipped="$skipped ${suite#scripts/}"; continue; }
     # Named here too: a suite can fail without printing why.
     "$1" "$suite" || { status=1; echo "ci-local: suite failed: $suite"; }
   done
+  [ -z "$skipped" ] || echo "ci-local: unchanged since the base, not run:$skipped (CI_LOCAL_ALL_SUITES=1 runs all)"
   return "$status"
 }
 
