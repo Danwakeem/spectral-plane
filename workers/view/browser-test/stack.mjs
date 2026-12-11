@@ -101,7 +101,13 @@ export async function startStack({ entries = {}, artifactOrigin } = {}) {
       "--var", `VIEW_BASE:${view}`,
     ]);
     await ready(`${api}/healthz`, (r) => r.ok);
-    await dev("dev:view", viewPort, [...script(entries.view), "--var", `ARTIFACT_ORIGIN:${artifactOrigin ?? view}`]);
+    // The viewer stores nothing, but its dev server still opens local storage: one
+    // directory per stack, so that test files can run side by side.
+    await dev("dev:view", viewPort, [
+      ...script(entries.view),
+      "--persist-to", `${dir}/view-state`,
+      "--var", `ARTIFACT_ORIGIN:${artifactOrigin ?? view}`,
+    ]);
     // A 404 (not 500) for a well-formed id means the binding reaches the API.
     await ready(`${view}/a/${"0".repeat(26)}`, (r) => r.status === 404);
 

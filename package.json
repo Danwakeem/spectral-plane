@@ -14,7 +14,7 @@
   "scripts": {
     "check": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "test:browser": "playwright install chromium && vitest run --config vitest.browser.config.ts",
+    "test:browser": "playwright install chromium --only-shell && vitest run --config vitest.browser.config.ts",
     "dev": "wrangler dev --config workers/api/wrangler.jsonc",
     "dev:view": "wrangler dev --config workers/view/wrangler.jsonc"
   },
