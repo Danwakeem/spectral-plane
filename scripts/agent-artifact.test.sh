@@ -995,6 +995,40 @@ header_ok "hostile environment"
 names=$(sed 's/=.*//' "$TMP/env" | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | tr '\n' ' ')
 if [ "$names" = "LC_ALL PATH " ]; then ok; else bad "curl inherited: $names"; fi
 
+# --- the session proxy opt-in (SPECTRAL_AGENT_PROXY) ---
+
+# proxy_run SETTINGS... -- ARGS...: run with these exported (in a subshell)
+proxy_run() {
+  local -a settings=()
+  while [ "$1" != -- ]; do settings+=("$1"); shift; done
+  shift
+  out=$(for setting in "${settings[@]}"; do export "${setting?}"; done; run "$@"; printf '%s\n' "$code" >"$TMP/code"; printf '%s' "$out")
+  code=$(cat "$TMP/code")
+}
+PROXY=http://proxyuser:proxysecret@proxy.invalid:3128
+# off by default, even with a proxy in the environment
+STUB_BODY=$SHOW_BODY proxy_run "HTTPS_PROXY=$PROXY" CURL_CA_BUNDLE=/ca.crt -- show "$ID"
+assert_run "proxy off by default" 0 "artifact: $ID"
+names=$(sed 's/=.*//' "$TMP/env" | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | tr '\n' ' ')
+if [ "$names" = "LC_ALL PATH " ]; then ok; else bad "proxy off: curl inherited: $names"; fi
+# on: exactly the proxy and the CA bundle, with the session's values; key on stdin only
+STUB_BODY=$SHOW_BODY proxy_run SPECTRAL_AGENT_PROXY=session HTTPS_PROXY= "https_proxy=$PROXY" CURL_CA_BUNDLE=/ca.crt ALL_PROXY=http://other.invalid SSL_CERT_FILE=/x -- show "$ID"
+assert_run "proxy on" 0 "artifact: $ID"
+names=$(sed 's/=.*//' "$TMP/env" | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | tr '\n' ' ')
+if [ "$names" = "CURL_CA_BUNDLE HTTPS_PROXY LC_ALL PATH " ]; then ok; else bad "proxy on: curl got: $names"; fi
+if grep -qx "HTTPS_PROXY=$PROXY" "$TMP/env" && grep -qx 'CURL_CA_BUNDLE=/ca.crt' "$TMP/env"; then ok; else bad "proxy on: wrong values"; fi
+header_ok "proxy on"
+if [[ $out != *proxysecret* ]]; then ok; else bad "proxy on: the proxy credentials were printed"; fi
+# a bad value, or no proxy to use: one line, nothing sent, nothing printed of the proxy
+for setting in SPECTRAL_AGENT_PROXY=yes SPECTRAL_AGENT_PROXY=Session; do
+  proxy_run "$setting" "HTTPS_PROXY=$PROXY" -- show "$ID"
+  says "proxy $setting" 1 "agent-artifact: SPECTRAL_AGENT_PROXY must be exactly 'session' (or unset)"
+  sent_nothing "proxy $setting"
+done
+proxy_run SPECTRAL_AGENT_PROXY=session HTTPS_PROXY= https_proxy= -- show "$ID"
+says "proxy on without a proxy" 1 "agent-artifact: SPECTRAL_AGENT_PROXY=session but this session has no HTTPS_PROXY"
+sent_nothing "proxy on without a proxy"
+
 # --- nothing escaped the sandbox ---
 
 if [ ! -e "$TMP/not-found" ]; then ok; else bad "unavailable commands were called: $(sort "$TMP/not-found" | head -n 5)"; fi

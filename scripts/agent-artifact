@@ -113,6 +113,7 @@ usage_error() {
 for tool in awk cat cmp curl env find grep jq ln mktemp od rm sed tr wc; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool not found"
 done
+setup_curl_env
 
 [ $# -ge 1 ] || usage_error
 command=$1
@@ -260,7 +261,7 @@ unknown() {
 
 # request METHOD URL [BODYFILE]: sets the caller's $status (three digits, or
 # 'unreadable'), $rc and $body. The answer lives in memory only, never on disk
-# and never shown. env -i: curl inherits nothing (no proxy or CA override). -q
+# and never shown. env -i: curl inherits nothing (no proxy or CA override, unless SPECTRAL_AGENT_PROXY=session; see setup_curl_env). -q
 # first: no .curlrc, which could trace, retry or follow redirects. No --location,
 # no --retry. curl's messages are discarded. A NUL byte, which a shell variable
 # would drop, becomes a control character, which no JSON document may hold.
@@ -270,7 +271,7 @@ request() {
     -A spectral-agent-artifact -X "$method" -w '\n%{http_code}')
   [ -z "$data" ] || args+=(-H 'Content-Type: application/json' --data-binary "@$data")
   out=$(printf 'header = "Authorization: Bearer %s"\n' "$key" |
-    env -i PATH="$PATH" LC_ALL=C curl "${args[@]}" "$url" 2>/dev/null | tr '\0' '\001')
+    env -i "${CURL_ENV[@]}" curl "${args[@]}" "$url" 2>/dev/null | tr '\0' '\001')
   rc=$?
   status=${out##*$'\n'}
   [[ $status =~ ^[0-9]{3}$ ]] || status=unreadable

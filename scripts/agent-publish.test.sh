@@ -487,6 +487,30 @@ assert_run "hostile LINK" 3 "is not shown"
 STUB_BODY="{\"artifactId\":\"anything\",\"viewUrl\":\"$LINK\"}" env_run publish
 assert_run "hostile ID_FORMAT" 3 "without a usable artifact ID"
 
+# --- the session proxy opt-in (SPECTRAL_AGENT_PROXY) ---
+
+# proxy_run SETTINGS... -- : publish with these exported (in a subshell)
+proxy_run() {
+  local -a settings=()
+  while [ "$1" != -- ]; do settings+=("$1"); shift; done
+  out=$(for setting in "${settings[@]}"; do export "${setting?}"; done; publish; printf '%s\n' "$code" >"$TMP/code"; printf '%s' "$out")
+  code=$(cat "$TMP/code")
+}
+PROXY=http://proxyuser:proxysecret@proxy.invalid:3128
+proxy_run "HTTPS_PROXY=$PROXY" CURL_CA_BUNDLE=/ca.crt --
+says "proxy off by default" 0 "artifact: $ID"$'\n'"link: $LINK"
+names=$(sed 's/=.*//' "$TMP/env" | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | tr '\n' ' ')
+if [ "$names" = "LC_ALL PATH " ]; then ok; else bad "proxy off: curl inherited: $names"; fi
+proxy_run SPECTRAL_AGENT_PROXY=session HTTPS_PROXY= "https_proxy=$PROXY" CURL_CA_BUNDLE=/ca.crt ALL_PROXY=http://other.invalid --
+says "proxy on" 0 "artifact: $ID"$'\n'"link: $LINK"
+names=$(sed 's/=.*//' "$TMP/env" | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | tr '\n' ' ')
+if [ "$names" = "CURL_CA_BUNDLE HTTPS_PROXY LC_ALL PATH " ]; then ok; else bad "proxy on: curl got: $names"; fi
+if grep -qx "HTTPS_PROXY=$PROXY" "$TMP/env" && grep -qx 'CURL_CA_BUNDLE=/ca.crt' "$TMP/env"; then ok; else bad "proxy on: wrong values"; fi
+if [ "$(cat "$TMP/stdin")" = "header = \"Authorization: Bearer $KEY\"" ]; then ok; else bad "proxy on: key is not on stdin"; fi
+proxy_run SPECTRAL_AGENT_PROXY=1 "HTTPS_PROXY=$PROXY" --
+says "proxy bad value" 1 "agent-publish: SPECTRAL_AGENT_PROXY must be exactly 'session' (or unset)"
+sent_nothing "proxy bad value"
+
 # --- nothing escaped the sandbox ---
 
 if [ ! -e "$TMP/not-found" ]; then ok; else bad "unavailable commands were called: $(sort "$TMP/not-found" | head -n 5)"; fi

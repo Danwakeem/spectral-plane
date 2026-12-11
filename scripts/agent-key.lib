@@ -24,6 +24,22 @@ refuse_credential() {
   done
 }
 
+# setup_curl_env: sets CURL_ENV, the whole environment curl gets (used as
+# 'env -i "${CURL_ENV[@]}" curl'). By default it is PATH and LC_ALL only: no proxy
+# or CA override. SPECTRAL_AGENT_PROXY=session (a cloud session, whose proxy is its
+# only way out and supplies the key) adds the session's HTTPS_PROXY (or https_proxy)
+# and CURL_CA_BUNDLE, nothing else. Any other non-empty value is refused. The proxy
+# address may carry credentials and is never printed.
+setup_curl_env() {
+  CURL_ENV=(PATH="$PATH" LC_ALL=C)
+  [ -n "${SPECTRAL_AGENT_PROXY-}" ] || return 0
+  [ "$SPECTRAL_AGENT_PROXY" = session ] || die "SPECTRAL_AGENT_PROXY must be exactly 'session' (or unset)"
+  local proxy=${HTTPS_PROXY:-${https_proxy-}}
+  [ -n "$proxy" ] || die "SPECTRAL_AGENT_PROXY=session but this session has no HTTPS_PROXY"
+  CURL_ENV+=(HTTPS_PROXY="$proxy")
+  [ -z "${CURL_CA_BUNDLE-}" ] || CURL_ENV+=(CURL_CA_BUNDLE="$CURL_CA_BUNDLE")
+}
+
 # load_key: sets the caller's local $key, or exits.
 load_key() {
   local +x exposed='' dump=''
