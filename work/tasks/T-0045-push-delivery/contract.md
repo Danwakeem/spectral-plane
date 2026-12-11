@@ -1,7 +1,7 @@
 ---
 id: T-0045
 title: Find out which agent harnesses can be woken by an MCP server, and specify push delivery of state changes
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: architect
 reviewer: reviewer
