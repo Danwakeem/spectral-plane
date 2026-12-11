@@ -109,6 +109,7 @@ run
 expect_code 0 "clean branch"
 expect_out "PASS  1 lint (default bash)" "clean branch"
 expect_out "PASS  2 tests (default bash)" "clean branch"
+expect_out "not run: work-check.test.sh" "clean branch: a suite the branch does not touch is skipped"
 expect_out "N/A  3 lint and tests (/bin/bash 3.x)" "clean branch" # opt-in only (FDN-008)
 expect_out "PASS  4 shellcheck" "clean branch"
 expect_out "PASS  5 contract-diff" "clean branch"
