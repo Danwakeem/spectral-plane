@@ -10,7 +10,7 @@ Spectral Plane is a personal software platform for durable, agent-agnostic AI ar
 | AP records (canonical) | Notion data source `collection://42a10473-5d7f-8182-83c7-000b2ac3bd0d` — see skill `spectral-context` |
 | Executive log (initiatives, decisions, proposals, lessons) | Notion: https://app.notion.com/p/42a104735d7f814d8080cedd540aae46 (data source `collection://42a10473-5d7f-8180-bddb-000bfa18e423`) |
 | Org bootstrap, harness findings, prioritized plan | Notion: https://app.notion.com/p/42a104735d7f814eb035fde7d8b0e8ba |
-| **Executive handoff (current state; start new executive sessions with `/resume`)** | Notion: https://app.notion.com/p/42a104735d7f814f8785f08d489e35b4 |
+| **Executive handoff (current state; start new executive sessions with `/resume` in OpenCode, `/team-resume` in Claude Code)** | Notion: https://app.notion.com/p/42a104735d7f814f8785f08d489e35b4 |
 | Task contracts, results, verification evidence | `work/tasks/` in this repo — see `work/README.md` and skill `work-contract` |
 | Research reports | `docs/research/` |
 | Implementation guidance | `AGENTS.md` files and docs next to the code |
