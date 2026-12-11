@@ -121,7 +121,8 @@ forbidden_headers() {
   # /s/ answers carry one, so that a page may read them; no other CORS header.
   if [[ $1 == /s/* ]]; then
     ! grep -iE '^access-control-' "$2" | grep -viE '^access-control-allow-origin:[[:space:]]*\*[[:space:]]*$' | grep -q . || return 0
-    sdk_only_header "$2"
+    # The one CORS header is what the SDK rules would flag, so it is left out of that check.
+    sdk_only_header <(grep -viE '^access-control-allow-origin:' "$2")
     return
   fi
   grep -qiE '^access-control-' "$2" || sdk_only_header "$2"
@@ -818,7 +819,9 @@ else
 
   # An unknown link: the same bytes and type as an unknown page, a header set, no redirect.
   for state_method in GET POST; do
-    view_request "state: unknown link over $state_method" /s/00000000000000000000000000 -X "$state_method" --data '{}'
+    state_data=()
+    [ "$state_method" = GET ] || state_data=(--data '{"key":"guest","value":1,"baseSeq":6}')
+    view_request "state: unknown link over $state_method" /s/00000000000000000000000000 -X "$state_method" ${state_data[@]+"${state_data[@]}"}
     want "state: unknown link over $state_method" 404
     view_headers "state: unknown link over $state_method"
     header_is "state: unknown link over $state_method" "content-type: text/plain; charset=utf-8"
@@ -899,7 +902,9 @@ else
     state_takedown_id=$(jq -r .takedownId "$tmp/body")
     [[ $state_takedown_id =~ ^[1-9][0-9]{0,14}$ ]] || die "state: take-down: unexpected response body"
     for state_method in GET POST; do
-      view_request "state: taken down over $state_method" "$state_path" -X "$state_method" --data '{"key":"guest","value":1,"baseSeq":6}'
+      state_data=()
+      [ "$state_method" = GET ] || state_data=(--data '{"key":"guest","value":1,"baseSeq":6}')
+      view_request "state: taken down over $state_method" "$state_path" -X "$state_method" ${state_data[@]+"${state_data[@]}"}
       want "state: taken down over $state_method" 404
       view_headers "state: taken down over $state_method"
       header_is "state: taken down over $state_method" "content-type: text/plain; charset=utf-8"

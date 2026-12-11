@@ -534,7 +534,7 @@ export async function viewState(input: unknown, ctx: Pick<Context, "store">): Pr
  * authorization, and no key is involved. `body` is the request's bytes, as sent: JSON text of
  * `{key, value, baseSeq}`. A guest never creates or removes a slot, so a missing one is `not_found`,
  * and `null` is stored as the value `null`. A guest's `null` is a value like any other.
- * Order: the link's shape, the body, the link being live, then the flag, then one write that checks
+ * Order: the link's shape, the link being live, the body, then the flag, then one write that checks
  * the link again. So what a taken-down link answers never depends on the flag.
  */
 export async function writeState(input: unknown, ctx: GuestContext): Promise<Result<GuestStateSet>> {
@@ -542,6 +542,8 @@ export async function writeState(input: unknown, ctx: GuestContext): Promise<Res
   const body = field(input, "body");
   if (typeof linkId !== "string" || !LINK_ID.test(linkId)) return fail("not_found", NO_SUCH_LINK);
   const linkHash = await sha256Hex(linkId);
+  // First, so that a link that is gone answers 404 whatever the body says.
+  if (!(await ctx.store.isLinkLive(linkHash))) return fail("not_found", NO_SUCH_LINK);
   if (!(body instanceof Uint8Array)) return fail("invalid_request", "the body must be JSON text");
   if (body.byteLength > MAX_STATE_BODY_BYTES) return fail("too_large", `the body must be at most ${MAX_STATE_BODY_BYTES} bytes`);
   let parsed: unknown;
@@ -564,7 +566,6 @@ export async function writeState(input: unknown, ctx: GuestContext): Promise<Res
     return fail("too_large", `value must be at most ${MAX_STATE_VALUE_BYTES} bytes written out as JSON`);
   }
 
-  if (!(await ctx.store.isLinkLive(linkHash))) return fail("not_found", NO_SUCH_LINK);
   if (!(await ctx.writesEnabled())) return fail("not_found", "page state is switched off right now");
   const outcome = await ctx.store.changeSlotAsGuest({
     linkHash,

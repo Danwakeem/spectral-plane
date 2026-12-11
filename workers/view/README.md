@@ -1,6 +1,6 @@
 # spectral-view
 
-The artifact origin (R-0003 §1). Published HTML is untrusted, so it is served by its own Worker on its own origin, with no storage bindings. It reads two things, through two RPC methods on `spectral-api`'s `ViewResolver` entrypoint: `env.API.resolve(linkId)`, a page, and `env.API.resolveImage(imageId)`, a [preview image](#preview-images-i), which call the core's `viewArtifact` and `viewImage` capabilities (AP-009).
+The artifact origin (R-0003 §1). Published HTML is untrusted, so it is served by its own Worker on its own origin, with no storage bindings. It reads through RPC methods on `spectral-api`'s `ViewResolver` entrypoint: `env.API.resolve(linkId)`, a page, `env.API.resolveImage(imageId)`, a [preview image](#preview-images-i), and `readState(linkId)` and `writeState(linkId, body)`, a page's [state](#state-s). They call the core's `viewArtifact`, `viewImage`, `viewState` and `writeState` capabilities (AP-009).
 
 ## Routes
 
@@ -10,17 +10,20 @@ The artifact origin (R-0003 §1). Published HTML is untrusted, so it is served b
 | `GET`/`HEAD /a/<linkId>`, unknown, revoked, taken down or malformed | `404 Not found` (one identical answer; taking a page down only revokes its links, so the viewer is unchanged, [R-0005 §6](../../docs/research/R-0005-init003-increment2-design.md)) |
 | `GET`/`HEAD /i/<imageId>`, an image of a page with a link that is not revoked | `200`, the added bytes as `image/png` or `image/jpeg` |
 | `GET`/`HEAD /i/<imageId>`, unknown, malformed or of a page that is taken down | `404 Not found`, the same answer as for a page |
+| `GET`/`HEAD /s/<linkId>`, known and not revoked | `200 {"seq","slots":{"<key>":{"value","seq","at","by"}}}` as `application/json`; `by` is `agent` or `guest` |
+| `POST /s/<linkId>`, known and not revoked | `200 {"key","seq"}`; see [State](#state-s) for the errors |
+| `/s/<linkId>`, unknown, revoked, taken down or malformed | `404 Not found`, the same answer as `/a/`, for every method and body |
 | `GET`/`HEAD /robots.txt` | `200`; link-preview bots may fetch `/a/` and `/i/`, everything else is disallowed ([R-0003 §1.4](../../docs/research/R-0003-init003-increment1-design.md)) |
 | `GET`/`HEAD` exactly a vendored SDK file | `200`, from the asset directory, with the [SDK headers](#the-ui-sdk-_sdk) |
 | `GET`/`HEAD` anything else | `404 Not found` |
-| Any other method | `405 Method not allowed`, `Allow: GET, HEAD` |
+| Any other method | `405 Method not allowed`, `Allow: GET, HEAD` (`GET, HEAD, POST` on `/s/<one segment>`) |
 | Any error, including a failed RPC | `500 Internal error` |
 
 Holding the link id is the whole authorization.
 
 ## Security headers
 
-**Every** response the Worker generates (that is, all but the SDK files it passes through) carries the R-0003 §1.5 set: the CSP (`sandbox allow-scripts; default-src 'none'; …`), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Robots-Tag: noindex, nofollow`, `Cache-Control: no-store, no-transform`, `Cross-Origin-Opener-Policy: same-origin` and the `Permissions-Policy`. None of these carries `Access-Control-*`, and no response at all carries `Set-Cookie`. Non-200 bodies are fixed text.
+**Every** response the Worker generates (that is, all but the SDK files it passes through) carries the R-0003 §1.5 set: the CSP (`sandbox allow-scripts; default-src 'none'; …`), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Robots-Tag: noindex, nofollow`, `Cache-Control: no-store, no-transform`, `Cross-Origin-Opener-Policy: same-origin` and the `Permissions-Policy`. None of these carries `Access-Control-*` except the `/s/` answers, which carry `Access-Control-Allow-Origin: *` and nothing more; no response at all carries `Set-Cookie`. Non-200 bodies are fixed text.
 
 `no-transform` tells Cloudflare's proxy not to rewrite the page: without it, the proxy added a Web Analytics script to artifacts requested by browsers (R-0003 §1.5). Do not remove it. It also turns off edge compression for these responses.
 
@@ -38,6 +41,18 @@ Rules for changing this code:
 A publisher's picture for the preview of its page's link (R-0005 §7; adding one is [in the API](../api/README.md#preview-images)). The viewer serves the bytes exactly as they were added, with the type the API read from them, and only as `image/png` or `image/jpeg`. The whole security header set applies, so a file that is also HTML runs nothing: it is declared an image, `nosniff` forbids guessing otherwise, and the CSP sandboxes the document (`browser-test/images.test.mjs`). **A page cannot load `/i/` itself:** the CSP is unchanged. Pages embed pictures as `data:` URLs; `/i/` is for previews.
 
 **The reader is behind no flag and must stay.** A public page holds its picture's address and is served byte for byte, so removing `/i/` or `resolveImage` would break the picture for good (R-0005 §7.6; the rollback floor is in [`workers/api`](../api/README.md#deploy)).
+
+## State (`/s/`)
+
+A page reads and changes the state an agent made for it (R-0007 §4, Task S2; the slots and their limits are in [`workers/api`](../api/README.md#page-state)). **This is the only address a page may call:** the CSP's `connect-src` is `<ARTIFACT_ORIGIN>/s/` (it was `'none'`), built from `ARTIFACT_ORIGIN` as the `/_sdk/` entries are. The rest of the header set is unchanged: the sandbox has only `allow-scripts`, so a page's origin is `null` and its requests carry no cookie and no key. A page cannot reach `/a/`, `/i/`, the API or another origin (`browser-test/isolation.test.mjs`, in Chromium).
+
+- **Matching is on the raw path,** as for `/a/`: `/s/<one segment>` and nothing else, so `/s%2F<id>` and `/s/..%2Fa%2F<id>` get the usual `404`. **`/s/` never redirects:** a browser stops checking the path of a CSP source after a redirect, so a redirect would let a page reach any path on the origin (R-0007 §4.2).
+- **`POST` body:** plain text (so that a page's `fetch` needs no preliminary `OPTIONS`), JSON of `{"key","value","baseSeq"}`. At most 4,096 bytes are read before anything is parsed; more is `413`. A guest changes the value of a slot an agent created: `baseSeq` is the slot's `seq` as read (1 or more), a missing slot is `404` JSON (`not_found`), a stale `baseSeq` is `409` (`conflict`), a bad key or body `400`, a value over 2,048 bytes, a body over 4,096 or the page's 200th-plus guest change in 24 hours `413`. A guest's `null` is a value; it never removes a slot. The change is recorded as `guest`.
+- **Answers are JSON** (`application/json`), built by our code from stored values, never a stored value as a document, with the whole security header set, `X-Content-Type-Options: nosniff` and `Access-Control-Allow-Origin: *` (so the sandboxed page may read them). The unknown-link `404` is the plain text of `/a/`, also with that header.
+- **Take-down:** both methods answer exactly as for a link that never existed, and the check is part of the write (one D1 batch). It is never behind a flag.
+- **The flag:** guest writes ask the API's `spectral-state` flag with the id `guest`, after the link is known to be live and the body valid, and fail closed. One switch: it must be on for everyone, not only for `e2e`, before a guest can write. Reading has no flag. This Worker still has no flag client.
+- **Deploy order:** API first, then this Worker. If this Worker is rolled back, `/s/` answers `404` and pages lose their state until it returns; a page should treat a failed request as "no state".
+- **A page's script** is about fifteen lines. Show values with `textContent`, never as HTML (a guest can write anything). The example is in the `publish_artifact` and `set_state` tool descriptions.
 
 ## Real preview check
 
@@ -114,7 +129,7 @@ The cost: a log line does not say what went wrong. Reproduce locally to find out
 
 ## What an artifact can and cannot do
 
-Blocked (R-0003 §1.5 G1–G3, tested in Chromium): fetch, XHR, WebSocket, EventSource, `sendBeacon`, `<a ping>`, form submission, `window.open`, `target=_blank`, frames, workers, and images, scripts or stylesheets from elsewhere; cookies and `localStorage`; any authenticated request to the API.
+Blocked (R-0003 §1.5 G1–G3, tested in Chromium), except for requests to `/s/` of this origin (R-0007 §5): fetch, XHR, WebSocket, EventSource, `sendBeacon`, `<a ping>`, form submission, `window.open`, `target=_blank`, frames, workers, and images, scripts or stylesheets from elsewhere; cookies and `localStorage`; any authenticated request to the API.
 
 **Not** blocked, accepted for increment 1 (decision 7) and pinned by tests so that a change is noticed:
 
@@ -159,7 +174,9 @@ To try it by hand, run `npm run dev` (API) and `npm run dev:view` (viewer) in tw
 | `test/security-headers.test.mjs` | the header function ignores extra arguments and reads no other global |
 | `test/origin.test.mjs` | `ARTIFACT_ORIGIN` equals `VIEW_BASE` in the configs; both Workers on those values: HTTP and MCP links on `https://speck.page`, a CSP naming `https://speck.page/_sdk/` and no `workers.dev` |
 | `browser-test/old-address.test.mjs` | an SDK artifact opened where the CSP names another origin (the old `workers.dev` address) loses its components; a plain page renders |
-| `browser-test/isolation.test.mjs` | the blocked channels (each with a control page that proves the attempt works without the headers), G1, G2, N1, N4 |
+| `browser-test/isolation.test.mjs` | the blocked channels (each with a control page that proves the attempt works without the headers), G1, G2, N1, N4; `/s/` is reachable and nothing else is, and its requests carry no cookie |
+| `test/state.test.mjs` | `/s/`: reading, a guest's change, conflicts, limits, the flag off or down, take-down and put-back, encoded paths, methods |
+| `browser-test/state.test.mjs` | a page reads, changes and shows its state in Chromium; a second browser sees it; two pages at once; take-down |
 
 ## Deploy
 
