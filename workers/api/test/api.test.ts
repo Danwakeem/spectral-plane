@@ -211,6 +211,38 @@ describe("authorization", () => {
   });
 });
 
+describe("a request made by a web page carries no key (T-0043)", () => {
+  // Browsers add these headers themselves and a page cannot remove them.
+  it.each<Record<string, string>>([{ Origin: "https://evil.example" }, { "Sec-Fetch-Site": "cross-site" }])(
+    "answers a keyed request with %o as a keyless one, over HTTP and MCP",
+    async (page) => {
+      const { artifactId } = await (await httpPublish({ title: "t", html: META })).json<any>();
+      const before = await count("artifacts");
+      const mcp = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "take_down_artifact", arguments: { artifactId } } };
+      const ask = async (key: string | null, extra: Record<string, string>) => {
+        const answers = [];
+        for (const [path, body] of [
+          ["/v1/artifacts", { title: "t", html: META }],
+          ["/v1/artifacts/lookup", { link: "0".repeat(26) }],
+          [`/v1/artifacts/${artifactId}/take-down`, {}],
+          ["/mcp", mcp],
+        ] as const) {
+          const headersOf = headers(key, { "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...extra });
+          const r = await call(path, { method: "POST", headers: headersOf, body: JSON.stringify(body) });
+          answers.push([r.status, r.headers.get("www-authenticate"), await r.text()]);
+        }
+        return answers;
+      };
+      const fromPage = await ask(KEY, page);
+      expect(fromPage).toEqual(await ask(null, {}));
+      expect(fromPage.map((a) => a[0])).toEqual([401, 401, 401, 200]);
+      expect(fromPage[3]![2]).toContain("unauthorized");
+      expect(await count("artifacts")).toBe(before);
+      expect((await tool("get_artifact", { artifactId })).structuredContent.takedown).toBeNull();
+    },
+  );
+});
+
 describe("no CORS and no cookies on any API response (call() asserts it)", () => {
   const origin = { Origin: "https://evil.example", "Access-Control-Request-Method": "POST" };
   it.each(["/v1/artifacts", "/v1/artifacts/x", "/mcp", "/healthz", "/nope"])("preflight and GET %s", async (path) => {

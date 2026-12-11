@@ -60,13 +60,21 @@ describe("every route and status of both Workers", () => {
     });
   }
 
-  /** Sends each request, checks its status (so the route is the one meant) and its headers. */
+  /**
+   * Sends each request as a web page would (with `Origin`), checks its status (so the route is the
+   * one meant) and its headers. A key that arrives with `Origin` is not accepted (T-0043), so a row
+   * with a key names the status a page gets, 401 unless given, and is also sent without `Origin`.
+   */
   async function check(base, requests) {
-    for (const [method, path, status, headers = {}, body] of requests) {
-      const response = await send(base, method, path, { Origin: "null", ...headers }, body);
-      const what = `${method} ${path}`;
-      expect(response.statusCode, what).toBe(status);
-      expect(leaks(response.headers), what).toEqual([]);
+    for (const [method, path, status, headers = {}, body, fromPage = 401] of requests) {
+      const keyed = "Authorization" in headers;
+      const sends = keyed ? [[headers, status], [{ Origin: "null", ...headers }, fromPage]] : [[{ Origin: "null", ...headers }, status]];
+      for (const [sent, expected] of sends) {
+        const response = await send(base, method, path, sent, body);
+        const what = `${method} ${path}${"Origin" in sent ? " from a page" : ""}`;
+        expect(response.statusCode, what).toBe(expected);
+        expect(leaks(response.headers), what).toEqual([]);
+      }
     }
   }
 
@@ -80,16 +88,16 @@ describe("every route and status of both Workers", () => {
     const rpc = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
     const api = [
       ["GET", "/healthz", 200],
-      ["GET", "/healthz", 200, auth],
+      ["GET", "/healthz", 200, auth, undefined, 200],
       ["POST", "/v1/artifacts", 201, auth, publish],
       ["POST", "/v1/artifacts", 400, auth, "{}"],
       ["POST", "/v1/artifacts", 401, {}, publish],
-      ["POST", "/v1/artifacts", 413, auth, "x".repeat(8 * 1024 * 1024)],
+      ["POST", "/v1/artifacts", 413, auth, "x".repeat(8 * 1024 * 1024), 413],
       ["GET", `/v1/artifacts/${artifactId}`, 200, auth],
       ["GET", `/v1/artifacts/${artifactId}`, 401],
       ["GET", "/v1/artifacts/none", 404, auth],
-      ["POST", "/mcp", 200, auth, rpc],
-      ["GET", "/mcp", 405, auth],
+      ["POST", "/mcp", 200, auth, rpc, 200],
+      ["GET", "/mcp", 405, auth, undefined, 405],
       ["OPTIONS", "/v1/artifacts", 404],
       ["GET", `/a/${link}`, 404],
       ["GET", "/_sdk/x.js", 404],
