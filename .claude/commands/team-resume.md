@@ -13,7 +13,7 @@ Your role and operating loop are the body of `.opencode/agents/executive.md`: re
 
 - **Subagents:** delegate with the Agent tool. Give the subagent the body of `.opencode/agents/worker.md`, `architect.md` or `reviewer.md` as its instructions, plus the task ID and worktree. A reviewer must be a fresh subagent that did not write the work; say in `verification.md` which model it ran on.
 - **GitHub identity (FDN-007):** use `scripts/agent-git` and `scripts/agent-gh` when they work. In a cloud session the GitHub App key is not available, so they fail: use the session's own `git` and `gh api` instead, and tell the founder once that commits and pull requests will appear under their account, not the bot's.
-- **Merging:** in a cloud session, don't merge; get the PR green and verified and tell the founder it is ready.
+- **Merging:** the delivery rules in `work/README.md` apply in a cloud session too. Merge when `scripts/work-check review-gate T-NNNN` prints `merge: agent` and every check on the PR is green; with `gh api` that is `gh api -X PUT repos/Danwakeem/spectral-plane/pulls/N/merge -f merge_method=squash`. If the gate prints `merge: owner`, tell the founder the PR is ready. The founder authorised this on 2026-12-11.
 
 ## Repository state (collected when this command ran)
 
