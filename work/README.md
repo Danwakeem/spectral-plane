@@ -50,6 +50,8 @@ Both fail rather than fall back to another identity. The founder's own `git` and
 5. **Assignee checks the [review gate](#review-gate)** on the committed branch: `scripts/agent-git fetch origin && scripts/work-check review-gate T-NNNN`.
 6. **Assignee merges** only when CI is green and the gate prints `merge: agent`: `scripts/agent-gh pr merge N --squash --delete-branch --repo Danwakeem/spectral-plane` (`--repo` makes `gh` skip local git). On `merge: owner (…)` it reports to the executive and the founder merges. After the merge it reports to the executive, who removes the worktree (`git worktree remove .worktrees/T-NNNN`) and updates the executive log.
 
+   **Proof that can only be gathered after the merge** (for example a try-out on two devices) is recorded in a small follow-up PR that only adds lines to the end of that task's `result.md`. For a task that is `done` on `main` (contract `status: done`, `verification.md` present), `work-check pr` then skips the review gate for it and prints a line saying so. Changing or removing an existing line, touching any other file of the task, or adding a `result.md` that `main` lacks keeps the gate in force.
+
 ### Outage procedure
 
 (FDN-005, amended 2026-12-02.) `main` requires the check `work-check (ubuntu-latest)` (Linux only since FDN-008). The `pull_request` run on the PR provides it; a branch with no PR gets no run.

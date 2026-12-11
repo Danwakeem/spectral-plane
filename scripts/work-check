@@ -33,7 +33,9 @@ Commands:
 
   pr HEAD BASE  the record checks for a pull request, as CI runs them: contract-diff
                 against BASE, then review-gate --if-done, in a checkout of HEAD,
-                for every task that HEAD's commits since origin/main touched.
+                for every task that HEAD's commits since origin/main touched,
+                except a merged (done on BASE) task whose result.md only gets
+                lines added at its end.
                 In a GitHub pull_request run: work-check pr HEAD^2 HEAD^1
 
 DIR defaults to work/tasks at the root of the current git repository.
@@ -640,6 +642,70 @@ gate_stop() {
   rm -rf "$gate_tmp"
 }
 
+# proof_after_merge BASE HEAD ID: true when the pull request only adds lines to
+# the end of the result.md of task ID, which is already merged (T-0052): on BASE
+# its contract says 'status: done' and its verification.md exists. Then the
+# review gate is not run for it. Anything else about that task (another file, a
+# changed line, a task that is new or not done on BASE) returns false, so the
+# gate runs as usual; for a merged task, the reason is printed first.
+proof_after_merge() {
+  local base=$1 head=$2 id=$3 dir='' name path rel ours=0 n old new osize nsize
+  while IFS= read -r -d '' name; do
+    name=${name#work/tasks/}
+    case $name in "$id" | "$id"-*) dir=$name && ours=$((ours + 1)) ;; esac
+  done < <(git ls-tree -z --name-only "$base" work/tasks/)
+  [ "$ours" -eq 1 ] || return 1
+  rel=work/tasks/$dir
+  git cat-file blob "$base:$rel/contract.md" >"$gate_tmp/old" 2>/dev/null || return 1
+  [ "$(field "$gate_tmp/old" status)" = "done" ] || return 1
+  git cat-file -e "$base:$rel/verification.md" 2>/dev/null || return 1
+  # Net change of the task's files, and then every commit's, by path.
+  n=0
+  while IFS= read -r -d '' path; do
+    name=${path#work/tasks/}
+    name=${name%%/*}
+    case $name in "$id" | "$id"-*) ;; *) continue ;; esac
+    [ "$path" = "$rel/result.md" ] || {
+      echo "$id is merged but the proof-after-merge exception does not apply: $path changes too; only result.md may"
+      return 1
+    }
+    n=1
+  done < <(git diff-tree -r -z --name-only --no-renames "$base" "$head" -- work/tasks)
+  [ "$n" -eq 1 ] || return 1 # nothing left of the change: gated as before
+  while IFS= read -r -d '' path; do
+    path=${path#$'\n'}
+    name=${path#work/tasks/}
+    name=${name%%/*}
+    case $name in "$id" | "$id"-*) ;; *) continue ;; esac
+    [ "$path" = "$rel/result.md" ] || {
+      echo "$id is merged but the proof-after-merge exception does not apply: a commit of the branch changed $path; only result.md may change"
+      return 1
+    }
+  done < <(git log -z --full-history --diff-merges=c --no-renames --name-only --format= "$base..$head" -- work/tasks)
+  if ! git cat-file blob "$base:$rel/result.md" >"$gate_tmp/old" 2>/dev/null; then
+    echo "$id is merged but the proof-after-merge exception does not apply: result.md does not exist on the base"
+    return 1
+  fi
+  old=$(git ls-tree "$base" -- "$rel/result.md" | cut -c 1-6)
+  new=$(git ls-tree "$head" -- "$rel/result.md" | cut -c 1-6)
+  if [ "$old" != 100644 ] || [ "$new" != 100644 ]; then
+    echo "$id is merged but the proof-after-merge exception does not apply: result.md must stay a regular file (mode '$old', now '$new')"
+    return 1
+  fi
+  git cat-file blob "$head:$rel/result.md" >"$gate_tmp/new" || return 1
+  osize=$(wc -c <"$gate_tmp/old")
+  nsize=$(wc -c <"$gate_tmp/new")
+  if [ "$osize" -gt 0 ] && [ "$(ends_in_newline "$gate_tmp/old")" != 1 ]; then
+    echo "$id is merged but the proof-after-merge exception does not apply: result.md on the base does not end in a newline"
+    return 1
+  fi
+  if [ "$nsize" -le "$osize" ] || ! cmp -s -n "$osize" "$gate_tmp/old" "$gate_tmp/new"; then
+    echo "$id is merged but the proof-after-merge exception does not apply: result.md must keep every existing line and only add lines at its end"
+    return 1
+  fi
+  echo "work-check: $id is already merged and this pull request only adds lines to the end of its result.md; the review gate was not run for it"
+}
+
 # pr_checks HEAD BASE: see usage. This tree's work-check judges HEAD's records.
 pr_checks() {
   local self top head base id status=0
@@ -661,6 +727,7 @@ pr_checks() {
     echo "the changed paths under work/tasks/ belong to no task"
   elif git -c core.hooksPath=/dev/null worktree add --quiet --detach "$gate_tmp/head" "$head"; then
     for id in $gate_tasks; do
+      ! proof_after_merge "$base" "$head" "$id" || continue
       (cd "$gate_tmp/head" && bash "$self" review-gate --if-done "$id") || status=1
     done
   else
