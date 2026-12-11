@@ -65,6 +65,11 @@ const set = (artifactId: string, key: string, value: unknown, baseSeq: number) =
   tool("set_state", { artifactId, key, value, baseSeq });
 
 describe("wait_for_state", () => {
+  it("names the tasks extension in server/discover, so a client knows to offer tasks", async () => {
+    const found = (await modern("server/discover", {}, null, true)).result;
+    expect(found.capabilities.extensions).toMatchObject(TASKS.extensions);
+  });
+
   it("answers a caller that offers tasks with a task, and tasks/get with the change once there is one", async () => {
     const id = await publish();
     await set(id, "a", 1, 0);

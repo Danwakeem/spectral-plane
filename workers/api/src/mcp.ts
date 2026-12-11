@@ -48,7 +48,11 @@ function toolResult<T extends object>(result: Result<T>) {
 }
 
 function server(request: Request, env: Env, raw: Request): McpServer {
-  const mcp = new McpServer({ name: "spectral-api", version: "0.1.0" });
+  // Listed so that a client which offers tasks only to servers that name the extension will offer them here.
+  const mcp = new McpServer(
+    { name: "spectral-api", version: "0.1.0" },
+    { capabilities: { extensions: { "io.modelcontextprotocol/tasks": {} } } },
+  );
   // Read once: a batch may hold several put-backs, and a body can be read only once.
   let rawText: Promise<string | null> | undefined;
   mcp.registerTool(
