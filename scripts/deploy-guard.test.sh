@@ -281,10 +281,10 @@ fixture
 replace "$CI" '  pull_request:' '  "pull_request_t\x61rget":'
 rejects "escaped trigger" "string escapes"
 fixture
-replace "$CI" 'run: scripts/ci-local --no-merge' 'run: npx wrangler deploy'
+replace "$CI" 'run: scripts/work-check lint' 'run: npx wrangler deploy'
 rejects "deploy from CI" "only deploy.yml may reference 'wrangler'"
 fixture
-replace "$CI" 'run: scripts/ci-local --no-merge' 'run: echo ${{ secrets.CLOUDFLARE_API_TOKEN }}'
+replace "$CI" 'run: scripts/work-check lint' 'run: echo ${{ secrets.CLOUDFLARE_API_TOKEN }}'
 rejects "secret in CI" "only deploy.yml may reference 'secrets'"
 
 # --- deploy.yml triggers, concurrency, checkout ---

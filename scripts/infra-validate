@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Credential-free validation of infra/ (R-0004 H1): format, init without a
+# backend, validate. Never plan, apply, import or state; those are infra.yml's.
+set -u
+
+cd "$(dirname "$0")/../infra" || exit 2
+command -v tofu >/dev/null 2>&1 || {
+  echo "infra-validate: tofu not found on PATH (install: brew install opentofu; CI: scripts/infra-install-tofu)"
+  exit 1
+}
+tofu fmt -check -diff && tofu init -backend=false -input=false -lockfile=readonly -no-color &&
+  tofu validate -no-color

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Offline static guard for infra/ and the one workflow that applies it
-# (R-0004 §8.5; FDN-019, FDN-020). Run by ci-local, by infra.yml before it uses
+# (R-0004 §8.5; FDN-019, FDN-020). Run by work-check.yml, by infra.yml before it uses
 # any secret, and (for workflows) by deploy-guard. Needs git, jq, diff and awk.
 #
 # Like deploy-guard, it compares against a required shape instead of searching

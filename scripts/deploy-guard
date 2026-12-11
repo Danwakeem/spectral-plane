@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Offline static guard for the deploy path (R-0003 §3.4 and §7 Task A 7, 8, 12,
-# 14). Run by ci-local and by deploy.yml's 'checks' step. Needs git and jq.
+# 14). Run by work-check.yml and by deploy.yml's 'checks' step. Needs git and jq.
 #
 # deploy.yml is checked against a canonical shape rather than searched for bad
 # patterns: any extra key, step, trigger or shell masking is a difference.
