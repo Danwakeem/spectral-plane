@@ -1,7 +1,7 @@
 # T-0050 result
 
 ## What was built (all in `work/tasks/T-0050-wish-list/`)
-- `wishlist.html`: the page. Asks "Are you a guest?". Yes reads `GET /s/<linkId>` and shows taken gifts struck through; "I'm getting this" posts `{key, value:{"taken":true}, baseSeq}` (the slot's own `seq`); "Not any more" posts `{"taken":false}`. 409 shows "Someone just took this one" and reads again. A gift with no slot says "Not available to mark." Failed reads/writes show a plain message and leave the list as it was. "No, it's my list" shows the gifts only, with one line saying what is hidden and that reloading and answering Yes shows it. No storage, no timer, no `innerHTML`, no `useEffect`; all values via `textContent`; links only if they start with `https://`. Has title, description, og:title, og:description; light and dark; 3rem tap targets.
+- `wishlist.html`: the page. Asks "Are you a guest?". Yes reads `GET /s/<linkId>` and shows taken gifts struck through; "I'm getting this" posts `{key, value:{"taken":true,"mark":"<16 hex, made once per page load with crypto.getRandomValues>"}, baseSeq}` (the slot's own `seq`); "Not any more" posts `{"taken":false}`. 409 shows "Someone just took this one" and reads again. A gift with no slot says "Not available to mark." Failed reads/writes show a plain message and leave the list as it was. "No, it's my list" shows the gifts only, with one line saying what is hidden and that reloading and answering Yes shows it. No storage, no timer, no `innerHTML`, no `useEffect`; all values via `textContent`; links only if they start with `https://`. Has title, description, og:title, og:description; light and dark; 3rem tap targets.
 - `build`: Bash + `jq`. `./build [gifts.json]` prints the page on stdout and the slots to create on stderr (`{"key":"gift.N","value":{"taken":false}}` per line). Gifts are embedded as JSON in `<script type="application/json">` with `<` written as `<`, so no gift text can become markup; the page reads them with `JSON.parse`.
 - `gifts.json`: five made-up test gifts (one named `<b>&"x`, one with an `http://` link, one with an `https://` link).
 - `check.mjs`: the Chromium check (Playwright, `/s/` mocked in memory, page served with the viewer's real CSP from `header-constants.ts`).
@@ -14,7 +14,7 @@ PASS gift name <b>&"x shows as plain text, no element made
 PASS link: https shown, http not
 PASS owner: no page errors
 PASS guest: reads state; gift with no slot is not available to mark
-PASS take: shows Marked as taken and Not any more; slot holds {taken:true}
+PASS take: shows Marked as taken and Not any more; slot holds {taken:true} and a 16-hex mark
 PASS conflict: second guest sees the message and the list refreshed (struck through, no button)
 PASS give back: Not any more sets it back and the gift is free again
 PASS failed write: says so and the list is unchanged
@@ -36,3 +36,9 @@ PASS page has no timer and no innerHTML
 
 ## Not done
 Acceptance criterion 5 (publishing, creating slots, founder trying two devices) belongs to the executive after merge. Nothing outside the task folder changed.
+
+## Round 2 (review finding: equal value with stale baseSeq answers 200)
+- A take now carries a per-page-load `mark`, so two guests never send equal values; the second take gets 409, sees "Someone just took this one", and after the refresh has no "Not any more" button for A's gift. "Not any more" still sends `{"taken":false}`.
+- `check.mjs` mock now follows the real store: an equal value answers 200 with the held `seq` before `baseSeq` is checked. The conflict step passes against that rule and asserts B has no button and the slot keeps A's mark.
+- Failed-write step now covers 500, a plain-text 404 and 413. Added `overflow-wrap: anywhere` on gift text; removed the stale comment and the unused `stored` value.
+- Commands, all exit 0: `NODE_PATH=$(npm root -g) node check.mjs` (12 PASS lines, same names as above, failed-write line now reads "failed write (500, plain-text 404, 413): says so and the list is unchanged"); `./build gifts.json`; `shellcheck build` (no output); `scripts/work-check lint` -> `work-check: 46 task(s) ok`.

@@ -23,6 +23,7 @@
   .taken .name { text-decoration: line-through; color: var(--muted); }
   .note, .hint, .msg { color: var(--muted); margin: 0.25rem 0 0; }
   .msg { color: var(--warn); font-weight: 600; }
+  li { overflow-wrap: anywhere; }
   li a { color: var(--accent); }
   li button { margin-top: 0.6rem; }
   #status { min-height: 1.5rem; color: var(--warn); font-weight: 600; }
@@ -52,6 +53,8 @@
   const statusEl = document.getElementById("status");
   let guest = false;
   let slots = null;           // null: the state is not shown (owner, or nothing read yet)
+  // Made once per page load: two takes of one gift never carry equal values, so the store refuses the second.
+  const mark = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
   const mine = new Set();     // gifts this visit marked; nothing is stored between visits
   const messages = new Map(); // a note under a gift, until the next change to it
 
@@ -120,7 +123,7 @@
     if (!slot) return;
     let response;
     try {
-      response = await fetch(address, { method: "POST", body: JSON.stringify({ key, value: { taken }, baseSeq: slot.seq }) });
+      response = await fetch(address, { method: "POST", body: JSON.stringify({ key, value: taken ? { taken: true, mark } : { taken: false }, baseSeq: slot.seq }) });
     } catch (e) {
       statusEl.textContent = "Could not save that. Nothing changed. Try again.";
       return;

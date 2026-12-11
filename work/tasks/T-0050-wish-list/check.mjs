@@ -10,11 +10,12 @@ const csp = (await import(join(dir, "../../../workers/view/src/header-constants.
   .replaceAll("{sdk}", "https://speck.page/_sdk/").replace("{state}", "https://speck.page/s/");
 const html = execFileSync(join(dir, "build"), [join(dir, "gifts.json")], { stdio: ["ignore", "pipe", "ignore"] }).toString();
 
-// The mock state: gift.1..gift.5, plus no slot for gift 5 on purpose is NOT done; gift.4 is missing instead.
+// The mock state: slots for gifts 1, 2, 3 and 5; gift 4 has none on purpose.
 let seq = 0;
+let reads = 0, failReads = false, failWrite = 0;
 const slots = {};
 for (const n of [1, 2, 3, 5]) slots["gift." + n] = { value: { taken: false }, seq: ++seq, by: "agent", at: "2026-12-11T10:00:00Z" };
-let reads = 0, failReads = false, failWrites = false;
+
 
 const browser = await chromium.launch();
 const results = [];
@@ -25,8 +26,8 @@ async function open() {
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
-  // The policy's own "webrtc" line is a known Chromium notice, and the 500 and 409 are the ones this check makes on purpose.
-  page.on("console", (m) => { if (m.type() === "error" && !/webrtc|status of (500|409)/.test(m.text())) errors.push(m.text()); });
+  // The policy's own "webrtc" line is a known Chromium notice, and the 500, 404, 409 and 413 are the ones this check makes on purpose.
+  page.on("console", (m) => { if (m.type() === "error" && !/webrtc|status of (500|404|409|413)/.test(m.text())) errors.push(m.text()); });
   await page.route("https://speck.page/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -40,9 +41,11 @@ async function open() {
         if (failReads) return route.fulfill({ status: 500, headers: cors, contentType: "application/json", body: "{}" });
         return route.fulfill({ status: 200, headers: cors, contentType: "application/json", body: JSON.stringify({ seq, slots }) });
       }
-      if (failWrites) return route.fulfill({ status: 500, headers: cors, contentType: "application/json", body: "{}" });
+      if (failWrite) return route.fulfill({ status: failWrite, headers: cors, contentType: failWrite === 404 ? "text/plain" : "application/json", body: failWrite === 404 ? "Not found" : "{}" });
       const { key, value, baseSeq } = JSON.parse(request.postData());
       if (!slots[key]) return route.fulfill({ status: 404, headers: cors, contentType: "application/json", body: "{}" });
+      // The real store's rule (workers/api/src/store.ts): an equal value is a success, whatever baseSeq says.
+      if (JSON.stringify(slots[key].value) === JSON.stringify(value)) return route.fulfill({ status: 200, headers: cors, contentType: "application/json", body: JSON.stringify({ key, seq: slots[key].seq }) });
       if (slots[key].seq !== baseSeq) return route.fulfill({ status: 409, headers: cors, contentType: "application/json", body: JSON.stringify({ error: { code: "conflict", message: "changed" } }) });
       slots[key] = { value, seq: ++seq, by: "guest", at: "2026-12-11T10:05:00Z" };
       return route.fulfill({ status: 200, headers: cors, contentType: "application/json", body: JSON.stringify({ key, seq }) });
@@ -92,29 +95,33 @@ try {
   await item(b.page, "blue kettle").getByText("Someone just took this one").waitFor();
   step("conflict: second guest sees the message and the list refreshed (struck through, no button)",
     (await item(b.page, "blue kettle").getAttribute("class")) === "taken" &&
-    (await item(b.page, "blue kettle").locator("button").count()) === 0 && slots["gift.1"].value.taken === true);
+    (await item(b.page, "blue kettle").locator("button").count()) === 0 && slots["gift.1"].value.taken === true &&
+    /^[0-9a-f]{16}$/.test(slots["gift.1"].value.mark));
 
   await item(a.page, "blue kettle").getByRole("button", { name: "Not any more" }).click();
   await item(a.page, "blue kettle").getByRole("button", { name: "I'm getting this" }).waitFor();
   step("give back: Not any more sets it back and the gift is free again", slots["gift.1"].value.taken === false);
 
   // Failures change nothing
-  failWrites = true;
   const before = await a.page.locator("#list").innerText();
-  await item(a.page, "gloves").getByRole("button", { name: "I'm getting this" }).click();
-  await a.page.getByText("Could not save that").waitFor();
-  step("failed write: says so and the list is unchanged", (await a.page.locator("#list").innerText()) === before);
-  failWrites = false; failReads = true;
+  let allSaid = true;
+  for (const code of [500, 404, 413]) {
+    failWrite = code;
+    await a.page.evaluate(() => { document.getElementById("status").textContent = ""; });
+    await item(a.page, "gloves").getByRole("button", { name: "I'm getting this" }).click();
+    await a.page.getByText("Could not save that").waitFor();
+    allSaid = allSaid && (await a.page.locator("#list").innerText()) === before;
+  }
+  step("failed write (500, plain-text 404, 413): says so and the list is unchanged", allSaid);
+  failWrite = 0; failReads = true;
   await a.page.reload();
   await a.page.getByRole("button", { name: "Yes" }).click();
   await a.page.getByText("Could not read what is taken").waitFor();
   step("failed read: says so", true);
 
   // Nothing remembered and no page errors
-  const stored = await a.page.evaluate(() => { try { return localStorage.length; } catch { return "blocked"; } });
   if (a.errors.length || b.errors.length) console.log(a.errors, b.errors); step("no page errors under the viewer's policy (guest pages)", a.errors.length === 0 && b.errors.length === 0);
   step("page has no timer and no innerHTML", !/setTimeout|setInterval|innerHTML|useEffect/.test(html.replace(/<style[\s\S]*?<\/style>/, "")));
-  void stored;
 } finally {
   await browser.close();
 }
