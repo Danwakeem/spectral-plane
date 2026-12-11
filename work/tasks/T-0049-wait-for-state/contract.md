@@ -1,7 +1,7 @@
 ---
 id: T-0049
 title: An MCP tool that waits for a page's state to change (R-0008 Task W2)
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
