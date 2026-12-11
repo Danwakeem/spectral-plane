@@ -70,8 +70,9 @@ After the deploy (executive): the `deploy.yml` smoke step prints `smoke: PASS` a
 - Between the deploy and the deletion, nothing reads the flag, so its state in PostHog has no effect.
 - The "identifiers sent to PostHog" test used to cover callers without a valid key through `/healthz`. No route asks a flag for such a caller any more, so those two rows are gone; the mapping of other labels to `guest` is still tested directly (`flagDistinctId`), and "is not asked about a caller without a valid key" shows nothing is sent.
 - The smoke no longer prints how long `/healthz` took. That number was evidence for the flag timeout only.
+- The status is `in-review`, not `done`: see Proposals.
 - Browser tests were not run: nothing a browser sees changed.
 
 ## Proposals
 
-none
+- The review gate does not accept `status: done` for this task: `scripts/work-check review-gate T-0016` answers `verification.md: missing, or not a regular file`. The contract on `main` says `reviewer: reviewer`, and the branch changed it to `none`; the gate asks for a verdict when a task named a reviewer earlier. So the status is `in-review`. The executive or founder decides: a review with a `verification.md`, or an owner merge.

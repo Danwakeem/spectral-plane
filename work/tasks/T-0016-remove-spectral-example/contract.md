@@ -1,7 +1,7 @@
 ---
 id: T-0016
 title: Remove the spectral-example flag and its gated behaviour
-status: done
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: none
