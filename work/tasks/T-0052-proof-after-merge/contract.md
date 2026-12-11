@@ -1,7 +1,7 @@
 ---
 id: T-0052
 title: Let proof gathered after a merge be added to a task's result
-status: ready
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

@@ -1006,6 +1006,62 @@ run pr HEAD origin/main
 expect_code 1 "pr: an existing contract rewritten"
 expect_out "pr checks failed" "pr: an existing contract rewritten"
 
+# --- pr: proof added after a merge (T-0052) ---
+result_file=work/tasks/T-0001-a/result.md
+# merged_task: a done, reviewed task squash-merged into origin/main (the reviewed
+# commits are not ancestors of main, as on GitHub), then a branch 'proof'.
+merged_task() {
+  new_gate_repo "${agent_config[@]}"
+  reviewed
+  git commit-tree -p origin/main -m squash "$(git rev-parse 'HEAD^{tree}')" >../squash
+  git reset -q --hard "$(cat ../squash)"
+  rm -f ../squash
+  git update-ref refs/remotes/origin/main HEAD
+  git checkout -q -b proof
+}
+merged_task
+printf 'proved on two devices\nthe second line\n' >>"$result_file"
+commit
+run pr HEAD origin/main
+expect_code 0 "pr after merge: lines added to result.md"
+expect_out "T-0001 is already merged" "pr after merge: lines added to result.md"
+expect_out "review gate was not run for it" "pr after merge: lines added to result.md"
+merged_task
+echo 'proved' >>"$result_file"
+echo 'a note' >>"$verdict_file"
+commit
+run pr HEAD origin/main
+expect_code 1 "pr after merge: verification.md changes too"
+expect_out "exception does not apply: $verdict_file changes too; only result.md may" "pr after merge: verification.md changes too"
+merged_task
+sed -i '1s/^/changed /' "$result_file"
+commit
+run pr HEAD origin/main
+expect_code 1 "pr after merge: an existing line changed"
+expect_out "exception does not apply: result.md must keep every existing line" "pr after merge: an existing line changed"
+merged_task
+echo 'proved' >>"$result_file"
+commit
+echo 'more' >>"$contract_file"
+commit
+run pr HEAD origin/main
+expect_code 1 "pr after merge: contract.md changes too"
+expect_out "exception does not apply" "pr after merge: contract.md changes too"
+# A task that is not done on the base is gated as today.
+new_gate_repo "${agent_config[@]}"
+task T-0001-a T-0001 in-review reviewer
+result T-0001-a
+commit
+git update-ref refs/remotes/origin/main HEAD
+echo 'more' >>"$result_file"
+verdict_with "$(printf '%040d' 1)"
+edit T-0001-a 's/^status:.*/status: done/'
+commit
+run pr HEAD origin/main
+expect_code 1 "pr: task not done on the base is gated"
+expect_out "review-gate failed for T-0001" "pr: task not done on the base is gated"
+expect_no_out "already merged" "pr: task not done on the base is gated"
+
 run pr HEAD
 expect_code 2 "pr: needs HEAD and BASE"
 cd "$TMP" || exit 1
