@@ -1,7 +1,7 @@
 ---
 id: T-0044
 title: Let an agent keep named slots of state on a page (R-0007 Task S1)
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
