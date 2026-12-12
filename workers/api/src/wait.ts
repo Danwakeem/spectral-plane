@@ -66,7 +66,7 @@ const offersTasks = (envelope: unknown): boolean => {
 };
 
 const printable = (value: unknown): string =>
-  typeof value === "string" ? value.replace(/[^\x21-\x7e]/g, "?").slice(0, 40) : "";
+  typeof value === "string" ? value.replace(/[^!-~]/g, "?").slice(0, 40) : "";
 
 /** What the caller itself sent, to say why it got a plain read: its protocol revision and the extensions it offered. */
 function plainReadNote(envelope: unknown, request: Request): string {
