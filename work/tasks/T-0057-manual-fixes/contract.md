@@ -1,7 +1,7 @@
 ---
 id: T-0057
 title: Manual fixes from the T-0056 review
-status: in-review
+status: done
 objective: INIT-003
 assignee: executive
 reviewer: reviewer
