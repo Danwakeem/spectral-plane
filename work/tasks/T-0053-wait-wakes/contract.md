@@ -1,7 +1,7 @@
 ---
 id: T-0053
 title: Make wait_for_state wake Claude Code over HTTP
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
