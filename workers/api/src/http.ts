@@ -5,6 +5,7 @@ import {
   readArtifact,
   readState,
   takeDownArtifact,
+  whoami,
   type CapabilityError,
   type ErrorCode,
   type Result,
@@ -59,6 +60,9 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
     // The version tells the smoke test which deploy is answering.
     return json({ status: "ok", version: env.CF_VERSION_METADATA?.id });
   }
+
+  // Never behind a flag: the key migration needs it (R-0009 §6).
+  if (route === "GET /v1/whoami") return respond(whoami(await context(request, env)));
 
   if (route === "POST /v1/artifacts") {
     const ctx = await context(request, env);

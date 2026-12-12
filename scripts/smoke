@@ -291,6 +291,11 @@ request "HTTP get" yes "/v1/artifacts/$id"
 want "HTTP get" 200
 check "HTTP get returns metadata and no view URL" '.createdBy == "e2e" and (has("viewUrl") | not) and (tostring | contains("/a/") | not)'
 
+# whoami (T-0055): the e2e key is the e2e label. Either path counts: the key moves from the old list to a secret.
+request "HTTP whoami" yes /v1/whoami
+want "HTTP whoami" 200
+check "HTTP whoami: label e2e" '.label == "e2e" and (.via == "legacy-list" or .via == "key-secret") and (keys | length) == 2'
+
 # --- finding and reading it again by its link (R-0005 Task A) ---
 printf '%s' "$http_html" >"$tmp/want-http"
 # What a lookup of that link must give: this artifact, its history, and no link.
