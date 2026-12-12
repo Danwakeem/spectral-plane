@@ -1,7 +1,7 @@
 ---
 id: T-0059
 title: Design sign-in and a "my pages" list, so the product can be shared with other people
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: architect
 reviewer: reviewer
