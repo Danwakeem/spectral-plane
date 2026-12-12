@@ -60,6 +60,20 @@ describe("authenticate with KEY_… secrets", () => {
     expect(await authenticate(await sha256Hex(K1), { KEY_FOUNDER: await sha256Hex(K1) })).toBeNull();
   });
 
+  it("opens nothing for a key-form value of exactly 64 hex characters in any letter case", async () => {
+    const mixed = HEX64.split("").map((c, i) => (i % 2 ? c.toUpperCase() : c)).join("");
+    for (const value of [HEX64, HEX64.toUpperCase(), mixed]) {
+      expect(mixed).toMatch(/^[0-9a-fA-F]{64}$/);
+      for (const presented of [HEX64, HEX64.toUpperCase(), mixed, await sha256Hex(value)]) {
+        expect(await authenticate(presented, { KEY_AGENT_A: value }), value).toBeNull();
+      }
+    }
+    // A 64-character key that is not all hex, and a 63- or 65-character hex one, are keys.
+    for (const key of [`g${HEX64.slice(1)}`, HEX64.slice(1), `${HEX64}A`]) {
+      expect(await authenticate(key, { KEY_AGENT_A: key }), key).toEqual({ label: "agent:a", via: "key-secret" });
+    }
+  });
+
   it("refuses a key that two secrets hold, in either form, and the others keep working", async () => {
     const bindings = { KEY_AGENT_ONE: K1, KEY_AGENT_TWO: await fingerprint(K1), KEY_AGENT_THREE: K2 };
     expect(await authenticate(K1, bindings)).toBeNull();

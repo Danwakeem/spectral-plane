@@ -42,6 +42,7 @@ is_seq() { [ "$1" = 0 ] || is_receipt "$1"; }
 usage() {
   cat <<'EOF'
 Usage:
+  agent-artifact whoami
   agent-artifact show LINK_OR_ID
   agent-artifact read ID VERSION OUTPUT_FILE
   agent-artifact update ID --base N [--title TITLE] FILE
@@ -54,6 +55,9 @@ Usage:
   agent-artifact state ID set KEY --base N JSON_VALUE
   agent-artifact state ID remove KEY --base N
 
+whoami   asks the API which publish key this is, and prints its label (and, while the
+         old key list is still in use, `via`: `legacy-list` or `key-secret`). It exits
+         1 if the key is refused. Nothing else is sent or printed; never the key.
 show     prints the page's ID, title, current version, whether its link is live,
          the latest take-down (its number, who and when) and its versions (newest
          100). LINK_OR_ID is a published link or an ID.
@@ -94,7 +98,9 @@ state remove  removes slot KEY, with the same N. Page state is behind a flag: wh
           is off, a change is refused with "switched off".
 update and restore print the saved version, the current version and whether the
 link is live, and nothing from the page. The publish key is read from
-~/.config/spectral-plane/publish-key (64 lowercase hex characters, mode 0600).
+~/.config/spectral-plane/publish-key (32 to 128 letters and digits, one line, mode
+0600; today's 64 hex characters are one such key). With SPECTRAL_AGENT_PROXY=session
+(a cloud session) the file is only a placeholder: the session's proxy sends the key.
 
 Exit codes: 0 done, 1 refused: this request changed nothing, 2 usage error,
 4 `state wait` reached its time limit with no change, 3 the outcome of update, restore or put-back is unknown: run the same command
@@ -122,6 +128,9 @@ case $command in
     [ $# -eq 0 ] || usage_error
     usage
     exit 0
+    ;;
+  whoami)
+    [ $# -eq 0 ] || usage_error
     ;;
   show)
     [ $# -eq 1 ] || usage_error
@@ -296,6 +305,21 @@ check_answer() {
   [ "$status" = 200 ] || die "$what failed: the API answered HTTP $status (redirects are not followed)"
   answer=$(printf '%s' "$body" | jq -ers "$@" "select(length == 1) | .[0] | $filter" 2>/dev/null) &&
     [ -n "$answer" ] || die "$what failed: the answer was not in the expected form"
+}
+
+# show_whoami: which publish key is this? GET /v1/whoami answers {label, via}; both are checked
+# for their shape before they are printed. A refusal (the key is not accepted) exits 1.
+show_whoami() {
+  local +x key='' status='' rc=0 body='' answer=''
+  load_key
+  request GET "${API%/artifacts}/whoami"
+  check_answer "whoami" '
+    select(type == "object" and (keys == ["label"] or keys == ["label", "via"])
+      and (.label | type == "string" and test("^[A-Za-z0-9:_.-]{1,64}$"))
+      and ((has("via") | not) or (.via | IN("legacy-list", "key-secret"))))
+    | "label: \(.label)", (if has("via") then "via: \(.via)" else empty end)' || exit 1
+  ! mentions_key "$answer" || die "whoami failed: the answer resembles the publish key and is not shown"
+  printf '%s\n' "$answer"
 }
 
 show() {
@@ -692,6 +716,7 @@ hide() {
 }
 
 case $command in
+  whoami) show_whoami ;;
   show) show ;;
   read) read_version ;;
   update | restore) change ;;

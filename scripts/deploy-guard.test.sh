@@ -29,7 +29,7 @@ BS=$(printf '%b' '\0134') # one backslash, for the escape fixtures
 GATE="        if: steps.fresh.outputs.fresh == 'true'"
 ROLLBACK_IF="        if: failure() && steps.deploy_start.outputs.started == 'true'"
 # Raise or lower this with the cases: it fails a run that silently skips some.
-EXPECTED_CHECKS=537
+EXPECTED_CHECKS=540
 MAX_WORKERS=8
 
 passed=0
@@ -914,6 +914,18 @@ for value in '= "https://speck.page\n"' '= "https://speck.page\r\n"' '= "\nhttps
   rejects "both, viewer $value" "$BAD_VIEW"
   rejects "both, API $value" "$BAD_API"
 done
+
+# A publish key must never sit under vars: a KEY_ name there would be public in the repository.
+BAD_KEY_VAR="vars holds KEY_AGENT_CLAUDE_CODE_DESK: a publish key under vars would be public"
+fixture
+jq '.vars.KEY_AGENT_CLAUDE_CODE_DESK = "made-up-not-a-key"' "$ROOT/$CONFIG" >"$CONFIG"
+rejects "a KEY_ var in the API config" "$CONFIG: $BAD_KEY_VAR"
+fixture
+jq '.env.staging.vars.KEY_AGENT_CLAUDE_CODE_DESK = "made-up-not-a-key"' "$ROOT/$CONFIG" >"$CONFIG"
+rejects "a KEY_ var in an environment of the API config" "$CONFIG: $BAD_KEY_VAR"
+fixture
+jq '.vars.VIEW_BASE_KEY = "x" | .vars.MONKEY_X = "x"' "$ROOT/$CONFIG" >"$CONFIG"
+passes "vars with KEY inside a name, not at its start"
 
 # A second JSON document, in either Worker's config or any other.
 ONE_OBJECT='must be plain JSON, exactly one object'

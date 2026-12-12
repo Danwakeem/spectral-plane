@@ -48,19 +48,21 @@ load_key() {
   [ -z "$exposed" ] || die "refused: the key file is group- or world-readable (chmod 600 it)"
   # Judged byte by byte: reading it into a variable would drop NULs and newlines.
   dump=$(od -An -v -tx1 <"$KEY_FILE" | tr -d ' \n') || die "cannot read the key file"
-  [[ $dump =~ ^(3[0-9]|6[1-6]){64}(0a)?$ ]] ||
-    die "refused: the key file must hold exactly 64 lowercase hex characters"
+  # 32 to 128 ASCII letters and digits (today's 64 hex included), then at most one newline.
+  [[ $dump =~ ^(3[0-9]|4[1-9a-f]|5[0-9a]|6[1-9a-f]|7[0-9a]){32,128}(0a)?$ ]] ||
+    die "refused: the key file must hold 32 to 128 letters and digits (one line, no spaces)"
   key=$(<"$KEY_FILE")
 }
 
 # mentions_key TEXT: TEXT holds the key in any letter case, 16 characters of it
-# in a row, or its base64 form. Other encodings are out of scope.
+# in a row, or its base64 form. Other encodings are out of scope. Both the text
+# and the key are lower-cased, so a mixed-case key echoed in any case is caught.
 mentions_key() {
-  local +x lower=${1,,} encoded='' i
+  local +x lower=${1,,} lkey=${key,,} encoded='' i
   encoded=$(printf '%s' "$key" | jq -Rj @base64) || return 0 # cannot tell: withhold
   [[ $1 != *"${encoded%%=*}"* ]] || return 0
-  for ((i = 0; i <= ${#key} - 16; i++)); do
-    [[ $lower != *"${key:i:16}"* ]] || return 0
+  for ((i = 0; i <= ${#lkey} - 16; i++)); do
+    [[ $lower != *"${lkey:i:16}"* ]] || return 0
   done
   return 1
 }

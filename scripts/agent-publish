@@ -30,7 +30,9 @@ Usage: agent-publish --title TITLE FILE
 
 Publishes the HTML in FILE (a regular UTF-8 file) and prints the artifact ID and
 its link. The link cannot be recovered later. The publish key is read from
-~/.config/spectral-plane/publish-key (64 lowercase hex characters, mode 0600).
+~/.config/spectral-plane/publish-key (32 to 128 letters and digits, one line, mode
+0600; today's 64 hex characters are one such key). With SPECTRAL_AGENT_PROXY=session
+(a cloud session) the file is only a placeholder: the session's proxy sends the key.
 
 The API refuses a page without share metadata, which makes the preview when its
 link is shared. Put these in <head>, early in the document, with your own text:

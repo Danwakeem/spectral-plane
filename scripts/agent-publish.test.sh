@@ -2,6 +2,8 @@
 # scripts/agent-publish against a stubbed curl: no network, and never a real key.
 # HOME always points into the temporary directory.
 set -u
+# a cloud session sets this; the tests choose it themselves
+unset SPECTRAL_AGENT_PROXY
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/agent-publish-test.XXXXXX") || exit 1
@@ -238,12 +240,26 @@ assert_run "no trailing newline" 0 "$LINK"
 if [ "$(cat "$TMP/stdin")" = "header = \"Authorization: Bearer $KEY\"" ]; then ok; else bad "header without newline"; fi
 
 UPPER=${KEY^^}
-for content in '' '\n' "${KEY:1}" "${KEY:1}\\n" "${KEY}0" "$UPPER" "g${KEY:1}" "$KEY\\n\\n" "$KEY\\r\\n" "$KEY " \
+for content in '' '\n' "${KEY:0:31}" "${KEY:0:31}\\n" "${KEY}${KEY}0" "g${KEY:1:30}-" "$KEY\\n\\n" "$KEY\\r\\n" "$KEY " \
   " $KEY" "\\n$KEY" "${KEY:0:32}\\n${KEY:32}" "$KEY\\0000" "${KEY:0:32}\\0000${KEY:32}" "$KEY\\n$KEY\\n" \
-  "$KEY\\nurl = https://evil.example" "\"$KEY\"" "Bearer $KEY" "\\0357\\0273\\0277$KEY"; do
+  "$KEY\\nurl = https://evil.example" "\"$KEY\"" "Bearer $KEY" "\\0357\\0273\\0277$KEY" "${KEY:0:40}_${KEY:41}" "${KEY:0:40}é"; do
   key_file "$content"
-  refused "key file '${content:0:12}…${content: -12}'" "exactly 64 lowercase hex"
+  refused "key file '${content:0:12}…${content: -12}'" "32 to 128 letters and digits"
 done
+# 32 to 128 letters and digits in any case are a key: today's 64 lowercase hex, the same in capitals,
+# a mixed-case key of the new form, the shortest and the longest, and the placeholder of 64 zeros
+MIXED=Qm7ZkT2vXr9LpB4cNw8Yd3HjFs6GaE5uVt1RbKxD
+printf '%s\n' "$MIXED" >>"$TMP/fragments"
+for ((i = 0; i <= ${#MIXED} - 12; i++)); do printf '%s\n' "${MIXED:i:12}"; done >>"$TMP/fragments"
+LONGEST=$(printf 'aB3%.0s' {1..42})AB
+for content in "$UPPER" "$MIXED" "${MIXED:0:32}" "${LONGEST:0:128}" "$MIXED\\n" "$(printf '0%.0s' {1..64})"; do
+  key_file "$content"
+  publish
+  assert_run "key of ${#content} characters" 0 "$LINK"
+  if [ "$(cat "$TMP/stdin")" = "header = \"Authorization: Bearer $(printf '%b' "$content" | tr -d '\n')\"" ]; then ok; else bad "key of ${#content} characters is not passed on stdin"; fi
+done
+key_file "${LONGEST}x"
+refused "key of 129 characters" "32 to 128 letters and digits"
 
 for mode in 640 604 644 660 666; do
   key_file "$KEY" "$mode"
@@ -414,6 +430,14 @@ withheld() {
 withheld "the whole key" "bad key $KEY, again $KEY"
 withheld "uppercase" "bad key $UPPER"
 withheld "mixed case" "bad key ${UPPER:0:32}${KEY:32}"
+# a key of the new form, mixed case, echoed in each case
+key_file "$MIXED"
+UPPER_MIXED=${MIXED^^}
+withheld "a mixed-case key, echoed in capitals" "bad key $UPPER_MIXED"
+withheld "a mixed-case key, echoed in lower case" "bad key ${MIXED,,}"
+withheld "16 of a mixed-case key, in capitals" "part ${UPPER_MIXED:10:16}"
+withheld "base64 of a mixed-case key" "Basic $(printf '%s' "$MIXED" | jq -Rj @base64)"
+key_file
 withheld "16 characters from the start" "starts ${KEY:0:16}..."
 withheld "16 from the middle" "middle ${KEY:23:16}"
 withheld "16 from the end" "ends ${KEY:48}"
@@ -451,7 +475,7 @@ set -x
 export -n SHELLOPTS
 assert_run "inherited SHELLOPTS=xtrace" 0 "$LINK"
 # whatever the caller exported under the wrapper's own variable names
-NAMES='key content out rc status body code message id link exposed dump lower encoded work title file secret tool'
+NAMES='key content out rc status body code message id link exposed dump lower lkey encoded work title file secret tool'
 for name in $NAMES; do export "$name=preset"; done
 for flags in '' -a; do
   BASH_FLAGS=$flags publish

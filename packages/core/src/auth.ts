@@ -17,9 +17,9 @@ const KEY_NAME = /^KEY_(?:(E2E)|(FOUNDER)|AGENT_([A-Z0-9]+(?:_[A-Z0-9]+)*))$/;
 // A value is a key (32 to 128 letters and digits) or a fingerprint.
 const KEY_FORM = /^[A-Za-z0-9]{32,128}$/;
 const FINGERPRINT_FORM = /^sha256:([0-9a-f]{64})$/;
-// A fingerprint pasted without its prefix must not become a working key. Today's keys are
-// 64 hex characters and stay valid through the old list only.
-const BARE_FINGERPRINT = /^[0-9a-f]{64}$/;
+// A fingerprint pasted without its prefix must not become a working key, in whatever letter case a
+// tool printed it. Today's keys are 64 hex characters and stay valid through the old list only.
+const BARE_FINGERPRINT = /^[0-9a-fA-F]{64}$/;
 
 function labelOf(name: string): string | null {
   const match = KEY_NAME.exec(name);
@@ -73,7 +73,8 @@ export async function authenticate(key: string | null, env: object): Promise<Age
   if (matches.length === 1) return { label: matches[0]!.label, via: "key-secret" };
 
   const list = legacyList(bindings["PUBLISH_KEY_HASHES"]);
-  // Comparing hashes of a high-entropy key leaks nothing useful through timing.
+  // Only this old list stops at the first match; the KEY_… secrets above are all compared without
+  // stopping early. Either way, comparing hashes of a high-entropy key leaks nothing useful through timing.
   const match = list?.find(([, value]) => typeof value === "string" && same(value, hash));
   return match ? { label: match[0], via: "legacy-list" } : null;
 }
