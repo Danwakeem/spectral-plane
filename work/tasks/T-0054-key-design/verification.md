@@ -2,11 +2,18 @@
 task: T-0054
 reviewer: reviewer
 model: claude-opus-5-5
-reviewed_head: 275c9705fe0f2c5f3e2774a55d3766090eaa0b47
+reviewed_head: 60b0bb8d78713ed403b03ed24d5a74f932689cbe
 verdict: pass-with-notes
 ---
 
 # Round 2 (head `275c9705fe0f2c5f3e2774a55d3766090eaa0b47`)
+
+**Moved to `60b0bb8`, the merge of `origin/main`.** What I checked:
+
+- `git diff 275c970 60b0bb8` on R-0009 and `result.md` is empty.
+- `a696e67` adds only this file and the `status: done` line to `275c970`.
+- `git diff a696e67 60b0bb8` is byte-identical to `git diff 7f1b1fb 2062f64`, which is main's T-0053 change.
+- That change touches no path R-0009 cites. `workers/api/README.md:167` is unchanged, and `wait.ts` still authorizes every check through `readState`.
 
 `git rev-parse HEAD` printed `275c9705fe0f2c5f3e2774a55d3766090eaa0b47`. Before I wrote this file, the only change in the worktree was my round-1 `verification.md`, which was untracked.
 
