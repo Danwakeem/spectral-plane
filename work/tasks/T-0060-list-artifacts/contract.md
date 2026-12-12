@@ -1,7 +1,7 @@
 ---
 id: T-0060
 title: Let an agent list the pages its key can reach (R-0010 task 1)
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
