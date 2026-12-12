@@ -144,6 +144,8 @@ Old revision (2025-11-25), the environment left as it is. Five seconds after the
 
 The same as 3.1 with the environment untouched. Claude Code used the new revision but its `tools/call` did not offer the tasks extension, so the server answered plainly. This matches the documentation in §2.2.
 
+**Confirmed live (T-0053, 2026-12-12).** The same happened over HTTP: a Claude Code cloud session, with our server from `.mcp.json`, called `wait_for_state` and got the plain read at once. Claude Code's documentation ("MCP tasks in cloud sessions and claude.ai chats": "In cloud sessions, servers from `.mcp.json` or a plugin get no tasks") names this case; nothing in the server's task form is at fault. That documentation also fixes the form Claude Code follows over HTTP: revision 2026-07-28, the extension in each request's `_meta` `clientCapabilities`, a `tools/call` answer with `resultType: "task"`, then `tasks/get` only (`tasks/result` and `tasks/list` are not used), which is what `wait_for_state` does. The 2025-11-25 `params.task` form is not used by Claude Code. Waking a cloud session therefore needs the connector (task W3). `wait_for_state` now says what a client offered when it gets a plain read (field `waiting`).
+
 ### 3.4 What the experiment doesn't show
 
 - It used stdio, not HTTP. Our API is HTTP.

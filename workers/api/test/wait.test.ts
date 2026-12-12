@@ -104,15 +104,63 @@ describe("wait_for_state", () => {
     await set(id, "a", 1, 0);
     const message = await wait({ artifactId: id, afterSeq: 1 }, KEY, false);
     const read = await tool("read_state", { artifactId: id, afterSeq: 1 });
-    expect(message.result).toMatchObject(read);
+    // The read, plus the one field `waiting` (the only change to this test since T-0049).
+    const { waiting, ...rest } = message.result.structuredContent;
+    expect(rest).toEqual(read.structuredContent);
+    expect(waiting).toBeTypeOf("string");
     expect(message.result.resultType).toBe("complete");
     expect(read.structuredContent.changes).toEqual([]);
+    expect(message.result.structuredContent.waiting).toBe(
+      "your client did not offer MCP tasks (protocol 2026-07-28; extensions it offered: none), so this is a plain read; call again later",
+    );
+    expect(JSON.parse(message.result.content[0].text).waiting).toBe(message.result.structuredContent.waiting);
+  });
+
+  it("names the extensions a client offered when none of them is tasks, and says nothing more", async () => {
+    const id = await publish();
+    const response = await call("/mcp", {
+      method: "POST",
+      headers: headers(KEY, {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2026-07-28",
+        "Mcp-Method": "tools/call",
+        "Mcp-Name": "wait_for_state",
+      }),
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "wait_for_state",
+          arguments: { artifactId: id, afterSeq: 0 },
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
+            "io.modelcontextprotocol/clientCapabilities": { extensions: { "com.example/other": {} } },
+          },
+        },
+      }),
+    });
+    const text = await response.text();
+    const message = JSON.parse(text.startsWith("{") ? text : /^data: ([^\r\n]*)/m.exec(text)![1]!);
+    expect(message.result.structuredContent.waiting).toContain("extensions it offered: com.example/other");
   });
 
   it("reads 2025-era callers the same way: an ordinary answer", async () => {
     const id = await publish();
     const result = await tool("wait_for_state", { artifactId: id, afterSeq: 0 });
-    expect(result).toMatchObject(await tool("read_state", { artifactId: id, afterSeq: 0 }));
+    const { waiting, ...rest } = result.structuredContent;
+    expect(rest).toEqual((await tool("read_state", { artifactId: id, afterSeq: 0 })).structuredContent);
+    expect(waiting).toBeTypeOf("string");
+  });
+
+  it("a 2025-era caller with nothing new gets the read and the note, with the revision it sent", async () => {
+    const id = await publish();
+    await set(id, "a", 1, 0);
+    const result = await tool("wait_for_state", { artifactId: id, afterSeq: 1 });
+    expect(result.isError).toBe(false);
+    expect(result.structuredContent.waiting).toMatch(/^your client did not offer MCP tasks \(protocol .+; extensions it offered: none\), so this is a plain read; call again later$/);
   });
 
   it("completes with no changes after seven days", async () => {
