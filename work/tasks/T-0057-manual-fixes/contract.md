@@ -23,4 +23,7 @@ The T-0056 review left suggestions S2 to S5 about `infra/MANUAL.md` "Publish key
 
 ## Budget / stopping condition
 About 20 tool steps.
-Review rounds: 1
+Review rounds: 2
+
+## Changes
+- 2026-12-12 (executive): the review's round 1 failed on one line (a second run of the block overwrote `publish-key.old`); fixed, so a second round is needed.

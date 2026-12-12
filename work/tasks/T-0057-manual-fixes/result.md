@@ -8,6 +8,18 @@ Changed `infra/MANUAL.md`, section "Publish keys", only:
 - **S4:** `KEY_FOUNDER` is marked type Secret in migration step 6; "Replace a key that may have leaked" starts with the deploy check.
 - Migration checklist step 2 is ticked (T-0056 merged as #96).
 
-Evidence: `scripts/work-check lint` passes. The added shell line was run in a scratch `HOME` with and without an existing file (see verification).
+Evidence: `scripts/work-check lint` passes. The added shell line was run by the executive in a scratch `HOME` (output under "Round 2" below).
 
 Not done: S1 (a trailing new line in a label can print an empty line in `agent-artifact whoami`) and S6 (API error messages printed without filtering control characters); both need script changes and tests, proposed for the K-3 task.
+
+## Round 2
+
+Round 1 failed on B1: a second run of the step 6 block moved the new key onto `publish-key.old` and lost the old one. The line now does nothing when `publish-key.old` exists, and the text says so. N2 taken ("wait ten seconds").
+
+Run in a scratch `HOME`, old key `OLD`, new key `NEW`, block run twice; then in a second scratch `HOME` with no file at the start:
+
+```
+after run 1: NEW OLD
+after run 2: NEW OLD
+publish-key
+```

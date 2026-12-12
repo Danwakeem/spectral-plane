@@ -181,11 +181,11 @@ Example: a new computer called `desk`, for Claude Code in a terminal. Dashboard 
 
    The key is not on screen, and the shell history keeps only the text `$k`. It does appear for a moment in the arguments of the `claude` process, where another program of yours on that computer could read it; there is no way to avoid that with `claude mcp add`. Claude Code then keeps the key in plain text in its own settings file, which is a copy like any other. The entry named `spectral` in `--scope local` takes precedence over the repository's `.mcp.json` entry of the same name (reported, not re-checked: step 5 shows which key is used).
 5. **Check it.** Start Claude Code in the repository and ask: "call `whoami` on spectral". It must answer `agent:claude-code-desk` and `key-secret`. If it says the key is not accepted, the secret's name or value differs from what you pasted: fix the secret in Cloudflare (steps 3 and 4 again) and ask again.
-6. **If this computer also runs the executive's scripts,** repeat steps 1 to 3 for `agent:claude-desk` (secret `KEY_AGENT_CLAUDE_DESK`), then write the key file. If the computer already has a `publish-key` file (the first laptop does: the old `agent:claude` key, which is in no password manager), the first command below keeps it as `publish-key.old` until the new key is proven. Without a trailing new line and without the key on screen:
+6. **If this computer also runs the executive's scripts,** repeat steps 1 to 3 for `agent:claude-desk` (secret `KEY_AGENT_CLAUDE_DESK`), then write the key file. If the computer already has a `publish-key` file (the first laptop does: the old `agent:claude` key, which is in no password manager), the first command below keeps it as `publish-key.old` until the new key is proven. Running the block a second time leaves an existing `publish-key.old` alone, so the old key is never lost. Without a trailing new line and without the key on screen:
 
    ```sh
    mkdir -p ~/.config/spectral-plane
-   [ ! -e ~/.config/spectral-plane/publish-key ] || mv ~/.config/spectral-plane/publish-key ~/.config/spectral-plane/publish-key.old
+   [ -e ~/.config/spectral-plane/publish-key.old ] || [ ! -e ~/.config/spectral-plane/publish-key ] || mv ~/.config/spectral-plane/publish-key ~/.config/spectral-plane/publish-key.old
    IFS= read -rs k        # paste the key, press Enter
    (umask 077; printf %s "$k" > ~/.config/spectral-plane/publish-key)
    chmod 600 ~/.config/spectral-plane/publish-key   # the mask does not change an existing file
@@ -269,7 +269,7 @@ The principles: add before you remove, prove before you replace. The Worker read
 
 - **Before step 4:** revert the code change with a pull request. The old list was never touched, so every key works. Any `KEY_…` secret is ignored.
 - **After step 4, before step 9, if the code change itself must be reverted:** the old code reads only the list, so a key that exists only as a `KEY_…` secret (the new `e2e`, the new cloud key) would stop working. First take `speck old key list` from the password manager, add the new keys' fingerprints (without `sha256:`) under their labels, check the file as under "until the migration ends", and paste it into `PUBLISH_KEY_HASHES`. Then revert.
-- **After step 9, before step 10:** paste `speck old key list` back into `PUBLISH_KEY_HASHES`. The old keys work again within seconds, beside the new ones.
+- **After step 9, before step 10:** paste `speck old key list` back into `PUBLISH_KEY_HASHES`. The old keys work again beside the new ones; wait ten seconds before you test.
 - **After step 10:** the code no longer reads the list, so pasting it back does nothing on its own. First revert task K-3's change with a pull request, then paste the list. That is why step 11 waits seven days.
 
 #### Until the migration ends
