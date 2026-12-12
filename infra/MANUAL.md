@@ -160,7 +160,7 @@ After `agent:` use lower-case letters and digits, with single `-` between words:
 
 1. **Check that no deploy is running:** GitHub, repository, Actions, workflow `deploy`: nothing "in progress". Each add or delete of a secret makes a new deployment of the Worker, and a deploy that fails rolls back to the version recorded before it, and a version carries its secrets' values. So a key added or deleted while a deploy runs can be undone by that deploy's rollback.
 2. **What to expect** (measured in production on 2026-12-12 with a throwaway key): the Worker can list its secrets. After adding a key, some requests were still refused for about 8 seconds, so wait ten seconds before you test it. After deleting a key it was refused within about 3 seconds and stayed refused.
-3. **The rollback check was not run.** Whether an automatic rollback after a failed deploy puts back a key you deleted (or removes one you added) has not been tried. So after any rollback of `deploy` (the `deploy` run shows a rollback step), check with `whoami` every key you deleted recently: if it works again, delete its secret again. Check that every key you added recently still works.
+3. **The rollback check was not run.** Whether an automatic rollback after a failed deploy puts back a key you deleted (or removes one you added) has not been tried. So after any rollback of `deploy` (the `deploy` run shows a rollback step), check with `whoami` every key you deleted recently: if it works again, delete its secret again. Check that every key you added recently still works. It is also not known whether that automatic rollback succeeds at all when a secret changed between the two versions: if the `deploy` run's rollback step itself fails, change no key and tell the executive.
 
 #### Add a key (phone and password manager only)
 
@@ -181,10 +181,11 @@ Example: a new computer called `desk`, for Claude Code in a terminal. Dashboard 
 
    The key is not on screen, and the shell history keeps only the text `$k`. It does appear for a moment in the arguments of the `claude` process, where another program of yours on that computer could read it; there is no way to avoid that with `claude mcp add`. Claude Code then keeps the key in plain text in its own settings file, which is a copy like any other. The entry named `spectral` in `--scope local` takes precedence over the repository's `.mcp.json` entry of the same name (reported, not re-checked: step 5 shows which key is used).
 5. **Check it.** Start Claude Code in the repository and ask: "call `whoami` on spectral". It must answer `agent:claude-code-desk` and `key-secret`. If it says the key is not accepted, the secret's name or value differs from what you pasted: fix the secret in Cloudflare (steps 3 and 4 again) and ask again.
-6. **If this computer also runs the executive's scripts,** repeat steps 1 to 3 for `agent:claude-desk` (secret `KEY_AGENT_CLAUDE_DESK`), then write the key file. Without a trailing new line and without the key on screen:
+6. **If this computer also runs the executive's scripts,** repeat steps 1 to 3 for `agent:claude-desk` (secret `KEY_AGENT_CLAUDE_DESK`), then write the key file. If the computer already has a `publish-key` file (the first laptop does: the old `agent:claude` key, which is in no password manager), the first command below keeps it as `publish-key.old` until the new key is proven. Without a trailing new line and without the key on screen:
 
    ```sh
    mkdir -p ~/.config/spectral-plane
+   [ ! -e ~/.config/spectral-plane/publish-key ] || mv ~/.config/spectral-plane/publish-key ~/.config/spectral-plane/publish-key.old
    IFS= read -rs k        # paste the key, press Enter
    (umask 077; printf %s "$k" > ~/.config/spectral-plane/publish-key)
    chmod 600 ~/.config/spectral-plane/publish-key   # the mask does not change an existing file
@@ -192,7 +193,7 @@ Example: a new computer called `desk`, for Claude Code in a terminal. Dashboard 
    scripts/agent-artifact whoami
    ```
 
-   `whoami` must print `label: agent:claude-desk` and `via: key-secret`. `printf %s` writes no new line after the key (the scripts accept one, but a new line in a secret's value would open nothing). The scripts refuse a key file that others can read.
+   `whoami` must print `label: agent:claude-desk` and `via: key-secret`. `printf %s` writes no new line after the key (the scripts accept one, but a new line in a secret's value would open nothing). The scripts refuse a key file that others can read. If `whoami` does not print that, put the old file back (`mv ~/.config/spectral-plane/publish-key.old ~/.config/spectral-plane/publish-key`) and fix the secret first. Once it does, `publish-key.old` can stay until step 11 of the migration.
 7. **Flags:** ask the executive to add the new label to the flags that name the old labels.
 
 For a **cloud session**, steps 1 to 3 are the same with `agent:claude-cloud` (`KEY_AGENT_CLAUDE_CLOUD`). Check the key from a terminal first (below), and only then save it as the network secret in the claude.ai environment settings (which you can do from the phone). In a new cloud session, `SPECTRAL_AGENT_PROXY=session scripts/agent-artifact whoami` must print `label: agent:claude-cloud`.
@@ -232,7 +233,7 @@ On the phone: the **Remove a key** steps, for every key that device held (for ex
 
 #### Replace a key that may have leaked
 
-In the password manager, generate a new password for that item. In the dashboard, edit the same secret (type Secret), paste the new value, Deploy, wait ten seconds. Put the new value into the client and check it with `whoami`. Until then only that client is refused. For `e2e`, follow the next procedure instead.
+Check that no deploy is running. In the password manager, generate a new password for that item. In the dashboard, edit the same secret (type Secret), paste the new value, Deploy, wait ten seconds. Put the new value into the client and check it with `whoami`. Until then only that client is refused. For `e2e`, follow the next procedure instead.
 
 #### Replace the `e2e` key
 
@@ -253,22 +254,23 @@ The principles: add before you remove, prove before you replace. The Worker read
 
 - [ ] **0. At the first laptop, once, first of all:** copy the whole of `~/.config/spectral-plane/publish-key-hashes.json` into a password manager item `speck old key list`. From now on the way back needs the password manager, not the laptop. (Hashes only; it holds no key.)
 - [x] **1. Code that reads `KEY_…` secrets and answers `whoami`** (T-0055). Deployed. `whoami` says `legacy-list` or `key-secret`.
-- [ ] **2. Scripts and this manual** (T-0056) merged.
+- [x] **2. Scripts and this manual** (T-0056). Merged on 2026-12-12.
 - [x] **3. The throwaway-key probe**, done on 2026-12-12: the Worker lists its secrets; a new key was accepted within about ten seconds; a deleted key was refused within about three seconds. The rollback check was **not** run (see above).
 - [ ] **4. `e2e`:** the procedure **Replace the `e2e` key**. The old `e2e` key stays valid through the old list until step 9.
 - [ ] **5. Cloud sessions:** `agent:claude-cloud`, as under **Add a key**. Only after it is proven from a terminal, replace the network secret in the claude.ai environment. In a new cloud session `SPECTRAL_AGENT_PROXY=session scripts/agent-artifact whoami` must say `agent:claude-cloud`.
-- [ ] **6. Each computer** (**Add a key**, steps 1 to 6), and **`founder`** (a new key in the password manager, `KEY_FOUNDER` holding its fingerprint, your local file `publish-key-founder`, checked with `whoami`).
+- [ ] **6. Each computer** (**Add a key**, steps 1 to 6), and **`founder`** (a new key in the password manager, `KEY_FOUNDER`, type **Secret**, holding its fingerprint, your local file `publish-key-founder`, checked with `whoami`).
 - [ ] **7. Flags:** add the new labels to every flag that names `agent:claude-code` or `agent:claude` (`bash scripts/agent-flags list`, then `target`).
 - [ ] **8. Check every client you use:** each `whoami` says `key-secret`. One that says `legacy-list` is still on an old key: repeat step 6 for it.
 - [ ] **9. Delete the secret `PUBLISH_KEY_HASHES`** in the dashboard (Deploy), with no deploy running. Re-run the latest `deploy` of `main`; its smoke must pass. A client you missed in step 8 is refused until you give it a new key. A missing list does not disable the `KEY_…` secrets.
 - [ ] **10. The executive removes the old list from the code** (task K-3).
-- [ ] **11. Seven days after step 10:** delete the item `speck old key list`, the old key files and `publish-key-hashes.json` on the first laptop, and the old `agent:claude-code` key from Claude Code's settings.
+- [ ] **11. Seven days after step 10:** delete the item `speck old key list`, the old key files and `publish-key-hashes.json` on the first laptop, any `publish-key.old`, and the old `agent:claude-code` key from Claude Code's settings.
 
 **The way back.** None of it needs the first laptop.
 
 - **Before step 4:** revert the code change with a pull request. The old list was never touched, so every key works. Any `KEY_…` secret is ignored.
 - **After step 4, before step 9, if the code change itself must be reverted:** the old code reads only the list, so a key that exists only as a `KEY_…` secret (the new `e2e`, the new cloud key) would stop working. First take `speck old key list` from the password manager, add the new keys' fingerprints (without `sha256:`) under their labels, check the file as under "until the migration ends", and paste it into `PUBLISH_KEY_HASHES`. Then revert.
-- **After step 9:** paste `speck old key list` back into `PUBLISH_KEY_HASHES`. The old keys work again at once, beside the new ones. That is why step 11 waits seven days.
+- **After step 9, before step 10:** paste `speck old key list` back into `PUBLISH_KEY_HASHES`. The old keys work again within seconds, beside the new ones.
+- **After step 10:** the code no longer reads the list, so pasting it back does nothing on its own. First revert task K-3's change with a pull request, then paste the list. That is why step 11 waits seven days.
 
 #### Until the migration ends
 
