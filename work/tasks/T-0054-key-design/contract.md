@@ -1,7 +1,7 @@
 ---
 id: T-0054
 title: Design publish keys that do not depend on one computer
-status: ready
+status: in-review
 objective: INIT-003
 assignee: architect
 reviewer: reviewer
