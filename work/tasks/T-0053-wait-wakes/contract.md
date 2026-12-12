@@ -31,3 +31,6 @@ risk: standard
 ## Budget / stopping condition
 About 80 tool steps. If the evidence shows Claude Code cannot follow tasks from an HTTP server at all, stop and report that with the evidence; do not build a form no client uses.
 Review rounds: 2
+
+## Changes
+- 2026-12-12 (executive, after the worker's finding): the objective rested on a wrong reading by the executive. The tool's task form is the one Claude Code follows; a cloud session offers no tasks to a server from `.mcp.json` (R-0008 §3.3 had already found this over stdio, and Claude Code's documentation says so). The stopping condition applies to the server's task form: nothing is built there. What remains of this task is the one field that tells a caller it did not offer tasks, and the corrected documents. Criterion 5 is replaced by: after the deploy the executive calls `wait_for_state` from a cloud session and the answer's `waiting` field names the revision and the extensions the client offered. Criterion 2 is met by the existing tests of the existing form. Two existing tests that compared the plain read with `read_state` for equality now set the new field aside. Waking a cloud session needs the connector (W3). Review rounds: 1.
