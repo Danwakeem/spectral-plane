@@ -296,6 +296,11 @@ request "HTTP whoami" yes /v1/whoami
 want "HTTP whoami" 200
 check "HTTP whoami: label e2e" '.label == "e2e" and (.via == "legacy-list" or .via == "key-secret") and (keys | length) == 2'
 
+# list_artifacts (T-0060): the e2e key finds the page it just made, and the answer holds no link.
+request "HTTP list" yes "/v1/artifacts?limit=100"
+want "HTTP list" 200
+check "HTTP list: finds the page, only e2e's, no link" "(.artifacts | map(select(.artifactId == \"$id\")) | length == 1 and .[0].live == true and .[0].createdBy == \"e2e\" and .[0].currentVersion == 1) and (.artifacts | all(.createdBy == \"e2e\")) and (tostring | contains(\"/a/\") | not)"
+
 # --- finding and reading it again by its link (R-0005 Task A) ---
 printf '%s' "$http_html" >"$tmp/want-http"
 # What a lookup of that link must give: this artifact, its history, and no link.
@@ -331,6 +336,10 @@ request "MCP find by link" yes /mcp "${mcp[@]}" --data "$(mcp_call get_artifact 
 mcp_body
 want "MCP find by link" 200
 check "MCP find by link" "$mcp_result | $found" "$tmp/mcp"
+request "MCP list" yes /mcp "${mcp[@]}" --data "$(mcp_call list_artifacts '{"limit":100}')"
+mcp_body
+want "MCP list" 200
+check "MCP list: finds the page" "$mcp_result | (.artifacts | map(select(.artifactId == \"$mcp_id\")) | length == 1) and (tostring | contains(\"/a/\") | not)" "$tmp/mcp"
 request "MCP read" yes /mcp "${mcp[@]}" --data "$(mcp_call read_artifact "{\"artifactId\":\"$id\",\"version\":1}")"
 mcp_body
 want "MCP read" 200

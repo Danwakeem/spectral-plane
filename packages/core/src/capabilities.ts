@@ -2,11 +2,13 @@ import type { AgentPrincipal, KeyPath } from "./auth";
 import { newLinkId, sha256Hex, uuidv7 } from "./ids";
 import { shareMetadataRefusal } from "./share-metadata";
 import { SDK_DECODE_ROUNDS, SDK_VERSIONS, sdkRefusal } from "./sdk";
-import type { ArtifactRecord, ArtifactStore, ImageType } from "./store";
+import type { ArtifactRecord, ArtifactStore, ImageType, ListCursor, ListedArtifact } from "./store";
 
 export const MAX_HTML_BYTES = 1_048_576;
 export const MAX_TITLE_CODE_POINTS = 200;
 export const MAX_LISTED_VERSIONS = 100;
+export const DEFAULT_LIST_LIMIT = 50;
+export const MAX_LIST_LIMIT = 100;
 export const MAX_IMAGE_BYTES = 500_000;
 /** The length of MAX_IMAGE_BYTES in padded base64: anything longer is too large. */
 const MAX_IMAGE_BASE64 = 4 * Math.ceil(MAX_IMAGE_BYTES / 3);
@@ -247,6 +249,52 @@ export async function getArtifact(input: unknown, ctx: Context): Promise<Result<
   const id = artifactId === undefined ? await artifactIdByLink(given, ctx.store) : given;
   const record = id !== null && ARTIFACT_ID.test(id) ? await ctx.store.find(id, MAX_LISTED_VERSIONS) : null;
   return record && mayActOn(ctx.principal, record.createdBy) ? { ok: true, value: record } : noSuchArtifact();
+}
+
+export interface ArtifactList {
+  artifacts: ListedArtifact[];
+  /** Give it as `before` for the next page; null at the end. */
+  next: string | null;
+}
+
+const CURSOR_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const encodeCursor = (c: ListCursor) => btoa(`${c.createdAt}|${c.artifactId}`).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+function decodeCursor(raw: string): ListCursor | null {
+  if (!/^[A-Za-z0-9_-]{1,100}$/.test(raw)) return null;
+  let text: string;
+  try {
+    text = atob(raw.replace(/-/g, "+").replace(/_/g, "/"));
+  } catch {
+    return null;
+  }
+  const [createdAt, artifactId, ...rest] = text.split("|");
+  return rest.length === 0 && CURSOR_TIME.test(createdAt ?? "") && ARTIFACT_ID.test(artifactId ?? "")
+    ? { createdAt: createdAt!, artifactId: artifactId! }
+    : null;
+}
+
+/**
+ * The pages the caller may act on, newest first. The cursor only says where to continue: who sees
+ * what is decided here, on every call, from the caller's key. No link, key or fingerprint is listed.
+ */
+export async function listArtifacts(input: unknown, ctx: Context): Promise<Result<ArtifactList>> {
+  if (!ctx.principal) return unauthorized();
+  const rawLimit = field(input, "limit");
+  const rawBefore = field(input, "before");
+  const limit = rawLimit ?? DEFAULT_LIST_LIMIT;
+  if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_LIST_LIMIT) {
+    return fail("invalid_request", `limit must be a whole number, 1 to ${MAX_LIST_LIMIT}`);
+  }
+  let before: ListCursor | null = null;
+  if (rawBefore !== undefined) {
+    before = typeof rawBefore === "string" ? decodeCursor(rawBefore) : null;
+    if (!before) return fail("invalid_request", "before must be the next value of a previous answer");
+  }
+  const rows = await ctx.store.list({ onlyE2e: ctx.principal.label === "e2e", before, limit: limit + 1 });
+  const artifacts = rows.slice(0, limit);
+  const last = artifacts[limit - 1];
+  const next = rows.length > limit && last ? encodeCursor({ createdAt: last.createdAt, artifactId: last.artifactId }) : null;
+  return { ok: true, value: { artifacts, next } };
 }
 
 async function artifactIdByLink(link: string, store: ArtifactStore): Promise<string | null> {

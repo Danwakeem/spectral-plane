@@ -1,6 +1,7 @@
 import type {
   ArtifactRecord,
   ArtifactStore,
+  ListedArtifact,
   StoredChange,
   StoredSlot,
   StoredVersion,
@@ -85,6 +86,28 @@ export function artifactStore(env: Env): ArtifactStore {
       return env.DB.prepare("SELECT artifact_id FROM links WHERE link_hash = ?")
         .bind(linkHash)
         .first<string>("artifact_id");
+    },
+
+    async list({ onlyE2e, before, limit }) {
+      const { results } = await env.DB.prepare(
+        `SELECT a.id AS artifactId, COALESCE(v.title, a.title) AS title, a.created_at AS createdAt,
+                v.created_at AS updatedAt, a.current_version AS currentVersion, a.created_by AS createdBy,
+                EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AS live
+           FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.version = a.current_version
+          WHERE (a.created_by = 'e2e') = ?
+            AND (? IS NULL OR a.created_at < ? OR (a.created_at = ? AND a.id < ?))
+          ORDER BY a.created_at DESC, a.id DESC LIMIT ?`,
+      )
+        .bind(
+          onlyE2e ? 1 : 0,
+          before?.createdAt ?? null,
+          before?.createdAt ?? null,
+          before?.createdAt ?? null,
+          before?.artifactId ?? null,
+          limit,
+        )
+        .all<Omit<ListedArtifact, "live"> & { live: number }>();
+      return results.map((row) => ({ ...row, live: row.live === 1 }));
     },
 
     async stateOf(artifactId) {

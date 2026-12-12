@@ -26,6 +26,7 @@ The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools
 | `GET /healthz` | | `200 {"status":"ok","version":"<Worker version id>"}` |
 | `GET /v1/whoami` | | `200 {"label","via"}`: the caller's own key label, and `via` `legacy-list` or `key-secret` ([Publish keys](#publish-keys)) |
 | `POST /v1/artifacts` | `{"title","html"}` | `201 {"artifactId","version":1,"viewUrl"}` |
+| `GET /v1/artifacts?limit=&before=` | | `200 {"artifacts":[{"artifactId","title","createdAt","updatedAt","currentVersion","live","createdBy"}],"next"}` ([Listing pages](#listing-pages)) |
 | `GET /v1/artifacts/{artifactId}` | | `200 {"artifactId","title","version","createdAt","createdBy","link":{"createdAt","revokedAt"},"takedown":{"id","createdAt","createdBy"} or null,"versions":[…]}` |
 | `POST /v1/artifacts/lookup` | `{"link"}` | the same `200` |
 | `GET /v1/artifacts/{artifactId}/versions/{n}` | | `200 {"artifactId","version","title","html"}` |
@@ -33,7 +34,7 @@ The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools
 | `POST /v1/artifacts/{artifactId}/take-down` | `{}` (anything else is ignored) | `201 {"artifactId","takedownId"}` ([Taking a page down](#taking-a-page-down-and-putting-it-back)) |
 | `POST /v1/artifacts/{artifactId}/put-back` | `{"takedownId"}` | `200 {"artifactId","takedownId"}` |
 | `POST /v1/artifacts/{artifactId}/images` | `{"imageBase64"}` | `201 {"imageUrl"}` ([Preview images](#preview-images)) |
-| `POST /mcp` | MCP Streamable HTTP, stateless | tools `publish_artifact`, `get_artifact` (`artifactId` or `link`), `read_artifact` (`artifactId`, `version`), `revise_artifact` (the fields above and `artifactId`), `take_down_artifact` (`artifactId`), `put_back_artifact` (`artifactId`, `takedownId`), `add_preview_image` (`artifactId`, `imageBase64`), `whoami` (no arguments; the same answer as `GET /v1/whoami`) |
+| `POST /mcp` | MCP Streamable HTTP, stateless | tools `publish_artifact`, `get_artifact` (`artifactId` or `link`), `list_artifacts` (`limit`, `before`, both optional), `read_artifact` (`artifactId`, `version`), `revise_artifact` (the fields above and `artifactId`), `take_down_artifact` (`artifactId`), `put_back_artifact` (`artifactId`, `takedownId`), `add_preview_image` (`artifactId`, `imageBase64`), `whoami` (no arguments; the same answer as `GET /v1/whoami`) |
 
 - `title`: 1 to 200 code points after trimming. `html`: non-empty, at most 1,048,576 UTF-8 bytes, stored unchanged. "Unchanged" means the UTF-8 encoding of the string in the JSON: send valid UTF-8, because invalid bytes in a request body are replaced with U+FFFD before anything sees them. Any mention of `@ui-sdk/web` or `/_sdk/` that does not name the served version followed by a slash is refused (`invalid_request`), over HTTP and MCP, after decoding; An SDK URL naming the viewer's old host, `spectral-view.spectral-plane.workers.dev`, is refused too, because the CSP would block it. URLs built by script are not checked (the viewer's CSP is the control); see [the viewer](../view/README.md#the-ui-sdk-_sdk).
 - `html` must have **share metadata** (below), over HTTP and MCP. Updates are held to the same `title` and `html` rules.
@@ -62,6 +63,12 @@ A key is accepted by one of two paths, read from the request's `env` on every re
 - **The old list** `PUBLISH_KEY_HASHES` (`via: legacy-list`), as above. A key found both ways gets the `KEY_…` secret's label and `via: key-secret`.
 
 `GET /v1/whoami` and the MCP tool `whoami` answer `{"label","via"}` for the caller's own key, so that a migration can be checked step by step, and `unauthorized` (`401`) for anything else, a key sent with `Origin` or `Sec-Fetch-Site` included. They reveal nothing else, are not behind a flag, and log nothing.
+
+### Listing pages
+
+`GET /v1/artifacts` and the MCP tool `list_artifacts` list the pages the key may act on, newest first by `createdAt`, then `artifactId`. The same rule as everywhere else decides who sees what: the `e2e` key lists only pages made by `e2e`; every other key lists every page not made by `e2e`; no key is `401`. Each entry is `{artifactId, title, createdAt, updatedAt, currentVersion, live, createdBy}`: `updatedAt` is when the current version was made, `live` is `false` while the page is taken down. An entry never holds a link, a link hash, a key or a fingerprint.
+
+`limit` is a whole number from 1 to 100 (default 50). `next` in the answer is an opaque cursor, or `null` at the end; send it as `before` to get the following pages. A cursor only says where to continue: it never changes who sees what, and one that was made up or damaged is `400 invalid_request`. There is no flag and no migration.
 
 ### Updating a page
 

@@ -4,6 +4,7 @@ export { authenticate, type AgentPrincipal, type KeyPath } from "./auth";
 export {
   addPreviewImage,
   getArtifact,
+  listArtifacts,
   publishArtifact,
   putBackArtifact,
   readArtifact,
@@ -19,6 +20,8 @@ export {
   MAX_GUEST_CHANGES_PER_DAY,
   MAX_STATE_BODY_BYTES,
   NO_SUCH_LINK,
+  DEFAULT_LIST_LIMIT,
+  MAX_LIST_LIMIT,
   MAX_HTML_BYTES,
   MAX_IMAGE_BYTES,
   MAX_LISTED_VERSIONS,

@@ -1,5 +1,6 @@
 import {
   getArtifact,
+  listArtifacts,
   publishArtifact,
   putBackArtifact,
   readArtifact,
@@ -245,6 +246,23 @@ function server(request: Request, env: Env, raw: Request): McpServer {
     async (input) => toolResult(await readState(input, await context(request, env))),
   );
   registerWait(mcp, request, env, advertised);
+  mcp.registerTool(
+    "list_artifacts",
+    {
+      description:
+        "List your pages, newest first: {artifacts: [{artifactId, title, createdAt, updatedAt, currentVersion, " +
+        "live, createdBy}], next}. live is false while a page is taken down. If next is not null, call again " +
+        "with before set to it for the following pages. Never returns a view URL.",
+      inputSchema: advertised(
+        {
+          limit: { type: "integer", description: "How many pages, 1 to 100. Left out, 50" },
+          before: "The next value of the previous answer. Left out, the newest pages",
+        },
+        [],
+      ),
+    },
+    async (input) => toolResult(await listArtifacts(input, await context(request, env))),
+  );
   mcp.registerTool(
     "whoami",
     {
