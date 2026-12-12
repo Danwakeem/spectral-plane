@@ -36,3 +36,11 @@ status: done
 
 - Criterion 5 (live wake in a cloud session) is not met by this change and, per the documentation, cannot be with `.mcp.json`. After deploy, call `wait_for_state` from the cloud session: the `waiting` field will show what Claude Code offered. The real check of waking is a terminal session over HTTP with the key header (R-0008 U1), or the connector (W3).
 - Not tried: a real Claude Code client; the documentation could be wrong or newer than the cloud's build.
+
+## Proof after the merge (2026-12-12)
+
+Merged as `7786bca` (PR #91); the deploy and its smoke succeeded. The executive then called `wait_for_state` from a Claude Code cloud session, through the `spectral` server in `.mcp.json`, on a page with no new changes. The answer came at once, with this `waiting` field:
+
+> your client did not offer MCP tasks (protocol 2026-07-28; extensions it offered: none), so this is a plain read; call again later
+
+So the replaced criterion 5 holds: the field names the revision and the extensions the client offered. It also shows directly what R-0008 §3.3 inferred: a cloud session speaks revision 2026-07-28 but offers no tasks extension to a server from `.mcp.json`.
