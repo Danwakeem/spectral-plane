@@ -1,4 +1,4 @@
-import type { AgentPrincipal } from "./auth";
+import type { AgentPrincipal, KeyPath } from "./auth";
 import { newLinkId, sha256Hex, uuidv7 } from "./ids";
 import { shareMetadataRefusal } from "./share-metadata";
 import { SDK_DECODE_ROUNDS, SDK_VERSIONS, sdkRefusal } from "./sdk";
@@ -218,6 +218,21 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
     linkHash: await sha256Hex(linkId),
   });
   return { ok: true, value: { artifactId, version: 1, viewUrl: new URL(`/a/${linkId}`, ctx.viewBase).href } };
+}
+
+export interface WhoAmI {
+  label: string;
+  via: KeyPath;
+}
+
+/**
+ * Tells a key holder its own label and by which path its key was found, so that moving
+ * keys from the old list to secrets can be checked (R-0009 §6). Nothing else is revealed.
+ */
+export function whoami(ctx: Context): Result<WhoAmI> {
+  const { principal } = ctx;
+  if (!principal?.via) return unauthorized();
+  return { ok: true, value: { label: principal.label, via: principal.via } };
 }
 
 /** Takes `{ artifactId }` or `{ link }`. Only the link id is used: no address is ever fetched. */

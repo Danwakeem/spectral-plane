@@ -7,6 +7,7 @@ import {
   SHARE_METADATA_EXAMPLE,
   STATE_PAGE_EXAMPLE,
   takeDownArtifact,
+  whoami,
   type Result,
 } from "@spectral/core";
 import { logEvent } from "@spectral/core/log";
@@ -244,6 +245,16 @@ function server(request: Request, env: Env, raw: Request): McpServer {
     async (input) => toolResult(await readState(input, await context(request, env))),
   );
   registerWait(mcp, request, env, advertised);
+  mcp.registerTool(
+    "whoami",
+    {
+      description:
+        "Tell which publish-key label this call's key has ({label, via}); via is legacy-list or key-secret, " +
+        "the way the key was found. Reveals nothing else.",
+      inputSchema: advertised({}),
+    },
+    async () => toolResult(whoami(await context(request, env))),
+  );
   return mcp;
 }
 
