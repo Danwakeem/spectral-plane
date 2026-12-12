@@ -42,3 +42,10 @@ Acceptance criterion 5 (publishing, creating slots, founder trying two devices) 
 - `check.mjs` mock now follows the real store: an equal value answers 200 with the held `seq` before `baseSeq` is checked. The conflict step passes against that rule and asserts B has no button and the slot keeps A's mark.
 - Failed-write step now covers 500, a plain-text 404 and 413. Added `overflow-wrap: anywhere` on gift text; removed the stale comment and the unused `stored` value.
 - Commands, all exit 0: `NODE_PATH=$(npm root -g) node check.mjs` (12 PASS lines, same names as above, failed-write line now reads "failed write (500, plain-text 404, 413): says so and the list is unchanged"); `./build gifts.json`; `shellcheck build` (no output); `scripts/work-check lint` -> `work-check: 46 task(s) ok`.
+
+## Criterion 5: tried for real (executive, 2026-12-11)
+- After merge the executive built the page from `gifts.json`, published it as artifact `01a26665-45a9-723f-ae72-e3e7664bd81d` and created `gift.1` to `gift.5`, each `{"taken":false}` (five answers of `200`).
+- The founder opened it on two devices and reported: "When one took the gift, the other was unable to take it. It said someone had taken the gift."
+- The page's state afterwards, read with `SPECTRAL_AGENT_PROXY=session scripts/agent-artifact state 01a26665-…`, agrees: three changes by `guest` carrying two different marks (`gift.1` and `gift.2` with `90007e2e1aeaa18b`, `gift.3` with `ec33d9da85bfbbb1`), every gift holding one mark; `gift.4` and `gift.5` untouched.
+- Not tried on the real site: "Not any more", and the owner's "No, it's my list" path.
+- Recorded first in the executive log as FDN-040, and here once T-0052 let proof be added after a merge.
