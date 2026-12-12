@@ -49,3 +49,31 @@ The pattern is `KEY_E2E`, `KEY_FOUNDER`, or `KEY_AGENT_` + words of `[A-Z0-9]+` 
 
 - K-2 can rely on `via` and `whoami` as built; the `via` field goes away in K-3.
 - Consider a log-free `deploy-guard` check that no `wrangler.jsonc` `vars` holds a `KEY_…` name (already planned for K-2).
+
+## Proof after the merge (2026-12-12)
+
+Merged as `fba7b42` (PR #94). The deploy and its smoke succeeded, with the new `whoami` step.
+
+**Criterion 4.** From the executive's cloud session, `GET /v1/whoami` answered `{"label":"agent:claude-code","via":"legacy-list"}`, 200.
+
+**Criterion 5, the probe (founder: "Probe: A").** The executive made a throwaway key of 48 letters and digits and added and deleted the secret `KEY_AGENT_PROBE` on `spectral-api` through the Cloudflare connector (`PUT` and `DELETE …/workers/scripts/spectral-api/secrets`). The executive's session cannot present another key: its network proxy replaces every `Authorization` header sent to the API host (a random key, `Basic abc` and no header at all each answered `agent:claude-code`). So the founder approved a second cloud environment, "Spectral key probe", which allows only the API host and holds no key, and a helper session there called `whoami` with the probe key about every 0.7 seconds and printed each change. Times are UTC; the connector's clock and the helper's clock are different machines.
+
+| Step | Connector call finished | Helper saw |
+| --- | --- | --- |
+| Add (first run) | 12:41:33.4 | first `{"label":"agent:probe","via":"key-secret"}` 200 at 12:41:34, steady until that helper stopped at 12:47 |
+| Add | 13:05:29.9 | first 200 at 13:05:30.6; then 401 at :31.3, 200 at :32.1, 401 at :38.0, 200 from :38.7 on |
+| Delete | 13:06:26.6 | 401 at 13:06:26.9, steady |
+| Add | 13:07:06.3 | 200 at 13:07:07.1, steady |
+| Delete | 13:07:24.8 | still 200 at 13:07:25.6; 401 at 13:07:27.8, then 401 without a change until the helper stopped at 13:09:43 |
+
+What this shows:
+- **The Worker can list its secrets in production** (`Object.keys(env)`), the one thing R-0009 could not verify. The fixed-slot fallback is not needed.
+- **A deleted key is refused** within about 3 seconds, and stayed refused for the 2 minutes 16 seconds watched after the last deletion (the criterion asks for one minute).
+- **A new key is not accepted everywhere at once**: for about 8 seconds after an add, some requests were still refused. Wait ten seconds before judging a new key.
+- Each add or delete of a secret made a new deployment of the Worker; no code deploy was running at the time.
+
+Afterwards the Worker's secrets were listed again: only `PUBLISH_KEY_HASHES`. The session's own key still answered `agent:claude-code`. The probe key is dead; it appears in this session's and the helpers' transcripts, nowhere in the repository.
+
+**Not done: the rollback check** (R-0009 §8 K-1 criterion 5: does `wrangler rollback <version> --yes --message …` proceed when a secret changed between versions?). It needs `wrangler` with the deploy token, which a session does not have, and it would roll production back. It stays open for K-2, to be run by the founder or from CI; until then `infra/MANUAL.md` should say that an automatic rollback may fail, or may bring a deleted key back, after a key change.
+
+Also not done: a third helper refused to run the loop, and a fourth was not allowed to start; the table above comes from the two that ran.
