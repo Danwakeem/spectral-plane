@@ -160,7 +160,7 @@ After `agent:` use lower-case letters and digits, with single `-` between words:
 
 1. **Check that no deploy is running:** GitHub, repository, Actions, workflow `deploy`: nothing "in progress". Each add or delete of a secret makes a new deployment of the Worker, and a deploy that fails rolls back to the version recorded before it, and a version carries its secrets' values. So a key added or deleted while a deploy runs can be undone by that deploy's rollback.
 2. **What to expect** (measured in production on 2026-12-12 with a throwaway key): the Worker can list its secrets. After adding a key, some requests were still refused for about 8 seconds, so wait ten seconds before you test it. After deleting a key it was refused within about 3 seconds and stayed refused.
-3. **The rollback check was not run.** Whether an automatic rollback after a failed deploy puts back a key you deleted (or removes one you added) has not been tried. So after any rollback of `deploy` (the `deploy` run shows a rollback step), check with `whoami` every key you deleted recently: if it works again, delete its secret again. Check that every key you added recently still works. It is also not known whether that automatic rollback succeeds at all when a secret changed between the two versions: if the `deploy` run's rollback step itself fails, change no key and tell the executive.
+3. **The rollback check is only partly done.** Seen on 2026-12-12: two deploys failed their smoke and the automatic rollback ran unattended and succeeded both times. Before the second, the secrets `KEY_E2E` and `KEY_AGENT_CLAUDE_CLOUD` had been added in the dashboard with no deploy running; the rollback went back to the version that held them, and both names were still listed afterwards. Whether a rollback puts back a key you deleted, or removes one added while a deploy was running, has not been tried. So after any rollback of `deploy` (the `deploy` run shows a rollback step), check with `whoami` every key you deleted recently: if it works again, delete its secret again. Check that every key you added recently still works. If the `deploy` run's rollback step itself fails, change no key and tell the executive.
 
 #### Add a key (phone and password manager only)
 
@@ -240,11 +240,13 @@ Check that no deploy is running. In the password manager, generate a new passwor
 The smoke check in every deploy sends the key in GitHub's `E2E_PUBLISH_KEY`, so both sides must match, or the smoke gets a refusal and the deploy rolls back. Give GitHub a key only after it is proven to work.
 
 1. Check that no deploy is running. Don't merge anything until step 6.
-2. In the password manager, make a new password for `speck e2e` (40 characters, letters and digits).
+2. In the password manager, make a new password for `speck e2e`: 40 characters, letters and digits only. **Turn symbols off in the generator before you generate**: most password managers add symbols unless told not to, and one symbol makes the Worker ignore the secret. Never use the same key for two secrets: a key held by two `KEY_…` secrets opens nothing.
 3. In the dashboard, add or edit the secret `KEY_E2E` (**Secret**). Its value is either the key or, better, `sha256:` and the key's fingerprint (made at a terminal, above). Deploy. Wait ten seconds.
 4. **Check the new key with `whoami`** (the check above, at a computer with a terminal; this one step can't be done from a phone). It must say `e2e` and `key-secret`. If it does not, fix the secret and check again. **Don't touch GitHub until it does.**
 5. Set the GitHub secret to the same key: on the GitHub settings page (repository, Settings, Environments, `production`, `E2E_PUBLISH_KEY`, update), or in a terminal, pasting at the prompt: `gh secret set E2E_PUBLISH_KEY --env production --repo Danwakeem/spectral-plane`.
 6. Re-run the latest `deploy` run of `main`. Its smoke must pass.
+
+If the smoke says `HTTP publish: status 401`, the Worker does not accept the key GitHub sends, and the deploy rolls back. The causes, as met on 2026-12-12: the secret was never deployed on `spectral-api` (the executive can list the Worker's secret names); the key has a symbol in it; the same key is in two secrets; or the two copies differ (a space or a new line). Fix the cause, then repeat steps 3 to 6 with a new key.
 
 While the old list still holds an `e2e` key, a wrong `KEY_E2E` leaves GitHub's current key working through the list, which is why step 4 comes first. Once the old list is deleted, `KEY_E2E` is the only one: editing it makes GitHub's key stop working until step 5, so do steps 3 to 6 together and don't merge in between.
 
@@ -252,13 +254,13 @@ While the old list still holds an `e2e` key, a wrong `KEY_E2E` leaves GitHub's c
 
 The principles: add before you remove, prove before you replace. The Worker reads the old list and the `KEY_…` secrets together until the end, so a key works as long as it is in either. No client's key is replaced until its new key has answered `whoami` correctly. No step's way back needs a file on the first laptop.
 
-- [ ] **0. At the first laptop, once, first of all:** copy the whole of `~/.config/spectral-plane/publish-key-hashes.json` into a password manager item `speck old key list`. From now on the way back needs the password manager, not the laptop. (Hashes only; it holds no key.)
+- [x] **0. At the first laptop, once, first of all:** copy the whole of `~/.config/spectral-plane/publish-key-hashes.json` into a password manager item `speck old key list`. From now on the way back needs the password manager, not the laptop. (Hashes only; it holds no key.)
 - [x] **1. Code that reads `KEY_…` secrets and answers `whoami`** (T-0055). Deployed. `whoami` says `legacy-list` or `key-secret`.
 - [x] **2. Scripts and this manual** (T-0056). Merged on 2026-12-12.
-- [x] **3. The throwaway-key probe**, done on 2026-12-12: the Worker lists its secrets; a new key was accepted within about ten seconds; a deleted key was refused within about three seconds. The rollback check was **not** run (see above).
-- [ ] **4. `e2e`:** the procedure **Replace the `e2e` key**. The old `e2e` key stays valid through the old list until step 9.
-- [ ] **5. Cloud sessions:** `agent:claude-cloud`, as under **Add a key**. Only after it is proven from a terminal, replace the network secret in the claude.ai environment. In a new cloud session `SPECTRAL_AGENT_PROXY=session scripts/agent-artifact whoami` must say `agent:claude-cloud`.
-- [ ] **6. Each computer** (**Add a key**, steps 1 to 6), and **`founder`** (a new key in the password manager, `KEY_FOUNDER`, type **Secret**, holding its fingerprint, your local file `publish-key-founder`, checked with `whoami`).
+- [x] **3. The throwaway-key probe**, done on 2026-12-12: the Worker lists its secrets; a new key was accepted within about ten seconds; a deleted key was refused within about three seconds. The rollback check is only partly done (see above).
+- [x] **4. `e2e`:** the procedure **Replace the `e2e` key**. Done on 2026-12-12 (the `deploy` run's smoke passed with the new key). The old `e2e` key stays valid through the old list until step 9.
+- [x] **5. Cloud sessions:** `agent:claude-cloud`, as under **Add a key**. Only after it is proven from a terminal, replace the network secret in the claude.ai environment. In a new cloud session `SPECTRAL_AGENT_PROXY=session scripts/agent-artifact whoami` must say `agent:claude-cloud`. Done on 2026-12-12: a cloud session answered `agent:claude-cloud`, `key-secret`.
+- [ ] **6. Each computer** (put off by the founder on 2026-12-12; the computers keep working through the old list) (**Add a key**, steps 1 to 6), and **`founder`** (a new key in the password manager, `KEY_FOUNDER`, type **Secret**, holding its fingerprint, your local file `publish-key-founder`, checked with `whoami`).
 - [ ] **7. Flags:** add the new labels to every flag that names `agent:claude-code` or `agent:claude` (`bash scripts/agent-flags list`, then `target`).
 - [ ] **8. Check every client you use:** each `whoami` says `key-secret`. One that says `legacy-list` is still on an old key: repeat step 6 for it.
 - [ ] **9. Delete the secret `PUBLISH_KEY_HASHES`** in the dashboard (Deploy), with no deploy running. Re-run the latest `deploy` of `main`; its smoke must pass. A client you missed in step 8 is refused until you give it a new key. A missing list does not disable the `KEY_…` secrets.
