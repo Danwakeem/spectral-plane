@@ -305,6 +305,8 @@ check_wrangler_config() {
     ([paths | .[-1] | select(. == "build" or . == "routes" or . == "route" or . == "custom_domain")]
       | unique[] | "has a forbidden \"\(.)\" setting"),
     (.name | prefixed("name")),
+    (.. | objects | select(has("vars")) | .vars | select(type == "object") | keys[]
+      | select(ascii_upcase | startswith("KEY_")) | "vars holds \(.): a publish key under vars would be public (use a secret)"),
     (.env // {} | .[] | select(has("name")) | .name | prefixed("env name")),
     (.. | objects | .d1_databases // [] | .[] | .database_name | prefixed("D1 database_name")),
     (.. | objects | .r2_buckets // [] | .[] | .bucket_name | prefixed("R2 bucket_name")),

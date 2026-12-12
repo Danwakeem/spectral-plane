@@ -5,6 +5,8 @@
 # agent-publish.test.sh; here it is checked as this script uses it.
 # shellcheck disable=SC2162 # 'run read ...' is this script's own command, not the builtin
 set -u
+# a cloud session sets this; the tests choose it themselves
+unset SPECTRAL_AGENT_PROXY
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/agent-artifact-test.XXXXXX") || exit 1
@@ -925,13 +927,62 @@ rm -f "$TMP/out/page"
 STUB_BODY=$(read_body "$PAGES/hard.html" 2) run read "$ID" 2 "$TMP/out/page"
 if grep -qx -- '-n' "$TMP/child-argv" && grep -qx './page' "$TMP/child-argv"; then ok; else bad "ln -n with relative names was not used: $(tr '\n' ' ' <"$TMP/child-argv")"; fi
 
+# --- whoami, and a mixed-case key of the new form ---
+
+# a made-up key: 40 letters and digits in both cases, as a password manager makes them
+MIXED=Qm7ZkT2vXr9LpB4cNw8Yd3HjFs6GaE5uVt1RbKxD
+printf '%s\n' "$MIXED" >>"$TMP/fragments" # nothing may show any 12 characters of it either
+for ((i = 0; i <= ${#MIXED} - 12; i++)); do printf '%s\n' "${MIXED:i:12}"; done >>"$TMP/fragments"
+WHOAMI_URL=https://spectral-api.spectral-plane.workers.dev/v1/whoami
+key_file "$MIXED"
+STUB_BODY='{"label":"agent:claude-code-desk","via":"key-secret"}' run whoami
+says "whoami" 0 $'label: agent:claude-code-desk\nvia: key-secret'
+sent_once "whoami"
+expect_argv "whoami" -X GET -w '\n%{http_code}' "$WHOAMI_URL"
+if [ "$(cat "$TMP/stdin")" = "header = \"Authorization: Bearer $MIXED\"" ]; then ok; else bad "whoami: the mixed-case key is not passed on stdin"; fi
+# once the old list is gone the answer has no via
+STUB_BODY='{"label":"e2e"}' run whoami
+says "whoami without via" 0 'label: e2e'
+STUB_BODY='{"label":"founder","via":"legacy-list"}' run whoami
+says "whoami, old list" 0 $'label: founder\nvia: legacy-list'
+# a refused key: exit 1, the API's own error, nothing else
+STUB_STATUS=401 STUB_BODY=$(api_error unauthorized "a publish key is required") run whoami
+says "whoami, refused" 1 "agent-artifact: whoami refused (HTTP 401): unauthorized: a publish key is required"
+# anything but the documented shape is not shown
+for body in '' '{}' '[]' 'not json' '{"label":"a b","via":"key-secret"}' '{"label":"e2e","via":"elsewhere"}' '{"label":"e2e","via":"key-secret","x":1}' \
+  '{"label":7}' '{"label":"e2e"}{"label":"e2e"}'; do
+  STUB_BODY=$body run whoami
+  assert_run "whoami: bad answer '${body:0:30}'" 1 "the answer was not in the expected form"
+  no_stdout "whoami: bad answer '${body:0:30}'"
+done
+STUB_EXIT=28 STUB_STATUS=000 run whoami
+says "whoami: timeout" 1 "agent-artifact: whoami failed (curl exit 28, HTTP 000)"
+run whoami extra
+assert_run "usage: whoami extra" 2 "Usage"
+sent_nothing "usage: whoami extra"
+UPPER_MIXED=${MIXED^^}
+# an error that echoes the mixed-case key in another letter case is withheld
+for echoed in "${MIXED^^}" "${MIXED,,}" "bad key $MIXED" "x ${MIXED:5:20} y" "part ${UPPER_MIXED:10:16}"; do
+  STUB_STATUS=401 STUB_BODY=$(api_error unauthorized "$echoed") run whoami
+  says "whoami: echo '${echoed:0:12}'" 1 "agent-artifact: whoami refused (HTTP 401): unauthorized: (message withheld: it resembles the key)"
+done
+STUB_STATUS=401 STUB_BODY=$(api_error "${MIXED,,}" "plain message") run whoami
+says "whoami: a code that is the key" 1 "agent-artifact: whoami refused (HTTP 401): (code withheld): plain message"
+
 # --- the key file (the same rules as agent-publish) ---
 
-for content in '' "${KEY:1}" "$UPPER" "$KEY\\n\\n" "$KEY\\nurl = https://evil.example"; do
+for content in '' "${KEY:0:31}" "${KEY}${KEY}0" "${KEY:1:31}-" "$KEY\\n\\n" "$KEY\\nurl = https://evil.example"; do
   key_file "$content"
   run show "$ID"
-  refused "key file '${content:0:12}'" "exactly 64 lowercase hex"
+  refused "key file '${content:0:12}'" "32 to 128 letters and digits"
 done
+# 32 to 128 letters and digits in any case are a key, and so is the 64-hex form of today
+for content in "${KEY:1}" "$UPPER" "${KEY:0:32}" "${KEY}${KEY}"; do
+  key_file "$content"
+  STUB_BODY=$SHOW_BODY run show "$ID"
+  assert_run "key of ${#content} characters" 0 "artifact: $ID"
+done
+key_file
 key_file "$KEY" 644
 run read "$ID" 2 "$TMP/out/mode"
 refused "key file mode 644" "group- or world-readable"
@@ -983,7 +1034,7 @@ set -x
 export -n SHELLOPTS
 assert_run "inherited SHELLOPTS=xtrace" 0 "saved: version 3"
 # whatever the caller exported under the script's own variable names
-NAMES='key content out rc status body code message id link exposed dump lower encoded work file secret tool state live saved current text dir name real_dir real_keys bytes partial'
+NAMES='key content out rc status body code message id link exposed dump lower lkey encoded work file secret tool state live saved current text dir name real_dir real_keys bytes partial'
 for name in $NAMES; do export "$name=preset"; done
 STUB_STATUS=201 STUB_BODY=$SAVED run update "$ID" --base 2 "$PAGE"
 assert_run "exported names, update" 0 "saved: version 3"
@@ -1033,6 +1084,11 @@ names=$(sed 's/=.*//' "$TMP/env" | grep -vxE 'PWD|SHLVL|_|OLDPWD' | sort | tr '\
 if [ "$names" = "CURL_CA_BUNDLE HTTPS_PROXY LC_ALL PATH " ]; then ok; else bad "proxy on: curl got: $names"; fi
 if grep -qx "HTTPS_PROXY=$PROXY" "$TMP/env" && grep -qx 'CURL_CA_BUNDLE=/ca.crt' "$TMP/env"; then ok; else bad "proxy on: wrong values"; fi
 header_ok "proxy on"
+# the placeholder of a cloud session: 64 zeros is a key the script accepts, whatever the proxy sends
+key_file "$(printf '0%.0s' {1..64})\\n"
+STUB_BODY='{"label":"agent:claude-cloud","via":"key-secret"}' proxy_run SPECTRAL_AGENT_PROXY=session "HTTPS_PROXY=$PROXY" -- whoami
+says "whoami with the placeholder key" 0 $'label: agent:claude-cloud\nvia: key-secret'
+key_file
 if [[ $out != *proxysecret* ]]; then ok; else bad "proxy on: the proxy credentials were printed"; fi
 # a bad value, or no proxy to use: one line, nothing sent, nothing printed of the proxy
 for setting in SPECTRAL_AGENT_PROXY=yes SPECTRAL_AGENT_PROXY=Session; do

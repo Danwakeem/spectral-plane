@@ -1,7 +1,7 @@
 ---
 id: T-0056
 title: Scripts and manual for per-key secrets (R-0009 task K-2)
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
