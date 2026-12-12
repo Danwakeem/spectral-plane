@@ -1,5 +1,6 @@
 import {
   getArtifact,
+  listArtifacts,
   publishArtifact,
   putBackArtifact,
   readArtifact,
@@ -63,6 +64,18 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
 
   // Never behind a flag: the key migration needs it (R-0009 §6).
   if (route === "GET /v1/whoami") return respond(whoami(await context(request, env)));
+
+  if (route === "GET /v1/artifacts") {
+    const { searchParams } = new URL(request.url);
+    const limit = searchParams.get("limit");
+    // A query value is text; anything that is not a number is left for the core to refuse.
+    return respond(
+      await listArtifacts(
+        { limit: limit === null ? undefined : /^[0-9]{1,9}$/.test(limit) ? Number(limit) : limit, before: searchParams.get("before") ?? undefined },
+        await context(request, env),
+      ),
+    );
+  }
 
   if (route === "POST /v1/artifacts") {
     const ctx = await context(request, env);

@@ -58,6 +58,7 @@ describe("one capability core behind HTTP and MCP", () => {
       "set_state",
       "read_state",
       "wait_for_state",
+      "list_artifacts",
       "whoami",
     ]);
     expect(result.tools[9].inputSchema.required).toEqual(["artifactId", "afterSeq"]);
@@ -172,7 +173,7 @@ describe("validation", () => {
     expect((await tool("get_artifact", { artifactId: "nope" })).structuredContent.error.code).toBe("not_found");
     expect((await tool("get_artifact", {})).structuredContent.error.code).toBe("invalid_request");
     expect((await call("/")).status).toBe(404);
-    expect((await call("/v1/artifacts", { headers: headers(KEY) })).status).toBe(404);
+    expect((await call("/v1/artifacts", { method: "PUT", headers: headers(KEY) })).status).toBe(404);
   });
 
   it("serves health without a key, with the running version's id", async () => {

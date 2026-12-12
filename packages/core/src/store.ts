@@ -68,6 +68,24 @@ export interface VersionSummary {
   sha256: string;
 }
 
+/** One row of a list of pages. Nothing here opens a page: no link, no link hash. */
+export interface ListedArtifact {
+  artifactId: string;
+  title: string;
+  createdAt: string;
+  /** When the current version was made. */
+  updatedAt: string;
+  currentVersion: number;
+  live: boolean;
+  createdBy: string;
+}
+
+/** Where a list continues: after the page with this `createdAt` and `artifactId`, newest first. */
+export interface ListCursor {
+  createdAt: string;
+  artifactId: string;
+}
+
 export type ImageType = "image/png" | "image/jpeg";
 
 export interface NewImage {
@@ -160,6 +178,11 @@ export interface ArtifactStore {
   find(artifactId: string, versionLimit: number): Promise<ArtifactRecord | null>;
   /** The id of the artifact a link was made for, revoked links included. */
   findByLink(linkHash: string): Promise<string | null>;
+  /**
+   * Pages newest first by `createdAt`, then `artifactId`: only those made by `e2e` if `onlyE2e`, only
+   * those not made by `e2e` otherwise; always after `before`, at most `limit`.
+   */
+  list(query: { onlyE2e: boolean; before: ListCursor | null; limit: number }): Promise<ListedArtifact[]>;
   stateOf(artifactId: string): Promise<ArtifactState | null>;
   versionOf(artifactId: string, version: number): Promise<StoredVersion | null>;
   /** Writes bytes under a name no other write ever uses, and returns it. */
