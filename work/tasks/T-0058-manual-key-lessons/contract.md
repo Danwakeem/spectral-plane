@@ -1,7 +1,7 @@
 ---
 id: T-0058
 title: Manual: lessons from the first real key replacement
-status: in-review
+status: done
 objective: INIT-003
 assignee: executive
 reviewer: reviewer
