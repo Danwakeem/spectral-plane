@@ -1,7 +1,7 @@
 ---
 id: T-0074
 title: Let ChatGPT finish connecting, by accepting its signed client assertion at the token endpoint
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
