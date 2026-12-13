@@ -20,7 +20,7 @@ PROVIDER=registry.opentofu.org/cloudflare/cloudflare
 PROVIDER_VERSION=5.29.0
 # The only line by which another workflow may mention OpenTofu.
 INSTALL_LINE='run: scripts/infra-install-tofu'
-FILES='.terraform.lock.hcl MANUAL.md dns.tf inventory.json versions.tf workers.tf'
+FILES='.terraform.lock.hcl MANUAL.md dns.tf inventory.json kv.tf versions.tf workers.tf'
 # The only DNS records there may be (T-0023), by resource label: the domain
 # neither sends nor receives mail. The inventory must hold exactly these, and
 # dns.tf must say exactly this. scripts/infra-gate pins the same values.
@@ -29,6 +29,12 @@ DNS_RECORDS='{
   "null_mx": {"name": "speck.page", "type": "MX", "content": ".", "priority": 0},
   "spf": {"name": "speck.page", "type": "TXT", "content": "\"v=spf1 -all\""}
 }'
+# The only KV namespace there may be (T-0068, R-0011 §7), by resource label:
+# the inventory must hold exactly this one, and kv.tf must say exactly this.
+# scripts/infra-gate pins the same title.
+KV_NAMESPACES='{
+  "oauth": {"title": "spectral-oauth-prod"}
+}'
 
 usage() {
   cat <<'EOF'
@@ -36,6 +42,7 @@ Usage: infra-guard [REPOSITORY_ROOT]     check infra/ and the workflows
        infra-guard --workflow FILE       check one workflow (path relative to the root)
        infra-guard --workers INVENTORY   print the workers.tf that INVENTORY requires
        infra-guard --dns INVENTORY       print the dns.tf that INVENTORY requires
+       infra-guard --kv INVENTORY        print the kv.tf that INVENTORY requires
 EOF
 }
 
@@ -141,6 +148,34 @@ dns_tf() {
             "",
             "import {",
             "  to = cloudflare_dns_record.\($label)",
+            "  id = \($e.import_id | tojson)",
+            "}"
+          end))
+  ' "$1"
+}
+
+# kv_tf INVENTORY: the one namespace, with the inventory's account and import ID.
+kv_tf() {
+  jq -r --argjson kv "$KV_NAMESPACES" '
+    . as $inv
+    | "# Generated from inventory.json: print it with scripts/infra-guard --kv.",
+      "# The OAuth grants and tokens of R-0011 (T-0068). Existence only: nothing binds it yet.",
+      ($kv | to_entries | sort_by(.key)[]
+       | .key as $label | .value as $r | ($inv["cloudflare_workers_kv_namespace.\($label)"]) as $e
+       | select($e != null)
+       | "",
+         "resource \"cloudflare_workers_kv_namespace\" \($label | tojson) {",
+         "  account_id = \($e.identity.account_id | tojson)",
+         "  title      = \($r.title | tojson)",
+         "",
+         "  lifecycle {",
+         "    prevent_destroy = true",
+         "  }",
+         "}",
+         (if $e.pending == true then empty else
+            "",
+            "import {",
+            "  to = cloudflare_workers_kv_namespace.\($label)",
             "  id = \($e.import_id | tojson)",
             "}"
           end))
@@ -311,13 +346,18 @@ check_files() {
 check_inventory() {
   local out types
   # An unreadable file is reported by the schema check below.
-  types=$(jq -r 'keys[] | select(test("\\Acloudflare_(worker|dns_record)\\.") | not)' infra/inventory.json 2>/dev/null)
-  [ -z "$types" ] || fail infra/inventory.json "resource type not allowed (only cloudflare_worker and cloudflare_dns_record): $types"
+  types=$(jq -r 'keys[] | select(test("\\Acloudflare_(worker|dns_record|workers_kv_namespace)\\.") | not)' infra/inventory.json 2>/dev/null)
+  [ -z "$types" ] || fail infra/inventory.json "resource type not allowed (only cloudflare_worker, cloudflare_dns_record and the one cloudflare_workers_kv_namespace): $types"
   jq -e --argjson records "$DNS_RECORDS" '
     [to_entries[] | select(.key | startswith("cloudflare_dns_record."))
      | {key: (.key | ltrimstr("cloudflare_dns_record.")), value: {name: .value.identity.name, type: .value.identity.type}}]
     | from_entries == ($records | map_values({name, type}))' infra/inventory.json >/dev/null 2>&1 ||
     fail infra/inventory.json "the DNS entries must be exactly the three approved records (address, name and type)"
+  jq -e --argjson kv "$KV_NAMESPACES" '
+    [to_entries[] | select(.key | startswith("cloudflare_workers_kv_namespace."))
+     | {key: (.key | ltrimstr("cloudflare_workers_kv_namespace.")), value: {title: .value.identity.title}}]
+    | from_entries == $kv' infra/inventory.json >/dev/null 2>&1 ||
+    fail infra/inventory.json "the KV entries must be exactly the one approved namespace (address and title)"
   out=$("$BASH" "$HERE/infra-gate" schema infra/inventory.json 2>&1) || {
     fail infra/inventory.json "$out"
     return 1
@@ -329,8 +369,8 @@ check_config() {
   for f in infra/*.tf; do
     while IFS= read -r line; do
       [[ $line =~ ^[[:space:]]*(resource|data|module)[[:space:]] ]] || continue
-      [[ $line =~ ^resource\ \"cloudflare_(worker|dns_record)\" ]] ||
-        fail "$f" "block or resource type not allowed (only cloudflare_worker and cloudflare_dns_record): ${line%\{}"
+      [[ $line =~ ^resource\ \"cloudflare_(worker|dns_record|workers_kv_namespace)\" ]] ||
+        fail "$f" "block or resource type not allowed (only cloudflare_worker and cloudflare_dns_record) and the one cloudflare_workers_kv_namespace: ${line%\{}"
     done < <(hcl "$f")
   done
   grep -qE '^[[:space:]]*backend "s3" \{$' infra/versions.tf || fail infra/versions.tf "the backend must be s3 (the R2 state bucket)"
@@ -346,6 +386,9 @@ check_config() {
   [ "$(grep -c '^resource "cloudflare_dns_record"' infra/dns.tf)" = "$(grep -cx '    prevent_destroy = true' infra/dns.tf)" ] ||
     fail infra/dns.tf "every cloudflare_dns_record needs prevent_destroy"
   differs infra/dns.tf "$(dns_tf infra/inventory.json)" "$(cat infra/dns.tf)"
+  [ "$(grep -c '^resource "cloudflare_workers_kv_namespace"' infra/kv.tf)" = "$(grep -cx '    prevent_destroy = true' infra/kv.tf)" ] ||
+    fail infra/kv.tf "every cloudflare_workers_kv_namespace needs prevent_destroy"
+  differs infra/kv.tf "$(kv_tf infra/inventory.json)" "$(cat infra/kv.tf)"
 }
 
 check_lock() {
@@ -387,6 +430,11 @@ case ${1-} in
   --dns)
     [ $# -eq 2 ] && [ -f "$2" ] || { usage >&2; exit 2; }
     dns_tf "$2"
+    exit
+    ;;
+  --kv)
+    [ $# -eq 2 ] && [ -f "$2" ] || { usage >&2; exit 2; }
+    kv_tf "$2"
     exit
     ;;
   -h | --help)
