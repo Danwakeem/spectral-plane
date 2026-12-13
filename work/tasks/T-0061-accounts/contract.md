@@ -1,7 +1,7 @@
 ---
 id: T-0061
 title: Accounts that own pages, and personal keys (R-0010 task 2)
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
