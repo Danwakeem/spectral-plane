@@ -10,6 +10,11 @@ export interface AgentPrincipal {
   via?: KeyPath;
   /** Set only for a person's key: the account it belongs to. The label is then `user:<account>`. */
   account?: string;
+  /**
+   * Set only for the signed-in house account's own session (never by `authenticate`): that person also acts on
+   * the house's pages, the ones with no owner that `e2e` did not make (R-0010 S7, T-0064).
+   */
+  house?: boolean;
 }
 
 // Names of the three shapes R-0009 §3.1 allows, and nothing else. The agent part is words of capitals

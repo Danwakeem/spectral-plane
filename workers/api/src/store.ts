@@ -3,6 +3,7 @@ import type {
   ArtifactStore,
   LimitName,
   ListedArtifact,
+  MyListedPage,
   StoredChange,
   StoredSlot,
   StoredVersion,
@@ -85,10 +86,11 @@ export function artifactStore(env: Env): ArtifactStore {
           `INSERT INTO versions (artifact_id, version, r2_key, sha256, bytes, created_at, created_by, title)
            SELECT id, ?2, ?3, ?4, ?5, ?6, ?7, ?8 FROM artifacts WHERE id = ?1`,
         ).bind(a.artifactId, a.version, key, a.sha256, a.html.byteLength, a.createdAt, a.createdBy, a.title),
-        env.DB.prepare("INSERT INTO links (link_hash, artifact_id, created_at) SELECT ?1, id, ?3 FROM artifacts WHERE id = ?2").bind(
+        env.DB.prepare("INSERT INTO links (link_hash, artifact_id, created_at, link_id) SELECT ?1, id, ?3, ?4 FROM artifacts WHERE id = ?2").bind(
           a.linkHash,
           a.artifactId,
           a.createdAt,
+          a.linkId,
         ),
       ]);
       if (results[0]!.meta.changes === 1) return null;
@@ -168,6 +170,39 @@ export function artifactStore(env: Env): ArtifactStore {
         )
         .all<Omit<ListedArtifact, "live"> & { live: number }>();
       return results.map((row) => ({ ...row, live: row.live === 1 }));
+    },
+
+    async listMine({ owner, house, before, limit }) {
+      const { results } = await env.DB.prepare(
+        `SELECT a.id AS artifactId, COALESCE(v.title, a.title) AS title, a.created_at AS createdAt,
+                v.created_at AS updatedAt,
+                (SELECT COUNT(*) FROM versions n WHERE n.artifact_id = a.id) AS versions,
+                EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AS live,
+                (SELECT l.link_id FROM links l WHERE l.artifact_id = a.id AND l.link_id IS NOT NULL ORDER BY l.created_at LIMIT 1) AS linkId,
+                (SELECT t.id FROM takedowns t WHERE t.artifact_id = a.id AND t.undone_at IS NULL ORDER BY t.id DESC LIMIT 1) AS takedownId,
+                EXISTS (SELECT 1 FROM takedowns f WHERE f.artifact_id = a.id AND f.undone_at IS NULL AND f.created_by = 'founder') AS byFounder
+           FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.version = a.current_version
+          WHERE (a.owner = ?1 OR (?2 = 1 AND a.owner IS NULL AND a.created_by <> 'e2e'))
+            AND (?3 IS NULL OR a.created_at < ?3 OR (a.created_at = ?3 AND a.id < ?4))
+          ORDER BY a.created_at DESC, a.id DESC LIMIT ?5`,
+      )
+        .bind(owner, house ? 1 : 0, before?.createdAt ?? null, before?.artifactId ?? null, limit)
+        .all<{
+          artifactId: string;
+          title: string;
+          createdAt: string;
+          updatedAt: string;
+          versions: number;
+          live: number;
+          linkId: string | null;
+          takedownId: number | null;
+          byFounder: number;
+        }>();
+      return results.map(({ takedownId, byFounder, live, ...row }): MyListedPage => ({
+        ...row,
+        live: live === 1,
+        takedown: takedownId === null ? null : { id: takedownId, byFounder: byFounder === 1 },
+      }));
     },
 
     async stateOf(artifactId) {

@@ -300,11 +300,14 @@ describe("link secrecy", () => {
     }
     expect(JSON.parse(http).link).toEqual({ createdAt: expect.any(String), revokedAt: null });
 
+    // T-0064 (R-0010 S9: A): `links.link_id` now keeps the link's own id, for the owner's list of pages; the
+    // column is read on its own below, and the assertion holds for every other column of every table.
     const rows = [];
-    for (const table of ["artifacts", "versions", "links"]) {
-      rows.push(...(await env.DB.prepare(`SELECT * FROM ${table}`).all()).results);
+    for (const query of ["SELECT * FROM artifacts", "SELECT * FROM versions", "SELECT link_hash, artifact_id, pinned_version, created_at, revoked_at FROM links"]) {
+      rows.push(...(await env.DB.prepare(query).all()).results);
     }
     expect(JSON.stringify(rows)).not.toContain(linkId);
+    expect(await env.DB.prepare("SELECT link_id FROM links WHERE artifact_id = ?").bind(published.artifactId).first()).toEqual({ link_id: linkId });
     const link = await env.DB.prepare("SELECT link_hash FROM links WHERE artifact_id = ?")
       .bind(published.artifactId)
       .first();

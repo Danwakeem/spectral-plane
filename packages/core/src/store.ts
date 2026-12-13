@@ -9,6 +9,8 @@ export interface NewArtifact {
   html: Uint8Array;
   sha256: string;
   linkHash: string;
+  /** The link's id itself, kept so that the owner's own list can offer Open (R-0010 S9: A). Never returned by an API. */
+  linkId: string;
 }
 
 /** The three limits one account's writes are counted against (R-0010 S2). */
@@ -107,6 +109,21 @@ export interface ListedArtifact {
   createdBy: string;
   /** The owning account (null for a house page). Only a list of all pages asks for it. */
   account?: string | null;
+}
+
+/** One row of the signed-in owner's list of pages (T-0064). `linkId` is for that list alone. */
+export interface MyListedPage {
+  artifactId: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  /** How many versions the page has. */
+  versions: number;
+  live: boolean;
+  /** The link's id, if one was kept (pages published since T-0064), whether or not the page is shown. */
+  linkId: string | null;
+  /** The take-down in force, if any: its number, and whether the founder made it. */
+  takedown: { id: number; byFounder: boolean } | null;
 }
 
 /** Where a list continues: after the page with this `createdAt` and `artifactId`, newest first. */
@@ -224,6 +241,11 @@ export interface ArtifactStore {
     before: ListCursor | null;
     limit: number;
   }): Promise<ListedArtifact[]>;
+  /**
+   * The pages of one signed-in person, newest first: those owned by account `owner` and, if `house`, also those with no
+   * owner that `e2e` did not make; after `before`, at most `limit`.
+   */
+  listMine(query: { owner: string; house: boolean; before: ListCursor | null; limit: number }): Promise<MyListedPage[]>;
   stateOf(artifactId: string): Promise<ArtifactState | null>;
   versionOf(artifactId: string, version: number): Promise<StoredVersion | null>;
   /** Writes bytes under a name no other write ever uses, and returns it. */

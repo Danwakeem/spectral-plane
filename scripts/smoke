@@ -1073,6 +1073,15 @@ header_is "app pages without a session" "location: /"
 [ -z "$(set_cookie_lines)" ] || die "app pages without a session: sets a cookie"
 echo "smoke: ok: app pages without a session: redirected to the home page, header set, no cookie"
 
+# T-0064: a take-down posted with no session and no Origin is refused, and nothing is changed (the same request is
+# refused for a wrong Origin or token; those need a session and are tested in workerd and in a browser).
+app_request "app take-down without a session" /pages/take-down -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data 'artifactId=0'
+want "app take-down without a session" 403
+app_headers_are "app take-down without a session"
+[ -z "$(set_cookie_lines)" ] || die "app take-down without a session: sets a cookie"
+grep -q 'Refused' "$tmp/body" || die "app take-down without a session: not refused"
+echo "smoke: ok: app take-down without a session: refused, header set, no cookie"
+
 app_request "app sign-in" /auth/github
 if [ "$status" = 503 ] && grep -q 'Sign-in is not set up' "$tmp/body"; then
   # The founder has not stored the client secret yet: reported, not failed.
