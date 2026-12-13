@@ -226,7 +226,8 @@ async function changePage(request: Request, env: Env, putBack: boolean): Promise
   if (result.ok) return redirect(`/pages?done=${putBack ? "up" : "down"}`);
   if (result.error.code === "unauthorized") return refused();
   if (result.error.code === "not_found") return redirect("/pages?done=refused");
-  if (result.error.code === "conflict") return redirect(`/pages?done=${/person who runs the service/.test(result.error.message) ? "founder" : "stale"}`);
+  if (result.error.code === "taken_down_by_founder") return redirect("/pages?done=founder");
+  if (result.error.code === "conflict") return redirect("/pages?done=stale");
   return redirect("/pages?done=refused");
 }
 

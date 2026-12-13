@@ -341,6 +341,24 @@ describe("take down and put back", () => {
     expect(again).not.toContain(">Put back<");
   });
 
+  it("says the founder's take-down is in force even when an owner's row is the latest (older data), and adds no row by taking down again", async () => {
+    const a = await person();
+    const mine = await publish("mine", a.key);
+    expect((await post(`/v1/artifacts/${mine.artifactId}/take-down`, {}, FOUNDER)).status).toBe(201);
+    const rowsBefore = (await env.DB.prepare("SELECT COUNT(*) AS n FROM takedowns WHERE artifact_id = ?").bind(mine.artifactId).first<{ n: number }>())!.n;
+    // Taking down a page that is down is refused and writes no row.
+    const again = await takeDown(a, mine.artifactId);
+    expect(again.headers.get("location")).toBe("/pages?done=stale");
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM takedowns WHERE artifact_id = ?").bind(mine.artifactId).first<{ n: number }>())!.n).toBe(rowsBefore);
+    // An owner's row after the founder's, as older data may hold it.
+    const legacy = (await env.DB.prepare("INSERT INTO takedowns (artifact_id, created_at, created_by) VALUES (?, ?, 'agent:legacy') RETURNING id")
+      .bind(mine.artifactId, new Date().toISOString())
+      .first<{ id: number }>())!.id;
+    const r = await putBack(a, mine.artifactId, String(legacy));
+    expect(r.headers.get("location")).toBe("/pages?done=founder");
+    expect(await stateOf(mine.artifactId)).toBe(false);
+  });
+
   it("never puts back an older take-down over a newer one (a stale form)", async () => {
     const a = await person();
     const mine = await publish("mine", a.key);

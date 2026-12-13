@@ -204,6 +204,11 @@ describe("the code from before take-downs, on pages that were taken down", () =>
     if (!published.ok) throw new Error(published.error.message);
     const { artifactId, viewUrl } = published.value;
     for (let i = 0; i < takeDowns; i++) {
+      // The API takes a page down once (T-0065); the rows after the first are as older data may hold them.
+      if (i > 0) {
+        await env.DB.prepare("INSERT INTO takedowns (artifact_id, created_at, created_by) VALUES (?, ?, ?)").bind(artifactId, AT, label).run();
+        continue;
+      }
       const down = await takeDownArtifact({ artifactId }, as(label));
       if (!down.ok) throw new Error(down.error.message);
     }

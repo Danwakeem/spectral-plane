@@ -513,7 +513,14 @@ describe("a taken-down page", () => {
         }
       }
 
-      // The same, through the other adapter: a second take-down, then its put-back.
+      // The other adapter answers the same: the page is already down, so a take-down adds nothing (T-0065).
+      const refused = await (await api("/mcp", { artifactId }, "take_down_artifact")).text();
+      expect(refused).toContain("already taken down");
+      expect(refused).not.toContain('"takedownId":');
+      expect((await answer("GET", linkId)).status).toBe(404);
+      expect((await api(`/v1/artifacts/${artifactId}/put-back`, { takedownId })).status).toBe(200);
+      expect((await answer("GET", linkId)).status).toBe(200);
+      // Up again, it can be taken down through MCP, and only that newer take-down puts it back.
       const mcpDown = await (await api("/mcp", { artifactId }, "take_down_artifact")).text();
       expect(mcpDown).toContain('"takedownId":');
       expect((await api(`/v1/artifacts/${artifactId}/put-back`, { takedownId })).status).toBe(409);
@@ -536,6 +543,7 @@ describe("a taken-down page", () => {
       expect(instance.output().split("\n").filter(Boolean)).toEqual([
         'log {"event":"publish","status":201}',
         'log {"event":"take_down","status":201}',
+        'log {"event":"put_back","status":200}',
         'log {"event":"take_down","status":200}',
         'log {"event":"put_back","status":200}',
         'log {"event":"put_back","status":200}',

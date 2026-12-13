@@ -290,15 +290,15 @@ describe("two updates from the same base", () => {
       [1, "One", "agent:test"],
     ]);
     expect(await intact(artifactId)).toBe(2);
-    // The refused file stays, and nothing points to it.
-    expect(await files(artifactId)).toHaveLength(3);
+    // The refused file is removed again (T-0065), and the winner's stays: every file is named by a version.
+    expect(await files(artifactId)).toHaveLength(2);
   });
 
   it.each([
     ["the original saves first", ["first", "again"] as const],
     ["the retry saves first", ["again", "first"] as const],
   ])("keeps one copy when a request and its retry overlap: %s", async (_name, order) => {
-    const { artifactId } = await publish();
+    const { artifactId, linkId } = await publish();
     const racers = { first: held(), again: held() };
     const send = (who: "first" | "again") =>
       reviseArtifact({ artifactId, baseVersion: 1, html: page("same") }, context("agent:test", racers[who].store));
@@ -311,6 +311,9 @@ describe("two updates from the same base", () => {
       expect(await answers[who]).toEqual({ ok: true, value: { artifactId, version: 2, currentVersion: 2, live: true } });
     }
     expect(await intact(artifactId)).toBe(2);
+    // The retry's own file is gone; the saved version's file stays and is read.
+    expect(await files(artifactId)).toHaveLength(2);
+    expect(await shown(linkId)).toBe(page("same"));
   });
 
   it("does not let an update held since before a restore overwrite it", async () => {
@@ -395,6 +398,86 @@ describe("a baseVersion beyond the page", () => {
       },
     });
     expect(await stored()).toEqual(before);
+  });
+});
+
+describe("no file is left that no version names (T-0065)", () => {
+  /** A store whose database write waits until released, after any file is written. */
+  function held() {
+    const real = artifactStore(env);
+    let arrive!: () => void;
+    let release!: () => void;
+    const arrived = new Promise<void>((resolve) => (arrive = resolve));
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const store: ArtifactStore = {
+      ...real,
+      async addVersion(version) {
+        arrive();
+        await released;
+        return real.addVersion(version);
+      },
+    };
+    return { store, arrived, release };
+  }
+
+  /** Every file under the page, and the files its version and image rows name. */
+  async function accounted(artifactId: string) {
+    const named = (
+      await env.DB.prepare(
+        "SELECT r2_key AS k FROM versions WHERE artifact_id = ?1 UNION SELECT r2_key FROM images WHERE artifact_id = ?1",
+      )
+        .bind(artifactId)
+        .all<{ k: string }>()
+    ).results.map((r) => r.k);
+    return { files: await files(artifactId), named: named.sort() };
+  }
+
+  it("keeps one file per version when several updates on the same base are sent at once", async () => {
+    const { artifactId, linkId } = await publish();
+    const answers = await Promise.all(
+      Array.from({ length: 8 }, (_, i) => revised(artifactId, { baseVersion: 1, html: page(`racer ${i}`), title: `r${i}` }, i % 2 ? KEY : OTHER_KEY)),
+    );
+    const won = answers.filter(([status]) => status === 201);
+    expect(answers.map(([status]) => status).sort()).toEqual([201, 409, 409, 409, 409, 409, 409, 409]);
+    expect(won).toHaveLength(1);
+    const { files: all, named } = await accounted(artifactId);
+    expect(all).toEqual(named);
+    expect(all).toHaveLength(2);
+    // The page serves the winner's bytes.
+    const winner = (await history(artifactId))[0][1].replace("r", "");
+    expect(await shown(linkId)).toBe(page(`racer ${winner}`));
+  });
+
+  it("leaves no file when an update or a restore is refused for a conflict, even when a retry's file differs", async () => {
+    const { artifactId } = await publish();
+    expect((await revised(artifactId, { baseVersion: 1, html: page("two") }))[0]).toBe(201);
+    const before = await accounted(artifactId);
+    for (const body of [{ baseVersion: 1, html: page("late") }, { baseVersion: 1, fromVersion: 2 }, { baseVersion: 9, html: page("far") }]) {
+      expect((await revised(artifactId, body, OTHER_KEY))[0]).toBe(409);
+    }
+    expect(await accounted(artifactId)).toEqual(before);
+  });
+
+  it("never removes a file a version names: two restores at once share their source's file, and the store refuses to remove it", async () => {
+    const { artifactId, linkId } = await publish();
+    expect((await revised(artifactId, { baseVersion: 1, html: page("two") }))[0]).toBe(201);
+    const racers = [held(), held()];
+    const send = (i: number) => reviseArtifact({ artifactId, baseVersion: 2, fromVersion: 1 }, context(`agent:r${i}`, racers[i]!.store));
+    const answers = [send(0), send(1)];
+    await racers[0]!.arrived;
+    await racers[1]!.arrived;
+    racers[0]!.release();
+    expect((await answers[0]!).ok).toBe(true);
+    racers[1]!.release();
+    expect(await answers[1]).toMatchObject({ ok: false, error: { code: "conflict" } });
+    const { files: all, named } = await accounted(artifactId);
+    // Versions 1 and 3 name one file; nothing else exists and nothing named was removed.
+    expect(all).toEqual([...new Set(named)]);
+    expect(await shown(linkId)).toBe(page("one"));
+    expect((await read(artifactId, 1)).html).toBe(page("one"));
+    // Whatever asks for it, the store removes no file a row names.
+    await artifactStore(env).removeUnusedFile(named[0]!);
+    expect((await files(artifactId)).length).toBe(all.length);
   });
 });
 

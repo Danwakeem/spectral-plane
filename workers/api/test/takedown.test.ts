@@ -30,6 +30,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const FOUNDER = "founder-test-key";
 const page = (text: string) => `<!doctype html>${META}<p>${text}</p>`;
 
 async function publish(key = KEY, html = page("one")) {
@@ -66,6 +67,17 @@ async function shown(linkId: string): Promise<string | null> {
 }
 const unknownAnswer = () => viewArtifact({ linkId: "0".repeat(26) }, { store: artifactStore(env) });
 const viewAnswer = (linkId: string) => viewArtifact({ linkId }, { store: artifactStore(env) });
+
+/**
+ * A second open take-down on a page that is already down. The API no longer makes one (T-0065), but data
+ * written before that may hold them, and the rules for putting back must keep working on it.
+ */
+const legacyTakeDown = async (artifactId: string, by: string, at = new Date()) =>
+  (
+    await env.DB.prepare("INSERT INTO takedowns (artifact_id, created_at, created_by) VALUES (?, ?, ?) RETURNING id")
+      .bind(artifactId, at.toISOString(), by)
+      .first<{ id: number }>()
+  )!.id;
 
 const latest = async (artifactId: string) =>
   (await tool("get_artifact", { artifactId })).structuredContent.takedown;
@@ -117,6 +129,7 @@ describe("taking a page down and putting it back, over HTTP", () => {
   it("puts back twice with the latest number, and numbers two take-downs so that only the second undoes", async () => {
     const { artifactId, linkId } = await publish();
     const first = await takeDown(artifactId);
+    expect((await putBack(artifactId, first))[0]).toBe(200);
     const second = await takeDown(artifactId);
     expect(second).toBeGreaterThan(first);
     expect((await rows(artifactId)).map((r) => r.id)).toEqual([first, second]);
@@ -150,17 +163,43 @@ describe("taking a page down and putting it back, over HTTP", () => {
     expect(await shown(linkId)).toBeNull();
   });
 
-  it("gives each of many simultaneous take-downs its own number", async () => {
+  it("lets exactly one of many simultaneous take-downs write a row, and says the page is already down to the rest", async () => {
     const { artifactId, linkId } = await publish();
-    const ids = await Promise.all(Array.from({ length: 8 }, (_, i) => takeDown(artifactId, i % 2 ? KEY : OTHER_KEY)));
-    expect(new Set(ids).size).toBe(8);
-    expect(ids.slice().sort((x, y) => x - y)).toEqual((await rows(artifactId)).map((r) => r.id));
-    // Only the highest number undoes anything.
-    const top = Math.max(...ids);
-    for (const id of ids.filter((id) => id !== top)) expect((await putBack(artifactId, id))[0]).toBe(409);
-    expect(await shown(linkId)).toBeNull();
-    expect((await putBack(artifactId, top))[0]).toBe(200);
+    const answers = await Promise.all(
+      Array.from({ length: 8 }, (_, i) => http(artifactId, "take-down", {}, i % 2 ? KEY : OTHER_KEY)),
+    );
+    expect(answers.filter(([status]) => status === 201)).toHaveLength(1);
+    for (const [status, body] of answers.filter(([status]) => status !== 201)) {
+      expect([status, body.error.code, body.error.message]).toEqual([409, "conflict", expect.stringMatching(/already taken down/)]);
+    }
+    expect(await rows(artifactId)).toHaveLength(1);
+    const [only] = answers.filter(([status]) => status === 201);
+    expect((await putBack(artifactId, only![1].takedownId))[0]).toBe(200);
     expect(await shown(linkId)).toBe(page("one"));
+  });
+
+  it("refuses a take-down of a page that is already down, adds no row, and the founder's still takes force", async () => {
+    const { artifactId, linkId } = await publish();
+    const own = await takeDown(artifactId);
+    for (const key of [KEY, OTHER_KEY]) {
+      const [status, body] = await http(artifactId, "take-down", {}, key);
+      expect([status, body.error.code, body.error.message]).toEqual([409, "conflict", expect.stringMatching(/already taken down/)]);
+      const viaMcp = await tool("take_down_artifact", { artifactId }, key);
+      expect([viaMcp.isError, viaMcp.structuredContent]).toEqual([true, body]);
+    }
+    expect((await rows(artifactId)).map((r) => r.id)).toEqual([own]);
+    // The founder takes down a page its owner took down: a row of its own, in force over the owner's.
+    const founder = await takeDown(artifactId, FOUNDER);
+    expect(founder).toBeGreaterThan(own);
+    expect((await putBack(artifactId, founder))[0]).toBe(409);
+    expect(await shown(linkId)).toBeNull();
+    // Its own twice is refused, as for anyone.
+    expect((await http(artifactId, "take-down", {}, FOUNDER))[0]).toBe(409);
+    expect(await rows(artifactId)).toHaveLength(2);
+    expect((await putBack(artifactId, founder, FOUNDER))[0]).toBe(200);
+    expect(await shown(linkId)).toBe(page("one"));
+    // A page that is up again can be taken down again.
+    await takeDown(artifactId);
   });
 });
 
@@ -168,17 +207,20 @@ describe("the receipt is the request's own (R-0005 §6.2)", () => {
   /** A store whose take-down is written at once, but whose answer is held back until `release`. */
   function held(label: string, at: Date) {
     let release!: () => void;
+    let wrote!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
+    const written = new Promise<void>((resolve) => (wrote = resolve));
     const real = artifactStore(env);
     const store: ArtifactStore = {
       ...real,
       takeDown: async (takedown) => {
         const id = await real.takeDown(takedown);
+        wrote();
         await gate;
         return id;
       },
     };
-    return { release, ctx: { principal: { label }, store, now: at } satisfies ReviseContext };
+    return { release, written, ctx: { principal: { label }, store, now: at } satisfies ReviseContext };
   }
   const plain = (label: string, at: Date): ReviseContext => ({
     principal: { label },
@@ -194,11 +236,13 @@ describe("the receipt is the request's own (R-0005 §6.2)", () => {
     const { artifactId, linkId } = await publish();
     const a = held("agent:test", atA);
     const aAnswer = takeDownArtifact({ artifactId }, a.ctx); // written, answer held back
-    // B takes it down while A's answer is on its way.
-    const b = await takeDownArtifact({ artifactId }, plain("agent:other", atB));
+    // B takes it down while A's answer is on its way. The API would refuse B's now (the page is down), so B's
+    // row is written as older data may hold it.
+    await a.written;
+    const b = { ok: true as const, value: { takedownId: await legacyTakeDown(artifactId, "agent:other", atB) } };
     a.release();
     const mine = await aAnswer;
-    if (!mine.ok || !b.ok) throw new Error("take-down failed");
+    if (!mine.ok) throw new Error("take-down failed");
 
     expect(mine.value.takedownId).not.toBe(b.value.takedownId);
     // Each number is the row its own request created.
@@ -224,10 +268,11 @@ describe("the receipt is the request's own (R-0005 §6.2)", () => {
     const at = new Date("2026-12-09T10:00:00.000Z");
     const b = held("agent:other", at);
     const bAnswer = takeDownArtifact({ artifactId }, b.ctx);
-    const a = await takeDownArtifact({ artifactId }, plain("agent:test", at));
+    await b.written;
+    const a = { ok: true as const, value: { takedownId: await legacyTakeDown(artifactId, "agent:test", at) } };
     b.release();
     const theirs = await bAnswer;
-    if (!theirs.ok || !a.ok) throw new Error("take-down failed");
+    if (!theirs.ok) throw new Error("take-down failed");
     expect(theirs.value.takedownId).toBeLessThan(a.value.takedownId);
     expect(await putBackArtifact({ artifactId, takedownId: theirs.value.takedownId }, plain("agent:other", at))).toMatchObject({
       ok: false,
@@ -267,6 +312,7 @@ describe("over MCP", () => {
       createdBy: "agent:test",
     });
 
+    expect((await tool("put_back_artifact", { artifactId, takedownId })).isError).toBe(false);
     const second = (await tool("take_down_artifact", { artifactId }, OTHER_KEY)).structuredContent.takedownId;
     expect(second).toBeGreaterThan(takedownId);
     const stale = await tool("put_back_artifact", { artifactId, takedownId });
@@ -299,7 +345,7 @@ describe("a receipt that can be read two ways never shows a page", () => {
   it("is refused over HTTP and MCP, and the page stays down", async () => {
     const { artifactId, linkId } = await publish();
     const stale = await takeDown(artifactId);
-    const current = await takeDown(artifactId);
+    const current = await legacyTakeDown(artifactId, "agent:test");
     for (const raw of forms(stale, current)) {
       const over = await post(artifactId, "put-back", raw);
       expect([raw, over.status]).toEqual([raw, 400]);
@@ -335,7 +381,7 @@ describe("a receipt that can be read two ways never shows a page", () => {
   it("answers every call of an MCP batch: put-backs refused, other tools as usual", async () => {
     const { artifactId, linkId } = await publish();
     const stale = await takeDown(artifactId);
-    const current = await takeDown(artifactId);
+    const current = await legacyTakeDown(artifactId, "agent:test");
     const call_ = (id: number, name: string, args: string) =>
       `{"jsonrpc":"2.0","id":${id},"method":"tools/call","params":{"name":"${name}","arguments":${args}}}`;
     const batch = `[${call_(1, "put_back_artifact", `{"artifactId":"${artifactId}","takedownId":${stale},"takedownId":${current}}`)},${call_(

@@ -2,7 +2,7 @@
 // line of the task's threat model. Every key here is made up for the test, except the ones the founder key makes.
 import type { Env } from "../src/env";
 import { artifactStore } from "../src/store";
-import { ACCOUNT_LIMITS, viewArtifact, viewImage, viewState, writeState } from "@spectral/core";
+import { ACCOUNT_LIMITS, reviseArtifact, viewArtifact, viewImage, viewState, writeState } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetFlags } from "../src/flags";
 import { call, E2E_KEY, env, headers, httpPublish, KEY, linkIdOf, META, migrate, OTHER_KEY, tool } from "./helpers";
@@ -78,7 +78,8 @@ const mcpRefusedAs = (result: Awaited<ReturnType<typeof tool>>, limit: RegExp) =
   expect(result.structuredContent.error.message).toMatch(limit);
 };
 
-const STORAGE = /MB of stored pages and images/;
+// The message names the account's own limit (T-0065): the tests above set 10 bytes more than one page and one image.
+const STORAGE = /limit of \d+ bytes of stored pages and images/;
 const PAGES = /limit of 200 pages/;
 const WRITES = /200 publishes and updates in a day/;
 
@@ -121,6 +122,58 @@ describe("the limits of S2", () => {
     // Images count toward it: more room and the same request goes through.
     await setLimits(a.accountId, { bytes: 10 * (PAGE_BYTES + PNG_BYTES) });
     expect((await post(`/v1/artifacts/${first.artifactId}/images`, { imageBase64: PNG }, a.key)).status).toBe(201);
+  });
+
+  it("name the account's own storage limit in bytes or megabytes", async () => {
+    const a = await makeAccount();
+    await setLimits(a.accountId, { bytes: PAGE_BYTES + 5 });
+    await publish("x", a.key);
+    const small = await (await httpPublish(page("y"), a.key)).json<any>();
+    expect(small.error.message).toContain(`limit of ${PAGE_BYTES + 5} bytes of stored pages and images`);
+    const big = await makeAccount();
+    await setLimits(big.accountId, { bytes: 2_500_000 });
+    await env.DB.prepare("INSERT INTO artifacts (id, title, current_version, created_at, created_by, owner) VALUES ('fill', 'f', 1, 'x', 'agent:test', ?)").bind(big.accountId).run();
+    await env.DB.prepare("INSERT INTO versions (artifact_id, version, r2_key, sha256, bytes, created_at, created_by) VALUES ('fill', 1, 'artifacts/fill/v1', 'x', 2500000, 'x', 'agent:test')").run();
+    const large = await (await httpPublish(page("y"), big.key)).json<any>();
+    expect(large.error.message).toContain("limit of 2.5 MB of stored pages and images");
+  });
+
+  it("leave no file behind when the write itself is refused after the file was written (storage, then daily)", async () => {
+    const a = await makeAccount();
+    const first = await publish("x", a.key);
+    const principal = { label: "agent:test", account: a.accountId };
+    // The early look is skipped, as it is for a request that passed it before the limit was reached.
+    const store = { ...artifactStore(env), breach: async () => null };
+    const ctx = { principal, store, now: new Date() };
+    for (const limits of [{ bytes: PAGE_BYTES + 5 }, { perDay: 1 }]) {
+      await setLimits(a.accountId, limits);
+      const before = await held(a.accountId);
+      const refused = await reviseArtifact({ artifactId: first.artifactId, baseVersion: 1, ...page("again") }, ctx);
+      expect(refused).toMatchObject({ ok: false, error: { code: "limit_reached" } });
+      expect(await held(a.accountId)).toEqual(before);
+    }
+    await setLimits(a.accountId, {});
+    expect(await reviseArtifact({ artifactId: first.artifactId, baseVersion: 1, ...page("again") }, ctx)).toMatchObject({ ok: true });
+  });
+
+  it("are never passed by racing updates, and no file is left that no version names", async () => {
+    const a = await makeAccount();
+    const first = await publish("x", a.key);
+    // Room for exactly one more version.
+    await setLimits(a.accountId, { bytes: PAGE_BYTES * 2 + 40 });
+    const answers = await Promise.all(
+      Array.from({ length: 6 }, (_, i) => post(`/v1/artifacts/${first.artifactId}/versions`, { baseVersion: 1, ...page(`r${i}`) }, a.key)),
+    );
+    const statuses = answers.map((r) => r.status).sort();
+    expect(statuses.filter((s) => s === 201)).toHaveLength(1);
+    expect(statuses.filter((s) => s !== 201 && s !== 409 && s !== 429)).toEqual([]);
+    const stored = await held(a.accountId);
+    expect(stored.versions).toBe(2);
+    const named = await n(
+      "SELECT (SELECT COUNT(*) FROM versions v JOIN artifacts x ON x.id = v.artifact_id WHERE x.owner = ?1) + (SELECT COUNT(*) FROM images i JOIN artifacts x ON x.id = i.artifact_id WHERE x.owner = ?1) AS n",
+      a.accountId,
+    );
+    expect((await env.ARTIFACTS.list({ prefix: `artifacts/${first.artifactId}/` })).objects).toHaveLength(named);
   });
 
   it("refuse a publish and an update at the daily limit, until the UTC day turns", async () => {
@@ -435,7 +488,14 @@ describe("a take-down by the founder", () => {
     const a = await makeAccount();
     const mine = await publish("mine", a.key);
     await post(`/v1/artifacts/${mine.artifactId}/take-down`, {}, FOUNDER);
-    const own = await (await post(`/v1/artifacts/${mine.artifactId}/take-down`, {}, a.key)).json<{ takedownId: number }>();
+    // The owner cannot take the page down again (T-0065): it is down. A row like that may still exist in older
+    // data, so one is written directly, and every guarantee below is kept.
+    expect((await post(`/v1/artifacts/${mine.artifactId}/take-down`, {}, a.key)).status).toBe(409);
+    expect(await n("SELECT COUNT(*) AS n FROM takedowns WHERE artifact_id = ?", mine.artifactId)).toBe(1);
+    const legacy = await env.DB.prepare("INSERT INTO takedowns (artifact_id, created_at, created_by) VALUES (?, ?, ?) RETURNING id")
+      .bind(mine.artifactId, new Date().toISOString(), "agent:legacy")
+      .first<{ id: number }>();
+    const own = { takedownId: legacy!.id };
     expect((await post(`/v1/artifacts/${mine.artifactId}/put-back`, { takedownId: own.takedownId }, a.key)).status).toBe(409);
     expect((await tool("put_back_artifact", { artifactId: mine.artifactId, takedownId: own.takedownId }, a.key)).isError).toBe(true);
     expect(await takedowns(mine.artifactId)).toBe(0);
@@ -445,6 +505,29 @@ describe("a take-down by the founder", () => {
     expect(await n("SELECT COUNT(*) AS n FROM takedowns WHERE artifact_id = ? AND undone_at IS NULL", mine.artifactId)).toBe(0);
     const again = await (await post(`/v1/artifacts/${mine.artifactId}/take-down`, {}, a.key)).json<{ takedownId: number }>();
     expect((await post(`/v1/artifacts/${mine.artifactId}/put-back`, { takedownId: again.takedownId }, a.key)).status).toBe(200);
+  });
+
+  it("is refused with the founder's own answer whenever any open take-down is the founder's, over HTTP and MCP", async () => {
+    const a = await makeAccount();
+    const mine = await publish("mine", a.key);
+    const founder = await (await post(`/v1/artifacts/${mine.artifactId}/take-down`, {}, FOUNDER)).json<{ takedownId: number }>();
+    // The owner cannot add a take-down now; older data may hold one made after the founder's, so one is written.
+    const legacy = (await env.DB.prepare("INSERT INTO takedowns (artifact_id, created_at, created_by) VALUES (?, ?, 'agent:legacy') RETURNING id")
+      .bind(mine.artifactId, new Date().toISOString())
+      .first<{ id: number }>())!.id;
+    for (const takedownId of [legacy, founder.takedownId, 999]) {
+      const over = await post(`/v1/artifacts/${mine.artifactId}/put-back`, { takedownId }, a.key);
+      const body = await over.json<any>();
+      expect([over.status, body.error.code]).toEqual([409, "taken_down_by_founder"]);
+      expect(body.error.message).toMatch(/taken down by the person who runs the service, so only they can put it back/);
+      const viaMcp = await tool("put_back_artifact", { artifactId: mine.artifactId, takedownId }, a.key);
+      expect([viaMcp.isError, viaMcp.structuredContent]).toEqual([true, body]);
+    }
+    expect(await n("SELECT COUNT(*) AS n FROM takedowns WHERE artifact_id = ? AND undone_at IS NOT NULL", mine.artifactId)).toBe(0);
+    // Once the founder has put the page back, an ordinary stale number is an ordinary conflict again.
+    expect((await post(`/v1/artifacts/${mine.artifactId}/put-back`, { takedownId: legacy }, FOUNDER)).status).toBe(200);
+    const stale = await (await post(`/v1/artifacts/${mine.artifactId}/put-back`, { takedownId: founder.takedownId }, a.key)).json<any>();
+    expect(stale.error.code).toBe("conflict");
   });
 
   it("is the same for a house page: only the founder key puts back its own take-down", async () => {

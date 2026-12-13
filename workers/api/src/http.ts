@@ -29,6 +29,7 @@ const STATUS: Record<ErrorCode, number> = {
   unauthorized: 401,
   not_found: 404,
   conflict: 409,
+  taken_down_by_founder: 409,
   too_large: 413,
   limit_reached: 429,
 };
