@@ -174,7 +174,8 @@ describe("a house key and e2e", () => {
   it("get not_found for a person's page, and do not see it in a list", async () => {
     const a = await makeAccount();
     const mine = await publish("mine", a.key);
-    for (const key of [KEY, OTHER_KEY, E2E_KEY, FOUNDER]) {
+    // The founder key is not here since T-0062: it reaches a person's page (limits.test.ts).
+    for (const key of [KEY, OTHER_KEY, E2E_KEY]) {
       expect(await touch(key, mine.artifactId, mine.link), key).toEqual(
         await touch(key, "0194f1a2-0000-7000-8000-000000000000", "abcdefghjkmnpqrstvwxyz0123", 1),
       );

@@ -2,6 +2,8 @@ import {
   createAccount,
   createAccountKey,
   revokeAccountKey,
+  restoreAccount,
+  suspendAccount,
   getArtifact,
   listArtifacts,
   publishArtifact,
@@ -28,6 +30,7 @@ const STATUS: Record<ErrorCode, number> = {
   not_found: 404,
   conflict: 409,
   too_large: 413,
+  limit_reached: 429,
 };
 
 export function json(body: unknown, status = 200): Response {
@@ -72,10 +75,17 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
   if (route === "GET /v1/artifacts") {
     const { searchParams } = new URL(request.url);
     const limit = searchParams.get("limit");
+    const all = searchParams.get("all");
     // A query value is text; anything that is not a number is left for the core to refuse.
     return respond(
       await listArtifacts(
-        { limit: limit === null ? undefined : /^[0-9]{1,9}$/.test(limit) ? Number(limit) : limit, before: searchParams.get("before") ?? undefined },
+        {
+          limit: limit === null ? undefined : /^[0-9]{1,9}$/.test(limit) ? Number(limit) : limit,
+          before: searchParams.get("before") ?? undefined,
+          // Only the founder key may name either: the core answers anyone else as an unknown route.
+          accountId: searchParams.get("accountId") ?? undefined,
+          all: all === null ? undefined : all === "true" ? true : all,
+        },
         await context(request, env),
       ),
     );
@@ -83,14 +93,17 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
 
   // Accounts and personal keys: the core lets only the `founder` key in; anyone else gets "no such route".
   // Nothing here is logged: an answer to these holds a new key.
-  const [, accountOf, revokedKey] = /^\/v1\/accounts(?:\/([^/]+)\/keys(?:\/([^/]+)\/revoke)?)?$/.exec(pathname) ?? [];
-  if (request.method === "POST" && /^\/v1\/accounts(?:\/[^/]+\/keys(?:\/[^/]+\/revoke)?)?$/.test(pathname)) {
+  const [, accountOf, revokedKey, standing] =
+    /^\/v1\/accounts(?:\/([^/]+)(?:\/keys(?:\/([^/]+)\/revoke)?|\/(suspend|restore)))?$/.exec(pathname) ?? [];
+  if (request.method === "POST" && /^\/v1\/accounts(?:\/[^/]+(?:\/keys(?:\/[^/]+\/revoke)?|\/(?:suspend|restore)))?$/.test(pathname)) {
     const ctx = await context(request, env);
     const body = await readInput(request);
     if (!body) return tooLarge();
     const fields = typeof body.input === "object" && body.input !== null ? body.input : {};
     // The address names the account and key; nothing in the body can name another.
     if (accountOf === undefined) return respondCreated(await createAccount(fields, ctx));
+    if (standing === "suspend") return respond(await suspendAccount({ accountId: accountOf }, ctx));
+    if (standing === "restore") return respond(await restoreAccount({ accountId: accountOf }, ctx));
     if (revokedKey !== undefined) return respond(await revokeAccountKey({ accountId: accountOf, keyId: revokedKey }, ctx));
     return respondCreated(await createAccountKey({ ...fields, accountId: accountOf }, ctx));
   }

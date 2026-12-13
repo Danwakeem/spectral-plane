@@ -2,7 +2,7 @@ import type { AgentPrincipal, KeyPath } from "./auth";
 import { newLinkId, sha256Hex, uuidv7 } from "./ids";
 import { shareMetadataRefusal } from "./share-metadata";
 import { SDK_DECODE_ROUNDS, SDK_VERSIONS, sdkRefusal } from "./sdk";
-import type { ArtifactRecord, ArtifactStore, ImageType, ListCursor, ListedArtifact } from "./store";
+import type { ArtifactRecord, ArtifactStore, ImageType, LimitName, ListCursor, ListedArtifact, WriteGuard } from "./store";
 
 export const MAX_HTML_BYTES = 1_048_576;
 export const MAX_TITLE_CODE_POINTS = 200;
@@ -27,7 +27,7 @@ export const NO_SUCH_LINK = "no such link";
 /** A slot name: lowercase letters, digits, `.`, `_` and `-` (R-0007 §4.1). */
 const STATE_KEY = new RegExp(`^[a-z0-9._-]{1,${MAX_STATE_KEY_LENGTH}}$`);
 
-export type ErrorCode = "unauthorized" | "invalid_request" | "too_large" | "not_found" | "conflict";
+export type ErrorCode = "unauthorized" | "invalid_request" | "too_large" | "not_found" | "conflict" | "limit_reached";
 export interface CapabilityError {
   code: ErrorCode;
   message: string;
@@ -142,6 +142,51 @@ const mayActOn = (principal: AgentPrincipal, createdBy: string, owner: string | 
     ? owner === principal.account
     : owner === null && (principal.label === "e2e") === (createdBy === "e2e");
 
+/**
+ * Who may reach a page to look at it and to take it down or put it back: whoever may act on it, and the
+ * `founder` key on any page not made by `e2e`, whoever owns it. Reaching is never changing: revising, state
+ * and images stay with mayActOn, so the founder key cannot change a page's content (R-0010 S2).
+ */
+const mayReach = (principal: AgentPrincipal, createdBy: string, owner: string | null) =>
+  mayActOn(principal, createdBy, owner) || (principal.label === "founder" && createdBy !== "e2e");
+
+/** What a write of `addBytes` by this caller must stay within, or null for a caller that is not limited. */
+function writeGuard(
+  principal: AgentPrincipal,
+  now: Date,
+  add: { bytes: number; newPage: boolean; newVersion: boolean },
+): WriteGuard | null {
+  if (principal.account === undefined) return null;
+  return {
+    owner: principal.account,
+    addBytes: add.bytes,
+    newPage: add.newPage,
+    newVersion: add.newVersion,
+    since: `${now.toISOString().slice(0, 10)}T00:00:00.000Z`,
+    maxBytes: ACCOUNT_LIMITS.storageBytes,
+    maxPages: ACCOUNT_LIMITS.pages,
+    maxWrites: ACCOUNT_LIMITS.writesPerDay,
+  };
+}
+
+/** The refusal that names the limit reached. Nothing was stored. */
+function limitRefusal(limit: LimitName): Result<never> {
+  switch (limit) {
+    case "storage":
+      return fail(
+        "limit_reached",
+        `this account has reached its limit of ${ACCOUNT_LIMITS.storageBytes / 1_000_000} MB of stored pages and images, so nothing was saved. Free space is not possible yet; ask the person who runs the service.`,
+      );
+    case "pages":
+      return fail("limit_reached", `this account has reached its limit of ${ACCOUNT_LIMITS.pages} pages, so nothing was published.`);
+    case "writes":
+      return fail(
+        "limit_reached",
+        `this account has reached its limit of ${ACCOUNT_LIMITS.writesPerDay} publishes and updates in a day (UTC), so nothing was saved. Try again tomorrow.`,
+      );
+  }
+}
+
 function field(input: unknown, name: string): unknown {
   return typeof input === "object" && input !== null && Object.hasOwn(input, name)
     ? (input as Record<string, unknown>)[name]
@@ -211,9 +256,14 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
   if (!checked.ok) return checked;
   const bytes = checked.value;
 
+  const guard = writeGuard(ctx.principal, ctx.now, { bytes: bytes.byteLength, newPage: true, newVersion: true });
+  // Before the file is written, so that a refused request leaves nothing behind; create asks again, in the write.
+  const over = guard && (await ctx.store.breach(guard));
+  if (over) return limitRefusal(over);
+
   const artifactId = uuidv7(ctx.now);
   const linkId = newLinkId();
-  await ctx.store.create({
+  const refused = await ctx.store.create({
     artifactId,
     title: title.value,
     version: 1,
@@ -223,12 +273,26 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
     html: bytes,
     sha256: await sha256Hex(bytes),
     linkHash: await sha256Hex(linkId),
-  });
+  }, guard ?? undefined);
+  if (refused) return limitRefusal(refused);
   return { ok: true, value: { artifactId, version: 1, viewUrl: new URL(`/a/${linkId}`, ctx.viewBase).href } };
 }
 
-/** Live (not revoked) keys one account may hold at once (R-0010 S2). */
-export const MAX_ACCOUNT_KEYS = 5;
+/**
+ * What one person's account may hold and do (R-0010 S2): the only place these four numbers are written.
+ * House keys and `e2e` are not limited. An account row may carry lower or higher numbers of its own for
+ * storage, pages and writes (`limit_bytes`, `limit_pages`, `limit_per_day`); null there means these.
+ */
+export const ACCOUNT_LIMITS = {
+  /** Stored page versions and images, in bytes. */
+  storageBytes: 100_000_000,
+  pages: 200,
+  /** Publishes and updates in one UTC day. */
+  writesPerDay: 200,
+  /** Live (not revoked) keys at once. */
+  liveKeys: 5,
+} as const;
+export const MAX_ACCOUNT_KEYS = ACCOUNT_LIMITS.liveKeys;
 const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_KEY_NAME = 64;
 
@@ -258,7 +322,7 @@ export async function getArtifact(input: unknown, ctx: Context): Promise<Result<
   }
   const id = artifactId === undefined ? await artifactIdByLink(given, ctx.store) : given;
   const record = id !== null && ARTIFACT_ID.test(id) ? await ctx.store.find(id, MAX_LISTED_VERSIONS) : null;
-  if (!record || !mayActOn(ctx.principal, record.createdBy, record.owner)) return noSuchArtifact();
+  if (!record || !mayReach(ctx.principal, record.createdBy, record.owner)) return noSuchArtifact();
   const { owner: _owner, ...meta } = record;
   return { ok: true, value: meta };
 }
@@ -302,8 +366,25 @@ export async function listArtifacts(input: unknown, ctx: Context): Promise<Resul
     before = typeof rawBefore === "string" ? decodeCursor(rawBefore) : null;
     if (!before) return fail("invalid_request", "before must be the next value of a previous answer");
   }
-  const rows = await ctx.store.list({ onlyE2e: ctx.principal.label === "e2e", owner: ctx.principal.account ?? null, before, limit: limit + 1 });
-  const artifacts = rows.slice(0, limit);
+  // The founder key may ask for one account's pages, or for every page not made by `e2e`. Anyone else who
+  // names either gets the answer an unknown route gets.
+  const rawAccount = field(input, "accountId");
+  const rawAll = field(input, "all");
+  let owner = ctx.principal.account ?? null;
+  let all = false;
+  if (rawAccount !== undefined || rawAll !== undefined) {
+    if (!isFounder(ctx)) return noSuchRoute();
+    if (rawAll !== undefined && rawAll !== true) return fail("invalid_request", "all must be true, or left out");
+    if (rawAccount !== undefined && (typeof rawAccount !== "string" || !ACCOUNT_ID.test(rawAccount))) {
+      return fail("invalid_request", "accountId must be the id make-account gave");
+    }
+    if (rawAccount !== undefined && rawAll !== undefined) return fail("invalid_request", "give accountId or all, not both");
+    if (rawAccount !== undefined) owner = rawAccount as string;
+    all = rawAll === true;
+  }
+  const rows = await ctx.store.list({ onlyE2e: ctx.principal.label === "e2e", owner, all, before, limit: limit + 1 });
+  // The owning account is shown only in a list of all pages: it is the founder's to see.
+  const artifacts = rows.slice(0, limit).map(({ account, ...row }) => (all ? { ...row, account } : row));
   const last = artifacts[limit - 1];
   const next = rows.length > limit && last ? encodeCursor({ createdAt: last.createdAt, artifactId: last.artifactId }) : null;
   return { ok: true, value: { artifacts, next } };
@@ -343,7 +424,7 @@ export async function readArtifact(input: unknown, ctx: Context): Promise<Result
     return fail("invalid_request", "version must be a whole number, 1 or more");
   }
   const state = ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId) : null;
-  if (!state || !mayActOn(ctx.principal, state.createdBy, state.owner)) return noSuchArtifact();
+  if (!state || !mayReach(ctx.principal, state.createdBy, state.owner)) return noSuchArtifact();
   const stored = await ctx.store.readVersion(artifactId, version);
   if (!stored) return noSuchVersion();
   // ignoreBOM keeps a leading byte order mark; the default would drop it.
@@ -406,19 +487,27 @@ export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promis
   // This read only saves work; addVersion decides.
   if (state.currentVersion === base) {
     if (source && !(await ctx.store.hasFile(source.key))) return noSuchVersion();
+    // A restore counts its version's bytes again. Asked before the file is written; addVersion asks again.
+    const guard = writeGuard(ctx.principal, ctx.now, { bytes: content.bytes, newPage: false, newVersion: true });
+    const over = guard && (await ctx.store.breach(guard));
+    if (over) return limitRefusal(over);
     // The file first, so that no row ever points at nothing. A restore shares its source's file.
     const key = source ? source.key : await ctx.store.putFile(artifactId, base + 1, checked!.value);
-    const added = await ctx.store.addVersion({
-      artifactId,
-      baseVersion: base,
-      key,
-      ...content,
-      title: newTitle,
-      createdAt: ctx.now.toISOString(),
-      createdBy: ctx.principal.label,
-    });
+    const added = await ctx.store.addVersion(
+      {
+        artifactId,
+        baseVersion: base,
+        key,
+        ...content,
+        title: newTitle,
+        createdAt: ctx.now.toISOString(),
+        createdBy: ctx.principal.label,
+      },
+      guard ?? undefined,
+    );
     // Refused, the new file stays: after an unclear failure it cannot be known to be unused (§3.3).
-    if (added) return saved();
+    if (added === true) return saved();
+    if (added !== false) return limitRefusal(added);
   }
 
   // The artifact has moved on. If it was this very request that moved it, say so again (§3.4).
@@ -431,11 +520,15 @@ export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promis
   return now ? conflict(now.currentVersion, base) : noSuchArtifact();
 }
 
-/** The artifact a take-down or put-back is about, if this caller may act on it. */
-async function actableState(artifactId: unknown, ctx: ReviseContext) {
+/**
+ * The artifact a request is about, if this caller may act on it, or, for a take-down and a put-back
+ * (`reach`), may reach it.
+ */
+async function actableState(artifactId: unknown, ctx: ReviseContext, reach = false) {
   const state =
     typeof artifactId === "string" && ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId) : null;
-  return state && ctx.principal && mayActOn(ctx.principal, state.createdBy, state.owner) ? state : null;
+  const may = reach ? mayReach : mayActOn;
+  return state && ctx.principal && may(ctx.principal, state.createdBy, state.owner) ? state : null;
 }
 
 /**
@@ -447,7 +540,7 @@ export async function takeDownArtifact(input: unknown, ctx: ReviseContext): Prom
   if (!ctx.principal) return unauthorized();
   const artifactId = field(input, "artifactId");
   if (typeof artifactId !== "string") return fail("invalid_request", "artifactId must be a string");
-  if (!(await actableState(artifactId, ctx))) return noSuchArtifact();
+  if (!(await actableState(artifactId, ctx, true))) return noSuchArtifact();
   // The number is the one the store's own write created, never one asked for afterwards.
   const takedownId = await ctx.store.takeDown({
     artifactId,
@@ -470,20 +563,28 @@ export async function putBackArtifact(input: unknown, ctx: ReviseContext): Promi
   if (!isVersion(takedownId)) {
     return fail("invalid_request", "takedownId must be a whole number, 1 or more: the number the take-down gave");
   }
-  if (!(await actableState(artifactId, ctx))) return noSuchArtifact();
+  if (!(await actableState(artifactId, ctx, true))) return noSuchArtifact();
+  const byFounder = ctx.principal.label === "founder";
   const done = await ctx.store.putBack({
     artifactId,
     takedownId,
     at: ctx.now.toISOString(),
     by: ctx.principal.label,
+    byFounder,
   });
-  return done
-    ? { ok: true, value: { artifactId, takedownId } }
-    : fail(
-        "conflict",
-        "that is not the latest take-down of this page, so nothing was changed. Run get_artifact to see the latest " +
-          "one, and put back that one if you mean to.",
-      );
+  if (done) return { ok: true, value: { artifactId, takedownId } };
+  // Only to word the refusal: the write above decided. A take-down by the founder is not the owner's to undo.
+  if (!byFounder && (await ctx.store.find(artifactId, 0))?.takedown?.createdBy === "founder") {
+    return fail(
+      "conflict",
+      "this page was taken down by the person who runs the service, so only they can put it back. Nothing was changed.",
+    );
+  }
+  return fail(
+    "conflict",
+    "that is not the latest take-down of this page, so nothing was changed. Run get_artifact to see the latest " +
+      "one, and put back that one if you mean to.",
+  );
 }
 
 const isCount = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -711,15 +812,20 @@ export async function addPreviewImage(input: unknown, ctx: PublishContext): Prom
   if (!image.ok) return image;
   if (!(await actableState(artifactId, ctx))) return noSuchArtifact();
 
+  const guard = writeGuard(ctx.principal, ctx.now, { bytes: image.value.bytes.byteLength, newPage: false, newVersion: false });
+  const over = guard && (await ctx.store.breach(guard));
+  if (over) return limitRefusal(over);
+
   const imageId = newLinkId();
-  await ctx.store.addImage({
+  const refused = await ctx.store.addImage({
     idHash: await sha256Hex(imageId),
     artifactId,
     ...image.value,
     sha256: await sha256Hex(image.value.bytes),
     createdAt: ctx.now.toISOString(),
     createdBy: ctx.principal.label,
-  });
+  }, guard ?? undefined);
+  if (refused) return limitRefusal(refused);
   return { ok: true, value: { imageUrl: new URL(`/i/${imageId}`, ctx.viewBase).href } };
 }
 
@@ -825,3 +931,21 @@ export async function revokeAccountKey(
   const found = await ctx.store.revokeAccountKey({ accountId, keyId, at: ctx.now.toISOString() });
   return found ? { ok: true, value: { accountId, keyId, revoked: true } } : fail("not_found", "no such key");
 }
+
+/**
+ * Suspends an account, or restores it: while suspended, each of its keys is refused on its next request and
+ * every link to its pages (and its images and state) answers as a link that never existed. Nothing is deleted
+ * and no page is taken down, so restoring brings everything back as it was. Founder key only.
+ */
+async function setSuspended(input: unknown, ctx: ReviseContext, suspend: boolean): Promise<Result<{ accountId: string; suspended: boolean }>> {
+  if (!isFounder(ctx)) return noSuchRoute();
+  const accountId = field(input, "accountId");
+  if (typeof accountId !== "string" || !ACCOUNT_ID.test(accountId)) {
+    return fail("invalid_request", "accountId must be the id make-account gave");
+  }
+  const found = await ctx.store.setSuspended({ accountId, at: suspend ? ctx.now.toISOString() : null });
+  return found ? { ok: true, value: { accountId, suspended: suspend } } : fail("not_found", "no such account");
+}
+
+export const suspendAccount = (input: unknown, ctx: ReviseContext) => setSuspended(input, ctx, true);
+export const restoreAccount = (input: unknown, ctx: ReviseContext) => setSuspended(input, ctx, false);

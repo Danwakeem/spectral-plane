@@ -11,6 +11,8 @@ const require = createRequire(import.meta.url);
 export const KEY = "view-test-key";
 /** A key that is not `e2e`, for tests that need an agent's own page. */
 export const AGENT_KEY = "view-agent-key";
+/** The key that suspends accounts and takes down any page (R-0010 S2). */
+export const FOUNDER_KEY = "view-founder-key";
 export const VIEW_ORIGIN = "https://spectral-view.local.workers.dev";
 export const API_ORIGIN = "https://spectral-api.local.workers.dev";
 /** Stands in for the id the version metadata binding gives a deployed Worker. */
@@ -114,6 +116,7 @@ export async function startWorkers({
             PUBLISH_KEY_HASHES: JSON.stringify({
               e2e: createHash("sha256").update(KEY).digest("hex"),
               "agent:view": createHash("sha256").update(AGENT_KEY).digest("hex"),
+              founder: createHash("sha256").update(FOUNDER_KEY).digest("hex"),
             }),
             VIEW_BASE: viewBase,
             POSTHOG_PROJECT_TOKEN: "phc_test",
