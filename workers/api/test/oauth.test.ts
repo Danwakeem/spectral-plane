@@ -141,7 +141,9 @@ describe("a token is the caller its account's key is, at /mcp on the app's host"
     expect(said(who).body).toEqual({ label: `user:${account.accountId}`, via: "oauth" });
     // O3: the Allow lasts 30 days from now and moves on with each refresh.
     const [stored] = (await grant.api.listUserGrants(account.accountId)).items;
-    expect(stored!.expiresAt! - stored!.createdAt).toBe(30 * 24 * 3600);
+    // The library stamps the two times a moment apart, so a second may tick over between them.
+    const lasts = stored!.expiresAt! - stored!.createdAt;
+    expect([30 * 24 * 3600, 30 * 24 * 3600 + 1]).toContain(lasts);
     expect(stored!.scope).toEqual([]);
     // The key says what it said before.
     expect(said(await tool(APP, account.key, "whoami", {})).body).toEqual({ label: `user:${account.accountId}`, via: "account-key" });
