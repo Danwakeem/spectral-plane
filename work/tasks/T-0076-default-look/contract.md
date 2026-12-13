@@ -1,7 +1,7 @@
 ---
 id: T-0076
 title: Design a default look, so a page made without a style request still comes out pretty
-status: in-progress
+status: done
 objective: INIT-003
 assignee: architect
 reviewer: reviewer
