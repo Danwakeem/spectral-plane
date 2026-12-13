@@ -132,11 +132,15 @@ const isVersion = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 
 /**
- * Who may act on an artifact (R-0005 §4): any key on any artifact, except that
- * `e2e` and every other key are kept apart. The `e2e` key lives in GitHub, and
- * its artifacts are deleted every night.
+ * Who may act on an artifact (R-0005 §4, R-0010 §6.1). A person's key acts only on pages its account owns.
+ * Every other key (a house key) acts only on pages with no owner, and `e2e` and the rest are kept apart
+ * there: the `e2e` key lives in GitHub, and its artifacts are deleted every night. A page that exists but
+ * is not permitted is answered as a page that does not exist.
  */
-const mayActOn = (principal: AgentPrincipal, createdBy: string) => (principal.label === "e2e") === (createdBy === "e2e");
+const mayActOn = (principal: AgentPrincipal, createdBy: string, owner: string | null) =>
+  principal.account !== undefined
+    ? owner === principal.account
+    : owner === null && (principal.label === "e2e") === (createdBy === "e2e");
 
 function field(input: unknown, name: string): unknown {
   return typeof input === "object" && input !== null && Object.hasOwn(input, name)
@@ -215,12 +219,18 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
     version: 1,
     createdAt: ctx.now.toISOString(),
     createdBy: ctx.principal.label,
+    owner: ctx.principal.account ?? null,
     html: bytes,
     sha256: await sha256Hex(bytes),
     linkHash: await sha256Hex(linkId),
   });
   return { ok: true, value: { artifactId, version: 1, viewUrl: new URL(`/a/${linkId}`, ctx.viewBase).href } };
 }
+
+/** Live (not revoked) keys one account may hold at once (R-0010 S2). */
+export const MAX_ACCOUNT_KEYS = 5;
+const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const MAX_KEY_NAME = 64;
 
 export interface WhoAmI {
   label: string;
@@ -248,7 +258,9 @@ export async function getArtifact(input: unknown, ctx: Context): Promise<Result<
   }
   const id = artifactId === undefined ? await artifactIdByLink(given, ctx.store) : given;
   const record = id !== null && ARTIFACT_ID.test(id) ? await ctx.store.find(id, MAX_LISTED_VERSIONS) : null;
-  return record && mayActOn(ctx.principal, record.createdBy) ? { ok: true, value: record } : noSuchArtifact();
+  if (!record || !mayActOn(ctx.principal, record.createdBy, record.owner)) return noSuchArtifact();
+  const { owner: _owner, ...meta } = record;
+  return { ok: true, value: meta };
 }
 
 export interface ArtifactList {
@@ -290,7 +302,7 @@ export async function listArtifacts(input: unknown, ctx: Context): Promise<Resul
     before = typeof rawBefore === "string" ? decodeCursor(rawBefore) : null;
     if (!before) return fail("invalid_request", "before must be the next value of a previous answer");
   }
-  const rows = await ctx.store.list({ onlyE2e: ctx.principal.label === "e2e", before, limit: limit + 1 });
+  const rows = await ctx.store.list({ onlyE2e: ctx.principal.label === "e2e", owner: ctx.principal.account ?? null, before, limit: limit + 1 });
   const artifacts = rows.slice(0, limit);
   const last = artifacts[limit - 1];
   const next = rows.length > limit && last ? encodeCursor({ createdAt: last.createdAt, artifactId: last.artifactId }) : null;
@@ -331,7 +343,7 @@ export async function readArtifact(input: unknown, ctx: Context): Promise<Result
     return fail("invalid_request", "version must be a whole number, 1 or more");
   }
   const state = ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId) : null;
-  if (!state || !mayActOn(ctx.principal, state.createdBy)) return noSuchArtifact();
+  if (!state || !mayActOn(ctx.principal, state.createdBy, state.owner)) return noSuchArtifact();
   const stored = await ctx.store.readVersion(artifactId, version);
   if (!stored) return noSuchVersion();
   // ignoreBOM keeps a leading byte order mark; the default would drop it.
@@ -369,7 +381,7 @@ export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promis
   if (checked && !checked.ok) return checked;
 
   const state = ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId) : null;
-  if (!state || !mayActOn(ctx.principal, state.createdBy)) return noSuchArtifact();
+  if (!state || !mayActOn(ctx.principal, state.createdBy, state.owner)) return noSuchArtifact();
   // Nobody has read a version beyond the current one: it only ever grows, and every read is from the
   // primary database. So this is no retry, and the check for one below must not be reached: a
   // matching version saved meanwhile would be reported as this request's.
@@ -423,7 +435,7 @@ export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promis
 async function actableState(artifactId: unknown, ctx: ReviseContext) {
   const state =
     typeof artifactId === "string" && ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId) : null;
-  return state && ctx.principal && mayActOn(ctx.principal, state.createdBy) ? state : null;
+  return state && ctx.principal && mayActOn(ctx.principal, state.createdBy, state.owner) ? state : null;
 }
 
 /**
@@ -550,7 +562,7 @@ export async function readState(input: unknown, ctx: Context): Promise<Result<Pa
     return fail("invalid_request", "afterSeq must be a whole number, 0 or more, or left out");
   }
   const state = ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId) : null;
-  if (!state || !mayActOn(ctx.principal, state.createdBy)) return noSuchArtifact();
+  if (!state || !mayActOn(ctx.principal, state.createdBy, state.owner)) return noSuchArtifact();
   const read = await ctx.store.readSlots(artifactId, afterSeq);
   return {
     ok: true,
@@ -734,4 +746,82 @@ export async function viewArtifact(input: unknown, ctx: Pick<Context, "store">):
   const html =
     typeof linkId === "string" && LINK_ID.test(linkId) ? await ctx.store.readLinked(await sha256Hex(linkId)) : null;
   return html ? { ok: true, value: { html } } : fail("not_found", "no such link");
+}
+
+// Accounts and personal keys (R-0010 §6.1, T-0061). Only the key labelled `founder` may use them. Everyone
+// else, with a key or without, gets the answer an unknown route gets, so that nothing is revealed.
+const noSuchRoute = () => fail("not_found", "no such route");
+const isFounder = (ctx: Context) => ctx.principal?.label === "founder";
+
+export interface IssuedKey {
+  accountId: string;
+  keyId: string;
+  /** Shown here and nowhere else: only its SHA-256 fingerprint is stored. */
+  key: string;
+}
+
+/** 52 random lowercase letters and digits (260 bits). */
+const newAccountKey = () => newLinkId() + newLinkId();
+
+function keyName(input: unknown): Result<string> {
+  const name = field(input, "name") ?? "key";
+  if (typeof name !== "string" || name.length < 1 || name.length > MAX_KEY_NAME || /[^ -~]/.test(name)) {
+    return fail("invalid_request", `name must be 1 to ${MAX_KEY_NAME} printable ASCII characters`);
+  }
+  return { ok: true, value: name };
+}
+
+/** Makes an account and its first key. */
+export async function createAccount(input: unknown, ctx: ReviseContext): Promise<Result<IssuedKey>> {
+  if (!isFounder(ctx)) return noSuchRoute();
+  const name = keyName(input);
+  if (!name.ok) return name;
+  const issued = { accountId: crypto.randomUUID(), keyId: crypto.randomUUID(), key: newAccountKey() };
+  await ctx.store.createAccount({
+    accountId: issued.accountId,
+    keyId: issued.keyId,
+    fingerprint: await sha256Hex(issued.key),
+    name: name.value,
+    at: ctx.now.toISOString(),
+  });
+  return { ok: true, value: issued };
+}
+
+/** Makes another key for an account, up to MAX_ACCOUNT_KEYS live ones. */
+export async function createAccountKey(input: unknown, ctx: ReviseContext): Promise<Result<IssuedKey>> {
+  if (!isFounder(ctx)) return noSuchRoute();
+  const accountId = field(input, "accountId");
+  if (typeof accountId !== "string" || !ACCOUNT_ID.test(accountId)) {
+    return fail("invalid_request", "accountId must be the id make-account gave");
+  }
+  const name = keyName(input);
+  if (!name.ok) return name;
+  const issued = { accountId, keyId: crypto.randomUUID(), key: newAccountKey() };
+  const outcome = await ctx.store.addAccountKey({
+    ...issued,
+    fingerprint: await sha256Hex(issued.key),
+    name: name.value,
+    at: ctx.now.toISOString(),
+    maxLive: MAX_ACCOUNT_KEYS,
+  });
+  if (outcome === "no_account") return fail("not_found", "no such account");
+  if (outcome === "full") {
+    return fail("conflict", `the account already has ${MAX_ACCOUNT_KEYS} keys in use; revoke one first`);
+  }
+  return { ok: true, value: issued };
+}
+
+/** Revokes one key of an account: its next request is refused. Revoking again is fine. */
+export async function revokeAccountKey(
+  input: unknown,
+  ctx: ReviseContext,
+): Promise<Result<{ accountId: string; keyId: string; revoked: true }>> {
+  if (!isFounder(ctx)) return noSuchRoute();
+  const accountId = field(input, "accountId");
+  const keyId = field(input, "keyId");
+  if (typeof accountId !== "string" || !ACCOUNT_ID.test(accountId) || typeof keyId !== "string" || !ACCOUNT_ID.test(keyId)) {
+    return fail("invalid_request", "accountId and keyId must be the ids the account's keys were given");
+  }
+  const found = await ctx.store.revokeAccountKey({ accountId, keyId, at: ctx.now.toISOString() });
+  return found ? { ok: true, value: { accountId, keyId, revoked: true } } : fail("not_found", "no such key");
 }

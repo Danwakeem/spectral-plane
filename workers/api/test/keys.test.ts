@@ -1,8 +1,11 @@
 // Publish keys in KEY_… secrets beside the old list, and whoami (T-0055, R-0009 §3.1).
 // Every key here is made up for the test.
 import { authenticate, sha256Hex } from "@spectral/core";
-import { afterEach, describe, expect, it } from "vitest";
-import { call, env, headers, KEY, rpc, tool } from "./helpers";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { call, env, headers, KEY, migrate, rpc, tool } from "./helpers";
+
+// A key that no secret holds is looked up among the accounts' keys last, so the tables must exist.
+beforeAll(migrate);
 
 const K1 = "Kq3vN8xLw2RtYb6HdZ9sPc4MfJg7UaE1"; // 32 letters and digits
 const K2 = "Zp5uT0mXe8CnQh2VbLr7WyKd4GsJa9Ro";

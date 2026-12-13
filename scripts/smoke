@@ -301,6 +301,12 @@ request "HTTP list" yes "/v1/artifacts?limit=100"
 want "HTTP list" 200
 check "HTTP list: finds the page, only e2e's, no link" "(.artifacts | map(select(.artifactId == \"$id\")) | length == 1 and .[0].live == true and .[0].createdBy == \"e2e\" and .[0].currentVersion == 1) and (.artifacts | all(.createdBy == \"e2e\")) and (tostring | contains(\"/a/\") | not)"
 
+# Accounts (T-0061): only the founder key makes accounts and keys, and smoke has no such key. The e2e key
+# is refused as for an unknown route, and nothing is made.
+request "HTTP make account" yes /v1/accounts "${json[@]}" -X POST --data '{}'
+want "HTTP make account" 404
+check "HTTP make account: refused to e2e as an unknown route, no key in the answer" '.error.code == "not_found" and (tostring | contains("\"key\"") | not)'
+
 # --- finding and reading it again by its link (R-0005 Task A) ---
 printf '%s' "$http_html" >"$tmp/want-http"
 # What a lookup of that link must give: this artifact, its history, and no link.

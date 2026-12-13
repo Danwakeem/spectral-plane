@@ -59,6 +59,9 @@ describe("one capability core behind HTTP and MCP", () => {
       "read_state",
       "wait_for_state",
       "list_artifacts",
+      "create_account",
+      "create_account_key",
+      "revoke_account_key",
       "whoami",
     ]);
     expect(result.tools[9].inputSchema.required).toEqual(["artifactId", "afterSeq"]);

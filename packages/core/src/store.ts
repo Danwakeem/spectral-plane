@@ -4,6 +4,8 @@ export interface NewArtifact {
   version: number;
   createdAt: string;
   createdBy: string;
+  /** The account that owns the page; null for a house page (and for `e2e`'s). */
+  owner: string | null;
   html: Uint8Array;
   sha256: string;
   linkHash: string;
@@ -34,6 +36,8 @@ export interface StoredVersion {
 
 export interface ArtifactState {
   createdBy: string;
+  /** The account that owns the page; null for a house page. */
+  owner: string | null;
   currentVersion: number;
   /** Whether a link that is not revoked shows it. */
   live: boolean;
@@ -175,14 +179,15 @@ export interface ArtifactStore {
   /** Stores the version bytes and all rows, all rows or none. */
   create(artifact: NewArtifact): Promise<void>;
   /** The artifact with at most `versionLimit` versions. */
-  find(artifactId: string, versionLimit: number): Promise<ArtifactRecord | null>;
+  find(artifactId: string, versionLimit: number): Promise<(ArtifactRecord & { owner: string | null }) | null>;
   /** The id of the artifact a link was made for, revoked links included. */
   findByLink(linkHash: string): Promise<string | null>;
   /**
-   * Pages newest first by `createdAt`, then `artifactId`: only those made by `e2e` if `onlyE2e`, only
-   * those not made by `e2e` otherwise; always after `before`, at most `limit`.
+   * Pages newest first by `createdAt`, then `artifactId`: only those owned by account `owner` if it is
+   * set; else only those with no owner, made by `e2e` if `onlyE2e`, not made by `e2e` otherwise; always
+   * after `before`, at most `limit`.
    */
-  list(query: { onlyE2e: boolean; before: ListCursor | null; limit: number }): Promise<ListedArtifact[]>;
+  list(query: { onlyE2e: boolean; owner: string | null; before: ListCursor | null; limit: number }): Promise<ListedArtifact[]>;
   stateOf(artifactId: string): Promise<ArtifactState | null>;
   versionOf(artifactId: string, version: number): Promise<StoredVersion | null>;
   /** Writes bytes under a name no other write ever uses, and returns it. */
@@ -228,4 +233,22 @@ export interface ArtifactStore {
     artifactId: string,
     afterSeq: number | null,
   ): Promise<{ seq: number; slots: StoredSlot[]; changes: StoredChange[] }>;
+  /** The live (not revoked) account key with this fingerprint: its id and account. */
+  findAccountKey(fingerprint: string): Promise<{ keyId: string; accountId: string } | null>;
+  /** Makes the account and its first key, in one transaction. */
+  createAccount(account: { accountId: string; keyId: string; fingerprint: string; name: string; at: string }): Promise<void>;
+  /**
+   * Adds a key to an existing account unless it already has `maxLive` keys that are not revoked; the count
+   * and the insert are one statement, so two requests cannot both take the last place.
+   */
+  addAccountKey(key: {
+    accountId: string;
+    keyId: string;
+    fingerprint: string;
+    name: string;
+    at: string;
+    maxLive: number;
+  }): Promise<"added" | "no_account" | "full">;
+  /** Revokes the key if it belongs to the account. False if the account has no such key. Revoking twice is fine. */
+  revokeAccountKey(key: { accountId: string; keyId: string; at: string }): Promise<boolean>;
 }

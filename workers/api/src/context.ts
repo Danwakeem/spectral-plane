@@ -15,7 +15,7 @@ export const MAX_BODY_BYTES = 6 * 1_048_576 + 65_536;
 export function principalOf(request: Request, env: Env) {
   if (request.headers.has("origin") || request.headers.has("sec-fetch-site")) return Promise.resolve(null);
   const key = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1] ?? null;
-  return authenticate(key, env);
+  return authenticate(key, env, (fingerprint) => artifactStore(env).findAccountKey(fingerprint));
 }
 
 export async function context(request: Request, env: Env): Promise<PublishContext> {

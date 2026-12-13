@@ -1,4 +1,7 @@
 import {
+  createAccount,
+  createAccountKey,
+  revokeAccountKey,
   getArtifact,
   listArtifacts,
   publishArtifact,
@@ -263,12 +266,46 @@ function server(request: Request, env: Env, raw: Request): McpServer {
     },
     async (input) => toolResult(await listArtifacts(input, await context(request, env))),
   );
+  // Accounts and personal keys: only the `founder` key may use them; anyone else is told "no such route".
+  // Nothing here is logged: an answer to the first two holds a new key.
+  mcp.registerTool(
+    "create_account",
+    {
+      description:
+        "Founder key only. Make an account for a person and its first key. Returns accountId, keyId and key: " +
+        "the key is shown here once and cannot be retrieved later. The key publishes and manages only its " +
+        "account's pages.",
+      inputSchema: advertised({ name: "A label for the key, 1 to 64 characters. Left out, key" }, []),
+    },
+    async (input) => toolResult(await createAccount(input, await context(request, env))),
+  );
+  mcp.registerTool(
+    "create_account_key",
+    {
+      description:
+        "Founder key only. Make another key for an account (at most 5 are in use at once). Returns accountId, " +
+        "keyId and key: the key is shown here once.",
+      inputSchema: advertised(
+        { accountId: "The id create_account gave", name: "A label for the key, 1 to 64 characters. Left out, key" },
+        ["accountId"],
+      ),
+    },
+    async (input) => toolResult(await createAccountKey(input, await context(request, env))),
+  );
+  mcp.registerTool(
+    "revoke_account_key",
+    {
+      description: "Founder key only. Revoke one key of an account: its next request is refused.",
+      inputSchema: advertised({ accountId: "The id create_account gave", keyId: "The keyId the key was given" }),
+    },
+    async (input) => toolResult(await revokeAccountKey(input, await context(request, env))),
+  );
   mcp.registerTool(
     "whoami",
     {
       description:
-        "Tell which publish-key label this call's key has ({label, via}); via is legacy-list or key-secret, " +
-        "the way the key was found. Reveals nothing else.",
+        "Tell which publish-key label this call's key has ({label, via}); via is legacy-list, key-secret or " +
+        "account-key (label user:<account id>), the way the key was found. Reveals nothing else.",
       inputSchema: advertised({}),
     },
     async () => toolResult(whoami(await context(request, env))),

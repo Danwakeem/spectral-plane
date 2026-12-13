@@ -1,13 +1,15 @@
 import { sha256Hex } from "./ids";
 
 /** How a publish key was found: in the old PUBLISH_KEY_HASHES list, or in a KEY_… secret (R-0009 §3.1). */
-export type KeyPath = "legacy-list" | "key-secret";
+export type KeyPath = "legacy-list" | "key-secret" | "account-key";
 
 export interface AgentPrincipal {
   /** The publish-key label, e.g. "agent:claude" or "e2e". Never the key. */
   label: string;
   /** Set by `authenticate`; `whoami` reports it. */
   via?: KeyPath;
+  /** Set only for a person's key: the account it belongs to. The label is then `user:<account>`. */
+  account?: string;
 }
 
 // Names of the three shapes R-0009 §3.1 allows, and nothing else. The agent part is words of capitals
@@ -52,9 +54,15 @@ function same(a: string, b: string): boolean {
  * (a string: the key itself, or `sha256:` and its fingerprint), or, if no such binding holds it, by the
  * PUBLISH_KEY_HASHES secret: a JSON object of label -> lowercase hex SHA-256 of that label's key. A key
  * in two `KEY_…` bindings opens nothing. A missing or malformed list disables only the list.
- * Keys and fingerprints are never returned or logged.
+ * Last, a person's key is looked up in the database by fingerprint (T-0061). Keys and fingerprints are never
+ * returned or logged.
  */
-export async function authenticate(key: string | null, env: object): Promise<AgentPrincipal | null> {
+export async function authenticate(
+  key: string | null,
+  env: object,
+  /** Looks a person's key up by fingerprint; asked last, once, and never cached. */
+  findAccountKey?: (fingerprint: string) => Promise<{ accountId: string } | null>,
+): Promise<AgentPrincipal | null> {
   if (!key) return null;
   const hash = await sha256Hex(key);
   const bindings = env as Record<string, unknown>;
@@ -76,7 +84,11 @@ export async function authenticate(key: string | null, env: object): Promise<Age
   // Only this old list stops at the first match; the KEY_… secrets above are all compared without
   // stopping early. Either way, comparing hashes of a high-entropy key leaks nothing useful through timing.
   const match = list?.find(([, value]) => typeof value === "string" && same(value, hash));
-  return match ? { label: match[0], via: "legacy-list" } : null;
+  if (match) return { label: match[0], via: "legacy-list" };
+
+  // A person's key, last: a revoked key is not found, so it is refused on the next request.
+  const account = await findAccountKey?.(hash);
+  return account ? { label: `user:${account.accountId}`, via: "account-key", account: account.accountId } : null;
 }
 
 function legacyList(keyHashes: unknown): Array<[string, unknown]> | null {

@@ -72,6 +72,7 @@ describe("migration 0002", () => {
       "0003_takedowns.sql",
       "0004_images.sql",
       "0005_state.sql",
+      "0006_accounts.sql",
     ]);
     expect(after).toEqual([...before, { name: "title", notnull: 0, dflt_value: null }]);
   });
