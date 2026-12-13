@@ -1335,7 +1335,7 @@ hcl_records() {
 }
 # The committed inventory as before the first apply, whether or not the ids have
 # been recorded since.
-jq '.[] |= if .identity.zone_id then {pending: true, identity} else . end' "$ROOT/infra/inventory.json" >"$TMP/inv.json"
+jq '.[] |= if .identity.zone_id or .identity.title then {pending: true, identity} else . end' "$ROOT/infra/inventory.json" >"$TMP/inv.json"
 echo '{"format_version":"1.0"}' >"$TMP/state.json"
 jq -n --slurpfile inv "$TMP/inv.json" --argjson records "$(hcl_records)" '
   def worker($a): $inv[0][$a] as $e | {account_id: $e.identity.account_id, id: $e.state_id, name: $e.identity.name};

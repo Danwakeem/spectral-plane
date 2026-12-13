@@ -25,7 +25,8 @@
     "identity": { "zone_id": "1f1f3c43f6985ef5408b3439a07d11b3", "name": "speck.page", "type": "TXT" }
   },
   "cloudflare_workers_kv_namespace.oauth": {
-    "pending": true,
+    "import_id": "90528c07259eef641944362705203ac4/0ddbd6a0328c41e991045bad17a77343",
+    "state_id": "0ddbd6a0328c41e991045bad17a77343",
     "identity": { "account_id": "90528c07259eef641944362705203ac4", "title": "spectral-oauth-prod" }
   }
 }

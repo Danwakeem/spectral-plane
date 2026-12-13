@@ -26,6 +26,7 @@ cloudflare_dns_record.null_mx=1f1f3c43f6985ef5408b3439a07d11b3/5ad1fa2e07d011a7e
 cloudflare_dns_record.spf=1f1f3c43f6985ef5408b3439a07d11b3/987bbd4fa38e53b7fc86bee476c800b0
 cloudflare_worker.api=90528c07259eef641944362705203ac4/f2eda54220aa48578a0be2d9e2aa99de
 cloudflare_worker.view=90528c07259eef641944362705203ac4/f5e88f264d8b4041bd70e6d4c1c17e85
+cloudflare_workers_kv_namespace.oauth=90528c07259eef641944362705203ac4/0ddbd6a0328c41e991045bad17a77343
 '
 # Zone ids DNS entries may name: speck.page only (FDN-022, T-0023).
 APPROVED_ZONES=1f1f3c43f6985ef5408b3439a07d11b3
