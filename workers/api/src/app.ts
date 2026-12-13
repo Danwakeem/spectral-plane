@@ -295,7 +295,7 @@ function shownKey(name: string, key: string, session: Session, env: Env): Respon
 <p><a href="/keys">Back to your keys</a></p>`,
     200,
     [],
-    "",
+    SAME_ORIGIN_POSTS,
   );
 }
 
