@@ -1,7 +1,7 @@
 ---
 id: T-0077
 title: Stop the grant-length test failing when a second ticks over
-status: in-progress
+status: done
 objective: INIT-003
 assignee: executive
 reviewer: reviewer
