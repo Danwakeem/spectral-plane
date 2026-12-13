@@ -6,6 +6,8 @@ const EXPIRED = "SELECT id FROM artifacts WHERE created_by = 'e2e' AND created_a
 /** Deletes smoke-test artifacts (created_by = 'e2e') older than 24 hours (R-0003 §3.5). */
 export async function deleteExpiredE2e(env: Env, now: Date): Promise<void> {
   const cutoff = new Date(now.getTime() - MAX_AGE_MS).toISOString();
+  // Sessions past their end are of no use (a request already refuses them); the row only takes room.
+  await env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now.toISOString()).run();
   // DISTINCT: a restored version shares its source's file.
   const { results: pages } = await env.DB.prepare(EXPIRED).bind(cutoff).all<{ id: string }>();
   const { results } = await env.DB.prepare(

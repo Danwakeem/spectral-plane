@@ -166,7 +166,17 @@ async function finishSignIn(request: Request, env: Env): Promise<Response> {
   if (person === "refused") return to("failed");
   const signedIn = await signInWithGithub(person, context(env));
   if (!signedIn.ok) return to(signedIn.error.code === "unauthorized" ? "suspended" : "failed");
-  return redirect("/pages", [noState(), sessionCookie(signedIn.value.token)]);
+  // Not a redirect: with SameSite=Strict, a redirect that ends a navigation begun on github.com (GitHub's Authorize
+  // page, the first sign-in) is sent without the session cookie. A page answers instead, sets the cookie, and hands
+  // over to /pages by a refresh that this app's own document starts, so the cookie is sent. No script. The page is
+  // no-store and no-referrer, and the code is single-use, so it leaves the address at the refresh.
+  return html(
+    "Signing you in",
+    `<h1>Signed in</h1>\n<p><a class="button" href="/pages">Continue</a></p>`,
+    200,
+    [noState(), sessionCookie(signedIn.value.token)],
+    `<meta http-equiv="refresh" content="0;url=/pages">`,
+  );
 }
 
 async function signOutRequest(request: Request, env: Env): Promise<Response> {

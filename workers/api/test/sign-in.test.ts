@@ -135,9 +135,13 @@ describe("signing in", () => {
   it("makes an account for a new person, signs them in, and shows their GitHub name on /pages; again later it is the same account", async () => {
     const jar: Jar = new Map();
     const done = await signIn(jar, "code-1", person(4242, "octo-cat"));
-    // The code is gone from the address: the callback answers with a redirect, and sets the session cookie.
-    expect(done.status).toBe(303);
-    expect(done.headers.get("location")).toBe("/pages");
+    // The callback answers a page (not a redirect: SameSite=Strict) that hands over to /pages by a refresh, and sets the cookie.
+    expect(done.status).toBe(200);
+    expect(done.headers.get("location")).toBeNull();
+    const handover = await done.text();
+    expect(handover).toContain('<meta http-equiv="refresh" content="0;url=/pages">');
+    expect(handover).toContain('href="/pages">Continue</a>');
+    expect(handover).not.toMatch(/<script/i);
     const lines = cookieLines(done);
     const session = lines.find((l) => l.startsWith("__Host-session="))!;
     expect(session).toMatch(/^__Host-session=[0-9a-f]{64}; Max-Age=2592000; Path=\/; Secure; HttpOnly; SameSite=Strict$/);
@@ -248,7 +252,7 @@ describe("a sign-in that is forged or replayed", () => {
     const state = await begin(jar);
     const stateCookie = jar.get("__Host-oauth-state")!;
     const first = await callback(jar, `?code=once&state=${state}`);
-    expect(first.headers.get("location")).toBe("/pages");
+    expect(first.status).toBe(200);
     expect(jar.has("__Host-oauth-state")).toBe(false);
     await env.DB.prepare("DELETE FROM sessions").run();
     // Replayed by a browser that no longer holds the cookie.
@@ -279,7 +283,7 @@ describe("a sign-in that is forged or replayed", () => {
     expect(to.searchParams.get("redirect_uri")).toBe(CALLBACK);
     expect(start.headers.get("location")).not.toContain("evil");
     const done = await callback(jar, `?code=rt&state=${to.searchParams.get("state")}&next=https://evil.example&redirect=https://evil.example`);
-    expect(done.headers.get("location")).toBe("/pages");
+    expect(done.status).toBe(200);
   });
 });
 

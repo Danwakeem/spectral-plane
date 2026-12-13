@@ -1047,6 +1047,18 @@ app_headers_are() {
 # set_cookie_lines: every Set-Cookie header of the response in hand, without its CR.
 set_cookie_lines() { tr -d '\r' <"$tmp/headers" | grep -iE '^set-cookie:' || true; }
 
+# A deploy reaches the app's address a moment after the workers.dev one: wait, like the other gates, until the
+# home page is the new Worker's (the old one answers an unknown route), then judge every step.
+gate_start "app home: no answer from the deployed version"
+while :; do
+  gate_limit
+  cookie_allowed=yes
+  fetch "app home" "$app" / ${app_host:+-H "Host: $app_host"} "${limit[@]}"
+  cookie_allowed=no
+  gate_left
+  [ "$status" != 200 ] || ! grep -q 'Sign in with GitHub' "$tmp/body" || break
+  gate_pause
+done
 app_request "app home" /
 want "app home" 200
 app_headers_are "app home"

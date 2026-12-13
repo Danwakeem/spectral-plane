@@ -11,6 +11,8 @@ const secrets = { states: [], codes: [] };
 const asked = [];
 // Who the stand-in lets in next.
 let who = { id: 90210, login: "browser-person" };
+// True: GitHub shows its Authorize page first, as it does at a person's first sign-in; false: it sends them back at once.
+let consent = true;
 const tokens = new Map();
 
 async function standIn() {
@@ -19,15 +21,23 @@ async function standIn() {
     let body = "";
     for await (const chunk of request) body += chunk;
     asked.push(`${request.method} ${url.pathname}`);
-    if (request.method === "GET" && url.pathname === "/login/oauth/authorize") {
-      // The person approves at once; GitHub sends them back with a code and the state.
+    if (request.method === "GET" && url.pathname === "/login/oauth/authorize" && consent) {
+      // A page on GitHub's site: the navigation back to the app is then begun by GitHub's own document (cross-site).
+      return response.writeHead(200, { "Content-Type": "text/html" }).end(
+        `<!doctype html><form method=post action="/login/oauth/authorize/consent">` +
+          `<input type=hidden name=redirect_uri value="${url.searchParams.get("redirect_uri")}">` +
+          `<input type=hidden name=state value="${url.searchParams.get("state")}"><button>Authorize</button></form>`,
+      );
+    }
+    if ((request.method === "GET" && url.pathname === "/login/oauth/authorize") || (request.method === "POST" && url.pathname === "/login/oauth/authorize/consent")) {
+      const params = request.method === "POST" ? new URLSearchParams(body) : url.searchParams;
       const code = `stand-in-code-${secrets.codes.length + 1}`;
       secrets.codes.push(code);
-      secrets.states.push(url.searchParams.get("state"));
+      secrets.states.push(params.get("state"));
       tokens.set(`gho_${code}`, who);
-      const back = new URL(url.searchParams.get("redirect_uri"));
+      const back = new URL(params.get("redirect_uri"));
       back.searchParams.set("code", code);
-      back.searchParams.set("state", url.searchParams.get("state"));
+      back.searchParams.set("state", params.get("state"));
       return response.writeHead(302, { Location: back.toString() }).end();
     }
     if (request.method === "POST" && url.pathname === "/login/oauth/access_token") {
@@ -83,9 +93,10 @@ describe("sign in with GitHub in a browser", () => {
     expect(await page.evaluate(() => getComputedStyle(document.body).maxWidth)).not.toBe("none");
   });
 
-  it("signs a new person in from the home page, shows their GitHub name, and keeps the session in a hardened cookie", async () => {
+  it("signs a new person in from the home page, through GitHub's Authorize page, shows their GitHub name, and keeps the session in a hardened cookie", async () => {
     await page.goto(`${stack.app}/`);
     await page.getByRole("link", { name: "Sign in with GitHub" }).click();
+    await page.getByRole("button", { name: "Authorize" }).click();
     await page.waitForURL(`${stack.app}/pages`);
     // The code and state are not left in the address.
     expect(page.url()).toBe(`${stack.app}/pages`);
@@ -117,7 +128,8 @@ describe("sign in with GitHub in a browser", () => {
     expect(page.url()).toBe(`${stack.app}/`);
   });
 
-  it("signs the same person in again, and leaves no code, state, token, session or secret in what either Worker logged", async () => {
+  it("signs the same person in again when GitHub sends them straight back, and leaves no code, state, token, session or secret in what either Worker logged", async () => {
+    consent = false;
     await page.goto(`${stack.app}/`);
     await page.getByRole("link", { name: "Sign in with GitHub" }).click();
     await page.waitForURL(`${stack.app}/pages`);
