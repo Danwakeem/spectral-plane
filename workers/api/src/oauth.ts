@@ -23,6 +23,43 @@ const ALLOW_SECONDS = 30 * 24 * 3600;
 /** A token request is a few hundred bytes. */
 const MAX_TOKEN_BODY = 16_384;
 
+/**
+ * The clients that may prove themselves at the token endpoint with a signed assertion (`private_key_jwt`, RFC 7523),
+ * matched exactly: ChatGPT's client metadata document (T-0074, founder decision 2026-12-13). Every other assertion is
+ * refused before the library, so a stranger with a document and keys of their own causes no KV write. Adding a client
+ * here is a decision, not a configuration.
+ */
+export const ASSERTION_CLIENTS: readonly string[] = ["https://chatgpt.com/oauth/client.json"];
+
+/**
+ * The client an assertion claims to be: its unverified `iss`, or nothing for anything that is not a compact JWT with
+ * a JSON object payload. Used only to choose whether the library may see the request; it verifies the signature with
+ * the client's own keys.
+ */
+function assertionIssuer(assertion: string): string | undefined {
+  const parts = assertion.split(".");
+  if (parts.length !== 3) return undefined;
+  try {
+    const base64 = parts[1]!.replaceAll("-", "+").replaceAll("_", "/");
+    const bytes = Uint8Array.from(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "=")), (c) => c.charCodeAt(0));
+    const claims: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes));
+    const iss = (claims as { iss?: unknown } | null)?.iss;
+    return typeof iss === "string" ? iss : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether a token request with an assertion names a client on the list, by every place it names one. */
+function assertionIsForListedClient(fields: URLSearchParams | FormData): boolean {
+  const assertions = fields.getAll("client_assertion");
+  if (assertions.length !== 1 || typeof assertions[0] !== "string") return false;
+  const iss = assertionIssuer(assertions[0]);
+  if (iss === undefined || !ASSERTION_CLIENTS.includes(iss)) return false;
+  // A `client_id` sent beside it must be the same client; the library compares it again.
+  return fields.getAll("client_id").every((id) => id === iss);
+}
+
 /** The addresses this deployment's OAuth is built on: from the configured origin, never from the request. */
 function addresses(env: Env): { issuer: string; resource: string; metadata: string } {
   const issuer = new URL(env.APP_ORIGIN!).origin;
@@ -189,12 +226,27 @@ export async function handleOAuth(request: Request, env: Env, context: Execution
       const text = await boundedText(request, MAX_TOKEN_BODY);
       if (text === null) return oauthError("The request is too large");
       // A client that proves itself with a signed assertion makes the library store a single-use marker in KV, and a
-      // stranger with a document of their own could cause those writes. Claude's clients need none (R-0011 §8).
-      const fields = new URLSearchParams(text);
-      if (fields.has("client_assertion") || fields.has("client_assertion_type")) {
-        return oauthError("Client authentication by assertion is not supported");
+      // stranger with a document of their own could cause those writes. Claude's clients need none (R-0011 §8); only
+      // the clients on ASSERTION_CLIENTS pass, and the library verifies them against their own keys.
+      //
+      // The decision is made on what the library will read: the same request, read with `formData()` as the library
+      // does (workerd's parser differs from URLSearchParams: it drops a leading BOM and a trailing `%` in a name).
+      // Both parses must show the same assertion rules; a body one of them cannot read, or that they read differently,
+      // is refused.
+      const forLibrary = onOwnOrigin(request, env, text);
+      const refuse = () => oauthError("Client authentication by assertion is not supported");
+      let seen: FormData;
+      try {
+        seen = await forLibrary.clone().formData();
+      } catch {
+        return refuse();
       }
-      return authorizationServer(env).fetch(onOwnOrigin(request, env, text), env, ctx);
+      const plain = new URLSearchParams(text);
+      const names = ["client_assertion", "client_assertion_type"];
+      if (names.some((n) => seen.has(n) || plain.has(n)) && !(assertionIsForListedClient(seen) && assertionIsForListedClient(plain))) {
+        return refuse();
+      }
+      return authorizationServer(env).fetch(forLibrary, env, ctx);
     }
   }
   return authorizationServer(env).fetch(onOwnOrigin(request, env), env, ctx);
