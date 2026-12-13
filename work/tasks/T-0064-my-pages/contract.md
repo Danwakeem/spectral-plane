@@ -1,7 +1,7 @@
 ---
 id: T-0064
 title: "My pages": a signed-in person lists, opens, takes down and puts back their pages (R-0010 task 5)
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
