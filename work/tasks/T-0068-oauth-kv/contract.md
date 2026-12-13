@@ -1,7 +1,7 @@
 ---
 id: T-0068
 title: A KV namespace for OAuth, created by OpenTofu in CI (R-0011 task 1)
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
