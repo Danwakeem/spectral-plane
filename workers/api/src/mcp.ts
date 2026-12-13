@@ -2,6 +2,8 @@ import {
   createAccount,
   createAccountKey,
   revokeAccountKey,
+  restoreAccount,
+  suspendAccount,
   getArtifact,
   listArtifacts,
   publishArtifact,
@@ -255,11 +257,14 @@ function server(request: Request, env: Env, raw: Request): McpServer {
       description:
         "List your pages, newest first: {artifacts: [{artifactId, title, createdAt, updatedAt, currentVersion, " +
         "live, createdBy}], next}. live is false while a page is taken down. If next is not null, call again " +
-        "with before set to it for the following pages. Never returns a view URL.",
+        "with before set to it for the following pages. Never returns a view URL. Founder key only: accountId " +
+        "lists that account's pages, and all true lists every page not made by e2e, each with its account.",
       inputSchema: advertised(
         {
           limit: { type: "integer", description: "How many pages, 1 to 100. Left out, 50" },
           before: "The next value of the previous answer. Left out, the newest pages",
+          accountId: "Founder key only: list this account's pages",
+          all: { description: "Founder key only: true lists every page not made by e2e, with its account" },
         },
         [],
       ),
@@ -299,6 +304,25 @@ function server(request: Request, env: Env, raw: Request): McpServer {
       inputSchema: advertised({ accountId: "The id create_account gave", keyId: "The keyId the key was given" }),
     },
     async (input) => toolResult(await revokeAccountKey(input, await context(request, env))),
+  );
+  mcp.registerTool(
+    "suspend_account",
+    {
+      description:
+        "Founder key only. Suspend an account: every one of its keys is refused on its next request, and every " +
+        "link to its pages, images and state answers as a link that never existed. Nothing is deleted. Undo with " +
+        "restore_account.",
+      inputSchema: advertised({ accountId: "The id create_account gave" }),
+    },
+    async (input) => toolResult(await suspendAccount(input, await context(request, env))),
+  );
+  mcp.registerTool(
+    "restore_account",
+    {
+      description: "Founder key only. Restore a suspended account: its keys and its links work again as they were.",
+      inputSchema: advertised({ accountId: "The id create_account gave" }),
+    },
+    async (input) => toolResult(await restoreAccount(input, await context(request, env))),
   );
   mcp.registerTool(
     "whoami",

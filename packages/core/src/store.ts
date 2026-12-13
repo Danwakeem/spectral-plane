@@ -11,6 +11,29 @@ export interface NewArtifact {
   linkHash: string;
 }
 
+/** The three limits one account's writes are counted against (R-0010 S2). */
+export type LimitName = "storage" | "pages" | "writes";
+
+/**
+ * What one write of a person's account would add, and the limits it must stay within. The store counts
+ * what the account holds inside the very statement that writes, so two requests at once cannot both pass.
+ */
+export interface WriteGuard {
+  owner: string;
+  /** Bytes the write adds to the account's stored versions and images. */
+  addBytes: number;
+  /** The write makes a new page. */
+  newPage: boolean;
+  /** The write makes a new version (a publish or an update), which counts against the day. */
+  newVersion: boolean;
+  /** The start of the UTC day: versions made at or after it count against the day. */
+  since: string;
+  /** The account's own limits, or the defaults when the account has none of its own. */
+  maxBytes: number;
+  maxPages: number;
+  maxWrites: number;
+}
+
 export interface NewVersion {
   artifactId: string;
   /** The version this one follows; it becomes baseVersion + 1. */
@@ -82,6 +105,8 @@ export interface ListedArtifact {
   currentVersion: number;
   live: boolean;
   createdBy: string;
+  /** The owning account (null for a house page). Only a list of all pages asks for it. */
+  account?: string | null;
 }
 
 /** Where a list continues: after the page with this `createdAt` and `artifactId`, newest first. */
@@ -176,18 +201,29 @@ export interface StoredChange {
 
 /** Persistence the core needs (AP-014). Implemented by the Worker over D1 and R2. */
 export interface ArtifactStore {
-  /** Stores the version bytes and all rows, all rows or none. */
-  create(artifact: NewArtifact): Promise<void>;
+  /**
+   * Stores the version bytes and all rows, all rows or none. With a guard, only if the account stays within
+   * its limits: it then names the limit reached, and nothing is stored.
+   */
+  create(artifact: NewArtifact, guard?: WriteGuard): Promise<LimitName | null>;
+  /** The first limit the write would pass, or null. Read only: it spares a file that would be refused. */
+  breach(guard: WriteGuard): Promise<LimitName | null>;
   /** The artifact with at most `versionLimit` versions. */
   find(artifactId: string, versionLimit: number): Promise<(ArtifactRecord & { owner: string | null }) | null>;
   /** The id of the artifact a link was made for, revoked links included. */
   findByLink(linkHash: string): Promise<string | null>;
   /**
    * Pages newest first by `createdAt`, then `artifactId`: only those owned by account `owner` if it is
-   * set; else only those with no owner, made by `e2e` if `onlyE2e`, not made by `e2e` otherwise; always
-   * after `before`, at most `limit`.
+   * set; else, if `all`, every page not made by `e2e` whoever owns it, with `account` set; else only those
+   * with no owner, made by `e2e` if `onlyE2e`, not made by `e2e` otherwise; always after `before`, at most `limit`.
    */
-  list(query: { onlyE2e: boolean; owner: string | null; before: ListCursor | null; limit: number }): Promise<ListedArtifact[]>;
+  list(query: {
+    onlyE2e: boolean;
+    owner: string | null;
+    all: boolean;
+    before: ListCursor | null;
+    limit: number;
+  }): Promise<ListedArtifact[]>;
   stateOf(artifactId: string): Promise<ArtifactState | null>;
   versionOf(artifactId: string, version: number): Promise<StoredVersion | null>;
   /** Writes bytes under a name no other write ever uses, and returns it. */
@@ -195,15 +231,19 @@ export interface ArtifactStore {
   hasFile(key: string): Promise<boolean>;
   /**
    * Adds the version and makes it current, in one transaction, only if the
-   * artifact is still at baseVersion. False if it is not: nothing was written.
+   * artifact is still at baseVersion and, with a guard, within the account's limits.
+   * False if it is not at baseVersion, the limit's name if one is reached: nothing was written.
    */
-  addVersion(version: NewVersion): Promise<boolean>;
+  addVersion(version: NewVersion, guard?: WriteGuard): Promise<boolean | LimitName>;
   /** One version's title and bytes; null if there is no such version or its file was erased. */
   readVersion(artifactId: string, version: number): Promise<{ title: string; html: Uint8Array } | null>;
   /** The bytes an unrevoked link shows: its pinned version, else the current one. */
   readLinked(linkHash: string): Promise<Uint8Array | null>;
-  /** Stores the file, then its row: never a row without a file. Images are never changed. */
-  addImage(image: NewImage): Promise<void>;
+  /**
+   * Stores the file, then its row: never a row without a file. Images are never changed. With a guard, only
+   * within the account's limits: it then names the limit reached and the file is removed again.
+   */
+  addImage(image: NewImage, guard?: WriteGuard): Promise<LimitName | null>;
   /** The image's bytes and type, only while its artifact has a link that is not revoked. */
   readImage(idHash: string): Promise<{ contentType: string; bytes: Uint8Array } | null>;
   /**
@@ -213,9 +253,10 @@ export interface ArtifactStore {
   takeDown(takedown: { artifactId: string; at: string; by: string }): Promise<number>;
   /**
    * Puts the page back, in one transaction, exactly when `takedownId` is the
-   * artifact's latest take-down. False if it is not: nothing was changed.
+   * artifact's latest take-down, and, unless `byFounder`, the page has no take-down by the `founder` key that
+   * is still in force. False if not: nothing was changed. The founder's put-back also ends its earlier take-downs.
    */
-  putBack(putBack: { artifactId: string; takedownId: number; at: string; by: string }): Promise<boolean>;
+  putBack(putBack: { artifactId: string; takedownId: number; at: string; by: string; byFounder: boolean }): Promise<boolean>;
   /**
    * Applies one change to a slot, in one transaction, only if the slot is still at `baseSeq` and the
    * page is under its limits: the change gets the page's next number, the slot takes it, and old
@@ -249,6 +290,11 @@ export interface ArtifactStore {
     at: string;
     maxLive: number;
   }): Promise<"added" | "no_account" | "full">;
+  /**
+   * Suspends the account (`at` is the time) or restores it (`at` null). False if there is no such account.
+   * Suspending twice keeps the first time.
+   */
+  setSuspended(change: { accountId: string; at: string | null }): Promise<boolean>;
   /** Revokes the key if it belongs to the account. False if the account has no such key. Revoking twice is fine. */
   revokeAccountKey(key: { accountId: string; keyId: string; at: string }): Promise<boolean>;
 }

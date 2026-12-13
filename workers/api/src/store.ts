@@ -1,14 +1,47 @@
 import type {
   ArtifactRecord,
   ArtifactStore,
+  LimitName,
   ListedArtifact,
   StoredChange,
   StoredSlot,
   StoredVersion,
   Takedown,
   VersionSummary,
+  WriteGuard,
 } from "@spectral/core";
 import type { Env } from "./env";
+
+/**
+ * Whether the page's owner is suspended (R-0010 S2). Every read a stranger's link can reach asks it, so that a
+ * suspended account's links answer as links that never existed, and restoring needs no row to be undone.
+ * `artifactId` is an SQL expression. A page with no owner is never suspended.
+ */
+const suspended = (artifactId: string) =>
+  `EXISTS (SELECT 1 FROM artifacts sa JOIN accounts sc ON sc.id = sa.owner WHERE sa.id = ${artifactId} AND sc.suspended_at IS NOT NULL)`;
+
+/**
+ * The three limits of one account's write, as SQL conditions over eight parameters that start after `at`:
+ * owner, bytes added, the day's start, the three default limits, whether a page is added, whether a version
+ * is. Each is counted in the statement that writes, so two requests at once cannot both pass.
+ */
+const guardBinds = (g: WriteGuard) => [
+  g.owner, g.addBytes, g.since, g.maxBytes, g.maxPages, g.maxWrites, g.newPage ? 1 : 0, g.newVersion ? 1 : 0,
+];
+function guardSql(at: number) {
+  const at_ = (n: number) => `?${at + n}`;
+  const [owner, add, since, maxBytes, maxPages, maxWrites, newPage, newVersion] = [at_(1), at_(2), at_(3), at_(4), at_(5), at_(6), at_(7), at_(8)];
+  const own = (column: string, fallback: string) => `COALESCE((SELECT ${column} FROM accounts WHERE id = ${owner}), ${fallback})`;
+  const storage =
+    `((SELECT COALESCE(SUM(v.bytes), 0) FROM versions v JOIN artifacts x ON x.id = v.artifact_id WHERE x.owner = ${owner})` +
+    ` + (SELECT COALESCE(SUM(i.bytes), 0) FROM images i JOIN artifacts x ON x.id = i.artifact_id WHERE x.owner = ${owner})` +
+    ` + ${add} <= ${own("limit_bytes", maxBytes)})`;
+  const pages = `(${newPage} = 0 OR (SELECT COUNT(*) FROM artifacts WHERE owner = ${owner}) < ${own("limit_pages", maxPages)})`;
+  const writes =
+    `(${newVersion} = 0 OR (SELECT COUNT(*) FROM versions v JOIN artifacts x ON x.id = v.artifact_id` +
+    ` WHERE x.owner = ${owner} AND v.created_at >= ${since}) < ${own("limit_per_day", maxWrites)})`;
+  return { storage, pages, writes, all: `${storage} AND ${pages} AND ${writes}` };
+}
 
 // These tables are never read through withSession: a lagging copy could show what
 // was since revoked, or refuse an agent its own update (R-0005 §3.3).
@@ -24,25 +57,49 @@ export function artifactStore(env: Env): ArtifactStore {
       .bind(artifactId, version)
       .first<StoredVersion>();
 
+  async function breach(g: WriteGuard): Promise<LimitName | null> {
+    const sql = guardSql(0);
+    const row = await env.DB.prepare(
+      `SELECT ${sql.storage} AS storage, ${sql.pages} AS pages, ${sql.writes} AS writes`,
+    )
+      .bind(...guardBinds(g))
+      .first<{ storage: number; pages: number; writes: number }>();
+    if (row?.storage === 0) return "storage";
+    if (row?.pages === 0) return "pages";
+    if (row?.writes === 0) return "writes";
+    return null;
+  }
+
   return {
     // R2 first, then one D1 transaction: the worst case is an orphan blob, never a dangling row.
-    async create(a) {
+    async create(a, guard) {
       const key = `artifacts/${a.artifactId}/v${a.version}.html`;
       await put(key, a.html);
-      await env.DB.batch([
+      // The artifact row is written only within the limits; the other two only if it was written.
+      const results = await env.DB.batch([
         env.DB.prepare(
-          "INSERT INTO artifacts (id, title, current_version, created_at, created_by, owner) VALUES (?, ?, ?, ?, ?, ?)",
-        ).bind(a.artifactId, a.title, a.version, a.createdAt, a.createdBy, a.owner),
+          `INSERT INTO artifacts (id, title, current_version, created_at, created_by, owner)
+           SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE ${guard ? guardSql(6).all : "1"}`,
+        ).bind(a.artifactId, a.title, a.version, a.createdAt, a.createdBy, a.owner, ...(guard ? guardBinds(guard) : [])),
         env.DB.prepare(
-          "INSERT INTO versions (artifact_id, version, r2_key, sha256, bytes, created_at, created_by, title) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          `INSERT INTO versions (artifact_id, version, r2_key, sha256, bytes, created_at, created_by, title)
+           SELECT id, ?2, ?3, ?4, ?5, ?6, ?7, ?8 FROM artifacts WHERE id = ?1`,
         ).bind(a.artifactId, a.version, key, a.sha256, a.html.byteLength, a.createdAt, a.createdBy, a.title),
-        env.DB.prepare("INSERT INTO links (link_hash, artifact_id, created_at) VALUES (?, ?, ?)").bind(
+        env.DB.prepare("INSERT INTO links (link_hash, artifact_id, created_at) SELECT ?1, id, ?3 FROM artifacts WHERE id = ?2").bind(
           a.linkHash,
           a.artifactId,
           a.createdAt,
         ),
       ]);
+      if (results[0]!.meta.changes === 1) return null;
+      // Refused: the file is not used. Why is read now, only for the answer.
+      await env.ARTIFACTS.delete(key);
+      const over = guard && (await breach(guard));
+      if (!over) throw new Error("an artifact was not stored");
+      return over;
     },
+
+    breach,
 
     async find(artifactId, versionLimit) {
       // One transaction, so the current version and the history agree.
@@ -89,13 +146,15 @@ export function artifactStore(env: Env): ArtifactStore {
         .first<string>("artifact_id");
     },
 
-    async list({ onlyE2e, owner, before, limit }) {
+    async list({ onlyE2e, owner, all, before, limit }) {
       const { results } = await env.DB.prepare(
         `SELECT a.id AS artifactId, COALESCE(v.title, a.title) AS title, a.created_at AS createdAt,
                 v.created_at AS updatedAt, a.current_version AS currentVersion, a.created_by AS createdBy,
+                a.owner AS account,
                 EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AS live
            FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.version = a.current_version
-          WHERE ((?5 IS NULL AND a.owner IS NULL AND (a.created_by = 'e2e') = ?1) OR a.owner = ?5)
+          WHERE ((?6 = 1 AND a.created_by <> 'e2e')
+                 OR (?6 = 0 AND ((?5 IS NULL AND a.owner IS NULL AND (a.created_by = 'e2e') = ?1) OR a.owner = ?5)))
             AND (?2 IS NULL OR a.created_at < ?2 OR (a.created_at = ?2 AND a.id < ?3))
           ORDER BY a.created_at DESC, a.id DESC LIMIT ?4`,
       )
@@ -105,6 +164,7 @@ export function artifactStore(env: Env): ArtifactStore {
           before?.artifactId ?? null,
           limit,
           owner,
+          all ? 1 : 0,
         )
         .all<Omit<ListedArtifact, "live"> & { live: number }>();
       return results.map((row) => ({ ...row, live: row.live === 1 }));
@@ -124,7 +184,11 @@ export function artifactStore(env: Env): ArtifactStore {
     versionOf,
 
     async findAccountKey(fingerprint) {
-      return env.DB.prepare("SELECT id AS keyId, account_id AS accountId FROM account_keys WHERE fingerprint = ? AND revoked_at IS NULL")
+      // A suspended account's keys are not found: refused on the next request, and found again once restored.
+      return env.DB.prepare(
+        `SELECT k.id AS keyId, k.account_id AS accountId FROM account_keys k JOIN accounts c ON c.id = k.account_id
+          WHERE k.fingerprint = ? AND k.revoked_at IS NULL AND c.suspended_at IS NULL`,
+      )
         .bind(fingerprint)
         .first<{ keyId: string; accountId: string }>();
     },
@@ -150,6 +214,15 @@ export function artifactStore(env: Env): ArtifactStore {
       if (added.meta.changes === 1) return "added";
       const exists = await env.DB.prepare("SELECT 1 AS found FROM accounts WHERE id = ?").bind(k.accountId).first();
       return exists ? "full" : "no_account";
+    },
+
+    async setSuspended({ accountId, at }) {
+      const result = await env.DB.prepare(
+        "UPDATE accounts SET suspended_at = CASE WHEN ?2 IS NULL THEN NULL ELSE COALESCE(suspended_at, ?2) END WHERE id = ?1",
+      )
+        .bind(accountId, at)
+        .run();
+      return result.meta.changes === 1;
     },
 
     async revokeAccountKey(k) {
@@ -181,8 +254,9 @@ export function artifactStore(env: Env): ArtifactStore {
       return (await env.ARTIFACTS.head(key)) !== null;
     },
 
-    async addVersion(v) {
-      // Every statement repeats the condition: one that matches nothing does not fail the batch.
+    async addVersion(v, guard) {
+      // Every statement repeats the condition: one that matches nothing does not fail the batch. The
+      // limits are asked in the version's own statement; the artifact moves on only if that one wrote.
       const results = await env.DB.batch([
         // A version written before titles were kept takes the title that is about to change.
         env.DB.prepare(
@@ -193,21 +267,25 @@ export function artifactStore(env: Env): ArtifactStore {
         env.DB.prepare(
           `INSERT INTO versions (artifact_id, version, r2_key, sha256, bytes, created_at, created_by, title)
            SELECT id, ?2 + 1, ?3, ?4, ?5, ?6, ?7, COALESCE(?8, title)
-             FROM artifacts WHERE id = ?1 AND current_version = ?2`,
-        ).bind(v.artifactId, v.baseVersion, v.key, v.sha256, v.bytes, v.createdAt, v.createdBy, v.title),
+             FROM artifacts WHERE id = ?1 AND current_version = ?2 AND ${guard ? guardSql(8).all : "1"}`,
+        ).bind(v.artifactId, v.baseVersion, v.key, v.sha256, v.bytes, v.createdAt, v.createdBy, v.title, ...(guard ? guardBinds(guard) : [])),
         env.DB.prepare(
           `UPDATE artifacts SET current_version = ?2 + 1, title = COALESCE(?3, title)
-            WHERE id = ?1 AND current_version = ?2`,
+            WHERE id = ?1 AND current_version = ?2
+              AND EXISTS (SELECT 1 FROM versions WHERE artifact_id = ?1 AND version = ?2 + 1)`,
         ).bind(v.artifactId, v.baseVersion, v.title),
       ]);
-      return results[2]!.meta.changes === 1;
+      if (results[2]!.meta.changes === 1) return true;
+      // Not written. Which of the two it was is read now, only for the answer.
+      return (guard && (await breach(guard))) || false;
     },
 
-    async addImage(image) {
+    async addImage(image, guard) {
       const key = `artifacts/${image.artifactId}/images/${crypto.randomUUID()}`;
       await env.ARTIFACTS.put(key, image.bytes, { httpMetadata: { contentType: image.contentType } });
-      await env.DB.prepare(
-        "INSERT INTO images (id_hash, artifact_id, r2_key, content_type, sha256, bytes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      const added = await env.DB.prepare(
+        `INSERT INTO images (id_hash, artifact_id, r2_key, content_type, sha256, bytes, created_at, created_by)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE ${guard ? guardSql(8).all : "1"}`,
       )
         .bind(
           image.idHash,
@@ -218,8 +296,14 @@ export function artifactStore(env: Env): ArtifactStore {
           image.bytes.byteLength,
           image.createdAt,
           image.createdBy,
+          ...(guard ? guardBinds(guard) : []),
         )
         .run();
+      if (added.meta.changes === 1) return null;
+      await env.ARTIFACTS.delete(key);
+      const over = guard && (await breach(guard));
+      if (!over) throw new Error("an image was not stored");
+      return over;
     },
 
     async readImage(idHash) {
@@ -227,7 +311,8 @@ export function artifactStore(env: Env): ArtifactStore {
         `SELECT i.r2_key, i.content_type
            FROM images i
           WHERE i.id_hash = ?
-            AND EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = i.artifact_id AND l.revoked_at IS NULL)`,
+            AND EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = i.artifact_id AND l.revoked_at IS NULL)
+            AND NOT ${suspended("i.artifact_id")}`,
       )
         .bind(idHash)
         .first<{ r2_key: string; content_type: string }>();
@@ -242,7 +327,7 @@ export function artifactStore(env: Env): ArtifactStore {
            FROM links l
            JOIN artifacts a ON a.id = l.artifact_id
            JOIN versions v ON v.artifact_id = a.id AND v.version = COALESCE(l.pinned_version, a.current_version)
-          WHERE l.link_hash = ? AND l.revoked_at IS NULL`,
+          WHERE l.link_hash = ? AND l.revoked_at IS NULL AND NOT ${suspended("a.id")}`,
       )
         .bind(linkHash)
         .first<{ r2_key: string }>();
@@ -333,7 +418,9 @@ export function artifactStore(env: Env): ArtifactStore {
     },
 
     async isLinkLive(linkHash) {
-      const row = await env.DB.prepare("SELECT 1 AS live FROM links WHERE link_hash = ? AND revoked_at IS NULL")
+      const row = await env.DB.prepare(
+        `SELECT 1 AS live FROM links WHERE link_hash = ? AND revoked_at IS NULL AND NOT ${suspended("artifact_id")}`,
+      )
         .bind(linkHash)
         .first();
       return row !== null;
@@ -343,8 +430,8 @@ export function artifactStore(env: Env): ArtifactStore {
       // As changeSlot, one transaction, but the page is found through its link, which must not be
       // revoked, in the very statement that records the change. The slot must exist. And the page
       // must have fewer than maxSince guest changes since `since`. Nothing here can create a slot.
-      const live = "l.link_hash = ?1 AND l.revoked_at IS NULL";
-      const artifact = "(SELECT artifact_id FROM links WHERE link_hash = ?1 AND revoked_at IS NULL)";
+      const live = `l.link_hash = ?1 AND l.revoked_at IS NULL AND NOT ${suspended("l.artifact_id")}`;
+      const artifact = `(SELECT artifact_id FROM links WHERE link_hash = ?1 AND revoked_at IS NULL AND NOT ${suspended("artifact_id")})`;
       const newest = `(SELECT MAX(seq) FROM state_changes WHERE artifact_id = ${artifact})`;
       const results = await env.DB.batch<{ seq: number }>([
         env.DB.prepare(
@@ -381,7 +468,9 @@ export function artifactStore(env: Env): ArtifactStore {
 
       // Nothing was written. Why is read now, only for the answer.
       const [page, slot, count] = await env.DB.batch<Record<string, string | number | null>>([
-        env.DB.prepare("SELECT artifact_id AS id FROM links WHERE link_hash = ? AND revoked_at IS NULL").bind(c.linkHash),
+        env.DB.prepare(
+          `SELECT artifact_id AS id FROM links WHERE link_hash = ? AND revoked_at IS NULL AND NOT ${suspended("artifact_id")}`,
+        ).bind(c.linkHash),
         env.DB.prepare(
           `SELECT s.value, s.seq FROM state_slots s JOIN links l ON l.artifact_id = s.artifact_id
             WHERE l.link_hash = ? AND l.revoked_at IS NULL AND s.key = ?`,
@@ -402,7 +491,9 @@ export function artifactStore(env: Env): ArtifactStore {
     async readLinkedSlots(linkHash) {
       // One transaction: the check that the link is live and the reads agree.
       const [live, newest, slots] = await env.DB.batch<Record<string, string | number | null>>([
-        env.DB.prepare("SELECT artifact_id AS id FROM links WHERE link_hash = ? AND revoked_at IS NULL").bind(linkHash),
+        env.DB.prepare(
+          `SELECT artifact_id AS id FROM links WHERE link_hash = ? AND revoked_at IS NULL AND NOT ${suspended("artifact_id")}`,
+        ).bind(linkHash),
         env.DB.prepare(
           `SELECT MAX(c.seq) AS seq FROM state_changes c JOIN links l ON l.artifact_id = c.artifact_id
             WHERE l.link_hash = ? AND l.revoked_at IS NULL`,
@@ -438,18 +529,28 @@ export function artifactStore(env: Env): ArtifactStore {
       };
     },
 
-    async putBack({ artifactId, takedownId, at, by }) {
-      // Both statements repeat the condition: one that matches nothing does not fail the batch.
+    async putBack({ artifactId, takedownId, at, by, byFounder }) {
+      // Every statement repeats the conditions: one that matches nothing does not fail the batch.
+      // A take-down by the founder that is still in force may be undone only by the founder, whoever
+      // made the latest take-down: otherwise the owner could take the page down once more, and put that back.
+      const allowed = `(?5 = 1 OR NOT EXISTS (SELECT 1 FROM takedowns f WHERE f.artifact_id = ?1 AND f.created_by = 'founder' AND f.undone_at IS NULL))`;
       const results = await env.DB.batch([
         env.DB.prepare(
           `UPDATE takedowns SET undone_at = ?3, undone_by = ?4
             WHERE id = ?2 AND artifact_id = ?1 AND undone_at IS NULL
-              AND id = (SELECT MAX(id) FROM takedowns WHERE artifact_id = ?1)`,
-        ).bind(artifactId, takedownId, at, by),
+              AND id = (SELECT MAX(id) FROM takedowns WHERE artifact_id = ?1) AND ${allowed}`,
+        ).bind(artifactId, takedownId, at, by, byFounder ? 1 : 0),
         env.DB.prepare(
           `UPDATE links SET revoked_at = NULL
-            WHERE artifact_id = ?1 AND ?2 = (SELECT MAX(id) FROM takedowns WHERE artifact_id = ?1)`,
-        ).bind(artifactId, takedownId),
+            WHERE artifact_id = ?1 AND ?2 = (SELECT MAX(id) FROM takedowns WHERE artifact_id = ?1)
+              AND ${allowed}`,
+        ).bind(artifactId, takedownId, at, by, byFounder ? 1 : 0),
+        // The founder's put-back ends every one of its earlier take-downs too, so that none lingers.
+        env.DB.prepare(
+          `UPDATE takedowns SET undone_at = ?3, undone_by = ?4
+            WHERE artifact_id = ?1 AND undone_at IS NULL AND created_by = 'founder' AND ?5 = 1
+              AND ?2 = (SELECT MAX(id) FROM takedowns WHERE artifact_id = ?1)`,
+        ).bind(artifactId, takedownId, at, by, byFounder ? 1 : 0),
       ]);
       // A repeat with the latest number changes no take-down but still matches the links.
       return results[1]!.meta.changes > 0;

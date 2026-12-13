@@ -307,6 +307,14 @@ request "HTTP make account" yes /v1/accounts "${json[@]}" -X POST --data '{}'
 want "HTTP make account" 404
 check "HTTP make account: refused to e2e as an unknown route, no key in the answer" '.error.code == "not_found" and (tostring | contains("\"key\"") | not)'
 
+# Suspension and the founder's reach (T-0062): the e2e key may do neither, and gets the same unknown route.
+request "HTTP suspend account" yes /v1/accounts/0194f1a2-0000-7000-8000-000000000000/suspend "${json[@]}" -X POST --data '{}'
+want "HTTP suspend account" 404
+check "HTTP suspend account: refused to e2e as an unknown route" '.error.code == "not_found" and .error.message == "no such route"'
+request "HTTP list all pages" yes "/v1/artifacts?all=true"
+want "HTTP list all pages" 404
+check "HTTP list all pages: refused to e2e as an unknown route, no page in the answer" '.error.code == "not_found" and (tostring | contains("artifactId") | not)'
+
 # --- finding and reading it again by its link (R-0005 Task A) ---
 printf '%s' "$http_html" >"$tmp/want-http"
 # What a lookup of that link must give: this artifact, its history, and no link.
