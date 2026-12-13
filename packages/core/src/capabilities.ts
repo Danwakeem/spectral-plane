@@ -139,7 +139,7 @@ const isVersion = (value: unknown): value is number =>
  */
 const mayActOn = (principal: AgentPrincipal, createdBy: string, owner: string | null) =>
   principal.account !== undefined
-    ? owner === principal.account
+    ? owner === principal.account || (principal.house === true && owner === null && createdBy !== "e2e")
     : owner === null && (principal.label === "e2e") === (createdBy === "e2e");
 
 /**
@@ -273,6 +273,7 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
     html: bytes,
     sha256: await sha256Hex(bytes),
     linkHash: await sha256Hex(linkId),
+    linkId,
   }, guard ?? undefined);
   if (refused) return limitRefusal(refused);
   return { ok: true, value: { artifactId, version: 1, viewUrl: new URL(`/a/${linkId}`, ctx.viewBase).href } };
@@ -1019,4 +1020,99 @@ export async function signOut(input: unknown, ctx: Pick<ReviseContext, "store" |
   if (typeof csrf !== "string" || !same(csrf, await csrfOf(token))) return fail("unauthorized", "the form token is missing or wrong");
   await ctx.store.deleteSession(await sha256Hex(token));
   return { ok: true, value: { signedOut: true } };
+}
+
+// The signed-in person's own pages (R-0010 §6.3 and S8, T-0064). A fourth kind of caller beside e2e, a house key and
+// a person's key: the person behind a session. The form token is checked here, so no adapter can forget it.
+export interface MyPage {
+  artifactId: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  versions: number;
+  /** Shown (its link opens it) or taken down. */
+  shown: boolean;
+  /** Where Open goes: only for a shown page whose link was kept, built on the viewer's origin. Not in any API answer. */
+  openUrl: string | null;
+  /** The number a put back must carry, for a page taken down that its owner may put back. */
+  putBackId: number | null;
+  /** Taken down by the person who runs the service: not the owner's to put back. */
+  takenDownByFounder: boolean;
+}
+export interface MyPages {
+  pages: MyPage[];
+  /** Give it as `before` for the next page; null at the end. */
+  next: string | null;
+}
+export interface PersonContext extends Pick<ReviseContext, "store" | "now"> {
+  viewBase: URL;
+  /** The Worker secret HOUSE_GITHUB_ID, as written; anything that is not a whole number names no account. */
+  houseGithubId: string | undefined;
+}
+
+/** The page size of the list of one's own pages. */
+export const MY_PAGES_PER_PAGE = 50;
+
+/** The caller a session stands for, or why not. `csrf` is required for anything that changes something. */
+async function personOf(input: unknown, ctx: PersonContext, needCsrf: boolean): Promise<Result<{ session: Session; principal: AgentPrincipal }>> {
+  const session = await readSession({ token: field(input, "token") }, ctx);
+  if (!session.ok) return session;
+  if (needCsrf) {
+    const csrf = field(input, "csrf");
+    if (typeof csrf !== "string" || !same(csrf, session.value.csrf)) return fail("unauthorized", "the form token is missing or wrong");
+  }
+  const house = ctx.houseGithubId !== undefined && /^[1-9][0-9]{0,15}$/.test(ctx.houseGithubId) && Number(ctx.houseGithubId) === session.value.githubId;
+  const principal: AgentPrincipal = { label: `user:${session.value.accountId}`, account: session.value.accountId, ...(house ? { house } : {}) };
+  return { ok: true, value: { session: session.value, principal } };
+}
+
+/** The signed-in person's pages, newest first, 50 a page. Whose pages is decided here, from the session alone. */
+export async function listMyPages(input: unknown, ctx: PersonContext): Promise<Result<MyPages>> {
+  const person = await personOf(input, ctx, false);
+  if (!person.ok) return person;
+  const rawBefore = field(input, "before");
+  let before: ListCursor | null = null;
+  if (rawBefore !== undefined) {
+    before = typeof rawBefore === "string" ? decodeCursor(rawBefore) : null;
+    if (!before) return fail("invalid_request", "before must be the next value of a previous answer");
+  }
+  const rows = await ctx.store.listMine({
+    owner: person.value.principal.account!,
+    house: person.value.principal.house === true,
+    before,
+    limit: MY_PAGES_PER_PAGE + 1,
+  });
+  const pages = rows.slice(0, MY_PAGES_PER_PAGE).map((row): MyPage => ({
+    artifactId: row.artifactId,
+    title: row.title,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    versions: row.versions,
+    shown: row.live,
+    openUrl: row.live && row.linkId !== null && LINK_ID.test(row.linkId) ? new URL(`/a/${row.linkId}`, ctx.viewBase).href : null,
+    putBackId: !row.live && row.takedown && !row.takedown.byFounder ? row.takedown.id : null,
+    takenDownByFounder: row.takedown?.byFounder === true,
+  }));
+  const last = pages[MY_PAGES_PER_PAGE - 1];
+  const next = rows.length > MY_PAGES_PER_PAGE && last ? encodeCursor({ createdAt: last.createdAt, artifactId: last.artifactId }) : null;
+  return { ok: true, value: { pages, next } };
+}
+
+/** Takes down one of the person's own pages: the existing take-down, as this person. Another's page is not found. */
+export async function takeDownMyPage(input: unknown, ctx: PersonContext): Promise<Result<TakenDown>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  return takeDownArtifact({ artifactId: field(input, "artifactId") }, { principal: person.value.principal, store: ctx.store, now: ctx.now });
+}
+
+/** Puts one of the person's own pages back, by the take-down's number. The founder's take-down is not theirs to undo. */
+export async function putBackMyPage(input: unknown, ctx: PersonContext): Promise<Result<TakenDown>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const raw = field(input, "takedownId");
+  const takedownId = typeof raw === "string" && /^[1-9][0-9]{0,15}$/.test(raw) ? Number(raw) : raw;
+  return putBackArtifact(
+    { artifactId: field(input, "artifactId"), takedownId },
+    { principal: person.value.principal, store: ctx.store, now: ctx.now },
+  );
 }

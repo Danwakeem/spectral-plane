@@ -5,7 +5,19 @@
 // No script anywhere and no framework: every value put in a page goes through `esc`. The cookie routes never read
 // `Authorization`, and /v1 and /mcp never read a cookie. Nothing here is logged: not the code, the state, the
 // access token, the session or the client secret.
-import { readSession, same, signInWithGithub, signOut, SESSION_SECONDS, type Session } from "@spectral/core";
+import {
+  listMyPages,
+  putBackMyPage,
+  readSession,
+  same,
+  signInWithGithub,
+  signOut,
+  takeDownMyPage,
+  SESSION_SECONDS,
+  type MyPage,
+  type PersonContext,
+  type Session,
+} from "@spectral/core";
 import { logEvent } from "@spectral/core/log";
 import { readBody } from "./context";
 import type { Env } from "./env";
@@ -44,6 +56,12 @@ const SECURITY_HEADERS = {
 const STYLE = `body { font: 16px/1.5 system-ui, sans-serif; max-width: 34rem; margin: 3rem auto; padding: 0 1rem; color: #1a1a1a; }
 h1 { font-size: 1.5rem; }
 .note { color: #555; font-size: 0.9rem; }
+.ok { background: #eaf6ec; border: 1px solid #b9dfbf; padding: 0.5rem 0.75rem; }
+.page { border-top: 1px solid #ddd; padding: 0.75rem 0; }
+.page h2 { font-size: 1.05rem; margin: 0 0 0.25rem; overflow-wrap: anywhere; }
+.page p { margin: 0.1rem 0; }
+.actions { margin-top: 0.4rem; }
+.page form { display: inline; }
 .error { background: #fdecea; border: 1px solid #f5c2bd; padding: 0.5rem 0.75rem; }
 .button, button { display: inline-block; font: inherit; padding: 0.5rem 1rem; border: 1px solid #1a1a1a; background: #1a1a1a; color: #fff; text-decoration: none; cursor: pointer; }
 `;
@@ -121,13 +139,61 @@ ${message}<p><a class="button" href="/auth/github">Sign in with GitHub</a></p>
   );
 }
 
-function pages(session: Session): Response {
+// What the page says after a take-down or a put-back: only these words, chosen by a fixed key.
+const RESULTS: Record<string, { text: string; error: boolean }> = {
+  down: { text: "The page was taken down. Its link now answers as an unknown link.", error: false },
+  up: { text: "The page was put back. Its link works again.", error: false },
+  stale: { text: "Nothing was changed: the page is not as the list showed it. The list below is current.", error: true },
+  founder: { text: "This page was taken down by the person who runs the service, so only they can put it back.", error: true },
+  refused: { text: "Nothing was changed: that page is not among yours.", error: true },
+};
+
+const when = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+
+function pageRow(page: MyPage, session: Session): string {
+  const form = (action: string, label: string, extra = "") =>
+    `<form method="post" action="${action}">` +
+    `<input type="hidden" name="csrf" value="${esc(session.csrf)}">` +
+    `<input type="hidden" name="artifactId" value="${esc(page.artifactId)}">${extra}` +
+    `<button type="submit">${label}</button></form>`;
+  let status: string;
+  let actions: string;
+  if (page.shown) {
+    status = "Shown";
+    actions = (page.openUrl !== null ? `<a href="${esc(page.openUrl)}" rel="noreferrer">Open</a> ` : "") + form("/pages/take-down", "Take down");
+  } else if (page.takenDownByFounder) {
+    status = "Taken down by the person who runs the service";
+    actions = "";
+  } else {
+    status = "Taken down";
+    actions = page.putBackId !== null ? form("/pages/put-back", "Put back", `<input type="hidden" name="takedownId" value="${page.putBackId}">`) : "";
+  }
+  const note = page.shown && page.openUrl === null ? `<p class="note">The link to this page was not kept, so it cannot be opened from here.</p>` : "";
+  return `<div class="page">
+<h2>${esc(page.title)}</h2>
+<p>${status}. Made ${when(page.createdAt)}, updated ${when(page.updatedAt)}, ${page.versions} ${page.versions === 1 ? "version" : "versions"}.</p>
+${note}<div class="actions">${actions}</div>
+</div>`;
+}
+
+async function pages(request: Request, session: Session, token: string, env: Env): Promise<Response> {
+  const query = new URL(request.url).searchParams;
+  const done = query.get("done");
+  const result = done !== null && Object.hasOwn(RESULTS, done) ? RESULTS[done]! : null;
+  const listed = await listMyPages({ token, before: query.get("before") ?? undefined }, personContext(env));
+  const rows = listed.ok ? listed.value : { pages: [], next: null };
+  const body = !listed.ok
+    ? `<p class="error">That list address is not valid. <a href="/pages">Back to the newest pages</a></p>`
+    : rows.pages.length === 0
+      ? `<p class="note">You have no pages here yet. An agent that publishes with your key makes them; keys come in the next release.</p>`
+      : rows.pages.map((page) => pageRow(page, session)).join("\n");
+  const older = rows.next !== null ? `<p><a href="/pages?before=${esc(rows.next)}">Older</a></p>` : "";
   return html(
     "Your pages",
     `<h1>Your pages</h1>
 <p>Signed in as <strong>${esc(session.login)}</strong> on GitHub.</p>
-<p class="note">You have no pages here yet.</p>
-<form method="post" action="/auth/sign-out">
+${result ? `<p class="${result.error ? "error" : "ok"}">${esc(result.text)}</p>\n` : ""}${body}
+${older}<form method="post" action="/auth/sign-out">
 <input type="hidden" name="csrf" value="${esc(session.csrf)}">
 <button type="submit">Sign out</button>
 </form>`,
@@ -135,6 +201,33 @@ function pages(session: Session): Response {
     [],
     SAME_ORIGIN_POSTS,
   );
+}
+
+function personContext(env: Env): PersonContext {
+  return { store: artifactStore(env), now: new Date(), viewBase: new URL(env.VIEW_BASE), houseGithubId: env.HOUSE_GITHUB_ID };
+}
+
+/** A form post of this app: the exact origin, a form body, a size bound. Null if any is wrong. */
+async function formOf(request: Request, env: Env): Promise<URLSearchParams | null> {
+  if (request.headers.get("origin") !== new URL(env.APP_ORIGIN!).origin) return null;
+  if (!(request.headers.get("content-type") ?? "").toLowerCase().startsWith("application/x-www-form-urlencoded")) return null;
+  const body = await readBody(request);
+  return body === null || body.length > MAX_FORM_BYTES ? null : new URLSearchParams(body);
+}
+
+async function changePage(request: Request, env: Env, putBack: boolean): Promise<Response> {
+  const refused = () => html("Refused", "<h1>Refused</h1>\n<p>That request was not accepted. Nothing was changed.</p>", 403);
+  const form = await formOf(request, env);
+  const token = cookieOf(request, SESSION);
+  if (form === null || token === null) return refused();
+  const input = { token, csrf: form.get("csrf"), artifactId: form.get("artifactId"), takedownId: form.get("takedownId") };
+  const context = personContext(env);
+  const result = putBack ? await putBackMyPage(input, context) : await takeDownMyPage(input, context);
+  if (result.ok) return redirect(`/pages?done=${putBack ? "up" : "down"}`);
+  if (result.error.code === "unauthorized") return refused();
+  if (result.error.code === "not_found") return redirect("/pages?done=refused");
+  if (result.error.code === "conflict") return redirect(`/pages?done=${/person who runs the service/.test(result.error.message) ? "founder" : "stale"}`);
+  return redirect("/pages?done=refused");
 }
 
 const notSetUp = () => html("Sign-in is not set up", "<h1>Sign-in is not set up</h1>\n<p>Sign-in is not set up on this service yet.</p>", 503);
@@ -202,8 +295,10 @@ export async function handleApp(request: Request, env: Env): Promise<Response> {
     if (route === "GET /auth/github/callback") return await finishSignIn(request, env);
     if (route === "GET /pages") {
       const session = await sessionOf(request, env);
-      return session ? pages(session) : redirect("/");
+      return session ? await pages(request, session, cookieOf(request, SESSION)!, env) : redirect("/");
     }
+    if (route === "POST /pages/take-down") return await changePage(request, env, false);
+    if (route === "POST /pages/put-back") return await changePage(request, env, true);
     if (route === "POST /auth/sign-out") return await signOutRequest(request, env);
     return notFound();
   } catch {

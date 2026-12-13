@@ -11,6 +11,8 @@ import { META, migrationStatements } from "../test/workers.mjs";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 export const KEY = "browser-test-key";
+/** The founder key of a stack that has a GitHub stand-in: it makes the personal keys of the people who sign in (T-0064). */
+export const FOUNDER_KEY = "browser-test-founder-key";
 
 export async function freePort() {
   const server = createServer();
@@ -99,7 +101,10 @@ export async function startStack({ entries = {}, artifactOrigin, github } = {}) 
     await dev("dev", apiPort, [
       ...script(entries.api),
       "--persist-to", state,
-      "--var", `PUBLISH_KEY_HASHES:${JSON.stringify({ "agent:browser": createHash("sha256").update(KEY).digest("hex") })}`,
+      "--var", `PUBLISH_KEY_HASHES:${JSON.stringify({
+        "agent:browser": createHash("sha256").update(KEY).digest("hex"),
+        ...(github ? { founder: createHash("sha256").update(FOUNDER_KEY).digest("hex") } : {}),
+      })}`,
       "--var", "POSTHOG_PROJECT_TOKEN:",
       "--var", `VIEW_BASE:${view}`,
       ...(github
@@ -133,7 +138,21 @@ export async function startStack({ entries = {}, artifactOrigin, github } = {}) 
       return (await response.json()).viewUrl;
     }
 
-    return { api, app, view, publish, logs, stop };
+    // Reads the local database, for what a test cannot ask the product: the id an account was given when it signed in.
+    async function query(sql, ...binds) {
+      const platform = await getPlatformProxy({
+        configPath: `${ROOT}workers/api/wrangler.jsonc`,
+        persist: { path: `${state}/v3` },
+        remoteBindings: false,
+      });
+      try {
+        return (await platform.env.DB.prepare(sql).bind(...binds).all()).results;
+      } finally {
+        await platform.dispose();
+      }
+    }
+
+    return { api, app, view, publish, query, logs, stop };
   } catch (error) {
     await stop();
     throw error;
