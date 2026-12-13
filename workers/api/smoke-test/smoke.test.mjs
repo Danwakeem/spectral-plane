@@ -11,15 +11,18 @@ import { KEY, META, startWorkers, VERSION } from "../../view/test/workers.mjs";
 
 const path = (p) => fileURLToPath(new URL(p, import.meta.url));
 let workers;
+// The same Workers with OAuth for connectors switched on, for the steps that run only then.
+let workersOn;
 
 beforeAll(async () => {
   // The origins the deployed configs name: smoke requires links and the CSP to name them.
   workers = await startWorkers({ outbound: posthog(), production: true });
+  workersOn = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => true), production: true });
 });
-afterAll(() => workers?.dispose());
+afterAll(() => Promise.all([workers?.dispose(), workersOn?.dispose()]));
 
-/** Stands in for PostHog: `revise(distinctId)` decides spectral-revise, `images` spectral-preview-images, `state` spectral-state, `wait` spectral-wait. */
-function posthog(seen = [], revise = () => true, images = () => true, state = () => true, wait = () => true) {
+/** Stands in for PostHog: `revise(distinctId)` decides spectral-revise, `images` spectral-preview-images, `state` spectral-state, `wait` spectral-wait, `oauth` spectral-oauth-connectors (off unless given). */
+function posthog(seen = [], revise = () => true, images = () => true, state = () => true, wait = () => true, oauth = () => false) {
   return async (request) => {
     const body = await request.json();
     seen.push({ url: request.url, headers: [...request.headers.keys()].sort(), body });
@@ -29,6 +32,7 @@ function posthog(seen = [], revise = () => true, images = () => true, state = ()
         "spectral-preview-images": { enabled: images(body.distinct_id) },
         "spectral-state": { enabled: state(body.distinct_id) },
         "spectral-wait": { enabled: wait(body.distinct_id) },
+        "spectral-oauth-connectors": { enabled: oauth(body.distinct_id) },
       },
       errorsWhileComputingFlags: false,
     });
@@ -85,7 +89,7 @@ async function proxy(target, mutate, answer = () => undefined) {
     if (request.headers.host === APP_HOST) {
       const url = new URL(target);
       const reply = await new Promise((resolve, reject) => {
-        const outgoing = httpRequest({ hostname: url.hostname, port: url.port, path: request.url, method: request.method, headers: { host: APP_HOST } }, (incoming) => {
+        const outgoing = httpRequest({ hostname: url.hostname, port: url.port, path: request.url, method: request.method, headers: { ...keep(Object.entries(request.headers)), host: APP_HOST } }, (incoming) => {
           const parts = [];
           incoming.on("data", (part) => parts.push(part));
           incoming.on("end", () => resolve({ status: incoming.statusCode, headers: keep(Object.entries(incoming.headers)), body: Buffer.concat(parts).toString() }));
@@ -115,8 +119,9 @@ async function proxy(target, mutate, answer = () => undefined) {
 }
 
 /** Runs smoke through proxies that alter API (`api`) and viewer (`view`) responses. */
-async function smokeAgainst({ api = () => {}, view = () => {}, answer }, env = {}) {
-  const proxies = { api: await proxy(workers.urls.api, api, answer), view: await proxy(workers.urls.view, view) };
+async function smokeAgainst({ api = () => {}, view = () => {}, answer, on = false }, env = {}) {
+  const target = on ? workersOn : workers;
+  const proxies = { api: await proxy(target.urls.api, api, answer), view: await proxy(target.urls.view, view) };
   try {
     return await smoke({ api: proxies.api.url, view: proxies.view.url }, env);
   } finally {
@@ -203,10 +208,32 @@ describe("scripts/smoke", () => {
       "smoke: ok: app take-down without a session: refused, header set, no cookie",
       "smoke: ok: app keys without a session: redirected home; making a key refused, header set, no cookie",
       "smoke: ok: app sign-in: GitHub with our client id and callback, a state in a __Host- cookie, no session",
+      "smoke: ok: app oauth off: /mcp with none is refused as before",
+      "smoke: ok: app oauth off: /mcp with x:y:z is refused as before",
+      "smoke: oauth: OFF, the app answers as before; the sign-in steps are not checked",
+      "smoke: ok: app MCP publish with the key",
       "smoke: PASS",
     ]) {
       expect(output.split("\n")).toContain(line);
     }
+    expect(code).toBe(0);
+    expect(output).not.toContain("smoke: ok: oauth:");
+    for (const secret of NO_SECRETS) expect(output).not.toMatch(secret);
+  });
+
+  it.concurrent("runs the OAuth steps when the app's metadata shows them on, and prints no key", async () => {
+    const { code, output } = await smoke(workersOn.urls);
+    for (const line of [
+      "smoke: ok: oauth: /mcp with no credential or a value that is no key: 401 with the metadata address",
+      "smoke: ok: oauth: resource metadata names /mcp and our issuer first",
+      "smoke: ok: oauth: server metadata: S256, client metadata documents, no registration endpoint",
+      "smoke: ok: oauth: token endpoint: an OAuth error and nothing else",
+      "smoke: ok: app MCP publish with the key",
+      "smoke: PASS",
+    ]) {
+      expect(output.split("\n")).toContain(line);
+    }
+    expect(output).not.toContain("smoke: oauth: OFF");
     expect(code).toBe(0);
     for (const secret of NO_SECRETS) expect(output).not.toMatch(secret);
   });
@@ -249,6 +276,38 @@ describe("scripts/smoke", () => {
     ["a state read that forgets a change", (r, q) => q.url.endsWith("/state/read") && r.body.includes('"changes":[{') && (r.body = r.body.replace('"seq":3', '"seq":2')), "state: read after: unexpected response body"],
   ])("fails on an API with %s, without leaking secrets", async (_name, mutate, message) => {
     await expectFailure({ api: mutate }, message);
+  });
+
+  // OAuth for connectors (T-0070): what the app must answer with the flag off, then with it on.
+  const atApp = (q, url, method = "GET") => onApp(q) && q.url === url && q.method === method;
+  it.concurrent.each([
+    ["an authorize page that exists", (r, q) => atApp(q, "/authorize") && Object.assign(r, { status: 200 }), "app oauth off: /authorize: status 200, want 404"],
+    ["a token endpoint that exists", (r, q) => atApp(q, "/oauth/token", "POST") && Object.assign(r, { status: 400 }), "app oauth off: token endpoint: status 400, want 404"],
+    ["a resource metadata page that exists", (r, q) => atApp(q, "/.well-known/oauth-protected-resource/mcp") && Object.assign(r, { status: 200 }), "app oauth off: /.well-known/oauth-protected-resource/mcp: status 200, want 404"],
+    ["a challenge on /mcp", (r, q) => atApp(q, "/mcp", "POST") && !authorized(q) && Object.assign(r, { status: 401 }), "app oauth off: /mcp with none: status 401, want 200"],
+    ["a value with colons that is let in", (r, q) => atApp(q, "/mcp", "POST") && q.headers.authorization === "Bearer x:y:z" && (r.body = r.body.replace('"isError":true', '"isError":false')), "app oauth off: /mcp with x:y:z is refused as before: unexpected response body"],
+    ["a key that is refused at /mcp on the app", (r, q) => atApp(q, "/mcp", "POST") && authorized(q) && !q.headers.authorization.includes(":") && Object.assign(r, { status: 401 }), "app MCP publish with the key: status 401, want 200"],
+    ["a metadata page that fails", (r, q) => atApp(q, "/.well-known/oauth-authorization-server") && Object.assign(r, { status: 500 }), "app oauth metadata: status 500, want 200 (on) or 404 (off)"],
+  ])("fails with OAuth off and %s, without leaking secrets", async (_name, mutate, message) => {
+    await expectFailure({ api: mutate }, message);
+  });
+
+  const challengeHeader = `Bearer resource_metadata="${APP_ORIGIN}/.well-known/oauth-protected-resource/mcp"`;
+  it.concurrent.each([
+    ["no challenge", (r, q) => atApp(q, "/mcp", "POST") && !authorized(q) && delete r.headers["www-authenticate"], "app oauth: /mcp with none: header www-authenticate is missing or differs"],
+    ["another metadata address in the challenge", (r, q) => atApp(q, "/mcp", "POST") && !authorized(q) && (r.headers["www-authenticate"] = challengeHeader.replace("app.speck.page", "evil.example")), "app oauth: /mcp with none: header www-authenticate is missing or differs"],
+    ["a value with colons that is let in", (r, q) => atApp(q, "/mcp", "POST") && q.headers.authorization === "Bearer x:y:z" && Object.assign(r, { status: 200 }), "app oauth: /mcp with x:y:z: status 200, want 401"],
+    ["a resource that is not /mcp", (r, q) => atApp(q, "/.well-known/oauth-protected-resource/mcp") && (r.body = r.body.replace("/mcp", "/other")), "oauth: resource metadata names /mcp and our issuer first: unexpected response body"],
+    ["another issuer first", (r, q) => atApp(q, "/.well-known/oauth-protected-resource/mcp") && (r.body = r.body.replace(`"${APP_ORIGIN}"`, '"https://evil.example"')), "oauth: resource metadata names /mcp and our issuer first: unexpected response body"],
+    ["a registration endpoint", (r, q) => atApp(q, "/.well-known/oauth-authorization-server") && (r.body = r.body.replace("{", `{"registration_endpoint":"${APP_ORIGIN}/register",`)), "oauth: server metadata: S256, client metadata documents, no registration endpoint: unexpected response body"],
+    ["no S256", (r, q) => atApp(q, "/.well-known/oauth-authorization-server") && (r.body = r.body.replace('"S256"', '"plain"')), "oauth: server metadata: S256, client metadata documents, no registration endpoint: unexpected response body"],
+    ["no client metadata documents", (r, q) => atApp(q, "/.well-known/oauth-authorization-server") && (r.body = r.body.replace('"client_id_metadata_document_supported":true', '"client_id_metadata_document_supported":false')), "oauth: server metadata: S256, client metadata documents, no registration endpoint: unexpected response body"],
+    ["a token endpoint that says more than an error", (r, q) => atApp(q, "/oauth/token", "POST") && (r.body = r.body.replace("{", '{"detail":"x",')), "oauth: token endpoint: an OAuth error and nothing else: unexpected response body"],
+    ["a token endpoint that issues", (r, q) => atApp(q, "/oauth/token", "POST") && Object.assign(r, { status: 200 }), "app oauth: token endpoint: status 200, want an OAuth error"],
+    ["a cookie on the metadata", (r, q) => atApp(q, "/.well-known/oauth-authorization-server") && (r.headers["set-cookie"] = "a=1"), "app oauth metadata: response carries a forbidden header"],
+    ["a key that is refused at /mcp on the app", (r, q) => atApp(q, "/mcp", "POST") && authorized(q) && !q.headers.authorization.includes(":") && Object.assign(r, { status: 401 }), "app MCP publish with the key: status 401, want 200"],
+  ])("fails with OAuth on and %s, without leaking secrets", async (_name, mutate, message) => {
+    await expectFailure({ api: mutate, on: true }, message);
   });
 
   it.concurrent.each([
@@ -346,6 +405,8 @@ describe("scripts/smoke when deployed", () => {
       "esac",
       "auth=no; for a; do case $a in @*) auth=yes ;; esac; done",
       `echo "$kind $auth" >>'${dir}/calls'`,
+      // Where the key goes, for the one app request that carries it.
+      `[ $kind = app ] && [ $auth = yes ] && echo "$url" >>'${dir}/app-key-calls'`,
       "n=$#; i=0; for a; do i=$((i+1)); [ $i -eq $n ] && a=$target; set -- \"$@\" \"$a\"; done; shift $n",
       `[ $kind = app ] && set -- -H 'Host: ${APP_HOST}' "$@"`,
       `exec '${real}' "$@"`,
@@ -363,9 +424,10 @@ describe("scripts/smoke when deployed", () => {
       expect(calls.filter((call) => call.startsWith("other"))).toEqual([]);
       expect(calls.filter((call) => call.startsWith("view")).length).toBeGreaterThan(5);
       expect(calls.filter((call) => call.startsWith("view") && call !== "view no")).toEqual([]);
-      // The app is checked, and never with the key.
+      // The app is checked, and with the key only for the one publish at /mcp (T-0070: keys are unchanged there).
       expect(calls.filter((call) => call.startsWith("app")).length).toBeGreaterThan(2);
-      expect(calls.filter((call) => call.startsWith("app") && call !== "app no")).toEqual([]);
+      expect(calls.filter((call) => call.startsWith("app") && call !== "app no")).toEqual(["app yes"]);
+      expect((await readFile(`${dir}/app-key-calls`, "utf8")).trim().split("\n")).toEqual([`${APP_ORIGIN}/mcp`]);
       expect(calls.filter((call) => call === "api yes").length).toBeGreaterThan(3);
     } finally {
       await rm(dir, { recursive: true });

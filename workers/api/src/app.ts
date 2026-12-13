@@ -25,6 +25,7 @@ import {
 import { logEvent } from "@spectral/core/log";
 import { readBody } from "./context";
 import type { Env } from "./env";
+import { isOauthEnabled } from "./flags";
 import { githubAddresses, githubPerson, looksLikeCode, signInReady } from "./github";
 import { artifactStore } from "./store";
 
@@ -36,15 +37,7 @@ const MAX_FORM_BYTES = 2048;
 /** The paths that belong to /v1, /mcp and /healthz on every host, whatever the host. */
 export const isApiPath = (pathname: string) => pathname === "/healthz" || pathname === "/mcp" || pathname.startsWith("/v1/") || pathname === "/v1";
 
-/** Whether this request is for the app's own host. With no APP_ORIGIN there is no app. */
-export function isAppHost(request: Request, env: Env): boolean {
-  if (!env.APP_ORIGIN) return false;
-  try {
-    return new URL(request.url).host === new URL(env.APP_ORIGIN).host;
-  } catch {
-    return false;
-  }
-}
+export { isAppHost } from "./host";
 
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 /** The one function every value put in a page goes through. */
@@ -356,6 +349,8 @@ async function revokeKey(request: Request, env: Env): Promise<Response> {
 }
 
 const notSetUp = () => html("Sign-in is not set up", "<h1>Sign-in is not set up</h1>\n<p>Sign-in is not set up on this service yet.</p>", 503);
+const notAvailableYet = () =>
+  html("Not available yet", "<h1>Not available yet</h1>\n<p>Allowing an agent without a key is not available yet. Nothing was changed.</p>");
 const notFound = () => html("Not found", "<h1>Not found</h1>\n<p>There is nothing at this address.</p>", 404);
 
 function startSignIn(env: Env): Response {
@@ -431,6 +426,9 @@ export async function handleApp(request: Request, env: Env): Promise<Response> {
     if (route === "POST /pages/take-down") return await changePage(request, env, false);
     if (route === "POST /pages/put-back") return await changePage(request, env, true);
     if (route === "POST /auth/sign-out") return await signOutRequest(request, env);
+    // R-0011: the Allow page is built later. With the flag on, an agent that starts signing in is told so, and sent
+    // nowhere; with it off this is an unknown route.
+    if (route === "GET /authorize" && (await isOauthEnabled(env))) return notAvailableYet();
     return notFound();
   } catch {
     // Nothing from the error or the request (which carries the cookie) is logged.

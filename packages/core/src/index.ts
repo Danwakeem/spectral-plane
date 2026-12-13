@@ -1,6 +1,6 @@
 // Capability core (AP-009): the only place that validates input and authorizes callers.
 // No transport types here; HTTP and MCP are adapters.
-export { authenticate, same, type AgentPrincipal, type KeyPath } from "./auth";
+export { authenticate, same, type AgentPrincipal, type KeyPath, type TokenLookup } from "./auth";
 export {
   addPreviewImage,
   createAccount,

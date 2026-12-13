@@ -3,6 +3,7 @@
   "name": "spectral-api",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["global_fetch_strictly_public"],
   "alias": { "node:console": "@spectral/core/inert-console", "console": "@spectral/core/inert-console" },
   "workers_dev": true,
   "preview_urls": false,
@@ -23,5 +24,6 @@
     }
   ],
   "r2_buckets": [{ "binding": "ARTIFACTS", "bucket_name": "spectral-artifacts-prod" }],
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "0ddbd6a0328c41e991045bad17a77343" }],
   "triggers": { "crons": ["17 3 * * *"] }
 }

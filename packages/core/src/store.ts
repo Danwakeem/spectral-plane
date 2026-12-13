@@ -317,6 +317,8 @@ export interface ArtifactStore {
   ): Promise<{ seq: number; slots: StoredSlot[]; changes: StoredChange[] }>;
   /** The live (not revoked) account key with this fingerprint: its id and account. */
   findAccountKey(fingerprint: string): Promise<{ keyId: string; accountId: string } | null>;
+  /** Whether the account exists and is not suspended: the rule `findAccountKey` applies to a key (R-0011 §3). */
+  accountIsActive(accountId: string): Promise<boolean>;
   /** Makes the account and its first key, in one transaction. */
   createAccount(account: { accountId: string; keyId: string; fingerprint: string; name: string; at: string }): Promise<void>;
   /**

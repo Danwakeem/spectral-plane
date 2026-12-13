@@ -131,6 +131,7 @@ let client: Client | undefined;
 /** Drops the registered provider and with it the cache. For tests. */
 export function resetFlags(): void {
   client = undefined;
+  oauthAnswer = undefined;
 }
 
 export type { FlagKey };
@@ -146,4 +147,20 @@ export async function isFlagEnabled(env: Env, flagKey: FlagKey, principal: Agent
   } catch {
     return false;
   }
+}
+
+// The flag for OAuth connectors is asked about before any caller is known (the metadata, the token endpoint and the
+// challenge on /mcp), so every such question is for `guest`: the flag is on for everyone or for no one. Its answer
+// is kept here, off as well as on, for as long as the provider keeps a good one: the provider keeps nothing when
+// PostHog does not answer or does not know the flag, and an absent flag must not cost a PostHog call per request.
+// A value, never a promise: one request cannot wait on another's I/O.
+let oauthAnswer: { value: boolean; at: number } | undefined;
+
+/** Whether OAuth for connectors is switched on (`spectral-oauth-connectors`). Off whenever in doubt. */
+export async function isOauthEnabled(env: Env): Promise<boolean> {
+  const now = Date.now();
+  if (oauthAnswer && now - oauthAnswer.at < FLAG_TTL_MS) return oauthAnswer.value;
+  const value = await isFlagEnabled(env, "spectral-oauth-connectors", null);
+  oauthAnswer = { value, at: now };
+  return value;
 }

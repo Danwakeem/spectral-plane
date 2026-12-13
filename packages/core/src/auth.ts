@@ -1,7 +1,10 @@
 import { sha256Hex } from "./ids";
 
-/** How a publish key was found: in the old PUBLISH_KEY_HASHES list, or in a KEY_… secret (R-0009 §3.1). */
-export type KeyPath = "legacy-list" | "key-secret" | "account-key";
+/**
+ * How a caller was found: a publish key in the old PUBLISH_KEY_HASHES list, in a KEY_… secret (R-0009 §3.1) or in the
+ * database, or an OAuth access token a person allowed (R-0011).
+ */
+export type KeyPath = "legacy-list" | "key-secret" | "account-key" | "oauth";
 
 export interface AgentPrincipal {
   /** The publish-key label, e.g. "agent:claude" or "e2e". Never the key. */
@@ -16,6 +19,20 @@ export interface AgentPrincipal {
    */
   house?: boolean;
 }
+
+/**
+ * What the adapter supplies to recognise an OAuth access token (R-0011 §3). Offered only where a token may be used.
+ * The decision is made here, in `authenticate`: the adapter finds the grant and reads the account, nothing more.
+ */
+export interface TokenLookup {
+  /** The account and client a valid, unexpired access token for this resource belongs to, or null. */
+  findGrant(token: string): Promise<{ accountId: string; clientId: string } | null>;
+  /** The rule keys use: false for an account that is suspended or does not exist. */
+  accountIsActive(accountId: string): Promise<boolean>;
+}
+
+// An account id is a random UUID (`capabilities.ts`), whatever a grant says.
+const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 // Names of the three shapes R-0009 §3.1 allows, and nothing else. The agent part is words of capitals
 // and digits joined by single underscores, so a label is never empty and never has a leading, trailing
@@ -61,14 +78,26 @@ export function same(a: string, b: string): boolean {
  * in two `KEY_…` bindings opens nothing. A missing or malformed list disables only the list.
  * Last, a person's key is looked up in the database by fingerprint (T-0061). Keys and fingerprints are never
  * returned or logged.
+ *
+ * `tokens` is given only where an OAuth access token may be used (R-0011). Then a value that contains a colon is a
+ * token, and only that: it goes to `findGrant`, then to the same active-account rule keys have, and becomes the
+ * caller `user:<account id>` with `via: "oauth"`, never more than that account's own key (no founder, house or
+ * `e2e` caller). A colon is in no key (32 to 128 letters and digits). Without `tokens`, such a value is an unknown
+ * key, as before.
  */
 export async function authenticate(
   key: string | null,
   env: object,
   /** Looks a person's key up by fingerprint; asked last, once, and never cached. */
   findAccountKey?: (fingerprint: string) => Promise<{ accountId: string } | null>,
+  tokens?: TokenLookup,
 ): Promise<AgentPrincipal | null> {
   if (!key) return null;
+  if (tokens && key.includes(":")) {
+    const grant = await tokens.findGrant(key);
+    if (!grant || !ACCOUNT_ID.test(grant.accountId) || !(await tokens.accountIsActive(grant.accountId))) return null;
+    return { label: `user:${grant.accountId}`, via: "oauth", account: grant.accountId };
+  }
   const hash = await sha256Hex(key);
   const bindings = env as Record<string, unknown>;
 

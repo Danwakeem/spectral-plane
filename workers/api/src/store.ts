@@ -229,6 +229,13 @@ export function artifactStore(env: Env): ArtifactStore {
         .first<{ keyId: string; accountId: string }>();
     },
 
+    async accountIsActive(accountId) {
+      const row = await env.DB.prepare("SELECT 1 AS active FROM accounts WHERE id = ? AND suspended_at IS NULL")
+        .bind(accountId)
+        .first();
+      return row !== null;
+    },
+
     async createAccount(a) {
       await env.DB.batch([
         env.DB.prepare("INSERT INTO accounts (id, created_at) VALUES (?, ?)").bind(a.accountId, a.at),

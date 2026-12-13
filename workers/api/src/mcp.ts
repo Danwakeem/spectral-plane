@@ -328,8 +328,8 @@ function server(request: Request, env: Env, raw: Request): McpServer {
     "whoami",
     {
       description:
-        "Tell which publish-key label this call's key has ({label, via}); via is legacy-list, key-secret or " +
-        "account-key (label user:<account id>), the way the key was found. Reveals nothing else.",
+        "Tell which publish-key label this call's key has ({label, via}); via is legacy-list, key-secret, " +
+        "account-key or oauth (label user:<account id>), the way the caller was found. Reveals nothing else.",
       inputSchema: advertised({}),
     },
     async () => toolResult(whoami(await context(request, env))),
