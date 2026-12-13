@@ -297,4 +297,21 @@ export interface ArtifactStore {
   setSuspended(change: { accountId: string; at: string | null }): Promise<boolean>;
   /** Revokes the key if it belongs to the account. False if the account has no such key. Revoking twice is fine. */
   revokeAccountKey(key: { accountId: string; keyId: string; at: string }): Promise<boolean>;
+  /**
+   * Signs in the person with this GitHub number, in one transaction: finds their account or makes it with
+   * `accountId`, records `login` as its current user name, and, unless the account is suspended, stores a session
+   * under `fingerprint`. Sessions past their end are deleted on the way.
+   */
+  signIn(person: {
+    accountId: string;
+    githubId: number;
+    login: string;
+    fingerprint: string;
+    at: string;
+    expiresAt: string;
+  }): Promise<{ accountId: string } | "suspended">;
+  /** The signed-in person: null if there is no such session, it has ended, or its account is suspended. */
+  findSession(fingerprint: string, at: string): Promise<{ accountId: string; githubId: number; login: string } | null>;
+  /** Deletes the session. Deleting one that is gone is fine. */
+  deleteSession(fingerprint: string): Promise<void>;
 }

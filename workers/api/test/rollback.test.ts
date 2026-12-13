@@ -74,6 +74,7 @@ describe("migration 0002", () => {
       "0005_state.sql",
       "0006_accounts.sql",
       "0007_limits_suspension.sql",
+      "0008_sign_in.sql",
     ]);
     expect(after).toEqual([...before, { name: "title", notnull: 0, dflt_value: null }]);
   });

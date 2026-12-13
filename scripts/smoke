@@ -3,6 +3,9 @@
 # https://speck.page (R-0003 §3.4, Tasks A, B and D; R-0005 Tasks A, B, D and E; R-0007 Task S1). The log never
 # contains a response body, a view URL, a link id, an image address or the publish key.
 #
+# The app at https://app.speck.page (R-0010 §6.3, T-0063) is checked last, without the key: the sign-in pages' headers,
+# that /pages needs a session, and that /auth/github sends the browser to GitHub with our client id and callback.
+#
 # Env: E2E_PUBLISH_KEY, and either WRANGLER_OUTPUT_FILE_PATH (written by the
 # deploy step) or, for tests, SMOKE_LOCAL_URL and SMOKE_LOCAL_VIEW_URL
 # (http://127.0.0.1:PORT; links and the CSP must still name https://speck.page)
@@ -33,6 +36,12 @@ deployed() {
 # that smoke does not trust either Worker's config (R-0003 Task D). view: where
 # the viewer is reached, which is that origin when deployed.
 view_origin=https://speck.page
+# The app's origin and GitHub's client id for it, written out here for the same reason. app: where the app is
+# reached, which is that origin when deployed; app_host: the Host header a loopback test must send to reach it.
+app_origin=https://app.speck.page
+app_client_id=Ov23livGiGF5NZepztQF
+app=$app_origin
+app_host=''
 # Seconds each readiness gate may take while a Worker version is being replaced
 # (overridable in loopback tests only).
 stale_budget=60
@@ -44,6 +53,8 @@ if [ -n "${SMOKE_LOCAL_URL-}" ]; then
   done
   api=$SMOKE_LOCAL_URL
   view=$SMOKE_LOCAL_VIEW_URL
+  app=$SMOKE_LOCAL_URL
+  app_host=${app_origin#https://}
   version=${SMOKE_LOCAL_VERSION-}
   stale_budget=${SMOKE_LOCAL_STALE_SECONDS:-$stale_budget}
   largest_bytes=${SMOKE_LOCAL_IMAGE_BYTES:-$largest_bytes}
@@ -112,11 +123,19 @@ sdk_only_header() {
   return 1
 }
 
+# Set to yes only while a request to the app is made: the sign-in pages are the one place that may set a cookie
+# (T-0063). Everywhere else, /v1, /mcp and the viewer included, a cookie is forbidden.
+cookie_allowed=no
+
 # forbidden_headers PATH HEADER_FILE: true if the response has a header it may
-# not. A cookie nowhere; outside /_sdk/ and /s/, no CORS header (matched on the start of
+# not. A cookie nowhere but the app; outside /_sdk/ and /s/, no CORS header (matched on the start of
 # the name, R-0003 §3.4) and nothing SDK-only.
 forbidden_headers() {
-  grep -qiE '^set-cookie2?[[:space:]]*:' "$2" && return 0
+  if [ "$cookie_allowed" = yes ]; then
+    grep -qiE '^set-cookie2[[:space:]]*:' "$2" && return 0
+  else
+    grep -qiE '^set-cookie2?[[:space:]]*:' "$2" && return 0
+  fi
   [[ $1 != /_sdk/* ]] || return 1
   # /s/ answers carry one, so that a page may read them; no other CORS header.
   if [[ $1 == /s/* ]]; then
@@ -996,6 +1015,71 @@ if [ "$state_off" = no ]; then
     wait_mcp "wait: changed already" tools/call wait_for_state "{\"name\":\"wait_for_state\",\"arguments\":{\"artifactId\":\"$mcp_id\",\"afterSeq\":$wait_seq}}" yes
     check "wait: changed already" ".result.resultType == \"complete\" and (.result.structuredContent.changes | length) == 1" "$tmp/mcp"
   fi
+fi
+
+# --- the app (R-0010 §6.3, T-0063): no key is sent, and nothing is signed in ---
+app_headers=(
+  "content-security-policy: default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+  "cache-control: no-store"
+  "referrer-policy: no-referrer"
+  "x-content-type-options: nosniff"
+)
+
+# app_request LABEL PATH [curl args...]: to the app, never with the key. A cookie may come back (see cookie_allowed).
+app_request() {
+  local label=$1 path=$2 args=()
+  shift 2
+  [ -z "$app_host" ] || args=(-H "Host: $app_host")
+  cookie_allowed=yes
+  fetch "$label" "$app" "$path" ${args[@]+"${args[@]}"} "$@"
+  cookie_allowed=no
+  [ "$status" != none ] || die "$label: request failed"
+}
+
+# app_headers_are LABEL: the whole header set of an app page.
+app_headers_are() {
+  local line
+  for line in "${app_headers[@]}"; do
+    header_is "$1" "$line"
+  done
+}
+
+# set_cookie_lines: every Set-Cookie header of the response in hand, without its CR.
+set_cookie_lines() { tr -d '\r' <"$tmp/headers" | grep -iE '^set-cookie:' || true; }
+
+app_request "app home" /
+want "app home" 200
+app_headers_are "app home"
+[ -z "$(set_cookie_lines)" ] || die "app home: sets a cookie"
+grep -q 'Sign in with GitHub' "$tmp/body" || die "app home: no sign-in link"
+echo "smoke: ok: app home: 200, header set, no cookie, a sign-in link"
+
+app_request "app pages without a session" /pages
+want "app pages without a session" 303
+app_headers_are "app pages without a session"
+header_is "app pages without a session" "location: /"
+[ -z "$(set_cookie_lines)" ] || die "app pages without a session: sets a cookie"
+echo "smoke: ok: app pages without a session: redirected to the home page, header set, no cookie"
+
+app_request "app sign-in" /auth/github
+if [ "$status" = 503 ] && grep -q 'Sign-in is not set up' "$tmp/body"; then
+  # The founder has not stored the client secret yet: reported, not failed.
+  app_headers_are "app sign-in"
+  attempt_note=''
+  echo "smoke: sign-in: NOT SET UP, not checked"
+else
+  want "app sign-in" 302
+  app_headers_are "app sign-in"
+  location=$(tr -d '\r' <"$tmp/headers" | sed -n 's/^[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]: //p')
+  callback=${app_origin//:/%3A}
+  callback=${callback//\//%2F}%2Fauth%2Fgithub%2Fcallback
+  [[ $location =~ ^https://github\.com/login/oauth/authorize\?client_id=$app_client_id\&redirect_uri=$callback\&state=([0-9a-f]{64})$ ]] ||
+    die "app sign-in: the address GitHub is sent to is not ours"
+  state=${BASH_REMATCH[1]}
+  cookie=$(set_cookie_lines)
+  [ "${cookie,,}" = "set-cookie: __host-oauth-state=$state; max-age=600; path=/; secure; httponly; samesite=lax" ] ||
+    die "app sign-in: the one cookie is not the __Host- state cookie"
+  echo "smoke: ok: app sign-in: GitHub with our client id and callback, a state in a __Host- cookie, no session"
 fi
 
 echo "smoke: PASS"

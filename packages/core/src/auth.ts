@@ -40,7 +40,7 @@ async function fingerprintOf(value: string): Promise<string | null> {
 }
 
 /** Compares two strings without stopping at the first difference. */
-function same(a: string, b: string): boolean {
+export function same(a: string, b: string): boolean {
   let diff = a.length ^ b.length;
   for (let i = 0; i < a.length && i < b.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
