@@ -1,6 +1,6 @@
 # Manually managed resources
 
-Everything here was set up by hand (by the founder, or once by the executive through the API) and is not applied by any pipeline, with two exceptions declared in OpenTofu and applied by CI: the **existence** of the two Workers, and the three [anti-spoofing DNS records](#dns-records-managed-by-opentofu) of `speck.page` ([OpenTofu](#opentofu-applied-by-ci); FDN-018, FDN-019, R-0004 §3).
+Everything here was set up by hand (by the founder, or once by the executive through the API) and is not applied by any pipeline, with three exceptions declared in OpenTofu and applied by CI: the **existence** of the two Workers, the three [anti-spoofing DNS records](#dns-records-managed-by-opentofu) of `speck.page`, and the [OAuth KV namespace](#kv-namespace-for-oauth-managed-by-opentofu) ([OpenTofu](#opentofu-applied-by-ci); FDN-018, FDN-019, R-0004 §3).
 
 **Never write a secret value in this file, a PR, an issue or a chat.** The repository is public.
 
@@ -17,6 +17,7 @@ Everything here was set up by hand (by the founder, or once by the executive thr
 | Environments `production` and `infra` | [GitHub](#github) |
 | Flag key, billing limits, flags | [PostHog](#posthog) |
 | Domain and DNS | [Domain](#domain) |
+| KV namespace `spectral-oauth-prod` | [KV namespace for OAuth](#kv-namespace-for-oauth-managed-by-opentofu) |
 
 ## Cloudflare
 
@@ -318,7 +319,7 @@ Records confirmed: unknown (record the date here).
 - Workers role **Metadata Read-Only**, scope: the Workers **product** (all Workers);
 - Zone > DNS > **Edit**, zone resources: **`speck.page` only**.
 
-Nothing else. In particular **not** "Workers Scripts Read" (it also reads every Worker's source), no Editor or Admin role, no R2, D1 or token permission. Keep the value for step 5.
+Nothing else. (**Added 2026-12-13, T-0068, before the OAuth namespace merged:** Account > **Workers KV Storage: Edit**, scope the account. See [the namespace](#kv-namespace-for-oauth-managed-by-opentofu).) In particular **not** "Workers Scripts Read" (it also reads every Worker's source), no Editor or Admin role, no R2, D1 or token permission. Keep the value for step 5.
 *Why:* CI refreshes the two Workers, lists the names of every Worker in the account and, later, writes the `speck.page` DNS records. It still sees the settings and logs of every Worker in the account (R-0004 §4.3).
 
 **5. Create the `infra` environment and its secrets.** In a terminal with your own `gh` (repository admin):
@@ -366,7 +367,7 @@ It must end with `infra-drift-github: no drift`. The check reads the secret name
 
 | Credential | Created | Expires | Stored (environment `infra`) |
 | --- | --- | --- | --- |
-| `spectral-iac-apply` (Cloudflare) | 2026-12-06 | **2027-03-06** | `INFRA_CLOUDFLARE_API_TOKEN` |
+| `spectral-iac-apply` (Cloudflare; permissions: Workers Metadata Read-Only, DNS Edit on `speck.page`, Workers KV Storage: Edit) | 2026-12-06 | **2027-03-06** | `INFRA_CLOUDFLARE_API_TOKEN` |
 | `spectral-state-token` (R2) | 2026-12-06 | **2027-12-06** | `INFRA_STATE_ACCESS_KEY_ID`, `INFRA_STATE_SECRET_ACCESS_KEY` |
 | State passphrase | at setup | never | `INFRA_STATE_PASSPHRASE` |
 
@@ -461,6 +462,25 @@ Done by hand by the founder on 2026-12-13. None of it is in OpenTofu or in a wor
 - **Replace the client secret** (it may have leaked, or on a schedule): in the OAuth App's page, **Generate a new client secret**; in the dashboard edit the secret `GITHUB_CLIENT_SECRET` (type Secret), paste the new value, Deploy; open `https://app.speck.page` in a private window and sign in; only then delete the old secret in the OAuth App's page (GitHub allows two at once, so nobody is locked out in between). A wrong secret shows as "Sign-in did not complete" after returning from GitHub, never as an error page.
 - **Cookies.** `__Host-session` and `__Host-oauth-state` are set only on `app.speck.page` (no `Domain`), so `speck.page` and the pages on it never receive them. The viewer sets and reads no cookie, and its header set is unchanged.
 - **The founder's GitHub number** `1753824` (public) is the var `HOUSE_GITHUB_ID`; it names the house account for the tasks that follow. Change it only by a reviewed change to `wrangler.jsonc`.
+
+### KV namespace for OAuth (managed by OpenTofu)
+
+(T-0068; R-0011 §7 and §10 task 1; founder decisions FDN-046 "OAuth: A" and "O: all as recommended", 2026-12-13.)
+
+- **What:** one Workers KV namespace, `spectral-oauth-prod`, in "speck - prod". The OAuth library behind `https://app.speck.page/mcp` stores its grants and tokens there (hashes and encrypted properties; no secret value is written to the repository). **Nothing binds it yet**: no Worker code or `wrangler.jsonc` mentions it until R-0011 task 2.
+- **Cost:** R-0011 §7 puts our use at about 2,000 reads and a few hundred writes and deletes a day against 100,000 reads and 1,000 of each on Workers Free (10 million and 1 million a month on Paid), and under 1 MB stored: **$0**. The founder approved the new resource (AP-025) on that finding.
+- **Declared in** `infra/kv.tf` (resource `cloudflare_workers_kv_namespace.oauth`, `prevent_destroy`), generated from `inventory.json` with `scripts/infra-guard --kv infra/inventory.json`. The gate allows exactly this one: address `cloudflare_workers_kv_namespace.oauth` with title `spectral-oauth-prod` (`APPROVED_KV` in `scripts/infra-gate`, `KV_NAMESPACES` in `scripts/infra-guard`), created once, never changed or destroyed. Any other namespace, any other title, and any other new resource type are rejected.
+- **Token permission (founder, before merge):** Cloudflare dashboard, Manage Account, Account API Tokens, `spectral-iac-apply`, Edit: add **Workers KV Storage: Edit**, scope the account. It lets CI list namespaces (the gate's collision check, `r0b`) and create this one; the gate keeps CI from using it for anything else. Without it every `infra` run fails at `r0b` (`[r0b] cannot list the account's KV namespaces`) before anything is applied. The deploy token `spectral-prod-deploy` needs no change now; R-0011 §10 step 4 says when it might.
+- **First run after merge** (a push to `main` that changes `infra/`): the plan shows exactly one create, `cloudflare_workers_kv_namespace.oauth`; the gate passes; the apply creates the namespace. A failed run changes nothing in production.
+- **Recording its ID.** The gate cannot know the ID before it exists, so the namespace is `pending` in `inventory.json` and has no `import` block, as the DNS records were. Until the ID is recorded, **every later `infra` run is rejected** (`[state] "cloudflare_workers_kv_namespace.oauth" in state does not match an inventory state_id`) before the apply, and nothing changes. The follow-up PR (a small task whose contract names the ID as an approved import target, FDN-022; the executive reads it from Cloudflare, Workers & Pages, KV, or from the `apply` log's `Creation complete … [id=…]` line) does the same four steps as for a DNS record, for this one resource, with `<account>` = `90528c07259eef641944362705203ac4`:
+  1. `infra/inventory.json`: replace `"pending": true` with `"import_id": "<account>/<id>", "state_id": "<id>",`.
+  2. `scripts/infra-gate`: add the line `cloudflare_workers_kv_namespace.oauth=<account>/<id>` inside `APPROVED_IMPORTS`.
+  3. Regenerate the file, which adds the `import` block: `scripts/infra-guard --kv infra/inventory.json >infra/kv.tf`
+  4. Check: `scripts/infra-guard`, `bash scripts/infra-gate.test.sh`, `bash scripts/infra-guard.test.sh`. Put the ID in this section too, and in `wrangler.jsonc` when R-0011 task 2 binds it.
+  The run after that merge must show all of the resources `["no-op"]`; an `["update"]` would mean the provider returns a title in another form than `kv.tf` writes it. **ID recorded:** not yet.
+- **If the apply created the namespace and then failed,** or the run is rejected with `[rule6] a KV namespace with this title already exists` (it exists at Cloudflare but not in the state): record its ID as above; the next run imports it. A namespace in the state is never deleted by CI.
+- **Rollback floor (R-0011 §7).** Once a deployed version binds `OAUTH_KV`, the namespace must not be deleted while any version that could be rolled back to binds it. Rolling the code back is safe: the namespace sits unused, grants expire by themselves, connectors stop working, and keys are unaffected.
+- **Remove it by hand if OAuth is abandoned** (founder; CI never deletes it, and `prevent_destroy` stops a plan that would): first remove the `OAUTH_KV` binding from `wrangler.jsonc` and deploy, and turn off the flag `oauth-connectors`. Then in one reviewed PR remove the entry from `inventory.json`, its line from `APPROVED_IMPORTS`, `infra/kv.tf`, the KV rules from `scripts/infra-gate` and `scripts/infra-guard`, and this section; **before merging it, delete the state object** `spectral-plane/infra.tfstate` as under "Rotate or replace the passphrase" (otherwise the state still holds the namespace and the gate rejects the run), then delete the namespace in the dashboard (Workers & Pages, KV). The state is rebuilt from the `import` blocks on the first run. Then remove the permission from the token.
 
 ### DNS records (managed by OpenTofu)
 

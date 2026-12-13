@@ -27,6 +27,7 @@ REC=00000000000000000000000000000dc1
 REC_MX=00000000000000000000000000000dc2
 REC_DMARC=00000000000000000000000000000dc3
 DOM=00000000000000000000000000000d01
+KV=00000000000000000000000000000c01
 UNRELATED='unrelated-worker-a unrelated-worker-b unrelated-worker-c unrelated-worker-d'
 A=cloudflare_worker.api
 
@@ -37,7 +38,8 @@ GATE=$TMP/infra-gate
   printf "APPROVED_ACCOUNT=%s\nAPPROVED_ZONES=%s\nAPPROVED_IMPORTS='\n" "$ACCT" "$ZONE"
   printf '%s\n' "cloudflare_worker.api=$ACCT/$API" "cloudflare_worker.view=$ACCT/$VIEW" \
     "cloudflare_dns_record.spf=$ZONE/$REC" "cloudflare_dns_record.null_mx=$ZONE/$REC_MX" \
-    "cloudflare_dns_record.dmarc=$ZONE/$REC_DMARC" "cloudflare_workers_custom_domain.apex=$ACCT/$DOM" "'"
+    "cloudflare_dns_record.dmarc=$ZONE/$REC_DMARC" "cloudflare_workers_custom_domain.apex=$ACCT/$DOM" \
+    "cloudflare_workers_kv_namespace.oauth=$ACCT/$KV" "'"
   sed '1,/^# APPROVED-END$/d' "$SOURCE"
 } >"$GATE"
 grep -q '^usage() {' "$GATE" && [ "$(grep -c "$ACCT" "$GATE")" -gt 0 ] || {
@@ -60,7 +62,7 @@ not_ok() {
 edit() {
   local new
   if new=$(jq --arg acct "$ACCT" --arg api "$API" --arg view "$VIEW" --arg foreign "$FOREIGN" \
-    --arg zone "$ZONE" --arg rec "$REC" --arg dom "$DOM" "$2" "$1"); then
+    --arg zone "$ZONE" --arg rec "$REC" --arg dom "$DOM" --arg kv "$KV" "$2" "$1"); then
     printf '%s\n' "$new" >"$1"
   else
     out='' && not_ok "fixture: jq failed: $2"
@@ -428,6 +430,7 @@ page=${url##*page=}
 case $url in
   https://api.cloudflare.com/client/v4/accounts/*/workers/workers\?*) kind=workers ;;
   https://api.cloudflare.com/client/v4/zones/*/dns_records\?*) kind=dns ;;
+  https://api.cloudflare.com/client/v4/accounts/*/storage/kv/namespaces\?*) kind=kv ;;
   *) exit 7 ;;
 esac
 [ -f "$STUB_DIR/$kind.$page" ] || exit 7
@@ -1173,6 +1176,130 @@ three
 cp "$TMP/r0b.json" "$TMP/listing.json"
 refused "a DMARC record found by R0b" "REJECT $D.dmarc: [rule6] a DNS record with this name and type already exists"
 
+# --- T-0068: the one KV namespace for OAuth (R-0011 §7) ---
+KVA=cloudflare_workers_kv_namespace.oauth
+KV_VALUES='{account_id: $acct, title: "spectral-oauth-prod"}'
+# kv_pending: the namespace is in the configuration and not yet created.
+kv_pending() {
+  changing
+  edit "$TMP/listing.json" '.kv_namespaces = [{id: $foreign, title: "unrelated"}]'
+  add_pending "$KVA" "$KV_VALUES" "$KV_VALUES"
+}
+# kv_recorded: created, and its id recorded by the follow-up.
+kv_recorded() {
+  changing
+  edit "$TMP/listing.json" '.kv_namespaces = [{id: $kv, title: "spectral-oauth-prod"}]'
+  add_resource "$KVA" '{import_id: "\($acct)/\($kv)", state_id: $kv, identity: {account_id: $acct, title: "spectral-oauth-prod"}}' \
+    "($KV_VALUES + {id: \$kv})"
+}
+kv_pending
+accepted "T-0068 the one pending namespace is created" change
+if [ "$(grep -c '^| cloudflare_workers_kv_namespace\.oauth | \["create"\] | no | .* | ok |$' <<<"$out")" = 1 ] &&
+  [ "$(grep -c '| \["create"\] |' <<<"$out")" = 1 ] && [[ $out != *spectral-oauth-prod* ]]; then
+  good
+else
+  not_ok "T-0068 summary: exactly one create, no values"
+fi
+edit "$TMP/listing.json" '.kv_namespaces = []'
+accepted "T-0068 an account without other namespaces" change
+edit "$TMP/listing.json" '.kv_namespaces = [{id: $foreign, title: "SPECTRAL-OAUTH-PROD"}]'
+refused "T-0068 the title is already taken" "[rule6] a KV namespace with this title already exists"
+edit "$TMP/listing.json" 'del(.kv_namespaces)'
+refused "T-0068 namespaces were not listed" "[rule6] KV namespaces were not listed"
+kv_pending
+edit "$TMP/listing.json" '.account_id = $foreign'
+refused "T-0068 a listing of another account" "[listing] not an R0b listing: account_id is not the approved account"
+# a second namespace, in the plan only and in the inventory too
+kv_pending
+add_pending cloudflare_workers_kv_namespace.second '{account_id: $acct, title: "spectral-second"}' '{account_id: $acct, title: "spectral-second"}'
+edit "$TMP/inv.json" 'del(."cloudflare_workers_kv_namespace.second")'
+refused "T-0068 a second namespace in the plan only" "REJECT cloudflare_workers_kv_namespace.second: [rule2] address is not in the inventory"
+edit "$TMP/inv.json" '."cloudflare_workers_kv_namespace.second" = {pending: true, identity: {account_id: $acct, title: "spectral-second"}}'
+refused "T-0068 a second namespace in the inventory too" "[approved] cloudflare_workers_kv_namespace.second: not the approved KV namespace"
+kv_pending
+add_pending cloudflare_workers_kv_namespace.second "$KV_VALUES" "$KV_VALUES"
+edit "$TMP/inv.json" '."cloudflare_workers_kv_namespace.second" = {pending: true, identity: {account_id: $acct, title: "spectral-oauth-prod"}}'
+refused "T-0068 a second namespace with the approved title" "[schema] two entries share an identity"
+kv_pending
+edit "$TMP/inv.json" ".[\"$KVA\"].identity.title = \"spectral-other\""
+change_at "$KVA" '.change.after.title = "spectral-other"'
+refused "T-0068 the title changed in the inventory and the plan" "[approved] $KVA: not the approved KV namespace"
+kv_pending
+edit "$TMP/inv.json" ".[\"$KVA\"].identity.title = \"sst-state\""
+schema_out=$("$BASH" "$GATE" schema "$TMP/inv.json" 2>&1)
+if [[ $schema_out == *"title lacks the spectral- prefix"* ]]; then good; else not_ok "T-0068 a title without the spectral- prefix"; fi
+kv_pending
+change_at "$KVA" '.change.after.title = "spectral-other"'
+refused "T-0068 a plan that creates another title" "[rule5] after.title differs from the inventory identity"
+kv_pending
+change_at "$KVA" '.change.after.account_id = $foreign'
+refused "T-0068 a plan that creates it in another account" "[rule5] after.account_id differs from the inventory identity"
+kv_pending
+change_at "$KVA" '.change.after_unknown.title = true'
+refused "T-0068 a create with an unknown title" "[rule5] after.title is unknown"
+# a namespace that exists in state without its id recorded (the apply ran, the follow-up has not)
+kv_pending
+change_at "$KVA" '.change.actions = ["no-op"] | .change.after.id = $kv | .change.before = .change.after | .change.after_unknown = {}'
+edit "$TMP/state.json" "$JQ_WORKER .values.root_module.resources += [{address: \"$KVA\", mode: \"managed\", values: ($KV_VALUES + {id: \$kv})}]"
+refused "T-0068 after the apply, before the follow-up" "[state] \"$KVA\" in state does not match"
+# after the follow-up
+kv_recorded
+accepted "T-0068 after the follow-up: no-op" change
+edit "$TMP/listing.json" '.kv_namespaces = []'
+refused "T-0068 a listing that cannot see the namespace" "[r0b] the listing lacks the existing KV namespace spectral-oauth-prod"
+kv_recorded
+edit "$TMP/inv.json" ".[\"$KVA\"] |= (.state_id = \$foreign | .import_id = \"\(\$acct)/\(\$foreign)\")"
+refused "T-0068 an id nobody approved" "[approved] $KVA: import_id is not on the approved list"
+kv_recorded
+change_at "$KVA" '.change.actions = ["delete"] | .change.after = null'
+refused "T-0068 destroying it" "REJECT $KVA: [rule1] actions"
+kv_recorded
+change_at "$KVA" '.change.actions = ["delete", "create"] | del(.change.after.id) | .change.after_unknown = {id: true}'
+refused "T-0068 replacing it" "REJECT $KVA: [rule1] actions"
+kv_recorded
+change_at "$KVA" '.change.actions = ["create", "delete"] | del(.change.after.id) | .change.after_unknown = {id: true}'
+refused "T-0068 replacing it, create first" "REJECT $KVA: [rule1] actions"
+kv_recorded
+change_at "$KVA" '.change.actions = ["update"] | .change.after.title = "spectral-renamed"'
+refused "T-0068 renaming it" "REJECT $KVA: [rule5] after.title differs from the inventory identity"
+kv_recorded
+change_at "$KVA" '.previous_address = "cloudflare_workers_kv_namespace.old"'
+refused "T-0068 moving it in the state" "REJECT $KVA: [rule2] state moves"
+kv_recorded
+change_at "$KVA" '.change.actions = ["create"] | .change.before = null | del(.change.after.id) | .change.after_unknown = {id: true}'
+refused "T-0068 recreating it" "REJECT $KVA: [rule6] create for an address that is not pending"
+# R0b lists namespaces only when the inventory has one
+stub_reset
+edit "$TMP/inv.json" ".[\"$KVA\"] = {pending: true, identity: $KV_VALUES}"
+answer workers 1 200 "$(page_of 2 "$BOTH_WORKERS")"
+r0b_fails "T-0068 R0b cannot list namespaces" "[r0b] cannot list the account's KV namespaces"
+answer kv 1 403 '{"success":false}'
+r0b_fails "T-0068 R0b is refused the namespaces" "[r0b] cannot list the account's KV namespaces"
+answer kv 1 200 "$(page_of 1 '[{"id":"abc","title":"has space and Ünïcode","supports_url_encoding":true}]')"
+run_r0b
+if [ "$code" -eq 0 ] && [ "$(jq -c '.kv_namespaces' "$TMP/live.json")" = '[{"id":"abc","title":"has space and Ünïcode"}]' ]; then
+  good
+else
+  not_ok "T-0068 R0b lists the namespaces (exit $code)"
+fi
+answer kv 1 200 "$(page_of 2 '[{"id":"abc","title":"a"},{"id":"abc","title":"b"}]')"
+r0b_fails "T-0068 R0b a namespace id twice" "repeated or missing ids"
+stub_reset
+answer workers 1 200 "$(page_of 2 "$BOTH_WORKERS")"
+run_r0b
+if [ "$code" -eq 0 ] && [ "$(jq 'has("kv_namespaces")' "$TMP/live.json")" = false ] && ! grep -q 'storage/kv' "$STUB_DIR/args"; then
+  good
+else
+  not_ok "T-0068 R0b asks for no namespaces when the inventory has none (exit $code)"
+fi
+# the listing schema
+for filter in '.kv_namespaces = {}' '.kv_namespaces = [{id: "a"}]' '.kv_namespaces = [{id: "a", title: ""}]' '.kv_namespaces = [{id: "a", title: 1}]' \
+  '.kv_namespaces = [{id: "a", title: "x", extra: 1}]' '.kv_namespaces = [{id: "a", title: "x"}, {id: "a", title: "y"}]'; do
+  kv_pending
+  edit "$TMP/listing.json" "$filter"
+  refused "T-0068 a malformed namespace listing: $filter" "[listing] not an R0b listing"
+done
+
 # --- usage ---
 for args in '' 'plan' 'plan a b c' 'apply' 'plan a b c d --force'; do
   # shellcheck disable=SC2086 # one argument per word
@@ -1217,19 +1344,22 @@ jq -n --slurpfile inv "$TMP/inv.json" --argjson records "$(hcl_records)" '
     change: {actions: $actions, before: $before, after: $after, after_unknown: (if $before then {} else {id: true} end)}};
   {format_version: "1.2", resource_changes: (
     [("cloudflare_worker.api", "cloudflare_worker.view") as $a | entry($a; ["no-op"]; worker($a); worker($a))]
-    + [$records | to_entries[] | entry(.key; ["create"]; null; .value)])}' >"$TMP/plan.json"
+    + [$records | to_entries[] | entry(.key; ["create"]; null; .value)]
+    + [("cloudflare_workers_kv_namespace.oauth") as $a | $inv[0][$a].identity as $i | entry($a; ["create"]; null; $i)])}' >"$TMP/plan.json"
 jq '{format_version: "1.0", values: {root_module: {resources: [.resource_changes[] | select(.change.before) | {address, mode, values: .change.before}]}}}' \
   "$TMP/plan.json" >"$TMP/state.json"
 jq -n --slurpfile inv "$TMP/inv.json" --arg zone "$SPECK" '
   [$inv[0] | to_entries[] | select(.key | startswith("cloudflare_worker.")) | .value] as $workers
   | {account_id: $workers[0].identity.account_id, workers: [$workers[] | {id: .state_id, name: .identity.name}],
-     dns: {($zone): [{name: "speck.page", type: "AAAA"}]}}' >"$TMP/listing.json"
+     dns: {($zone): [{name: "speck.page", type: "AAAA"}]}, kv_namespaces: []}' >"$TMP/listing.json"
 out=$("$BASH" "$SOURCE" plan "$TMP/inv.json" "$TMP/state.json" "$TMP/plan.json" "$TMP/listing.json" 2>&1)
 code=$?
-if [ "$code" -eq 0 ] && [ "$(grep -c '| \["create"\] |.*| ok |$' <<<"$out")" = 3 ]; then
+if [ "$code" -eq 0 ] && [ "$(grep -c '| \["create"\] |.*| ok |$' <<<"$out")" = 4 ] &&
+  [ "$(grep -c '^| cloudflare_dns_record\..*| \["create"\] |.*| ok |$' <<<"$out")" = 3 ] &&
+  [ "$(grep -c '^| cloudflare_workers_kv_namespace\.oauth | \["create"\] |.*| ok |$' <<<"$out")" = 1 ]; then
   good
 else
-  not_ok "the committed gate passes the three creates that infra/dns.tf declares (exit $code)"
+  not_ok "the committed gate passes the three creates that infra/dns.tf declares, and the one that infra/kv.tf declares (exit $code)"
 fi
 
 echo "infra-gate.test: $passed passed, $failed failed"

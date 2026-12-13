@@ -19,6 +19,7 @@ INV=infra/inventory.json
 TF=infra/workers.tf
 VERSIONS=infra/versions.tf
 DNS=infra/dns.tf
+KVTF=infra/kv.tf
 LOCK=infra/.terraform.lock.hcl
 ACCT=$(jq -r '."cloudflare_worker.api".identity.account_id' "$ROOT/$INV")
 
@@ -37,14 +38,15 @@ fixture() {
   rm -rf "$TMP/repo"
   mkdir -p "$TMP/repo/.github/workflows" "$TMP/repo/infra"
   cp "$ROOT/$WF" "$ROOT/$OTHER" "$ROOT/.github/workflows/deploy.yml" "$TMP/repo/.github/workflows/"
-  cp "$ROOT/$INV" "$ROOT/$TF" "$ROOT/$DNS" "$ROOT/$VERSIONS" "$ROOT/$LOCK" "$ROOT/infra/MANUAL.md" "$TMP/repo/infra/"
+  cp "$ROOT/$INV" "$ROOT/$TF" "$ROOT/$DNS" "$ROOT/$KVTF" "$ROOT/$VERSIONS" "$ROOT/$LOCK" "$ROOT/infra/MANUAL.md" "$TMP/repo/infra/"
   cd "$TMP/repo" || exit 1
   git init --quiet
   # Every fixture starts with the DNS records pending, whether or not their ids
   # have been recorded since: no test may depend on that. The committed files as
   # they are, are checked at the end.
-  jq '.[] |= if .identity.zone_id then {pending: true, identity} else . end' "$ROOT/$INV" >"$INV"
+  jq '.[] |= if .identity.zone_id or .identity.title then {pending: true, identity} else . end' "$ROOT/$INV" >"$INV"
   "$BASH" "$HERE/infra-guard" --dns "$INV" >"$DNS"
+  "$BASH" "$HERE/infra-guard" --kv "$INV" >"$KVTF"
 }
 
 # replace FILE FROM TO: literal replacement of the first match; a fixture that
@@ -219,7 +221,7 @@ else
   good
 fi
 fixture
-inventory ".[] |= if .identity.zone_id then . else (.identity.account_id = \"$OTHER_ID\" | .import_id = \"$OTHER_ID/\(.state_id)\") end"
+inventory ".[] |= if .identity.zone_id then . elif .pending then .identity.account_id = \"$OTHER_ID\" else (.identity.account_id = \"$OTHER_ID\" | .import_id = \"$OTHER_ID/\(.state_id)\") end"
 regenerate
 rejects "a coordinated change of account" "account_id is not the approved account"
 fixture
@@ -316,6 +318,67 @@ done
 follow_up dmarc null_mx spf
 replace "$DNS" "id = \"$ZONE/" "id = \"$ZONE/9"
 if ! out=$("$BASH" "$TMP/scripts/infra-guard" . 2>&1) && [[ $out == *"import id differs"* ]]; then good; else not_ok "follow-up with a wrong import block"; fi
+
+# --- the one KV namespace (T-0068) ---
+K=cloudflare_workers_kv_namespace
+kv_regenerate() { "$BASH" "$GUARD" --kv "$INV" >"$KVTF"; }
+fixture
+passes "a pending namespace with its generated block"
+if [ "$(grep -c '^import {$' "$KVTF")" = 0 ]; then good; else not_ok "a pending namespace has no import block"; fi
+kv_edit() { # kv_edit LABEL FROM TO: kv.tf alone says something else
+  fixture
+  replace "$KVTF" "$2" "$3"
+  rejects "kv.tf: $1" "$KVTF: differs from its required content"
+}
+kv_edit "another title" 'spectral-oauth-prod' 'spectral-oauth-test'
+kv_edit "a title outside the prefix" 'spectral-oauth-prod' 'sst-state'
+kv_edit "another account" "$ACCT" 11111111111111111111111111111111
+kv_edit "an extra attribute" '  title      = "spectral-oauth-prod"' '  title      = "spectral-oauth-prod"'$'\n''  supports_url_encoding = true'
+kv_edit "ignored changes" '    prevent_destroy = true' '    prevent_destroy = true'$'\n''    ignore_changes  = [title]'
+kv_edit "another label" '"oauth"' '"sessions"'
+fixture
+replace "$KVTF" '    prevent_destroy = true'$'\n' ''
+rejects "a namespace without prevent_destroy" "every cloudflare_workers_kv_namespace needs prevent_destroy"
+fixture
+printf '\nresource "%s" "second" {\n  account_id = "%s"\n  title      = "spectral-second"\n\n  lifecycle {\n    prevent_destroy = true\n  }\n}\n' "$K" "$ACCT" >>"$KVTF"
+rejects "a second namespace in kv.tf" "$KVTF: differs"
+fixture
+printf '\nresource "%s" "oauth" {\n  account_id = "%s"\n  title      = "spectral-oauth-prod"\n}\n' "$K" "$ACCT" >>"$TF"
+rejects "a namespace declared in workers.tf" "$TF: differs"
+fixture
+printf '\nresource "cloudflare_workers_kv" "x" {\n}\n' >>"$KVTF"
+rejects "a key-value pair resource" "not allowed (only cloudflare_worker and cloudflare_dns_record)"
+fixture
+rm "$KVTF"
+rejects "no kv.tf" "$KVTF: missing"
+# inventory and kv.tf changed together
+kv_together() { # kv_together LABEL INVENTORY_FILTER MESSAGE
+  fixture
+  inventory "$2"
+  kv_regenerate
+  rejects "$1" "$3"
+}
+ONE_KV="the KV entries must be exactly the one approved namespace"
+kv_together "the namespace removed" "del(.\"$K.oauth\")" "$ONE_KV"
+kv_together "a second namespace" ".\"$K.second\" = {pending: true, identity: {account_id: .\"$K.oauth\".identity.account_id, title: \"spectral-second\"}}" "$ONE_KV"
+kv_together "another title" ".\"$K.oauth\".identity.title = \"spectral-oauth-test\"" "$ONE_KV"
+kv_together "the address renamed" ".\"$K.sessions\" = .\"$K.oauth\" | del(.\"$K.oauth\")" "$ONE_KV"
+kv_together "another account" ".\"$K.oauth\".identity.account_id = \"11111111111111111111111111111111\"" "entries name more than one account"
+kv_together "all accounts changed" ".[] |= if .identity.zone_id then . elif .pending then .identity.account_id = \"11111111111111111111111111111111\" else (.identity.account_id = \"11111111111111111111111111111111\" | .import_id = \"11111111111111111111111111111111/\(.state_id)\") end" "account_id is not the approved account"
+kv_together "an id nobody approved" ".\"$K.oauth\" |= {import_id: \"$ACCT/22222222222222222222222222222222\", state_id: \"22222222222222222222222222222222\", identity}" \
+  "[approved] $K.oauth: import_id is not on the approved list"
+# the follow-up of infra/MANUAL.md, rehearsed with a made-up id in a copy of the scripts
+fixture
+rm -rf "$TMP/scripts" && mkdir "$TMP/scripts"
+cp "$GUARD" "$TMP/scripts/infra-guard"
+KVID=00000000000000000000000000000c01
+grep -v "^$K\." "$HERE/infra-gate" >"$TMP/scripts/infra-gate"
+replace "$TMP/scripts/infra-gate" "APPROVED_IMPORTS='"$'\n' "APPROVED_IMPORTS='"$'\n'"$K.oauth=$ACCT/$KVID"$'\n'
+inventory ".\"$K.oauth\" |= {import_id: \"$ACCT/$KVID\", state_id: \"$KVID\", identity}"
+"$BASH" "$TMP/scripts/infra-guard" --kv "$INV" >"$KVTF"
+if out=$("$BASH" "$TMP/scripts/infra-guard" . 2>&1) && [ "$(grep -c '^import {$' "$KVTF")" = 1 ]; then good; else not_ok "follow-up for the namespace passes the guard"; fi
+replace "$KVTF" "id = \"$ACCT/" "id = \"$ACCT/9"
+if ! out=$("$BASH" "$TMP/scripts/infra-guard" . 2>&1) && [[ $out == *"import id differs"* ]]; then good; else not_ok "follow-up for the namespace with a wrong import block"; fi
 
 # --- files ---
 for extra in extra.tf main.tofu override.tf.json terraform.tfvars x.auto.tfvars sub/main.tf; do

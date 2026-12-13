@@ -45,6 +45,16 @@ APPROVED_RECORDS='{
     {"name": "speck.page", "type": "TXT", "content": "\"v=spf1 -all\"", "priority": null}
 }'
 
+# The only KV namespace there may be (T-0068, R-0011 §7), by resource address:
+# the one the OAuth grants and tokens live in. Its ID is not known before it is
+# created; once it is, it joins APPROVED_IMPORTS above like any other import
+# target (infra/MANUAL.md, "KV namespace for OAuth"). scripts/infra-guard pins
+# the same title in the HCL; change both together. Outside the block above so
+# that the tests run against these real values.
+APPROVED_KV='{
+  "cloudflare_workers_kv_namespace.oauth": {"title": "spectral-oauth-prod"}
+}'
+
 usage() {
   cat <<'EOF'
 Usage:
@@ -88,6 +98,7 @@ SCHEMA='
 def identity_attrs: {
   cloudflare_worker: ["account_id", "name"],
   cloudflare_dns_record: ["name", "type", "zone_id"],
+  cloudflare_workers_kv_namespace: ["account_id", "title"],
   cloudflare_workers_custom_domain: ["account_id", "environment", "hostname", "service", "zone_id"]
 };
 def hex32: type == "string" and test("\\A[0-9a-f]{32}\\z");
@@ -113,6 +124,8 @@ def entry_problems($address; $e):
        else empty end),
       (if $type == "cloudflare_worker" and ($e.identity.name | startswith("spectral-") | not)
        then "\($address): name lacks the spectral- prefix" else empty end),
+      (if $type == "cloudflare_workers_kv_namespace" and ($e.identity.title | startswith("spectral-") | not)
+       then "\($address): title lacks the spectral- prefix" else empty end),
       (if $type == "cloudflare_dns_record" and ($e.identity.type | test("\\A[A-Z][A-Z0-9]*\\z") | not)
        then "\($address): type must be an upper-case record type" else empty end),
       (if $type == "cloudflare_dns_record" and ($e.identity.name | test("\\A([a-z0-9_-]+\\.)*speck\\.page\\z") | not)
@@ -150,6 +163,9 @@ def listed($list): . as $x | any($list[]; . == $x);
   (if ($a | startswith("cloudflare_dns_record."))
       and ($records[$a] == null or $records[$a].name != $e.identity.name or $records[$a].type != $e.identity.type)
    then "\($a): not one of the approved DNS records (address, name and type)" else empty end),
+  (if ($a | startswith("cloudflare_workers_kv_namespace."))
+      and ($kv[$a] == null or $kv[$a].title != $e.identity.title)
+   then "\($a): not the approved KV namespace (address and title)" else empty end),
   (if $e.pending != true and ("\($a)=\($e.import_id)" | listed($ok_imports) | not)
    then "\($a): import_id is not on the approved list" else empty end)
 '
@@ -169,7 +185,7 @@ check_schema() {
   problems=$(jq -r "$SCHEMA inventory_problems" "$1") || reject "[schema] cannot check $1"
   reject_all schema "$problems"
   problems=$(jq -r --arg account "$APPROVED_ACCOUNT" --arg imports "$APPROVED_IMPORTS" \
-    --arg zones "$APPROVED_ZONES" --argjson records "$APPROVED_RECORDS" "$APPROVAL" "$1") ||
+    --arg zones "$APPROVED_ZONES" --argjson records "$APPROVED_RECORDS" --argjson kv "$APPROVED_KV" "$APPROVAL" "$1") ||
     reject "[approved] cannot check $1"
   reject_all approved "$problems"
 }
@@ -233,7 +249,7 @@ check_r0a() {
 # listing is used only if all of it has exactly this shape. R0b checks it before
 # publishing a listing, and the gate again before reading one:
 #   {account_id, workers: [{id, name}, ...at least one], dns: {zone_id: [{name, type}]},
-#    domains?: [{hostname}]}
+#    domains?: [{hostname}], kv_namespaces?: [{id, title}]}
 # DNS names must be fully qualified (a relative one would never match).
 LISTING='
 # Every string is first held to printable ASCII, by code point and not by a
@@ -250,9 +266,11 @@ def worker_row: shaped(["id", "name"]) and (.id | ascii) and (.name | folded("\\
 def record_row: shaped(["name", "type"]) and (.name | folded("\\A([a-z0-9_*-]+\\.)*speck\\.page\\.?\\z"))
   and (.type | exact("\\A[A-Z][A-Z0-9]*\\z"));
 def domain_row: shaped(["hostname"]) and (.hostname | ascii);
+# Other namespaces in the account may have any title; one is compared as text.
+def kv_row: shaped(["id", "title"]) and (.id | ascii) and (.title | type == "string" and . != "");
 def rows(f): type == "array" and all(.[]; f);
-if type != "object" or (keys - ["domains"]) != ["account_id", "dns", "workers"]
-then "needs exactly account_id, workers and dns (and optionally domains)"
+if type != "object" or (keys - ["domains", "kv_namespaces"]) != ["account_id", "dns", "workers"]
+then "needs exactly account_id, workers and dns (and optionally domains and kv_namespaces)"
 else
   (if .account_id == $account then empty else "account_id is not the approved account" end),
   (if (.workers | rows(worker_row)) and (.workers | length) > 0 then
@@ -262,7 +280,10 @@ else
       and all(.dns | to_entries[]; (.key | exact("\\A[0-9a-f]{32}\\z")) and (.value | rows(record_row)))
    then empty else "dns: needs zone ids, each with rows of exactly a full name in speck.page and a type" end),
   (if has("domains") and (.domains | rows(domain_row) | not)
-   then "domains: needs rows of exactly a non-empty hostname" else empty end)
+   then "domains: needs rows of exactly a non-empty hostname" else empty end),
+  (if has("kv_namespaces") and ((.kv_namespaces | rows(kv_row) | not)
+      or ([.kv_namespaces[].id] | length) != ([.kv_namespaces[].id] | unique | length))
+   then "kv_namespaces: needs rows of exactly an id and a title, no id twice" else empty end)
 end
 '
 
@@ -329,7 +350,7 @@ list_all() {
 }
 
 check_r0b() {
-  local inventory=$1 out=$2 account workers zones zone records listing dns='{}'
+  local inventory=$1 out=$2 account workers zones zone records listing dns='{}' kv=null
   rm -f -- "$out" || reject "[r0b] cannot remove an old listing"
   check_schema "$inventory"
   command -v curl >/dev/null 2>&1 || reject "[r0b] curl not found"
@@ -344,8 +365,15 @@ check_r0b() {
     dns=$(jq -c --arg z "$zone" --argjson r "$records" '.[$z] = [$r[] | {name, type}]' <<<"$dns") ||
       reject "[r0b] unexpected DNS record"
   done
-  listing=$(jq -n --arg a "$account" --argjson w "$workers" --argjson dns "$dns" \
-    '{account_id: $a, workers: [$w[] | {id, name}], dns: $dns}') || reject "[r0b] cannot build the listing"
+  # Namespaces are listed only when the inventory has one (the token's KV
+  # permission is needed only then).
+  if jq -e 'keys | any(startswith("cloudflare_workers_kv_namespace."))' "$inventory" >/dev/null; then
+    kv=$(list_all "accounts/$account/storage/kv/namespaces") || reject "[r0b] cannot list the account's KV namespaces"
+    kv=$(jq -c '[.[] | {id, title}]' <<<"$kv") || reject "[r0b] unexpected KV namespace"
+  fi
+  listing=$(jq -n --arg a "$account" --argjson w "$workers" --argjson dns "$dns" --argjson kv "$kv" \
+    '{account_id: $a, workers: [$w[] | {id, name}], dns: $dns} + (if $kv == null then {} else {kv_namespaces: $kv} end)') ||
+    reject "[r0b] cannot build the listing"
   # Written only once every row has been checked.
   check_listing "$listing"
   printf '%s\n' "$listing" >"$out" || reject "[r0b] cannot write the listing"
@@ -446,6 +474,11 @@ $inv[0] as $inv | $state[0] as $state | $plan[0] as $plan | $listing[0] as $list
                   elif any($live[]; (.name | ascii_downcase | rtrimstr(".")) == ($e.identity.name | ascii_downcase)
                        and (.type == "CNAME" or .type == "NS")) then "[rule6] a CNAME or NS record already holds this name"
                   else empty end
+              elif $type == "cloudflare_workers_kv_namespace" then
+                if $listing.account_id != $e.identity.account_id then "[rule6] the listing is for another account"
+                elif ($listing.kv_namespaces | type) != "array" then "[rule6] KV namespaces were not listed"
+                elif any($listing.kv_namespaces[]; (.title | ascii_downcase) == ($e.identity.title | ascii_downcase)) then "[rule6] a KV namespace with this title already exists"
+                else empty end
               elif ($listing.domains | type) != "array" then "[rule6] Custom Domains were not listed"
               elif any($listing.domains[]; (.hostname | ascii_downcase | rtrimstr(".")) == ($e.identity.hostname | ascii_downcase))
               then "[rule6] the hostname is already attached"
@@ -472,6 +505,10 @@ $inv[0] as $inv | $state[0] as $state | $plan[0] as $plan | $listing[0] as $list
     ($inv | to_entries[] | select(.key | startswith("cloudflare_worker.")) | select(.value.state_id != null) | .value as $e
      | select(any($listing.workers[]; .id == $e.state_id and .name == $e.identity.name) | not)
      | "[r0b] the listing lacks the existing Worker \($e.identity.name)"),
+    # And for the KV namespace, once its ID is recorded.
+    ($inv | to_entries[] | select(.key | startswith("cloudflare_workers_kv_namespace.")) | select(.value.state_id != null) | .value as $e
+     | select(any(($listing.kv_namespaces // [])[]; .id == $e.state_id and .title == $e.identity.title) | not)
+     | "[r0b] the listing lacks the existing KV namespace \($e.identity.title)"),
     # Likewise for DNS: speck.page always holds the Custom Domain record, so a
     # listing without it is empty or partial and proves no absence.
     ([$inv | to_entries[] | select(.key | startswith("cloudflare_dns_record.")) | .value.identity.zone_id] | unique[] as $z
