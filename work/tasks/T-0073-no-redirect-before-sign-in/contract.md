@@ -1,7 +1,7 @@
 ---
 id: T-0073
 title: A failed authorize request never sends the browser to another site
-status: in-review
+status: done
 objective: INIT-003
 assignee: executive
 reviewer: reviewer
