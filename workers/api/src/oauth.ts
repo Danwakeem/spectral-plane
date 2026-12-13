@@ -6,7 +6,7 @@
 // The library is used through its documented API only: `OAuthAuthorizationServer`, its `fetch` and `validateToken`.
 // Nothing here is logged: not a token, a code, a grant id, a client or what the library reports (`onError` is silent).
 import { OAuthAuthorizationServer } from "@cloudflare/workers-oauth-provider";
-import { type TokenLookup } from "@spectral/core";
+import { type AgentGrants, type TokenLookup } from "@spectral/core";
 import type { Env } from "./env";
 import { isAppHost } from "./host";
 import { isOauthEnabled } from "./flags";
@@ -55,6 +55,36 @@ export function authorizationServer(env: Env): OAuthAuthorizationServer<Env> {
     servers.set(issuer, server);
   }
   return server;
+}
+
+/** Most pages of grants read for one account: an account holds a handful, so this is a bound, not a limit. */
+const MAX_GRANT_PAGES = 10;
+
+/**
+ * What the core's list of allowed agents and the Allow rule read and write (T-0071): the library's `listUserGrants`
+ * and `revokeGrant`, nothing else. Used only while the flag is on. The library is reached inside each call, so a
+ * missing or failing KV is an error the core turns into a `Result`, never a throw at the caller.
+ */
+export function agentGrants(env: Env): AgentGrants {
+  return {
+    async listGrants(accountId) {
+      const api = authorizationServer(env).getOAuthApi(env);
+      const found: Awaited<ReturnType<AgentGrants["listGrants"]>> = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < MAX_GRANT_PAGES; page++) {
+        const result = await api.listUserGrants(accountId, { limit: 100, ...(cursor !== undefined && { cursor }) });
+        for (const g of result.items) {
+          found.push({ grantId: g.id, clientId: g.clientId, metadata: g.metadata, createdAt: g.createdAt, ...(g.expiresAt !== undefined && { expiresAt: g.expiresAt }) });
+        }
+        cursor = result.cursor;
+        if (cursor === undefined) break;
+      }
+      return found;
+    },
+    async revokeGrant(accountId, grantId) {
+      await authorizationServer(env).getOAuthApi(env).revokeGrant(grantId, accountId);
+    },
+  };
 }
 
 /** The same request, on the configured origin: the library compares origins, and a loopback test is `http`. */

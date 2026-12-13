@@ -32,6 +32,7 @@ const STATUS: Record<ErrorCode, number> = {
   taken_down_by_founder: 409,
   too_large: 413,
   limit_reached: 429,
+  unavailable: 503,
 };
 
 export function json(body: unknown, status = 200): Response {

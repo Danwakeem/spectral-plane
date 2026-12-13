@@ -1,7 +1,7 @@
 ---
 id: T-0071
 title: Agents you allowed, on the keys page, with Revoke and the limit of 10 (R-0011 task 3)
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
