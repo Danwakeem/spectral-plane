@@ -2,14 +2,29 @@
 // give a local run: the flag `spectral-oauth-connectors` answered on, and one test-only route, `POST /__allow`, that
 // makes a grant the way the Allow page will (the library's own helpers, then the client's code exchange) and answers
 // with the access token. The route exists in this file only; the product has none.
+// T-0072 adds a third: the client metadata document of `https://client.example/agent.json`, answered from the same fetch
+// stand-in (the library fetches a client's document over https, which a local run cannot serve), so the browser test of
+// the Allow page runs the real document path. Its redirect addresses are a loopback one (any port, as Claude Code
+// uses) and an https one.
 import worker, { ViewResolver } from "../../../api/src/index.ts";
 import { authorizationServer } from "../../../api/src/oauth.ts";
 
 export { ViewResolver };
 
+const CLIENT_ID = "https://client.example/agent.json";
+const CLIENT_DOCUMENT = {
+  client_id: CLIENT_ID,
+  client_name: "Browser Test Agent",
+  redirect_uris: ["http://127.0.0.1:8123/callback", "https://client.example/callback"],
+  token_endpoint_auth_method: "none",
+  grant_types: ["authorization_code", "refresh_token"],
+  response_types: ["code"],
+};
+
 const realFetch = globalThis.fetch;
 globalThis.fetch = (input, init) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  if (url === CLIENT_ID) return Promise.resolve(Response.json(CLIENT_DOCUMENT));
   if (!url.startsWith("https://us.i.posthog.com/flags")) return realFetch(input, init);
   const asked = JSON.parse(init.body).flag_keys_to_evaluate;
   return Promise.resolve(

@@ -411,13 +411,15 @@ describe("what the metadata says", () => {
     expect((await send(`${ORIGIN}/oauth/token`, { method: "POST" })).status).toBe(404);
   });
 
-  it("answers /authorize with a page that says it is not available, redirects nowhere and sets nothing", async () => {
-    const response = await send(`${APP}/authorize?response_type=code&client_id=anything&redirect_uri=${encodeURIComponent(REDIRECT)}&state=x`);
-    expect(response.status).toBe(200);
-    expect(await response.text()).toContain("Not available yet");
+  // T-0072 built the Allow page: /authorize is no longer a placeholder. What stays true of this older test: a request
+  // for a client nobody knows redirects nowhere and sets nothing (the Allow page itself is tested in allow.test.ts).
+  it("answers /authorize for an unknown client with our error page, redirects nowhere and sets nothing; the workers.dev host has none", async () => {
+    const response = await send(`${APP}/authorize?response_type=code&client_id=anything&redirect_uri=${encodeURIComponent(REDIRECT)}&state=x`, { headers: { "Sec-Fetch-Site": "same-origin" } });
+    expect(response.status).toBe(400);
+    expect(await response.text()).toContain("This cannot be allowed");
     expect(response.headers.get("location")).toBeNull();
     expect(response.headers.get("set-cookie")).toBeNull();
-    expect((await send(`${APP}/authorize`, { method: "POST", body: "x=y", headers: { "Content-Type": "application/x-www-form-urlencoded" } })).status).toBe(404);
+    expect((await send(`${APP}/authorize`, { method: "POST", body: "x=y", headers: { "Content-Type": "application/x-www-form-urlencoded" } })).status).toBe(403);
     expect((await send(`${ORIGIN}/authorize`)).status).toBe(404);
   });
 });

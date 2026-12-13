@@ -46,6 +46,8 @@ export function authorizationServer(env: Env): OAuthAuthorizationServer<Env> {
       // document is kept in KV.
       clientIdMetadataDocumentEnabled: true,
       clientIdMetadataDocumentFallback: false,
+      // The library's own cookies (one per Allow page in progress) are apart from this app's `__Host-oauth-state`.
+      cookiePrefix: "__Host-grant-",
       accessTokenTTL: ACCESS_TOKEN_SECONDS,
       refreshTokenTTL: ALLOW_SECONDS,
       refreshTokenIdleTTL: ALLOW_SECONDS,

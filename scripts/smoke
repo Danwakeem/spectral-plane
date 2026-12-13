@@ -1186,6 +1186,15 @@ else
   app_api "app oauth: token endpoint" no /oauth/token -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data 'grant_type=authorization_code&code=smoke&client_id=smoke'
   [ "$status" -ge 400 ] && [ "$status" -lt 500 ] || die "app oauth: token endpoint: status $status, want an OAuth error"
   check "oauth: token endpoint: an OAuth error and nothing else" 'keys == ["error", "error_description"]'
+
+  # R-0011 §8 step 5, T-0072: /authorize for a client nobody knows is our own error page. It redirects nowhere (the
+  # client is not trusted) and sets no cookie (`fetch` refuses one). `Sec-Fetch-Site: same-origin` is what a browser
+  # sends once the hop of a cross-site request has passed; without it the first answer is the hop page.
+  app_api "app oauth: authorize with an unknown client" no "/authorize?response_type=code&client_id=smoke-unknown-client&redirect_uri=https%3A%2F%2Fsmoke.invalid%2Fcb&state=s&code_challenge=$(printf 'a%.0s' {1..43})&code_challenge_method=S256" -H 'Sec-Fetch-Site: same-origin'
+  want "app oauth: authorize with an unknown client" 400
+  app_headers_are "app oauth: authorize with an unknown client"
+  no_location "app oauth: authorize with an unknown client"
+  echo "smoke: ok: oauth: authorize with an unknown client: our error page, no redirect, no cookie"
 fi
 
 # The key still works at /mcp on the app's host, whatever the flag says (keys are unchanged there).
