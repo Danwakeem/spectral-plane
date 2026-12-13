@@ -1,7 +1,7 @@
 ---
 id: T-0062
 title: Limits per account, suspension, and the founder's take-down (R-0010 task 3)
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
