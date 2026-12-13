@@ -1,7 +1,7 @@
 ---
 id: T-0075
 title: Design sign-in with Google, Apple and X beside GitHub
-status: in-progress
+status: done
 objective: INIT-003
 assignee: architect
 reviewer: reviewer
