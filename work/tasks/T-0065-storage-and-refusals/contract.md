@@ -1,7 +1,7 @@
 ---
 id: T-0065
 title: Close the storage gap and the wrong refusals before a stranger can get a key
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
