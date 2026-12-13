@@ -22,7 +22,7 @@ No smoke change: the authorization-server metadata is the library's and already 
 - `npx vitest run --project view`: `Test Files 11 passed (11)`, `Tests 397 passed (397)`
 - `npx vitest run --project smoke`: `Test Files 1 passed (1)`, `Tests 85 passed (85)`
 - `npm run test:browser`: `Test Files 12 passed (12)`, `Tests 91 passed (91)`
-- `scripts/work-check lint`: see the commit step below.
+- `scripts/work-check lint`: `work-check: 71 task(s) ok`
 
 ## What the library requires of the assertion (`node_modules/@cloudflare/workers-oauth-provider/dist/oauth-provider.js`, 1.4.2)
 - Algorithm: `RS256` or `ES256` (line 789), and the key must be in the client's `jwks_uri` or `jwks`; `kid` optional. ChatGPT's `RS256` is accepted.
