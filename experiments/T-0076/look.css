@@ -1,0 +1,113 @@
+/* T-0076 experiment: a placeholder default look. Not product code and not the final look.
+   Part 1 is the look (tokens): the only part a new look has to replace.
+   Part 2 is the mechanism: plain HTML elements styled from the tokens, in a cascade layer,
+   so that any rule a page writes for itself wins without a fight. */
+@layer look {
+  :where(:root) {
+    color-scheme: light dark;
+    /* --- Part 1: tokens --- */
+    --look-bg: light-dark(#ffffff, #121316);
+    --look-surface: light-dark(#f6f6f4, #1b1d21);
+    --look-text: light-dark(#1b1c1e, #ececea);
+    --look-muted: light-dark(#5d6067, #a4a7ae);
+    --look-line: light-dark(#dcdcd8, #34373d);
+    --look-accent: light-dark(#2f55d4, #9db4ff);
+    --look-on-accent: light-dark(#ffffff, #10131c);
+    --look-danger: light-dark(#b3261e, #ffb4ab);
+    --look-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --look-font-heading: var(--look-font);
+    --look-font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --look-size: 1.0625rem;
+    --look-leading: 1.6;
+    --look-scale: 1.25;
+    --look-space: 1rem;
+    --look-measure: 42rem;
+    --look-wide: 68rem;
+    --look-radius: 0.5rem;
+    --look-shadow: 0 1px 2px light-dark(#0000000f, #00000066), 0 8px 24px -12px light-dark(#00000029, #00000099);
+    --look-speed: 120ms;
+    /* The same look for @ui-sdk/web components, if the page loads them. */
+    --ui-background: var(--look-bg);
+    --ui-foreground: var(--look-text);
+    --ui-muted: var(--look-surface);
+    --ui-muted-foreground: var(--look-muted);
+    --ui-border: var(--look-line);
+    --ui-primary: var(--look-accent);
+    --ui-primary-foreground: var(--look-on-accent);
+    --ui-radius: var(--look-radius);
+    --ui-font-sans: var(--look-font);
+  }
+
+  /* --- Part 2: mechanism --- */
+  :where(*, ::before, ::after) { box-sizing: border-box; }
+  :where(html) { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  :where(body) {
+    margin: 0;
+    padding: calc(var(--look-space) * 2) var(--look-space) calc(var(--look-space) * 4);
+    background: var(--look-bg);
+    color: var(--look-text);
+    font: var(--look-size) / var(--look-leading) var(--look-font);
+    overflow-wrap: break-word;
+  }
+  /* Reading width by default; data-look="wide" on <body> or <main> for tables and card grids. */
+  :where(body > *) { max-width: var(--look-measure); margin-inline: auto; }
+  :where(body[data-look~="wide"] > *, body > [data-look~="wide"]) { max-width: var(--look-wide); }
+
+  :where(h1, h2, h3, h4) { font-family: var(--look-font-heading); line-height: 1.2; text-wrap: balance; margin: 2em 0 0.5em; }
+  :where(h1) { font-size: calc(1em * var(--look-scale) * var(--look-scale) * var(--look-scale)); letter-spacing: -0.02em; margin-top: 0; }
+  :where(h2) { font-size: calc(1em * var(--look-scale) * var(--look-scale)); letter-spacing: -0.01em; }
+  :where(h3) { font-size: calc(1em * var(--look-scale)); }
+  :where(h4) { font-size: 1em; }
+  :where(p, ul, ol, dl, blockquote, pre, table, figure, form, details) { margin: 0 0 var(--look-space); }
+  :where(small, figcaption, caption, header > p, hgroup > p) { color: var(--look-muted); }
+  :where(header > p, hgroup > p) { font-size: 1.15em; }
+  :where(a) { color: var(--look-accent); text-underline-offset: 0.15em; }
+  :where(hr) { border: 0; border-top: 1px solid var(--look-line); margin: calc(var(--look-space) * 2) 0; }
+  :where(img, svg, video, canvas) { max-width: 100%; height: auto; }
+  :where(blockquote) { margin-inline: 0; padding-inline-start: var(--look-space); border-inline-start: 3px solid var(--look-line); color: var(--look-muted); }
+  :where(code, kbd, samp, pre) { font-family: var(--look-font-mono); font-size: 0.9em; }
+  :where(:not(pre) > code, kbd) { background: var(--look-surface); border-radius: calc(var(--look-radius) / 2); padding: 0.1em 0.35em; }
+  :where(pre) { background: var(--look-surface); border-radius: var(--look-radius); padding: var(--look-space); overflow-x: auto; }
+
+  /* Cards: an <article> or <section> inside a grid, or anything with data-look="card". */
+  :where([data-look~="grid"]) { display: grid; gap: var(--look-space); grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); }
+  :where([data-look~="grid"] > *, [data-look~="card"]) {
+    background: var(--look-surface); border: 1px solid var(--look-line); border-radius: var(--look-radius);
+    padding: calc(var(--look-space) * 1.25); margin: 0;
+  }
+  :where([data-look~="grid"] > * > :first-child, [data-look~="card"] > :first-child) { margin-top: 0; }
+  :where([data-look~="grid"] > * > :last-child, [data-look~="card"] > :last-child) { margin-bottom: 0; }
+
+  /* Tables scroll inside themselves on a phone instead of widening the page. */
+  :where(table) { display: block; overflow-x: auto; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  :where(th, td) { padding: 0.6em 0.9em; text-align: start; vertical-align: top; border-bottom: 1px solid var(--look-line); }
+  :where(th) { font-size: 0.85em; font-weight: 600; color: var(--look-muted); white-space: nowrap; }
+
+  /* Buttons and form controls: 44px tall, a visible focus ring. */
+  :where(button, input, select, textarea) { font: inherit; color: inherit; }
+  :where(button, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), select, textarea) {
+    min-height: 2.75rem; padding: 0.5em 0.9em; border: 1px solid var(--look-line); border-radius: var(--look-radius);
+    background: var(--look-bg); max-width: 100%;
+  }
+  :where(button, input[type="submit"], input[type="button"]) {
+    background: var(--look-accent); border-color: transparent; color: var(--look-on-accent); font-weight: 600; cursor: pointer;
+    transition: filter var(--look-speed);
+  }
+  :where(button, input[type="submit"], input[type="button"]):where(:hover) { filter: brightness(1.08); }
+  :where(button[data-look~="quiet"]) { background: transparent; border-color: var(--look-line); color: var(--look-text); }
+  :where(button:disabled, input:disabled, select:disabled, textarea:disabled) { opacity: 0.55; cursor: not-allowed; }
+  :where(input[type="checkbox"], input[type="radio"], input[type="range"], progress, meter) { accent-color: var(--look-accent); }
+  :where(label) { display: block; font-weight: 600; margin-bottom: 0.35em; }
+  :where(:focus-visible) { outline: 2px solid var(--look-accent); outline-offset: 2px; }
+  :where([aria-invalid="true"]) { border-color: var(--look-danger); }
+
+  @media (max-width: 30rem) {
+    :where(body) { padding-top: var(--look-space); --look-scale: 1.18; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :where(*, ::before, ::after) { transition-duration: 0s !important; animation-duration: 0s !important; scroll-behavior: auto !important; }
+  }
+  @media print {
+    :where(body) { background: none; color: #000; }
+  }
+}
