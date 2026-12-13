@@ -107,6 +107,13 @@ it("deletes an expired e2e artifact together with its take-downs, and keeps ever
   const theirs = await publishAged("agent:test", 25 * 3_600_000);
   const down = async (artifactId: string, label: string, times: number) => {
     for (let i = 0; i < times; i++) {
+      // The API takes a page down once (T-0065); the rows after the first are as older data may hold them.
+      if (i > 0) {
+        await env.DB.prepare("INSERT INTO takedowns (artifact_id, created_at, created_by) VALUES (?, ?, ?)")
+          .bind(artifactId, NOW.toISOString(), label)
+          .run();
+        continue;
+      }
       const result = await takeDownArtifact({ artifactId }, { principal: { label }, store: artifactStore(env), now: NOW });
       if (!result.ok) throw new Error(result.error.message);
     }

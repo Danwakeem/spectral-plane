@@ -70,8 +70,8 @@ update   saves FILE (a regular UTF-8 file, the whole new document) as version
 restore  saves version M's content again as version N+1.
 take-down  hides the page: its link then answers exactly like one that never
          existed, for everyone. put-back undoes it, at the same link. It prints
-         the take-down's number, which put-back needs. Every run is a new
-         take-down with a new number.
+         the take-down's number, which put-back needs. A page that is already
+         down is refused (exit 1): nothing is added.
 put-back undoes take-down N. It works only while N is the page's latest take-down:
          if someone took the page down again since, nothing changes and the exit
          code is 1. Running it again with the latest number works again.
@@ -105,8 +105,8 @@ link is live, and nothing from the page. The publish key is read from
 Exit codes: 0 done, 1 refused: this request changed nothing, 2 usage error,
 4 `state wait` reached its time limit with no change, 3 the outcome of update, restore or put-back is unknown: run the same command
 again; if it is refused, run `show` to see whether the first one was saved. After
-an unknown take-down: take the page down again and use the number the new answer
-gives (the first one may or may not have been made). After an unknown image: run
+an unknown take-down: run `show`; if the page is down and the take-down is the
+latest, use its number, and if the page is not down, take it down again. After an unknown image: run
 the same command again (an unused image left behind does no harm).
 EOF
 }
@@ -260,7 +260,7 @@ unknown() {
     echo 'agent-artifact: run the same command again: sent twice, a change is recorded once. If it is refused as a conflict, run `state` to see whether the first one was written.' >&2
   elif [ "$command" = take-down ]; then
     echo "agent-artifact: the outcome is unknown: the page may have been taken down. Not retried." >&2
-    echo 'agent-artifact: take the page down again, and use the number the new answer gives. Every take-down has its own number, so do not guess one; `show` tells the latest.' >&2
+    echo 'agent-artifact: run `show`: if the page is down and its latest take-down is yours, use that number; if the page is not down, take it down again. A page that is already down is refused. Do not guess a number.' >&2
   else
     echo "agent-artifact: the outcome is unknown: the change may have been saved. Not retried." >&2
     echo 'agent-artifact: run the same command again; if it is refused, run `show` to see whether the first one was saved.' >&2

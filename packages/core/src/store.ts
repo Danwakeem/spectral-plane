@@ -66,6 +66,8 @@ export interface ArtifactState {
   currentVersion: number;
   /** Whether a link that is not revoked shows it. */
   live: boolean;
+  /** Whether a take-down by the `founder` key is still in force on the page. */
+  takenDownByFounder: boolean;
 }
 
 /** One take-down of a page (R-0005 §6.2). Its id is the receipt for putting the page back. */
@@ -252,6 +254,13 @@ export interface ArtifactStore {
   putFile(artifactId: string, version: number, html: Uint8Array): Promise<string>;
   hasFile(key: string): Promise<boolean>;
   /**
+   * Removes a file this very request wrote, after the version that was to name it was definitely refused.
+   * It removes nothing that a version or an image row names, and does not fail if the file is gone.
+   */
+  removeUnusedFile(key: string): Promise<void>;
+  /** The limits an account has of its own: null for each one it has none (the defaults then apply). */
+  limitsOf(accountId: string): Promise<{ bytes: number | null; pages: number | null; perDay: number | null }>;
+  /**
    * Adds the version and makes it current, in one transaction, only if the
    * artifact is still at baseVersion and, with a guard, within the account's limits.
    * False if it is not at baseVersion, the limit's name if one is reached: nothing was written.
@@ -270,9 +279,11 @@ export interface ArtifactStore {
   readImage(idHash: string): Promise<{ contentType: string; bytes: Uint8Array } | null>;
   /**
    * Records a new take-down and revokes every link of the artifact, in one
-   * transaction. Returns the number of the row this request itself created.
+   * transaction. Returns the number of the row this request itself created, or null, with nothing written, if
+   * the page is already down: no link of it is live, or, for `byFounder`, a take-down by the founder is in force
+   * (the founder's take-down must take force over an owner's, so a founder's is refused only for another of its own).
    */
-  takeDown(takedown: { artifactId: string; at: string; by: string }): Promise<number>;
+  takeDown(takedown: { artifactId: string; at: string; by: string; byFounder: boolean }): Promise<number | null>;
   /**
    * Puts the page back, in one transaction, exactly when `takedownId` is the
    * artifact's latest take-down, and, unless `byFounder`, the page has no take-down by the `founder` key that

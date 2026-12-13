@@ -27,7 +27,15 @@ export const NO_SUCH_LINK = "no such link";
 /** A slot name: lowercase letters, digits, `.`, `_` and `-` (R-0007 §4.1). */
 const STATE_KEY = new RegExp(`^[a-z0-9._-]{1,${MAX_STATE_KEY_LENGTH}}$`);
 
-export type ErrorCode = "unauthorized" | "invalid_request" | "too_large" | "not_found" | "conflict" | "limit_reached";
+export type ErrorCode =
+  | "unauthorized"
+  | "invalid_request"
+  | "too_large"
+  | "not_found"
+  | "conflict"
+  | "limit_reached"
+  /** A put-back refused because a take-down by the person who runs the service is in force on the page. */
+  | "taken_down_by_founder";
 export interface CapabilityError {
   code: ErrorCode;
   message: string;
@@ -169,14 +177,19 @@ function writeGuard(
   };
 }
 
-/** The refusal that names the limit reached. Nothing was stored. */
-function limitRefusal(limit: LimitName): Result<never> {
+/** A limit as a person reads it: whole megabytes, else megabytes to two places, else bytes. */
+const sizeText = (bytes: number) => (bytes >= 1_000_000 ? `${+(bytes / 1_000_000).toFixed(2)} MB` : `${bytes} bytes`);
+
+/** The refusal that names the limit reached, as this account has it. Nothing was stored. */
+async function limitRefusal(limit: LimitName, store: ArtifactStore, owner: string): Promise<Result<never>> {
   switch (limit) {
-    case "storage":
+    case "storage": {
+      const own = await store.limitsOf(owner);
       return fail(
         "limit_reached",
-        `this account has reached its limit of ${ACCOUNT_LIMITS.storageBytes / 1_000_000} MB of stored pages and images, so nothing was saved. Free space is not possible yet; ask the person who runs the service.`,
+        `this account has reached its limit of ${sizeText(own.bytes ?? ACCOUNT_LIMITS.storageBytes)} of stored pages and images, so nothing was saved. Free space is not possible yet; ask the person who runs the service.`,
       );
+    }
     case "pages":
       return fail("limit_reached", `this account has reached its limit of ${ACCOUNT_LIMITS.pages} pages, so nothing was published.`);
     case "writes":
@@ -259,7 +272,7 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
   const guard = writeGuard(ctx.principal, ctx.now, { bytes: bytes.byteLength, newPage: true, newVersion: true });
   // Before the file is written, so that a refused request leaves nothing behind; create asks again, in the write.
   const over = guard && (await ctx.store.breach(guard));
-  if (over) return limitRefusal(over);
+  if (over) return limitRefusal(over, ctx.store, guard!.owner);
 
   const artifactId = uuidv7(ctx.now);
   const linkId = newLinkId();
@@ -275,7 +288,7 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
     linkHash: await sha256Hex(linkId),
     linkId,
   }, guard ?? undefined);
-  if (refused) return limitRefusal(refused);
+  if (refused) return limitRefusal(refused, ctx.store, guard!.owner);
   return { ok: true, value: { artifactId, version: 1, viewUrl: new URL(`/a/${linkId}`, ctx.viewBase).href } };
 }
 
@@ -491,9 +504,20 @@ export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promis
     // A restore counts its version's bytes again. Asked before the file is written; addVersion asks again.
     const guard = writeGuard(ctx.principal, ctx.now, { bytes: content.bytes, newPage: false, newVersion: true });
     const over = guard && (await ctx.store.breach(guard));
-    if (over) return limitRefusal(over);
+    if (over) return limitRefusal(over, ctx.store, guard!.owner);
     // The file first, so that no row ever points at nothing. A restore shares its source's file.
-    const key = source ? source.key : await ctx.store.putFile(artifactId, base + 1, checked!.value);
+    const written = source ? null : await ctx.store.putFile(artifactId, base + 1, checked!.value);
+    const key = written ?? source!.key;
+    // A definite refusal leaves nothing behind: the file this request wrote is removed again (the store removes
+    // none that a row names). If addVersion throws, whether its rows were written is not known, so the file stays.
+    const removeOwnFile = async () => {
+      if (written === null) return;
+      try {
+        await ctx.store.removeUnusedFile(written);
+      } catch {
+        // The answer is still the refusal; a file that could not be removed is left, unnamed by any row.
+      }
+    };
     const added = await ctx.store.addVersion(
       {
         artifactId,
@@ -506,9 +530,10 @@ export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promis
       },
       guard ?? undefined,
     );
-    // Refused, the new file stays: after an unclear failure it cannot be known to be unused (§3.3).
     if (added === true) return saved();
-    if (added !== false) return limitRefusal(added);
+    // Not saved, for sure: no row names the file. A repeat of an update saved earlier has its own, earlier file.
+    await removeOwnFile();
+    if (added !== false) return limitRefusal(added, ctx.store, guard!.owner);
   }
 
   // The artifact has moved on. If it was this very request that moved it, say so again (§3.4).
@@ -534,8 +559,9 @@ async function actableState(artifactId: unknown, ctx: ReviseContext, reach = fal
 
 /**
  * Hides a page: its link then answers exactly as one that never existed (R-0005
- * §6.1). Every call is a new take-down with a new number, never a replay of an
- * earlier one, so a late duplicate errs on the side of hidden (§6.2).
+ * §6.1). A page that is already down is refused and nothing is written: the owner's take-down of it, or a
+ * second one, would only add a number that could be put back by mistake. The founder's take-down of a page
+ * its owner took down is not refused: it must take force (its own twice is).
  */
 export async function takeDownArtifact(input: unknown, ctx: ReviseContext): Promise<Result<TakenDown>> {
   if (!ctx.principal) return unauthorized();
@@ -547,14 +573,19 @@ export async function takeDownArtifact(input: unknown, ctx: ReviseContext): Prom
     artifactId,
     at: ctx.now.toISOString(),
     by: ctx.principal.label,
+    byFounder: ctx.principal.label === "founder",
   });
+  if (takedownId === null) {
+    return fail("conflict", "this page is already taken down, so nothing was changed. Run get_artifact to see its take-down.");
+  }
   return { ok: true, value: { artifactId, takedownId } };
 }
 
 /**
  * Undoes one take-down, by its number. Works exactly while that take-down is the
  * page's latest; a late or repeated request can never undo a newer one (§6.2).
- * Asking again with the latest number succeeds again.
+ * Asking again with the latest number succeeds again. Only the founder undoes a take-down by the founder
+ * that is still in force, whoever made the latest.
  */
 export async function putBackArtifact(input: unknown, ctx: ReviseContext): Promise<Result<TakenDown>> {
   if (!ctx.principal) return unauthorized();
@@ -574,10 +605,11 @@ export async function putBackArtifact(input: unknown, ctx: ReviseContext): Promi
     byFounder,
   });
   if (done) return { ok: true, value: { artifactId, takedownId } };
-  // Only to word the refusal: the write above decided. A take-down by the founder is not the owner's to undo.
-  if (!byFounder && (await ctx.store.find(artifactId, 0))?.takedown?.createdBy === "founder") {
+  // Only to word the refusal: the write above decided. A take-down by the founder is not the owner's to undo,
+  // whether or not it is the latest.
+  if (!byFounder && (await ctx.store.stateOf(artifactId))?.takenDownByFounder) {
     return fail(
-      "conflict",
+      "taken_down_by_founder",
       "this page was taken down by the person who runs the service, so only they can put it back. Nothing was changed.",
     );
   }
@@ -815,7 +847,7 @@ export async function addPreviewImage(input: unknown, ctx: PublishContext): Prom
 
   const guard = writeGuard(ctx.principal, ctx.now, { bytes: image.value.bytes.byteLength, newPage: false, newVersion: false });
   const over = guard && (await ctx.store.breach(guard));
-  if (over) return limitRefusal(over);
+  if (over) return limitRefusal(over, ctx.store, guard!.owner);
 
   const imageId = newLinkId();
   const refused = await ctx.store.addImage({
@@ -826,7 +858,7 @@ export async function addPreviewImage(input: unknown, ctx: PublishContext): Prom
     createdAt: ctx.now.toISOString(),
     createdBy: ctx.principal.label,
   }, guard ?? undefined);
-  if (refused) return limitRefusal(refused);
+  if (refused) return limitRefusal(refused, ctx.store, guard!.owner);
   return { ok: true, value: { imageUrl: new URL(`/i/${imageId}`, ctx.viewBase).href } };
 }
 

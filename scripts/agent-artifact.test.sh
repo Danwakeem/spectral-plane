@@ -545,10 +545,9 @@ for text in "bad key $KEY" "starts ${KEY:0:16}..." "Basic $BASE64"; do
   says "take-down: withheld '${text:0:16}'" 1 "agent-artifact: not taken down (HTTP 401): unauthorized: (message withheld: it resembles the key)"
 done
 
-# unknown outcomes. A take-down is never retried, and its advice is to take the page down
-# again and use the new number; a put-back is safe to repeat. Never a body, never a success.
+# unknown outcomes. A take-down is never retried, and its advice is to run show first; a put-back is safe to repeat. Never a body, never a success.
 down_unknown() {
-  assert_run "$1" 3 "take the page down again, and use the number the new answer gives"
+  assert_run "$1" 3 'if the page is down and its latest take-down is yours, use that number'
   sent_once "$1"
   no_stdout "$1"
   if [[ $out != *"run the same command again"* ]]; then ok; else bad "$1: advised the same command again: $out"; fi

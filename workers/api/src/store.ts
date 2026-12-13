@@ -208,12 +208,13 @@ export function artifactStore(env: Env): ArtifactStore {
     async stateOf(artifactId) {
       const row = await env.DB.prepare(
         `SELECT a.created_by AS createdBy, a.owner, a.current_version AS currentVersion,
-                EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AS live
+                EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AS live,
+                EXISTS (SELECT 1 FROM takedowns f WHERE f.artifact_id = a.id AND f.created_by = 'founder' AND f.undone_at IS NULL) AS founderDown
            FROM artifacts a WHERE a.id = ?`,
       )
         .bind(artifactId)
-        .first<{ createdBy: string; owner: string | null; currentVersion: number; live: number }>();
-      return row && { ...row, live: row.live === 1 };
+        .first<{ createdBy: string; owner: string | null; currentVersion: number; live: number; founderDown: number }>();
+      return row && { createdBy: row.createdBy, owner: row.owner, currentVersion: row.currentVersion, live: row.live === 1, takenDownByFounder: row.founderDown === 1 };
     },
 
     versionOf,
@@ -326,6 +327,25 @@ export function artifactStore(env: Env): ArtifactStore {
       return (await env.ARTIFACTS.head(key)) !== null;
     },
 
+    async removeUnusedFile(key) {
+      // Never a file a row names, whatever the caller believes: a restore shares its source's file.
+      const named = await env.DB.prepare(
+        `SELECT (SELECT COUNT(*) FROM versions WHERE r2_key = ?1) + (SELECT COUNT(*) FROM images WHERE r2_key = ?1) AS n`,
+      )
+        .bind(key)
+        .first<{ n: number }>();
+      if (named?.n === 0) await env.ARTIFACTS.delete(key);
+    },
+
+    async limitsOf(accountId) {
+      const row = await env.DB.prepare(
+        "SELECT limit_bytes AS bytes, limit_pages AS pages, limit_per_day AS perDay FROM accounts WHERE id = ?",
+      )
+        .bind(accountId)
+        .first<{ bytes: number | null; pages: number | null; perDay: number | null }>();
+      return row ?? { bytes: null, pages: null, perDay: null };
+    },
+
     async addVersion(v, guard) {
       // Every statement repeats the condition: one that matches nothing does not fail the batch. The
       // limits are asked in the version's own statement; the artifact moves on only if that one wrote.
@@ -410,15 +430,27 @@ export function artifactStore(env: Env): ArtifactStore {
       return new Uint8Array(await object.arrayBuffer());
     },
 
-    async takeDown({ artifactId, at, by }) {
+    async takeDown({ artifactId, at, by, byFounder }) {
+      // One transaction. The row is written only if the page is not already down: for anyone but the founder, a
+      // link of it is live; for the founder, no take-down of its own is in force (so its take-down takes force
+      // over an owner's). The links are revoked only if this request's row was written.
       const [inserted] = await env.DB.batch<{ id: number }>([
-        env.DB.prepare("INSERT INTO takedowns (artifact_id, created_at, created_by) VALUES (?1, ?2, ?3) RETURNING id").bind(
-          artifactId,
-          at,
-          by,
-        ),
-        env.DB.prepare("UPDATE links SET revoked_at = ?2 WHERE artifact_id = ?1").bind(artifactId, at),
+        env.DB.prepare(
+          `INSERT INTO takedowns (artifact_id, created_at, created_by)
+           SELECT ?1, ?2, ?3
+            WHERE CASE WHEN ?4 = 1
+                       THEN NOT EXISTS (SELECT 1 FROM takedowns f WHERE f.artifact_id = ?1 AND f.created_by = 'founder' AND f.undone_at IS NULL)
+                       ELSE EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = ?1 AND l.revoked_at IS NULL) END
+           RETURNING id`,
+        ).bind(artifactId, at, by, byFounder ? 1 : 0),
+        env.DB.prepare(
+          `UPDATE links SET revoked_at = ?2
+            WHERE artifact_id = ?1
+              AND EXISTS (SELECT 1 FROM takedowns t WHERE t.artifact_id = ?1 AND t.created_at = ?2 AND t.created_by = ?3
+                             AND t.id = (SELECT MAX(id) FROM takedowns WHERE artifact_id = ?1))`,
+        ).bind(artifactId, at, by),
       ]);
+      if (inserted!.results.length === 0) return null;
       // The row this very statement created. Never a later SELECT MAX(id): another
       // take-down may have come in between (R-0005 §6.2).
       const id = inserted!.results[0]?.id;
