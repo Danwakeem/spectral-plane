@@ -1,21 +1,25 @@
 // What both adapters need to call the core. No validation or authorization rules here.
 import { authenticate, type PublishContext } from "@spectral/core";
 import type { Env } from "./env";
+import { tokenLookup } from "./oauth";
 import { artifactStore } from "./store";
 
 // Worst-case JSON escaping is six bytes per html byte; anything larger cannot be valid.
 export const MAX_BODY_BYTES = 6 * 1_048_576 + 65_536;
 
 /**
- * The caller named by the bearer publish key, or null.
+ * The caller named by the bearer publish key, or by an OAuth access token where one is accepted (R-0011: /mcp on the
+ * app's host, flag on), or null.
  * A request made by a web page is a request with no key (R-0003 §1.5): the network may add a
  * key to anything a session's browser sends, and a page cannot set or remove these two headers.
  * curl, Node and MCP clients send neither.
  */
-export function principalOf(request: Request, env: Env) {
-  if (request.headers.has("origin") || request.headers.has("sec-fetch-site")) return Promise.resolve(null);
+export async function principalOf(request: Request, env: Env) {
+  if (request.headers.has("origin") || request.headers.has("sec-fetch-site")) return null;
   const key = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1] ?? null;
-  return authenticate(key, env, (fingerprint) => artifactStore(env).findAccountKey(fingerprint));
+  // No key has a colon, so only a value with one asks where tokens are accepted (and what the flag says).
+  const tokens = key?.includes(":") ? await tokenLookup(request, env) : undefined;
+  return authenticate(key, env, (fingerprint) => artifactStore(env).findAccountKey(fingerprint), tokens);
 }
 
 export async function context(request: Request, env: Env): Promise<PublishContext> {

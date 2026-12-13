@@ -1,7 +1,7 @@
 ---
 id: T-0070
 title: OAuth for connectors, the resource side behind a flag that is off (R-0011 task 2)
-status: ready
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

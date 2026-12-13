@@ -21,6 +21,8 @@ export interface Env {
   /** For tests only: stand-ins for https://github.com and https://api.github.com. Never set in production. */
   GITHUB_WEB_URL?: string;
   GITHUB_API_URL?: string;
+  /** The library's KV namespace for grants and tokens (R-0011). Read only while `spectral-oauth-connectors` is on. */
+  OAUTH_KV?: KVNamespace;
   /** Which deployed version is running; /healthz reports its id. */
   CF_VERSION_METADATA?: WorkerVersionMetadata;
 }

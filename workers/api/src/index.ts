@@ -1,7 +1,11 @@
 // First, before anything else loads: see packages/core/src/log-guard.ts.
 import "@spectral/core/log-guard";
 import { logEvent } from "@spectral/core/log";
-import { handleApp, isApiPath, isAppHost } from "./app";
+import { handleApp, isApiPath } from "./app";
+import { principalOf } from "./context";
+import { isOauthEnabled } from "./flags";
+import { isAppHost } from "./host";
+import { challengeIfNeeded, handleOAuth, isOauthPath } from "./oauth";
 import { deleteExpiredE2e } from "./cleanup";
 import type { Env } from "./env";
 import { handleHttp, json } from "./http";
@@ -10,9 +14,18 @@ import { handleMcp } from "./mcp";
 export { ViewResolver } from "./view";
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx?: ExecutionContext) {
     try {
       const { pathname } = new URL(request.url);
+      if (isAppHost(request, env)) {
+        // R-0011, behind the flag spectral-oauth-connectors: the authorization server's endpoints, and the 401 that
+        // tells a connector where to start. Flag off: neither exists, and these paths are unknown routes below.
+        if (isOauthPath(pathname) && (await isOauthEnabled(env))) return await handleOAuth(request, env, ctx);
+        if (pathname === "/mcp") {
+          const refused = await challengeIfNeeded(env, (await principalOf(request, env)) !== null);
+          if (refused) return refused;
+        }
+      }
       // On the app's host everything but the API's own paths is a page of the app, even an unknown one. On any
       // other host the app's paths are unknown routes, answered by the API as before.
       if (isAppHost(request, env) && !isApiPath(pathname)) return await handleApp(request, env);

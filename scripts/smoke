@@ -1117,4 +1117,83 @@ else
   echo "smoke: ok: app sign-in: GitHub with our client id and callback, a state in a __Host- cookie, no session"
 fi
 
+# --- OAuth for connectors, at the app (R-0011 §8, T-0070): no key, except for the last step ---
+# Behind the flag spectral-oauth-connectors. Whether it is on is read from the address a connector reads first: the
+# authorization-server metadata is a JSON document with it on, and an unknown page with it off. Off, the app answers
+# as it did before (unknown routes, and /mcp as for any keyless caller), and that is what is checked. A request here
+# never sets a cookie, whatever the flag says.
+oauth_metadata=$app_origin/.well-known/oauth-protected-resource/mcp
+
+# app_api LABEL KEY(yes|no) PATH [curl args...]: to the app's API paths. Only the key step sends the key.
+app_api() {
+  local label=$1 auth=$2 path=$3 args=()
+  shift 3
+  [ -z "$app_host" ] || args=(-H "Host: $app_host")
+  [ "$auth" = no ] || args+=(-H "@$tmp/auth")
+  fetch "$label" "$app" "$path" ${args[@]+"${args[@]}"} "$@"
+  [ "$status" != none ] || die "$label: request failed"
+}
+
+app_api "app oauth metadata" no /.well-known/oauth-authorization-server
+case $status in
+  200) oauth=on ;;
+  404) oauth=off ;;
+  *) die "app oauth metadata: status $status, want 200 (on) or 404 (off)" ;;
+esac
+
+if [ "$oauth" = off ]; then
+  # Off: three paths and /authorize are unknown routes of the app, and /mcp is as it was for a caller with no
+  # credential or a value that is no key.
+  for path in /.well-known/oauth-authorization-server /.well-known/oauth-protected-resource/mcp /authorize; do
+    app_api "app oauth off: $path" no "$path"
+    want "app oauth off: $path" 404
+    app_headers_are "app oauth off: $path"
+  done
+  app_api "app oauth off: token endpoint" no /oauth/token -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data 'grant_type=authorization_code'
+  want "app oauth off: token endpoint" 404
+  app_headers_are "app oauth off: token endpoint"
+  for bearer in none x:y:z; do
+    args=()
+    [ "$bearer" = none ] || args=(-H "Authorization: Bearer $bearer")
+    app_api "app oauth off: /mcp with $bearer" no /mcp "${mcp[@]}" ${args[@]+"${args[@]}"} --data "$mcp_publish"
+    want "app oauth off: /mcp with $bearer" 200
+    mcp_body
+    check "app oauth off: /mcp with $bearer is refused as before" '.result.isError == true and .result.structuredContent.error.code == "unauthorized"' "$tmp/mcp"
+    ! grep -qi '^www-authenticate:' "$tmp/headers" || die "app oauth off: /mcp with $bearer: carries a challenge"
+  done
+  echo "smoke: oauth: OFF, the app answers as before; the sign-in steps are not checked"
+else
+  # On: the steps of R-0011 §8 that need no sign-in.
+  challenge="www-authenticate: Bearer resource_metadata=\"$oauth_metadata\""
+  for bearer in none x:y:z; do
+    args=()
+    [ "$bearer" = none ] || args=(-H "Authorization: Bearer $bearer")
+    app_api "app oauth: /mcp with $bearer" no /mcp "${mcp[@]}" ${args[@]+"${args[@]}"} --data "$mcp_publish"
+    want "app oauth: /mcp with $bearer" 401
+    header_is "app oauth: /mcp with $bearer" "$challenge"
+  done
+  echo "smoke: ok: oauth: /mcp with no credential or a value that is no key: 401 with the metadata address"
+
+  app_api "app oauth: resource metadata" no /.well-known/oauth-protected-resource/mcp
+  want "app oauth: resource metadata" 200
+  check "oauth: resource metadata names /mcp and our issuer first" ".resource == \"$app_origin/mcp\" and .authorization_servers[0] == \"$app_origin\""
+
+  app_api "app oauth: server metadata" no /.well-known/oauth-authorization-server
+  want "app oauth: server metadata" 200
+  check "oauth: server metadata: S256, client metadata documents, no registration endpoint" \
+    ".issuer == \"$app_origin\" and (.code_challenge_methods_supported | index(\"S256\")) and .client_id_metadata_document_supported == true and (.token_endpoint_auth_methods_supported | index(\"none\")) and has(\"registration_endpoint\") == false"
+
+  app_api "app oauth: token endpoint" no /oauth/token -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data 'grant_type=authorization_code&code=smoke&client_id=smoke'
+  [ "$status" -ge 400 ] && [ "$status" -lt 500 ] || die "app oauth: token endpoint: status $status, want an OAuth error"
+  check "oauth: token endpoint: an OAuth error and nothing else" 'keys == ["error", "error_description"]'
+fi
+
+# The key still works at /mcp on the app's host, whatever the flag says (keys are unchanged there).
+app_api "app MCP publish with the key" yes /mcp "${mcp[@]}" --data "$mcp_publish"
+want "app MCP publish with the key" 200
+mcp_body
+published "$view_origin" "$mcp_result" "$tmp/mcp" || die "app MCP publish with the key: unexpected response body"
+! grep -qi '^www-authenticate:' "$tmp/headers" || die "app MCP publish with the key: carries a challenge"
+echo "smoke: ok: app MCP publish with the key"
+
 echo "smoke: PASS"

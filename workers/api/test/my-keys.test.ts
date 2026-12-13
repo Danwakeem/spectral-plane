@@ -17,7 +17,8 @@ beforeEach(async () => {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
     const body = JSON.parse(init!.body as string);
     return Response.json({
-      flags: Object.fromEntries(body.flag_keys_to_evaluate.map((k: string) => [k, { enabled: true }])),
+      // Every flag but OAuth for connectors: with that on, a refused key at the app's /mcp is a 401 (oauth.test.ts).
+      flags: Object.fromEntries(body.flag_keys_to_evaluate.map((k: string) => [k, { enabled: k !== "spectral-oauth-connectors" }])),
       errorsWhileComputingFlags: false,
     });
   });

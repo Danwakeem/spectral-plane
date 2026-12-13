@@ -94,7 +94,7 @@ export async function startWorkers({
   let output = "";
   // Asset settings come from the real config, so a changed one changes the tests.
   const { assets, vars: viewVars } = JSON.parse(await readFile(`${ROOT}workers/view/wrangler.jsonc`, "utf8"));
-  const { vars: apiVars } = JSON.parse(await readFile(`${ROOT}workers/api/wrangler.jsonc`, "utf8"));
+  const { vars: apiVars, compatibility_flags: apiFlags = [] } = JSON.parse(await readFile(`${ROOT}workers/api/wrangler.jsonc`, "utf8"));
   // `production`: the origins the deployed configs name, so that the links and the
   // CSP are the ones prod serves. Otherwise a local one, that no test depends on.
   const viewBase = production ? apiVars.VIEW_BASE : VIEW_ORIGIN;
@@ -112,8 +112,11 @@ export async function startWorkers({
           name: "spectral-api",
           script: apiScript ?? (await bundle("api", entries.api)),
           unsafeDirectSockets: [{ port: 0 }],
+          // The flags the real config names (OAuth's client metadata documents need global_fetch_strictly_public).
+          compatibilityFlags: apiFlags,
           d1Databases: ["DB"],
           r2Buckets: ["ARTIFACTS"],
+          kvNamespaces: ["OAUTH_KV"],
           bindings: {
             PUBLISH_KEY_HASHES: JSON.stringify({
               e2e: createHash("sha256").update(KEY).digest("hex"),
