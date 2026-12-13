@@ -298,6 +298,15 @@ export function artifactStore(env: Env): ArtifactStore {
       await env.DB.prepare("DELETE FROM sessions WHERE fingerprint = ?").bind(fingerprint).run();
     },
 
+    async listAccountKeys(accountId) {
+      const rows = await env.DB.prepare(
+        "SELECT id, name, created_at, revoked_at FROM account_keys WHERE account_id = ? ORDER BY created_at DESC, id LIMIT 100",
+      )
+        .bind(accountId)
+        .all<{ id: string; name: string; created_at: string; revoked_at: string | null }>();
+      return rows.results.map((r) => ({ keyId: r.id, name: r.name, createdAt: r.created_at, revokedAt: r.revoked_at }));
+    },
+
     async revokeAccountKey(k) {
       const key = await env.DB.prepare("SELECT 1 AS found FROM account_keys WHERE id = ? AND account_id = ?")
         .bind(k.keyId, k.accountId)
@@ -432,14 +441,15 @@ export function artifactStore(env: Env): ArtifactStore {
 
     async takeDown({ artifactId, at, by, byFounder }) {
       // One transaction. The row is written only if the page is not already down: for anyone but the founder, a
-      // link of it is live; for the founder, no take-down of its own is in force (so its take-down takes force
-      // over an owner's). The links are revoked only if this request's row was written.
+      // link of it is live; for the founder, no take-down of its own is in force or a link is live (so its
+      // take-down takes force over an owner's, and a refusal always means the page is not served). The links are revoked only if this request's row was written.
       const [inserted] = await env.DB.batch<{ id: number }>([
         env.DB.prepare(
           `INSERT INTO takedowns (artifact_id, created_at, created_by)
            SELECT ?1, ?2, ?3
             WHERE CASE WHEN ?4 = 1
-                       THEN NOT EXISTS (SELECT 1 FROM takedowns f WHERE f.artifact_id = ?1 AND f.created_by = 'founder' AND f.undone_at IS NULL)
+                       THEN (NOT EXISTS (SELECT 1 FROM takedowns f WHERE f.artifact_id = ?1 AND f.created_by = 'founder' AND f.undone_at IS NULL)
+                             OR EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = ?1 AND l.revoked_at IS NULL))
                        ELSE EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = ?1 AND l.revoked_at IS NULL) END
            RETURNING id`,
         ).bind(artifactId, at, by, byFounder ? 1 : 0),

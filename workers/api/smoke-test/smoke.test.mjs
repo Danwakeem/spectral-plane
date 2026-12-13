@@ -201,6 +201,7 @@ describe("scripts/smoke", () => {
       "smoke: ok: app home: 200, header set, no cookie, a sign-in link",
       "smoke: ok: app pages without a session: redirected to the home page, header set, no cookie",
       "smoke: ok: app take-down without a session: refused, header set, no cookie",
+      "smoke: ok: app keys without a session: redirected home; making a key refused, header set, no cookie",
       "smoke: ok: app sign-in: GitHub with our client id and callback, a state in a __Host- cookie, no session",
       "smoke: PASS",
     ]) {
@@ -228,6 +229,9 @@ describe("scripts/smoke", () => {
     ["an app /pages that shows without a session", (r, q) => onApp(q) && q.url === "/pages" && Object.assign(r, { status: 200 }), "app pages without a session: status 200"],
     ["an app /pages that redirects elsewhere", (r, q) => onApp(q) && q.url === "/pages" && (r.headers.location = "https://evil.example/"), "app pages without a session: header location is missing or differs"],
     ["an app take-down that works without a session", (r, q) => onApp(q) && q.url === "/pages/take-down" && Object.assign(r, { status: 303, headers: { ...r.headers, location: "/pages?done=down" } }), "app take-down without a session: status 303"],
+    ["an app /keys that shows without a session", (r, q) => onApp(q) && q.url === "/keys" && q.method === "GET" && Object.assign(r, { status: 200 }), "app keys without a session: status 200"],
+    ["an app key made without a session", (r, q) => onApp(q) && q.url === "/keys" && q.method === "POST" && Object.assign(r, { status: 200, body: "<pre>key</pre>" }), "app make a key without a session: status 200"],
+    ["an app key refusal that sets a cookie", (r, q) => onApp(q) && q.url === "/keys" && q.method === "POST" && (r.headers["set-cookie"] = "__Host-session=x; Path=/"), "app make a key without a session: sets a cookie"],
     ["a sign-in for another client id", (r, q) => onApp(q) && q.url === "/auth/github" && (r.headers.location = r.headers.location.replace("Ov23livGiGF5NZepztQF", "Ov23other")), "app sign-in: the address GitHub is sent to is not ours"],
     ["a sign-in with a scope", (r, q) => onApp(q) && q.url === "/auth/github" && (r.headers.location += "&scope=repo"), "app sign-in: the address GitHub is sent to is not ours"],
     ["a sign-in with another callback", (r, q) => onApp(q) && q.url === "/auth/github" && (r.headers.location = r.headers.location.replace("app.speck.page", "evil.example")), "app sign-in: the address GitHub is sent to is not ours"],

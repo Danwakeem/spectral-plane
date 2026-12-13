@@ -926,6 +926,23 @@ export async function createAccount(input: unknown, ctx: ReviseContext): Promise
   return { ok: true, value: issued };
 }
 
+/** The one place a key is made: name checked, the limit of live keys enforced by the store's single statement. */
+async function issueKey(accountId: string, name: string, ctx: Pick<ReviseContext, "store" | "now">): Promise<Result<IssuedKey>> {
+  const issued = { accountId, keyId: crypto.randomUUID(), key: newAccountKey() };
+  const outcome = await ctx.store.addAccountKey({
+    ...issued,
+    fingerprint: await sha256Hex(issued.key),
+    name,
+    at: ctx.now.toISOString(),
+    maxLive: MAX_ACCOUNT_KEYS,
+  });
+  if (outcome === "no_account") return fail("not_found", "no such account");
+  if (outcome === "full") {
+    return fail("conflict", `the account already has ${MAX_ACCOUNT_KEYS} keys in use; revoke one first`);
+  }
+  return { ok: true, value: issued };
+}
+
 /** Makes another key for an account, up to MAX_ACCOUNT_KEYS live ones. */
 export async function createAccountKey(input: unknown, ctx: ReviseContext): Promise<Result<IssuedKey>> {
   if (!isFounder(ctx)) return noSuchRoute();
@@ -935,19 +952,7 @@ export async function createAccountKey(input: unknown, ctx: ReviseContext): Prom
   }
   const name = keyName(input);
   if (!name.ok) return name;
-  const issued = { accountId, keyId: crypto.randomUUID(), key: newAccountKey() };
-  const outcome = await ctx.store.addAccountKey({
-    ...issued,
-    fingerprint: await sha256Hex(issued.key),
-    name: name.value,
-    at: ctx.now.toISOString(),
-    maxLive: MAX_ACCOUNT_KEYS,
-  });
-  if (outcome === "no_account") return fail("not_found", "no such account");
-  if (outcome === "full") {
-    return fail("conflict", `the account already has ${MAX_ACCOUNT_KEYS} keys in use; revoke one first`);
-  }
-  return { ok: true, value: issued };
+  return issueKey(accountId, name.value, ctx);
 }
 
 /** Revokes one key of an account: its next request is refused. Revoking again is fine. */
@@ -1147,4 +1152,49 @@ export async function putBackMyPage(input: unknown, ctx: PersonContext): Promise
     { artifactId: field(input, "artifactId"), takedownId },
     { principal: person.value.principal, store: ctx.store, now: ctx.now },
   );
+}
+
+// A person's own keys (R-0010 §3 steps 4 to 8, §6.1, T-0066): the signed-in person makes, lists and revokes the keys
+// of their own account, sharing the rules of the founder's capabilities above. The account is always the session's;
+// no input names one. A key is shown once, in the answer to making it, and is stored only as its SHA-256.
+export interface MyKey {
+  keyId: string;
+  /** Written by the person: untrusted text, a page must escape it. */
+  name: string;
+  createdAt: string;
+  inUse: boolean;
+}
+export interface MyKeys {
+  keys: MyKey[];
+  inUse: number;
+  /** How many keys may be in use at once. */
+  max: number;
+}
+
+/** The signed-in person's keys, newest first: name, when made, in use or revoked. Never the key or its fingerprint. */
+export async function listMyKeys(input: unknown, ctx: PersonContext): Promise<Result<MyKeys>> {
+  const person = await personOf(input, ctx, false);
+  if (!person.ok) return person;
+  const rows = await ctx.store.listAccountKeys(person.value.session.accountId);
+  const keys = rows.map((row): MyKey => ({ keyId: row.keyId, name: row.name, createdAt: row.createdAt, inUse: row.revokedAt === null }));
+  return { ok: true, value: { keys, inUse: keys.filter((k) => k.inUse).length, max: MAX_ACCOUNT_KEYS } };
+}
+
+/** Makes a key for the signed-in person's own account. The key is in the answer and nowhere else. */
+export async function makeMyKey(input: unknown, ctx: PersonContext): Promise<Result<IssuedKey>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const name = keyName(input);
+  if (!name.ok) return name;
+  return issueKey(person.value.session.accountId, name.value, ctx);
+}
+
+/** Revokes one key of the signed-in person's own account. Another account's key, or a made-up id, is "no such key". */
+export async function revokeMyKey(input: unknown, ctx: PersonContext): Promise<Result<{ keyId: string; revoked: true }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const keyId = field(input, "keyId");
+  if (typeof keyId !== "string" || !ACCOUNT_ID.test(keyId)) return fail("not_found", "no such key");
+  const found = await ctx.store.revokeAccountKey({ accountId: person.value.session.accountId, keyId, at: ctx.now.toISOString() });
+  return found ? { ok: true, value: { keyId, revoked: true } } : fail("not_found", "no such key");
 }

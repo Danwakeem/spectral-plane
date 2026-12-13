@@ -98,7 +98,7 @@ const latestTakedown = async (artifactId: string) =>
 describe("the list", () => {
   it("shows an empty sentence, then the person's pages newest first with title, dates, versions and state", async () => {
     const a = await person();
-    expect(await listing(a)).toContain("You have no pages here yet");
+    expect(await listing(a)).toContain("Connect an agent to publish your first page");
     const first = await publish("first page", a.key);
     const second = await publish("second page", a.key);
     expect((await post(`/v1/artifacts/${second.artifactId}/versions`, { baseVersion: 1, ...page("second page v2") }, a.key)).status).toBe(201);
@@ -453,8 +453,11 @@ describe("what an agent wrote cannot inject markup or forge a link", () => {
     expect(body).not.toMatch(/<script|<img|<b>|<a href="https:\/\/evil/);
     // The only tags in the page are ours.
     const tags = new Set([...body.matchAll(/<\/?([a-z0-9]+)/g)].map((m) => m[1]));
-    expect([...tags].sort()).toEqual(["a", "body", "button", "div", "form", "h1", "h2", "html", "input", "main", "p", "strong"]);
-    const links = [...body.matchAll(/<a [^>]*href="([^"]*)"/g)].map((m) => m[1]!);
+    expect([...tags].sort()).toEqual(["a", "body", "button", "div", "form", "h1", "h2", "html", "input", "main", "nav", "p", "strong"]);
+    const all = [...body.matchAll(/<a [^>]*href="([^"]*)"/g)].map((m) => m[1]!);
+    // The header's two fixed links come first (T-0066); every other link is one of the pages' and is checked as before.
+    expect(all.slice(0, 2)).toEqual(["/pages", "/keys"]);
+    const links = all.slice(2);
     expect(links).toHaveLength(evil.length);
     for (const href of links) expect(href).toMatch(/^https:\/\/speck\.page\/a\/[0-9a-z]{26}$/);
     const actions = [...body.matchAll(/<form [^>]*action="([^"]*)"/g)].map((m) => m[1]);
