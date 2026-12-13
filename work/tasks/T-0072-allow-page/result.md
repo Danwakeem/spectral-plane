@@ -66,3 +66,9 @@ For the executive and the founder, before `spectral-oauth-connectors` is turned 
 5. **What was never proven against the real clients:** that Claude's apps send `resource` and use the client metadata document for a custom connector; that the in-app browser keeps the `__Host-authorize` cookie through GitHub's sign-in and the Strict cookie across the hop; that `claude.ai`'s redirect address is accepted. If the Allow page loops or shows our error page, the flag can be turned off at once and keys are unaffected.
 6. **Residual risk, accepted:** about 1,000 signed-in loads of the Allow page in a day stop OAuth until 00:00 UTC on the Free plan (the page and README say it). Nothing but OAuth uses KV, so keys, sessions, take-down and the viewer are unaffected.
 7. **No new charge, no new permission, no new resource.** The KV namespace and the compatibility flag came with T-0070.
+
+## After the merge (added by the executive, 2026-12-13)
+- Deploy 49150669271 of `5e8975d` succeeded; the smoke printed "oauth: OFF, the app answers as before" and PASS.
+- T-0073 (#113, `d7c3226`) closed review suggestion 1 before the flag went on: a failed `/authorize` request is always our error page. Its deploy 49151724623 succeeded with the same smoke lines.
+- The flag `spectral-oauth-connectors` was created in PostHog (id 1227222) at 2026-12-13 19:23 UTC, active, one condition at 100%. It did not exist before, so that is when OAuth came on in production.
+- A cloud session cannot reach `app.speck.page`, so the first production check with the flag on is the smoke of the deploy that carries this note (R-0011 §8 steps 1 to 7). The founder's try (criterion 5) is still open.
