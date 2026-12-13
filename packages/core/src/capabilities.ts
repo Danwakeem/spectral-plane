@@ -765,7 +765,7 @@ const newAccountKey = () => newLinkId() + newLinkId();
 
 function keyName(input: unknown): Result<string> {
   const name = field(input, "name") ?? "key";
-  if (typeof name !== "string" || name.length < 1 || name.length > MAX_KEY_NAME || /[^\x20-\x7e]/.test(name)) {
+  if (typeof name !== "string" || name.length < 1 || name.length > MAX_KEY_NAME || /[^ -~]/.test(name)) {
     return fail("invalid_request", `name must be 1 to ${MAX_KEY_NAME} printable ASCII characters`);
   }
   return { ok: true, value: name };
