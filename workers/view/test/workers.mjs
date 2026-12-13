@@ -84,6 +84,8 @@ export async function startWorkers({
   apiScript,
   entries = {},
   production = false,
+  /** False: the Worker has no GitHub client secret, so sign-in answers "not set up". */
+  signIn = true,
   persist,
   migrate = true,
   viewPort = 0,
@@ -119,6 +121,11 @@ export async function startWorkers({
               founder: createHash("sha256").update(FOUNDER_KEY).digest("hex"),
             }),
             VIEW_BASE: viewBase,
+            // The app's own host, as deployed: a test reaches it by sending that Host header.
+            APP_ORIGIN: apiVars.APP_ORIGIN,
+            GITHUB_CLIENT_ID: apiVars.GITHUB_CLIENT_ID,
+            HOUSE_GITHUB_ID: apiVars.HOUSE_GITHUB_ID,
+            ...(signIn && { GITHUB_CLIENT_SECRET: "smoke-test-client-secret" }),
             POSTHOG_PROJECT_TOKEN: "phc_test",
             CF_VERSION_METADATA: { id: VERSION, tag: "", timestamp: "2026-01-01T00:00:00.000Z" },
           },

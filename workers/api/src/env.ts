@@ -10,6 +10,17 @@ export interface Env {
   VIEW_BASE: string;
   /** PostHog's public project token (public by design). Unset: every flag is off. */
   POSTHOG_PROJECT_TOKEN?: string;
+  /** The app's origin, https://app.speck.page: the host the sign-in pages answer on. Unset: there are none. */
+  APP_ORIGIN?: string;
+  /** The OAuth App's client id (public by design). */
+  GITHUB_CLIENT_ID?: string;
+  /** Worker secret: the OAuth App's client secret. Unset: sign-in answers "not set up". */
+  GITHUB_CLIENT_SECRET?: string;
+  /** GitHub's number for the founder (public). Names the house account; see workers/api/README.md. */
+  HOUSE_GITHUB_ID?: string;
+  /** For tests only: stand-ins for https://github.com and https://api.github.com. Never set in production. */
+  GITHUB_WEB_URL?: string;
+  GITHUB_API_URL?: string;
   /** Which deployed version is running; /healthz reports its id. */
   CF_VERSION_METADATA?: WorkerVersionMetadata;
 }

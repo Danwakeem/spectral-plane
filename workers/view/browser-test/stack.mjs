@@ -34,8 +34,10 @@ async function migrate(state) {
 /**
  * `entries`: another entry script per Worker, as a path from this directory.
  * `artifactOrigin`: the origin the viewer's CSP names, if not its own (a proxy).
+ * `github`: the address of a stand-in for GitHub (T-0063). The app is then reached as `app`, at `localhost` on the
+ * API's port: a different site from the 127.0.0.1 stand-in, as GitHub is from the app.
  */
-export async function startStack({ entries = {}, artifactOrigin } = {}) {
+export async function startStack({ entries = {}, artifactOrigin, github } = {}) {
   const script = (entry) => (entry ? [fileURLToPath(new URL(entry, import.meta.url))] : []);
   const dir = await mkdtemp(`${tmpdir()}/view-browser.`);
   await mkdir(`${dir}/home`);
@@ -93,12 +95,21 @@ export async function startStack({ entries = {}, artifactOrigin } = {}) {
     const [apiPort, viewPort] = [await freePort(), await freePort()];
     const api = `http://127.0.0.1:${apiPort}`;
     const view = `http://127.0.0.1:${viewPort}`;
+    const app = `http://localhost:${apiPort}`;
     await dev("dev", apiPort, [
       ...script(entries.api),
       "--persist-to", state,
       "--var", `PUBLISH_KEY_HASHES:${JSON.stringify({ "agent:browser": createHash("sha256").update(KEY).digest("hex") })}`,
       "--var", "POSTHOG_PROJECT_TOKEN:",
       "--var", `VIEW_BASE:${view}`,
+      ...(github
+        ? [
+            "--var", `APP_ORIGIN:${app}`,
+            "--var", "GITHUB_CLIENT_SECRET:browser-test-client-secret",
+            "--var", `GITHUB_WEB_URL:${github}`,
+            "--var", `GITHUB_API_URL:${github}`,
+          ]
+        : []),
     ]);
     await ready(`${api}/healthz`, (r) => r.ok);
     // The viewer stores nothing, but its dev server still opens local storage: one
@@ -122,7 +133,7 @@ export async function startStack({ entries = {}, artifactOrigin } = {}) {
       return (await response.json()).viewUrl;
     }
 
-    return { api, view, publish, logs, stop };
+    return { api, app, view, publish, logs, stop };
   } catch (error) {
     await stop();
     throw error;

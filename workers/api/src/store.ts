@@ -217,12 +217,49 @@ export function artifactStore(env: Env): ArtifactStore {
     },
 
     async setSuspended({ accountId, at }) {
-      const result = await env.DB.prepare(
-        "UPDATE accounts SET suspended_at = CASE WHEN ?2 IS NULL THEN NULL ELSE COALESCE(suspended_at, ?2) END WHERE id = ?1",
+      const statements = [
+        env.DB.prepare(
+          "UPDATE accounts SET suspended_at = CASE WHEN ?2 IS NULL THEN NULL ELSE COALESCE(suspended_at, ?2) END WHERE id = ?1",
+        ).bind(accountId, at),
+      ];
+      // Suspending ends the account's sessions for good: restoring does not bring them back (T-0063).
+      if (at !== null) statements.push(env.DB.prepare("DELETE FROM sessions WHERE account_id = ?").bind(accountId));
+      const [result] = await env.DB.batch(statements);
+      return result!.meta.changes === 1;
+    },
+
+    async signIn(p) {
+      const [, , , found] = await env.DB.batch([
+        // Keyed by GitHub's number; the user name is only what the account is called now.
+        env.DB.prepare(
+          `INSERT INTO accounts (id, created_at, github_id, github_login) VALUES (?1, ?2, ?3, ?4)
+           ON CONFLICT (github_id) DO UPDATE SET github_login = excluded.github_login`,
+        ).bind(p.accountId, p.at, p.githubId, p.login),
+        env.DB.prepare(
+          `INSERT INTO sessions (fingerprint, account_id, created_at, expires_at)
+           SELECT ?1, id, ?2, ?3 FROM accounts WHERE github_id = ?4 AND suspended_at IS NULL`,
+        ).bind(p.fingerprint, p.at, p.expiresAt, p.githubId),
+        env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(p.at),
+        env.DB.prepare("SELECT id, suspended_at AS suspendedAt FROM accounts WHERE github_id = ?").bind(p.githubId),
+      ]);
+      const row = (found!.results as Array<{ id: string; suspendedAt: string | null }>)[0];
+      return row && row.suspendedAt === null ? { accountId: row.id } : "suspended";
+    },
+
+    async findSession(fingerprint, at) {
+      // A suspended account's sessions are not found: refused on the next request.
+      const row = await env.DB.prepare(
+        `SELECT a.id AS accountId, a.github_id AS githubId, a.github_login AS login
+           FROM sessions s JOIN accounts a ON a.id = s.account_id
+          WHERE s.fingerprint = ? AND s.expires_at > ? AND a.suspended_at IS NULL AND a.github_id IS NOT NULL`,
       )
-        .bind(accountId, at)
-        .run();
-      return result.meta.changes === 1;
+        .bind(fingerprint, at)
+        .first<{ accountId: string; githubId: number; login: string }>();
+      return row;
+    },
+
+    async deleteSession(fingerprint) {
+      await env.DB.prepare("DELETE FROM sessions WHERE fingerprint = ?").bind(fingerprint).run();
     },
 
     async revokeAccountKey(k) {

@@ -451,6 +451,17 @@ Not managed by hand and not by IaC: agents use `scripts/agent-flags` (see `worke
 - **Custom Domain (attached 2026-12-06):** `speck.page` is attached to `spectral-view` (production, zone root) by hand in the dashboard (R-0004 decision 8). Before that the zone had **0 DNS records** (executive API read, 2026-12-06). Attaching it made Cloudflare create a **read-only, proxied `AAAA` record** for the domain; OpenTofu neither declares nor changes it. The Wrangler configs carry no `routes`. **Deploys leave the attachment in place** (R-0003 Q2): it survived the deploy runs 47694703093 and 47707145621 on 2026-12-06. Since T-0022 the viewer's `ARTIFACT_ORIGIN` and the API's `VIEW_BASE` are both `https://speck.page`; the API stays on `spectral-api.spectral-plane.workers.dev`. `workers.dev` stays on for the viewer.
 - **`www`:** not set up. A redirect rule, if ever added, stays manual.
 
+### Sign in with GitHub (app.speck.page; T-0063)
+
+Done by hand by the founder on 2026-12-13. None of it is in OpenTofu or in a workflow.
+
+- **Custom Domain.** `app.speck.page` is attached to the Worker `spectral-api` (dashboard, Workers & Pages, `spectral-api`, Settings, Domains & Routes, Add, Custom Domain). Like the viewer's, Cloudflare made the DNS record; OpenTofu neither declares nor changes it. The Wrangler config carries no `routes`, and deploys leave the attachment in place. If it is ever detached, the app's address stops answering and the smoke's app steps fail the deploy: attach it again.
+- **GitHub OAuth App** (founder's GitHub account, Settings, Developer settings, OAuth Apps). Client id `Ov23livGiGF5NZepztQF` (public; also `GITHUB_CLIENT_ID` in `workers/api/wrangler.jsonc`). Authorization callback URL: `https://app.speck.page/auth/github/callback`, exactly, and no other. The app asks for no scope, so GitHub gives it only the public profile (the numeric id and the user name). It stores no GitHub access token, and no email.
+- **The client secret** is the Worker secret `GITHUB_CLIENT_SECRET` on `spectral-api` (type Secret; dashboard, `spectral-api`, Settings, Variables and Secrets). Never put it in the repository, a chat or a workflow. Until it is set, sign-in answers "not set up" (`503`) and the smoke prints `smoke: sign-in: NOT SET UP, not checked`; nothing else is affected.
+- **Replace the client secret** (it may have leaked, or on a schedule): in the OAuth App's page, **Generate a new client secret**; in the dashboard edit the secret `GITHUB_CLIENT_SECRET` (type Secret), paste the new value, Deploy; open `https://app.speck.page` in a private window and sign in; only then delete the old secret in the OAuth App's page (GitHub allows two at once, so nobody is locked out in between). A wrong secret shows as "Sign-in did not complete" after returning from GitHub, never as an error page.
+- **Cookies.** `__Host-session` and `__Host-oauth-state` are set only on `app.speck.page` (no `Domain`), so `speck.page` and the pages on it never receive them. The viewer sets and reads no cookie, and its header set is unchanged.
+- **The founder's GitHub number** `1753824` (public) is the var `HOUSE_GITHUB_ID`; it names the house account for the tasks that follow. Change it only by a reviewed change to `wrangler.jsonc`.
+
 ### DNS records (managed by OpenTofu)
 
 `speck.page` neither sends nor receives email. `infra/dns.tf` declares three records, all DNS-only with automatic TTL. They **exist**: CI created them on 2026-12-07 (infra run 47910688723), and their IDs are recorded in `inventory.json` (T-0025).

@@ -2,7 +2,7 @@
 // in local workerd, and against the same Workers with deliberately broken responses.
 import { execFile } from "node:child_process";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -35,8 +35,8 @@ function posthog(seen = [], revise = () => true, images = () => true, state = ()
   };
 }
 
-async function withWorker(outbound, run) {
-  const instance = await startWorkers({ outbound, production: true });
+async function withWorker(outbound, run, options = {}) {
+  const instance = await startWorkers({ outbound, production: true, ...options });
   try {
     return await run(instance.urls);
   } finally {
@@ -81,6 +81,21 @@ async function proxy(target, mutate, answer = () => undefined) {
     const own = answer(request, Buffer.concat(chunks).toString());
     if (own?.drop) return request.socket.destroy();
     if (own) return response.writeHead(own.status, own.headers).end(own.body);
+    // The app answers by its Host header, which fetch will not send: those requests go by node:http, byte for byte.
+    if (request.headers.host === APP_HOST) {
+      const url = new URL(target);
+      const reply = await new Promise((resolve, reject) => {
+        const outgoing = httpRequest({ hostname: url.hostname, port: url.port, path: request.url, method: request.method, headers: { host: APP_HOST } }, (incoming) => {
+          const parts = [];
+          incoming.on("data", (part) => parts.push(part));
+          incoming.on("end", () => resolve({ status: incoming.statusCode, headers: keep(Object.entries(incoming.headers)), body: Buffer.concat(parts).toString() }));
+        });
+        outgoing.on("error", reject);
+        outgoing.end(chunks.length ? Buffer.concat(chunks) : undefined);
+      });
+      await mutate(reply, request);
+      return response.writeHead(reply.status, reply.headers).end(reply.body);
+    }
     const upstream = await fetch(target + request.url, {
       method: request.method,
       headers: keep(Object.entries(request.headers)),
@@ -109,6 +124,8 @@ async function smokeAgainst({ api = () => {}, view = () => {}, answer }, env = {
   }
 }
 
+const APP_HOST = "app.speck.page";
+const APP_ORIGIN = `https://${APP_HOST}`;
 const OTHER_VERSION = "99999999-8888-4777-8666-555555555555";
 
 const NO_SECRETS = [/\/a\/[0-9a-z]{26}/, /\/i\/[0-9a-z]{26}/, new RegExp(KEY)];
@@ -122,6 +139,7 @@ const SECURITY = [
   "cross-origin-opener-policy",
   "permissions-policy",
 ];
+const onApp = (request) => request.headers.host === APP_HOST;
 const unknown = (request) => request.url === `/a/${"0".repeat(26)}`;
 // The origin smoke requires, and the one the Workers had before Task D.
 const ORIGIN = "https://speck.page";
@@ -180,6 +198,9 @@ describe("scripts/smoke", () => {
       "smoke: ok: wait: without tasks",
       "smoke: ok: wait: check, changed",
       "smoke: ok: wait: changed already",
+      "smoke: ok: app home: 200, header set, no cookie, a sign-in link",
+      "smoke: ok: app pages without a session: redirected to the home page, header set, no cookie",
+      "smoke: ok: app sign-in: GitHub with our client id and callback, a state in a __Host- cookie, no session",
       "smoke: PASS",
     ]) {
       expect(output.split("\n")).toContain(line);
@@ -199,6 +220,17 @@ describe("scripts/smoke", () => {
     ["an e2e key that lists all pages", (r, q) => q.url === "/v1/artifacts?all=true" && Object.assign(r, { status: 200, body: '{"artifacts":[],"next":null}' }), "HTTP list all pages: status 200"],
     ["an e2e key that makes an account", (r, q) => q.url === "/v1/accounts" && Object.assign(r, { status: 201, body: '{"accountId":"a","keyId":"b","key":"c"}' }), "HTTP make account: status 201"],
     ["a cookie", (r) => (r.headers["set-cookie"] = "a=1"), "forbidden header"],
+    ["a cookie on one API answer (the app is the only place for one)", (r, q) => q.url === "/v1/whoami" && (r.headers["set-cookie"] = "a=1"), "HTTP whoami: response carries a forbidden header"],
+    ["a cookie on the app's home page", (r, q) => onApp(q) && q.url === "/" && (r.headers["set-cookie"] = "__Host-session=x; Path=/"), "app home: sets a cookie"],
+    ["an app CSP that allows more", (r, q) => onApp(q) && q.url === "/" && (r.headers["content-security-policy"] = "default-src *"), "app home: header content-security-policy is missing or differs"],
+    ["an app page without no-store", (r, q) => onApp(q) && q.url === "/pages" && delete r.headers["cache-control"], "app pages without a session: header cache-control is missing or differs"],
+    ["an app /pages that shows without a session", (r, q) => onApp(q) && q.url === "/pages" && Object.assign(r, { status: 200 }), "app pages without a session: status 200"],
+    ["an app /pages that redirects elsewhere", (r, q) => onApp(q) && q.url === "/pages" && (r.headers.location = "https://evil.example/"), "app pages without a session: header location is missing or differs"],
+    ["a sign-in for another client id", (r, q) => onApp(q) && q.url === "/auth/github" && (r.headers.location = r.headers.location.replace("Ov23livGiGF5NZepztQF", "Ov23other")), "app sign-in: the address GitHub is sent to is not ours"],
+    ["a sign-in with a scope", (r, q) => onApp(q) && q.url === "/auth/github" && (r.headers.location += "&scope=repo"), "app sign-in: the address GitHub is sent to is not ours"],
+    ["a sign-in with another callback", (r, q) => onApp(q) && q.url === "/auth/github" && (r.headers.location = r.headers.location.replace("app.speck.page", "evil.example")), "app sign-in: the address GitHub is sent to is not ours"],
+    ["a sign-in that sets a session", (r, q) => onApp(q) && q.url === "/auth/github" && (r.headers["set-cookie"] = "__Host-session=" + "a".repeat(64) + "; Path=/"), "app sign-in: the one cookie is not the __Host- state cookie"],
+    ["a sign-in whose state cookie is weaker", (r, q) => onApp(q) && q.url === "/auth/github" && (r.headers["set-cookie"] = String(r.headers["set-cookie"]).replace("; HttpOnly", "")), "app sign-in: the one cookie is not the __Host- state cookie"],
     ["a keyed lookup from a web page answered", (r, q) => q.headers.origin && (Object.assign(r, { status: 200 })), "HTTP lookup from a web page: status 200"],
     ["links on the old workers.dev viewer", (r) => (r.body = r.body.replaceAll(ORIGIN, OLD_ORIGIN)), "HTTP publish: unexpected response body"],
     ["a failing MCP tool", (r, q) => q.url === "/mcp" && authorized(q) && (r.body = r.body.replace('"isError":false', '"isError":true')), "MCP publish_artifact"],
@@ -302,11 +334,14 @@ describe("scripts/smoke when deployed", () => {
       `case $url in`,
       `  ${ORIGIN}*) kind=view; target=${workers.urls.view}\${url#${ORIGIN}} ;;`,
       `  ${API}*) kind=api; target=${workers.urls.api}\${url#${API}} ;;`,
+      // The app is the same Worker, reached by its Host header.
+      `  ${APP_ORIGIN}*) kind=app; target=${workers.urls.api}\${url#${APP_ORIGIN}} ;;`,
       `  *) echo "other $url" >>'${dir}/calls'; exit 7 ;;`,
       "esac",
       "auth=no; for a; do case $a in @*) auth=yes ;; esac; done",
       `echo "$kind $auth" >>'${dir}/calls'`,
       "n=$#; i=0; for a; do i=$((i+1)); [ $i -eq $n ] && a=$target; set -- \"$@\" \"$a\"; done; shift $n",
+      `[ $kind = app ] && set -- -H 'Host: ${APP_HOST}' "$@"`,
       `exec '${real}' "$@"`,
     ].join("\n");
     await writeFile(`${dir}/curl`, stub);
@@ -322,6 +357,9 @@ describe("scripts/smoke when deployed", () => {
       expect(calls.filter((call) => call.startsWith("other"))).toEqual([]);
       expect(calls.filter((call) => call.startsWith("view")).length).toBeGreaterThan(5);
       expect(calls.filter((call) => call.startsWith("view") && call !== "view no")).toEqual([]);
+      // The app is checked, and never with the key.
+      expect(calls.filter((call) => call.startsWith("app")).length).toBeGreaterThan(2);
+      expect(calls.filter((call) => call.startsWith("app") && call !== "app no")).toEqual([]);
       expect(calls.filter((call) => call === "api yes").length).toBeGreaterThan(3);
     } finally {
       await rm(dir, { recursive: true });
@@ -364,6 +402,23 @@ describe("scripts/smoke with a feature switched off", () => {
       expect(output).toContain("smoke: PASS");
       expect(code).toBe(0);
     });
+  });
+});
+
+describe("scripts/smoke with sign-in not set up", () => {
+  it.concurrent("says so, checks the rest of the app, and passes, when the client secret is missing", async () => {
+    await withWorker(
+      posthog(),
+      async (urls) => {
+        const { code, output } = await smoke(urls);
+        expect(output).toContain("smoke: sign-in: NOT SET UP, not checked");
+        expect(output).not.toContain("smoke: ok: app sign-in");
+        expect(output).toContain("smoke: ok: app home: 200, header set, no cookie, a sign-in link");
+        expect(output).toContain("smoke: PASS");
+        expect(code).toBe(0);
+      },
+      { signIn: false },
+    );
   });
 });
 

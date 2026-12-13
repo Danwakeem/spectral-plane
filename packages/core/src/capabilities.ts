@@ -1,4 +1,4 @@
-import type { AgentPrincipal, KeyPath } from "./auth";
+import { same, type AgentPrincipal, type KeyPath } from "./auth";
 import { newLinkId, sha256Hex, uuidv7 } from "./ids";
 import { shareMetadataRefusal } from "./share-metadata";
 import { SDK_DECODE_ROUNDS, SDK_VERSIONS, sdkRefusal } from "./sdk";
@@ -949,3 +949,74 @@ async function setSuspended(input: unknown, ctx: ReviseContext, suspend: boolean
 
 export const suspendAccount = (input: unknown, ctx: ReviseContext) => setSuspended(input, ctx, true);
 export const restoreAccount = (input: unknown, ctx: ReviseContext) => setSuspended(input, ctx, false);
+
+// Sign-in and sessions (R-0010 §6.2, T-0063). The adapter talks to GitHub and to the browser; everything that
+// decides lives here. A session is 32 random bytes held by the browser: only their SHA-256 is stored.
+/** How long a session lasts: 30 days. */
+export const SESSION_SECONDS = 30 * 86_400;
+const SESSION_TOKEN = /^[0-9a-f]{64}$/;
+/** A GitHub user name: letters, digits and single hyphens, at most 39 characters. */
+const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+
+export interface SignedIn {
+  accountId: string;
+  /** The session's secret, for the browser's cookie. Returned here and nowhere else. */
+  token: string;
+  /** When the cookie should end. */
+  expires: string;
+}
+export interface Session {
+  accountId: string;
+  githubId: number;
+  /** The GitHub user name the person had when they last signed in. Untrusted text: a page must escape it. */
+  login: string;
+  /** What a form on a page must carry to act as this session; the same for as long as the session lasts. */
+  csrf: string;
+}
+
+/** The form token of a session: not the session's secret, and not computable without it. */
+const csrfOf = (token: string) => sha256Hex(`csrf:${token}`);
+
+/**
+ * Signs in a person GitHub has vouched for: finds their account by GitHub's number (never the user name) or
+ * makes it, and starts a session. Anyone may sign in; a suspended account cannot.
+ */
+export async function signInWithGithub(input: unknown, ctx: ReviseContext): Promise<Result<SignedIn>> {
+  const githubId = field(input, "githubId");
+  const login = field(input, "login");
+  if (typeof githubId !== "number" || !Number.isSafeInteger(githubId) || githubId < 1) {
+    return fail("invalid_request", "githubId must be a positive whole number");
+  }
+  if (typeof login !== "string" || !GITHUB_LOGIN.test(login)) return fail("invalid_request", "login is not a GitHub user name");
+  const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
+  const expires = new Date(ctx.now.getTime() + SESSION_SECONDS * 1000).toISOString();
+  const outcome = await ctx.store.signIn({
+    accountId: crypto.randomUUID(),
+    githubId,
+    login,
+    fingerprint: await sha256Hex(token),
+    at: ctx.now.toISOString(),
+    expiresAt: expires,
+  });
+  if (outcome === "suspended") return fail("unauthorized", "this account is suspended");
+  return { ok: true, value: { accountId: outcome.accountId, token, expires } };
+}
+
+/** Who a session cookie's value stands for, or "not signed in". Nothing is cached: a suspension ends it at once. */
+export async function readSession(input: unknown, ctx: Pick<ReviseContext, "store" | "now">): Promise<Result<Session>> {
+  const token = field(input, "token");
+  if (typeof token !== "string" || !SESSION_TOKEN.test(token)) return fail("unauthorized", "not signed in");
+  const found = await ctx.store.findSession(await sha256Hex(token), ctx.now.toISOString());
+  if (!found) return fail("unauthorized", "not signed in");
+  return { ok: true, value: { ...found, csrf: await csrfOf(token) } };
+}
+
+/** Ends the session, if the form token is the one its pages carry. Ending one that is gone is fine. */
+export async function signOut(input: unknown, ctx: Pick<ReviseContext, "store" | "now">): Promise<Result<{ signedOut: true }>> {
+  const token = field(input, "token");
+  const csrf = field(input, "csrf");
+  if (typeof token !== "string" || !SESSION_TOKEN.test(token)) return fail("unauthorized", "not signed in");
+  if (typeof csrf !== "string" || !same(csrf, await csrfOf(token))) return fail("unauthorized", "the form token is missing or wrong");
+  await ctx.store.deleteSession(await sha256Hex(token));
+  return { ok: true, value: { signedOut: true } };
+}

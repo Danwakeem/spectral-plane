@@ -199,3 +199,13 @@ it("deletes the file of an e2e image added while the clean-up is running", async
   expect(await files(expired)).toBe(0);
   expect(await files(theirs)).toBe(1);
 });
+
+it("the cron deletes sessions past their end and keeps the others", async () => {
+  await env.DB.prepare("INSERT INTO accounts (id, created_at, github_id, github_login) VALUES ('clean-up', ?, 987654, 'cleaner')").bind(NOW.toISOString()).run();
+  const row = (fingerprint: string, expires: number) =>
+    env.DB.prepare("INSERT INTO sessions (fingerprint, account_id, created_at, expires_at) VALUES (?, 'clean-up', ?, ?)").bind(fingerprint, NOW.toISOString(), new Date(NOW.getTime() + expires).toISOString());
+  await env.DB.batch([row("past", -1000), row("now", 0), row("later", 1000)]);
+  await worker.scheduled(createScheduledController({ scheduledTime: NOW, cron: "17 3 * * *" }), env);
+  const left = (await env.DB.prepare("SELECT fingerprint FROM sessions ORDER BY fingerprint").all<{ fingerprint: string }>()).results;
+  expect(left.map((r) => r.fingerprint)).toEqual(["later"]);
+});
