@@ -45,3 +45,9 @@ No smoke change: the authorization-server metadata is the library's and already 
 
 ## Proposals
 - None.
+
+## Review round 1 fix
+- Blocking: the gate read the body with `URLSearchParams`, the library with workerd's `formData()`, which normalises `client_assertion%`, `client_assertion_type%` and a leading BOM, so a stranger's assertion passed the gate and wrote a marker. Now `handleOAuth` builds the library's request (`onOwnOrigin`, same text and Content-Type), reads a clone with `formData()` (unreadable: refused), also reads the text with `URLSearchParams`, and when either shows `client_assertion` or `client_assertion_type` requires both parses to satisfy the rules (exactly one string `client_assertion`, `iss` on the list, any `client_id` equal). A disagreement is a refusal.
+- New test: five bodies (`client_assertion%`, `client_assertion%%`, `client_assertion_type%`, BOM before each of the first names) carrying a validly signed assertion of an unlisted client: 400 and no KV operation. Checked to fail on the previous gate.
+- Suggestion 1: the test's ChatGPT document is now the real one (with `jwt-bearer` among the grant types). Suggestion 2: README residual risk mentions the one KV delete on a 410 or redirect.
+- Verification: workers, smoke, browser and the other checks rerun, counts in the PR comment/report.

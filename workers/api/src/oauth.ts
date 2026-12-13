@@ -51,10 +51,10 @@ function assertionIssuer(assertion: string): string | undefined {
 }
 
 /** Whether a token request with an assertion names a client on the list, by every place it names one. */
-function assertionIsForListedClient(fields: URLSearchParams): boolean {
+function assertionIsForListedClient(fields: URLSearchParams | FormData): boolean {
   const assertions = fields.getAll("client_assertion");
-  if (assertions.length !== 1) return false;
-  const iss = assertionIssuer(assertions[0]!);
+  if (assertions.length !== 1 || typeof assertions[0] !== "string") return false;
+  const iss = assertionIssuer(assertions[0]);
   if (iss === undefined || !ASSERTION_CLIENTS.includes(iss)) return false;
   // A `client_id` sent beside it must be the same client; the library compares it again.
   return fields.getAll("client_id").every((id) => id === iss);
@@ -228,11 +228,25 @@ export async function handleOAuth(request: Request, env: Env, context: Execution
       // A client that proves itself with a signed assertion makes the library store a single-use marker in KV, and a
       // stranger with a document of their own could cause those writes. Claude's clients need none (R-0011 §8); only
       // the clients on ASSERTION_CLIENTS pass, and the library verifies them against their own keys.
-      const fields = new URLSearchParams(text);
-      if ((fields.has("client_assertion") || fields.has("client_assertion_type")) && !assertionIsForListedClient(fields)) {
-        return oauthError("Client authentication by assertion is not supported");
+      //
+      // The decision is made on what the library will read: the same request, read with `formData()` as the library
+      // does (workerd's parser differs from URLSearchParams: it drops a leading BOM and a trailing `%` in a name).
+      // Both parses must show the same assertion rules; a body one of them cannot read, or that they read differently,
+      // is refused.
+      const forLibrary = onOwnOrigin(request, env, text);
+      const refuse = () => oauthError("Client authentication by assertion is not supported");
+      let seen: FormData;
+      try {
+        seen = await forLibrary.clone().formData();
+      } catch {
+        return refuse();
       }
-      return authorizationServer(env).fetch(onOwnOrigin(request, env, text), env, ctx);
+      const plain = new URLSearchParams(text);
+      const names = ["client_assertion", "client_assertion_type"];
+      if (names.some((n) => seen.has(n) || plain.has(n)) && !(assertionIsForListedClient(seen) && assertionIsForListedClient(plain))) {
+        return refuse();
+      }
+      return authorizationServer(env).fetch(forLibrary, env, ctx);
     }
   }
   return authorizationServer(env).fetch(onOwnOrigin(request, env), env, ctx);

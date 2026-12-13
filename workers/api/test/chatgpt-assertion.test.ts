@@ -68,11 +68,14 @@ afterEach(() => vi.restoreAllMocks());
 function clientDocument(id: string, jwksUri: string) {
   return {
     client_id: id,
-    client_name: "ChatGPT",
+    client_uri: "https://chatgpt.com/",
     redirect_uris: [REDIRECT],
-    grant_types: ["authorization_code", "refresh_token"],
-    response_types: ["code"],
+    client_name: "ChatGPT",
+    logo_uri: "https://persistent.oaistatic.com/sonic/misc/openai-logo.png",
     token_endpoint_auth_method: "private_key_jwt",
+    token_endpoint_auth_methods_supported: ["none", "private_key_jwt"],
+    grant_types: ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"],
+    response_types: ["code"],
     token_endpoint_auth_signing_alg: "RS256",
     jwks_uri: jwksUri,
   };
@@ -256,6 +259,27 @@ describe("what is refused", () => {
     const twice = await app("/oauth/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: doubled.toString() }, watched.env);
     expect(twice.status).toBe(400);
     expect(watched.operations).toEqual([]);
+  });
+
+  it("reads the body as the library does: names it would normalise, and a BOM, are refused before any KV operation", async () => {
+    const other = "https://other.example/client.json";
+    documents.set(other, clientDocument(other, "https://other.example/jwks.json"));
+    documents.set("https://other.example/jwks.json", { keys: [strangerKeys.jwk] });
+    const assertion = await sign(strangerKeys, claims({ iss: other, sub: other }));
+    const rest = "grant_type=authorization_code&code=x&redirect_uri=" + encodeURIComponent(REDIRECT);
+    const bodies = [
+      `client_assertion%=${assertion}&client_assertion_type%=${encodeURIComponent(ASSERTION_TYPE)}&${rest}`,
+      `client_assertion%%=${assertion}&client_assertion_type%%=${encodeURIComponent(ASSERTION_TYPE)}&${rest}`,
+      `client_assertion_type%=${encodeURIComponent(ASSERTION_TYPE)}&client_assertion=${assertion}&${rest}`,
+      `\uFEFFclient_assertion=${assertion}&client_assertion_type=${encodeURIComponent(ASSERTION_TYPE)}&${rest}`,
+      `\uFEFFclient_assertion_type=${encodeURIComponent(ASSERTION_TYPE)}&client_assertion=${assertion}&${rest}`,
+    ];
+    for (const body of bodies) {
+      const watched = withKv();
+      const r = await app("/oauth/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body }, watched.env);
+      expect(r.status, body.slice(0, 40)).toBe(400);
+      expect(watched.operations, body.slice(0, 40)).toEqual([]);
+    }
   });
 
   it("with the flag off is an unknown route, as before", async () => {
