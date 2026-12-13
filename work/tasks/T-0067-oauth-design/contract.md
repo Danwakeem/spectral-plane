@@ -1,7 +1,7 @@
 ---
 id: T-0067
 title: Design OAuth for connectors: a person adds speck.page to their agent and presses Allow, with no key
-status: ready
+status: in-review
 objective: INIT-003
 assignee: architect
 reviewer: reviewer
