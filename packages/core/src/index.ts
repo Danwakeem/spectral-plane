@@ -3,6 +3,10 @@
 export { authenticate, type AgentPrincipal, type KeyPath } from "./auth";
 export {
   addPreviewImage,
+  createAccount,
+  createAccountKey,
+  revokeAccountKey,
+  MAX_ACCOUNT_KEYS,
   getArtifact,
   listArtifacts,
   publishArtifact,

@@ -1,4 +1,7 @@
 import {
+  createAccount,
+  createAccountKey,
+  revokeAccountKey,
   getArtifact,
   listArtifacts,
   publishArtifact,
@@ -39,6 +42,7 @@ export function errorResponse({ code, message }: CapabilityError): Response {
 
 const notFound = () => errorResponse({ code: "not_found", message: "no such route" });
 const tooLarge = () => errorResponse({ code: "too_large", message: "request body is too large" });
+const respondCreated = (result: Result<unknown>) => (result.ok ? json(result.value, 201) : errorResponse(result.error));
 const respond = (result: Result<unknown>) => (result.ok ? json(result.value) : errorResponse(result.error));
 
 /** The JSON body, or null if it is over the transport cap. */
@@ -75,6 +79,20 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
         await context(request, env),
       ),
     );
+  }
+
+  // Accounts and personal keys: the core lets only the `founder` key in; anyone else gets "no such route".
+  // Nothing here is logged: an answer to these holds a new key.
+  const [, accountOf, revokedKey] = /^\/v1\/accounts(?:\/([^/]+)\/keys(?:\/([^/]+)\/revoke)?)?$/.exec(pathname) ?? [];
+  if (request.method === "POST" && /^\/v1\/accounts(?:\/[^/]+\/keys(?:\/[^/]+\/revoke)?)?$/.test(pathname)) {
+    const ctx = await context(request, env);
+    const body = await readInput(request);
+    if (!body) return tooLarge();
+    const fields = typeof body.input === "object" && body.input !== null ? body.input : {};
+    // The address names the account and key; nothing in the body can name another.
+    if (accountOf === undefined) return respondCreated(await createAccount(fields, ctx));
+    if (revokedKey !== undefined) return respond(await revokeAccountKey({ accountId: accountOf, keyId: revokedKey }, ctx));
+    return respondCreated(await createAccountKey({ ...fields, accountId: accountOf }, ctx));
   }
 
   if (route === "POST /v1/artifacts") {

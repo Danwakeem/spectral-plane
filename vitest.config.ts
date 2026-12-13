@@ -27,6 +27,7 @@ export default defineConfig({
                   "agent:test": sha256("test-publish-key"),
                   "agent:other": sha256("other-publish-key"),
                   e2e: sha256("e2e-publish-key"),
+                  founder: sha256("founder-test-key"),
                 }),
                 TEST_SDK_HEADERS: readFileSync(path("workers/view/assets/_headers"), "utf8"),
                 TEST_MIGRATIONS: await readD1Migrations(path("workers/api/migrations")),

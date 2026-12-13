@@ -24,7 +24,7 @@ The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools
 | Route | Body | Success |
 | --- | --- | --- |
 | `GET /healthz` | | `200 {"status":"ok","version":"<Worker version id>"}` |
-| `GET /v1/whoami` | | `200 {"label","via"}`: the caller's own key label, and `via` `legacy-list` or `key-secret` ([Publish keys](#publish-keys)) |
+| `GET /v1/whoami` | | `200 {"label","via"}`: the caller's own key label, and `via` `legacy-list`, `key-secret` or `account-key` ([Publish keys](#publish-keys)) |
 | `POST /v1/artifacts` | `{"title","html"}` | `201 {"artifactId","version":1,"viewUrl"}` |
 | `GET /v1/artifacts?limit=&before=` | | `200 {"artifacts":[{"artifactId","title","createdAt","updatedAt","currentVersion","live","createdBy"}],"next"}` ([Listing pages](#listing-pages)) |
 | `GET /v1/artifacts/{artifactId}` | | `200 {"artifactId","title","version","createdAt","createdBy","link":{"createdAt","revokedAt"},"takedown":{"id","createdAt","createdBy"} or null,"versions":[…]}` |
@@ -34,7 +34,7 @@ The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools
 | `POST /v1/artifacts/{artifactId}/take-down` | `{}` (anything else is ignored) | `201 {"artifactId","takedownId"}` ([Taking a page down](#taking-a-page-down-and-putting-it-back)) |
 | `POST /v1/artifacts/{artifactId}/put-back` | `{"takedownId"}` | `200 {"artifactId","takedownId"}` |
 | `POST /v1/artifacts/{artifactId}/images` | `{"imageBase64"}` | `201 {"imageUrl"}` ([Preview images](#preview-images)) |
-| `POST /mcp` | MCP Streamable HTTP, stateless | tools `publish_artifact`, `get_artifact` (`artifactId` or `link`), `list_artifacts` (`limit`, `before`, both optional), `read_artifact` (`artifactId`, `version`), `revise_artifact` (the fields above and `artifactId`), `take_down_artifact` (`artifactId`), `put_back_artifact` (`artifactId`, `takedownId`), `add_preview_image` (`artifactId`, `imageBase64`), `whoami` (no arguments; the same answer as `GET /v1/whoami`) |
+| `POST /mcp` | MCP Streamable HTTP, stateless | tools `publish_artifact`, `get_artifact` (`artifactId` or `link`), `list_artifacts` (`limit`, `before`, both optional), `read_artifact` (`artifactId`, `version`), `revise_artifact` (the fields above and `artifactId`), `take_down_artifact` (`artifactId`), `put_back_artifact` (`artifactId`, `takedownId`), `add_preview_image` (`artifactId`, `imageBase64`), `whoami` (no arguments; the same answer as `GET /v1/whoami`), and, for the `founder` key only, `create_account`, `create_account_key`, `revoke_account_key` ([Accounts](#accounts-and-personal-keys)) |
 
 - `title`: 1 to 200 code points after trimming. `html`: non-empty, at most 1,048,576 UTF-8 bytes, stored unchanged. "Unchanged" means the UTF-8 encoding of the string in the JSON: send valid UTF-8, because invalid bytes in a request body are replaced with U+FFFD before anything sees them. Any mention of `@ui-sdk/web` or `/_sdk/` that does not name the served version followed by a slash is refused (`invalid_request`), over HTTP and MCP, after decoding; An SDK URL naming the viewer's old host, `spectral-view.spectral-plane.workers.dev`, is refused too, because the CSP would block it. URLs built by script are not checked (the viewer's CSP is the control); see [the viewer](../view/README.md#the-ui-sdk-_sdk).
 - `html` must have **share metadata** (below), over HTTP and MCP. Updates are held to the same `title` and `html` rules.
@@ -64,9 +64,25 @@ A key is accepted by one of two paths, read from the request's `env` on every re
 
 `GET /v1/whoami` and the MCP tool `whoami` answer `{"label","via"}` for the caller's own key, so that a migration can be checked step by step, and `unauthorized` (`401`) for anything else, a key sent with `Origin` or `Sec-Fetch-Site` included. They reveal nothing else, are not behind a flag, and log nothing.
 
+### Accounts and personal keys
+
+An account owns pages; a person's key reaches only its account's pages (R-0010 §6.1, T-0061). Migration `0006_accounts.sql` adds `accounts`, `account_keys` (the key's SHA-256 fingerprint, never the key) and the nullable column `artifacts.owner`. A page with no owner is a house page.
+
+- **Who may act on a page** (`mayActOn` in `packages/core/src/capabilities.ts`, for get, read, list, revise, take down, put back, preview image and state): a person's key, only on pages whose owner is its account; a house key, only on pages with no owner, with `e2e` and the rest kept apart as before; the pages a person's key publishes get that owner, the pages a house key publishes get none. A page that exists but is not permitted is answered exactly as an unknown page (`not_found`), by id, by link, in a list and through MCP. The extra powers of the `founder` key over other accounts' pages come later.
+- **The key.** `authenticate` checks the Worker secrets and the old list first, then reads `account_keys` once by fingerprint; a revoked key is therefore refused (`401`) on the next request, and nothing is cached. Its label is `user:<account id>` (a random UUID); `whoami` answers `{"label":"user:<id>","via":"account-key"}`; the label is the id feature flags see, in place of `guest`. At most 5 keys of one account are live at once.
+- **Making them**, for the key labelled `founder` only (the answer is the one an unknown route gets, `404 not_found "no such route"`, for every other caller: a house key, `e2e`, a person's key, no key, or a request from a web page):
+
+| HTTP | MCP tool | Answer |
+| --- | --- | --- |
+| `POST /v1/accounts` `{"name"?}` | `create_account` | `201 {"accountId","keyId","key"}` |
+| `POST /v1/accounts/<accountId>/keys` `{"name"?}` | `create_account_key` | `201 {"accountId","keyId","key"}`; `409 conflict` for a sixth live key; `404` for an unknown account |
+| `POST /v1/accounts/<accountId>/keys/<keyId>/revoke` | `revoke_account_key` (`accountId`, `keyId`) | `200 {"accountId","keyId","revoked":true}`; `404` if the account has no such key; revoking twice is fine |
+
+`key` is shown in the creating answer only, and is stored only as a SHA-256 fingerprint. Nothing in these routes is logged, and a key or fingerprint is never sent to PostHog. The MCP tools are listed for every caller but refuse as above.
+
 ### Listing pages
 
-`GET /v1/artifacts` and the MCP tool `list_artifacts` list the pages the key may act on, newest first by `createdAt`, then `artifactId`. The same rule as everywhere else decides who sees what: the `e2e` key lists only pages made by `e2e`; every other key lists every page not made by `e2e`; no key is `401`. Each entry is `{artifactId, title, createdAt, updatedAt, currentVersion, live, createdBy}`: `updatedAt` is when the current version was made, `live` is `false` while the page is taken down. An entry never holds a link, a link hash, a key or a fingerprint.
+`GET /v1/artifacts` and the MCP tool `list_artifacts` list the pages the key may act on, newest first by `createdAt`, then `artifactId`. The same rule as everywhere else decides who sees what: the `e2e` key lists only pages made by `e2e`; a house key (any other Worker-secret or old-list key) lists every page with no owner not made by `e2e`; a person's key lists only the pages its account owns ([Accounts](#accounts-and-personal-keys)); no key is `401`. Each entry is `{artifactId, title, createdAt, updatedAt, currentVersion, live, createdBy}`: `updatedAt` is when the current version was made, `live` is `false` while the page is taken down. An entry never holds a link, a link hash, a key or a fingerprint.
 
 `limit` is a whole number from 1 to 100 (default 50). `next` in the answer is an opaque cursor, or `null` at the end; send it as `before` to get the following pages. A cursor only says where to continue: it never changes who sees what, and one that was made up or damaged is `400 invalid_request`. There is no flag and no migration.
 

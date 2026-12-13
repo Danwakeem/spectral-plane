@@ -118,12 +118,12 @@ export class PostHogFlagsProvider implements Provider {
 }
 
 /**
- * The only identifiers ever sent to PostHog: a publish-key label (`agent:<name>`
- * or `e2e`) or the constant `guest`. Never a key, link id, IP or User-Agent.
+ * The only identifiers ever sent to PostHog: a publish-key label (`agent:<name>`,
+ * `e2e`, or `user:<account id>`, a random id) or the constant `guest`. Never a key, link id, IP or User-Agent.
  */
 export function flagDistinctId(principal: AgentPrincipal | null): string {
   const label = principal?.label ?? "";
-  return /^(e2e|agent:[A-Za-z0-9._-]+)$/.test(label) ? label : "guest";
+  return /^(e2e|agent:[A-Za-z0-9._-]+|user:[0-9a-f-]{36})$/.test(label) ? label : "guest";
 }
 
 let client: Client | undefined;

@@ -31,8 +31,8 @@ export function artifactStore(env: Env): ArtifactStore {
       await put(key, a.html);
       await env.DB.batch([
         env.DB.prepare(
-          "INSERT INTO artifacts (id, title, current_version, created_at, created_by) VALUES (?, ?, ?, ?, ?)",
-        ).bind(a.artifactId, a.title, a.version, a.createdAt, a.createdBy),
+          "INSERT INTO artifacts (id, title, current_version, created_at, created_by, owner) VALUES (?, ?, ?, ?, ?, ?)",
+        ).bind(a.artifactId, a.title, a.version, a.createdAt, a.createdBy, a.owner),
         env.DB.prepare(
           "INSERT INTO versions (artifact_id, version, r2_key, sha256, bytes, created_at, created_by, title) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         ).bind(a.artifactId, a.version, key, a.sha256, a.html.byteLength, a.createdAt, a.createdBy, a.title),
@@ -48,7 +48,7 @@ export function artifactStore(env: Env): ArtifactStore {
       // One transaction, so the current version and the history agree.
       const [artifact, versions, takedowns] = await env.DB.batch<Record<string, string | number | null>>([
         env.DB.prepare(
-          `SELECT a.id, a.title, a.current_version, a.created_at, a.created_by,
+          `SELECT a.id, a.title, a.current_version, a.created_at, a.created_by, a.owner,
                   l.created_at AS link_created_at, l.revoked_at AS link_revoked_at
              FROM artifacts a LEFT JOIN links l ON l.artifact_id = a.id
             WHERE a.id = ?`,
@@ -67,7 +67,8 @@ export function artifactStore(env: Env): ArtifactStore {
       ]);
       const row = artifact!.results[0];
       if (!row) return null;
-      const record: ArtifactRecord = {
+      const record: ArtifactRecord & { owner: string | null } = {
+        owner: row.owner as string | null,
         artifactId: row.id as string,
         title: row.title as string,
         version: row.current_version as number,
@@ -88,23 +89,22 @@ export function artifactStore(env: Env): ArtifactStore {
         .first<string>("artifact_id");
     },
 
-    async list({ onlyE2e, before, limit }) {
+    async list({ onlyE2e, owner, before, limit }) {
       const { results } = await env.DB.prepare(
         `SELECT a.id AS artifactId, COALESCE(v.title, a.title) AS title, a.created_at AS createdAt,
                 v.created_at AS updatedAt, a.current_version AS currentVersion, a.created_by AS createdBy,
                 EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AS live
            FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.version = a.current_version
-          WHERE (a.created_by = 'e2e') = ?
-            AND (? IS NULL OR a.created_at < ? OR (a.created_at = ? AND a.id < ?))
-          ORDER BY a.created_at DESC, a.id DESC LIMIT ?`,
+          WHERE ((?5 IS NULL AND a.owner IS NULL AND (a.created_by = 'e2e') = ?1) OR a.owner = ?5)
+            AND (?2 IS NULL OR a.created_at < ?2 OR (a.created_at = ?2 AND a.id < ?3))
+          ORDER BY a.created_at DESC, a.id DESC LIMIT ?4`,
       )
         .bind(
           onlyE2e ? 1 : 0,
           before?.createdAt ?? null,
-          before?.createdAt ?? null,
-          before?.createdAt ?? null,
           before?.artifactId ?? null,
           limit,
+          owner,
         )
         .all<Omit<ListedArtifact, "live"> & { live: number }>();
       return results.map((row) => ({ ...row, live: row.live === 1 }));
@@ -112,16 +112,56 @@ export function artifactStore(env: Env): ArtifactStore {
 
     async stateOf(artifactId) {
       const row = await env.DB.prepare(
-        `SELECT a.created_by AS createdBy, a.current_version AS currentVersion,
+        `SELECT a.created_by AS createdBy, a.owner, a.current_version AS currentVersion,
                 EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AS live
            FROM artifacts a WHERE a.id = ?`,
       )
         .bind(artifactId)
-        .first<{ createdBy: string; currentVersion: number; live: number }>();
+        .first<{ createdBy: string; owner: string | null; currentVersion: number; live: number }>();
       return row && { ...row, live: row.live === 1 };
     },
 
     versionOf,
+
+    async findAccountKey(fingerprint) {
+      return env.DB.prepare("SELECT id AS keyId, account_id AS accountId FROM account_keys WHERE fingerprint = ? AND revoked_at IS NULL")
+        .bind(fingerprint)
+        .first<{ keyId: string; accountId: string }>();
+    },
+
+    async createAccount(a) {
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO accounts (id, created_at) VALUES (?, ?)").bind(a.accountId, a.at),
+        env.DB.prepare(
+          "INSERT INTO account_keys (id, fingerprint, account_id, name, created_at) VALUES (?, ?, ?, ?, ?)",
+        ).bind(a.keyId, a.fingerprint, a.accountId, a.name, a.at),
+      ]);
+    },
+
+    async addAccountKey(k) {
+      // One statement: the count and the insert cannot be split by another request.
+      const added = await env.DB.prepare(
+        `INSERT INTO account_keys (id, fingerprint, account_id, name, created_at)
+         SELECT ?1, ?2, id, ?4, ?5 FROM accounts
+          WHERE id = ?3 AND (SELECT COUNT(*) FROM account_keys WHERE account_id = ?3 AND revoked_at IS NULL) < ?6`,
+      )
+        .bind(k.keyId, k.fingerprint, k.accountId, k.name, k.at, k.maxLive)
+        .run();
+      if (added.meta.changes === 1) return "added";
+      const exists = await env.DB.prepare("SELECT 1 AS found FROM accounts WHERE id = ?").bind(k.accountId).first();
+      return exists ? "full" : "no_account";
+    },
+
+    async revokeAccountKey(k) {
+      const key = await env.DB.prepare("SELECT 1 AS found FROM account_keys WHERE id = ? AND account_id = ?")
+        .bind(k.keyId, k.accountId)
+        .first();
+      if (!key) return false;
+      await env.DB.prepare("UPDATE account_keys SET revoked_at = ? WHERE id = ? AND account_id = ? AND revoked_at IS NULL")
+        .bind(k.at, k.keyId, k.accountId)
+        .run();
+      return true;
+    },
 
     async readVersion(artifactId, version) {
       const row = await versionOf(artifactId, version);
