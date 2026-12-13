@@ -38,8 +38,9 @@ async function migrate(state) {
  * `artifactOrigin`: the origin the viewer's CSP names, if not its own (a proxy).
  * `github`: the address of a stand-in for GitHub (T-0063). The app is then reached as `app`, at `localhost` on the
  * API's port: a different site from the 127.0.0.1 stand-in, as GitHub is from the app.
+ * `posthogToken`: a (made-up) PostHog project token, for an entry script that answers the flags itself.
  */
-export async function startStack({ entries = {}, artifactOrigin, github } = {}) {
+export async function startStack({ entries = {}, artifactOrigin, github, posthogToken = "" } = {}) {
   const script = (entry) => (entry ? [fileURLToPath(new URL(entry, import.meta.url))] : []);
   const dir = await mkdtemp(`${tmpdir()}/view-browser.`);
   await mkdir(`${dir}/home`);
@@ -105,7 +106,7 @@ export async function startStack({ entries = {}, artifactOrigin, github } = {}) 
         "agent:browser": createHash("sha256").update(KEY).digest("hex"),
         ...(github ? { founder: createHash("sha256").update(FOUNDER_KEY).digest("hex") } : {}),
       })}`,
-      "--var", "POSTHOG_PROJECT_TOKEN:",
+      "--var", `POSTHOG_PROJECT_TOKEN:${posthogToken}`,
       "--var", `VIEW_BASE:${view}`,
       ...(github
         ? [

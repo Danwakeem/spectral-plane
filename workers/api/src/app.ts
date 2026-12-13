@@ -6,17 +6,20 @@
 // `Authorization`, and /v1 and /mcp never read a cookie. Nothing here is logged: not the code, the state, the
 // access token, the session or the client secret.
 import {
+  listMyAgents,
   listMyKeys,
   listMyPages,
   makeMyKey,
   putBackMyPage,
   readSession,
+  revokeMyAgent,
   revokeMyKey,
   same,
   signInWithGithub,
   signOut,
   takeDownMyPage,
   SESSION_SECONDS,
+  type MyAgent,
   type MyKey,
   type MyPage,
   type PersonContext,
@@ -26,6 +29,7 @@ import { logEvent } from "@spectral/core/log";
 import { readBody } from "./context";
 import type { Env } from "./env";
 import { isOauthEnabled } from "./flags";
+import { agentGrants } from "./oauth";
 import { githubAddresses, githubPerson, looksLikeCode, signInReady } from "./github";
 import { artifactStore } from "./store";
 
@@ -241,22 +245,55 @@ const makeForm = (session: Session) =>
 <button type="submit">Make a key</button></p>
 </form>`;
 
+// What /keys says after an agent is revoked (only with the flag on): fixed words, chosen by a fixed key.
+const AGENT_RESULTS: Record<string, { text: string; error: boolean }> = {
+  "agent-revoked": { text: "The agent was revoked. It may keep working for up to about a minute, then it is refused.", error: false },
+  "agent-refused": { text: "Nothing was changed: that agent is not among yours.", error: true },
+  "agent-failed": { text: "Nothing was changed: the agents could not be reached just now. Please try again.", error: true },
+};
+
+function agentRow(agent: MyAgent, session: Session): string {
+  return `<div class="key">
+<p><strong>${esc(agent.name)}</strong></p>
+<p>Allowed ${when(agent.allowedAt)}.</p>
+<div class="actions"><form method="post" action="/keys/agents/revoke"><input type="hidden" name="csrf" value="${esc(session.csrf)}">` +
+    `<input type="hidden" name="agentId" value="${esc(agent.agentId)}"><button type="submit">Revoke</button></form></div></div>`;
+}
+
+/** The section "Agents you allowed": only while the flag is on. A KV that does not answer costs this section only. */
+async function agentsSection(token: string, session: Session, env: Env, done: string | null): Promise<string> {
+  const result = done !== null && Object.hasOwn(AGENT_RESULTS, done) ? AGENT_RESULTS[done]! : null;
+  const listed = await listMyAgents({ token }, { ...personContext(env), grants: agentGrants(env) });
+  const body = !listed.ok
+    ? `<p class="error">The agents you allowed could not be loaded just now. Your keys above are not affected. Please try again in a moment.</p>`
+    : listed.value.agents.length === 0
+      ? `<p class="note">You have not allowed an agent yet.</p>`
+      : listed.value.agents.map((agent) => agentRow(agent, session)).join("\n");
+  return `
+<h2>Agents you allowed</h2>
+<p>An agent you allow can publish, read, change and take down your pages, until you revoke it or it goes unused for 30 days. A revoked agent can keep working for up to about a minute.</p>
+${result ? `<p class="${result.error ? "error" : "ok"}">${esc(result.text)}</p>\n` : ""}${body}`;
+}
+
 async function keys(request: Request, session: Session, token: string, env: Env): Promise<Response> {
   const done = new URL(request.url).searchParams.get("done");
   const result = done !== null && Object.hasOwn(KEY_RESULTS, done) ? KEY_RESULTS[done]! : null;
   const listed = await listMyKeys({ token }, personContext(env));
   const mine = listed.ok ? listed.value : { keys: [], inUse: 0, max: 5 };
   const full = mine.inUse >= mine.max;
+  // With the flag off the page is as it was before agents existed: no KV is read and nothing here changes.
+  const agents = (await isOauthEnabled(env)) ? await agentsSection(token, session, env, done) : null;
+  const heading = agents === null ? "Your keys" : "Keys and agents";
   return html(
-    "Your keys",
+    heading,
     `${top(session)}
-<h1>Your keys</h1>
+<h1>${heading}</h1>
 <p>A key lets an agent publish pages as you. Make one for each agent, and revoke it when you stop using that agent. You may have ${mine.max} in use at once.</p>
 ${result ? `<p class="${result.error ? "error" : "ok"}">${esc(result.text)}</p>\n` : ""}${
       full ? `<p class="note">You have ${mine.max} keys in use, the most allowed. Revoke one to make another.</p>` : makeForm(session)
     }
 <h2>Keys</h2>
-${mine.keys.length === 0 ? `<p class="note">You have not made a key yet.</p>` : mine.keys.map((key) => keyRow(key, session)).join("\n")}`,
+${mine.keys.length === 0 ? `<p class="note">You have not made a key yet.</p>` : mine.keys.map((key) => keyRow(key, session)).join("\n")}${agents ?? ""}`,
     200,
     [],
     SAME_ORIGIN_POSTS,
@@ -348,6 +385,16 @@ async function revokeKey(request: Request, env: Env): Promise<Response> {
   return redirect("/keys?done=refused");
 }
 
+async function revokeAgent(request: Request, env: Env): Promise<Response> {
+  const form = await formOf(request, env);
+  const token = cookieOf(request, SESSION);
+  if (form === null || token === null) return refusedPage();
+  const result = await revokeMyAgent({ token, csrf: form.get("csrf"), agentId: form.get("agentId") }, { ...personContext(env), grants: agentGrants(env) });
+  if (result.ok) return redirect("/keys?done=agent-revoked");
+  if (result.error.code === "unauthorized") return refusedPage();
+  return redirect(result.error.code === "unavailable" ? "/keys?done=agent-failed" : "/keys?done=agent-refused");
+}
+
 const notSetUp = () => html("Sign-in is not set up", "<h1>Sign-in is not set up</h1>\n<p>Sign-in is not set up on this service yet.</p>", 503);
 const notAvailableYet = () =>
   html("Not available yet", "<h1>Not available yet</h1>\n<p>Allowing an agent without a key is not available yet. Nothing was changed.</p>");
@@ -423,6 +470,8 @@ export async function handleApp(request: Request, env: Env): Promise<Response> {
     }
     if (route === "POST /keys") return await makeKey(request, env);
     if (route === "POST /keys/revoke") return await revokeKey(request, env);
+    // R-0011: revoking an allowed agent exists only while the flag is on; off, this is an unknown route.
+    if (route === "POST /keys/agents/revoke" && (await isOauthEnabled(env))) return await revokeAgent(request, env);
     if (route === "POST /pages/take-down") return await changePage(request, env, false);
     if (route === "POST /pages/put-back") return await changePage(request, env, true);
     if (route === "POST /auth/sign-out") return await signOutRequest(request, env);

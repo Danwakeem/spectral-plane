@@ -35,7 +35,9 @@ export type ErrorCode =
   | "conflict"
   | "limit_reached"
   /** A put-back refused because a take-down by the person who runs the service is in force on the page. */
-  | "taken_down_by_founder";
+  | "taken_down_by_founder"
+  /** A store the capability needs did not answer (the grants of allowed agents, R-0011). Nothing was changed. */
+  | "unavailable";
 export interface CapabilityError {
   code: ErrorCode;
   message: string;
@@ -1197,4 +1199,121 @@ export async function revokeMyKey(input: unknown, ctx: PersonContext): Promise<R
   if (typeof keyId !== "string" || !ACCOUNT_ID.test(keyId)) return fail("not_found", "no such key");
   const found = await ctx.store.revokeAccountKey({ accountId: person.value.session.accountId, keyId, at: ctx.now.toISOString() });
   return found ? { ok: true, value: { keyId, revoked: true } } : fail("not_found", "no such key");
+}
+
+// The agents a person allowed through OAuth (R-0011 §6, §8, §9; T-0071). A grant lives in the authorization library's
+// KV, not in `ArtifactStore`; the adapter supplies the small interface below (as it supplies `findGrant`), and the core
+// imports no library type. The account is always the session's; no input names one. Behind the flag
+// `spectral-oauth-connectors`, which the adapter checks before it calls any of this.
+
+/** One grant as the library holds it, reduced to what the core reads. `createdAt` and `expiresAt` are Unix seconds. */
+export interface AgentGrant {
+  grantId: string;
+  clientId: string;
+  /** Unencrypted, written when the Allow was made: `{ clientName }` (see `AGENT_NAME_MAX`). Untrusted text. */
+  metadata: unknown;
+  createdAt: number;
+  expiresAt?: number;
+}
+/** What the adapter supplies. Both may throw; the capabilities turn that into a `Result` error. */
+export interface AgentGrants {
+  /** Every grant of one account (the adapter pages through the library's list). */
+  listGrants(accountId: string): Promise<AgentGrant[]>;
+  /** Deletes one grant of that account and its tokens. */
+  revokeGrant(accountId: string, grantId: string): Promise<void>;
+}
+export interface AgentContext extends PersonContext {
+  grants: AgentGrants;
+}
+
+/** O4 (FDN-047): at most 10 allowed agents, that is 10 different clients, an account. */
+export const MAX_ALLOWED_AGENTS = 10;
+/** The longest client name kept for display, in UTF-16 units; the Allow page writes at most this much into `metadata`. */
+export const AGENT_NAME_MAX = 100;
+const GRANT_ID = /^[A-Za-z0-9_-]{16}$/;
+
+export interface MyAgent {
+  /** The handle Revoke needs. Not a secret: it opens nothing without the session and the form token. */
+  agentId: string;
+  /** Written by a stranger: untrusted text, a page must escape it. Never empty. */
+  name: string;
+  allowedAt: string;
+}
+
+function agentName(metadata: unknown): string {
+  const name = typeof metadata === "object" && metadata !== null ? (metadata as Record<string, unknown>).clientName : undefined;
+  return typeof name === "string" && name.trim() !== "" ? name.trim().slice(0, AGENT_NAME_MAX) : "An agent";
+}
+
+/** Live grants of an account, newest first (the library pages by key order). */
+async function liveGrants(grants: AgentGrants, accountId: string, nowSeconds: number): Promise<AgentGrant[]> {
+  const all = await grants.listGrants(accountId);
+  return all
+    .filter((g) => g.expiresAt === undefined || g.expiresAt > nowSeconds)
+    .sort((a, b) => b.createdAt - a.createdAt || (a.grantId < b.grantId ? 1 : -1));
+}
+
+const unavailable = () => fail("unavailable", "the allowed agents could not be read just now");
+
+/** The signed-in person's allowed agents, newest first. A storage failure is an `unavailable` error, never a throw. */
+export async function listMyAgents(input: unknown, ctx: AgentContext): Promise<Result<{ agents: MyAgent[] }>> {
+  const person = await personOf(input, ctx, false);
+  if (!person.ok) return person;
+  try {
+    const grants = await liveGrants(ctx.grants, person.value.session.accountId, Math.floor(ctx.now.getTime() / 1000));
+    const agents = grants.map((g): MyAgent => ({ agentId: g.grantId, name: agentName(g.metadata), allowedAt: new Date(g.createdAt * 1000).toISOString() }));
+    return { ok: true, value: { agents } };
+  } catch {
+    return unavailable();
+  }
+}
+
+/** Revokes one of the signed-in person's own grants. Another account's grant, and one that does not exist, are both "no such agent". */
+export async function revokeMyAgent(input: unknown, ctx: AgentContext): Promise<Result<{ agentId: string; revoked: true }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const agentId = field(input, "agentId");
+  if (typeof agentId !== "string" || !GRANT_ID.test(agentId)) return fail("not_found", "no such agent");
+  const accountId = person.value.session.accountId;
+  try {
+    // Listed first, so that only a grant found under this account is ever named to the library.
+    const mine = await liveGrants(ctx.grants, accountId, Math.floor(ctx.now.getTime() / 1000));
+    if (!mine.some((g) => g.grantId === agentId)) return fail("not_found", "no such agent");
+    await ctx.grants.revokeGrant(accountId, agentId);
+    return { ok: true, value: { agentId, revoked: true } };
+  } catch {
+    return unavailable();
+  }
+}
+
+/** The answer of `mayAllowAgent`. */
+export type AllowDecision =
+  /** Allowed. `replace` lists the account's earlier grants of the same client, to be ended when the new one is made. */
+  | { allowed: true; replace: string[] }
+  | { allowed: false; reason: "limit" | "suspended" };
+
+/**
+ * The rule the Allow page asks before it completes an authorization (R-0011 §9 correction 6, O4). For an account and a
+ * client (the same `client_id`): a suspended or unknown account is refused; a new Allow replaces every earlier grant
+ * of the same client, so a reconnect never counts twice; and the account may hold at most 10 different clients, so
+ * an 11th is refused. It reads and decides, and revokes nothing: only grants of this one account are ever named.
+ */
+export async function mayAllowAgent(
+  input: unknown,
+  ctx: Pick<PersonContext, "store" | "now"> & { grants: AgentGrants },
+): Promise<Result<AllowDecision>> {
+  const accountId = field(input, "accountId");
+  const clientId = field(input, "clientId");
+  if (typeof accountId !== "string" || !ACCOUNT_ID.test(accountId)) return fail("invalid_request", "accountId must be an account id");
+  if (typeof clientId !== "string" || clientId === "" || clientId.length > 2048) return fail("invalid_request", "clientId is required");
+  try {
+    if (!(await ctx.store.accountIsActive(accountId))) return { ok: true, value: { allowed: false, reason: "suspended" } };
+    const mine = await liveGrants(ctx.grants, accountId, Math.floor(ctx.now.getTime() / 1000));
+    const replace = mine.filter((g) => g.clientId === clientId).map((g) => g.grantId);
+    const others = new Set(mine.filter((g) => g.clientId !== clientId).map((g) => g.clientId));
+    if (others.size >= MAX_ALLOWED_AGENTS) return { ok: true, value: { allowed: false, reason: "limit" } };
+    return { ok: true, value: { allowed: true, replace } };
+  } catch {
+    return unavailable();
+  }
 }
