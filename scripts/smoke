@@ -1082,6 +1082,20 @@ app_headers_are "app take-down without a session"
 grep -q 'Refused' "$tmp/body" || die "app take-down without a session: not refused"
 echo "smoke: ok: app take-down without a session: refused, header set, no cookie"
 
+# T-0066: the keys page needs a session: no session leads home, and a key made with no session and no Origin is refused
+# (a wrong Origin or token needs a session and is tested in workerd and in a browser).
+app_request "app keys without a session" /keys
+want "app keys without a session" 303
+app_headers_are "app keys without a session"
+header_is "app keys without a session" "location: /"
+[ -z "$(set_cookie_lines)" ] || die "app keys without a session: sets a cookie"
+app_request "app make a key without a session" /keys -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data 'name=smoke'
+want "app make a key without a session" 403
+app_headers_are "app make a key without a session"
+[ -z "$(set_cookie_lines)" ] || die "app make a key without a session: sets a cookie"
+grep -q 'Refused' "$tmp/body" || die "app make a key without a session: not refused"
+echo "smoke: ok: app keys without a session: redirected home; making a key refused, header set, no cookie"
+
 app_request "app sign-in" /auth/github
 if [ "$status" = 503 ] && grep -q 'Sign-in is not set up' "$tmp/body"; then
   # The founder has not stored the client secret yet: reported, not failed.

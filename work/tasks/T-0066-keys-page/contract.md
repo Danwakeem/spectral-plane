@@ -1,7 +1,7 @@
 ---
 id: T-0066
 title: Keys page: a signed-in person makes, sees and revokes their agent keys, with instructions to connect an agent (R-0010 task 6)
-status: ready
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

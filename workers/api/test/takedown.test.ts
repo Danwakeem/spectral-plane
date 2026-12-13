@@ -201,6 +201,19 @@ describe("taking a page down and putting it back, over HTTP", () => {
     // A page that is up again can be taken down again.
     await takeDown(artifactId);
   });
+
+  it("the founder's take-down is written when a link is live, even with an older open founder row (T-0065 review, P8)", async () => {
+    // The state T-0061's code could leave: the founder's row is open, another take-down was put back, the link is live.
+    const { artifactId, linkId } = await publish();
+    const old = await legacyTakeDown(artifactId, "founder");
+    expect(await shown(linkId)).toBe(page("one"));
+    const founder = await takeDown(artifactId, FOUNDER);
+    expect(founder).toBeGreaterThan(old);
+    expect(await shown(linkId)).toBeNull();
+    expect(await viewAnswer(linkId)).toEqual(await unknownAnswer());
+    // Now that the page is down, its own twice is refused again.
+    expect((await http(artifactId, "take-down", {}, FOUNDER))[0]).toBe(409);
+  });
 });
 
 describe("the receipt is the request's own (R-0005 §6.2)", () => {

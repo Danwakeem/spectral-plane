@@ -219,6 +219,14 @@ export interface StoredChange {
 }
 
 /** Persistence the core needs (AP-014). Implemented by the Worker over D1 and R2. */
+export interface StoredAccountKey {
+  keyId: string;
+  name: string;
+  createdAt: string;
+  /** When it was revoked, or null while in use. */
+  revokedAt: string | null;
+}
+
 export interface ArtifactStore {
   /**
    * Stores the version bytes and all rows, all rows or none. With a guard, only if the account stays within
@@ -328,6 +336,8 @@ export interface ArtifactStore {
    * Suspending twice keeps the first time.
    */
   setSuspended(change: { accountId: string; at: string | null }): Promise<boolean>;
+  /** The account's keys, newest first (at most 100): never a fingerprint. */
+  listAccountKeys(accountId: string): Promise<StoredAccountKey[]>;
   /** Revokes the key if it belongs to the account. False if the account has no such key. Revoking twice is fine. */
   revokeAccountKey(key: { accountId: string; keyId: string; at: string }): Promise<boolean>;
   /**

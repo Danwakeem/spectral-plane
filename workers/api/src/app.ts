@@ -6,14 +6,18 @@
 // `Authorization`, and /v1 and /mcp never read a cookie. Nothing here is logged: not the code, the state, the
 // access token, the session or the client secret.
 import {
+  listMyKeys,
   listMyPages,
+  makeMyKey,
   putBackMyPage,
   readSession,
+  revokeMyKey,
   same,
   signInWithGithub,
   signOut,
   takeDownMyPage,
   SESSION_SECONDS,
+  type MyKey,
   type MyPage,
   type PersonContext,
   type Session,
@@ -60,8 +64,17 @@ h1 { font-size: 1.5rem; }
 .page { border-top: 1px solid #ddd; padding: 0.75rem 0; }
 .page h2 { font-size: 1.05rem; margin: 0 0 0.25rem; overflow-wrap: anywhere; }
 .page p { margin: 0.1rem 0; }
-.actions { margin-top: 0.4rem; }
-.page form { display: inline; }
+.actions { margin-top: 0.6rem; display: flex; flex-wrap: wrap; align-items: center; gap: 1.5rem; }
+.actions a { padding: 0.5rem 0; }
+.page form, .key form { display: inline; }
+.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; border-bottom: 1px solid #ddd; padding-bottom: 0.75rem; margin-bottom: 1rem; }
+.top nav a { margin-right: 1rem; }
+.top .who { margin: 0; }
+.top form { display: inline; margin-left: 0.75rem; }
+.key { border-top: 1px solid #ddd; padding: 0.6rem 0; }
+.key p { margin: 0.1rem 0; overflow-wrap: anywhere; }
+pre { background: #f4f4f4; border: 1px solid #ddd; padding: 0.6rem 0.75rem; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+input[type=text] { font: inherit; padding: 0.4rem; width: 14rem; max-width: 100%; }
 .error { background: #fdecea; border: 1px solid #f5c2bd; padding: 0.5rem 0.75rem; }
 .button, button { display: inline-block; font: inherit; padding: 0.5rem 1rem; border: 1px solid #1a1a1a; background: #1a1a1a; color: #fff; text-decoration: none; cursor: pointer; }
 `;
@@ -176,6 +189,15 @@ ${note}<div class="actions">${actions}</div>
 </div>`;
 }
 
+/** The header of the signed-in pages: where you are, the two places to go, and Sign out within a thumb's reach. */
+function top(session: Session): string {
+  return `<div class="top">
+<nav><a href="/pages">Your pages</a> <a href="/keys">Keys</a></nav>
+<div class="who note">Signed in as <strong>${esc(session.login)}</strong>
+<form method="post" action="/auth/sign-out"><input type="hidden" name="csrf" value="${esc(session.csrf)}"><button type="submit">Sign out</button></form></div>
+</div>`;
+}
+
 async function pages(request: Request, session: Session, token: string, env: Env): Promise<Response> {
   const query = new URL(request.url).searchParams;
   const done = query.get("done");
@@ -185,21 +207,95 @@ async function pages(request: Request, session: Session, token: string, env: Env
   const body = !listed.ok
     ? `<p class="error">That list address is not valid. <a href="/pages">Back to the newest pages</a></p>`
     : rows.pages.length === 0
-      ? `<p class="note">You have no pages here yet. An agent that publishes with your key makes them; keys come in the next release.</p>`
+      ? `<p>Connect an agent to publish your first page.</p>\n<p><a class="button" href="/keys">Make a key</a></p>`
       : rows.pages.map((page) => pageRow(page, session)).join("\n");
   const older = rows.next !== null ? `<p><a href="/pages?before=${esc(rows.next)}">Older</a></p>` : "";
   return html(
     "Your pages",
-    `<h1>Your pages</h1>
-<p>Signed in as <strong>${esc(session.login)}</strong> on GitHub.</p>
+    `${top(session)}
+<h1>Your pages</h1>
 ${result ? `<p class="${result.error ? "error" : "ok"}">${esc(result.text)}</p>\n` : ""}${body}
-${older}<form method="post" action="/auth/sign-out">
-<input type="hidden" name="csrf" value="${esc(session.csrf)}">
-<button type="submit">Sign out</button>
-</form>`,
+${older}`,
     200,
     [],
     SAME_ORIGIN_POSTS,
+  );
+}
+
+// What /keys says after a make or a revoke: only these words, chosen by a fixed key. Never a key.
+const KEY_RESULTS: Record<string, { text: string; error: boolean }> = {
+  revoked: { text: "The key was revoked. An agent that uses it is refused from now on.", error: false },
+  full: { text: "You already have 5 keys in use. Revoke one first, then make another.", error: true },
+  name: { text: "Nothing was made: a key's name is 1 to 64 letters, digits, spaces or punctuation (no accents or emoji).", error: true },
+  refused: { text: "Nothing was changed: that key is not among yours.", error: true },
+};
+
+function keyRow(key: MyKey, session: Session): string {
+  const action = key.inUse
+    ? `<div class="actions"><form method="post" action="/keys/revoke"><input type="hidden" name="csrf" value="${esc(session.csrf)}">` +
+      `<input type="hidden" name="keyId" value="${esc(key.keyId)}"><button type="submit">Revoke</button></form></div>`
+    : "";
+  return `<div class="key">
+<p><strong>${esc(key.name)}</strong></p>
+<p>${key.inUse ? "In use" : "Revoked"}. Made ${when(key.createdAt)}.</p>
+${action}</div>`;
+}
+
+const makeForm = (session: Session) =>
+  `<form method="post" action="/keys">
+<input type="hidden" name="csrf" value="${esc(session.csrf)}">
+<p><label>Name <input type="text" name="name" maxlength="64" required placeholder="laptop"></label>
+<button type="submit">Make a key</button></p>
+</form>`;
+
+async function keys(request: Request, session: Session, token: string, env: Env): Promise<Response> {
+  const done = new URL(request.url).searchParams.get("done");
+  const result = done !== null && Object.hasOwn(KEY_RESULTS, done) ? KEY_RESULTS[done]! : null;
+  const listed = await listMyKeys({ token }, personContext(env));
+  const mine = listed.ok ? listed.value : { keys: [], inUse: 0, max: 5 };
+  const full = mine.inUse >= mine.max;
+  return html(
+    "Your keys",
+    `${top(session)}
+<h1>Your keys</h1>
+<p>A key lets an agent publish pages as you. Make one for each agent, and revoke it when you stop using that agent. You may have ${mine.max} in use at once.</p>
+${result ? `<p class="${result.error ? "error" : "ok"}">${esc(result.text)}</p>\n` : ""}${
+      full ? `<p class="note">You have ${mine.max} keys in use, the most allowed. Revoke one to make another.</p>` : makeForm(session)
+    }
+<h2>Keys</h2>
+${mine.keys.length === 0 ? `<p class="note">You have not made a key yet.</p>` : mine.keys.map((key) => keyRow(key, session)).join("\n")}`,
+    200,
+    [],
+    SAME_ORIGIN_POSTS,
+  );
+}
+
+/** The address of this service's MCP endpoint: the app's own origin, where /mcp answers for a personal key. */
+const mcpAddress = (env: Env) => `${new URL(env.APP_ORIGIN!).origin}/mcp`;
+
+/** The answer to the make form: the key, once, with the two ways to connect an agent. The only place it is ever written. */
+function shownKey(name: string, key: string, session: Session, env: Env): Response {
+  const address = mcpAddress(env);
+  return html(
+    "Your new key",
+    `${top(session)}
+<h1>Your new key</h1>
+<p class="ok">Key <strong>${esc(name)}</strong> is made. Copy it now: it is shown this once and cannot be shown again. Do not reload this page.</p>
+<pre>${esc(key)}</pre>
+<h2>Connect Claude Code</h2>
+<p>Run this once in your terminal:</p>
+<pre>claude mcp add --transport http speck ${esc(address)} --header "Authorization: Bearer ${esc(key)}"</pre>
+<h2>Connect Claude on the web, desktop or phone</h2>
+<ol>
+<li>Open Customize, then Connectors, then Add custom connector.</li>
+<li>URL: <code>${esc(address)}</code></li>
+<li>Sign-in: choose <strong>API key</strong>, sent as <strong>Authorization: Bearer</strong>, and paste the key above.</li>
+</ol>
+<p>Then ask your agent to publish a page. It will appear in <a href="/pages">Your pages</a>.</p>
+<p><a href="/keys">Back to your keys</a></p>`,
+    200,
+    [],
+    "",
   );
 }
 
@@ -229,6 +325,34 @@ async function changePage(request: Request, env: Env, putBack: boolean): Promise
   if (result.error.code === "taken_down_by_founder") return redirect("/pages?done=founder");
   if (result.error.code === "conflict") return redirect("/pages?done=stale");
   return redirect("/pages?done=refused");
+}
+
+const refusedPage = () => html("Refused", "<h1>Refused</h1>\n<p>That request was not accepted. Nothing was changed.</p>", 403);
+
+async function makeKey(request: Request, env: Env): Promise<Response> {
+  const form = await formOf(request, env);
+  const token = cookieOf(request, SESSION);
+  if (form === null || token === null) return refusedPage();
+  const context = personContext(env);
+  const session = await readSession({ token }, context);
+  const made = await makeMyKey({ token, csrf: form.get("csrf"), name: form.get("name") }, context);
+  if (!made.ok) {
+    if (made.error.code === "unauthorized") return refusedPage();
+    return redirect(made.error.code === "conflict" ? "/keys?done=full" : "/keys?done=name");
+  }
+  if (!session.ok) return refusedPage();
+  // The key is in this body and nowhere else: not a redirect, not a cookie, not a log line. The page is no-store.
+  return shownKey(String(form.get("name")), made.value.key, session.value, env);
+}
+
+async function revokeKey(request: Request, env: Env): Promise<Response> {
+  const form = await formOf(request, env);
+  const token = cookieOf(request, SESSION);
+  if (form === null || token === null) return refusedPage();
+  const result = await revokeMyKey({ token, csrf: form.get("csrf"), keyId: form.get("keyId") }, personContext(env));
+  if (result.ok) return redirect("/keys?done=revoked");
+  if (result.error.code === "unauthorized") return refusedPage();
+  return redirect("/keys?done=refused");
 }
 
 const notSetUp = () => html("Sign-in is not set up", "<h1>Sign-in is not set up</h1>\n<p>Sign-in is not set up on this service yet.</p>", 503);
@@ -298,6 +422,12 @@ export async function handleApp(request: Request, env: Env): Promise<Response> {
       const session = await sessionOf(request, env);
       return session ? await pages(request, session, cookieOf(request, SESSION)!, env) : redirect("/");
     }
+    if (route === "GET /keys") {
+      const session = await sessionOf(request, env);
+      return session ? await keys(request, session, cookieOf(request, SESSION)!, env) : redirect("/");
+    }
+    if (route === "POST /keys") return await makeKey(request, env);
+    if (route === "POST /keys/revoke") return await revokeKey(request, env);
     if (route === "POST /pages/take-down") return await changePage(request, env, false);
     if (route === "POST /pages/put-back") return await changePage(request, env, true);
     if (route === "POST /auth/sign-out") return await signOutRequest(request, env);

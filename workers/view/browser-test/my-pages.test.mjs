@@ -108,7 +108,7 @@ const MARKUP = `<b>Mine</b> "quoted" & <script>window.pwned=1</script>`;
 describe("my pages in a browser", () => {
   it("signs a new person in and says they have no pages yet", async () => {
     await signIn();
-    expect(await page.textContent("body")).toContain("You have no pages here yet");
+    expect(await page.textContent("body")).toContain("Connect an agent to publish your first page");
   });
 
   it("lists a page an agent published with that account's personal key, as plain text with its state, and Open reaches the page on the viewer", async () => {
@@ -187,7 +187,7 @@ describe("my pages in a browser", () => {
     who = { id: 70002, login: "second-person" };
     await signIn();
     expect(await page.locator(".page").count()).toBe(0);
-    expect(await page.textContent("body")).toContain("You have no pages here yet");
+    expect(await page.textContent("body")).toContain("Connect an agent to publish your first page");
   });
 
   it("leaves no page link in what the API Worker logged (the viewer's own request lines name the links that were opened, as they always do)", async () => {
