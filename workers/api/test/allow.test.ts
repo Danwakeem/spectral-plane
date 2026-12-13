@@ -312,11 +312,18 @@ describe("a request that cannot be trusted is shown on our page and goes nowhere
     expect(response.headers.get("location")).toBeNull();
   });
 
-  it("a request that fails after the redirect address was checked goes back to that address, as the library says", async () => {
+  it("a request that fails after the redirect address was checked is our error page too: no redirect, signed in or not", async () => {
+    const p = await person();
     const id = client();
-    const response = await app(`/authorize?${await query(id, { response_type: "token" })}`, { headers: same });
-    expect(response.status).toBe(302);
-    expect(new URL(response.headers.get("location")!).origin).toBe("http://127.0.0.1:8123");
+    for (const who of [null, p]) {
+      const response = await app(`/authorize?${await query(id, { response_type: "token" })}`, { headers: same, cookies: who ? [sessionCookie(who)] : [] });
+      expect(response.status).toBe(400);
+      expect(response.headers.get("location")).toBeNull();
+      expect(response.headers.getSetCookie()).toEqual([]);
+      const page = await response.text();
+      expect(page).toContain("This cannot be allowed");
+      expect(page).not.toMatch(/http-equiv="refresh"/i);
+    }
   });
 });
 
