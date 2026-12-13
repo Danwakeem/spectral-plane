@@ -499,13 +499,13 @@ const cut = (value: string, max: number) => (value.length > max ? `${value.slice
 const authorizeError = (note: string, status = 400, cookies: string[] = []) =>
   html("This cannot be allowed", `<h1>This cannot be allowed</h1>\n<p class="error">${esc(note)}</p>\n<p class="note">Nothing was changed. Start again from your agent.</p>`, status, cookies);
 
-/** An error of the library's helpers: shown on our page, never sent to a client unless the library says that is safe. */
+/**
+ * An error of the library's helpers: always our page, never a redirect. Anyone can publish a client document that
+ * names any address, so sending a failed request "back to the client" would let a link to this host lead a person
+ * to a stranger's site with no sign-in and no click (RFC 9700 section 4.11.2).
+ */
 function authorizeFailure(error: unknown): Response {
-  if (error instanceof AuthorizationError) {
-    // `redirectTo` exists only once the library has checked the client and that exact redirect address.
-    if (error.redirectTo !== undefined) return redirect(error.redirectTo, [], 302);
-    return authorizeError(cut(error.description, 200));
-  }
+  if (error instanceof AuthorizationError) return authorizeError(cut(error.description, 200));
   if (error instanceof CimdFetchError) return authorizeError("This agent could not be checked: its description could not be fetched.");
   throw error;
 }
@@ -636,7 +636,7 @@ async function decide(request: Request, env: Env): Promise<Response> {
     const { redirectTo } = await api.completeAuthorization({
       request: approved.request,
       userId: session.value.accountId,
-      metadata: { clientName: cut(details.clientName.trim(), AGENT_NAME_MAX) },
+      metadata: { clientName: details.clientName.trim().slice(0, AGENT_NAME_MAX) },
       scope: approved.request.scope,
       props: {},
       // A reconnect replaces this account's earlier grants of this client (review correction 6), as the rule decided.
