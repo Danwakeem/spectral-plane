@@ -1,7 +1,7 @@
 ---
 id: T-0069
 title: Record the OAuth KV namespace's ID so infrastructure runs pass again (follow-up to T-0068)
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
