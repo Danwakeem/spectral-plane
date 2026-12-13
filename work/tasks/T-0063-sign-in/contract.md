@@ -1,7 +1,7 @@
 ---
 id: T-0063
 title: Sign in with GitHub on app.speck.page, with sessions (R-0010 task 4)
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
