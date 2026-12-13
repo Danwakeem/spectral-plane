@@ -228,6 +228,7 @@ describe("scripts/smoke", () => {
       "smoke: ok: oauth: resource metadata names /mcp and our issuer first",
       "smoke: ok: oauth: server metadata: S256, client metadata documents, no registration endpoint",
       "smoke: ok: oauth: token endpoint: an OAuth error and nothing else",
+      "smoke: ok: oauth: authorize with an unknown client: our error page, no redirect, no cookie",
       "smoke: ok: app MCP publish with the key",
       "smoke: PASS",
     ]) {
@@ -305,6 +306,8 @@ describe("scripts/smoke", () => {
     ["a token endpoint that says more than an error", (r, q) => atApp(q, "/oauth/token", "POST") && (r.body = r.body.replace("{", '{"detail":"x",')), "oauth: token endpoint: an OAuth error and nothing else: unexpected response body"],
     ["a token endpoint that issues", (r, q) => atApp(q, "/oauth/token", "POST") && Object.assign(r, { status: 200 }), "app oauth: token endpoint: status 200, want an OAuth error"],
     ["a cookie on the metadata", (r, q) => atApp(q, "/.well-known/oauth-authorization-server") && (r.headers["set-cookie"] = "a=1"), "app oauth metadata: response carries a forbidden header"],
+    ["an authorize that redirects to the client", (r, q) => onApp(q) && q.url.startsWith("/authorize?") && Object.assign(r, { status: 302, headers: { ...r.headers, location: "https://smoke.invalid/cb?error=access_denied" } }), "app oauth: authorize with an unknown client: status 302, want 400"],
+    ["an authorize that sets a cookie", (r, q) => onApp(q) && q.url.startsWith("/authorize?") && (r.headers["set-cookie"] = "__Host-authorize=a; Path=/"), "app oauth: authorize with an unknown client: response carries a forbidden header"],
     ["a key that is refused at /mcp on the app", (r, q) => atApp(q, "/mcp", "POST") && authorized(q) && !q.headers.authorization.includes(":") && Object.assign(r, { status: 401 }), "app MCP publish with the key: status 401, want 200"],
   ])("fails with OAuth on and %s, without leaking secrets", async (_name, mutate, message) => {
     await expectFailure({ api: mutate, on: true }, message);

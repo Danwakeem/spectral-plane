@@ -10,6 +10,7 @@ export {
   restoreAccount,
   signInWithGithub,
   readSession,
+  readFormSession,
   signOut,
   listMyPages,
   listMyKeys,

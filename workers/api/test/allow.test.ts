@@ -1,0 +1,431 @@
+// The Allow page (T-0072, R-0011 §5): GET and POST /authorize, and the sign-in that resumes it, behind the flag
+// spectral-oauth-connectors. The client is a real client metadata document (the library fetches it; the fetch is
+// answered here), a person is made with the core's own sign-in, and what the page grants is read back with the
+// library's own list. One group of tests per line of the task's threat model.
+import { readSession, signInWithGithub } from "@spectral/core";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import worker from "../src/index";
+import { resetFlags } from "../src/flags";
+import { agentGrants } from "../src/oauth";
+import { artifactStore } from "../src/store";
+import { env as baseEnv, headers, migrate } from "./helpers";
+
+const APP = "https://app.speck.page";
+const RESOURCE = `${APP}/mcp`;
+const FLAG = "spectral-oauth-connectors";
+const FOUNDER = "founder-test-key";
+const LOOPBACK = "http://127.0.0.1:8123/callback";
+const HTTPS_BACK = "https://client.example/callback";
+const SECURITY = "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+
+let oauthOn: boolean;
+let documents: Map<string, unknown>;
+let githubUser: { id: number; login: string };
+beforeAll(migrate);
+beforeEach(() => {
+  resetFlags();
+  oauthOn = true;
+  documents = new Map();
+  githubUser = { id: 91000, login: "allower" };
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.startsWith("https://us.i.posthog.com/flags")) {
+      const body = JSON.parse(init!.body as string);
+      return Response.json({
+        flags: Object.fromEntries(body.flag_keys_to_evaluate.map((k: string) => [k, { enabled: k === FLAG ? oauthOn : true }])),
+        errorsWhileComputingFlags: false,
+      });
+    }
+    if (documents.has(url)) return Response.json(documents.get(url));
+    if (url === "https://github.com/login/oauth/access_token") return Response.json({ access_token: "gho_allow", token_type: "bearer", scope: "" });
+    if (url === "https://api.github.com/user") return Response.json(githubUser);
+    return new Response("no network in tests", { status: 599 });
+  });
+});
+afterEach(() => vi.restoreAllMocks());
+
+/** The real bindings, or the same with a KV namespace that counts what is done to it (and may fail some of it). */
+function withKv(failing: string[] = []) {
+  const operations: string[] = [];
+  const watched = new Proxy(baseEnv.OAUTH_KV!, {
+    get(target, name) {
+      const value = Reflect.get(target, name) as unknown;
+      if (typeof value !== "function") return value;
+      return (...args: unknown[]) => {
+        operations.push(String(name));
+        if (failing.includes(String(name))) throw new Error("KV is not answering");
+        return (value as (...a: unknown[]) => unknown).apply(target, args);
+      };
+    },
+  });
+  return { env: { ...baseEnv, OAUTH_KV: watched } as typeof baseEnv, operations };
+}
+
+let nextClient = 0;
+/** A client that names itself with a document, at an address of its own. */
+function client(name = "Test agent", redirectUris = [LOOPBACK, HTTPS_BACK]) {
+  const id = `https://client.example/agent-${++nextClient}.json`;
+  documents.set(id, { client_id: id, client_name: name, redirect_uris: redirectUris, token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] });
+  return id;
+}
+const b64url = (bytes: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+async function query(clientId: string, over: Record<string, string> = {}) {
+  const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("v".repeat(43))));
+  return new URLSearchParams({ response_type: "code", client_id: clientId, redirect_uri: LOOPBACK, state: "client-state", code_challenge: challenge, code_challenge_method: "S256", resource: RESOURCE, ...over }).toString();
+}
+
+interface Person { accountId: string; token: string; csrf: string }
+let nextGithub = 31000;
+async function person(): Promise<Person> {
+  const ctx = { principal: null, store: artifactStore(baseEnv), now: new Date() };
+  const signed = await signInWithGithub({ githubId: nextGithub++, login: "allower" }, ctx);
+  if (!signed.ok) throw new Error("sign-in");
+  const read = await readSession({ token: signed.value.token }, ctx);
+  if (!read.ok) throw new Error("session");
+  return { accountId: signed.value.accountId, token: signed.value.token, csrf: read.value.csrf };
+}
+
+async function app(path: string, init: RequestInit & { cookies?: string[] } = {}, e = baseEnv) {
+  const { cookies, ...rest } = init;
+  const request = new Request(APP + path, { redirect: "manual", ...rest });
+  if (cookies?.length) request.headers.set("Cookie", cookies.join("; "));
+  const response = await worker.fetch(request as never, e);
+  expect(response.headers.get("content-security-policy"), path).toBe(SECURITY);
+  return response;
+}
+const sessionCookie = (p: Person) => `__Host-session=${p.token}`;
+const pairs = (r: Response) => r.headers.getSetCookie().map((line) => line.split(";")[0]!).filter((pair) => !/=$/.test(pair));
+const same = { "Sec-Fetch-Site": "same-origin" };
+const grantsOf = (accountId: string) => agentGrants(baseEnv).listGrants(accountId);
+
+/** The Allow page of a signed-in person for a client: the response, its form's handle, and the cookies the form needs. */
+async function allowPage(p: Person, clientId: string, over: Record<string, string> = {}, e = baseEnv) {
+  const response = await app(`/authorize?${await query(clientId, over)}`, { headers: same, cookies: [sessionCookie(p)] }, e);
+  const html = await response.text();
+  return { response, html, handle: /name="handle" value="([^"]+)"/.exec(html)?.[1] ?? "", cookies: [sessionCookie(p), ...pairs(response)] };
+}
+interface Over { csrf?: string | null; origin?: string | null; handle?: string | null; decision?: string; cookies?: string[]; type?: string }
+function decide(p: Person, page: { handle: string; cookies: string[] }, over: Over = {}, e = baseEnv) {
+  const form = new URLSearchParams();
+  if (over.csrf !== null) form.set("csrf", over.csrf ?? p.csrf);
+  if (over.handle !== null) form.set("handle", over.handle ?? page.handle);
+  form.set("decision", over.decision ?? "approve");
+  return app("/authorize", {
+    method: "POST",
+    headers: { "Content-Type": over.type ?? "application/x-www-form-urlencoded", ...(over.origin === null ? {} : { Origin: over.origin ?? APP }) },
+    body: form.toString(),
+    cookies: over.cookies ?? page.cookies,
+  }, e);
+}
+const refreshTarget = (html: string) => /<meta http-equiv="refresh" content="0;url=([^"]*)">/.exec(html)?.[1]?.replaceAll("&amp;", "&");
+
+describe("the Allow page, signed in", () => {
+  it("shows who asks (the domain first, then the name), the account, where access goes, what it can do and how to stop it", async () => {
+    const p = await person();
+    const page = await allowPage(p, client("Claude Test"));
+    expect(page.response.status).toBe(200);
+    expect(page.html).toContain("<strong>client.example</strong>, which calls itself <strong>Claude Test</strong>");
+    expect(page.html.indexOf("client.example")).toBeLessThan(page.html.indexOf("Claude Test"));
+    expect(page.html).toContain("publish pages as <strong>allower</strong>");
+    expect(page.html).toContain("access is sent to <strong>127.0.0.1</strong>");
+    expect(page.html).toContain("This sends access to a program on your computer.");
+    expect(page.html).toContain("never see your keys");
+    expect(page.html).toContain('"Agents you allowed" on <a href="/keys">Keys</a>');
+    expect(page.html).toContain(`name="csrf" value="${p.csrf}"`);
+    expect(page.html).toMatch(/name="decision" value="approve">Allow<\/button>/);
+    expect(page.html).toMatch(/name="decision" value="deny">Deny<\/button>/);
+    expect(page.html).not.toMatch(/<script/i);
+    // One policy, not two: the library's frame ban is merged into ours; its own cookie ties the handle to this browser.
+    expect(page.response.headers.get("x-frame-options")).toBe("DENY");
+    expect(page.response.headers.get("cache-control")).toBe("no-store");
+    expect(pairs(page.response).filter((c) => c.startsWith("__Host-grant-consent"))).toHaveLength(1);
+    // An https redirect address has no warning.
+    const secure = await allowPage(p, client(), { redirect_uri: HTTPS_BACK });
+    expect(secure.html).toContain("access is sent to <strong>client.example</strong>");
+    expect(secure.html).not.toContain("a program on your computer");
+  });
+
+  it("allows with the right form: the agent is on the list with its name, and the browser is sent back with the code", async () => {
+    const p = await person();
+    const page = await allowPage(p, client("Mine"));
+    const done = await decide(p, page);
+    expect(done.status).toBe(200);
+    expect(done.headers.get("location")).toBeNull();
+    const back = new URL(refreshTarget(await done.text())!);
+    expect(`${back.origin}${back.pathname}`).toBe(LOOPBACK);
+    expect(back.searchParams.get("code")).toBeTruthy();
+    expect(back.searchParams.get("state")).toBe("client-state");
+    expect(done.headers.getSetCookie().some((c) => c.startsWith("__Host-grant-consent") && /Max-Age=0/.test(c))).toBe(true);
+    const grants = await grantsOf(p.accountId);
+    expect(grants.map((g) => g.metadata)).toEqual([{ clientName: "Mine" }]);
+    // The page's handle works once.
+    const again = await decide(p, page);
+    expect(again.status).toBe(400);
+    expect(await grantsOf(p.accountId)).toHaveLength(1);
+  });
+
+  it("denies: the client gets access_denied and its state, and no grant is made", async () => {
+    const p = await person();
+    const page = await allowPage(p, client());
+    const done = await decide(p, page, { decision: "deny" });
+    const back = new URL(refreshTarget(await done.text())!);
+    expect(back.searchParams.get("error")).toBe("access_denied");
+    expect(back.searchParams.get("state")).toBe("client-state");
+    expect(back.searchParams.get("code")).toBeNull();
+    expect(await grantsOf(p.accountId)).toEqual([]);
+  });
+
+  it("a second Allow by the same client replaces the first: one grant", async () => {
+    const p = await person();
+    const id = client("Same client");
+    for (let i = 0; i < 2; i++) expect((await decide(p, await allowPage(p, id))).status).toBe(200);
+    expect(await grantsOf(p.accountId)).toHaveLength(1);
+  });
+
+  it("a stranger's name, domain-less text and redirect host are text: escaped and cut", async () => {
+    const p = await person();
+    const evil = `<script>alert(1)</script>"><img src=x onerror=alert(2)>${"y".repeat(300)}`;
+    const page = await allowPage(p, client(evil));
+    expect(page.html).not.toContain("<script>alert");
+    expect(page.html).not.toContain("<img");
+    expect(page.html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(page.html).not.toContain("y".repeat(101));
+    await decide(p, page);
+    expect(((await grantsOf(p.accountId))[0]!.metadata as { clientName: string }).clientName.length).toBeLessThanOrEqual(103);
+  });
+});
+
+describe("an Allow cannot be forged, replayed or made for another person", () => {
+  it("makes no grant without the form token, with a wrong one, with another origin, without Origin, or as another type", async () => {
+    const p = await person();
+    const page = await allowPage(p, client());
+    const refused = [
+      await decide(p, page, { csrf: null }),
+      await decide(p, page, { csrf: "0".repeat(64) }),
+      await decide(p, page, { origin: "https://speck.page" }),
+      await decide(p, page, { origin: "null" }),
+      await decide(p, page, { origin: null }),
+      await decide(p, page, { type: "text/plain" }),
+      await decide(p, page, { decision: "maybe" }),
+      await decide(p, page, { handle: null }),
+    ];
+    expect(refused.map((r) => r.status)).toEqual(Array(8).fill(403));
+    expect(await grantsOf(p.accountId)).toEqual([]);
+    // The page was not spent by any of that: the right form still works.
+    expect((await decide(p, page)).status).toBe(200);
+    expect(await grantsOf(p.accountId)).toHaveLength(1);
+  });
+
+  it("makes no grant with no session, another person's session, or without the library's browser-bound cookie", async () => {
+    const p = await person();
+    const other = await person();
+    const page = await allowPage(p, client());
+    expect((await decide(p, page, { cookies: page.cookies.filter((c) => !c.startsWith("__Host-session")) })).status).toBe(403);
+    // The other person's session with this person's form token: refused. With their own token but this page's handle and cookie: the page is not theirs to spend.
+    expect((await decide(p, page, { cookies: [sessionCookie(other), ...page.cookies.slice(1)] })).status).toBe(403);
+    const asOther = await decide(other, page, { cookies: [sessionCookie(other), ...page.cookies.slice(1)] });
+    // The browser-bound cookie is the same, so this is the same browser: the grant is the session's person's, never the page's first viewer's.
+    expect(asOther.status).toBe(200);
+    expect(await grantsOf(p.accountId)).toEqual([]);
+    expect(await grantsOf(other.accountId)).toHaveLength(1);
+    const second = await allowPage(p, client());
+    expect((await decide(p, second, { cookies: [sessionCookie(p)] })).status).toBe(400);
+    expect((await decide(p, second, { handle: "A".repeat(43) })).status).toBe(400);
+    expect(await grantsOf(p.accountId)).toEqual([]);
+  });
+
+  it("allows the request stored when the page was shown, whatever else the form says", async () => {
+    const p = await person();
+    const id = client("Stored");
+    const page = await allowPage(p, id);
+    const form = new URLSearchParams({ csrf: p.csrf, handle: page.handle, decision: "approve", client_id: client("Other"), redirect_uri: "https://evil.example/cb", scope: "x" });
+    const done = await app("/authorize", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: APP }, body: form.toString(), cookies: page.cookies });
+    expect(new URL(refreshTarget(await done.text())!).origin).toBe("http://127.0.0.1:8123");
+    const [grant] = await grantsOf(p.accountId);
+    expect(grant).toMatchObject({ clientId: id, metadata: { clientName: "Stored" } });
+  });
+
+  it("makes no grant for a suspended account", async () => {
+    const p = await person();
+    const page = await allowPage(p, client());
+    const suspended = await worker.fetch(new Request(`https://spectral-api.example.workers.dev/v1/accounts/${p.accountId}/suspend`, { method: "POST", headers: headers(FOUNDER, { "Content-Type": "application/json" }), body: "{}" }) as never, baseEnv);
+    expect(suspended.status).toBe(200);
+    const done = await decide(p, page);
+    expect(done.status).toBe(403);
+    expect(await grantsOf(p.accountId)).toEqual([]);
+    expect(await done.text()).not.toContain("code=");
+  });
+
+  it("makes no grant for an account that has 10 other agents; the page says to revoke one; a repeat of a known client still works", async () => {
+    const p = await person();
+    const known = client("Known");
+    expect((await decide(p, await allowPage(p, known))).status).toBe(200);
+    for (let i = 0; i < 9; i++) expect((await decide(p, await allowPage(p, client(`Agent ${i}`)))).status).toBe(200);
+    expect(await grantsOf(p.accountId)).toHaveLength(10);
+    const eleventh = await decide(p, await allowPage(p, client("Eleventh")));
+    expect(eleventh.status).toBe(409);
+    const text = await eleventh.text();
+    expect(text).toContain("Revoke one under");
+    expect(text).toContain("10 minutes");
+    expect(refreshTarget(text)).toBeUndefined();
+    expect(eleventh.headers.get("location")).toBeNull();
+    expect(await grantsOf(p.accountId)).toHaveLength(10);
+    expect((await decide(p, await allowPage(p, known))).status).toBe(200);
+    expect(await grantsOf(p.accountId)).toHaveLength(10);
+  });
+
+  it("makes no grant when the grants cannot be read: a refusal, not a redirect", async () => {
+    const p = await person();
+    const { env } = withKv(["list"]);
+    const page = await allowPage(p, client(), {}, env);
+    const done = await decide(p, page, {}, env);
+    expect(done.status).toBe(503);
+    expect(refreshTarget(await done.text())).toBeUndefined();
+    expect(await grantsOf(p.accountId)).toEqual([]);
+  });
+});
+
+describe("a request that cannot be trusted is shown on our page and goes nowhere", () => {
+  it("an unknown client, a wrong redirect address, a missing challenge: our error page, no redirect, no cookie", async () => {
+    const p = await person();
+    const known = client();
+    for (const q of [
+      await query("https://client.example/not-there.json"),
+      await query("not-a-client"),
+      await query(known, { redirect_uri: "https://evil.example/cb" }),
+      await query(known, { redirect_uri: "http://127.0.0.1:8123/other" }),
+      "",
+    ]) {
+      for (const who of [null, p]) {
+        const response = await app(`/authorize?${q}`, { headers: same, cookies: who ? [sessionCookie(who)] : [] });
+        expect(response.status, q).toBe(400);
+        expect(response.headers.get("location")).toBeNull();
+        expect(response.headers.getSetCookie()).toEqual([]);
+        expect(await response.text()).toContain("This cannot be allowed");
+      }
+    }
+  });
+
+  it("a client whose document cannot be fetched is our error page too", async () => {
+    const response = await app(`/authorize?${await query("https://nowhere.example/doc.json")}`, { headers: same });
+    expect(response.status).toBe(400);
+    expect(response.headers.get("location")).toBeNull();
+  });
+
+  it("a request that fails after the redirect address was checked goes back to that address, as the library says", async () => {
+    const id = client();
+    const response = await app(`/authorize?${await query(id, { response_type: "token" })}`, { headers: same });
+    expect(response.status).toBe(302);
+    expect(new URL(response.headers.get("location")!).origin).toBe("http://127.0.0.1:8123");
+  });
+});
+
+describe("signed out: the hop, and the query kept for after sign-in", () => {
+  it("a request from another site gets one page that refreshes to the same request, once; nothing is read from KV", async () => {
+    const { env, operations } = withKv();
+    const q = await query(client());
+    const hop = await app(`/authorize?${q}`, { headers: { "Sec-Fetch-Site": "cross-site" } }, env);
+    const html = await hop.text();
+    expect(hop.status).toBe(200);
+    expect(html).not.toMatch(/<script/i);
+    const target = refreshTarget(html)!;
+    expect(target.startsWith("/authorize?")).toBe(true);
+    expect(new URLSearchParams(target.split("?")[1]).get("_hop")).toBe("1");
+    expect(new URLSearchParams(target.split("?")[1]).get("client_id")).toBe(new URLSearchParams(q).get("client_id"));
+    expect(operations).toEqual([]);
+    // A browser that sends no Sec-Fetch-Site gets the same hop, and the request with the marker is answered, never hopped again.
+    expect(refreshTarget(await (await app(`/authorize?${q}`, {}, env)).text())).toBe(target);
+    const next = await app(target, {}, env);
+    expect(refreshTarget(await next.text())).toBeUndefined();
+    expect(next.status).toBe(200);
+  });
+
+  it("shows who asks and a sign-in link, keeps the query in a __Host-authorize cookie, and writes nothing to KV", async () => {
+    const { env, operations } = withKv();
+    const q = await query(client("Claude Test"));
+    const response = await app(`/authorize?${q}`, { headers: same }, env);
+    const html = await response.text();
+    expect(response.status).toBe(200);
+    expect(html).toContain("<strong>client.example</strong>, which calls itself <strong>Claude Test</strong>");
+    expect(html).toContain('href="/auth/github">Sign in with GitHub</a>');
+    expect(html).not.toContain('name="handle"');
+    const [line] = response.headers.getSetCookie();
+    expect(line).toMatch(/^__Host-authorize=[A-Za-z0-9_-]+; Max-Age=600; Path=\/; Secure; HttpOnly; SameSite=Lax$/);
+    expect(line!.length).toBeLessThan(2048);
+    const kept = atob(line!.split(";")[0]!.split("=")[1]!.replaceAll("-", "+").replaceAll("_", "/"));
+    expect(new URLSearchParams(kept).get("client_id")).toBe(new URLSearchParams(q).get("client_id"));
+    expect(kept).not.toContain("_hop");
+    expect(operations.filter((o) => o !== "get")).toEqual([]);
+  });
+
+  it("a request too large to keep is refused, not cut", async () => {
+    const response = await app(`/authorize?${await query(client(), { state: "s".repeat(1600) })}`, { headers: same });
+    expect(response.status).toBe(400);
+    expect(response.headers.getSetCookie()).toEqual([]);
+  });
+});
+
+describe("signing in with the query kept hands back to /authorize, and only there", () => {
+  const authorizeCookie = (value: string) => `__Host-authorize=${value}`;
+  const encode = (text: string) => btoa(text).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+  async function callback(cookies: string[], e = baseEnv) {
+    const start = await app("/auth/github", {}, e);
+    const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+    return app(`/auth/github/callback?code=abc123&state=${state}`, { cookies: [`__Host-oauth-state=${state}`, ...cookies] }, e);
+  }
+
+  it("sends the browser to /authorize with the query the page kept, checked again there, and clears the cookie", async () => {
+    const id = client();
+    const q = await query(id);
+    const done = await callback([authorizeCookie(encode(q))]);
+    const html = await done.text();
+    expect(refreshTarget(html)).toBe(`/authorize?${q}`.replaceAll("&amp;", "&"));
+    expect(html).toContain(`href="/authorize?${q.replaceAll("&", "&amp;")}">Continue</a>`);
+    expect(done.headers.getSetCookie().some((c) => c.startsWith("__Host-authorize=;") && /Max-Age=0/.test(c))).toBe(true);
+    // The query is checked from the start when it comes back: with the new session the Allow page is shown.
+    const session = done.headers.getSetCookie().find((c) => c.startsWith("__Host-session="))!.split(";")[0]!;
+    const page = await app(`/authorize?${q}`, { headers: same, cookies: [session] });
+    expect(await page.text()).toContain('name="handle"');
+  });
+
+  it("whatever the cookie holds, the target is /authorize on this host, or /pages; it cannot point elsewhere", async () => {
+    for (const value of ["//evil.example/x", "https://evil.example/", "x=1\"><script>", "..%2F..%2F", "a;b,c"]) {
+      const html = await (await callback([authorizeCookie(encode(value))])).text();
+      const target = refreshTarget(html)!;
+      expect(target.startsWith("/authorize?"), value).toBe(true);
+      expect(target.startsWith("//")).toBe(false);
+      expect(html).not.toMatch(/<script/i);
+    }
+    for (const raw of ["!!!notbase64", encode("has space"), encode("a".repeat(1600)), encode("")]) {
+      expect(refreshTarget(await (await callback([authorizeCookie(raw)])).text()), raw).toBe("/pages");
+    }
+  });
+
+  it("with no such cookie the sign-in page is exactly as before", async () => {
+    const html = await (await callback([])).text();
+    expect(html).toBe(`<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="0;url=/pages"><title>Signing you in</title><link rel="stylesheet" href="/app.css"></head><body>\n<main>\n<h1>Signed in</h1>\n<p><a class="button" href="/pages">Continue</a></p>\n</main></body></html>\n`);
+  });
+});
+
+describe("with the flag off, nothing here exists and KV is untouched", () => {
+  it("answers /authorize as an unknown route and sign-in as before, with no KV operation", async () => {
+    oauthOn = false;
+    const { env, operations } = withKv();
+    const p = await person();
+    const q = await query(client());
+    for (const init of [{ headers: same }, { headers: { "Sec-Fetch-Site": "cross-site" } }, { headers: same, cookies: [sessionCookie(p)] }]) {
+      const response = await app(`/authorize?${q}`, init, env);
+      expect(response.status).toBe(404);
+      expect(response.headers.getSetCookie()).toEqual([]);
+    }
+    const post = await app("/authorize", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: APP }, body: "csrf=x&handle=y&decision=approve", cookies: [sessionCookie(p)] }, env);
+    expect(post.status).toBe(404);
+    // Sign-in, even with a __Host-authorize cookie left over, goes to /pages and touches nothing.
+    const start = await app("/auth/github", {}, env);
+    const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+    const done = await app(`/auth/github/callback?code=abc123&state=${state}`, { cookies: [`__Host-oauth-state=${state}`, `__Host-authorize=${btoa(q)}`] }, env);
+    expect(refreshTarget(await done.text())).toBe("/pages");
+    expect(done.headers.getSetCookie().some((c) => c.startsWith("__Host-authorize"))).toBe(false);
+    expect(operations).toEqual([]);
+  });
+});

@@ -1,7 +1,7 @@
 ---
 id: T-0072
 title: The Allow page, so a person adds speck.page to their agent and presses Allow (R-0011 task 4)
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

@@ -5,12 +5,16 @@
 // No script anywhere and no framework: every value put in a page goes through `esc`. The cookie routes never read
 // `Authorization`, and /v1 and /mcp never read a cookie. Nothing here is logged: not the code, the state, the
 // access token, the session or the client secret.
+import { AuthorizationError, CimdFetchError, type AuthRequest, type ConsentDescription } from "@cloudflare/workers-oauth-provider";
 import {
+  AGENT_NAME_MAX,
   listMyAgents,
   listMyKeys,
   listMyPages,
   makeMyKey,
+  mayAllowAgent,
   putBackMyPage,
+  readFormSession,
   readSession,
   revokeMyAgent,
   revokeMyKey,
@@ -29,13 +33,20 @@ import { logEvent } from "@spectral/core/log";
 import { readBody } from "./context";
 import type { Env } from "./env";
 import { isOauthEnabled } from "./flags";
-import { agentGrants } from "./oauth";
+import { agentGrants, authorizationServer } from "./oauth";
 import { githubAddresses, githubPerson, looksLikeCode, signInReady } from "./github";
 import { artifactStore } from "./store";
 
 const SESSION = "__Host-session";
 const STATE = "__Host-oauth-state";
 const STATE_SECONDS = 600;
+// The query of an /authorize request, kept in the browser while the person signs in (R-0011 §5 step 4).
+const AUTHORIZE = "__Host-authorize";
+const AUTHORIZE_SECONDS = 600;
+/** The most bytes of a query kept; its encoded form then stays under 2 KB. A real agent's is about 600. */
+const MAX_AUTHORIZE_QUERY = 1500;
+/** Added to /authorize by the page that carries the session cookie across a cross-site hop; never given to the library. */
+const HOP = "_hop";
 const MAX_FORM_BYTES = 2048;
 
 /** The paths that belong to /v1, /mcp and /healthz on every host, whatever the host. */
@@ -106,6 +117,9 @@ const sessionCookie = (token: string) => cookie(SESSION, token, SESSION_SECONDS,
 const noSession = () => cookie(SESSION, "", 0, "Strict");
 const stateCookie = (state: string) => cookie(STATE, state, STATE_SECONDS, "Lax");
 const noState = () => cookie(STATE, "", 0, "Lax");
+// The authorize query is plain ASCII (a URL's own), kept as base64url so that no `;` or `,` of it reaches the header.
+const authorizeCookie = (query: string) => cookie(AUTHORIZE, btoa(query).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", ""), AUTHORIZE_SECONDS, "Lax");
+const noAuthorize = () => cookie(AUTHORIZE, "", 0, "Lax");
 
 /** The one cookie of this name, or null: a request with two is not trusted for either. */
 function cookieOf(request: Request, name: string): string | null {
@@ -396,8 +410,6 @@ async function revokeAgent(request: Request, env: Env): Promise<Response> {
 }
 
 const notSetUp = () => html("Sign-in is not set up", "<h1>Sign-in is not set up</h1>\n<p>Sign-in is not set up on this service yet.</p>", 503);
-const notAvailableYet = () =>
-  html("Not available yet", "<h1>Not available yet</h1>\n<p>Allowing an agent without a key is not available yet. Nothing was changed.</p>");
 const notFound = () => html("Not found", "<h1>Not found</h1>\n<p>There is nothing at this address.</p>", 404);
 
 function startSignIn(env: Env): Response {
@@ -430,12 +442,16 @@ async function finishSignIn(request: Request, env: Env): Promise<Response> {
   // page, the first sign-in) is sent without the session cookie. A page answers instead, sets the cookie, and hands
   // over to /pages by a refresh that this app's own document starts, so the cookie is sent. No script. The page is
   // no-store and no-referrer, and the code is single-use, so it leaves the address at the refresh.
+  // An agent that began signing in (R-0011 §5 step 4) is handed back to /authorize instead, with the query it kept;
+  // /authorize checks it again from the start. With no such cookie this is exactly the page above.
+  const resuming = cookieOf(request, AUTHORIZE) !== null && (await isOauthEnabled(env));
+  const target = resuming ? (resumeTarget(request) ?? "/pages") : "/pages";
   return html(
     "Signing you in",
-    `<h1>Signed in</h1>\n<p><a class="button" href="/pages">Continue</a></p>`,
+    `<h1>Signed in</h1>\n<p><a class="button" href="${esc(target)}">Continue</a></p>`,
     200,
-    [noState(), sessionCookie(signedIn.value.token)],
-    `<meta http-equiv="refresh" content="0;url=/pages">`,
+    [noState(), sessionCookie(signedIn.value.token), ...(resuming ? [noAuthorize()] : [])],
+    `<meta http-equiv="refresh" content="0;url=${esc(target)}">`,
   );
 }
 
@@ -450,6 +466,188 @@ async function signOutRequest(request: Request, env: Env): Promise<Response> {
   const result = await signOut({ token, csrf: new URLSearchParams(body).get("csrf") }, context(env));
   if (!result.ok) return refused();
   return redirect("/", [noSession()]);
+}
+
+// --- The Allow page (R-0011 §5, T-0072): only while the flag spectral-oauth-connectors is on ---------------------
+// Everything a client says (its name, the domain of its document, the host of its redirect address) is a stranger's
+// text: it goes through `esc`, is cut to a length, and is shown, never used as markup or as an address. The one
+// address the browser is sent to is the library's own `redirectTo`, made only after it checked the client and that
+// exact redirect address. Nothing here is logged: not the query, the handle, the code or the grant.
+
+/** The authorize query kept in the cookie, or null: absent, not what we wrote, or too long. Always plain ASCII. */
+function resumeQuery(request: Request): string | null {
+  const raw = cookieOf(request, AUTHORIZE);
+  if (raw === null || raw.length > 2048 || !/^[A-Za-z0-9_-]+$/.test(raw)) return null;
+  let text: string;
+  try {
+    text = atob(raw.replaceAll("-", "+").replaceAll("_", "/"));
+  } catch {
+    return null;
+  }
+  return text.length >= 1 && text.length <= MAX_AUTHORIZE_QUERY && /^[!-~]+$/.test(text) ? text : null;
+}
+
+/** Where sign-in hands back to: `/authorize` on this host with the kept query, whatever the cookie says. Else null. */
+const resumeTarget = (request: Request): string | null => {
+  const query = resumeQuery(request);
+  return query === null ? null : `/authorize?${query}`;
+};
+
+const cut = (value: string, max: number) => (value.length > max ? `${value.slice(0, max)}...` : value);
+
+/** The error page of /authorize: our own words, and nothing from the request but what the library calls wire-safe. */
+const authorizeError = (note: string, status = 400, cookies: string[] = []) =>
+  html("This cannot be allowed", `<h1>This cannot be allowed</h1>\n<p class="error">${esc(note)}</p>\n<p class="note">Nothing was changed. Start again from your agent.</p>`, status, cookies);
+
+/** An error of the library's helpers: shown on our page, never sent to a client unless the library says that is safe. */
+function authorizeFailure(error: unknown): Response {
+  if (error instanceof AuthorizationError) {
+    // `redirectTo` exists only once the library has checked the client and that exact redirect address.
+    if (error.redirectTo !== undefined) return redirect(error.redirectTo, [], 302);
+    return authorizeError(cut(error.description, 200));
+  }
+  if (error instanceof CimdFetchError) return authorizeError("This agent could not be checked: its description could not be fetched.");
+  throw error;
+}
+
+/** "Who asks": the domain that serves the client's document first, then the name it gives itself. */
+function whoAsks(details: ConsentDescription): string {
+  const name = esc(cut(details.clientName, AGENT_NAME_MAX));
+  return details.clientDomain !== undefined
+    ? `<p>An agent from <strong>${esc(cut(details.clientDomain, 253))}</strong>, which calls itself <strong>${name}</strong>.</p>`
+    : `<p>An agent that calls itself <strong>${name}</strong>. This name is not verified.</p>`;
+}
+
+/** The page that carries the session cookie across a cross-site hop: no script, one refresh to the same request. */
+function hopPage(url: URL): Response {
+  const next = new URL(url);
+  next.searchParams.set(HOP, "1");
+  const to = esc(next.pathname + next.search);
+  return html("One moment", `<h1>One moment</h1>\n<p><a class="button" href="${to}">Continue</a></p>`, 200, [], `<meta http-equiv="refresh" content="0;url=${to}">`);
+}
+
+async function authorize(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const session = await sessionOf(request, env);
+  const site = request.headers.get("sec-fetch-site");
+  // A page of another site sent the browser here, so a `SameSite=Strict` session cookie was not sent. Our own
+  // document asks again, and that request carries it. A browser that sends no `Sec-Fetch-Site` gets one hop only.
+  if (session === null && !url.searchParams.has(HOP) && site !== "same-origin" && site !== "none") return hopPage(url);
+  const params = new URLSearchParams(url.search);
+  params.delete(HOP);
+  const query = params.toString();
+  const api = authorizationServer(env).getOAuthApi(env);
+  let details: ConsentDescription;
+  let authRequest: AuthRequest;
+  try {
+    // On the configured origin: the library compares origins, and the address of a loopback test is `http`.
+    authRequest = await api.parseAuthRequest(new Request(new URL(`/authorize?${query}`, new URL(env.APP_ORIGIN!).origin)));
+    details = await api.describeConsent(authRequest);
+  } catch (error) {
+    return authorizeFailure(error);
+  }
+  if (session === null) {
+    // Nothing is written to KV before sign-in: the query waits in the browser, and is checked again when it returns.
+    if (query.length > MAX_AUTHORIZE_QUERY) return authorizeError("This request is too large.");
+    return html(
+      "Sign in to continue",
+      `<h1>Sign in to continue</h1>\n${whoAsks(details)}\n<p>Sign in with GitHub to let it publish as you.</p>\n<p><a class="button" href="/auth/github">Sign in with GitHub</a></p>`,
+      200,
+      [authorizeCookie(query)],
+    );
+  }
+  const consent = await api.beginConsent(authRequest);
+  const loopback = details.redirectIsLoopback
+    ? `<p class="error"><strong>This sends access to a program on your computer.</strong> Continue only if you just started connecting from it.</p>\n`
+    : "";
+  const page = html(
+    "Allow an agent?",
+    `<h1>Allow this agent?</h1>
+${whoAsks(details)}
+<p>It will publish pages as <strong>${esc(session.login)}</strong>. After you press Allow, access is sent to <strong>${esc(cut(details.redirectHost, 253))}</strong>.</p>
+${loopback}<p>It can publish pages, and read, change and take down your pages. It can never see your keys, your sign-in or other people's pages.</p>
+<p class="note">You can stop it at any time under "Agents you allowed" on <a href="/keys">Keys</a>. An agent that goes unused for 30 days is stopped.</p>
+<form method="post" action="/authorize">
+<input type="hidden" name="csrf" value="${esc(session.csrf)}"><input type="hidden" name="handle" value="${esc(consent.handle)}">
+<p class="actions"><button type="submit" name="decision" value="approve">Allow</button> <button type="submit" name="decision" value="deny">Deny</button></p>
+</form>`,
+    200,
+    consent.headers.getSetCookie(),
+    SAME_ORIGIN_POSTS,
+  );
+  // The library's own header, beside ours (ours already forbids framing and caching): one policy, not two.
+  const frame = consent.headers.get("x-frame-options");
+  if (frame !== null) page.headers.set("X-Frame-Options", frame);
+  return page;
+}
+
+/**
+ * Back to the client. Not a redirect: the app's policy has `form-action 'self'`, which a browser may apply to the
+ * redirect after a form is posted (review correction 7c). A page of ours answers and refreshes to the address, which
+ * is the library's, checked against the client's document; the policy stays as it is.
+ */
+function backToClient(to: string, cookies: string[]): Response {
+  if (!/^https?:\/\//i.test(to)) return authorizeError("The agent's address cannot be used.", 400, cookies);
+  const address = esc(to);
+  return html(
+    "Back to your agent",
+    `<h1>Back to your agent</h1>\n<p><a class="button" href="${address}">Continue</a></p>`,
+    200,
+    cookies,
+    `<meta http-equiv="refresh" content="0;url=${address}">`,
+  );
+}
+
+async function decide(request: Request, env: Env): Promise<Response> {
+  const form = await formOf(request, env);
+  const token = cookieOf(request, SESSION);
+  if (form === null || token === null) return refusedPage();
+  const context = personContext(env);
+  const session = await readFormSession({ token, csrf: form.get("csrf") }, context);
+  const handle = form.get("handle");
+  const decision = form.get("decision");
+  if (!session.ok || handle === null || handle === "" || handle.length > 200 || (decision !== "approve" && decision !== "deny")) return refusedPage();
+  const api = authorizationServer(env).getOAuthApi(env);
+  // The library reads its own binding cookie from the request: that is what ties the handle to this browser.
+  const library = new Request(new URL("/authorize", new URL(env.APP_ORIGIN!).origin), { method: "POST", headers: { cookie: request.headers.get("cookie") ?? "" } });
+  try {
+    if (decision === "deny") {
+      const denied = await api.denyConsent(library, handle);
+      return backToClient(denied.redirectTo, denied.headers.getSetCookie());
+    }
+    // The request allowed is the one stored when the page was shown, never one rebuilt from this form.
+    const approved = await api.approveConsent(library, handle, { scope: [] });
+    const cookies = approved.headers.getSetCookie();
+    const may = await mayAllowAgent(
+      { accountId: session.value.accountId, clientId: approved.request.clientId },
+      { store: context.store, now: context.now, grants: agentGrants(env) },
+    );
+    if (!may.ok) return authorizeError("Nothing was allowed: the agents could not be checked just now. Please try again.", 503, cookies);
+    if (!may.value.allowed) {
+      return may.value.reason === "limit"
+        ? authorizeError(
+            "You already allow 10 agents, the most at once. Revoke one under \"Agents you allowed\" on Keys, then try again. An agent that was allowed a moment ago and never finished connecting can count for up to 10 minutes.",
+            409,
+            cookies,
+          )
+        : authorizeError("This account cannot allow an agent.", 403, cookies);
+    }
+    const details = await api.describeConsent(approved.request);
+    const { redirectTo } = await api.completeAuthorization({
+      request: approved.request,
+      userId: session.value.accountId,
+      metadata: { clientName: cut(details.clientName.trim(), AGENT_NAME_MAX) },
+      scope: approved.request.scope,
+      props: {},
+      // A reconnect replaces this account's earlier grants of this client (review correction 6), as the rule decided.
+      revokeExistingGrants: true,
+    });
+    return backToClient(redirectTo, cookies);
+  } catch (error) {
+    // An expired, used or foreign page, or an agent that can no longer be checked: our page, and no grant.
+    if (error instanceof AuthorizationError) return authorizeError("This page has expired, was already used, or was opened in another browser.");
+    return authorizeFailure(error);
+  }
 }
 
 export async function handleApp(request: Request, env: Env): Promise<Response> {
@@ -475,9 +673,9 @@ export async function handleApp(request: Request, env: Env): Promise<Response> {
     if (route === "POST /pages/take-down") return await changePage(request, env, false);
     if (route === "POST /pages/put-back") return await changePage(request, env, true);
     if (route === "POST /auth/sign-out") return await signOutRequest(request, env);
-    // R-0011: the Allow page is built later. With the flag on, an agent that starts signing in is told so, and sent
-    // nowhere; with it off this is an unknown route.
-    if (route === "GET /authorize" && (await isOauthEnabled(env))) return notAvailableYet();
+    // R-0011: the Allow page, only while the flag is on; off, these are unknown routes and nothing is read or written.
+    if (route === "GET /authorize" && (await isOauthEnabled(env))) return await authorize(request, env);
+    if (route === "POST /authorize" && (await isOauthEnabled(env))) return await decide(request, env);
     return notFound();
   } catch {
     // Nothing from the error or the request (which carries the cookie) is logged.

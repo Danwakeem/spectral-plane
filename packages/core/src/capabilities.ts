@@ -1051,6 +1051,18 @@ export async function readSession(input: unknown, ctx: Pick<ReviseContext, "stor
   return { ok: true, value: { ...found, csrf: await csrfOf(token) } };
 }
 
+/**
+ * The session behind a form post: the cookie's value and the form token its pages carry, both required. Reads and
+ * changes nothing; the Allow page uses it so that no adapter can forget the token (R-0011 §5).
+ */
+export async function readFormSession(input: unknown, ctx: Pick<ReviseContext, "store" | "now">): Promise<Result<Session>> {
+  const session = await readSession(input, ctx);
+  if (!session.ok) return session;
+  const csrf = field(input, "csrf");
+  if (typeof csrf !== "string" || !same(csrf, session.value.csrf)) return fail("unauthorized", "the form token is missing or wrong");
+  return session;
+}
+
 /** Ends the session, if the form token is the one its pages carry. Ending one that is gone is fine. */
 export async function signOut(input: unknown, ctx: Pick<ReviseContext, "store" | "now">): Promise<Result<{ signedOut: true }>> {
   const token = field(input, "token");
