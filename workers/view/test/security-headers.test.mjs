@@ -20,6 +20,17 @@ describe("withSecurityHeaders", () => {
     }
   });
 
+  // T-0084 (FDN-053): the header set before pictures in pages, written out, and what differs now: one source.
+  it("differs from the set before T-0084 by exactly one img-src source, on our own origin", () => {
+    const before =
+      `sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' ${ORIGIN}/_sdk/; style-src 'unsafe-inline' ${ORIGIN}/_sdk/; ` +
+      `img-src data: blob: ${ORIGIN}/_sdk/; font-src data: ${ORIGIN}/_sdk/; media-src data: blob:; connect-src ${ORIGIN}/s/; ` +
+      "form-action 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; webrtc 'block'";
+    const now = withSecurityHeaders(source(), ORIGIN).headers.get("Content-Security-Policy");
+    expect(now).toBe(before.replace(`img-src data: blob: ${ORIGIN}/_sdk/;`, `img-src data: blob: ${ORIGIN}/_sdk/ ${ORIGIN}/i/;`));
+    expect(now.split("; ").filter((directive) => !before.split("; ").includes(directive))).toEqual([`img-src data: blob: ${ORIGIN}/_sdk/ ${ORIGIN}/i/`]);
+  });
+
   it("overrides weaker values already on the response", () => {
     const weak = new Response("x", {
       headers: { "Content-Security-Policy": "default-src *", "Cache-Control": "public", "Referrer-Policy": "unsafe-url" },

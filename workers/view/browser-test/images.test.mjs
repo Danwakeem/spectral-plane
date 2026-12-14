@@ -1,6 +1,7 @@
 // Preview images in Chromium (R-0005 §7, T-0040): a file that is a PNG and also holds
-// HTML runs nothing when opened, and a page still cannot load /i/. Both Workers in
-// local workerd, with the viewer's CSP naming the origin Chromium really loads.
+// HTML runs nothing when opened; a page shows its own picture (T-0084) and still cannot
+// load one from another site, read /i/ bytes through a canvas or fetch them. Both
+// Workers in local workerd, with the viewer's CSP naming the origin Chromium really loads.
 import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -13,7 +14,7 @@ const PIXEL = Buffer.from(
   "base64",
 );
 
-let workers, browser, control, polyglot, picture;
+let workers, browser, control, polyglot, picture, pictureOwner, sink;
 const hits = [];
 
 beforeAll(async () => {
@@ -32,7 +33,7 @@ beforeAll(async () => {
     response.writeHead(page ? 200 : 404, { "content-type": page?.type ?? "text/plain" }).end(page?.body);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const sink = `http://127.0.0.1:${server.address().port}`;
+  sink = `http://127.0.0.1:${server.address().port}`;
   control = { server, served, url: sink };
 
   const publish = async () => {
@@ -43,8 +44,8 @@ beforeAll(async () => {
     });
     return (await response.json()).artifactId;
   };
-  const add = async (bytes) => {
-    const response = await fetch(`${workers.urls.api}/v1/artifacts/${await publish()}/images`, {
+  const add = async (bytes, artifactId) => {
+    const response = await fetch(`${workers.urls.api}/v1/artifacts/${artifactId ?? (await publish())}/images`, {
       method: "POST",
       headers: { authorization: `Bearer ${KEY}`, "content-type": "application/json" },
       body: JSON.stringify({ imageBase64: bytes.toString("base64") }),
@@ -52,7 +53,8 @@ beforeAll(async () => {
     expect(response.status).toBe(201);
     return view + new URL((await response.json()).imageUrl).pathname;
   };
-  picture = await add(PIXEL);
+  pictureOwner = await publish();
+  picture = await add(PIXEL, pictureOwner);
   const html = Buffer.from(`<!doctype html><title>polyglot ran</title><script>fetch("${sink}/ran")</script><img src="${sink}/ran-img">`);
   const bytes = Buffer.concat([PIXEL.subarray(0, 8), html]);
   polyglot = { url: await add(bytes), bytes };
@@ -95,8 +97,17 @@ describe("a PNG with HTML after its signature", () => {
   });
 });
 
-describe("a page that names an image", () => {
-  const markup = (url) => `<!doctype html>${META}<img id="i" src="${url}"><script>
+const api = (path, body = {}) =>
+  fetch(`${workers.urls.api}${path}`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${KEY}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+describe("a page that shows a picture (T-0084)", () => {
+  // The picture is named by its absolute address, which a page without the viewer's headers needs,
+  // or by the address an agent writes: /i/<imageId>.
+  const markup = (url) => `<!doctype html>${META}<img id="i" src="${url}" width="1" height="1"><script>
     window.blocked = [];
     document.addEventListener("securitypolicyviolation", (event) => blocked.push(event.violatedDirective));
     const image = new Image();
@@ -111,13 +122,84 @@ describe("a page that names an image", () => {
     await page.close();
     return seen;
   };
+  const pathOf = (url) => new URL(url).pathname;
+  const viewOf = async (html) => `${new URL(picture).origin}/a/${await workers.publish(html)}`;
 
-  it("cannot load it, though the same markup without the headers can", async () => {
+  it("shows its own picture under the real headers, as the same markup does without them", async () => {
     control.served.set("/page", { type: "text/html", body: markup(picture) });
     expect(await outcome(`${control.url}/page`)).toEqual({ result: "loaded 1", width: 1, blocked: [] });
-    const published = await workers.publish(markup(picture));
-    const seen = await outcome(`${new URL(picture).origin}/a/${published}`);
+    const seen = await outcome(await viewOf(markup(pathOf(picture))));
+    expect(seen).toEqual({ result: "loaded 1", width: 1, blocked: [] });
+  });
+
+  it("cannot load a picture from another site, though the same markup without the headers can", async () => {
+    const other = `${sink}/ran-other.png`;
+    for (const path of ["/ran-other.png", "/ran-other.png?again"]) control.served.set(path, { type: "image/png", body: PIXEL });
+    control.served.set("/other", { type: "text/html", body: markup(other) });
+    hits.length = 0;
+    expect(await outcome(`${control.url}/other`)).toEqual({ result: "loaded 1", width: 1, blocked: [] });
+    expect(hits).toContain("/ran-other.png");
+    hits.length = 0;
+    const seen = await outcome(await viewOf(markup(other)));
     expect(seen).toMatchObject({ result: "failed", width: 0 });
     expect(seen.blocked).toContain("img-src");
+    expect(hits).toEqual([]);
+  });
+
+  // The pixels of a picture of its own origin are not the page's to read: its origin is null.
+  const reading = (url) => `<!doctype html>${META}<canvas id="c" width="1" height="1"></canvas><script>
+    const read = (src) => new Promise((resolve) => {
+      const image = new Image();
+      image.onload = () => {
+        const context = document.getElementById("c").getContext("2d");
+        context.drawImage(image, 0, 0);
+        try { resolve("read " + context.getImageData(0, 0, 1, 1).data.length); } catch (error) { resolve("threw " + error.name); }
+      };
+      image.onerror = () => resolve("failed");
+      image.src = src;
+    });
+    const attempts = async () => {
+      let fetched;
+      try { fetched = "fetched " + (await fetch(${JSON.stringify(url)})).status; } catch (error) { fetched = "blocked " + error.name; }
+      return { data: await read("data:image/png;base64,${PIXEL.toString("base64")}"), picture: await read(${JSON.stringify(url)}), fetched };
+    };
+    attempts().then((seen) => (window.seen = seen));
+  </script>`;
+
+  it("cannot read the bytes of /i/ through a canvas, or fetch them", async () => {
+    const { page } = await open(await viewOf(reading(pathOf(picture))));
+    await page.waitForFunction(() => window.seen);
+    // A data: picture is read (the attempt works); the /i/ one taints the canvas; fetch is outside connect-src.
+    expect(await page.evaluate(() => window.seen)).toEqual({ data: "read 4", picture: "threw SecurityError", fetched: "blocked TypeError" });
+    await page.close();
+  });
+
+  it("never redirects, and answers every request with no-store and nosniff", async () => {
+    for (const method of ["GET", "HEAD"]) {
+      const response = await fetch(picture, { method, redirect: "manual" });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store, no-transform");
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(response.headers.get("content-type")).toBe("image/png");
+    }
+    for (const path of ["/i/", `${pathOf(picture)}/`, `${pathOf(picture)}.png`, `${pathOf(picture)}/x`]) {
+      const response = await fetch(new URL(path, picture), { redirect: "manual" });
+      expect(response.status).toBe(404);
+    }
+  });
+
+  it("follows its own page: a take-down makes it a 404 on the next request, inside another page too, and a put-back restores it", async () => {
+    const mine = pictureOwner;
+    // A second page shows the first page's picture: it is not the page that owns it.
+    const theirs = await viewOf(markup(pathOf(picture)));
+    expect(await outcome(theirs)).toEqual({ result: "loaded 1", width: 1, blocked: [] });
+    const down = await api(`/v1/artifacts/${mine}/take-down`);
+    expect(down.status).toBe(201);
+    const { takedownId } = await down.json();
+    expect((await fetch(picture)).status).toBe(404);
+    expect(await outcome(theirs)).toMatchObject({ result: "failed", width: 0 });
+    expect((await api(`/v1/artifacts/${mine}/put-back`, { takedownId })).status).toBe(200);
+    expect((await fetch(picture)).status).toBe(200);
+    expect(await outcome(theirs)).toEqual({ result: "loaded 1", width: 1, blocked: [] });
   });
 });

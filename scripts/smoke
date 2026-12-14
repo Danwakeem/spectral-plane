@@ -78,7 +78,7 @@ trap 'rm -rf "$tmp"' EXIT
 # The header set, written out here so that smoke does not trust the Worker's own.
 sdk="$view_origin/_sdk/"
 security_headers=(
-  "content-security-policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' $sdk; style-src 'unsafe-inline' $sdk; img-src data: blob: $sdk; font-src data: $sdk; media-src data: blob:; connect-src $view_origin/s/; form-action 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; webrtc 'block'"
+  "content-security-policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' $sdk; style-src 'unsafe-inline' $sdk; img-src data: blob: $sdk $view_origin/i/; font-src data: $sdk; media-src data: blob:; connect-src $view_origin/s/; form-action 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; webrtc 'block'"
   "referrer-policy: no-referrer"
   "x-content-type-options: nosniff"
   "x-robots-tag: noindex, nofollow"
@@ -828,6 +828,31 @@ else
   view_headers "image: view HEAD"
   header_is "image: view HEAD" "content-type: image/png"
   echo "smoke: ok: image: view HEAD: 200, image/png, header set"
+
+  # The picture in a page (T-0084, R-0014 task 2): revise this page to show the picture,
+  # then the page's own policy must name the /i/ source (the header set above has it, and
+  # the line below says it again) and the picture must still answer. Needs updating on.
+  shown_html="<!doctype html><html><head><meta charset=utf-8>$share</head><body><p>smoke picture $nonce</p><img src=\"$image\" alt=\"smoke\" width=\"1\" height=\"1\"></body></html>"
+  printf '%s' "$shown_html" >"$tmp/want-shown"
+  jq -n --arg html "$shown_html" '{baseVersion: 1, html: $html}' >"$tmp/shown-request" || die "image: cannot build the page that shows it"
+  shown_update() {
+    request "$1" yes "/v1/artifacts/$mcp_id/versions" "${json[@]}" -X POST --data-binary "@$tmp/shown-request"
+    off=no
+    ! off_over_http || off=yes
+  }
+  revise shown_update "image: show it in the page"
+  if [ "$off" = yes ]; then
+    attempt_note=''
+    echo "smoke: image: show it in the page: updating is OFF, not checked"
+  else
+    want "image: show it in the page" 201
+    view_request "image: the page that shows it" "$mcp_path"
+    judge_artifact "image: the page that shows it" "$tmp/want-shown"
+    grep -qiF "img-src data: blob: $sdk $view_origin/i/;" "$tmp/headers" || die "image: the page that shows it: the policy does not name the /i/ source"
+    view_request "image: view from the page" "$image"
+    judge_image "image: view from the page" "$tmp/image"
+    echo "smoke: ok: image: a page that shows its picture: the policy names $view_origin/i/ and the picture answers"
+  fi
 
   # The largest image allowed, over MCP, where the CPU limit is tightest (R-0005
   # §12 Q3). Its outcome is printed and not judged: a failure here is the founder's

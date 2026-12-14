@@ -12,7 +12,7 @@ import { bundleSource, KEY, META, startWorkers, VIEW_ORIGIN } from "./workers.mj
 const securityHeaders = (origin) => ({
   "content-security-policy":
     `sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' ${origin}/_sdk/; ` +
-    `style-src 'unsafe-inline' ${origin}/_sdk/; img-src data: blob: ${origin}/_sdk/; font-src data: ${origin}/_sdk/; ` +
+    `style-src 'unsafe-inline' ${origin}/_sdk/; img-src data: blob: ${origin}/_sdk/ ${origin}/i/; font-src data: ${origin}/_sdk/; ` +
     `media-src data: blob:; connect-src ${origin}/s/; form-action 'none'; frame-src 'none'; worker-src 'none'; ` +
     "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; webrtc 'block'",
   "referrer-policy": "no-referrer",

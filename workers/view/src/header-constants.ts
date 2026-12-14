@@ -5,13 +5,15 @@
 export const SDK_SOURCE = "{sdk}";
 /** Stands for "<artifact origin>/s/" in the policy: the one address a page may send requests to (R-0007 section 5). */
 export const STATE_SOURCE = "{state}";
+/** Stands for "<artifact origin>/i/" in the policy: the pictures agents added to pages (R-0014 section 2, T-0084). */
+export const IMAGE_SOURCE = "{images}";
 
 export const CSP = [
   "sandbox allow-scripts",
   "default-src 'none'",
   "script-src 'unsafe-inline' {sdk}",
   "style-src 'unsafe-inline' {sdk}",
-  "img-src data: blob: {sdk}",
+  "img-src data: blob: {sdk} {images}",
   "font-src data: {sdk}",
   "media-src data: blob:",
   "connect-src {state}",

@@ -157,7 +157,10 @@ function server(request: Request, env: Env, raw: Request): McpServer {
         '<meta property="og:image" content="<imageUrl>">, with <meta property="og:image:alt" content="…"> and ' +
         '<meta property="og:url" content="<the page\'s own link>">. A PNG or JPEG of at most 500,000 bytes; 1200×630 ' +
         "previews well. The file is served exactly as sent, so do not use a photo with location data in it. Anyone " +
-        "with the page's link sees the picture. Every call adds a new image, at a new address.",
+        "with the page's link sees the picture. Every call adds a new image, at a new address. To show it in a page, " +
+        'add it to the page that shows it (so they go down together) and write <img src="/i/<imageId>" alt="…" ' +
+        'width="…" height="…"> in that page. Removing the <img> does not remove the picture: it stays at its ' +
+        "address until the page is taken down.",
       inputSchema: advertised({
         artifactId: "The id returned by publish_artifact or get_artifact",
         imageBase64: "The PNG or JPEG file, as padded base64",
