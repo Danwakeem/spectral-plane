@@ -16,6 +16,8 @@ export interface Env {
   GITHUB_CLIENT_ID?: string;
   /** Worker secret: the OAuth App's client secret. Unset: sign-in answers "not set up". */
   GITHUB_CLIENT_SECRET?: string;
+  /** Worker secret: the key of the hash kept of a verified address (R-0012). Unset: sign-in works and keeps no hash. */
+  EMAIL_MATCH_KEY?: string;
   /** GitHub's number for the founder (public). Names the house account; see workers/api/README.md. */
   HOUSE_GITHUB_ID?: string;
   /** For tests only: stand-ins for https://github.com and https://api.github.com. Never set in production. */

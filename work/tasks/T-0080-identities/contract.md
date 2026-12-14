@@ -1,7 +1,7 @@
 ---
 id: T-0080
 title: One provider interface and the identities table; GitHub sign-in reads the verified email (R-0012 task 1)
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

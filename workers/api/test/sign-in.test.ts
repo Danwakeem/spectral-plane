@@ -28,7 +28,7 @@ const person = (id: unknown, login: unknown) => ({ user: { body: { id, login } }
 beforeEach(async () => {
   asked = [];
   codes = new Map();
-  await env.DB.batch([env.DB.prepare("DELETE FROM sessions"), env.DB.prepare("DELETE FROM accounts WHERE github_id IS NOT NULL")]);
+  await env.DB.batch([env.DB.prepare("DELETE FROM sessions"), env.DB.prepare("DELETE FROM identities"), env.DB.prepare("DELETE FROM accounts WHERE github_id IS NOT NULL")]);
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
     const entry: Asked = {
@@ -48,6 +48,13 @@ beforeEach(async () => {
       if (answer.throws) throw new TypeError("network");
       return Response.json(answer.body, { status: answer.status ?? 200 });
     }
+    if (url === "https://api.github.com/user/emails") {
+      const code = /^Bearer gho_token_for_(.+)$/.exec(entry.headers.get("authorization") ?? "")?.[1] ?? "";
+      // Unless a test says otherwise, GitHub has no address to give (as when the scope was not granted).
+      const answer = emails.get(code) ?? { status: 404, body: { message: "Not Found" } };
+      if (answer.throws) throw new TypeError("network");
+      return Response.json(answer.body, { status: answer.status ?? 200 });
+    }
     if (url === "https://api.github.com/user") {
       const code = /^Bearer gho_token_for_(.+)$/.exec(entry.headers.get("authorization") ?? "")?.[1] ?? "";
       const answer = users.get(code) ?? { status: 401, body: { message: "Bad credentials" } };
@@ -61,10 +68,15 @@ afterEach(() => vi.restoreAllMocks());
 
 // What api.github.com/user answers for a token made from a code.
 const users = new Map<string, Answer>();
-beforeEach(() => users.clear());
-function github(code: string, who: { user: Answer; token?: Answer }) {
+const emails = new Map<string, Answer>();
+beforeEach(() => {
+  users.clear();
+  emails.clear();
+});
+function github(code: string, who: { user: Answer; token?: Answer; emails?: Answer }) {
   codes.set(code, { token: who.token });
   users.set(code, who.user);
+  if (who.emails) emails.set(code, who.emails);
 }
 
 // --- a tiny browser ----------------------------------------------------------------------------------------------
@@ -93,7 +105,7 @@ async function begin(jar: Jar) {
   expect(r.status).toBe(302);
   return new URL(r.headers.get("location")!).searchParams.get("state")!;
 }
-async function signIn(jar: Jar, code: string, who: { user: Answer; token?: Answer }) {
+async function signIn(jar: Jar, code: string, who: { user: Answer; token?: Answer; emails?: Answer }) {
   github(code, who);
   const state = await begin(jar);
   return app(`/auth/github/callback?code=${code}&state=${state}`, {}, jar);
@@ -115,14 +127,15 @@ const suspend = (accountId: string, verb: "suspend" | "restore" = "suspend") =>
   call(`/v1/accounts/${accountId}/${verb}`, { method: "POST", headers: headers(FOUNDER, { "Content-Type": "application/json" }), body: "{}" });
 
 describe("signing in", () => {
-  it("sends the browser to GitHub with our client id, the fixed callback, a state and no scope; the state is kept in a __Host- cookie", async () => {
+  it("sends the browser to GitHub with our client id, the fixed callback, a state and the scope user:email; the state is kept in a __Host- cookie", async () => {
     const jar: Jar = new Map();
     const first = await app("/auth/github", {}, jar);
     const second = await app("/auth/github");
     expect(first.status).toBe(302);
     const to = new URL(first.headers.get("location")!);
     expect(`${to.origin}${to.pathname}`).toBe("https://github.com/login/oauth/authorize");
-    expect([...to.searchParams.keys()].sort()).toEqual(["client_id", "redirect_uri", "state"]);
+    expect([...to.searchParams.keys()].sort()).toEqual(["client_id", "redirect_uri", "scope", "state"]);
+    expect(to.searchParams.get("scope")).toBe("user:email");
     expect(to.searchParams.get("client_id")).toBe(CLIENT_ID);
     expect(to.searchParams.get("redirect_uri")).toBe(CALLBACK);
     const state = to.searchParams.get("state")!;
@@ -183,7 +196,10 @@ describe("signing in", () => {
     expect(who!.headers.get("authorization")).toBe("Bearer gho_token_for_code-3");
     expect(who!.headers.get("accept")).toBe("application/vnd.github+json");
     expect(who!.headers.get("user-agent")).toBeTruthy();
-    expect(asked).toHaveLength(2);
+    // The same care for the addresses: the same token, no redirect followed.
+    expect(asked[2]).toMatchObject({ url: "https://api.github.com/user/emails", method: "GET", redirect: "manual" });
+    expect(asked[2]!.headers.get("authorization")).toBe("Bearer gho_token_for_code-3");
+    expect(asked).toHaveLength(3);
   });
 
   it("keys the account by GitHub's number, never by user name: a changed name updates it, a reused name is another account", async () => {
@@ -288,7 +304,7 @@ describe("a sign-in that is forged or replayed", () => {
 });
 
 describe("what GitHub answers is untrusted", () => {
-  const refused = async (who: { user: Answer; token?: Answer }, reason = "failed") => {
+  const refused = async (who: { user: Answer; token?: Answer; emails?: Answer }, reason = "failed") => {
     const jar: Jar = new Map();
     const r = await signIn(jar, "bad", who);
     expect(r.headers.get("location")).toBe(`/?signin=${reason}`);
@@ -335,6 +351,7 @@ describe("what GitHub answers is untrusted", () => {
     const token = "a".repeat(64);
     await env.DB.batch([
       env.DB.prepare("INSERT INTO accounts (id, created_at, github_id, github_login) VALUES ('hostile', ?, 77, ?)").bind(new Date().toISOString(), hostile),
+      env.DB.prepare("INSERT INTO identities (provider, subject, account_id, display_name, created_at) VALUES ('github', '77', 'hostile', ?, ?)").bind(hostile, new Date().toISOString()),
       env.DB.prepare("INSERT INTO sessions (fingerprint, account_id, created_at, expires_at) VALUES (?, 'hostile', ?, ?)").bind(await sha256Hex(token), new Date().toISOString(), new Date(Date.now() + 1e9).toISOString()),
     ]);
     const text = await (await app("/pages", {}, new Map([["__Host-session", token]]))).text();
@@ -571,7 +588,7 @@ describe("when sign-in is not set up", () => {
 });
 
 describe("what is sent away", () => {
-  it("sends nothing to PostHog or anywhere but GitHub's two addresses, whatever the request (the log itself is checked in the browser test)", async () => {
+  it("sends nothing to PostHog or anywhere but GitHub's three addresses, whatever the request (the log itself is checked in the browser test)", async () => {
     const jar: Jar = new Map();
     await signIn(jar, "log-code-1", person(61, "logger"));
     await signOutWith(jar, await formToken(jar));
@@ -579,7 +596,205 @@ describe("what is sent away", () => {
     await app("/", {}, jar);
     expect(asked.length).toBeGreaterThan(0);
     for (const request of asked) {
-      expect(["https://github.com/login/oauth/access_token", "https://api.github.com/user"]).toContain(request.url);
+      expect(["https://github.com/login/oauth/access_token", "https://api.github.com/user", "https://api.github.com/user/emails"]).toContain(request.url);
     }
+  });
+});
+
+// --- identities and the verified address (T-0080, R-0012 §3 and A2) -----------------------------------------------
+const identities = async () =>
+  (await env.DB.prepare("SELECT provider, subject, account_id AS accountId, display_name AS name, email_hash AS hash, email_hosted AS hosted, added_how AS how FROM identities ORDER BY subject").all<any>()).results;
+const hmac = async (address: string, key = "test-email-match-key") => {
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return Array.from(new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(address))), (b) => b.toString(16).padStart(2, "0")).join("");
+};
+const entry = (email: unknown, primary: unknown = true, verified: unknown = true) => ({ email, primary, verified, visibility: "private" });
+const withEmails = (id: number, login: string, body: unknown, status = 200) => ({ ...person(id, login), emails: { status, body } });
+
+describe("identities: who an account is", () => {
+  it("makes one identity for a new person and finds the same account by it, never by the account's github_id or a name", async () => {
+    const jar: Jar = new Map();
+    await signIn(jar, "i1", person(310, "first-name"));
+    const [account] = await accounts();
+    expect(await identities()).toEqual([{ provider: "github", subject: "310", accountId: account.id, name: "first-name", hash: null, hosted: 0, how: "first" }]);
+    await signIn(jar, "i2", person(310, "second-name"));
+    expect((await accounts()).map((a: any) => a.id)).toEqual([account.id]);
+    expect(await identities()).toMatchObject([{ accountId: account.id, name: "second-name" }]);
+    expect(await accounts()).toMatchObject([{ githubId: 310, login: "second-name" }]);
+  });
+
+  it("an account the old code made before the new code was deployed (a github_id, no identity) is found once, with its pages kept, and no second account is made", async () => {
+    // Exactly what the code before identities wrote, after this migration had run.
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO accounts (id, created_at, github_id, github_login) VALUES ('old-account', '2026-12-01T00:00:00.000Z', 320, 'old-timer')"),
+      env.DB.prepare("INSERT INTO account_keys (id, fingerprint, account_id, name, created_at) VALUES ('old-key', 'old-fp', 'old-account', 'laptop', '2026-12-01T00:00:00.000Z')"),
+    ]);
+    expect(await identities()).toEqual([]);
+    const jar: Jar = new Map();
+    await signIn(jar, "o1", person(320, "old-timer"));
+    expect((await accounts()).map((a: any) => a.id)).toEqual(["old-account"]);
+    expect(await identities()).toMatchObject([{ provider: "github", subject: "320", accountId: "old-account", name: "old-timer", how: "first" }]);
+    expect(await (await app("/pages", {}, jar)).text()).toContain("old-timer");
+    expect((await sessions()).map((r: any) => r.account_id)).toEqual(["old-account"]);
+    expect((await env.DB.prepare("SELECT id FROM account_keys WHERE account_id = 'old-account'").all()).results).toHaveLength(1);
+    // The next sign-in finds the identity itself.
+    await signIn(jar, "o2", person(320, "old-timer"));
+    expect((await accounts()).map((a: any) => a.id)).toEqual(["old-account"]);
+    expect(await identities()).toHaveLength(1);
+    await env.DB.prepare("DELETE FROM account_keys WHERE id = 'old-key'").run();
+  });
+
+  it("with an identity row deleted by hand and github_id left, the person's next GitHub sign-in restores it for that same account; no other account is touched or opened", async () => {
+    const a: Jar = new Map();
+    const b: Jar = new Map();
+    await signIn(a, "d1", person(330, "mine"));
+    await signIn(b, "d2", person(331, "theirs"));
+    const [mine, theirs] = await accounts();
+    await env.DB.prepare("DELETE FROM identities WHERE subject = '330'").run();
+    // Without a sign-in nothing opens: the session finds no identity and is not signed in.
+    expect((await app("/pages", {}, new Map([["__Host-session", a.get("__Host-session")!]]))).status).toBe(303);
+    await signIn(a, "d3", person(330, "mine"));
+    expect((await accounts()).map((x: any) => x.id)).toEqual([mine.id, theirs.id]);
+    expect(await identities()).toMatchObject([{ subject: "330", accountId: mine.id }, { subject: "331", accountId: theirs.id }]);
+    expect(await (await app("/pages", {}, a)).text()).toContain("mine");
+  });
+
+  it("never opens an account through its github_id when its identity belongs to another account's pair", async () => {
+    // A hand-made inconsistency: the pair (github, 340) is held by account X, while account Y carries github_id 341.
+    const now = new Date().toISOString();
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO accounts (id, created_at, github_id, github_login) VALUES ('acct-x', ?, 999999, 'x')").bind(now),
+      env.DB.prepare("INSERT INTO accounts (id, created_at, github_id, github_login) VALUES ('acct-y', ?, 341, 'y')").bind(now),
+      env.DB.prepare("INSERT INTO identities (provider, subject, account_id, display_name, created_at) VALUES ('github', '340', 'acct-x', 'x', ?)").bind(now),
+    ]);
+    const jar: Jar = new Map();
+    await signIn(jar, "m1", person(340, "x"));
+    expect((await sessions()).map((r: any) => r.account_id)).toEqual(["acct-x"]);
+  });
+
+  it("refuses a provider we do not know, a subject that is not text, and an empty name", async () => {
+    const { signIn: core } = await import("@spectral/core");
+    const { artifactStore } = await import("../src/store");
+    const ctx = { principal: null, store: artifactStore(env), now: new Date() };
+    for (const bad of [
+      { provider: "nobody", subject: "1", name: "a" },
+      { provider: "github", subject: 1, name: "a" },
+      { provider: "github", subject: "0", name: "a" },
+      { provider: "github", subject: "12", name: "  " },
+      { provider: "github", subject: "12", name: "a b" },
+    ]) {
+      expect((await core(bad, ctx)).ok, JSON.stringify(bad)).toBe(false);
+    }
+    expect(await accounts()).toEqual([]);
+  });
+});
+
+describe("the verified address", () => {
+  const address = "Octo.Cat@Example.COM";
+  const storedHash = async () => (await identities())[0]?.hash;
+
+  it("stores only the keyed hash of the lower-cased verified primary address; a changed address overwrites it, none clears it; no address is in any table", async () => {
+    const jar: Jar = new Map();
+    await signIn(jar, "e1", withEmails(410, "hash-person", [entry("other@example.com", false, true), entry(address), entry("x@example.com", false, false)]));
+    expect(await storedHash()).toBe(await hmac("octo.cat@example.com"));
+    expect((await identities())[0]).toMatchObject({ hosted: 0 });
+    await signIn(jar, "e2", withEmails(410, "hash-person", [entry("changed@example.com")]));
+    expect(await storedHash()).toBe(await hmac("changed@example.com"));
+    await signIn(jar, "e3", withEmails(410, "hash-person", [entry("changed@example.com", true, false)]));
+    expect(await storedHash()).toBeNull();
+    await signIn(jar, "e4", withEmails(410, "hash-person", [entry("again@example.com")]));
+    await signIn(jar, "e5", person(410, "hash-person"));
+    expect(await storedHash()).toBeNull();
+    // Nothing readable: not in any table, not in a request to anywhere but GitHub.
+    await signIn(jar, "e6", withEmails(410, "hash-person", [entry(address)]));
+    const dump = JSON.stringify({
+      i: (await env.DB.prepare("SELECT * FROM identities").all()).results,
+      a: (await env.DB.prepare("SELECT * FROM accounts").all()).results,
+      s: (await env.DB.prepare("SELECT * FROM sessions").all()).results,
+    }).toLowerCase();
+    for (const secret of ["octo.cat", "example.com", "changed@", "again@"]) expect(dump).not.toContain(secret);
+  });
+
+  it("a hash made with another key differs, so changing EMAIL_MATCH_KEY only stops matching until the next sign-in", async () => {
+    const jar: Jar = new Map();
+    await signIn(jar, "k1", withEmails(420, "keyed", [entry("a@example.com")]));
+    expect(await storedHash()).not.toBe(await hmac("a@example.com", "another-key"));
+  });
+
+  it("signs in and stores no hash when the address is unusable: unverified, not primary, none, non-ASCII, over-long, two @, none at all, or two primaries", async () => {
+    const long = `${"a".repeat(250)}@b.co`;
+    const cases: Array<[string, unknown]> = [
+      ["unverified", [entry("a@example.com", true, false)]],
+      ["not primary", [entry("a@example.com", false, true)]],
+      ["no entries", []],
+      ["non-ASCII", [entry("jos\u00e9@example.com")]],
+      ["look-alike letters", [entry("\uff41@example.com")]],
+      ["over-long", [entry(long)]],
+      ["two @", [entry("a@b@example.com")]],
+      ["no @", [entry("example.com")]],
+      ["two primaries", [entry("a@example.com"), entry("b@example.com")]],
+      ["a field of the wrong type", [entry("a@example.com"), entry(5)]],
+      ["a string for a boolean", [entry("a@example.com", "true", "true")]],
+      ["not a list", { email: "a@example.com", primary: true, verified: true }],
+    ];
+    let n = 430;
+    for (const [label, body] of cases) {
+      const jar: Jar = new Map();
+      const done = await signIn(jar, `u${n}`, withEmails(n, "degraded", body));
+      expect(done.status, label).toBe(200);
+      expect(cookieLines(done).join(), label).toContain("__Host-session=");
+      n += 1;
+    }
+    expect((await identities()).map((i: any) => i.hash)).toEqual(cases.map(() => null));
+  });
+
+  it("signs in and stores no hash when GitHub does not grant the scope, fails, answers too much or throws", async () => {
+    const big = Array.from({ length: 2000 }, (_, i) => entry(`person-${i}@example.com`, false, true));
+    const answers: Array<[string, Answer]> = [
+      ["no scope", { status: 404, body: { message: "Not Found" } }],
+      ["forbidden", { status: 403, body: { message: "Forbidden" } }],
+      ["server error", { status: 500, body: {} }],
+      ["too large", { status: 200, body: big }],
+      ["a redirect", { status: 302, body: [entry("a@example.com")] }],
+      ["throws", { throws: true }],
+    ];
+    let n = 500;
+    for (const [label, answer] of answers) {
+      const jar: Jar = new Map();
+      const done = await signIn(jar, `f${n}`, { ...person(n, "degraded"), emails: answer });
+      expect(done.status, label).toBe(200);
+      n += 1;
+    }
+    expect((await identities()).map((i: any) => i.hash)).toEqual(answers.map(() => null));
+  });
+
+  it("signs in and stores no hash (and clears an earlier one) when EMAIL_MATCH_KEY is not set", async () => {
+    const jar: Jar = new Map();
+    await signIn(jar, "n1", withEmails(600, "keyless", [entry("a@example.com")]));
+    expect(await storedHash()).not.toBeNull();
+    github("n2", withEmails(600, "keyless", [entry("a@example.com")]));
+    const state = await begin(jar);
+    for (const key of [undefined, ""]) {
+      github("n2", withEmails(600, "keyless", [entry("a@example.com")]));
+      const bare = { ...env, EMAIL_MATCH_KEY: key } as typeof env;
+      const request = new Request(`${APP}/auth/github/callback?code=n2&state=${state}`, { redirect: "manual", headers: { Cookie: `__Host-oauth-state=${state}` } });
+      const done = await worker.fetch(request as never, bare);
+      expect(done.status).toBe(200);
+      expect(await storedHash()).toBeNull();
+      await signIn(jar, "n3", withEmails(600, "keyless", [entry("a@example.com")]));
+      expect(await storedHash()).not.toBeNull();
+    }
+  });
+
+  it("puts no address and no hash in any log line, any page or PostHog", async () => {
+    const lines: string[] = [];
+    for (const method of ["log", "info", "warn", "error", "debug"] as const) vi.spyOn(console, method).mockImplementation((...args) => void lines.push(args.join(" ")));
+    const jar: Jar = new Map();
+    const done = await signIn(jar, "l1", withEmails(700, "quiet", [entry("quiet@example.com")]));
+    const hash = await hmac("quiet@example.com");
+    const shown = [await done.text(), await (await app("/pages", {}, jar)).text(), ...lines, ...asked.filter((a) => !a.url.startsWith("https://api.github.com") && !a.url.startsWith("https://github.com")).map((a) => a.url)].join("\n");
+    expect(shown).not.toContain("quiet@example.com");
+    expect(shown).not.toContain(hash);
+    expect(lines.join("\n")).not.toContain("quiet@");
   });
 });

@@ -1,7 +1,7 @@
 // "Agents you allowed" on /keys, and the rule the Allow page will ask (T-0071, R-0011 task 3). Grants are made with the
 // library's own helpers, as the Allow page will; a person is made with the core's own sign-in. One group of tests per
 // line of the task's threat model.
-import { listMyAgents, mayAllowAgent, readSession, revokeMyAgent, signInWithGithub, type AgentGrants } from "@spectral/core";
+import { listMyAgents, mayAllowAgent, readSession, revokeMyAgent, signIn, type AgentGrants } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { resetFlags } from "../src/flags";
@@ -51,7 +51,7 @@ interface Person { accountId: string; token: string; csrf: string }
 let nextGithub = 12000;
 async function person(): Promise<Person> {
   const ctx = { principal: null, store: artifactStore(baseEnv), now: new Date() };
-  const signed = await signInWithGithub({ githubId: nextGithub++, login: "someone" }, ctx);
+  const signed = await signIn({ provider: "github", subject: String(nextGithub++), name: "someone" }, ctx);
   if (!signed.ok) throw new Error("sign-in");
   const read = await readSession({ token: signed.value.token }, ctx);
   if (!read.ok) throw new Error("session");

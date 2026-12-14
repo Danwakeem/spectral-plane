@@ -1,7 +1,7 @@
 // "My pages" on the app: a signed-in person lists, opens, takes down and puts back their pages (T-0064, R-0010 §6.3).
 // One group of tests per line of the task's threat model. A session is made with the core's own sign-in (GitHub is
 // not involved: sign-in.test.ts covers that); pages are published over HTTP with the keys of the accounts.
-import { readSession, sha256Hex, signInWithGithub, viewArtifact } from "@spectral/core";
+import { readSession, sha256Hex, signIn, viewArtifact } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { resetFlags } from "../src/flags";
@@ -53,7 +53,7 @@ async function person(githubId = nextGithub++): Promise<Person> {
 }
 async function session(githubId: number): Promise<{ token: string; csrf: string; accountId: string; key: string }> {
   const ctx = { principal: null, store: artifactStore(env), now: new Date() };
-  const signed = await signInWithGithub({ githubId, login: "someone" }, ctx);
+  const signed = await signIn({ provider: "github", subject: String(githubId), name: "someone" }, ctx);
   if (!signed.ok) throw new Error("sign-in");
   const read = await readSession({ token: signed.value.token }, ctx);
   if (!read.ok) throw new Error("session");

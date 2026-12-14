@@ -24,6 +24,8 @@ export default defineConfig({
                 POSTHOG_PROJECT_TOKEN: "phc_test",
                 // Test-only: the real one is a Worker secret. GitHub itself is stubbed per test (sign-in.test.ts).
                 GITHUB_CLIENT_SECRET: "test-client-secret",
+                // Test-only: the real one is a Worker secret (R-0012).
+                EMAIL_MATCH_KEY: "test-email-match-key",
                 // Test-only keys; production hashes are a Worker secret.
                 PUBLISH_KEY_HASHES: JSON.stringify({
                   "agent:test": sha256("test-publish-key"),

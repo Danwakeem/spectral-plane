@@ -1151,13 +1151,13 @@ else
   location=$(tr -d '\r' <"$tmp/headers" | sed -n 's/^[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]: //p')
   callback=${app_origin//:/%3A}
   callback=${callback//\//%2F}%2Fauth%2Fgithub%2Fcallback
-  [[ $location =~ ^https://github\.com/login/oauth/authorize\?client_id=$app_client_id\&redirect_uri=$callback\&state=([0-9a-f]{64})$ ]] ||
+  [[ $location =~ ^https://github\.com/login/oauth/authorize\?client_id=$app_client_id\&redirect_uri=$callback\&scope=user%3Aemail\&state=([0-9a-f]{64})$ ]] ||
     die "app sign-in: the address GitHub is sent to is not ours"
   state=${BASH_REMATCH[1]}
   cookie=$(set_cookie_lines)
   [ "${cookie,,}" = "set-cookie: __host-oauth-state=$state; max-age=600; path=/; secure; httponly; samesite=lax" ] ||
     die "app sign-in: the one cookie is not the __Host- state cookie"
-  echo "smoke: ok: app sign-in: GitHub with our client id and callback, a state in a __Host- cookie, no session"
+  echo "smoke: ok: app sign-in: GitHub with our client id, callback and the user:email scope, a state in a __Host- cookie, no session"
 fi
 
 # --- OAuth for connectors, at the app (R-0011 §8, T-0070): no key, except for the last step ---

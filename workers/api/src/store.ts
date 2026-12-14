@@ -272,33 +272,62 @@ export function artifactStore(env: Env): ArtifactStore {
     },
 
     async signIn(p) {
-      const [, , , found] = await env.DB.batch([
-        // Keyed by GitHub's number; the user name is only what the account is called now.
+      // GitHub accounts also keep the old columns, so that a rollback to the code before identities still finds them.
+      const legacy = p.provider === "github" ? Number(p.subject) : null;
+      const [, , , , , , found] = await env.DB.batch([
+        // The back-fill gap (T-0075 correction 3): an account the code before identities made after the migration
+        // ran has a github_id and no identities row. Its row is made here, for the account that has that github_id
+        // and for no other, so the person finds themselves and no second account is made.
         env.DB.prepare(
-          `INSERT INTO accounts (id, created_at, github_id, github_login) VALUES (?1, ?2, ?3, ?4)
-           ON CONFLICT (github_id) DO UPDATE SET github_login = excluded.github_login`,
-        ).bind(p.accountId, p.at, p.githubId, p.login),
+          `INSERT OR IGNORE INTO identities (provider, subject, account_id, display_name, created_at)
+           SELECT 'github', ?1, id, COALESCE(github_login, ?2), created_at FROM accounts WHERE github_id = ?3 AND ?4 = 'github'`,
+        ).bind(p.subject, p.name, legacy, p.provider),
+        // A new identity makes a new account; one that exists makes nothing. Only (provider, subject) is looked at.
+        env.DB.prepare(
+          `INSERT INTO accounts (id, created_at, github_id, github_login)
+           SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS (SELECT 1 FROM identities WHERE provider = ?5 AND subject = ?6)`,
+        ).bind(p.accountId, p.at, legacy, legacy === null ? null : p.name, p.provider, p.subject),
+        env.DB.prepare(
+          `INSERT OR IGNORE INTO identities (provider, subject, account_id, display_name, created_at)
+           SELECT ?1, ?2, id, ?3, ?4 FROM accounts WHERE id = ?5`,
+        ).bind(p.provider, p.subject, p.name, p.at, p.accountId),
+        // What the provider says now, whether or not the identity is new.
+        env.DB.prepare(
+          "UPDATE identities SET display_name = ?3, email_hash = ?4, email_hosted = ?5 WHERE provider = ?1 AND subject = ?2",
+        ).bind(p.provider, p.subject, p.name, p.emailHash, p.emailHosted ? 1 : 0),
+        env.DB.prepare(
+          `UPDATE accounts SET github_login = ?1 WHERE github_id = ?2 AND ?3 = 'github'
+             AND id = (SELECT account_id FROM identities WHERE provider = 'github' AND subject = ?4)`,
+        ).bind(p.name, legacy, p.provider, p.subject),
         env.DB.prepare(
           `INSERT INTO sessions (fingerprint, account_id, created_at, expires_at)
-           SELECT ?1, id, ?2, ?3 FROM accounts WHERE github_id = ?4 AND suspended_at IS NULL`,
-        ).bind(p.fingerprint, p.at, p.expiresAt, p.githubId),
+           SELECT ?1, a.id, ?2, ?3 FROM identities i JOIN accounts a ON a.id = i.account_id
+            WHERE i.provider = ?4 AND i.subject = ?5 AND a.suspended_at IS NULL`,
+        ).bind(p.fingerprint, p.at, p.expiresAt, p.provider, p.subject),
+        env.DB.prepare(
+          `SELECT a.id AS id, a.suspended_at AS suspendedAt FROM identities i JOIN accounts a ON a.id = i.account_id
+            WHERE i.provider = ? AND i.subject = ?`,
+        ).bind(p.provider, p.subject),
         env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(p.at),
-        env.DB.prepare("SELECT id, suspended_at AS suspendedAt FROM accounts WHERE github_id = ?").bind(p.githubId),
       ]);
       const row = (found!.results as Array<{ id: string; suspendedAt: string | null }>)[0];
       return row && row.suspendedAt === null ? { accountId: row.id } : "suspended";
     },
 
-    async findSession(fingerprint, at) {
-      // A suspended account's sessions are not found: refused on the next request.
+    async findSession(fingerprint, at, houseIdentity) {
+      // A suspended account's sessions are not found: refused on the next request. The name is that of the
+      // account's oldest identity.
       const row = await env.DB.prepare(
-        `SELECT a.id AS accountId, a.github_id AS githubId, a.github_login AS login
+        `SELECT a.id AS accountId,
+                (SELECT display_name FROM identities WHERE account_id = a.id ORDER BY created_at, provider, subject LIMIT 1) AS name,
+                EXISTS (SELECT 1 FROM identities WHERE account_id = a.id AND provider = ?3 AND subject = ?4) AS house
            FROM sessions s JOIN accounts a ON a.id = s.account_id
-          WHERE s.fingerprint = ? AND s.expires_at > ? AND a.suspended_at IS NULL AND a.github_id IS NOT NULL`,
+          WHERE s.fingerprint = ?1 AND s.expires_at > ?2 AND a.suspended_at IS NULL
+            AND EXISTS (SELECT 1 FROM identities WHERE account_id = a.id)`,
       )
-        .bind(fingerprint, at)
-        .first<{ accountId: string; githubId: number; login: string }>();
-      return row;
+        .bind(fingerprint, at, houseIdentity?.provider ?? null, houseIdentity?.subject ?? null)
+        .first<{ accountId: string; name: string; house: number }>();
+      return row ? { accountId: row.accountId, name: row.name, house: row.house === 1 } : null;
     },
 
     async deleteSession(fingerprint) {

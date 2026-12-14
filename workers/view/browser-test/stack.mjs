@@ -112,6 +112,7 @@ export async function startStack({ entries = {}, artifactOrigin, github, posthog
         ? [
             "--var", `APP_ORIGIN:${app}`,
             "--var", "GITHUB_CLIENT_SECRET:browser-test-client-secret",
+            "--var", "EMAIL_MATCH_KEY:browser-test-email-key",
             "--var", `GITHUB_WEB_URL:${github}`,
             "--var", `GITHUB_API_URL:${github}`,
           ]

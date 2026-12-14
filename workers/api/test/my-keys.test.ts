@@ -1,7 +1,7 @@
 // "Keys" on the app: a signed-in person makes, sees and revokes their agent keys (T-0066, R-0010 §3 steps 4 to 8).
 // One group of tests per line of the task's threat model. A session is made with the core's own sign-in; the key
 // the page shows is then used at the address the page shows.
-import { readSession, signInWithGithub } from "@spectral/core";
+import { readSession, signIn } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { resetFlags } from "../src/flags";
@@ -41,7 +41,7 @@ interface Person {
 /** A person who signed in (so they have an account and a session) and no key yet. */
 async function person(): Promise<Person> {
   const ctx = { principal: null, store: artifactStore(env), now: new Date() };
-  const signed = await signInWithGithub({ githubId: nextGithub++, login: "someone" }, ctx);
+  const signed = await signIn({ provider: "github", subject: String(nextGithub++), name: "someone" }, ctx);
   if (!signed.ok) throw new Error("sign-in");
   const read = await readSession({ token: signed.value.token }, ctx);
   if (!read.ok) throw new Error("session");
