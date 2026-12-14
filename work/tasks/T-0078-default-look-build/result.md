@@ -84,3 +84,8 @@ scripts/work-check lint                        -> work-check: 75 task(s) ok
 3. **Message.** Now starts "html references an unsupported @ui-sdk/web or @speck/look (default look) version, file or form.", then the `@ui-sdk/web` version (the sentence the old test pins is still contained) and the exact look line. HTTP and MCP identical (tested). No smoke text pinned the old message.
 - `look.css` changed, so its hash in the frozen manifest changed (last time: the look is not released). READMEs updated for the rule and message.
 - Tests: workers 753, view 405, smoke 88, browser 109 (13 files), deploy-guard ok, work-check lint ok (75), tsc clean.
+
+## Proof after the merge (executive, 2026-12-14)
+- Merged as `e29754a` (#122). Deploy 49187489979 succeeded; its smoke on production printed `look: 7 files: 200, the repository's bytes, _sdk headers, media types`, `look page: 200, published bytes, header set`, `look wrong version publish: refused, and the error gives the right address`, and `smoke: PASS`.
+- Fetched from this session at 00:55 UTC: `https://speck.page/_sdk/@speck/look@0.1.0/look.css` answered 200, `text/css`.
+- Criterion 6's check C (an agent that is not Claude Code, asked for a page with no style named) is not done yet: it waits for the founder's try.
