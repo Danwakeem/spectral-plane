@@ -1,7 +1,7 @@
 ---
 id: T-0084
 title: A page may show the pictures an agent added to it (R-0014 task 2)
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
