@@ -596,48 +596,56 @@ sdk_missing() {
 sdk_missing "sdk encoded path" "/_sdk/%40ui-sdk/web%400.1.0-beta.23/browser/web.js"
 sdk_missing "sdk unknown file" /_sdk/unknown.js
 
-# --- the default look (R-0013, T-0078) ---
-# Every file of the released look is served as the repository's own bytes, with the /_sdk/ headers, and a page
-# that links it is accepted while one that names another version is refused with the right address.
-look_dir=/_sdk/@speck/look@0.1.0
-look_assets=$(dirname "$0")/../workers/view/assets$look_dir
-look_files=("$look_assets"/*)
-[ -f "$look_assets/look.css" ] && [ "${#look_files[@]}" -ge 2 ] || die "look: the repository has no $look_dir"
-for look_file in "${look_files[@]}"; do
-  look_name=${look_file##*/}
-  view_request "look $look_name" "$look_dir/$look_name"
-  want "look $look_name" 200
-  for line in "${sdk_headers[@]}"; do
-    header_is "look $look_name" "$line"
+# --- the default look (R-0013, T-0078; 0.2.0 with chart blocks, R-0014, T-0083) ---
+# Every file of each released look is served as the repository's own bytes, with the /_sdk/ headers, and a page
+# that links it is accepted while one that names another version is refused with the right address. 0.1.0 is
+# frozen and checked first, under its own labels; 0.2.0 follows under "look 0.2.0".
+look_step() { # version label-prefix
+  local version=$1 prefix=$2 look_dir look_assets look_file look_name line look_html look_publish look_path wrong_publish
+  local -a look_files
+  look_dir=/_sdk/@speck/look@$version
+  look_assets=$(dirname "$0")/../workers/view/assets$look_dir
+  look_files=("$look_assets"/*)
+  [ -f "$look_assets/look.css" ] && [ "${#look_files[@]}" -ge 2 ] || die "$prefix: the repository has no $look_dir"
+  for look_file in "${look_files[@]}"; do
+    look_name=${look_file##*/}
+    view_request "$prefix $look_name" "$look_dir/$look_name"
+    want "$prefix $look_name" 200
+    for line in "${sdk_headers[@]}"; do
+      header_is "$prefix $look_name" "$line"
+    done
+    [ "$(grep -ciE '^access-control-' "$tmp/headers")" = 1 ] || die "$prefix $look_name: response carries a forbidden header (Access-Control-*)"
+    no_location "$prefix $look_name"
+    # A stylesheet or a font with another type is dropped by the browser (nosniff).
+    case $look_name in
+      *.css) grep -qiE '^content-type: text/css(;|[[:space:]]*$)' "$tmp/headers" || die "$prefix $look_name: Content-Type is not text/css" ;;
+      *.woff2) grep -qiE '^content-type: font/woff2[[:space:]]*$' "$tmp/headers" || die "$prefix $look_name: Content-Type is not font/woff2" ;;
+    esac
+    cmp -s "$tmp/body" "$look_file" || die "$prefix $look_name: body differs from the repository's file"
   done
-  [ "$(grep -ciE '^access-control-' "$tmp/headers")" = 1 ] || die "look $look_name: response carries a forbidden header (Access-Control-*)"
-  no_location "look $look_name"
-  # A stylesheet or a font with another type is dropped by the browser (nosniff).
-  case $look_name in
-    *.css) grep -qiE '^content-type: text/css(;|[[:space:]]*$)' "$tmp/headers" || die "look $look_name: Content-Type is not text/css" ;;
-    *.woff2) grep -qiE '^content-type: font/woff2[[:space:]]*$' "$tmp/headers" || die "look $look_name: Content-Type is not font/woff2" ;;
-  esac
-  cmp -s "$tmp/body" "$look_file" || die "look $look_name: body differs from the repository's file"
-done
-echo "smoke: ok: look: ${#look_files[@]} files: 200, the repository's bytes, _sdk headers, media types"
+  echo "smoke: ok: $prefix: ${#look_files[@]} files: 200, the repository's bytes, _sdk headers, media types"
+
+  look_html="<!doctype html><html><head><meta charset=utf-8>$share<link rel=\"stylesheet\" href=\"$look_dir/look.css\"></head><body><h1>smoke $prefix $nonce</h1></body></html>"
+  printf '%s' "$look_html" >"$tmp/want-look"
+  look_publish=$(jq -n --arg html "$look_html" '{title: "[e2e] smoke look", html: $html}') || die "$prefix: no JSON"
+  request "$prefix publish" yes /v1/artifacts "${json[@]}" -X POST --data "$look_publish"
+  want "$prefix publish" 201
+  published "$view_origin" "$http_result" "$tmp/body" || die "$prefix publish: unexpected response body"
+  look_path=$(link_path "$prefix publish" "$(jq -r .viewUrl "$tmp/body")") || { echo "$look_path"; exit 1; }
+  view_request "$prefix page" "$look_path"
+  judge_artifact "$prefix page" "$tmp/want-look"
+  wrong_publish=$(jq -n --arg html "${look_html//look@$version/look@0.9.0}" '{title: "[e2e] smoke look refused", html: $html}') || die "$prefix: no JSON"
+  request "$prefix wrong version publish" yes /v1/artifacts "${json[@]}" -X POST --data "$wrong_publish"
+  want "$prefix wrong version publish" 400
+  # The error gives a right address: the one the words name, the newest version.
+  check "$prefix wrong version publish: refused, and the error gives the right address" ".error.code == \"invalid_request\" and (.error.message | contains(\"/_sdk/@speck/look@0.2.0/look.css\"))"
+}
+look_step 0.1.0 look
 view_request "look wrong version" /_sdk/@speck/look@0.9.0/look.css
 want "look wrong version" 404
 no_location "look wrong version"
 if grep -qiE '^access-control-' "$tmp/headers" || sdk_only_header "$tmp/headers"; then die "look wrong version: response carries a forbidden header"; fi
-
-look_html="<!doctype html><html><head><meta charset=utf-8>$share<link rel=\"stylesheet\" href=\"$look_dir/look.css\"></head><body><h1>smoke look $nonce</h1></body></html>"
-printf '%s' "$look_html" >"$tmp/want-look"
-look_publish=$(jq -n --arg html "$look_html" '{title: "[e2e] smoke look", html: $html}') || die "look: no JSON"
-request "look publish" yes /v1/artifacts "${json[@]}" -X POST --data "$look_publish"
-want "look publish" 201
-published "$view_origin" "$http_result" "$tmp/body" || die "look publish: unexpected response body"
-look_path=$(link_path "look publish" "$(jq -r .viewUrl "$tmp/body")") || { echo "$look_path"; exit 1; }
-view_request "look page" "$look_path"
-judge_artifact "look page" "$tmp/want-look"
-wrong_publish=$(jq -n --arg html "${look_html//look@0.1.0/look@0.9.0}" '{title: "[e2e] smoke look refused", html: $html}') || die "look: no JSON"
-request "look wrong version publish" yes /v1/artifacts "${json[@]}" -X POST --data "$wrong_publish"
-want "look wrong version publish" 400
-check "look wrong version publish: refused, and the error gives the right address" ".error.code == \"invalid_request\" and (.error.message | contains(\"$look_dir/look.css\"))"
+look_step 0.2.0 "look 0.2.0"
 
 # --- updating a page at the same link (R-0005 Task B) ---
 # Only the page this run published is changed. A step answered exactly "switched
