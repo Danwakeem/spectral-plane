@@ -49,4 +49,4 @@ Read `docs/research/R-0013-default-look.md` §1, §3, §4, §6, §7 and §10, an
 
 ## Budget / stopping condition
 About 150 tool steps. Stop and report rather than widen: if the viewer's policy would have to change, if a font licence is unclear, or if `/_sdk/` is fed in a way that makes our own files hard to keep apart from the vendored package. Run only the tests for what you touched (`npx vitest run --project workers`, `--project view`, `--project smoke`, `npm run test:browser`, `bash scripts/deploy-guard.test.sh` if you touch what it guards).
-Review rounds: 0
+Review rounds: 1
