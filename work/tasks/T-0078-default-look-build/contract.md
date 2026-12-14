@@ -1,7 +1,7 @@
 ---
 id: T-0078
 title: A default look that a page links in one line (R-0013 task 1, with the founder's chosen look)
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
