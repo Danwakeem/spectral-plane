@@ -1,0 +1,4 @@
+light 360 {"scrollWidth":360,"clientWidth":360,"bars":[115,81,57,2],"columns":[28,56,42,99,126,2],"line":"rgb(37, 125, 224)"} no console errors
+light 1280 {"scrollWidth":1280,"clientWidth":1280,"bars":[321,226,159,2],"columns":[28,56,42,99,126,2],"line":"rgb(37, 125, 224)"} no console errors
+dark 360 {"scrollWidth":360,"clientWidth":360,"bars":[115,81,57,2],"columns":[28,56,42,99,126,2],"line":"rgb(51, 140, 237)"} no console errors
+dark 1280 {"scrollWidth":1280,"clientWidth":1280,"bars":[321,226,159,2],"columns":[28,56,42,99,126,2],"line":"rgb(51, 140, 237)"} no console errors
