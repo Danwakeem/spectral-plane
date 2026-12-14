@@ -1,7 +1,7 @@
 ---
 id: T-0082
 title: Design pictures inside pages (uploads, made small) and chart building blocks in the look
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: architect
 reviewer: reviewer
