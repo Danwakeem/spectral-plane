@@ -30,5 +30,10 @@ export const LOOK_WORDS =
   `${LOOK_LINK} ` +
   "It looks clean in light and dark, on phones too. For a row of cards put data-look=\"grid\" on their parent; " +
   "for a wide page, data-look=\"wide\" on <body>. Rules in your own <style> win over it. " +
+  "With no style asked for, link the look and add only the few rules your visuals need, not a whole stylesheet of your own. " +
   "If they asked for a style, make theirs and leave this line out. " +
-  "When you revise a page, keep the look it has.";
+  "When you revise a page, keep the look it has.\n" +
+  "Make the page visual. A page cannot load pictures, fonts or scripts from other sites, and a preview image " +
+  "address (/i/...) does not show inside it, so never link them. Use what does load: inline SVG (charts, diagrams, " +
+  "timelines, icons, an illustrated header), CSS shapes and gradients, and small data: images. Where the content has " +
+  "numbers, rankings, dates or steps, draw a chart or diagram. Do not leave a page as text cards alone.";

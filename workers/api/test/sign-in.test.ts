@@ -1,6 +1,7 @@
 // Sign in with GitHub, sessions and the app's pages (T-0063, R-0010 §6.2 and §7). One group of tests per line of
 // the task's threat model. GitHub is a stand-in that answers the three real addresses and records what it was asked.
-import { sha256Hex } from "@spectral/core";
+import { sha256Hex, signIn as coreSignIn } from "@spectral/core";
+import { artifactStore } from "../src/store";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { call, env, headers, httpPublish, KEY, META, migrate, ORIGIN } from "./helpers";
@@ -300,6 +301,18 @@ describe("a sign-in that is forged or replayed", () => {
     expect(start.headers.get("location")).not.toContain("evil");
     const done = await callback(jar, `?code=rt&state=${to.searchParams.get("state")}&next=https://evil.example&redirect=https://evil.example`);
     expect(done.status).toBe(200);
+  });
+});
+
+describe("the core's sign-in", () => {
+  it("refuses a GitHub subject that is not a safe integer, and opens no account", async () => {
+    const ctx = { principal: null, store: artifactStore(env), now: new Date() };
+    const before = (await env.DB.prepare("SELECT COUNT(*) AS n FROM accounts").first<{ n: number }>())!.n;
+    const refused = await coreSignIn({ provider: "github", subject: "9007199254740993", name: "octo" }, ctx);
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) expect(refused.error.code).toBe("invalid_request");
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM identities WHERE subject = '9007199254740993'").first<{ n: number }>())!.n).toBe(0);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM accounts").first<{ n: number }>())!.n).toBe(before);
   });
 });
 
