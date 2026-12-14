@@ -1,0 +1,51 @@
+# node experiments/T-0076/check.mjs
+look.css: 6832 bytes, 2284 gzipped, 114 lines
+sample.html: 1571 bytes; classes used: 0; data-look used: 2
+ok   light text on bg: 17.05 (floor 4.5)
+ok   dark  text on bg: 15.70 (floor 4.5)
+ok   light text on surface: 15.76 (floor 4.5)
+ok   dark  text on surface: 14.27 (floor 4.5)
+ok   light muted on bg: 6.30 (floor 4.5)
+ok   dark  muted on bg: 7.71 (floor 4.5)
+ok   light muted on surface: 5.82 (floor 4.5)
+ok   dark  muted on surface: 7.01 (floor 4.5)
+ok   light accent on bg: 6.23 (floor 4.5)
+ok   dark  accent on bg: 9.21 (floor 4.5)
+ok   light accent on surface: 5.76 (floor 4.5)
+ok   dark  accent on surface: 8.36 (floor 4.5)
+ok   light on-accent on accent: 6.23 (floor 4.5)
+ok   dark  on-accent on accent: 9.19 (floor 4.5)
+ok   light danger on bg: 6.54 (floor 4.5)
+ok   dark  danger on bg: 10.94 (floor 4.5)
+policy: style-src 'unsafe-inline' {sdk} | font-src data: {sdk} | img-src data: blob: {sdk}
+look.css loads: 0 url(), 0 @import, 0 @font-face
+
+# node experiments/T-0076/browser.mjs  (Chrome 158.0.8127.88, 2026-12-13)
+ok   light phone (360px): page served with the viewer's policy
+ok   light phone (360px): nothing blocked by the policy
+ok   light phone (360px): the look is applied: font ui-sans-serif, system-ui, h1 27.9315px
+ok   light phone (360px): no sideways scroll: 0px
+ok   light phone (360px): buttons at least 44px tall: 46.1875px
+ok   light phone (360px): keyboard focus shows a ring: solid 2px
+ok   light desktop (1280px): page served with the viewer's policy
+ok   light desktop (1280px): nothing blocked by the policy
+ok   light desktop (1280px): the look is applied: font ui-sans-serif, system-ui, h1 33.2031px
+ok   light desktop (1280px): no sideways scroll: 0px
+ok   light desktop (1280px): buttons at least 44px tall: 46.1875px
+ok   light desktop (1280px): keyboard focus shows a ring: solid 2px
+ok   dark phone (360px): page served with the viewer's policy
+ok   dark phone (360px): nothing blocked by the policy
+ok   dark phone (360px): the look is applied: font ui-sans-serif, system-ui, h1 27.9315px
+ok   dark phone (360px): no sideways scroll: 0px
+ok   dark phone (360px): buttons at least 44px tall: 46.1875px
+ok   dark phone (360px): keyboard focus shows a ring: solid 2px
+ok   dark desktop (1280px): page served with the viewer's policy
+ok   dark desktop (1280px): nothing blocked by the policy
+ok   dark desktop (1280px): the look is applied: font ui-sans-serif, system-ui, h1 33.2031px
+ok   dark desktop (1280px): no sideways scroll: 0px
+ok   dark desktop (1280px): buttons at least 44px tall: 46.1875px
+ok   dark desktop (1280px): keyboard focus shows a ring: solid 2px
+ok   light and dark differ: rgb(255, 255, 255) / rgb(18, 19, 22)
+ok   reduced motion: no transition
+ok   a page's own rule wins, even written before the link: rgb(200, 0, 0)
+ok   the same stylesheet outside /_sdk/ is blocked: 1 blocked, font "Times New Roman"
