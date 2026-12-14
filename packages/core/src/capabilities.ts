@@ -252,10 +252,11 @@ async function htmlBytesOf(html: unknown): Promise<Result<Uint8Array>> {
     const supported = SDK_VERSIONS.map((v) => `@ui-sdk/web@${v} (from /_sdk/@ui-sdk/web@${v}/browser/)`).join(", ");
     return fail(
       "invalid_request",
-      `html references an unsupported @ui-sdk/web version or form; the only supported one is ${supported}. ` +
-        `For the default look (@speck/look) the only supported address is the line ${LOOK_LINK} ` +
+      "html references an unsupported @ui-sdk/web or @speck/look (default look) version, file or form. " +
+        `For @ui-sdk/web the only supported one is ${supported}. ` +
+        `For @speck/look the only supported address is the line ${LOOK_LINK} ` +
         "(its fonts are loaded by the stylesheet itself, not linked). " +
-        "Every mention of the package must name that version followed by a slash, " +
+        "Every mention of @ui-sdk/web must name that version followed by a slash, " +
         "and every /_sdk/ path must be exactly one of the files served. " +
         "URLs built by script are not checked here: the viewer blocks other sources.",
     );

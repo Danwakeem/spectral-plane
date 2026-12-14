@@ -51,6 +51,7 @@ export const PAIRS = [
   ["foreground", "muted", 4.5], // code, kbd, pre
   ["primary-foreground", "primary", 4.5], // buttons
   ["secondary-foreground", "secondary", 4.5],
+  ["look-destructive-foreground", "look-destructive-fill", 4.5], // the destructive button's text on its fill
   ["accent-foreground", "accent", 4.5], // mark, a hovered quiet button
   ["muted-foreground", "background", 4.5], // captions, table headers, lead text, placeholders
   ["muted-foreground", "card", 4.5],

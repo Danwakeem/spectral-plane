@@ -57,6 +57,18 @@ describe("publishing a page that links the look", () => {
   });
 
   it.each([
+    ["@speck/look in prose", "<p>The page uses @speck/look for its style.</p>"],
+    ["@speck/look@0.1.0 in prose", "<p>Linked: @speck/look@0.1.0, frozen.</p>"],
+    ["@speck/look in code", "<p><code>@speck/look@0.1.0</code> and <code>@speck/look</code></p>"],
+    ["a word that only starts like it", "<p>See speck/lookup and @speck/lookalike.</p>"],
+    ["another version named in prose", "<p>Not @speck/look@9.9.9 yet.</p>"],
+  ])("accepts %s, which is no path", async (_name, body) => {
+    const html = `<!doctype html><html><head>${META}</head><body>${body}</body></html>`;
+    expect((await httpPublish({ title: "look", html })).status).toBe(201);
+    expect((await tool("publish_artifact", { title: "look", html })).isError).toBe(false);
+  });
+
+  it.each([
     ["a version not served", LOOK_PATH.replace("0.1.0", "0.9.0")],
     ["no version", "/_sdk/@speck/look/look.css"],
     ["a file the look does not have", LOOK_PATH.replace("look.css", "other.css")],
@@ -72,6 +84,8 @@ describe("publishing a page that links the look", () => {
     const { error } = await http.json<any>();
     expect(error.code).toBe("invalid_request");
     expect(error.message).toContain(LOOK_LINK);
+    // Both packages are named up front, whichever one was wrong.
+    expect(error.message.slice(0, 120)).toContain("@ui-sdk/web or @speck/look");
     const viaMcp = await tool("publish_artifact", { title: "look", html });
     expect(viaMcp.isError).toBe(true);
     expect(viaMcp.structuredContent.error).toEqual(error);

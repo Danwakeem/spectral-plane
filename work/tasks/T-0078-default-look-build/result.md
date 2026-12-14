@@ -77,3 +77,10 @@ scripts/work-check lint                        -> work-check: 75 task(s) ok
 
 ## Proposals
 - None needing a decision. If agents write poor structure under check C, R-0013 task 3 (`get_page_starter`) is the next step.
+
+## Round 2 (review suggestions 1 to 3, before the look is frozen)
+1. **Destructive button in dark.** New tokens `--look-destructive-fill` (light `oklch(0.577 0.245 27.325)`, dark `oklch(0.55 0.22 27.325)`, shadcn also darkens it in dark) and `--look-destructive-foreground`; hover mixes 10% black into the fill (always darker). Button text on fill, now in `PAIRS` for all three buttons: primary 17.16 light / 14.22 dark, secondary 16.42 / 14.48, destructive 4.56 / 5.20 (it was 2.77 in dark). The form fixture now has an enabled secondary and an enabled destructive button (so they appear in the screenshots and the 44 px check).
+2. **Prose rule.** `sdk.ts`: only `@ui-sdk/web` is judged wherever it is written (`MENTIONED`); `@speck/look` is judged only as a `_sdk/` path, against the exact served files and the existing dot-segment/encoding handling, so no path that is not an exact served file passes. `@ui-sdk/web` rules unchanged. New tests accept `@speck/look`, `@speck/look@0.1.0`, `<code>` mentions, `speck/lookup`, `@speck/lookalike` and `@speck/look@9.9.9` in prose, over HTTP and MCP; all earlier refusals still pass.
+3. **Message.** Now starts "html references an unsupported @ui-sdk/web or @speck/look (default look) version, file or form.", then the `@ui-sdk/web` version (the sentence the old test pins is still contained) and the exact look line. HTTP and MCP identical (tested). No smoke text pinned the old message.
+- `look.css` changed, so its hash in the frozen manifest changed (last time: the look is not released). READMEs updated for the rule and message.
+- Tests: workers 753, view 405, smoke 88, browser 109 (13 files), deploy-guard ok, work-check lint ok (75), tsc clean.

@@ -58,11 +58,14 @@ const PACKAGES: readonly { name: RegExp; versions: readonly string[] }[] = [
   { name: /ui-sdk\/web/gi, versions: SDK_VERSIONS },
   { name: /speck\/look/gi, versions: LOOK_VERSIONS },
 ];
+// Only the UI SDK's name is judged wherever it is written (a bare module specifier or an import map would
+// resolve it); a stylesheet resolves nothing, so the look is judged only where it is a path under _sdk/.
+const MENTIONED = PACKAGES.slice(0, 1);
 const servedFor = (versions: readonly string[], rest: string) => versions.some((version) => rest.startsWith(`@${version}/`));
 const SCOPES = new Set(["@ui-sdk", "@speck"]);
 
 function refused(text: string): boolean {
-  for (const { name, versions } of PACKAGES) {
+  for (const { name, versions } of MENTIONED) {
     for (const match of text.matchAll(name)) {
       if (!servedFor(versions, text.slice(match.index + match[0].length))) return true;
     }
@@ -110,7 +113,7 @@ function refusedOnceResolved(url: string): SdkRefusal | null {
     if (before === undefined) continue;
     const slash = index < segments.length - 1 ? "/" : "";
     const pair = slashes(`${before}/${read}${slash}`);
-    for (const { name, versions } of PACKAGES) {
+    for (const { name, versions } of MENTIONED) {
       for (const match of pair.matchAll(name)) {
         if (!servedFor(versions, pair.slice(match.index + match[0].length))) return "reference";
       }

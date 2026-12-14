@@ -18,7 +18,7 @@ const FROZEN = {
   "inter-latin.woff2": "96c7dc0fd3522792f5c4e44c4e93bd18b7d4b2bdc35cd64c3af36db6afa907d5",
   "iosevka-bold-latin.woff2": "7dc5b2a7e45ce56db37156db974de6b5a57ef42fbe4a783031b07d84858fb946",
   "iosevka-regular-latin.woff2": "9a4c64d3996642449edf983319a5d290cd46eff801998c48d2249b6ada96e903",
-  "look.css": "f2318bee16c46c136d2d17fc051deae92f4154d9e6788fe34b6ab6edb731e3a9",
+  "look.css": "9dc41c0af5d5a8718f1ff5798fd72c9377c48568ede8fd3a43c9b3a4a46c1a84",
 };
 const DIR = "/_sdk/@speck/look@0.1.0/";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");

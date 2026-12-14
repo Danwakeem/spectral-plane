@@ -57,7 +57,7 @@ tabs_open    = 212</code></pre>
 <label><input type="checkbox" name="gf"> Gluten free</label>
 <label><input type="radio" name="size" checked> Serves 4</label>
 <label><input type="radio" name="size"> Serves 8</label></fieldset>
-<p><button type="submit">Count me in</button> <button type="button" data-look="quiet">Maybe</button> <button type="reset" data-look="destructive" disabled>Remove me</button></p>
+<p><button type="submit">Count me in</button> <button type="button" data-look="quiet">Maybe</button> <button type="button" data-look="secondary">Later</button> <button type="button" data-look="destructive">Remove me</button></p>
 </form></main></body></html>`,
 };
 
