@@ -193,6 +193,7 @@ describe("scripts/smoke", () => {
       "smoke: ok: take-down: view the link: 404 as an unknown link, header set",
       "smoke: ok: take-down: view after put-back: 200, published bytes, header set",
       "smoke: ok: image: view: 200, the bytes added, image/png, header set",
+      `smoke: ok: image: a page that shows its picture: the policy names ${ORIGIN}/i/ and the picture answers`,
       "smoke: ok: state: read over MCP: the same answer as over HTTP",
       "smoke: ok: state: conflict",
       "smoke: ok: state: read after",
@@ -341,6 +342,7 @@ describe("scripts/smoke", () => {
     ["a guest write that ignores an old number", (r, q) => q.method === "POST" && q.url.startsWith("/s/") && r.status === 409 && Object.assign(r, { status: 200 }), "state: guest conflict: status 200"],
     ["a guest who may create a slot", (r, q) => q.method === "POST" && q.url.startsWith("/s/") && r.status === 404 && r.body.includes("no slot") && Object.assign(r, { status: 200, body: "{\"key\":\"made-by-guest\",\"seq\":9}" }), "state: guest creates: status 200"],
     ["a taken-down page that still shows its state", (r, q) => q.method === "GET" && q.url.startsWith("/s/") && r.status === 404 && r.body === "Not found\n" && Object.assign(r, { status: 200, headers: { ...r.headers, "content-type": "application/json" }, body: "{\"seq\":0,\"slots\":{}}" }), "state: unknown link over GET: status 200"],
+    ["a page whose policy does not name /i/", (r, q) => q.method === "GET" && q.url.startsWith("/a/") && r.body.includes("smoke picture") && (r.headers["content-security-policy"] = r.headers["content-security-policy"].replace(` ${ORIGIN}/i/;`, ";")), "image: the page that shows it: header content-security-policy is missing or differs"],
     ["an image of another type", (r, q) => q.method === "GET" && q.url.startsWith("/i/") && (r.headers["content-type"] = "text/html"), "image: view: header content-type is missing or differs"],
   ])("fails on a viewer with %s, without leaking secrets", async (_name, mutate, message) => {
     await expectFailure({ view: mutate }, message);

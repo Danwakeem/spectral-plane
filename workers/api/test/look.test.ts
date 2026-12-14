@@ -25,7 +25,8 @@ describe("the words about the default look", () => {
       expect(text).toContain(WORDS);
       expect(text).toContain("keep the look it has");
       expect(text).toContain("cannot load pictures, fonts or scripts from other sites");
-      expect(text).toContain("(/i/...) does not show inside it");
+      expect(text).toContain('<img src="/i/<imageId>" alt="…" width="…" height="…">');
+      expect(text).not.toContain("does not show inside it");
       expect(text).toContain("inline SVG");
       expect(text).toContain("only the few rules your visuals need");
       // The chart blocks (R-0014 section 7), the attribute names exactly as the stylesheet has them.
