@@ -1,7 +1,7 @@
 ---
 id: T-0079
 title: Amend the sign-in design: combine accounts by verified email, and Apple is in
-status: in-progress
+status: done
 objective: INIT-003
 assignee: architect
 reviewer: reviewer
