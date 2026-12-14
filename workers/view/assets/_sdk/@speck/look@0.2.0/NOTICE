@@ -1,0 +1,35 @@
+@speck/look 0.2.0 is our own work, built from the parts below (the same parts as 0.1.0). It is frozen: this
+directory is served unchanged for ever. LICENSE holds the full licence of each part.
+
+look.css
+  The theme is shadcn/ui's default "neutral" theme: its variable names and values
+  (--background, --foreground, --card, --primary, --secondary, --muted, --accent,
+  --destructive, --border, --input, --ring, --radius and their -foreground partners),
+  read from https://ui.shadcn.com/docs/theming and the shadcn-ui/ui repository.
+  Only the tokens and the styling are used, not the React components.
+  Project:  https://github.com/shadcn-ui/ui
+  Licence:  MIT, Copyright (c) 2023 shadcn (LICENSE, part 1)
+
+inter-latin.woff2, inter-italic-latin.woff2
+  Inter 4.1 (variable), subset to Latin, fixed at optical size 14, weight axis 400 to 700.
+  Project:  https://github.com/rsms/inter
+  Release:  v4.1, https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip
+  Sources:  InterVariable.ttf, InterVariable-Italic.ttf in that zip
+  Licence:  SIL Open Font License 1.1, Copyright (c) 2016 The Inter Project Authors
+            (https://github.com/rsms/inter/blob/v4.1/LICENSE.txt; LICENSE, part 2).
+            No Reserved Font Name is declared.
+
+iosevka-regular-latin.woff2, iosevka-bold-latin.woff2
+  Iosevka 34.9.1 (Regular and Bold), subset to Latin.
+  Project:  https://github.com/be5invis/Iosevka
+  Release:  v34.9.1, https://github.com/be5invis/Iosevka/releases/download/v34.9.1/PkgWebFont-Iosevka-34.9.1.zip
+  Sources:  TTF/Iosevka-Regular.ttf, TTF/Iosevka-Bold.ttf in that zip
+  Licence:  SIL Open Font License 1.1, Copyright (c) 2015-2026 Renzhi Li (aka. Belleve Invis)
+            (https://github.com/be5invis/Iosevka/blob/v34.9.1/LICENSE.md; LICENSE, part 3).
+            No Reserved Font Name is declared.
+
+The font files are modified versions (subset), as the licence allows: pyftsubset and
+fontTools.varLib.instancer from fonttools 4.69.1, with brotli. The unicode ranges kept:
+Basic Latin, Latin-1 Supplement, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, general
+punctuation (dashes, quotes, bullets, ellipsis, per mille, primes, angle quotes),
+U+20AC, U+2122, arrows U+2190-2193, U+2212 and U+2215.

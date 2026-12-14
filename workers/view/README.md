@@ -128,8 +128,67 @@ The look is [shadcn/ui](https://ui.shadcn.com)'s default **neutral** theme (MIT)
 - **Floors** (checked, not promised): text contrast at least 4.5:1 and the focus ring (drawn in `--foreground`) at least 3:1, in light and dark (`test/look.test.mjs` reads the tokens from the file); a visible focus ring on keyboard focus; no transitions under reduced motion; no sideways scroll at 360 pixels (a wide table scrolls inside itself); buttons, fields and checkbox rows at least 44 pixels tall.
 - **Files** (`workers/view/assets/_sdk/@speck/look@0.1.0/`): `look.css`; `inter-latin.woff2` and `inter-italic-latin.woff2` (Inter 4.1, variable weight 400 to 700, Latin); `iosevka-regular-latin.woff2` and `iosevka-bold-latin.woff2` (Iosevka 34.9.1, Latin); `LICENSE` (the three licences in full) and `NOTICE` (what was taken from where, and how the fonts were subset). The fonts are 85,776 bytes in all, loaded with `font-display: swap`, with system fallbacks.
 - **Licences.** shadcn/ui: MIT. Inter and Iosevka: SIL Open Font License 1.1, neither declaring a Reserved Font Name; the subset fonts are modified versions, as the licence allows. The licence texts are served beside the fonts.
-- **A released look never changes.** The address serves the same bytes for ever (`/_sdk/` files are `immutable` for a year, and pages made with it must keep their look). `test/look.test.mjs` holds the SHA-256 of every file of the directory and fails if one changes, appears or disappears, and `scripts/smoke` compares the deployed bytes with the repository's. A better look is a new directory, `@speck/look@0.2.0/`, with its version added to `LOOK_VERSIONS` in `packages/core/src/look.ts` (which the words agents are told name, last one first) and its files to `sdk-files.ts`; the old one stays.
+- **A released look never changes.** The address serves the same bytes for ever (`/_sdk/` files are `immutable` for a year, and pages made with it must keep their look). `test/look.test.mjs` holds the SHA-256 of every file of the directory and fails if one changes, appears or disappears, and `scripts/smoke` compares the deployed bytes with the repository's. A better look is a new directory (0.2.0 is one, [below](#chart-blocks-_sdkspecklook020)), with its version added to `LOOK_VERSIONS` in `packages/core/src/look.ts` (which the words agents are told name, last one first) and its files to `sdk-files.ts`; the old one stays.
 - **Publishing** accepts exactly the served look files and refuses another version, file or package under `@speck/`, with the right address in the error ([the API's README](../api/README.md#publish-api)).
+
+## Chart blocks (`/_sdk/@speck/look@0.2.0/`)
+
+The newest look is 0.1.0's stylesheet plus chart building blocks (R-0014 section 7, T-0083), in a directory of its own with its own copies of the fonts and licences (`workers/view/assets/_sdk/@speck/look@0.2.0/`, seven files, like 0.1.0). New pages are told to link it; the words (`LOOK_WORDS` in `packages/core/src/look.ts`) name the last version in `LOOK_VERSIONS`:
+
+```html
+<link rel="stylesheet" href="/_sdk/@speck/look@0.2.0/look.css">
+```
+
+**Pages made with 0.1.0 are unaffected.** Its files are byte for byte the same, still served and still accepted by publish; a block on a 0.1.0 page does nothing and reads as a plain list. Every 0.1.0 hook (`grid`, `card`, `wide`, and a button's `quiet`, `secondary`, `destructive`) works in 0.2.0, whose stylesheet starts with 0.1.0's rules unchanged (`test/look-0.2.0.test.mjs` checks it). Revising a page keeps the look it has.
+
+**The blocks** are CSS only (no script under `/_sdk/`), driven by `data-look` on plain HTML. A value is a number in `--value` in a `style` attribute (the policy allows `style-src 'unsafe-inline'`); `--max` on the parent is the largest value (default 100). **The number and the label are always text in the page**, so nothing depends on colour or on the stylesheet: with 0.1.0 or none, every block is a plain list. One colour for one series (`--chart-1`); the five chart colours (`--chart-1` to `--chart-5`, blue, orange, aqua, yellow, magenta, each with a light and a dark step) only in `share`, in a fixed order.
+
+```html
+<!-- stats: headline numbers. Optional small note: <dd>14 <small>3 more than 2025</small></dd> -->
+<dl data-look="stats"><div><dt>Finalists</dt><dd>5</dd></div><div><dt>Video parts</dt><dd>14</dd></div></dl>
+
+<!-- bars: compare a few things; --max is the largest value -->
+<ul data-look="bars" style="--max: 18400">
+  <li style="--value: 18400"><span>Sam Reyes</span> <b>18,400</b></li>
+  <li style="--value: 9100"><span>Kit Tanaka</span> <b>9,100</b></li>
+</ul>
+
+<!-- share: parts of one whole, one bar in segments with a legend (up to five parts, then "Other").
+     One <span> per part holding the label and the number; the swatch is drawn on the first child only,
+     so a label and a number in two elements still get one swatch. -->
+<ul data-look="share">
+  <li style="--value: 52"><span>Street 52%</span></li>
+  <li style="--value: 31"><span>Transition 31%</span></li>
+  <li style="--value: 17"><span>Other 17%</span></li>
+</ul>
+
+<!-- columns: a few values over time (up to 12; short labels). Items as in bars, on an <ol>.
+     Each column keeps room for its label and number; twelve on a phone scroll inside their own box
+     (as a wide table does) rather than run their labels together. -->
+<ol data-look="columns" style="--max: 9">
+  <li style="--value: 4"><span>2024</span> <b>4</b></li>
+  <li style="--value: 9"><span>2025</span> <b>9</b></li>
+</ol>
+
+<!-- timeline: dated events -->
+<ol data-look="timeline">
+  <li><time datetime="2026-08">August 2026</time><strong>Contest win</strong><p>First place at the final.</p></li>
+</ol>
+
+<!-- line: a trend, inline SVG the page writes. x runs 0 to 100, y runs 0 (top) to 40 (bottom). The look sets the
+     colour, a 2-pixel stroke that does not stretch, and the height. fill and stroke on the polyline keep it
+     right with no stylesheet. -->
+<figure>
+  <svg data-look="line" viewBox="0 0 100 40" preserveAspectRatio="none" role="img" aria-label="Votes per week, rising">
+    <polyline fill="none" stroke="currentColor" points="0,36 20,30 40,31 60,18 80,12 100,4"/>
+  </svg>
+  <figcaption>Votes per week: 4,000 in week 1, 36,000 in week 6.</figcaption>
+</figure>
+```
+
+A single share or progress value needs no block: `<progress value="72" max="100">72%</progress>` takes the look's colours in 0.2.0 (the track is `--muted`, the fill `--chart-1`). What CSS cannot draw (a pie or donut, a scatter plot, axes, hover values) is inline SVG written by the page; there is no chart script under `/_sdk/`.
+
+**Frozen from this merge.** `test/look-0.2.0.test.mjs` holds the SHA-256 of every file, as `test/look.test.mjs` does for 0.1.0 (neither is edited to make a change pass). **How a later version is added:** copy the newest directory to `@speck/look@<next>/`, change only the copy, add the version to `LOOK_VERSIONS` and the files to `sdk-files.ts` (the words and the publish check follow), write its frozen-manifest test, add a `look_step <next> "look <next>"` line to `scripts/smoke` with its cases in `smoke.test.mjs`, and leave every older directory and test alone.
 
 ## Logging
 
@@ -188,6 +247,8 @@ To try it by hand, run `npm run dev` (API) and `npm run dev:view` (viewer) in tw
 | `test/sdk.test.mjs` | the vendored files against the npm package, `/_sdk/` serving and routing, the pass-through, publish refusals |
 | `browser-test/sdk.test.mjs` | the SDK in Chromium under the sandbox CSP, and its failure without ACAO |
 | `test/look.test.mjs` | the default look: the frozen hash of every file, what it may load, contrast of its tokens, `/_sdk/@speck/look@0.1.0/` serving and media types, a page's headers unchanged |
+| `test/look-0.2.0.test.mjs` | the look 0.2.0: its frozen hashes, that it holds 0.1.0's rules unchanged, what it may load, `/_sdk/@speck/look@0.2.0/` serving, and that no other route's headers change |
+| `browser-test/charts.test.mjs` | one page with every chart block written as the words give it, published over `/mcp`: light and dark, 360 and 1,280 pixels, under the real headers, nothing blocked, no sideways scroll, no overlapping labels; the same page with the 0.1.0 line and with no stylesheet still shows every label and number; screenshots to `$CHARTS_SHOTS` |
 | `browser-test/look.test.mjs` | three pages (article, comparison, form) published over `/mcp` with only the link line, in Chromium under the real headers: light and dark, 360 and 1,280 pixels, fonts load, nothing blocked, no sideways scroll, a page's own rule wins; screenshots to `$LOOK_SHOTS` |
 | `test/robots.test.mjs` | `robots.txt` under the RFC 9309 matching rules: preview bots reach `/a/` and `/i/` only, everyone else nothing |
 | `test/images.test.mjs` | `/i/`: bytes, type and headers; take-down; the flag off or PostHog down; a rollback to the Workers from before images (`test/fixtures/before-images/`) |

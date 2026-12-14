@@ -7,7 +7,7 @@
 // old one stays served and listed.
 
 /** The look versions the viewer serves, newest last. The words below name the last one. */
-export const LOOK_VERSIONS: readonly string[] = ["0.1.0"];
+export const LOOK_VERSIONS: readonly string[] = ["0.1.0", "0.2.0"];
 
 const LATEST = LOOK_VERSIONS.at(-1)!;
 
@@ -29,7 +29,15 @@ export const LOOK_WORDS =
   "and write plain semantic HTML (header, main, section, h1 to h3, p, table, button, form fields): " +
   `${LOOK_LINK} ` +
   "It looks clean in light and dark, on phones too. For a row of cards put data-look=\"grid\" on their parent; " +
-  "for a wide page, data-look=\"wide\" on <body>. Rules in your own <style> win over it. " +
+  "for a wide page, data-look=\"wide\" on <body>. " +
+  "Chart blocks, plain HTML with no script (write every number as text too): data-look=\"stats\" on a <dl> of " +
+  "<div><dt>label</dt><dd>number</dd></div>; data-look=\"bars\" on a <ul style=\"--max: LARGEST\"> of " +
+  "<li style=\"--value: N\"><span>label</span> <b>N</b></li>; data-look=\"columns\" the same on an <ol>, for values over time (at most 12, short labels); " +
+  "data-look=\"share\" on a <ul> of <li style=\"--value: N\"><span>label N%</span></li>, the parts of one whole (at most five); " +
+  "data-look=\"timeline\" on an <ol> of <li><time>when</time><strong>what</strong></li>. For a trend: " +
+  "<svg data-look=\"line\" viewBox=\"0 0 100 40\" preserveAspectRatio=\"none\"> with one " +
+  "<polyline fill=\"none\" stroke=\"currentColor\" points=\"x,y …\"> (x 0 to 100, y 0 at the top to 40). " +
+  "Rules in your own <style> win over it. " +
   "With no style asked for, link the look and add only the few rules your visuals need, not a whole stylesheet of your own. " +
   "If they asked for a style, make theirs and leave this line out. " +
   "When you revise a page, keep the look it has.\n" +

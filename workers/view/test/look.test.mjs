@@ -31,10 +31,10 @@ describe("@speck/look@0.1.0 is frozen", () => {
     }
   });
 
-  it("is listed, with every file of it, and is the version the words name", () => {
+  it("is listed, with every file of it", () => {
     expect(SDK_FILES.filter((path) => path.startsWith(DIR)).sort()).toEqual(Object.keys(FROZEN).map((name) => DIR + name).sort());
-    expect(LOOK_VERSIONS.at(-1)).toBe("0.1.0");
-    expect(LOOK_PATH).toBe(`${DIR}look.css`);
+    // The words name the newest version (look-0.2.0.test.mjs); this one stays listed beside it.
+    expect(LOOK_VERSIONS).toContain("0.1.0");
   });
 });
 

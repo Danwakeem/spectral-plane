@@ -28,6 +28,11 @@ describe("the words about the default look", () => {
       expect(text).toContain("(/i/...) does not show inside it");
       expect(text).toContain("inline SVG");
       expect(text).toContain("only the few rules your visuals need");
+      // The chart blocks (R-0014 section 7), the attribute names exactly as the stylesheet has them.
+      for (const block of ["stats", "bars", "columns", "share", "timeline", "line"]) expect(text).toContain(`data-look="${block}"`);
+      expect(text).toContain('<ul style="--max: LARGEST">');
+      expect(text).toContain('<li style="--value: N"><span>label N%</span></li>');
+      expect(text).toContain('<polyline fill="none" stroke="currentColor" points="x,y …">');
     }
     expect(instructions).toBe(LOOK_WORDS);
   });
@@ -56,8 +61,15 @@ describe("publishing a page that links the look", () => {
   const page = (link: string) => `<!doctype html><html><head>${META}${link}</head><body><h1>Hi</h1></body></html>`;
 
   it("accepts the one link line, over HTTP and MCP", async () => {
+    expect(LOOK_PATH).toBe("/_sdk/@speck/look@0.2.0/look.css");
     expect((await httpPublish({ title: "look", html: page(LOOK_LINK) })).status).toBe(201);
     expect((await tool("publish_artifact", { title: "look", html: page(LOOK_LINK) })).isError).toBe(false);
+  });
+
+  it("still accepts the line of look@0.1.0, over HTTP and MCP", async () => {
+    const old = page(LOOK_LINK.replace("look@0.2.0", "look@0.1.0"));
+    expect((await httpPublish({ title: "look", html: old })).status).toBe(201);
+    expect((await tool("publish_artifact", { title: "look", html: old })).isError).toBe(false);
   });
 
   it.each([
@@ -73,7 +85,7 @@ describe("publishing a page that links the look", () => {
   });
 
   it.each([
-    ["a version not served", LOOK_PATH.replace("0.1.0", "0.9.0")],
+    ["a version not served", LOOK_PATH.replace("0.2.0", "0.9.0")],
     ["no version", "/_sdk/@speck/look/look.css"],
     ["a file the look does not have", LOOK_PATH.replace("look.css", "other.css")],
     ["a directory", LOOK_PATH.replace("look.css", "")],
