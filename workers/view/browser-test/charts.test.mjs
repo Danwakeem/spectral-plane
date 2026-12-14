@@ -19,7 +19,7 @@ const SHAPES = {
   stat: (label, number) => `<div><dt>${label}</dt><dd>${number}</dd></div>`,
   bar: (value, label, number) => `<li style="--value: ${value}"><span>${label}</span> <b>${number}</b></li>`,
   part: (value, label) => `<li style="--value: ${value}"><span>${label}</span></li>`,
-  event: (when, what) => `<li><time>${when}</time><strong>${what}</strong></li>`,
+  event: (when, what) => `<li><time>${when}</time> <strong>${what}</strong></li>`,
 };
 const WORDS_FORM = {
   stat: SHAPES.stat("label", "number"),
@@ -33,8 +33,10 @@ const WORDS_FORM = {
   polyline: '<polyline fill="none" stroke="currentColor" points="x,y …">',
 };
 
-const YEARS = Array.from({ length: 12 }, (_, i) => 2015 + i);
-const COLUMN_VALUES = [3, 5, 4, 8, 6, 9, 7, 12, 10, 14, 13, 18];
+const YEARS = Array.from({ length: 8 }, (_, i) => 2019 + i);
+const COLUMN_VALUES = [3, 5, 4, 8, 6, 9, 7, 18];
+// More than the words allow, and numbers that are wrong: a bar or column must still stay in its box.
+const MANY = Array.from({ length: 12 }, (_, i) => 2015 + i);
 // Every label and number the page writes; the plain-list checks look for each of them.
 const TEXTS = [
   "Finalists", "5", "Video parts", "14", "Reader votes", "48,210",
@@ -84,6 +86,12 @@ const page = (link) => `<!doctype html><html lang="en"><head>${HEAD("Skater of t
 // Written as the words say: "the same on an <ol>" for columns means the bars' items; "share" gets a single span.
 const SHARE_AS_BARS = `<!doctype html><html lang="en"><head>${HEAD("Share, two elements")}${LOOK_LINK}</head><body><main>
 <ul data-look="share">${SHAPES.bar(52, "Street", "52%")}${SHAPES.bar(31, "Transition", "31%")}${SHAPES.bar(17, "Other", "17%")}</ul></main></body></html>`;
+const STRESS = `<!doctype html><html lang="en"><head>${HEAD("Stress")}${LOOK_LINK}</head><body><main>
+<ul data-look="bars">${SHAPES.bar(4210, "Billing", "4,210")}${SHAPES.bar(60, "Support", "60")}</ul>
+<ul data-look="bars" style="--max: 4000">${SHAPES.bar(4210, "Billing over max", "4,210")}${SHAPES.bar(1000, "Support", "1,000")}</ul>
+<ol data-look="columns">${MANY.map((year, i) => SHAPES.bar(900 + i * 10, year, 900 + i * 10)).join("")}</ol>
+<ol data-look="columns" style="--max: 5">${YEARS.map((year, i) => SHAPES.bar(COLUMN_VALUES[i], year, COLUMN_VALUES[i])).join("")}</ol>
+</main></body></html>`;
 const LOOK_010 = '<link rel="stylesheet" href="/_sdk/@speck/look@0.1.0/look.css">';
 
 /** Publishes as an agent would, over /mcp. */
@@ -108,6 +116,7 @@ beforeAll(async () => {
   links.charts = await publishOverMcp(stack.api, page(LOOK_LINK));
   links.old = await publishOverMcp(stack.api, page(LOOK_010));
   links.none = await publishOverMcp(stack.api, page(""));
+  links.stress = await publishOverMcp(stack.api, STRESS);
   links.shareAsBars = await publishOverMcp(stack.api, SHARE_AS_BARS);
   if (SHOTS) await mkdir(SHOTS, { recursive: true });
   browser = await chromium.launch();
@@ -222,8 +231,8 @@ describe.each(["light", "dark"])("the chart blocks, in %s", (scheme) => {
       expect(seen.segments).toEqual([52, 31, 14, 3]);
       expect(seen.swatches).toEqual([1, 1, 1, 1]);
       // Twelve columns on a phone scroll inside their own box instead of running their labels together.
-      if (width === 360) expect(seen.columnsScroll).toBe(true);
-      else expect(seen.columnsScroll).toBe(false);
+      // Eight columns, as the words allow, fit on a phone without scrolling.
+      expect(seen.columnsScroll).toBe(false);
       expect(seen.columnsRight).toBeLessThanOrEqual(width);
       expect(seen.lineRight).toBeLessThanOrEqual(width);
       expect(seen.lineHeight).toBeGreaterThan(80);
@@ -232,6 +241,54 @@ describe.each(["light", "dark"])("the chart blocks, in %s", (scheme) => {
       // <progress> is drawn by the look (its fill is the chart colour; the screenshots show it), not the browser's green and grey.
       expect(seen.progress).toMatchObject({ appearance: "none", backgroundColor: scheme === "light" ? "oklch(0.97 0 0)" : "oklch(0.269 0 0)", height: "12px" });
       await shoot(`charts-${scheme}-${size}`, page);
+    } finally {
+      await context.close();
+    }
+  });
+});
+
+describe.each(Object.entries(SIZES))("bars and columns with no --max, a value above --max, or too many columns, at %s width", (_size, width) => {
+  it("stay inside their boxes, with no sideways scroll", async () => {
+    const { context, page, measured: m, problems } = await visit(links.stress, { width });
+    try {
+      expect(problems).toEqual([]);
+      expect(m.overflow).toBeLessThanOrEqual(0);
+      const found = await page.evaluate(() =>
+        [...document.querySelectorAll('[data-look="bars"] > li')].map((li) => {
+          const box = li.getBoundingClientRect();
+          const bar = parseFloat(getComputedStyle(li, "::before").width);
+          const number = li.lastElementChild.getBoundingClientRect();
+          const barStart = li.firstElementChild.getBoundingClientRect().right;
+          return { bar, fits: bar <= box.width, clearOfNumber: barStart + bar <= number.left + 1 };
+        }),
+      );
+      expect(found).toHaveLength(4);
+      for (const row of found) {
+        expect(row.fits).toBe(true);
+        expect(row.clearOfNumber).toBe(true);
+      }
+      const cols = await page.evaluate(() =>
+        [...document.querySelectorAll('[data-look="columns"]')].map((ol) => {
+          const box = ol.getBoundingClientRect();
+          return [...ol.children].every((li) => {
+            const h = parseFloat(getComputedStyle(li, "::after").height);
+            return h <= box.height && li.getBoundingClientRect().top <= li.getBoundingClientRect().bottom && h < li.getBoundingClientRect().height;
+          });
+        }),
+      );
+      expect(cols).toEqual([true, true]);
+      expect(await overlaps(page)).toEqual([]);
+      await shoot(`stress-light-${_size}`, page);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("scroll twelve columns inside their own box on a phone", async () => {
+    if (width !== 360) return;
+    const { context, page } = await visit(links.stress, { width });
+    try {
+      expect(await page.evaluate(() => { const ol = document.querySelector('[data-look="columns"]'); return ol.scrollWidth > ol.clientWidth; })).toBe(true);
     } finally {
       await context.close();
     }

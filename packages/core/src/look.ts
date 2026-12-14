@@ -32,9 +32,9 @@ export const LOOK_WORDS =
   "for a wide page, data-look=\"wide\" on <body>. " +
   "Chart blocks, plain HTML with no script (write every number as text too): data-look=\"stats\" on a <dl> of " +
   "<div><dt>label</dt><dd>number</dd></div>; data-look=\"bars\" on a <ul style=\"--max: LARGEST\"> of " +
-  "<li style=\"--value: N\"><span>label</span> <b>N</b></li>; data-look=\"columns\" the same on an <ol>, for values over time (at most 12, short labels); " +
+  "<li style=\"--value: N\"><span>label</span> <b>N</b></li>; data-look=\"columns\" the same on an <ol>, for values over time (at most 8, short labels); " +
   "data-look=\"share\" on a <ul> of <li style=\"--value: N\"><span>label N%</span></li>, the parts of one whole (at most five); " +
-  "data-look=\"timeline\" on an <ol> of <li><time>when</time><strong>what</strong></li>. For a trend: " +
+  "data-look=\"timeline\" on an <ol> of <li><time>when</time> <strong>what</strong></li>. --value and --max are plain numbers, no commas or units, and bars and columns need --max. For a trend: " +
   "<svg data-look=\"line\" viewBox=\"0 0 100 40\" preserveAspectRatio=\"none\"> with one " +
   "<polyline fill=\"none\" stroke=\"currentColor\" points=\"x,y …\"> (x 0 to 100, y 0 at the top to 40). " +
   "Rules in your own <style> win over it. " +

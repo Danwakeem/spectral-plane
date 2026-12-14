@@ -141,7 +141,7 @@ The newest look is 0.1.0's stylesheet plus chart building blocks (R-0014 section
 
 **Pages made with 0.1.0 are unaffected.** Its files are byte for byte the same, still served and still accepted by publish; a block on a 0.1.0 page does nothing and reads as a plain list. Every 0.1.0 hook (`grid`, `card`, `wide`, and a button's `quiet`, `secondary`, `destructive`) works in 0.2.0, whose stylesheet starts with 0.1.0's rules unchanged (`test/look-0.2.0.test.mjs` checks it). Revising a page keeps the look it has.
 
-**The blocks** are CSS only (no script under `/_sdk/`), driven by `data-look` on plain HTML. A value is a number in `--value` in a `style` attribute (the policy allows `style-src 'unsafe-inline'`); `--max` on the parent is the largest value (default 100). **The number and the label are always text in the page**, so nothing depends on colour or on the stylesheet: with 0.1.0 or none, every block is a plain list. One colour for one series (`--chart-1`); the five chart colours (`--chart-1` to `--chart-5`, blue, orange, aqua, yellow, magenta, each with a light and a dark step) only in `share`, in a fixed order.
+**The blocks** are CSS only (no script under `/_sdk/`), driven by `data-look` on plain HTML. A value is a number in `--value` in a `style` attribute (the policy allows `style-src 'unsafe-inline'`); `--max` on the parent is the largest value (default 100). **The number and the label are always text in the page**, so nothing depends on colour or on the stylesheet: with 0.1.0 or none, every block is a plain list. One colour for one series (`--chart-1`). `--value` and `--max` are plain numbers (no commas or units); bars and columns need `--max`. A bar or column is clamped to its box, so a missing or wrong `--max` or a too-big value never overflows or scrolls the page. The five chart colours (`--chart-1` to `--chart-5`, blue, orange, aqua, yellow, magenta, each with a light and a dark step) only in `share`, in a fixed order.
 
 ```html
 <!-- stats: headline numbers. Optional small note: <dd>14 <small>3 more than 2025</small></dd> -->
@@ -162,8 +162,8 @@ The newest look is 0.1.0's stylesheet plus chart building blocks (R-0014 section
   <li style="--value: 17"><span>Other 17%</span></li>
 </ul>
 
-<!-- columns: a few values over time (up to 12; short labels). Items as in bars, on an <ol>.
-     Each column keeps room for its label and number; twelve on a phone scroll inside their own box
+<!-- columns: a few values over time (the words say at most 8, which fit a phone). Items as in bars, on an <ol>.
+     Each column keeps room for its label and number; more than fit scroll inside their own box
      (as a wide table does) rather than run their labels together. -->
 <ol data-look="columns" style="--max: 9">
   <li style="--value: 4"><span>2024</span> <b>4</b></li>

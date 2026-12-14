@@ -64,3 +64,9 @@ Not run: nothing skipped. `scripts/agent-git`/`agent-gh` were not used (cloud se
 
 ## Proposals
 - None needing a decision. If chat agents often write more than eight columns, a `get_chart_blocks` tool or a rotated-label mode is the next step; wait for evidence.
+
+## Round 2 (review: one blocking issue, three suggestions)
+- **Blocking fixed.** `bars` width is now `clamp(2px, value/max*100%, 100%)`; `columns` height is `clamp(2px, ..., max(2px, 100% - 1.5rem))`. `share` already cannot exceed its row (flex-grow shares the width). look.css changed, so 0.2.0's hash in `look-0.2.0.test.mjs` is updated (not released yet); nothing under `look@0.1.0/` touched.
+- **Tests.** New stress page in `browser-test/charts.test.mjs` (360 and 1,280 px): bars with no `--max` (value 4210), a value above `--max: 4000`, twelve columns with large values and no `--max`, and a columns block with a value above `--max`. Asserts no sideways page scroll, each bar inside its row and clear of its number, each column inside its box, no overlap; twelve columns scroll inside their box on a phone.
+- **Words.** (1) added "--value and --max are plain numbers, no commas or units, and bars and columns need --max."; (2) timeline snippet is now `<li><time>when</time> <strong>what</strong></li>`; (3) chose the simpler option: cap lowered to 8 ("at most 8, short labels"), which fits 360 px with no scroll; the main fixture now has 8 columns and asserts no scroll; the scroll fallback stays for more.
+- READMEs updated for the clamp, the plain-number rule and the cap. Suites: tsc clean; workers 766; view 413; smoke 93; browser 123 (14 files); work-check lint 80 ok. Screenshots regenerated (plus `stress-light-{phone,desktop}.png`). `verification.md` not touched.

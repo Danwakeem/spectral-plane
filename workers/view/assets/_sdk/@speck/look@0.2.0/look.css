@@ -293,7 +293,7 @@
 }
 
 /* Chart blocks, new in 0.2.0. Sizes come from --value (and --max on the parent, default 100) in a style
-   attribute. One colour for one series; the five chart colours only in share, in a fixed order. The
+   attribute; a bar or column is clamped to its box, whatever the numbers say. One colour for one series; the five chart colours only in share, in a fixed order. The
    number is always text in the page, so no meaning rests on colour. */
 @layer look {
   :where(:root) {
@@ -315,7 +315,7 @@
   :where([data-look~="bars"]) { list-style: none; margin: 0 0 1.25rem; padding: 0; display: grid; grid-template-columns: fit-content(40%) 1fr auto; gap: 0.5rem 0.75rem; align-items: center; }
   :where([data-look~="bars"] > li) { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; margin: 0; }
   :where([data-look~="bars"] > li)::before { content: ""; grid-column: 2; grid-row: 1; height: 0.75rem; border-radius: 0 4px 4px 0; background: var(--chart-1);
-    width: max(2px, calc(var(--value, 0) / var(--max, 100) * 100%)); }
+    width: clamp(2px, calc(var(--value, 0) / var(--max, 100) * 100%), 100%); }
   :where([data-look~="bars"] > li > :first-child) { grid-column: 1; grid-row: 1; overflow-wrap: anywhere; }
   :where([data-look~="bars"] > li > :last-child) { grid-column: 3; grid-row: 1; text-align: end; font-variant-numeric: tabular-nums; font-weight: 600; }
 
@@ -342,7 +342,7 @@
   :where([data-look~="columns"]) { list-style: none; margin: 0 0 1.25rem; display: flex; align-items: flex-end; gap: 0.25rem; height: 12.5rem; padding: 0 0 1.75rem; border-bottom: 1px solid var(--border); position: relative; overflow-x: auto; overflow-y: hidden; }
   :where([data-look~="columns"] > li) { flex: 1 0 2.25rem; min-width: 2.25rem; margin: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 0.25rem; position: relative; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
   :where([data-look~="columns"] > li)::after { content: ""; width: min(24px, 100%); border-radius: 4px 4px 0 0; background: var(--chart-1);
-    height: max(2px, calc(var(--value, 0) / var(--max, 100) * (100% - 1.5rem))); }
+    height: clamp(2px, calc(var(--value, 0) / var(--max, 100) * (100% - 1.5rem)), max(2px, 100% - 1.5rem)); }
   :where([data-look~="columns"] > li > :first-child) { position: absolute; top: calc(100% + 0.25rem); max-width: 100%; color: var(--muted-foreground); white-space: nowrap; }
 
   /* timeline: dated events, top to bottom */
