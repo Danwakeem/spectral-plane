@@ -1,0 +1,34 @@
+// The default look (R-0013, T-0078): a stylesheet the viewer serves under /_sdk/, the address written here
+// once, and the words that tell agents about it. Beside the SDK versions (sdk.ts), which it joins in
+// the publish check.
+//
+// A released version serves the same bytes for ever (a test holds the hash of every file): a better look
+// is a new version here and a new directory in workers/view/assets/_sdk/@speck/look@<version>/, and the
+// old one stays served and listed.
+
+/** The look versions the viewer serves, newest last. The words below name the last one. */
+export const LOOK_VERSIONS: readonly string[] = ["0.1.0"];
+
+const LATEST = LOOK_VERSIONS.at(-1)!;
+
+/** The stylesheet of a version of the look, as a path on the viewer. */
+export const lookPath = (version: string) => `/_sdk/@speck/look@${version}/look.css`;
+
+/** The address agents are told to link. */
+export const LOOK_PATH = lookPath(LATEST);
+
+/** The one line a page links. */
+export const LOOK_LINK = `<link rel="stylesheet" href="${LOOK_PATH}">`;
+
+/**
+ * What agents are told, in the MCP server's `instructions` and in `publish_artifact`'s description.
+ * "Use it unless the person asked for a style": never a requirement (AP-013).
+ */
+export const LOOK_WORDS =
+  "Default look: use it unless the person asked for a style, brand or design. Put this line in <head> " +
+  "and write plain semantic HTML (header, main, section, h1 to h3, p, table, button, form fields): " +
+  `${LOOK_LINK} ` +
+  "It looks clean in light and dark, on phones too. For a row of cards put data-look=\"grid\" on their parent; " +
+  "for a wide page, data-look=\"wide\" on <body>. Rules in your own <style> win over it. " +
+  "If they asked for a style, make theirs and leave this line out. " +
+  "When you revise a page, keep the look it has.";

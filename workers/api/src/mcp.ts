@@ -6,6 +6,7 @@ import {
   suspendAccount,
   getArtifact,
   listArtifacts,
+  LOOK_WORDS,
   publishArtifact,
   putBackArtifact,
   readArtifact,
@@ -58,7 +59,8 @@ function server(request: Request, env: Env, raw: Request): McpServer {
   // Listed so that a client which offers tasks only to servers that name the extension will offer them here.
   const mcp = new McpServer(
     { name: "spectral-api", version: "0.1.0" },
-    { capabilities: { extensions: { "io.modelcontextprotocol/tasks": {} } } },
+    // The instructions reach the agent when it connects, before it writes a page (R-0013 section 3).
+    { capabilities: { extensions: { "io.modelcontextprotocol/tasks": {} } }, instructions: LOOK_WORDS },
   );
   // Read once: a batch may hold several put-backs, and a body can be read only once.
   let rawText: Promise<string | null> | undefined;
@@ -67,6 +69,9 @@ function server(request: Request, env: Env, raw: Request): McpServer {
     {
       description:
         "Publish a single-file HTML artifact. Returns its viewUrl once; it cannot be retrieved later. " +
+        "\n" +
+        LOOK_WORDS +
+        "\n" +
         "The html must have share metadata, for the preview when the link is shared: a non-blank title, " +
         "description, og:title and og:description. Put them in <head>, early in the document. For example:\n" +
         SHARE_METADATA_EXAMPLE +

@@ -1,0 +1,283 @@
+/* @speck/look 0.1.0: the default look for pages on speck.page.
+
+   FROZEN. This address serves these exact bytes for ever (R-0013 section 5): a
+   change is a new version at a new address, never an edit here. A test holds the
+   hash of every file in this directory.
+
+   The look is shadcn/ui's default "neutral" theme (https://ui.shadcn.com, MIT):
+   its token names and values, thin borders, small rounded corners and restrained
+   shadows, in light and dark. Only the tokens and the styling are taken, not the
+   React components: this file styles plain HTML. Type: Inter for text, Iosevka
+   for headings, labels and code, both self-hosted beside this file. See NOTICE
+   and LICENSE in this directory.
+
+   Link it in <head>:
+     <link rel="stylesheet" href="/_sdk/@speck/look@0.1.0/look.css">
+
+   Dark and light: the page follows the reader's setting. class="dark" or
+   class="light" on <html> pins one.
+
+   A page's own rules always win: everything below sits in the cascade layer
+   "look" and uses :where(), so an unlayered rule beats it whatever its
+   specificity. Any token can be set again in a page's own :root rule.
+
+   Hooks (an API: every later look keeps them working):
+     data-look="grid"    on a parent: its children become cards in a responsive grid
+     data-look="card"    on any element: one card
+     data-look="wide"    on <body> or <main>: a wider column for tables and grids
+     data-look="quiet"   on a button: the outline button
+     data-look="secondary" / data-look="destructive"  on a button: the other two
+   Loads nothing but the four font files in this directory. */
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("inter-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Inter";
+  font-style: italic;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("inter-italic-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Iosevka";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("iosevka-regular-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Iosevka";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("iosevka-bold-latin.woff2") format("woff2");
+}
+
+@layer look {
+  :where(:root) {
+    color-scheme: light dark;
+
+    /* shadcn/ui neutral: light, dark. */
+    --background: light-dark(oklch(1 0 0), oklch(0.145 0 0));
+    --foreground: light-dark(oklch(0.145 0 0), oklch(0.985 0 0));
+    --card: light-dark(oklch(1 0 0), oklch(0.205 0 0));
+    --card-foreground: light-dark(oklch(0.145 0 0), oklch(0.985 0 0));
+    --popover: light-dark(oklch(1 0 0), oklch(0.205 0 0));
+    --popover-foreground: light-dark(oklch(0.145 0 0), oklch(0.985 0 0));
+    --primary: light-dark(oklch(0.205 0 0), oklch(0.922 0 0));
+    --primary-foreground: light-dark(oklch(0.985 0 0), oklch(0.205 0 0));
+    --secondary: light-dark(oklch(0.97 0 0), oklch(0.269 0 0));
+    --secondary-foreground: light-dark(oklch(0.205 0 0), oklch(0.985 0 0));
+    --muted: light-dark(oklch(0.97 0 0), oklch(0.269 0 0));
+    --muted-foreground: light-dark(oklch(0.556 0 0), oklch(0.708 0 0));
+    --accent: light-dark(oklch(0.97 0 0), oklch(0.269 0 0));
+    --accent-foreground: light-dark(oklch(0.205 0 0), oklch(0.985 0 0));
+    --destructive: light-dark(oklch(0.577 0.245 27.325), oklch(0.704 0.191 22.216));
+    --border: light-dark(oklch(0.922 0 0), oklch(1 0 0 / 10%));
+    --input: light-dark(oklch(0.922 0 0), oklch(1 0 0 / 15%));
+    --ring: light-dark(oklch(0.708 0 0), oklch(0.556 0 0));
+    --radius: 0.625rem;
+
+    /* Beyond shadcn's names: the look's own scale. The destructive button's fill is darkened in dark mode
+       (shadcn darkens it too) so that its text keeps 4.5:1. */
+    --look-destructive-fill: light-dark(oklch(0.577 0.245 27.325), oklch(0.55 0.22 27.325));
+    --look-destructive-foreground: light-dark(oklch(0.985 0 0), oklch(0.985 0 0));
+    --look-font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --look-font-mono: "Iosevka", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    --look-measure: 42rem;
+    --look-wide: 68rem;
+    --look-space: 1rem;
+    --look-shadow-xs: 0 1px 2px 0 light-dark(rgb(0 0 0 / 0.05), rgb(0 0 0 / 0.3));
+    --look-shadow-sm: 0 1px 3px 0 light-dark(rgb(0 0 0 / 0.1), rgb(0 0 0 / 0.4)), 0 1px 2px -1px light-dark(rgb(0 0 0 / 0.1), rgb(0 0 0 / 0.4));
+
+    /* The same look for @ui-sdk/web components, if a page loads them. */
+    --ui-background: var(--background);
+    --ui-foreground: var(--foreground);
+    --ui-muted: var(--muted);
+    --ui-muted-foreground: var(--muted-foreground);
+    --ui-border: var(--border);
+    --ui-primary: var(--primary);
+    --ui-primary-foreground: var(--primary-foreground);
+    --ui-radius: var(--radius);
+    --ui-font-sans: var(--look-font-sans);
+  }
+  :where(:root.dark) { color-scheme: dark; }
+  :where(:root.light) { color-scheme: light; }
+
+  :where(*, ::before, ::after) { box-sizing: border-box; border-color: var(--border); }
+  :where(html) { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  :where(body) {
+    margin: 0;
+    padding: calc(var(--look-space) * 2) var(--look-space) calc(var(--look-space) * 4);
+    background: var(--background);
+    color: var(--foreground);
+    font: 1rem / 1.65 var(--look-font-sans);
+    overflow-wrap: break-word;
+    -webkit-font-smoothing: antialiased;
+  }
+  /* A centred reading column; data-look="wide" for tables and grids. */
+  :where(body > *) { max-width: var(--look-measure); margin-inline: auto; }
+  :where(body[data-look~="wide"] > *, body > [data-look~="wide"]) { max-width: var(--look-wide); }
+
+  /* Type: Iosevka for headings, labels and code; Inter for the rest. */
+  :where(h1, h2, h3, h4, h5, h6) {
+    font-family: var(--look-font-mono);
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: -0.015em;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+    margin: 2em 0 0.5em;
+  }
+  :where(h1) { font-size: 2.5rem; line-height: 1.1; letter-spacing: -0.025em; margin-top: 0; }
+  :where(h2) { font-size: 1.75rem; }
+  :where(h3) { font-size: 1.375rem; }
+  :where(h4) { font-size: 1.125rem; }
+  :where(h5, h6) { font-size: 1rem; }
+  :where(p, ul, ol, dl, blockquote, pre, table, figure, form, details, fieldset) { margin: 0 0 1.25rem; }
+  :where(p) { text-wrap: pretty; }
+  :where(ul, ol) { padding-inline-start: 1.5rem; }
+  :where(li + li) { margin-top: 0.35rem; }
+  :where(dt) { font-family: var(--look-font-mono); font-weight: 700; }
+  :where(dd) { margin: 0 0 0.75rem; color: var(--muted-foreground); }
+  :where(small, figcaption, caption) { font-size: 0.875rem; color: var(--muted-foreground); }
+  :where(header > p, hgroup > p) { font-size: 1.25rem; color: var(--muted-foreground); }
+  :where(header) { margin-bottom: 2rem; }
+  :where(strong, b) { font-weight: 600; }
+  :where(a) { color: var(--foreground); font-weight: 500; text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
+  :where(a:hover) { text-decoration-thickness: 2px; }
+  :where(hr) { border: 0; border-top: 1px solid var(--border); margin: 2.5rem 0; }
+  :where(mark) { background: var(--accent); color: var(--accent-foreground); border-radius: 0.2em; padding: 0.05em 0.2em; }
+  :where(img, svg, video, canvas) { max-width: 100%; height: auto; }
+  :where(img, video) { border-radius: calc(var(--radius) * 0.8); }
+  :where(figure) { margin-inline: 0; }
+  :where(figcaption) { margin-top: 0.5rem; }
+  :where(blockquote) {
+    margin-inline: 0;
+    padding-inline-start: 1.25rem;
+    border-inline-start: 2px solid var(--border);
+    font-style: italic;
+  }
+  :where(code, kbd, samp, pre) { font-family: var(--look-font-mono); font-size: 0.9375em; }
+  :where(:not(pre) > code, samp) {
+    background: var(--muted);
+    color: var(--foreground);
+    border-radius: calc(var(--radius) * 0.4);
+    padding: 0.15em 0.4em;
+  }
+  :where(kbd) {
+    background: var(--muted);
+    border: 1px solid var(--border);
+    border-bottom-width: 2px;
+    border-radius: calc(var(--radius) * 0.4);
+    padding: 0.05em 0.4em;
+  }
+  :where(pre) {
+    background: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) * 0.8);
+    padding: 1rem;
+    overflow-x: auto;
+    line-height: 1.5;
+  }
+  :where(details) { border: 1px solid var(--border); border-radius: calc(var(--radius) * 0.8); padding: 0.25rem 1rem; }
+  :where(details[open]) { padding-bottom: 0.75rem; }
+  :where(summary) { font-family: var(--look-font-mono); font-weight: 700; cursor: pointer; min-height: 2.75rem; display: list-item; padding-block: 0.6rem; }
+
+  /* Cards: the children of data-look="grid", or anything with data-look="card". */
+  :where([data-look~="grid"]) { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); margin-bottom: 1.25rem; }
+  :where([data-look~="grid"] > *, [data-look~="card"]) {
+    background: var(--card);
+    color: var(--card-foreground);
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) * 1.4);
+    box-shadow: var(--look-shadow-sm);
+    padding: 1.5rem;
+    margin: 0;
+    min-width: 0;
+  }
+  :where([data-look~="card"]) { margin-bottom: 1.25rem; }
+  :where([data-look~="grid"] > * > :first-child, [data-look~="card"] > :first-child) { margin-top: 0; }
+  :where([data-look~="grid"] > * > :last-child, [data-look~="card"] > :last-child) { margin-bottom: 0; }
+
+  /* Tables scroll inside themselves on a phone instead of widening the page. */
+  :where(table) { display: block; width: max-content; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
+  :where(caption) { text-align: start; padding: 0 1rem 0.5rem; }
+  :where(th, td) { padding: 0.75rem 1rem; text-align: start; vertical-align: top; border-bottom: 1px solid var(--border); }
+  :where(th) { font-family: var(--look-font-mono); font-size: 0.875rem; font-weight: 700; color: var(--muted-foreground); white-space: nowrap; }
+  :where(tbody tr:hover) { background: color-mix(in oklab, var(--muted) 50%, transparent); }
+  :where(tfoot td, tfoot th) { font-weight: 600; border-bottom: 0; }
+
+  /* Buttons and form fields: 44 pixels tall at least, a visible focus ring. */
+  :where(button, input, select, textarea) { font: inherit; color: inherit; }
+  :where(button, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="image"]), select, textarea) {
+    min-height: 2.75rem;
+    padding: 0.5rem 0.875rem;
+    border: 1px solid var(--input);
+    border-radius: calc(var(--radius) * 0.8);
+    background: transparent;
+    box-shadow: var(--look-shadow-xs);
+    max-width: 100%;
+  }
+  :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="image"], [type="submit"], [type="button"], [type="reset"]), select, textarea) {
+    background: var(--background);
+  }
+  :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="submit"], [type="button"], [type="reset"], [type="image"]), textarea) { width: 100%; max-width: 28rem; }
+  :where(textarea) { min-height: 6rem; line-height: 1.5; }
+  :where(input, textarea)::placeholder { color: var(--muted-foreground); opacity: 1; }
+  :where(button, input[type="submit"], input[type="button"], input[type="reset"]) {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    border-color: transparent;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 150ms, border-color 150ms;
+  }
+  :where(button, input[type="submit"], input[type="button"], input[type="reset"]):where(:hover) {
+    background: color-mix(in oklab, var(--primary) 90%, transparent);
+  }
+  :where(button[data-look~="secondary"]) { background: var(--secondary); color: var(--secondary-foreground); }
+  :where(button[data-look~="secondary"]:hover) { background: color-mix(in oklab, var(--secondary) 80%, transparent); }
+  :where(button[data-look~="quiet"]) { background: var(--background); color: var(--foreground); border-color: var(--input); }
+  :where(button[data-look~="quiet"]:hover) { background: var(--accent); color: var(--accent-foreground); }
+  :where(button[data-look~="destructive"]) { background: var(--look-destructive-fill); color: var(--look-destructive-foreground); }
+  :where(button[data-look~="destructive"]:hover) { background: color-mix(in oklab, var(--look-destructive-fill) 90%, black); }
+  :where(button:disabled, input:disabled, select:disabled, textarea:disabled) { opacity: 0.5; cursor: not-allowed; }
+  :where(input[type="checkbox"], input[type="radio"]) { width: 1.25rem; height: 1.25rem; margin: 0; flex: none; }
+  :where(input[type="checkbox"], input[type="radio"], input[type="range"], progress, meter) { accent-color: var(--primary); }
+  :where(input[type="range"]) { width: 100%; max-width: 28rem; min-height: 2.75rem; }
+  :where(input[type="file"]) { max-width: 100%; }
+  :where(label) { display: block; font-family: var(--look-font-mono); font-size: 0.875rem; font-weight: 700; margin-bottom: 0.4rem; }
+  :where(label:has(> input[type="checkbox"], > input[type="radio"])) {
+    display: flex; align-items: center; gap: 0.75rem; min-height: 2.75rem; font-family: var(--look-font-sans); font-size: 1rem; font-weight: 400; margin-bottom: 0;
+  }
+  :where(fieldset) { border: 1px solid var(--border); border-radius: calc(var(--radius) * 0.8); padding: 1rem 1.25rem; }
+  :where(legend) { font-family: var(--look-font-mono); font-size: 0.875rem; font-weight: 700; padding-inline: 0.5rem; }
+  :where(form > p, form > div) { margin-bottom: 1rem; }
+  :where(button + button, button + a, a + button) { margin-inline-start: 0.5rem; }
+  :where(:focus-visible) { outline: 2px solid var(--foreground); outline-offset: 2px; }
+  :where(input, select, textarea):where(:focus-visible) { border-color: var(--ring); }
+  :where([aria-invalid="true"]) { border-color: var(--destructive); }
+  :where(progress) { width: 100%; max-width: 28rem; }
+
+  @media (max-width: 30rem) {
+    :where(body) { padding-top: var(--look-space); }
+    :where(h1) { font-size: 2rem; }
+    :where(h2) { font-size: 1.5rem; }
+    :where(h3) { font-size: 1.25rem; }
+    :where([data-look~="grid"] > *, [data-look~="card"]) { padding: 1.25rem; }
+    :where(button + button, button + a, a + button) { margin-inline-start: 0; margin-top: 0.5rem; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :where(*, ::before, ::after) { transition-duration: 0s !important; animation-duration: 0s !important; scroll-behavior: auto !important; }
+  }
+  @media print {
+    :where(body) { background: none; color: #000; }
+    :where([data-look~="grid"] > *, [data-look~="card"]) { box-shadow: none; break-inside: avoid; }
+  }
+}

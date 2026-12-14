@@ -85,7 +85,8 @@ describe("the vendored files", () => {
     expect(lock.packages["node_modules/@ui-sdk/web"].version).toBe(VERSION);
     expect(SDK_VERSIONS).toEqual([VERSION]);
     expect(await readdir(`${ASSETS}/_sdk/@ui-sdk`)).toEqual([`web@${VERSION}`]);
-    expect(await readdir(`${ASSETS}/_sdk`)).toEqual(["@ui-sdk"]);
+    // @speck is our own default look (look.test.mjs), kept apart from the vendored package.
+    expect((await readdir(`${ASSETS}/_sdk`)).sort()).toEqual(["@speck", "@ui-sdk"]);
     expect((await readdir(ASSETS)).sort()).toEqual(["_headers", "_sdk"]);
   });
 

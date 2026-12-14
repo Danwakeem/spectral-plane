@@ -75,7 +75,7 @@ One exactly pinned version of [`@ui-sdk/web`](https://ui-sdk.dev) is served from
 <script type="module" src="/_sdk/@ui-sdk/web@0.1.0-beta.23/browser/web.js"></script>
 ```
 
-**Publish check** (`packages/core/src/sdk.ts`). The HTML is normalised first: HTML character references and percent-escapes are decoded until nothing changes (refused if still changing after a few rounds), backslashes and repeated slashes become one slash, and tabs and newlines are dropped as a URL parser drops them. Dot segments are then resolved as the URL standard does, after any segment content (spaces, quotes, `<`, `%2F`), both before percent-decoding (a browser) and after it (a server), and each segment is judged as it joins the path, so a later `..` cannot hide it. Names are matched in any case. Then publishing is refused unless:
+**Publish check** (`packages/core/src/sdk.ts`). It judges two packages: `@ui-sdk/web` and our own default look, `@speck/look` ([below](#the-default-look-_sdkspecklook010)). Every `/_sdk/` path is judged for both, against the exact served files. The mention rule below (the name followed by the version) is for `@ui-sdk/web` alone: a bare module specifier or import map could resolve it. A stylesheet resolves nothing, so `@speck/look` in prose or `<code>` (even `@speck/look@9.9.9` or `speck/lookup`) is never refused; only a `_sdk/` path is. The versions served are `SDK_VERSIONS` and `LOOK_VERSIONS` (the second in `look.ts`). The HTML is normalised first: HTML character references and percent-escapes are decoded until nothing changes (refused if still changing after a few rounds), backslashes and repeated slashes become one slash, and tabs and newlines are dropped as a URL parser drops them. Dot segments are then resolved as the URL standard does, after any segment content (spaces, quotes, `<`, `%2F`), both before percent-decoding (a browser) and after it (a server), and each segment is judged as it joins the path, so a later `..` cannot hide it. Names are matched in any case. Then publishing is refused unless:
 
 - every `ui-sdk/web` is followed by `@0.1.0-beta.23/`, and
 - every `_sdk/` path, on any host, resolves to **exactly** a vendored file (`packages/core/src/sdk-files.ts`, the list the viewer serves). The path is read as the viewer reads a request: character references are decoded, the URL parser drops tabs and newlines and resolves dot segments and backslashes, and a query or fragment is ignored; there is no prefix match, case folding, percent-decoding or collapsing of slashes. Directory paths (`…/browser/`) are refused.
@@ -110,7 +110,26 @@ Dot segments and backslashes are resolved by the runtime's URL parser before the
 2. `scripts/vendor-sdk`: downloads from the npm registry, checks the lock file's sha512, refuses other file types, and writes `assets/_sdk/…`, its `NOTICE` and `packages/core/src/sdk-files.ts`.
 3. Update the version in `packages/core/src/sdk.ts`, `scripts/smoke`, this file and the tests.
 
-Note that `scripts/vendor-sdk` **removes** the previous version. Before the first upgrade after artifacts use the SDK, change the script and the tests to keep old versions (R-0003 §4: every version served stays available), and add to the core's list instead of replacing its entry.
+Note that `scripts/vendor-sdk` **removes** the previous version of `@ui-sdk/web` (and only that: `assets/_sdk/@speck/`, our own, is kept and added to the list). Before the first upgrade after artifacts use the SDK, change the script and the tests to keep old versions (R-0003 §4: every version served stays available), and add to the core's list instead of replacing its entry.
+
+## The default look (`/_sdk/@speck/look@0.1.0/`)
+
+Our own stylesheet, served as part of `/_sdk/` under the same exact-path rule and the same headers (R-0013, T-0078). A page for a person who named no style links one line and needs nothing else:
+
+```html
+<link rel="stylesheet" href="/_sdk/@speck/look@0.1.0/look.css">
+```
+
+The look is [shadcn/ui](https://ui.shadcn.com)'s default **neutral** theme (MIT): its variable names and values (`--background`, `--foreground`, `--card`, `--primary`, `--secondary`, `--muted`, `--accent`, `--destructive`, `--border`, `--input`, `--ring`, `--radius`, with the `-foreground` partners), thin borders, small rounded corners, restrained shadows, light and dark. Only the tokens and the styling are used, not the React components: the stylesheet styles plain HTML (headings, text, links, lists, `button`, the input types, `select`, `textarea`, `table`, `code`/`pre`, `blockquote`, `hr`, `details`, `fieldset`, `figure`, `img`). Text is **Inter**, and headings, labels, table headers and code are **Iosevka** (the family `opencode.ai`'s monospace is cut from), both self-hosted beside the stylesheet; nothing loads from another host.
+
+- **Light and dark** follow the reader's setting (`light-dark()`); `class="dark"` or `class="light"` on `<html>` pins one.
+- **A page's own rule always wins.** Everything is in the cascade layer `look` and under `:where()`, so any unlayered rule beats it whatever its specificity; a token (`--background: ...`) set again in the page's own `:root` rule changes the look under it.
+- **Hooks. These are an API: every later look keeps them working**, because pages in the wild use them and are never changed. `data-look="grid"` on a parent makes its children cards in a responsive grid; `data-look="card"` makes one card; `data-look="wide"` on `<body>` or `<main>` widens the column for tables and grids; on a `button`, `data-look="quiet"` is the outline button, `"secondary"` the grey one and `"destructive"` the red one.
+- **Floors** (checked, not promised): text contrast at least 4.5:1 and the focus ring (drawn in `--foreground`) at least 3:1, in light and dark (`test/look.test.mjs` reads the tokens from the file); a visible focus ring on keyboard focus; no transitions under reduced motion; no sideways scroll at 360 pixels (a wide table scrolls inside itself); buttons, fields and checkbox rows at least 44 pixels tall.
+- **Files** (`workers/view/assets/_sdk/@speck/look@0.1.0/`): `look.css`; `inter-latin.woff2` and `inter-italic-latin.woff2` (Inter 4.1, variable weight 400 to 700, Latin); `iosevka-regular-latin.woff2` and `iosevka-bold-latin.woff2` (Iosevka 34.9.1, Latin); `LICENSE` (the three licences in full) and `NOTICE` (what was taken from where, and how the fonts were subset). The fonts are 85,776 bytes in all, loaded with `font-display: swap`, with system fallbacks.
+- **Licences.** shadcn/ui: MIT. Inter and Iosevka: SIL Open Font License 1.1, neither declaring a Reserved Font Name; the subset fonts are modified versions, as the licence allows. The licence texts are served beside the fonts.
+- **A released look never changes.** The address serves the same bytes for ever (`/_sdk/` files are `immutable` for a year, and pages made with it must keep their look). `test/look.test.mjs` holds the SHA-256 of every file of the directory and fails if one changes, appears or disappears, and `scripts/smoke` compares the deployed bytes with the repository's. A better look is a new directory, `@speck/look@0.2.0/`, with its version added to `LOOK_VERSIONS` in `packages/core/src/look.ts` (which the words agents are told name, last one first) and its files to `sdk-files.ts`; the old one stays.
+- **Publishing** accepts exactly the served look files and refuses another version, file or package under `@speck/`, with the right address in the error ([the API's README](../api/README.md#publish-api)).
 
 ## Logging
 
@@ -168,6 +187,8 @@ To try it by hand, run `npm run dev` (API) and `npm run dev:view` (viewer) in tw
 | `test/view.test.mjs` | headers on every path and failure, routing, bindings, logs, flag-state matrix |
 | `test/sdk.test.mjs` | the vendored files against the npm package, `/_sdk/` serving and routing, the pass-through, publish refusals |
 | `browser-test/sdk.test.mjs` | the SDK in Chromium under the sandbox CSP, and its failure without ACAO |
+| `test/look.test.mjs` | the default look: the frozen hash of every file, what it may load, contrast of its tokens, `/_sdk/@speck/look@0.1.0/` serving and media types, a page's headers unchanged |
+| `browser-test/look.test.mjs` | three pages (article, comparison, form) published over `/mcp` with only the link line, in Chromium under the real headers: light and dark, 360 and 1,280 pixels, fonts load, nothing blocked, no sideways scroll, a page's own rule wins; screenshots to `$LOOK_SHOTS` |
 | `test/robots.test.mjs` | `robots.txt` under the RFC 9309 matching rules: preview bots reach `/a/` and `/i/` only, everyone else nothing |
 | `test/images.test.mjs` | `/i/`: bytes, type and headers; take-down; the flag off or PostHog down; a rollback to the Workers from before images (`test/fixtures/before-images/`) |
 | `browser-test/images.test.mjs` | a PNG holding HTML runs nothing at `/i/`; a page cannot load `/i/` |

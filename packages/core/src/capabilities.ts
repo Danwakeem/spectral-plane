@@ -1,6 +1,7 @@
 import { same, type AgentPrincipal, type KeyPath } from "./auth";
 import { newLinkId, sha256Hex, uuidv7 } from "./ids";
 import { shareMetadataRefusal } from "./share-metadata";
+import { LOOK_LINK } from "./look";
 import { SDK_DECODE_ROUNDS, SDK_VERSIONS, sdkRefusal } from "./sdk";
 import type { ArtifactRecord, ArtifactStore, ImageType, LimitName, ListCursor, ListedArtifact, WriteGuard } from "./store";
 
@@ -251,8 +252,11 @@ async function htmlBytesOf(html: unknown): Promise<Result<Uint8Array>> {
     const supported = SDK_VERSIONS.map((v) => `@ui-sdk/web@${v} (from /_sdk/@ui-sdk/web@${v}/browser/)`).join(", ");
     return fail(
       "invalid_request",
-      `html references an unsupported @ui-sdk/web version or form; the only supported one is ${supported}. ` +
-        "Every mention of the package must name that version followed by a slash, " +
+      "html references an unsupported @ui-sdk/web or @speck/look (default look) version, file or form. " +
+        `For @ui-sdk/web the only supported one is ${supported}. ` +
+        `For @speck/look the only supported address is the line ${LOOK_LINK} ` +
+        "(its fonts are loaded by the stylesheet itself, not linked). " +
+        "Every mention of @ui-sdk/web must name that version followed by a slash, " +
         "and every /_sdk/ path must be exactly one of the files served. " +
         "URLs built by script are not checked here: the viewer blocks other sources.",
     );
