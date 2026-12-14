@@ -9,6 +9,7 @@
 // script, or written with JavaScript or CSS escapes, is not seen here. The
 // viewer's CSP is what blocks scripts from anywhere else.
 
+import { LOOK_VERSIONS } from "./look";
 import { SDK_FILES } from "./sdk-files";
 
 export const SDK_VERSIONS: readonly string[] = ["0.1.0-beta.23"];
@@ -51,18 +52,30 @@ function decoded(html: string): string | null {
 // URL parsers read a backslash as a slash; this also undoes JSON's "\/".
 const slashes = (text: string) => text.replaceAll("\\", "/").replace(/\/{2,}/g, "/");
 
-// Names are found in any case; the version is compared exactly, as our paths are.
-const served = (rest: string) => SDK_VERSIONS.some((version) => rest.startsWith(`@${version}/`));
+// The packages served under /_sdk/: the UI SDK and our own default look (look.ts). Names are found in
+// any case; the version is compared exactly, as our paths are.
+const PACKAGES: readonly { name: RegExp; versions: readonly string[] }[] = [
+  { name: /ui-sdk\/web/gi, versions: SDK_VERSIONS },
+  { name: /speck\/look/gi, versions: LOOK_VERSIONS },
+];
+const servedFor = (versions: readonly string[], rest: string) => versions.some((version) => rest.startsWith(`@${version}/`));
+const SCOPES = new Set(["@ui-sdk", "@speck"]);
 
 function refused(text: string): boolean {
-  for (const match of text.matchAll(/ui-sdk\/web/gi)) {
-    if (!served(text.slice(match.index + match[0].length))) return true;
+  for (const { name, versions } of PACKAGES) {
+    for (const match of text.matchAll(name)) {
+      if (!servedFor(versions, text.slice(match.index + match[0].length))) return true;
+    }
   }
   // "_sdk/" as the start of a path segment, so not "stripe_sdk/".
   for (const match of text.matchAll(/(?<![a-z0-9_-])_sdk\//gi)) {
     const rest = text.slice(match.index + match[0].length);
-    const name = /^@ui-sdk\/web/i.exec(rest)?.[0];
-    if (!name || !served(rest.slice(name.length))) return true;
+    let ok = false;
+    for (const { name, versions } of PACKAGES) {
+      const at = new RegExp(`^@${name.source}`, "i").exec(rest);
+      if (at && servedFor(versions, rest.slice(at[0].length))) ok = true;
+    }
+    if (!ok) return true;
   }
   return false;
 }
@@ -97,12 +110,14 @@ function refusedOnceResolved(url: string): SdkRefusal | null {
     if (before === undefined) continue;
     const slash = index < segments.length - 1 ? "/" : "";
     const pair = slashes(`${before}/${read}${slash}`);
-    for (const match of pair.matchAll(/ui-sdk\/web/gi)) {
-      if (!served(pair.slice(match.index + match[0].length))) return "reference";
+    for (const { name, versions } of PACKAGES) {
+      for (const match of pair.matchAll(name)) {
+        if (!servedFor(versions, pair.slice(match.index + match[0].length))) return "reference";
+      }
     }
-    // Under _sdk/ there is only our package. (An empty segment, a repeated
+    // Under _sdk/ there are only our packages. (An empty segment, a repeated
     // slash, is judged with the slashes collapsed.)
-    if (SDK_DIRECTORY.test(before) && read && read.toLowerCase() !== "@ui-sdk" && refused(`_sdk/${slashes(read + slash)}`)) {
+    if (SDK_DIRECTORY.test(before) && read && !SCOPES.has(read.toLowerCase()) && refused(`_sdk/${slashes(read + slash)}`)) {
       return "reference";
     }
   }

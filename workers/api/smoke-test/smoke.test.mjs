@@ -106,7 +106,7 @@ async function proxy(target, mutate, answer = () => undefined) {
       body: chunks.length ? Buffer.concat(chunks) : undefined,
     });
     // An image is bytes, one per character, so that it passes through unchanged.
-    const encoding = upstream.headers.get("content-type")?.startsWith("image/") ? "latin1" : "utf8";
+    const encoding = /^(image|font)\//.test(upstream.headers.get("content-type") ?? "") ? "latin1" : "utf8";
     const body = Buffer.from(await upstream.arrayBuffer()).toString(encoding);
     const reply = { status: upstream.status, headers: keep([...upstream.headers]), body };
     await mutate(reply, request);
@@ -173,6 +173,9 @@ describe("scripts/smoke", () => {
       "smoke: ok: view unknown link: 404, header set",
       "smoke: ok: robots.txt: preview bots may fetch /a/ and /i/, others nothing",
       "smoke: ok: sdk file: 200, vendored bytes, _headers set",
+      "smoke: ok: look: 7 files: 200, the repository's bytes, _sdk headers, media types",
+      "smoke: ok: look page: 200, published bytes, header set",
+      "smoke: ok: look wrong version publish: refused, and the error gives the right address",
       "smoke: ok: HTTP whoami: label e2e",
       "smoke: ok: HTTP list: finds the page, only e2e's, no link",
       "smoke: ok: HTTP make account: refused to e2e as an unknown route, no key in the answer",
@@ -269,6 +272,7 @@ describe("scripts/smoke", () => {
     ["links on the old workers.dev viewer", (r) => (r.body = r.body.replaceAll(ORIGIN, OLD_ORIGIN)), "HTTP publish: unexpected response body"],
     ["a failing MCP tool", (r, q) => q.url === "/mcp" && authorized(q) && (r.body = r.body.replace('"isError":false', '"isError":true')), "MCP publish_artifact"],
     ["other bytes read back", (r, q) => q.url.endsWith("/versions/1") && (r.body = r.body.replaceAll("smoke http é", "smoke http e")), "HTTP read: html differs"],
+    ["a wrong look version that publish accepts", (r, q) => q.method === "POST" && q.url === "/v1/artifacts" && r.status === 400 && r.body.includes("@speck/look") && Object.assign(r, { status: 201, body: "{}" }), "look wrong version publish: status 201, want 400"],
     ["a failing update", (r, q) => q.method === "POST" && q.url.endsWith("/versions") && (r.status = 500), "revise: update: status 500"],
     ["no take-down route", (r, q) => q.url.endsWith("/take-down") && (r.status = 404), "take-down: status 404"],
     ["a failing image add", (r, q) => q.url.endsWith("/images") && (r.status = 500), "image: add: status 500"],
@@ -321,6 +325,8 @@ describe("scripts/smoke", () => {
     ["an unknown link answering 200", (r, q) => unknown(q) && (r.status = 200), "view unknown link: status 200"],
     ["everyone allowed in robots.txt", (r, q) => q.url === "/robots.txt" && (r.body = r.body.replace("User-agent: *\nDisallow: /", "User-agent: *\nDisallow:")), "robots.txt: body differs from the expected rules"],
     ["changed SDK bytes", (r, q) => q.url.startsWith("/_sdk/@ui-sdk/") && (r.body += " "), "sdk file: body differs from the vendored file"],
+    ["a changed look", (r, q) => q.url === "/_sdk/@speck/look@0.1.0/look.css" && (r.body += " "), "look look.css: body differs from the repository's file"],
+    ["a look served as plain text", (r, q) => q.url === "/_sdk/@speck/look@0.1.0/look.css" && (r.headers["content-type"] = "text/plain"), "look look.css: Content-Type is not text/css"],
     ["a state answer a page may not read", (r, q) => q.url.startsWith("/s/") && q.method === "GET" && r.status === 200 && delete r.headers["access-control-allow-origin"], "state: guest reads: header access-control-allow-origin is missing or differs"],
     ["a state answer that allows credentials", (r, q) => q.url.startsWith("/s/") && (r.headers["access-control-allow-credentials"] = "true"), "state: unknown link over GET: response carries a forbidden header"],
     ["an unknown state link answering 200", (r, q) => q.url === `/s/${"0".repeat(26)}` && Object.assign(r, { status: 200 }), "state: unknown link over GET: status 200"],

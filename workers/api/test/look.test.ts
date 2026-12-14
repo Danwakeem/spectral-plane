@@ -1,0 +1,79 @@
+// The default look (T-0078, R-0013): what agents are told, and what publish accepts of it.
+import { exports } from "cloudflare:workers";
+import { LOOK_LINK, LOOK_PATH, LOOK_WORDS } from "@spectral/core";
+import { beforeAll, describe, expect, it } from "vitest";
+import { env, headers, httpPublish, KEY, META, migrate, rpc, tool } from "./helpers";
+
+beforeAll(migrate);
+
+const WORDS = "unless the person asked for a style";
+const INIT = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } };
+
+/** `initialize` and `tools/list` as an agent connected on this host gets them. */
+async function told(fetchMcp: (method: string, params: unknown) => Promise<any>) {
+  const init = await fetchMcp("initialize", INIT);
+  const list = await fetchMcp("tools/list", {});
+  return { instructions: init.result.instructions as string, description: list.result.tools.find((t: any) => t.name === "publish_artifact").description as string };
+}
+
+describe("the words about the default look", () => {
+  it("are in initialize and in publish_artifact's description on the key endpoint", async () => {
+    const { instructions, description } = await told((method, params) => rpc(method, params));
+    for (const text of [instructions, description]) {
+      expect(text).toContain(LOOK_PATH);
+      expect(text).toContain(LOOK_LINK);
+      expect(text).toContain(WORDS);
+      expect(text).toContain("keep the look it has");
+    }
+    expect(instructions).toBe(LOOK_WORDS);
+  });
+
+  it("are the same on the app's own host", async () => {
+    const mcp = async (method: string, params: unknown) => {
+      const response = await (exports as unknown as { default: Fetcher }).default.fetch(
+        new Request(`${new URL(env.APP_ORIGIN!).origin}/mcp`, {
+          method: "POST",
+          headers: headers(KEY, { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }),
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+        }),
+      );
+      const text = await response.text();
+      expect(response.status, text).toBe(200);
+      return JSON.parse(text.startsWith("{") ? text : /^data: ([^\r\n]*)/m.exec(text)![1]!);
+    };
+    const there = await told(mcp);
+    const here = await told((method, params) => rpc(method, params));
+    expect(there).toEqual(here);
+    expect(there.instructions).toContain(WORDS);
+  });
+});
+
+describe("publishing a page that links the look", () => {
+  const page = (link: string) => `<!doctype html><html><head>${META}${link}</head><body><h1>Hi</h1></body></html>`;
+
+  it("accepts the one link line, over HTTP and MCP", async () => {
+    expect((await httpPublish({ title: "look", html: page(LOOK_LINK) })).status).toBe(201);
+    expect((await tool("publish_artifact", { title: "look", html: page(LOOK_LINK) })).isError).toBe(false);
+  });
+
+  it.each([
+    ["a version not served", LOOK_PATH.replace("0.1.0", "0.9.0")],
+    ["no version", "/_sdk/@speck/look/look.css"],
+    ["a file the look does not have", LOOK_PATH.replace("look.css", "other.css")],
+    ["a directory", LOOK_PATH.replace("look.css", "")],
+    ["another package under @speck", LOOK_PATH.replace("/look@", "/theme@")],
+    ["a package that only starts like it", LOOK_PATH.replace("/look@", "/lookx@")],
+    ["another case of the file", LOOK_PATH.replace("look.css", "LOOK.css")],
+    ["a dot segment out of the directory", LOOK_PATH.replace("/look.css", "/../../../x.css")],
+  ])("refuses %s, with the right address in the error, on both", async (_name, href) => {
+    const html = page(`<link rel="stylesheet" href="${href}">`);
+    const http = await httpPublish({ title: "look", html });
+    expect(http.status).toBe(400);
+    const { error } = await http.json<any>();
+    expect(error.code).toBe("invalid_request");
+    expect(error.message).toContain(LOOK_LINK);
+    const viaMcp = await tool("publish_artifact", { title: "look", html });
+    expect(viaMcp.isError).toBe(true);
+    expect(viaMcp.structuredContent.error).toEqual(error);
+  });
+});

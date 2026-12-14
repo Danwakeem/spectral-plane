@@ -97,6 +97,15 @@ check "lists exactly the files" test "$(grep '^  "' "$TMP/repo/$LIST")" = "$want
 check "asks the npm registry for the exact version" \
   grep -q '^pack @ui-sdk/web@1.0.0-beta.1 --registry https://registry.npmjs.org ' "$TMP/npm-args"
 
+# Our own look (assets/_sdk/@speck/) is kept, and listed beside the package's files.
+fixture
+mkdir -p "$TMP/repo/workers/view/assets/_sdk/@speck/look@0.1.0"
+echo 'a {}' >"$TMP/repo/workers/view/assets/_sdk/@speck/look@0.1.0/look.css"
+pack
+check "vendors with our own look beside it" run
+check "keeps our own look" test -f "$TMP/repo/workers/view/assets/_sdk/@speck/look@0.1.0/look.css"
+check "lists our own look too" grep -qx '  "/_sdk/@speck/look@0.1.0/look.css",' "$TMP/repo/$LIST"
+
 fixture
 pack
 lock "sha512-AAAA"
