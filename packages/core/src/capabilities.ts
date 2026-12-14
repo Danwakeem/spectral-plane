@@ -1061,7 +1061,7 @@ export async function signIn(input: unknown, ctx: SignInContext): Promise<Result
   const rawName = field(input, "name");
   if (typeof provider !== "string" || !(PROVIDERS as readonly string[]).includes(provider)) return fail("invalid_request", "provider is not one we sign in with");
   if (typeof subject !== "string" || !SUBJECT.test(subject)) return fail("invalid_request", "subject must be 1 to 255 printable ASCII characters");
-  if (provider === "github" && !/^[1-9][0-9]{0,15}$/.test(subject)) return fail("invalid_request", "a GitHub subject is a positive whole number");
+  if (provider === "github" && !(/^[1-9][0-9]{0,15}$/.test(subject) && Number.isSafeInteger(Number(subject)))) return fail("invalid_request", "a GitHub subject is a positive whole number");
   if (typeof rawName !== "string") return fail("invalid_request", "name must be text");
   const cleaned = Array.from(rawName, (c) => {
     const code = c.codePointAt(0)!;

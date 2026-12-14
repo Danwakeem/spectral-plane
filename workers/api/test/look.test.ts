@@ -24,6 +24,10 @@ describe("the words about the default look", () => {
       expect(text).toContain(LOOK_LINK);
       expect(text).toContain(WORDS);
       expect(text).toContain("keep the look it has");
+      expect(text).toContain("cannot load pictures, fonts or scripts from other sites");
+      expect(text).toContain("(/i/...) does not show inside it");
+      expect(text).toContain("inline SVG");
+      expect(text).toContain("only the few rules your visuals need");
     }
     expect(instructions).toBe(LOOK_WORDS);
   });
