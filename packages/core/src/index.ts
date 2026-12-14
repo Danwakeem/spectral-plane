@@ -8,7 +8,7 @@ export {
   revokeAccountKey,
   suspendAccount,
   restoreAccount,
-  signInWithGithub,
+  signIn,
   readSession,
   readFormSession,
   signOut,

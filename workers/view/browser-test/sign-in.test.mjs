@@ -1,6 +1,7 @@
 // T-0063: a person signs in with GitHub, reaches /pages, and signs out, in Chromium against both Workers under
 // local 'npm run dev'. GitHub is a stand-in on a different site from the app (127.0.0.1 and localhost), as the
 // real one is, so that the session cookie's SameSite=Strict is tested across the return from GitHub.
+import { createHmac } from "node:crypto";
 import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -51,11 +52,19 @@ async function standIn() {
       response.setHeader("Content-Type", "application/json");
       return person ? response.end(JSON.stringify(person)) : response.writeHead(401).end("{}");
     }
+    // The addresses of the person whose token this is; GitHub answers them only when the scope was asked for.
+    if (request.method === "GET" && url.pathname === "/user/emails") {
+      const person = tokens.get(/^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1]);
+      response.setHeader("Content-Type", "application/json");
+      return person ? response.end(JSON.stringify([{ email: ADDRESS, primary: true, verified: true, visibility: "private" }])) : response.writeHead(401).end("{}");
+    }
     response.writeHead(404).end();
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   return server;
 }
+
+const ADDRESS = "Browser.Person@Example.com";
 
 beforeAll(async () => {
   github = await standIn();
@@ -108,6 +117,10 @@ describe("sign in with GitHub in a browser", () => {
     // No script can read it, and the page has none.
     expect(await page.evaluate(() => document.cookie)).toBe("");
     expect(await page.evaluate(() => document.scripts.length)).toBe(0);
+    // One account with one GitHub identity, holding only the keyed hash of the verified address.
+    const rows = await stack.query("SELECT provider, subject, email_hash AS hash, email_hosted AS hosted FROM identities");
+    expect(rows).toEqual([{ provider: "github", subject: "90210", hash: createHmac("sha256", "browser-test-email-key").update("browser.person@example.com").digest("hex"), hosted: 0 }]);
+    expect(asked).toContain("GET /user/emails");
   });
 
   it("refuses a form posted from another site, and stays signed in", async () => {
@@ -138,7 +151,7 @@ describe("sign in with GitHub in a browser", () => {
     expect(asked.filter((line) => line === "POST /login/oauth/access_token")).toHaveLength(2);
     // Everything the two dev servers printed, but for npm's echo of the command line this test itself gave them.
     const log = stack.logs.join("").split("\n").filter((line) => !line.includes("wrangler dev --config")).join("\n");
-    for (const secret of [session, ...secrets.states, ...secrets.codes, "gho_", "browser-test-client-secret"]) {
+    for (const secret of [session, ...secrets.states, ...secrets.codes, "gho_", "browser-test-client-secret", "browser-test-email-key", "browser.person", "Browser.Person", "example.com"]) {
       expect(secret).toBeTruthy();
       expect(log).not.toContain(secret);
     }

@@ -2,7 +2,7 @@
 // spectral-oauth-connectors. The client is a real client metadata document (the library fetches it; the fetch is
 // answered here), a person is made with the core's own sign-in, and what the page grants is read back with the
 // library's own list. One group of tests per line of the task's threat model.
-import { readSession, signInWithGithub } from "@spectral/core";
+import { readSession, signIn } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { resetFlags } from "../src/flags";
@@ -78,7 +78,7 @@ interface Person { accountId: string; token: string; csrf: string }
 let nextGithub = 31000;
 async function person(): Promise<Person> {
   const ctx = { principal: null, store: artifactStore(baseEnv), now: new Date() };
-  const signed = await signInWithGithub({ githubId: nextGithub++, login: "allower" }, ctx);
+  const signed = await signIn({ provider: "github", subject: String(nextGithub++), name: "allower" }, ctx);
   if (!signed.ok) throw new Error("sign-in");
   const read = await readSession({ token: signed.value.token }, ctx);
   if (!read.ok) throw new Error("session");

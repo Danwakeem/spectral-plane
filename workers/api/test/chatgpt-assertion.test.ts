@@ -2,7 +2,7 @@
 // a real client metadata document and key set (the library fetches both; the fetch is answered here), the grant is made
 // through the real Allow page, and the exchange, a publish and a refresh are the real routes. One group of tests per
 // line of the task's threat model.
-import { readSession, signInWithGithub } from "@spectral/core";
+import { readSession, signIn } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { resetFlags } from "../src/flags";
@@ -106,7 +106,7 @@ async function app(path: string, init: RequestInit & { cookies?: string[] } = {}
 let nextGithub = 52000;
 async function person() {
   const ctx = { principal: null, store: artifactStore(baseEnv), now: new Date() };
-  const signed = await signInWithGithub({ githubId: nextGithub++, login: "chatgpt-user" }, ctx);
+  const signed = await signIn({ provider: "github", subject: String(nextGithub++), name: "chatgpt-user" }, ctx);
   if (!signed.ok) throw new Error("sign-in");
   const read = await readSession({ token: signed.value.token }, ctx);
   if (!read.ok) throw new Error("session");

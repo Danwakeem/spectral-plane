@@ -343,20 +343,31 @@ export interface ArtifactStore {
   /** Revokes the key if it belongs to the account. False if the account has no such key. Revoking twice is fine. */
   revokeAccountKey(key: { accountId: string; keyId: string; at: string }): Promise<boolean>;
   /**
-   * Signs in the person with this GitHub number, in one transaction: finds their account or makes it with
-   * `accountId`, records `login` as its current user name, and, unless the account is suspended, stores a session
-   * under `fingerprint`. Sessions past their end are deleted on the way.
+   * Signs in the person with this identity, in one transaction: finds the account that holds (`provider`,
+   * `subject`) or makes it with `accountId`, records `name` and the email columns as that identity's current
+   * values (overwriting; null clears), and, unless the account is suspended, stores a session under `fingerprint`.
+   * Sessions past their end are deleted on the way. Nothing but the pair finds an account.
    */
   signIn(person: {
     accountId: string;
-    githubId: number;
-    login: string;
+    provider: string;
+    subject: string;
+    name: string;
+    emailHash: string | null;
+    emailHosted: boolean;
     fingerprint: string;
     at: string;
     expiresAt: string;
   }): Promise<{ accountId: string } | "suspended">;
-  /** The signed-in person: null if there is no such session, it has ended, or its account is suspended. */
-  findSession(fingerprint: string, at: string): Promise<{ accountId: string; githubId: number; login: string } | null>;
+  /**
+   * The signed-in person: null if there is no such session, it has ended, its account is suspended or it holds
+   * no identity. `house` says whether the account holds the identity `houseIdentity` names, if one is given.
+   */
+  findSession(
+    fingerprint: string,
+    at: string,
+    houseIdentity: { provider: string; subject: string } | null,
+  ): Promise<{ accountId: string; name: string; house: boolean } | null>;
   /** Deletes the session. Deleting one that is gone is fine. */
   deleteSession(fingerprint: string): Promise<void>;
 }

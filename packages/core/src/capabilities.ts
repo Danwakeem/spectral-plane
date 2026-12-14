@@ -999,8 +999,13 @@ export const restoreAccount = (input: unknown, ctx: ReviseContext) => setSuspend
 /** How long a session lasts: 30 days. */
 export const SESSION_SECONDS = 30 * 86_400;
 const SESSION_TOKEN = /^[0-9a-f]{64}$/;
-/** A GitHub user name: letters, digits and single hyphens, at most 39 characters. */
-const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+/** The ways to sign in the core knows. Another provider is one more entry here and one more module in the adapter. */
+const PROVIDERS = ["github"] as const;
+export type SignInProviderId = (typeof PROVIDERS)[number];
+/** A provider's own unchanging identifier for a person, as text: 1 to 255 printable ASCII characters. */
+const SUBJECT = /^[!-~]{1,255}$/;
+const MAX_NAME = 100;
+const MAX_EMAIL = 254;
 
 export interface SignedIn {
   accountId: string;
@@ -1011,9 +1016,10 @@ export interface SignedIn {
 }
 export interface Session {
   accountId: string;
-  githubId: number;
-  /** The GitHub user name the person had when they last signed in. Untrusted text: a page must escape it. */
-  login: string;
+  /** What the person was called at their last sign-in. Untrusted text: a page must escape it. */
+  name: string;
+  /** Whether the account holds the house identity (the Worker secret HOUSE_GITHUB_ID). False unless the caller names one. */
+  house: boolean;
   /** What a form on a page must carry to act as this session; the same for as long as the session lasts. */
   csrf: string;
 }
@@ -1022,22 +1028,66 @@ export interface Session {
 const csrfOf = (token: string) => sha256Hex(`csrf:${token}`);
 
 /**
- * Signs in a person GitHub has vouched for: finds their account by GitHub's number (never the user name) or
- * makes it, and starts a session. Anyone may sign in; a suspended account cannot.
+ * The address a provider vouched for, ready to compare: no more than 254 characters, exactly one `@`, ASCII only
+ * (so no look-alike letters), `A` to `Z` lower-cased and nothing else changed. Anything else is "no address".
  */
-export async function signInWithGithub(input: unknown, ctx: ReviseContext): Promise<Result<SignedIn>> {
-  const githubId = field(input, "githubId");
-  const login = field(input, "login");
-  if (typeof githubId !== "number" || !Number.isSafeInteger(githubId) || githubId < 1) {
-    return fail("invalid_request", "githubId must be a positive whole number");
-  }
-  if (typeof login !== "string" || !GITHUB_LOGIN.test(login)) return fail("invalid_request", "login is not a GitHub user name");
+function normalizedAddress(address: unknown): string | null {
+  if (typeof address !== "string" || address.length > MAX_EMAIL) return null;
+  if (!/^[!-~]+$/.test(address) || address.split("@").length !== 2) return null;
+  return address.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+}
+
+/** HMAC-SHA-256 of the address under the Worker secret, in hex. The only form in which an address is ever kept. */
+async function emailHash(address: string, key: string): Promise<string> {
+  const mac = await crypto.subtle.importKey("raw", new TextEncoder().encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signed = await crypto.subtle.sign("HMAC", mac, new TextEncoder().encode(address));
+  return Array.from(new Uint8Array(signed), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export interface SignInContext extends ReviseContext {
+  /** The Worker secret EMAIL_MATCH_KEY. Unset or empty: no hash is stored (and an earlier one is cleared). */
+  emailMatchKey?: string | undefined;
+}
+
+/**
+ * Signs in a person a provider has vouched for: finds their account by (provider, subject) and nothing else, or
+ * makes it, and starts a session. Anyone may sign in; a suspended account cannot. An address, a name or a login
+ * never finds, moves or joins an account. The store keeps, for this identity, the name and a keyed hash of the
+ * provider's verified address as the provider says them now (or none), overwriting what was there.
+ */
+export async function signIn(input: unknown, ctx: SignInContext): Promise<Result<SignedIn>> {
+  const provider = field(input, "provider");
+  const subject = field(input, "subject");
+  const rawName = field(input, "name");
+  if (typeof provider !== "string" || !(PROVIDERS as readonly string[]).includes(provider)) return fail("invalid_request", "provider is not one we sign in with");
+  if (typeof subject !== "string" || !SUBJECT.test(subject)) return fail("invalid_request", "subject must be 1 to 255 printable ASCII characters");
+  if (provider === "github" && !/^[1-9][0-9]{0,15}$/.test(subject)) return fail("invalid_request", "a GitHub subject is a positive whole number");
+  if (typeof rawName !== "string") return fail("invalid_request", "name must be text");
+  const cleaned = Array.from(rawName, (c) => {
+    const code = c.codePointAt(0)!;
+    return code < 32 || (code >= 127 && code < 160) ? " " : c;
+  });
+  const name = Array.from(cleaned.join("").trim()).slice(0, MAX_NAME).join("");
+  if (name === "") return fail("invalid_request", "name must not be empty");
+  if (provider === "github" && !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(name)) return fail("invalid_request", "name is not a GitHub user name");
+
+  const given = field(input, "email");
+  const address = given === undefined ? null : normalizedAddress(field(given, "address"));
+  const hosted = field(given, "hosted") === true;
+  const match =
+    address !== null && typeof ctx.emailMatchKey === "string" && ctx.emailMatchKey.length > 0
+      ? { hash: await emailHash(address, ctx.emailMatchKey), hosted }
+      : null;
+
   const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
   const expires = new Date(ctx.now.getTime() + SESSION_SECONDS * 1000).toISOString();
   const outcome = await ctx.store.signIn({
     accountId: crypto.randomUUID(),
-    githubId,
-    login,
+    provider,
+    subject,
+    name,
+    emailHash: match?.hash ?? null,
+    emailHosted: match?.hosted ?? false,
     fingerprint: await sha256Hex(token),
     at: ctx.now.toISOString(),
     expiresAt: expires,
@@ -1047,10 +1097,15 @@ export async function signInWithGithub(input: unknown, ctx: ReviseContext): Prom
 }
 
 /** Who a session cookie's value stands for, or "not signed in". Nothing is cached: a suspension ends it at once. */
-export async function readSession(input: unknown, ctx: Pick<ReviseContext, "store" | "now">): Promise<Result<Session>> {
+export async function readSession(
+  input: unknown,
+  ctx: Pick<ReviseContext, "store" | "now"> & { houseGithubId?: string | undefined },
+): Promise<Result<Session>> {
   const token = field(input, "token");
   if (typeof token !== "string" || !SESSION_TOKEN.test(token)) return fail("unauthorized", "not signed in");
-  const found = await ctx.store.findSession(await sha256Hex(token), ctx.now.toISOString());
+  const houseId = ctx.houseGithubId;
+  const house = houseId !== undefined && /^[1-9][0-9]{0,15}$/.test(houseId) ? { provider: "github", subject: houseId } : null;
+  const found = await ctx.store.findSession(await sha256Hex(token), ctx.now.toISOString(), house);
   if (!found) return fail("unauthorized", "not signed in");
   return { ok: true, value: { ...found, csrf: await csrfOf(token) } };
 }
@@ -1116,7 +1171,7 @@ async function personOf(input: unknown, ctx: PersonContext, needCsrf: boolean): 
     const csrf = field(input, "csrf");
     if (typeof csrf !== "string" || !same(csrf, session.value.csrf)) return fail("unauthorized", "the form token is missing or wrong");
   }
-  const house = ctx.houseGithubId !== undefined && /^[1-9][0-9]{0,15}$/.test(ctx.houseGithubId) && Number(ctx.houseGithubId) === session.value.githubId;
+  const house = session.value.house;
   const principal: AgentPrincipal = { label: `user:${session.value.accountId}`, account: session.value.accountId, ...(house ? { house } : {}) };
   return { ok: true, value: { session: session.value, principal } };
 }

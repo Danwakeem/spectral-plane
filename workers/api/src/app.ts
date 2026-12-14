@@ -19,7 +19,7 @@ import {
   revokeMyAgent,
   revokeMyKey,
   same,
-  signInWithGithub,
+  signIn,
   signOut,
   takeDownMyPage,
   SESSION_SECONDS,
@@ -34,7 +34,8 @@ import { readBody } from "./context";
 import type { Env } from "./env";
 import { isOauthEnabled } from "./flags";
 import { agentGrants, authorizationServer } from "./oauth";
-import { githubAddresses, githubPerson, looksLikeCode, signInReady } from "./github";
+import { looksLikeCode } from "./github";
+import { providerFor, type SignInProvider } from "./providers";
 import { artifactStore } from "./store";
 
 const SESSION = "__Host-session";
@@ -204,7 +205,7 @@ ${note}<div class="actions">${actions}</div>
 function top(session: Session): string {
   return `<div class="top">
 <nav><a href="/pages">Your pages</a> <a href="/keys">Keys</a></nav>
-<div class="who note">Signed in as <strong>${esc(session.login)}</strong>
+<div class="who note">Signed in as <strong>${esc(session.name)}</strong>
 <form method="post" action="/auth/sign-out"><input type="hidden" name="csrf" value="${esc(session.csrf)}"><button type="submit">Sign out</button></form></div>
 </div>`;
 }
@@ -412,19 +413,14 @@ async function revokeAgent(request: Request, env: Env): Promise<Response> {
 const notSetUp = () => html("Sign-in is not set up", "<h1>Sign-in is not set up</h1>\n<p>Sign-in is not set up on this service yet.</p>", 503);
 const notFound = () => html("Not found", "<h1>Not found</h1>\n<p>There is nothing at this address.</p>", 404);
 
-function startSignIn(env: Env): Response {
-  if (!signInReady(env)) return notSetUp();
+function startSignIn(env: Env, provider: SignInProvider): Response {
+  if (!provider.ready(env)) return notSetUp();
   const state = randomHex();
-  const location = new URL(githubAddresses(env).authorize);
-  // No scope: GitHub then gives only the public profile, which is all we read.
-  location.searchParams.set("client_id", env.GITHUB_CLIENT_ID!);
-  location.searchParams.set("redirect_uri", `${env.APP_ORIGIN}/auth/github/callback`);
-  location.searchParams.set("state", state);
-  return redirect(location.toString(), [stateCookie(state)], 302);
+  return redirect(provider.authorizeUrl(env, { state }).toString(), [stateCookie(state)], 302);
 }
 
-async function finishSignIn(request: Request, env: Env): Promise<Response> {
-  if (!signInReady(env)) return notSetUp();
+async function finishSignIn(request: Request, env: Env, provider: SignInProvider): Promise<Response> {
+  if (!provider.ready(env)) return notSetUp();
   const query = new URL(request.url).searchParams;
   const sent = cookieOf(request, STATE);
   const given = query.get("state");
@@ -433,10 +429,10 @@ async function finishSignIn(request: Request, env: Env): Promise<Response> {
   const to = (reason: string, cookies: string[] = []) => redirect(`/?signin=${reason}`, [noState(), ...cookies]);
   if (sent === null || given === null || sent.length !== 64 || !same(sent, given)) return to("failed");
   if (query.get("error") !== null || !looksLikeCode(code)) return to("failed");
-  const person = await githubPerson(env, code);
+  const person = await provider.person(env, { code });
   if (person === "unreachable") return to("unreachable");
   if (person === "refused") return to("failed");
-  const signedIn = await signInWithGithub(person, context(env));
+  const signedIn = await signIn({ provider: provider.id, ...person }, { ...context(env), emailMatchKey: env.EMAIL_MATCH_KEY });
   if (!signedIn.ok) return to(signedIn.error.code === "unauthorized" ? "suspended" : "failed");
   // Not a redirect: with SameSite=Strict, a redirect that ends a navigation begun on github.com (GitHub's Authorize
   // page, the first sign-in) is sent without the session cookie. A page answers instead, sets the cookie, and hands
@@ -564,7 +560,7 @@ async function authorize(request: Request, env: Env): Promise<Response> {
     "Allow an agent?",
     `<h1>Allow this agent?</h1>
 ${whoAsks(details)}
-<p>It will publish pages as <strong>${esc(session.login)}</strong>. After you press Allow, access is sent to <strong>${esc(cut(details.redirectHost, 253))}</strong>.</p>
+<p>It will publish pages as <strong>${esc(session.name)}</strong>. After you press Allow, access is sent to <strong>${esc(cut(details.redirectHost, 253))}</strong>.</p>
 ${loopback}<p>It can publish pages, and read, change and take down your pages. It can never see your keys, your sign-in or other people's pages.</p>
 <p class="note">You can stop it at any time under "Agents you allowed" on <a href="/keys">Keys</a>. An agent that goes unused for 30 days is stopped.</p>
 <form method="post" action="/authorize">
@@ -656,8 +652,9 @@ export async function handleApp(request: Request, env: Env): Promise<Response> {
     const route = `${request.method} ${pathname}`;
     if (route === "GET /app.css") return respond(STYLE, 200, "text/css; charset=utf-8");
     if (route === "GET /") return (await sessionOf(request, env)) ? redirect("/pages") : home(request);
-    if (route === "GET /auth/github") return startSignIn(env);
-    if (route === "GET /auth/github/callback") return await finishSignIn(request, env);
+    const auth = /^GET \/auth\/([a-z]+)(\/callback)?$/.exec(route);
+    const provider = auth ? providerFor(auth[1]!) : undefined;
+    if (auth && provider) return auth[2] ? await finishSignIn(request, env, provider) : startSignIn(env, provider);
     if (route === "GET /pages") {
       const session = await sessionOf(request, env);
       return session ? await pages(request, session, cookieOf(request, SESSION)!, env) : redirect("/");
