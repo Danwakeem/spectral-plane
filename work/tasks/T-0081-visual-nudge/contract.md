@@ -1,7 +1,7 @@
 ---
 id: T-0081
 title: Tell agents to fill a page with visuals that load, and close three notes from the T-0080 review
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: none
