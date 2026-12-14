@@ -1,7 +1,7 @@
 ---
 id: T-0083
 title: The look 0.2.0 with chart building blocks (R-0014 task 1)
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
