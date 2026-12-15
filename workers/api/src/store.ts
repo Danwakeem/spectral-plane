@@ -344,7 +344,9 @@ export function artifactStore(env: Env): ArtifactStore {
       return results.map((row) => ({ ...row, live: row.live === 1 }));
     },
 
-    async listMine({ owner, house, before, limit }) {
+    async listMine({ owner, house, words, before, limit }) {
+      // As in `list`: one `instr` test for each word, the word bound as a parameter (placeholders 6 and up).
+      const titleHas = words.map((_, i) => `AND instr(lower(COALESCE(v.title, a.title)), lower(?${6 + i})) > 0`).join(" ");
       const { results } = await env.DB.prepare(
         `SELECT a.id AS artifactId, COALESCE(v.title, a.title) AS title, a.created_at AS createdAt,
                 v.created_at AS updatedAt,
@@ -357,9 +359,10 @@ export function artifactStore(env: Env): ArtifactStore {
            FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.version = a.current_version
           WHERE (a.owner = ?1 OR (?2 = 1 AND a.owner IS NULL AND a.created_by <> 'e2e'))
             AND (?3 IS NULL OR a.created_at < ?3 OR (a.created_at = ?3 AND a.id < ?4))
+            ${titleHas}
           ORDER BY a.created_at DESC, a.id DESC LIMIT ?5`,
       )
-        .bind(owner, house ? 1 : 0, before?.createdAt ?? null, before?.artifactId ?? null, limit)
+        .bind(owner, house ? 1 : 0, before?.createdAt ?? null, before?.artifactId ?? null, limit, ...words)
         .all<{
           artifactId: string;
           title: string;

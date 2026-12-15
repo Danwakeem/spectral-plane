@@ -303,9 +303,9 @@ export interface ArtifactStore {
   }): Promise<ListedArtifact[]>;
   /**
    * The pages of one signed-in person, newest first: those owned by account `owner` and, if `house`, also those with no
-   * owner that `e2e` did not make; after `before`, at most `limit`.
+   * owner that `e2e` did not make; after `before`, at most `limit`. Only those whose title holds every one of `words`, as in `list`.
    */
-  listMine(query: { owner: string; house: boolean; before: ListCursor | null; limit: number }): Promise<MyListedPage[]>;
+  listMine(query: { owner: string; house: boolean; words: string[]; before: ListCursor | null; limit: number }): Promise<MyListedPage[]>;
   stateOf(artifactId: string): Promise<ArtifactState | null>;
   /** One read of what a preview needs; null if there is no such page, or it has no link or version. */
   previewOf(artifactId: string): Promise<PreviewState | null>;

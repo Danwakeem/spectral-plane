@@ -22,6 +22,10 @@ const rules = {
     { selector: `MemberExpression[computed=true][property.value=/${EFFECTS}/]`, message: NO_EFFECTS },
     { selector: `ObjectPattern > Property[key.name=/${EFFECTS}/]`, message: NO_EFFECTS },
     { selector: `CallExpression[callee.name=/${EFFECTS}/]`, message: NO_EFFECTS },
+    // A timer reached through any object, such as `const g = globalThis; g.setTimeout(...)`, or taken out of one (T-0107 verification S1).
+    { selector: "MemberExpression[property.name=/^set(Timeout|Interval)$/]", message: NO_TIMERS },
+    { selector: "MemberExpression[computed=true][property.value=/^set(Timeout|Interval)$/]", message: NO_TIMERS },
+    { selector: "ObjectPattern > Property[key.name=/^set(Timeout|Interval)$/]", message: NO_TIMERS },
     { selector: "JSXAttribute[name.name='dangerouslySetInnerHTML']", message: "DESIGN.md: never markup from a string." },
   ],
   "no-restricted-globals": [

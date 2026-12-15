@@ -25,6 +25,43 @@ interface PagesAnswer {
   pages: PageData[];
   next: string | null;
 }
+export interface KeyData {
+  id: string;
+  name: string;
+  createdAt: string;
+  inUse: boolean;
+}
+export interface KeysData {
+  keys: KeyData[];
+  inUse: number;
+  max: number;
+}
+export interface AgentData {
+  id: string;
+  name: string;
+  allowedAt: string;
+}
+export interface WayData {
+  provider: string;
+  label: string;
+  /** What the provider called the person at the last sign-in: a stranger's text, drawn as text. */
+  name: string;
+  addedAt: string;
+  how: "first" | "link" | "email";
+  removable: boolean;
+  hasPicture: boolean;
+  holdUntil: string | null;
+}
+export interface AccountData {
+  displayName: string | null;
+  signInName: string;
+  picture: { url: string; from: string } | null;
+  ways: WayData[];
+  add: { provider: string; label: string }[];
+  matching: boolean;
+  matchingLocked: boolean;
+  notice: { provider: string; label: string; at: string; present: boolean } | null;
+}
 
 const signedOut = (): Promise<never> => {
   window.location.assign("/");
@@ -41,21 +78,39 @@ const get = <T>(path: string) => fetch(path, { credentials: "same-origin", cache
 
 export const getSession = () => get<SessionData>("/_api/session");
 
-/** Every page of the person, following the cursor (50 a page), so that the two tabs count right. */
-export async function getPages(): Promise<PageData[]> {
+/**
+ * Every page of the person, following the cursor (50 a page), so that the tabs count right. With a search text, only the pages whose
+ * title holds every word of it: the server decides (T-0106's rules); a text it refuses comes back as `refused`.
+ */
+export async function getPages(query: string | null): Promise<{ pages: PageData[]; refused: boolean }> {
   const all: PageData[] = [];
   let before: string | null = null;
+  const searching = query !== null && query !== "";
   // The most pages a person can hold is far below this; the bound only stops a loop that is not ending.
   for (let round = 0; round < 40; round++) {
-    const answer: PagesAnswer = await get<PagesAnswer>(`/_api/pages${before === null ? "" : `?before=${encodeURIComponent(before)}`}`);
+    const params = new URLSearchParams();
+    if (searching) params.set("query", query);
+    if (before !== null) params.set("before", before);
+    const response = await fetch(`/_api/pages${params.size === 0 ? "" : `?${params}`}`, { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+    if (response.status === 400 && searching) return { pages: [], refused: true };
+    const answer: PagesAnswer = await answerOf<PagesAnswer>(response);
     all.push(...answer.pages);
     if (answer.next === null) break;
     before = answer.next;
   }
-  return all;
+  return { pages: all, refused: false };
 }
 
-export type Change = { ok: true } | { ok: false; code: string };
+export const getKeys = () => get<KeysData>("/_api/keys");
+/** The agents the person allowed, or null: the list could not be read just now (the keys above it are not affected). */
+export const getAgents = async (): Promise<AgentData[] | null> => {
+  const response = await fetch("/_api/agents", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+  if (response.status === 401) return await signedOut();
+  return response.ok ? ((await response.json()) as { agents: AgentData[] }).agents : null;
+};
+export const getAccount = () => get<AccountData>("/_api/account");
+
+export type Change = { ok: true; body: Record<string, unknown> } | { ok: false; code: string; message: string | null };
 
 async function post(path: string, body: Record<string, unknown>): Promise<Change> {
   const response = await fetch(path, {
@@ -66,10 +121,26 @@ async function post(path: string, body: Record<string, unknown>): Promise<Change
     body: JSON.stringify(body),
   });
   if (response.status === 401) return await signedOut();
-  if (response.ok) return { ok: true };
-  const code = ((await response.json().catch(() => null)) as { error?: { code?: string } } | null)?.error?.code;
-  return { ok: false, code: typeof code === "string" ? code : "failed" };
+  const answer = (await response.json().catch(() => null)) as (Record<string, unknown> & { error?: { code?: string; message?: string } }) | null;
+  if (response.ok) return { ok: true, body: answer ?? {} };
+  const { code, message } = answer?.error ?? {};
+  return { ok: false, code: typeof code === "string" ? code : "failed", message: typeof message === "string" ? message : null };
 }
 
 export const archivePage = (csrf: string, artifactId: string) => post("/_api/pages/take-down", { csrf, artifactId });
 export const restorePage = (csrf: string, artifactId: string, takedownId: number) => post("/_api/pages/put-back", { csrf, artifactId, takedownId });
+
+export const revokeKey = (csrf: string, keyId: string) => post("/_api/keys/revoke", { csrf, keyId });
+export const revokeAgent = (csrf: string, agentId: string) => post("/_api/agents/revoke", { csrf, agentId });
+export const saveName = (csrf: string, name: string) => post("/_api/account/name", { csrf, name });
+export const pictureFrom = (csrf: string, provider: string) => post("/_api/account/picture", { csrf, provider });
+export const removePicture = (csrf: string) => post("/_api/account/picture/remove", { csrf });
+export const removeWay = (csrf: string, provider: string) => post("/_api/account/ways/remove", { csrf, provider });
+export const setMatching = (csrf: string, on: boolean) => post("/_api/account/matching", { csrf, on: on ? "1" : "0" });
+export const dismissNotice = (csrf: string, provider: string) => post("/_api/account/notice/dismiss", { csrf, provider });
+
+/** The session ended (the way it came in by was removed): the home page says so, as the server-rendered one does. */
+export const leave = (): Promise<never> => {
+  window.location.assign("/?signin=way-removed");
+  return new Promise<never>(() => {});
+};

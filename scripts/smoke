@@ -1585,6 +1585,31 @@ want "app react: a key is no session" 403
 json_headers_are "app react: a key is no session"
 echo "smoke: ok: app react: /_api answers a person with no session, a stranger's Origin and a key with fixed JSON refusals"
 
+# Access and Account (T-0111): the same for the other two screens and the routes behind them. No session sees nothing of either.
+for path in /next/access /next/account; do
+  app_request "app react: $path without a session" "$path"
+  want "app react: $path without a session" 303
+  app_headers_are "app react: $path without a session"
+  header_is "app react: $path without a session" "location: /"
+  [ -z "$(set_cookie_lines)" ] || die "app react: $path without a session: sets a cookie"
+done
+echo "smoke: ok: app react: /next/access and /next/account with no session: 303 home, header set, no cookie"
+for path in /_api/keys /_api/agents /_api/account; do
+  app_request "app react: $path without a session" "$path"
+  want "app react: $path without a session" 401
+  json_headers_are "app react: $path without a session"
+  check "app react: $path without a session: one fixed error and nothing else" '. == {"error": {"code": "unauthorized"}}'
+done
+for path in /_api/keys/revoke /_api/agents/revoke /_api/account/name /_api/account/ways/remove; do
+  app_request "app react: $path without a session" "$path" -X POST -H "Origin: $app_origin" -H 'Content-Type: application/json' --data '{}'
+  want "app react: $path without a session" 401
+  json_headers_are "app react: $path without a session"
+  app_request "app react: $path from elsewhere" "$path" -X POST -H 'Origin: https://elsewhere.invalid' -H 'Content-Type: application/json' --data '{}'
+  want "app react: $path from elsewhere" 403
+  json_headers_are "app react: $path from elsewhere"
+done
+echo "smoke: ok: app react: the keys, agents and account routes refuse a person with no session and a stranger's Origin, in fixed JSON"
+
 # The built files: the one the shell loads is read from the build's manifest, as the Worker reads it.
 manifest=${SMOKE_LOCAL_APP_MANIFEST:-$(dirname "$0")/../workers/api/app-dist/.vite/manifest.json}
 entry_file=$(jq -er '.["index.html"].file' "$manifest" 2>/dev/null) || die "app react: no build manifest at $manifest (the app is built before the smoke)"
