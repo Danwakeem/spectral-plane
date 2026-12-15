@@ -39,6 +39,7 @@ import {
   SET_COMMENT_RESOLVED_DESCRIPTION,
 } from "./comments";
 import PAGE_PREVIEW_HTML from "./page-preview.html";
+import { lookStylesLiteral } from "./look-css";
 
 // The schema advertises types and required fields to clients but enforces neither:
 // the core does all validation, so both adapters answer bad input the same way.
@@ -516,7 +517,7 @@ function registerPagePreview(mcp: McpServer, request: Request, env: Env): void {
         {
           uri: PAGE_PREVIEW_URI,
           mimeType: "text/html;profile=mcp-app",
-          text: PAGE_PREVIEW_HTML.replaceAll("__VIEW_BASE__", origin),
+          text: PAGE_PREVIEW_HTML.replaceAll("__VIEW_BASE__", origin).replaceAll("__LOOK_STYLES__", lookStylesLiteral(origin)),
           // The look and the pictures come from the viewer's origin, and nothing else: no network of its own,
           // no frames, no fixed origin, no permissions (R-0015 §4).
           _meta: { ui: { csp: { resourceDomains: [origin], baseUriDomains: [origin] }, prefersBorder: true } },

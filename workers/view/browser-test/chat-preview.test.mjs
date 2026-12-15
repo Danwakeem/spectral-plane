@@ -128,14 +128,17 @@ async function publish(workers, title, html) {
  * shape) and hands it the tool's result. Returns the locators of what is on screen, what the host saw, and every request
  * the browser made.
  */
-async function draw(mode, workers, artifactId) {
+async function draw(mode, workers, artifactId, { blockViewer = false } = {}) {
   const { tools } = await mcp(workers, "tools/list", {});
   const appTools = tools.filter((t) => (t._meta?.ui?.visibility ?? ["model", "app"]).includes("app")).map((t) => t.name);
   const toolResult = await mcp(workers, "tools/call", { name: "show_page", arguments: { artifactId } });
   const { contents } = await mcp(workers, "resources/read", { uri: tools.find((t) => t.name === "show_page")._meta.ui.resourceUri });
-  const csp = contents[0]._meta.ui.csp;
+  // A chat app that honours none of what the interface asked for (T-0096): it declares no domain to the sandbox, so its policy stops
+  // the frame's <base> and every request to the viewer's origin, and the browser is also told to refuse any that is made.
+  const csp = blockViewer ? {} : contents[0]._meta.ui.csp;
 
   const page = await browser.newPage();
+  if (blockViewer) await page.route(`${viewOrigin}/**`, (route) => route.abort());
   // Every request the browser made, and how it ended. One that a policy stopped (Playwright says "csp") never left the browser;
   // one that the browser itself dropped after sending it (an image that is no image, "ORB") did. `sent` is what left. Anything
   // sent to the made-up address the page chooses is answered here and so counted, so that "never sent" is not "nobody home".
@@ -213,6 +216,7 @@ const probeScript = (link) => `<script>
 </script>`;
 
 const LOOK = '<link rel="stylesheet" href="/_sdk/@speck/look@0.2.0/look.css">';
+const LOOK_010 = '<link rel="stylesheet" href="/_sdk/@speck/look@0.1.0/look.css">';
 /** The ways a hostile page may try to get ahead of, or around, what the interface puts first (T-0087 verification, correction 1). */
 const hostile = (link) => {
   const probe = probeScript(link);
@@ -411,6 +415,88 @@ for (const mode of ["proxy", "direct"]) {
     });
   });
 }
+
+// T-0096: where the chat app blocks the viewer's origin, the look comes from the interface itself.
+const BARS = '<ul id="bars" data-look="bars" style="--max: 10"><li style="--value: 4"><span>one</span> <b>4</b></li><li style="--value: 8"><span>two</span> <b>8</b></li></ul>';
+for (const mode of ["proxy", "direct"]) {
+  describe(`where the chat app's ${mode} shape blocks every request to the viewer`, () => {
+    const viewerAnswers = (shown) => shown.requests.filter((r) => r.url.startsWith(viewOrigin) && r.outcome === "answered");
+    const family = (shown, id) => shown.pageFrame.locator(id).evaluate((el) => getComputedStyle(el).fontFamily);
+
+    it("draws a page with the default look 0.2.0 in it: its font, and a bars block as bars and not as a bulleted list", async () => {
+      const { artifactId } = await publish(on, "look 0.2.0", `<!doctype html>${META}${LOOK}<h1 id="head">Styled</h1>${BARS}`);
+      const shown = await draw(mode, on, artifactId, { blockViewer: true });
+      await shown.pageFrame.locator("#head").waitFor();
+      expect(await family(shown, "#head")).toMatch(/^Iosevka/);
+      const bars = await shown.pageFrame.locator("#bars").evaluate((ul) => {
+        const li = ul.firstElementChild;
+        return { ul: getComputedStyle(ul).display, li: getComputedStyle(li).display, bullet: getComputedStyle(li).listStyleType, bar: getComputedStyle(li, "::before").height };
+      });
+      expect(bars).toEqual({ ul: "grid", li: "grid", bullet: "none", bar: "12px" });
+      // Nothing from the viewer reached the browser, and so the look did not come from there.
+      expect(viewerAnswers(shown)).toEqual([]);
+      await shown.page.close();
+    });
+
+    it("draws a page with the default look 0.1.0 in it", async () => {
+      const { artifactId } = await publish(on, "look 0.1.0", `<!doctype html>${META}${LOOK_010}<h1 id="head">Styled</h1>`);
+      const shown = await draw(mode, on, artifactId, { blockViewer: true });
+      await shown.pageFrame.locator("#head").waitFor();
+      expect(await family(shown, "#head")).toMatch(/^Iosevka/);
+      expect(viewerAnswers(shown)).toEqual([]);
+      await shown.page.close();
+    });
+
+    it("lets the page's own <style> win over a look rule, as on speck.page", async () => {
+      const own = "<style>h1 { font-size: 11px; font-family: Georgia, serif; }</style>";
+      const { artifactId } = await publish(on, "own style", `<!doctype html>${META}${LOOK}${own}<h1 id="head">Mine</h1><p id="para">Look</p>`);
+      const shown = await draw(mode, on, artifactId, { blockViewer: true });
+      await shown.pageFrame.locator("#head").waitFor();
+      expect(await shown.pageFrame.locator("#head").evaluate((el) => getComputedStyle(el).fontSize)).toBe("11px");
+      expect(await family(shown, "#head")).toMatch(/Georgia/);
+      // The look still styles what the page did not.
+      expect(await family(shown, "#para")).toMatch(/Inter|system-ui/);
+      await shown.page.close();
+    });
+
+    it("adds nothing to a page that links no look", async () => {
+      const { artifactId } = await publish(on, "no look", `<!doctype html>${META}<h1 id="head">Plain</h1><p>Mentions /_sdk/@speck/look@0.2.0/look.css in prose.</p>`);
+      const shown = await draw(mode, on, artifactId, { blockViewer: true });
+      await shown.pageFrame.locator("#head").waitFor();
+      const srcdoc = await shown.view.locator("#frame").getAttribute("srcdoc");
+      expect(srcdoc).not.toContain("<style>");
+      expect(srcdoc).not.toContain("@font-face");
+      expect(await family(shown, "#head")).not.toMatch(/Iosevka/);
+      await shown.page.close();
+    });
+
+    it("puts our style after our policy and base and before the page's own html, and the page's html is not changed", async () => {
+      const html = `<!doctype html>${META}${LOOK}<h1 id="head">Order</h1>`;
+      const { artifactId } = await publish(on, "order", html);
+      const shown = await draw(mode, on, artifactId, { blockViewer: true });
+      await shown.pageFrame.locator("#head").waitFor();
+      const srcdoc = await shown.view.locator("#frame").getAttribute("srcdoc");
+      const at = (needle) => srcdoc.indexOf(needle);
+      expect(at("<base href=")).toBe(15);
+      expect(at("Content-Security-Policy")).toBeGreaterThan(at("<base href="));
+      expect(at("<style>")).toBeGreaterThan(at('name="referrer"'));
+      expect(at("</style>")).toBeLessThan(at(html));
+      expect(srcdoc.endsWith(html)).toBe(true);
+      await shown.page.close();
+    });
+  });
+}
+
+describe("with requests to the viewer allowed", () => {
+  it("draws the look too, and it is the same look", async () => {
+    const { artifactId } = await publish(on, "allowed", `<!doctype html>${META}${LOOK}<h1 id="head">Styled</h1>${BARS}`);
+    const shown = await draw("proxy", on, artifactId);
+    await shown.pageFrame.locator("#head").waitFor();
+    expect(await shown.pageFrame.locator("#head").evaluate((el) => getComputedStyle(el).fontFamily)).toMatch(/^Iosevka/);
+    expect(await shown.pageFrame.locator("#bars").evaluate((ul) => getComputedStyle(ul.firstElementChild, "::before").height)).toBe("12px");
+    await shown.page.close();
+  });
+});
 
 describe("the interface itself", () => {
   it("asks its host for the viewer's origin and nothing else, and has no timer", async () => {
