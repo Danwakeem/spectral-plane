@@ -1,7 +1,7 @@
 ---
 id: T-0094
 title: Ask before joining a new sign-in to an account with the same address
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
