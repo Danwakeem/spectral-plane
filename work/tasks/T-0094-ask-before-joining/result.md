@@ -68,3 +68,6 @@ None before merge. After merge and a green deploy: the executive turns `sign-in-
 ## Suggestions (do not block)
 - The question goes to the person who signs in with the new way, so an intruder with a once-read mailbox can still say Yes in that direction; the notice, the 7-day hold and the switch are what limit it. A later task could add a delay or an email-free confirmation from the owner's older way before a join takes effect.
 - `joinCandidates` and the offer still read candidate accounts without excluding absorbed accounts (they hold no identity, so nothing matches).
+
+## After merging main (T-0092)
+Merged origin/main into the branch (merge commit, no rebase). One conflict, in the import block of `packages/core/src/capabilities.ts` (T-0092 added `previewPolicy`, this task added `StoredWay`); both kept. No other file conflicted. Checks at the merged head: tsc clean; workers 1143 (31 files); smoke 135; view 414 (13 files); browser 171 (19 files); shellcheck clean; deploy-guard ok; work-check lint 91 tasks ok. `@modelcontextprotocol/ext-apps` (new devDependency of T-0092) was missing from the root's node_modules, so `chat-preview.test.mjs` failed to build until I installed 2.0.4 into a scratch directory under `$TMPDIR` and symlinked it into this worktree's untracked node_modules; it then passed. Nothing in the repository changed for that.
