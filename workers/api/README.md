@@ -215,6 +215,33 @@ The first screen of the management app in React (Vite, React, React Router, Tail
 - **FDN-027.** `npm run lint:react` (ESLint, `--no-inline-config`) refuses effect hooks and timers in `workers/api/app/src`; `work-check.yml` runs it outside tests.
 - **Tests.** `test/app-react.test.ts` (workerd), `workers/view/browser-test/app-react.test.mjs` (Chromium: cards, archive and restore, phone and laptop, light, dark and Arcade, no policy violation) and the `app react` steps of `scripts/smoke` (no session: the redirect, the `/_api` refusals, one built file's headers).
 
+### The React app: `/next/access`, `/next/account` and the search on `/next/pages` (T-0111, R-0018 B4)
+
+Two more screens in the same shell, and a search box on Pages. Old `/keys`, `/account` and `/pages` are unchanged (the cut-over is B5), and so are sign-in, Allow, the join question, the callbacks and the shown-once key page: all server-rendered, each with today's policy string. A visitor with no session is sent home (`303 /`) from every `/next/` screen; the top bar's Access link and the person menu's Account link go to the new screens.
+
+- **Access** (`/next/access`, today's Keys and agents): the keys (by name, when made, In use or Revoked) and the agents the person allowed, each with Revoke after a confirmation. **Make a key is a plain form post to `POST /keys`**, the server-rendered page that shows the key once: no key is ever in a JSON answer or in the app's memory. A failure to read the agents (the KV) shows one message and leaves the keys alone.
+- **Account** (`/next/account`): the display name (set, or empty to clear), the picture (use the provider's, remove), the ways to sign in with Remove after a confirmation (the last way, the house way and a held session are refused by the core, as before), the matching switch, the notice of a way added by address with Dismiss, and Sign out (the plain form post). **Add a way is a plain form post to `POST /account/add/<provider>`** (it starts a sign-in at the provider, which stays server-rendered). Removing the way the session came in by ends the session: the answer says `signedOut` and carries the one cookie that clears it, and the screen goes to `/?signin=way-removed`.
+- **Search** (`/next/pages?q=words`): the loader asks `GET /_api/pages?query=words`, which calls `listMyPages` with the same `query` rule as `listArtifacts` (T-0106: 1 to 100 characters after trimming, every word in the title, any ASCII case; the capability and the SQL are shared). The tabs' counts follow the search; a text the capability refuses is shown as one plain message; an empty `q` is the whole list. The query lives in the address, so it survives a reload and Back.
+- **Routes** (all under T-0107's rules: the session cookie only, a POST with the exact `Origin`, `application/json`, at most 2,048 bytes, and the form token; no `Authorization`, no CORS, the JSON policy):
+
+| Route | Capability | Answer |
+| --- | --- | --- |
+| `GET /_api/keys` | `listMyKeys` | `{keys: [{id, name, createdAt, inUse}], inUse, max, held}`: never a key, its hash or its fingerprint |
+| `POST /_api/keys/revoke` `{csrf, keyId}` | `revokeMyKey` | `{ok}`; another account's key is `404 not_found` |
+| `GET /_api/agents` | `listMyAgents` | `{agents: [{id, name, allowedAt}]}`, or `503 unavailable` |
+| `POST /_api/agents/revoke` `{csrf, agentId}` | `revokeMyAgent` | `{ok}`, `404 not_found`, `503 unavailable` |
+| `GET /_api/account` | `listMyWays` and the session | `{displayName, signInName, picture: {url, from} or null, ways, add, matching, matchingLocked, notice}`; `picture.url` is our own address, never the provider's; `add` names the providers that are set up here and not yet on the account |
+| `POST /_api/account/name` `{csrf, name}` | `setDisplayName` | `{name}`, or `400 invalid_request` with the core's own words |
+| `POST /_api/account/picture` `{csrf, provider}` | `setPictureFromProvider` | `{ok}`, or the core's refusal (`not_found`, `too_large`, `unavailable`) with its words |
+| `POST /_api/account/picture/remove` `{csrf}` | `removePicture` | `{ok}` |
+| `POST /_api/account/ways/remove` `{csrf, provider}` | `removeWay` | `{outcome, signedOut, holdUntil}` |
+| `POST /_api/account/matching` `{csrf, on: "1" or "0"}` | `setMatching` | `{matching, locked, held}` |
+| `POST /_api/account/notice/dismiss` `{csrf, provider}` | `dismissWayNotice` | `{ok}` |
+
+- **Which refusal wins.** The body of a POST is checked before the session, so a POST with a wrong `Origin` (or type, or size) and no session answers `403 refused`, not `401`; with a good request and no session it is `401 unauthorized`. Both refuse and change nothing.
+- **No flag** (FDN-063): Account always offers the profile card, and Add offers every provider that is set up here.
+- **Tests.** `test/app-access-account.test.ts` (workerd: every route's refusals, that no answer holds a key, a hash, an address or another account's data, the search), `workers/view/browser-test/access-account-react.test.mjs` (Chromium: make a key by the plain form and see it once, revoke it and see it stop working, revoke an agent, set and clear a name, use and remove a picture, add and remove a way, search finds, misses and clears, the phone menu reaches all three screens, no policy violation) and the `app react` steps of `scripts/smoke` for the new addresses.
+
 ### Keys (a person connects their own agent)
 
 R-0010 §3 steps 4 to 8, T-0066. `GET /keys` (signed in; otherwise `303 /`) lists the account's keys, newest first: name (untrusted text, escaped), when made, **In use** or **Revoked**, and a **Revoke** button per key in use. Never the key, never its fingerprint. A form makes a key from a name (1 to 64 printable ASCII characters). At most 5 are in use at once: at 5 the make form is replaced by "You have 5 keys in use, the most allowed. Revoke one to make another."; after a revoke one more can be made.

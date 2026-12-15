@@ -424,6 +424,16 @@ function decodeCursor(raw: string): ListCursor | null {
     : null;
 }
 
+/** A search text as the words a title must hold: none when no query was given, else 1 to 100 characters of text, split on spaces. */
+function queryWords(rawQuery: unknown): Result<string[]> {
+  if (rawQuery === undefined) return { ok: true, value: [] };
+  const query = typeof rawQuery === "string" ? rawQuery.trim() : "";
+  if (query.length < 1 || query.length > MAX_QUERY_LENGTH) {
+    return fail("invalid_request", `query must be text of 1 to ${MAX_QUERY_LENGTH} characters`);
+  }
+  return { ok: true, value: query.split(/\s+/) };
+}
+
 /**
  * The pages the caller may act on, newest first. The cursor only says where to continue: who sees
  * what is decided here, on every call, from the caller's key. No link, key or fingerprint is listed.
@@ -442,15 +452,9 @@ export async function listArtifacts(input: unknown, ctx: Context): Promise<Resul
     if (!before) return fail("invalid_request", "before must be the next value of a previous answer");
   }
   // A search is a filter on the same pages: text of 1 to 100 characters, each space-separated word of it in the title.
-  const rawQuery = field(input, "query");
-  let words: string[] = [];
-  if (rawQuery !== undefined) {
-    const query = typeof rawQuery === "string" ? rawQuery.trim() : "";
-    if (query.length < 1 || query.length > MAX_QUERY_LENGTH) {
-      return fail("invalid_request", `query must be text of 1 to ${MAX_QUERY_LENGTH} characters`);
-    }
-    words = query.split(/\s+/);
-  }
+  const searched = queryWords(field(input, "query"));
+  if (!searched.ok) return searched;
+  const words = searched.value;
   // The founder key may ask for one account's pages, or for every page not made by `e2e`. Anyone else who
   // names either gets the answer an unknown route gets.
   const rawAccount = field(input, "accountId");
@@ -2464,9 +2468,13 @@ export async function listMyPages(input: unknown, ctx: PersonContext): Promise<R
     before = typeof rawBefore === "string" ? decodeCursor(rawBefore) : null;
     if (!before) return fail("invalid_request", "before must be the next value of a previous answer");
   }
+  // The same search as `listArtifacts` (T-0106), on this person's own pages.
+  const searched = queryWords(field(input, "query"));
+  if (!searched.ok) return searched;
   const rows = await ctx.store.listMine({
     owner: person.value.principal.account!,
     house: person.value.principal.house === true,
+    words: searched.value,
     before,
     limit: MY_PAGES_PER_PAGE + 1,
   });

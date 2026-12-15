@@ -5,6 +5,8 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, redirect } from "react-router";
 import { RouterProvider } from "react-router/dom";
+import * as access from "./routes/access";
+import * as account from "./routes/account";
 import * as layout from "./routes/layout";
 import * as pages from "./routes/pages";
 
@@ -25,6 +27,8 @@ const router = createBrowserRouter(
       children: [
         { index: true, loader: () => redirect("/pages") },
         { path: "pages", loader: pages.loader, action: pages.action, Component: pages.Component },
+        { path: "access", loader: access.loader, action: access.action, Component: access.Component },
+        { path: "account", loader: account.loader, action: account.action, Component: account.Component },
       ],
     },
   ],

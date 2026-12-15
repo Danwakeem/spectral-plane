@@ -393,8 +393,8 @@ describe("a phone", () => {
     await burger.click();
     const sheet = p.getByRole("dialog");
     await see(sheet.getByRole("link", { name: "Pages" }));
-    expect(await sheet.getByRole("link", { name: "Access" }).getAttribute("href")).toBe("/keys");
-    expect(await sheet.getByRole("link", { name: "Account" }).getAttribute("href")).toBe("/account");
+    expect(await sheet.getByRole("link", { name: "Access" }).getAttribute("href")).toBe("/next/access");
+    expect(await sheet.getByRole("link", { name: "Account" }).getAttribute("href")).toBe("/next/account");
     await see(sheet.getByText("react-person"));
     await see(sheet.getByRole("button", { name: "Sign out" }));
     await shot("phone-menu");
@@ -417,10 +417,10 @@ describe("the top bar and its menus on a laptop", () => {
     await page.goto(`${stack.app}/next/pages`);
     const nav = page.getByRole("navigation", { name: "Main" });
     await attribute(nav.getByRole("link", { name: "Pages" }), "aria-current", "page");
-    expect(await nav.getByRole("link", { name: "Access" }).getAttribute("href")).toBe("/keys");
+    expect(await nav.getByRole("link", { name: "Access" }).getAttribute("href")).toBe("/next/access");
     expect(await page.locator("header").evaluate((e) => getComputedStyle(e).borderBottomWidth)).toBe("0px");
     await page.getByRole("button", { name: "Account menu" }).click();
-    expect(await page.getByRole("menuitem", { name: "Account" }).getAttribute("href")).toBe("/account");
+    expect(await page.getByRole("menuitem", { name: "Account" }).getAttribute("href")).toBe("/next/account");
     await shot("avatar-menu");
     await noViolations("avatar menu");
     await page.getByRole("menuitem", { name: "Sign out" }).click();

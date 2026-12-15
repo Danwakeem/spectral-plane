@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { ArchiveIcon, BotIcon, KeyRoundIcon } from "lucide-react";
-import { useFetcher, useLoaderData, useRouteLoaderData, type ActionFunctionArgs } from "react-router";
+import { ArchiveIcon, BotIcon, KeyRoundIcon, SearchIcon, SearchXIcon, XIcon } from "lucide-react";
+import { Form, Link, useFetcher, useLoaderData, useRouteLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { PageCard } from "@/components/page-card";
 import { Planet, Star } from "@/components/planet";
 import {
@@ -15,10 +15,23 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { archivePage, getPages, restorePage, type PageData, type SessionData } from "@/lib/api";
 
-export const loader = () => getPages();
+interface Listed {
+  pages: PageData[];
+  /** The search text as it is in the address, or null. */
+  q: string | null;
+  /** The server refused the text (empty, or over 100 characters). */
+  refused: boolean;
+}
+
+/** The search lives in the address (`?q=`), so it survives a reload and Back; the server filters by title. */
+export async function loader({ request }: LoaderFunctionArgs): Promise<Listed> {
+  const q = new URL(request.url).searchParams.get("q");
+  return { q, ...(await getPages(q)) };
+}
 
 /** What the screen says after a change: fixed words, chosen by a fixed key, never the server's text. */
 const FAILED: Record<string, string> = {
@@ -59,6 +72,25 @@ function EmptyMark({ published }: { published: boolean }) {
   );
 }
 
+function NoMatch({ q }: { q: string }) {
+  return (
+    <Card className="border-dashed bg-transparent shadow-none">
+      <CardContent className="flex flex-col items-center gap-3 py-16 text-center">
+        <div className="grid size-12 place-items-center rounded-full bg-muted text-muted-foreground">
+          <SearchXIcon className="size-5" aria-hidden="true" />
+        </div>
+        <div>
+          <p className="font-medium">No pages match your search</p>
+          <p className="mt-1 max-w-sm text-sm text-muted-foreground">Nothing here has every word of “{q}” in its title.</p>
+        </div>
+        <Button asChild size="sm" variant="outline" className="max-md:h-10">
+          <Link to="/pages"><XIcon />Clear search</Link>
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
 function Empty({ published }: { published: boolean }) {
   return (
     <Card className="border-dashed bg-transparent shadow-none">
@@ -71,8 +103,8 @@ function Empty({ published }: { published: boolean }) {
           </p>
         </div>
         {published && (
-          <Button asChild size="sm">
-            <a href="/keys"><KeyRoundIcon />Make a key</a>
+          <Button asChild size="sm" className="max-md:h-10">
+            <Link to="/access"><KeyRoundIcon />Make a key</Link>
           </Button>
         )}
       </CardContent>
@@ -81,7 +113,7 @@ function Empty({ published }: { published: boolean }) {
 }
 
 export function Component() {
-  const pages = useLoaderData() as PageData[];
+  const { pages, q, refused } = useLoaderData() as Listed;
   const session = useRouteLoaderData("root") as SessionData;
   const fetcher = useFetcher<Outcome>();
   const [confirming, setConfirming] = useState<PageData | null>(null);
@@ -90,9 +122,10 @@ export function Component() {
   const archived = pages.filter((p) => p.state !== "published");
   const send = (fields: Record<string, string>) => void fetcher.submit({ csrf: session.csrf, ...fields }, { method: "post" });
 
+  const searching = q !== null && q !== "";
   const grid = (list: PageData[], isPublished: boolean) =>
     list.length === 0 ? (
-      <Empty published={isPublished} />
+      refused ? null : searching ? <NoMatch q={q} /> : <Empty published={isPublished} />
     ) : (
       <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {list.map((page) => (
@@ -109,16 +142,34 @@ export function Component() {
 
   return (
     <Tabs defaultValue="published">
-      <div className="sky relative mb-6 flex flex-wrap items-end justify-between gap-3">
+      <div className="sky relative mb-6">
         <div>
           <h1 className="font-heading text-3xl font-bold tracking-tight">Pages</h1>
           <p className="mt-1 text-sm text-muted-foreground">Everything your agents have published as you.</p>
         </div>
-        <TabsList className="max-md:group-data-[orientation=horizontal]/tabs:h-12">
-          <TabsTrigger value="published">Published <span className="ml-1 text-muted-foreground">{published.length}</span></TabsTrigger>
-          <TabsTrigger value="archived">Archived <span className="ml-1 text-muted-foreground">{archived.length}</span></TabsTrigger>
-        </TabsList>
       </div>
+
+      {/* The search: a plain GET form to the same screen, so the text is in the address and the loader asks the server. */}
+      <Form method="get" role="search" className="mb-4 flex max-w-xl gap-2">
+        <label htmlFor="search" className="sr-only">Search your pages by title</label>
+        {/* Reset by the key when the address changes (Back, Clear), never by an effect. */}
+        <div className="relative flex-1" key={q ?? ""}>
+          <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+          <Input id="search" name="q" type="search" defaultValue={q ?? ""} placeholder="Search by title" autoComplete="off" className="pl-9 max-md:h-10" />
+        </div>
+        <Button type="submit" variant="outline" className="max-md:h-10">Search</Button>
+        {searching && (
+          <Button asChild variant="ghost" className="max-md:h-10">
+            <Link to="/pages"><XIcon />Clear</Link>
+          </Button>
+        )}
+      </Form>
+      {refused && <p role="alert" className="mb-4 rounded-md border border-destructive px-4 py-2.5 text-sm text-destructive">Search for 1 to 100 characters of text. Nothing was searched.</p>}
+
+      <TabsList className="mb-6 max-md:group-data-[orientation=horizontal]/tabs:h-12">
+        <TabsTrigger value="published">Published <span className="ml-1 text-muted-foreground">{published.length}</span></TabsTrigger>
+        <TabsTrigger value="archived">Archived <span className="ml-1 text-muted-foreground">{archived.length}</span></TabsTrigger>
+      </TabsList>
 
       {fetcher.data && (
         <p role={fetcher.data.ok ? "status" : "alert"} className={`mb-4 rounded-md border px-4 py-2.5 text-sm ${fetcher.data.ok ? "bg-muted/50" : "border-destructive text-destructive"}`}>

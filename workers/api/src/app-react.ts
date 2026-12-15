@@ -1,14 +1,34 @@
 // The React app (R-0018, T-0107): a fourth kind of answer of the app's host. It serves
-//   GET /next/pages         the shell: one HTML file written here, with a fresh style nonce (the policy of R-0018 §5.1)
+//   GET /next/pages, /next/access, /next/account   the shell: one HTML file written here, with a fresh style nonce (the policy of R-0018 §5.1)
 //   GET /_app/assets/…      the built files, from Static Assets (the binding ASSETS), under their own path only
 //   /_api/…                 session-only JSON routes for the screens (R-0018 §5.3)
 // An adapter like http.ts and mcp.ts (AP-009): it parses, calls the same capabilities as today's handlers, and shapes the answer.
 // Flag off, or the lookup failing: nothing here answers, and every one of these addresses is an unknown route, as before.
 // Never reads `Authorization` for anything but to refuse a request that carries one. No CORS header, ever. Nothing is logged.
-import { listMyPages, putBackMyPage, takeDownMyPage, type MyPage, type Result, type Session } from "@spectral/core";
+import {
+  dismissWayNotice,
+  listMyAgents,
+  listMyKeys,
+  listMyPages,
+  listMyWays,
+  putBackMyPage,
+  removePicture,
+  removeWay,
+  revokeMyAgent,
+  revokeMyKey,
+  setDisplayName,
+  setMatching,
+  setPictureFromProvider,
+  takeDownMyPage,
+  type MyPage,
+  type Result,
+  type Session,
+} from "@spectral/core";
 import manifest from "../app-dist/.vite/manifest.json";
-import { cookieOf, personContext, randomHex, redirect, SESSION, sessionOf } from "./app";
+import { cookieOf, noSession, personContext, randomHex, redirect, SESSION, sessionOf } from "./app";
 import type { Env } from "./env";
+import { agentGrants } from "./oauth";
+import { providers } from "./providers";
 import { isUnambiguousJson } from "./strict-json";
 
 /** The bytes a JSON request may have (the same bound as a form of the app). */
@@ -22,18 +42,25 @@ export const JSON_POLICY = "default-src 'none'; frame-ancestors 'none'";
 
 const COMMON = { "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff" };
 
-const jsonAnswer = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { ...COMMON, "Content-Security-Policy": JSON_POLICY, "Cache-Control": "no-store", "Content-Type": "application/json; charset=utf-8" },
-  });
-const refusal = (code: string, status: number) => jsonAnswer({ error: { code } }, status);
+const jsonAnswer = (body: unknown, status = 200, cookies: string[] = []) => {
+  const headers = new Headers({ ...COMMON, "Content-Security-Policy": JSON_POLICY, "Cache-Control": "no-store", "Content-Type": "application/json; charset=utf-8" });
+  // Only ever a cookie that ends the session (removing the way it came in by). No answer sets a session or carries a key.
+  for (const cookie of cookies) headers.append("Set-Cookie", cookie);
+  return new Response(JSON.stringify(body), { status, headers });
+};
+/** A refusal says a fixed code, and only where the screen can show it, the core's own words (never the request's text). */
+const refusal = (code: string, status: number, message?: string) => jsonAnswer({ error: { code, ...(message === undefined ? {} : { message }) } }, status);
 
 /** The words an answer may carry for a capability's refusal: fixed, never the request's text. */
-function errorAnswer(error: { code: string }): Response {
+function errorAnswer(error: { code: string; message?: string }, words = false): Response {
+  const said = words ? error.message : undefined;
   switch (error.code) {
+    case "unavailable":
+      return refusal("unavailable", 503, said);
+    case "too_large":
+      return refusal("too_large", 400, said);
     case "not_found":
-      return refusal("not_found", 404);
+      return refusal("not_found", 404, said);
     case "taken_down_by_founder":
       return refusal("taken_down_by_founder", 409);
     case "conflict":
@@ -41,7 +68,7 @@ function errorAnswer(error: { code: string }): Response {
     case "unauthorized":
       return refusal("refused", 403);
     default:
-      return refusal("invalid_request", 400);
+      return refusal("invalid_request", 400, said);
   }
 }
 
@@ -121,9 +148,30 @@ const pageOf = (page: MyPage) => ({
   openComments: page.openComments,
 });
 
+/** The routes, and the one capability each calls. A route not here is an unknown address: this adapter does not answer it. */
+const KNOWN = new Set([
+  "GET /_api/session",
+  "GET /_api/pages",
+  "POST /_api/pages/take-down",
+  "POST /_api/pages/put-back",
+  "GET /_api/keys",
+  "POST /_api/keys/revoke",
+  "GET /_api/agents",
+  "POST /_api/agents/revoke",
+  "GET /_api/account",
+  "POST /_api/account/name",
+  "POST /_api/account/picture",
+  "POST /_api/account/picture/remove",
+  "POST /_api/account/ways/remove",
+  "POST /_api/account/matching",
+  "POST /_api/account/notice/dismiss",
+]);
+
+/** A key is only ever named by its handle here: never the key, its hash or its fingerprint. */
+const keyOf = (key: { keyId: string; name: string; createdAt: string; inUse: boolean }) => ({ id: key.keyId, name: key.name, createdAt: key.createdAt, inUse: key.inUse });
+
 async function apiRoute(request: Request, env: Env, route: string, session: Session | null): Promise<Response | null> {
-  const known = ["GET /_api/session", "GET /_api/pages", "POST /_api/pages/take-down", "POST /_api/pages/put-back"];
-  if (!known.includes(route)) return null;
+  if (!KNOWN.has(route)) return null;
   // The cookie routes never read `Authorization`: a request that carries one is refused, whatever else it says.
   if (request.headers.has("authorization")) return refusal("refused", 403);
   const token = cookieOf(request, SESSION);
@@ -136,17 +184,83 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
   }
   if (token === null || session === null) return refusal("unauthorized", 401);
   const context = personContext(env);
-  if (route === "GET /_api/session") {
-    return jsonAnswer({ name: session.displayName ?? session.name, picture: session.picture === null ? null : `/account/picture/${session.picture.id}`, csrf: session.csrf });
+  const csrf = body.csrf;
+  switch (route) {
+    case "GET /_api/session":
+      return jsonAnswer({ name: session.displayName ?? session.name, picture: session.picture === null ? null : `/account/picture/${session.picture.id}`, csrf: session.csrf });
+    case "GET /_api/pages": {
+      const query = new URL(request.url).searchParams;
+      const before = query.get("before");
+      const search = query.get("query");
+      const listed = await listMyPages({ token, ...(before === null ? {} : { before }), ...(search === null ? {} : { query: search }) }, context);
+      return listed.ok ? jsonAnswer({ pages: listed.value.pages.map(pageOf), next: listed.value.next }) : errorAnswer(listed.error, true);
+    }
+    case "POST /_api/pages/take-down":
+    case "POST /_api/pages/put-back": {
+      const input = { token, csrf, artifactId: body.artifactId, takedownId: body.takedownId };
+      const done: Result<unknown> = route === "POST /_api/pages/put-back" ? await putBackMyPage(input, context) : await takeDownMyPage(input, context);
+      return done.ok ? jsonAnswer({ ok: true }) : errorAnswer(done.error);
+    }
+    case "GET /_api/keys": {
+      const listed = await listMyKeys({ token }, context);
+      return listed.ok ? jsonAnswer({ keys: listed.value.keys.map(keyOf), inUse: listed.value.inUse, max: listed.value.max, held: session.held }) : errorAnswer(listed.error);
+    }
+    case "POST /_api/keys/revoke": {
+      const done = await revokeMyKey({ token, csrf, keyId: body.keyId }, context);
+      return done.ok ? jsonAnswer({ ok: true }) : errorAnswer(done.error);
+    }
+    case "GET /_api/agents": {
+      const listed = await listMyAgents({ token }, { ...context, grants: agentGrants(env) });
+      return listed.ok ? jsonAnswer({ agents: listed.value.agents.map((a) => ({ id: a.agentId, name: a.name, allowedAt: a.allowedAt })) }) : errorAnswer(listed.error);
+    }
+    case "POST /_api/agents/revoke": {
+      const done = await revokeMyAgent({ token, csrf, agentId: body.agentId }, { ...context, grants: agentGrants(env) });
+      return done.ok ? jsonAnswer({ ok: true }) : errorAnswer(done.error);
+    }
+    case "GET /_api/account": {
+      const listed = await listMyWays({ token }, context);
+      if (!listed.ok) return errorAnswer(listed.error);
+      const mine = listed.value;
+      const have = mine.ways.map((w) => w.provider);
+      return jsonAnswer({
+        displayName: session.displayName,
+        signInName: session.name,
+        picture: session.picture === null ? null : { url: `/account/picture/${session.picture.id}`, from: session.picture.from },
+        ways: mine.ways.map((w) => ({ provider: w.provider, label: w.label, name: w.name, addedAt: w.addedAt, how: w.how, removable: w.removable, hasPicture: w.hasPicture, holdUntil: w.holdUntil })),
+        // What Add can offer: a way set up on this service that the account does not have yet. Each is a plain form post to today's route.
+        add: providers.filter((p) => !have.includes(p.id) && p.ready(env)).map((p) => ({ provider: p.id, label: p.label })),
+        matching: mine.matching,
+        matchingLocked: mine.matchingLocked,
+        notice: mine.joined !== null && mine.joined.notice ? { provider: mine.joined.provider, label: mine.joined.label, at: mine.joined.at, present: mine.joined.present } : null,
+      });
+    }
+    case "POST /_api/account/name": {
+      const done = await setDisplayName({ token, csrf, name: body.name }, context);
+      return done.ok ? jsonAnswer({ name: done.value.name }) : errorAnswer(done.error, true);
+    }
+    case "POST /_api/account/picture": {
+      const done = await setPictureFromProvider({ token, csrf, provider: body.provider }, context);
+      return done.ok ? jsonAnswer({ ok: true }) : errorAnswer(done.error, true);
+    }
+    case "POST /_api/account/picture/remove": {
+      const done = await removePicture({ token, csrf }, context);
+      return done.ok ? jsonAnswer({ ok: true }) : errorAnswer(done.error);
+    }
+    case "POST /_api/account/ways/remove": {
+      const done = await removeWay({ token, csrf, provider: body.provider }, context);
+      if (!done.ok) return errorAnswer(done.error);
+      // The session came in by the way it removed, so it ended: the cookie goes too, and the screen goes home.
+      return jsonAnswer({ outcome: done.value.outcome, signedOut: done.value.signedOut === true, holdUntil: done.value.holdUntil ?? null }, 200, done.value.signedOut === true ? [noSession()] : []);
+    }
+    case "POST /_api/account/matching": {
+      const done = await setMatching({ token, csrf, on: body.on }, context);
+      return done.ok ? jsonAnswer({ matching: done.value.matching, locked: done.value.locked, held: done.value.held === true }) : errorAnswer(done.error);
+    }
+    default: {
+      const done = await dismissWayNotice({ token, csrf, provider: body.provider }, context);
+      return done.ok ? jsonAnswer({ ok: true }) : errorAnswer(done.error);
+    }
   }
-  if (route === "GET /_api/pages") {
-    const before = new URL(request.url).searchParams.get("before");
-    const listed = await listMyPages({ token, ...(before === null ? {} : { before }) }, context);
-    return listed.ok ? jsonAnswer({ pages: listed.value.pages.map(pageOf), next: listed.value.next }) : errorAnswer(listed.error);
-  }
-  const input = { token, csrf: body.csrf, artifactId: body.artifactId, takedownId: body.takedownId };
-  const done: Result<unknown> = route === "POST /_api/pages/put-back" ? await putBackMyPage(input, context) : await takeDownMyPage(input, context);
-  return done.ok ? jsonAnswer({ ok: true }) : errorAnswer(done.error);
 }
 
 const isNext = (pathname: string) => pathname === "/next" || pathname.startsWith("/next/");
@@ -165,6 +279,6 @@ export async function handleReact(request: Request, env: Env): Promise<Response 
   if (isAsset(pathname)) return await asset(request, env, pathname);
   if (request.method !== "GET") return null;
   if (pathname === "/next" || pathname === "/next/") return redirect(session ? "/next/pages" : "/");
-  if (pathname !== "/next/pages") return null;
+  if (pathname !== "/next/pages" && pathname !== "/next/access" && pathname !== "/next/account") return null;
   return session ? shell() : redirect("/");
 }

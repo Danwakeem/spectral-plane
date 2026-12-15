@@ -41,7 +41,7 @@ function Person({ session, size }: { session: SessionData; size?: "sm" }) {
 }
 
 /** Sign out stays a plain form post with the form token, as on the server-rendered pages: it works with or without script. */
-function SignOut({ session, children, className }: { session: SessionData; children: React.ReactNode; className?: string }) {
+export function SignOut({ session, children, className }: { session: SessionData; children: React.ReactNode; className?: string }) {
   return (
     <form method="post" action="/auth/sign-out" className={className}>
       <input type="hidden" name="csrf" value={session.csrf} />
@@ -85,6 +85,8 @@ function Appearance() {
 export function TopBar({ session }: { session: SessionData }) {
   const [open, setOpen] = useState(false);
   const onPages = useMatch("/pages") !== null;
+  const onAccess = useMatch("/access") !== null;
+  const onAccount = useMatch("/account") !== null;
   return (
     <header className="sticky top-0 z-30 bg-background/85 backdrop-blur">
       <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-4 sm:px-6">
@@ -104,11 +106,11 @@ export function TopBar({ session }: { session: SessionData }) {
               <Button asChild variant={onPages ? "secondary" : "ghost"} className="h-10 justify-start gap-3 px-3 text-base">
                 <Link to="/pages" aria-current={onPages ? "page" : undefined} onClick={() => setOpen(false)}><FileTextIcon />Pages</Link>
               </Button>
-              <Button asChild variant="ghost" className="h-10 justify-start gap-3 px-3 text-base">
-                <a href="/keys"><KeyRoundIcon />Access</a>
+              <Button asChild variant={onAccess ? "secondary" : "ghost"} className="h-10 justify-start gap-3 px-3 text-base">
+                <Link to="/access" aria-current={onAccess ? "page" : undefined} onClick={() => setOpen(false)}><KeyRoundIcon />Access</Link>
               </Button>
-              <Button asChild variant="ghost" className="h-10 justify-start gap-3 px-3 text-base">
-                <a href="/account"><UserIcon />Account</a>
+              <Button asChild variant={onAccount ? "secondary" : "ghost"} className="h-10 justify-start gap-3 px-3 text-base">
+                <Link to="/account" aria-current={onAccount ? "page" : undefined} onClick={() => setOpen(false)}><UserIcon />Account</Link>
               </Button>
             </nav>
             <div className="mt-auto border-t p-3">
@@ -129,9 +131,8 @@ export function TopBar({ session }: { session: SessionData }) {
           <Button asChild variant="ghost" size="sm" className="h-8 px-3 text-sm">
             <Link to="/pages" aria-current={onPages ? "page" : undefined} className={cn(onPages ? "bg-muted text-foreground" : "text-muted-foreground")}>Pages</Link>
           </Button>
-          {/* Access goes to today's page until it moves here (T-0107, B4). */}
-          <Button asChild variant="ghost" size="sm" className="h-8 px-3 text-sm text-muted-foreground">
-            <a href="/keys">Access</a>
+          <Button asChild variant="ghost" size="sm" className="h-8 px-3 text-sm">
+            <Link to="/access" aria-current={onAccess ? "page" : undefined} className={cn(onAccess ? "bg-muted text-foreground" : "text-muted-foreground")}>Access</Link>
           </Button>
         </nav>
 
@@ -151,7 +152,7 @@ export function TopBar({ session }: { session: SessionData }) {
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem asChild>
-                  <a href="/account"><UserIcon />Account</a>
+                  <Link to="/account" aria-current={onAccount ? "page" : undefined}><UserIcon />Account</Link>
                 </DropdownMenuItem>
                 <SignOut session={session}>
                   {/* Kept open on select: closing the menu would unmount the form before the browser submits it. */}
