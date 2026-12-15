@@ -1,7 +1,7 @@
 ---
 id: T-0114
 title: Design, commenting on a page in a normal browser, from the app
-status: in-review
+status: done
 objective: INIT-003
 assignee: architect
 reviewer: reviewer
