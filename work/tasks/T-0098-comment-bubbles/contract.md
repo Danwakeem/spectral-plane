@@ -1,7 +1,7 @@
 ---
 id: T-0098
 title: Comment bubbles on the page: show, hide, and keep each on its part across versions
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
