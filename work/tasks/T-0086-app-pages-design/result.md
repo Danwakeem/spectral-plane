@@ -51,3 +51,6 @@ No test was loosened to pass; each still asserts the same behaviour.
 
 ## Proposals
 - Add `secondary` and `link` button uses or drop them from `DESIGN.md` once the founder has seen the pages.
+
+## After review
+CI on 3afbd49 failed once in `keys.test.mjs`: `startStack` timed out in `ready()` (the viewer's dev server did not answer within 30 s while the runner started more dev servers at once, now fifteen test files). `ready()`'s deadline in `workers/view/browser-test/stack.mjs` is now 55 s (it is used twice per stack, so a stack that never starts still fails with its log inside the 120 s `beforeAll` timeouts of every file that calls `startStack`). Re-ran `npx vitest run --config vitest.browser.config.ts`: 15 files, 131 tests passed. `images.test.mjs` and `state.test.mjs` do not call `startStack`.
