@@ -3,7 +3,8 @@ import { newLinkId, sha256Hex, uuidv7 } from "./ids";
 import { shareMetadataRefusal } from "./share-metadata";
 import { LOOK_LINK } from "./look";
 import { SDK_DECODE_ROUNDS, SDK_VERSIONS, sdkRefusal } from "./sdk";
-import type { ArtifactRecord, ArtifactStore, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, WriteGuard } from "./store";
+import { IMAGE_FETCH_TIMEOUT_MS, imageAddress, MAX_IMAGE_REDIRECTS } from "./image-address";
+import type { ArtifactRecord, ArtifactStore, ImageFetcher, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, WriteGuard } from "./store";
 
 export const MAX_HTML_BYTES = 1_048_576;
 export const MAX_TITLE_CODE_POINTS = 200;
@@ -63,6 +64,10 @@ export interface PublishContext extends ReviseContext {
   viewBase: URL;
   /** Present only while pictures are made small (a flag, in the adapter). Without it, a picture is stored as sent. */
   shrinker?: ImageShrinker;
+  /** Present only while fetching pictures by address is on (a flag, in the adapter). Without it `imageUrl` is refused. */
+  fetcher?: ImageFetcher;
+  /** Host names of ours beyond `speck.page` and `workers.dev`, from the adapter's configuration: never fetched from. */
+  ownHosts?: readonly string[];
 }
 
 export interface Published {
@@ -336,6 +341,8 @@ export const ACCOUNT_LIMITS = {
   picturesPerPage: 30,
   /** Pictures one account adds in one UTC day. */
   picturesPerDay: 100,
+  /** Fetches of a picture by its address one account makes in one UTC day, stored or not (T-0088). */
+  fetchesPerDay: 100,
 } as const;
 export const MAX_ACCOUNT_KEYS = ACCOUNT_LIMITS.liveKeys;
 const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -835,8 +842,43 @@ export async function writeState(input: unknown, ctx: GuestContext): Promise<Res
   }
 }
 
+const ADDRESS_NOT_ALLOWED =
+  "imageUrl is not an address this service will fetch from: it must be an https address with a host name (not an IP number), " +
+  "the default port, no user name or password, and not one of this service's own. Use another address, or send the file as imageBase64.";
+
+/** What the agent is told when a fetch failed. Nothing of the far server's answer, and one text for the reasons about the network. */
+function fetchRefusal(reason: "refused" | "unreachable" | "too_large" | "too_slow"): Result<never> {
+  switch (reason) {
+    case "too_large":
+      return fail("too_large", `the picture at that address is over ${MAX_IMAGE_UPLOAD_BYTES} bytes: use a smaller one`);
+    case "too_slow":
+      return fail("invalid_request", "the address took too long to answer, so nothing was added. Try another address, or send the file as imageBase64.");
+    default:
+      return fail(
+        "invalid_request",
+        "the picture could not be fetched from that address, so nothing was added. It must open for anyone without signing in. Try another address, or send the file as imageBase64.",
+      );
+  }
+}
+
 /** The words of a refusal that tells the agent to do the shrinking itself (nothing here made the picture small). */
 const MAKE_IT_SMALLER = `make it smaller yourself (at most ${MAX_IMAGE_SIDE} pixels a side, JPEG)`;
+
+/** The image's words for a file that is too large as sent. */
+const tooBigAsSent = (maxBytes: number) =>
+  fail(
+    "too_large",
+    maxBytes === MAX_IMAGE_BYTES
+      ? `the image must be at most ${MAX_IMAGE_BYTES} bytes: ${MAKE_IT_SMALLER}`
+      : `the image must be at most ${maxBytes} bytes as sent`,
+  );
+
+/** The type of a file, read from its bytes only, or why it is refused. `maxBytes` is the largest file accepted as sent. */
+function typedImage(bytes: Uint8Array, maxBytes: number, notImage: string): Result<{ bytes: Uint8Array; contentType: ImageType }> {
+  if (bytes.byteLength > maxBytes) return tooBigAsSent(maxBytes);
+  const contentType = IMAGE_SIGNATURES.find(([, start]) => start.every((byte, i) => bytes[i] === byte))?.[0];
+  return contentType ? { ok: true, value: { bytes, contentType } } : fail("invalid_request", notImage);
+}
 
 /**
  * The bytes and type of an image, or why they are refused. The type comes from the
@@ -845,16 +887,9 @@ const MAKE_IT_SMALLER = `make it smaller yourself (at most ${MAX_IMAGE_SIDE} pix
  */
 function imageOf(text: unknown, maxBytes: number): Result<{ bytes: Uint8Array; contentType: ImageType }> {
   const notBase64 = () => fail("invalid_request", "imageBase64 must be a PNG or JPEG file as padded base64");
-  const tooBig = () =>
-    fail(
-      "too_large",
-      maxBytes === MAX_IMAGE_BYTES
-        ? `the image must be at most ${MAX_IMAGE_BYTES} bytes: ${MAKE_IT_SMALLER}`
-        : `the image must be at most ${maxBytes} bytes as sent`,
-    );
   if (typeof text !== "string" || text === "") return notBase64();
   // Before decoding, so that a huge string costs nothing.
-  if (text.length > base64Length(maxBytes)) return tooBig();
+  if (text.length > base64Length(maxBytes)) return tooBigAsSent(maxBytes);
   // The decoder skips whitespace, which would let one file be written many ways.
   if (/\s/.test(text)) return notBase64();
   let bytes: Uint8Array;
@@ -867,11 +902,7 @@ function imageOf(text: unknown, maxBytes: number): Result<{ bytes: Uint8Array; c
   } catch {
     return notBase64();
   }
-  if (bytes.byteLength > maxBytes) return tooBig();
-  const contentType = IMAGE_SIGNATURES.find(([, start]) => start.every((byte, i) => bytes[i] === byte))?.[0];
-  return contentType
-    ? { ok: true, value: { bytes, contentType } }
-    : fail("invalid_request", "the image must be a PNG or JPEG file; the type is read from its bytes");
+  return typedImage(bytes, maxBytes, "the image must be a PNG or JPEG file; the type is read from its bytes");
 }
 
 /** Whether bytes start as a file of this type does: what the shrinker gives back is never taken on its word. */
@@ -913,14 +944,60 @@ export async function addImage(input: unknown, ctx: PublishContext): Promise<Res
   if (!ctx.principal) return unauthorized();
   const artifactId = field(input, "artifactId");
   if (typeof artifactId !== "string") return fail("invalid_request", "artifactId must be a string");
-  const sent = imageOf(field(input, "imageBase64"), ctx.shrinker ? MAX_IMAGE_UPLOAD_BYTES : MAX_IMAGE_BYTES);
-  if (!sent.ok) return sent;
+  const maxSent = ctx.shrinker ? MAX_IMAGE_UPLOAD_BYTES : MAX_IMAGE_BYTES;
+  const url = field(input, "imageUrl");
+  const base64 = field(input, "imageBase64");
+  if ((url === undefined) === (base64 === undefined)) {
+    return fail("invalid_request", "give exactly one of imageBase64 (the file) or imageUrl (an address to fetch it from)");
+  }
+  let sent: Result<{ bytes: Uint8Array; contentType: ImageType }> | undefined;
+  let address: URL | null = null;
+  if (url === undefined) {
+    sent = imageOf(base64, maxSent);
+    if (!sent.ok) return sent;
+  } else {
+    if (!ctx.fetcher) {
+      return fail("invalid_request", "adding a picture by its address (imageUrl) is not available right now: send the file as imageBase64, or draw an inline SVG");
+    }
+    address = imageAddress(url, ctx.ownHosts);
+    if (!address) return fail("invalid_request", ADDRESS_NOT_ALLOWED);
+  }
   if (!(await actableState(artifactId, ctx))) return noSuchArtifact();
 
   // The limits are looked at before anything is made small, so that a refused request costs no transformation.
-  const early = writeGuard(ctx.principal, ctx.now, { bytes: ctx.shrinker ? 0 : sent.value.bytes.byteLength, newPage: false, newVersion: false, pictureOf: artifactId });
+  const early = writeGuard(ctx.principal, ctx.now, { bytes: ctx.shrinker || !sent?.ok ? 0 : sent.value.bytes.byteLength, newPage: false, newVersion: false, pictureOf: artifactId });
   const over = early && (await ctx.store.breach(early));
   if (over) return limitRefusal(over, ctx.store, early!.owner);
+
+  if (address) {
+    // The day's count is taken before the fetch and is not given back: a fetch costs us whether or not a picture results.
+    if (ctx.principal.account !== undefined) {
+      const counted = await ctx.store.countImageFetch({
+        owner: ctx.principal.account,
+        at: ctx.now.toISOString(),
+        since: `${ctx.now.toISOString().slice(0, 10)}T00:00:00.000Z`,
+        max: ACCOUNT_LIMITS.fetchesPerDay,
+      });
+      if (!counted) {
+        return fail(
+          "limit_reached",
+          `this account has reached its limit of ${ACCOUNT_LIMITS.fetchesPerDay} pictures fetched by address in a day (UTC), so nothing was fetched. Try again tomorrow, or send the file as imageBase64.`,
+        );
+      }
+    }
+    const own = ctx.ownHosts;
+    const fetched = await ctx.fetcher!.fetch(address, {
+      maxBytes: MAX_IMAGE_UPLOAD_BYTES,
+      maxRedirects: MAX_IMAGE_REDIRECTS,
+      timeoutMs: IMAGE_FETCH_TIMEOUT_MS,
+      allowed: (next) => imageAddress(next, own),
+    });
+    // One answer for every failure that says something about the far side or our network.
+    if (!fetched.ok) return fetchRefusal(fetched.reason);
+    sent = typedImage(fetched.bytes, maxSent, "the address did not give a PNG or JPEG file; the type is read from the file's bytes, not from what the server says");
+    if (!sent.ok) return sent;
+  }
+  if (!sent?.ok) return fail("invalid_request", "no image");
 
   let image = sent.value;
   if (ctx.shrinker) {

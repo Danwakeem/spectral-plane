@@ -46,3 +46,10 @@ export const LOOK_WORDS =
   "height=\"…\"> (give width and height). Pictures from other sites are blocked: use add_image, inline SVG, or the chart blocks. Otherwise use what loads: inline SVG (charts, diagrams, " +
   "timelines, icons, an illustrated header), CSS shapes and gradients, and small data: images. Where the content has " +
   "numbers, rankings, dates or steps, draw a chart or diagram. Do not leave a page as text cards alone.";
+
+/**
+ * Added to the words only for a caller for whom fetching a picture by its address is on (`spectral-image-fetch`,
+ * T-0088): with the flag off the words do not promise it.
+ */
+export const LOOK_WORDS_FETCH =
+  "\nA picture from the web can be added by its address: add_image with imageUrl, instead of the file's bytes.";

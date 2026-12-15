@@ -7,6 +7,7 @@ import {
   getArtifact,
   listArtifacts,
   LOOK_WORDS,
+  LOOK_WORDS_FETCH,
   publishArtifact,
   putBackArtifact,
   readArtifact,
@@ -20,11 +21,11 @@ import {
 import { logEvent } from "@spectral/core/log";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { context, MAX_BODY_BYTES, readBody } from "./context";
+import { context, MAX_BODY_BYTES, principalOf, readBody } from "./context";
 import { AMBIGUOUS_RECEIPT, isUnambiguousJson } from "./strict-json";
 import type { Env } from "./env";
 import { revise } from "./revise";
-import { addImage } from "./images";
+import { addImage, imageFetchEnabled } from "./images";
 import { changeState } from "./state";
 import { registerWait } from "./wait";
 
@@ -34,17 +35,17 @@ import { registerWait } from "./wait";
 const advertised = (
   fields: Record<string, string | { type?: "integer"; description: string }>,
   required: string[] = Object.keys(fields),
+  /** Keys that are not named still reach the capability, which then answers them in its own words. */
+  loose = false,
 ) =>
-  z
-    .object(
-      Object.fromEntries(
-        Object.entries(fields).map(([name, field]) => [
-          name,
-          z.unknown().optional().meta(typeof field === "string" ? { type: "string", description: field } : field),
-        ]),
-      ),
-    )
-    .meta({ required });
+  (loose ? z.looseObject : z.object)(
+    Object.fromEntries(
+      Object.entries(fields).map(([name, field]) => [
+        name,
+        z.unknown().optional().meta(typeof field === "string" ? { type: "string", description: field } : field),
+      ]),
+    ),
+  ).meta({ required });
 
 function toolResult<T extends object>(result: Result<T>) {
   const body: object = result.ok ? result.value : { error: result.error };
@@ -55,12 +56,12 @@ function toolResult<T extends object>(result: Result<T>) {
   };
 }
 
-function server(request: Request, env: Env, raw: Request): McpServer {
+function server(request: Request, env: Env, raw: Request, fetchByAddress: boolean): McpServer {
   // Listed so that a client which offers tasks only to servers that name the extension will offer them here.
   const mcp = new McpServer(
     { name: "spectral-api", version: "0.1.0" },
     // The instructions reach the agent when it connects, before it writes a page (R-0013 section 3).
-    { capabilities: { extensions: { "io.modelcontextprotocol/tasks": {} } }, instructions: LOOK_WORDS },
+    { capabilities: { extensions: { "io.modelcontextprotocol/tasks": {} } }, instructions: LOOK_WORDS + (fetchByAddress ? LOOK_WORDS_FETCH : "") },
   );
   // Read once: a batch may hold several put-backs, and a body can be read only once.
   let rawText: Promise<string | null> | undefined;
@@ -161,11 +162,23 @@ function server(request: Request, env: Env, raw: Request): McpServer {
       "them. Every call adds a new picture, at a new address; removing the <img> does not remove the picture, " +
       "which stays at its address until the page is taken down. A picture that could not be made smaller is " +
       "stored as sent, location data included, and only up to 500,000 bytes: do not use a photo with location " +
-      "data in it unless you must. At most 30 pictures on a page and 100 a day for an account.",
-    inputSchema: advertised({
-      artifactId: "The id returned by publish_artifact or get_artifact",
-      imageBase64: "The PNG or JPEG file, as padded base64",
-    }),
+      "data in it unless you must. At most 30 pictures on a page and 100 a day for an account." +
+      // Only where fetching by address is on: the words do not promise what is off.
+      (fetchByAddress
+        ? " If you cannot write the bytes, give imageUrl instead of imageBase64 (exactly one): the address of a " +
+          "PNG or JPEG that anyone can open without signing in (https, a host name, no port, no login). The service " +
+          "fetches it and treats it as if you had sent the file. At most 100 fetches a day for an account."
+        : ""),
+    inputSchema: advertised(
+      {
+        artifactId: "The id returned by publish_artifact or get_artifact",
+        imageBase64: "The PNG or JPEG file, as padded base64",
+        ...(fetchByAddress ? { imageUrl: "Instead of imageBase64: the https address of a PNG or JPEG anyone can open without signing in" } : {}),
+      },
+      ["artifactId", ...(fetchByAddress ? [] : ["imageBase64"])],
+      // With the flag off the schema does not name imageUrl, and a call that does gets the core's "not available".
+      true,
+    ),
   };
   const addPicture = async (input: unknown) => {
     const result = await addImage(input, await context(request, env), env);
@@ -348,12 +361,37 @@ function server(request: Request, env: Env, raw: Request): McpServer {
   return mcp;
 }
 
-export function handleMcp(request: Request, env: Env): Promise<Response> {
+/**
+ * Whether this call is an initialize or a tools/list, judged from the first 4,096 characters of a copy of its body:
+ * a call whose method cannot be seen there is not one, and the words then leave the offer of an address out.
+ */
+async function sendsWords(request: Request): Promise<boolean> {
+  const reader = request.method === "POST" ? request.clone().body?.getReader() : undefined;
+  if (!reader) return false;
+  const decoder = new TextDecoder();
+  let head = "";
+  try {
+    while (head.length < 4_096) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      head += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    await reader.cancel();
+  }
+  return /"method"\s*:\s*"(?:initialize|tools\/list)"/.test(head);
+}
+
+export async function handleMcp(request: Request, env: Env): Promise<Response> {
+  // Whether the words may offer a picture by its address: the flag, for this caller. Asked only when the words are
+  // sent (initialize and tools/list), so that no other call costs a flag lookup or a second key lookup.
+  const principal = env.POSTHOG_PROJECT_TOKEN && (await sendsWords(request)) ? await principalOf(request, env) : null;
+  const fetchByAddress = principal !== null && (await imageFetchEnabled(env, principal));
   // A copy for put_back_artifact alone, which must see the text the SDK parsed (see there).
   // Nothing reads it unless that tool is called, so no other request is parsed twice.
   const raw = request.clone();
   // The SDK handler sends no Access-Control-Allow-* header, as the API requires (R-0003 §1.1).
-  return createMcpHandler(() => server(request, env, raw), {
+  return createMcpHandler(() => server(request, env, raw, fetchByAddress), {
     // The SDK default (4 MiB) would refuse valid html that HTTP accepts.
     maxRequestBodySize: MAX_BODY_BYTES,
   }).fetch(request);

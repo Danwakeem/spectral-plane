@@ -651,6 +651,13 @@ check_artifact_origin() {
   check_origin "$VIEW_CONFIG" ARTIFACT_ORIGIN
 }
 
+# The API Worker fetches pictures from addresses agents give (T-0088): `global_fetch_strictly_public` makes its fetch
+# route as from the public internet (Cloudflare's compatibility-flags page), and must not be dropped.
+check_strictly_public() {
+  jq -es 'length == 1 and ((.[0].compatibility_flags // []) | index("global_fetch_strictly_public")) != null' "$1" >/dev/null 2>&1 ||
+    fail "$1" "compatibility_flags must include \"global_fetch_strictly_public\" (the Worker fetches pictures from addresses)"
+}
+
 check_workflows
 configs=0
 checked=' '
@@ -682,6 +689,7 @@ done <<<"$files"
 check_deploy_configs
 [ ! -e workers/view ] || check_view_assets
 [ ! -e workers/view ] || check_artifact_origin
+[ ! -e workers/api/wrangler.jsonc ] || check_strictly_public workers/api/wrangler.jsonc
 check_sdk_only_sources
 if [ -e "$HEADER_MODULE" ]; then
   check_header_closure
