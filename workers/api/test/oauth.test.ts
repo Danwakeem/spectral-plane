@@ -25,7 +25,7 @@ beforeEach(() => {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
     const body = JSON.parse(init!.body as string);
     return Response.json({
-      flags: Object.fromEntries(body.flag_keys_to_evaluate.map((k: string) => [k, { enabled: k === FLAG ? oauthOn : true }])),
+      flags: Object.fromEntries(body.flag_keys_to_evaluate.map((k: string) => [k, { enabled: k === FLAG ? oauthOn : k !== "spectral-profiles" }])),
       errorsWhileComputingFlags: false,
     });
   });

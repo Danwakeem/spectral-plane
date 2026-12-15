@@ -31,8 +31,8 @@ beforeEach(async () => {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
     const flag = JSON.parse((init as RequestInit).body as string).flag_keys_to_evaluate[0] as string;
     asked.push(flag);
-    // Every flag is on but the ones a test sets.
-    const answer = flags[flag] ?? true;
+    // Every flag is on but the ones a test sets, and but spectral-profiles (profiles.test.ts has that one).
+    const answer = flags[flag] ?? flag !== "spectral-profiles";
     if (answer === "down") throw new Error("no network");
     return Response.json({ flags: { [flag]: { enabled: answer } }, errorsWhileComputingFlags: false });
   });

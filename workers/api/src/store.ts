@@ -602,6 +602,7 @@ export function artifactStore(env: Env): ArtifactStore {
       const row = await env.DB.prepare(
         `SELECT a.id AS accountId,
                 (SELECT display_name FROM identities WHERE account_id = a.id ORDER BY created_at, provider, subject LIMIT 1) AS name,
+                a.display_name AS displayName,
                 EXISTS (SELECT 1 FROM identities WHERE account_id = a.id AND provider = ?3 AND subject = ?4) AS house,
                 v.provider AS via, v.created_at AS viaAt, a.email_joined_at AS joinedAt
            FROM sessions s JOIN accounts a ON a.id = s.account_id
@@ -610,8 +611,25 @@ export function artifactStore(env: Env): ArtifactStore {
             AND EXISTS (SELECT 1 FROM identities WHERE account_id = a.id)`,
       )
         .bind(fingerprint, at, houseIdentity?.provider ?? null, houseIdentity?.subject ?? null)
-        .first<{ accountId: string; name: string; house: number; via: string | null; viaAt: string | null; joinedAt: string | null }>();
-      return row ? { accountId: row.accountId, name: row.name, house: row.house === 1, via: row.via, viaAt: row.viaAt, joinedAt: row.joinedAt } : null;
+        .first<{ accountId: string; name: string; displayName: string | null; house: number; via: string | null; viaAt: string | null; joinedAt: string | null }>();
+      return row ? { accountId: row.accountId, name: row.name, displayName: row.displayName, house: row.house === 1, via: row.via, viaAt: row.viaAt, joinedAt: row.joinedAt } : null;
+    },
+
+    async displayNames(accountIds) {
+      const found = new Map<string, string | null>();
+      // At most 50 ids a statement: D1 allows 100 bound values, and a list has a handful of distinct authors.
+      for (let i = 0; i < accountIds.length; i += 50) {
+        const chunk = accountIds.slice(i, i + 50);
+        const { results } = await env.DB.prepare(`SELECT id, display_name AS name FROM accounts WHERE id IN (${chunk.map(() => "?").join(",")})`)
+          .bind(...chunk)
+          .all<{ id: string; name: string | null }>();
+        for (const row of results) found.set(row.id, row.name);
+      }
+      return found;
+    },
+
+    async setDisplayName(accountId, name, at) {
+      await env.DB.prepare("UPDATE accounts SET display_name = ?2, profile_updated_at = ?3 WHERE id = ?1").bind(accountId, name, at).run();
     },
 
     async listWays(accountId, houseIdentity) {

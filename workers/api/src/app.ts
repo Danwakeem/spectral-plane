@@ -44,8 +44,9 @@ import { GITHUB_MARK, GOOGLE_G, icon, type IconName } from "./icons";
 import { agentGrants, authorizationServer } from "./oauth";
 import { providerFor, type SignInProvider } from "./providers";
 import { STYLE } from "./app-style";
-import { account, dismissRequest, finishAddWay, landingNotice, LINK, matchingRequest, noLink, removeRequest, startAdd, wayNotices } from "./account";
+import { account, dismissRequest, profileNameRequest, finishAddWay, landingNotice, LINK, matchingRequest, noLink, removeRequest, startAdd, wayNotices } from "./account";
 import { artifactStore } from "./store";
+import { withProfiles } from "./profile";
 
 export const SESSION = "__Host-session";
 export const STATE = "__Host-oauth-state";
@@ -133,7 +134,7 @@ export async function sessionOf(request: Request, env: Env): Promise<Session | n
   const token = cookieOf(request, SESSION);
   if (token === null) return null;
   const session = await readSession({ token }, context(env));
-  return session.ok ? session.value : null;
+  return session.ok ? await withProfiles(session.value, env) : null;
 }
 
 export const randomHex = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -221,7 +222,7 @@ export function top(session: Session, current: "pages" | "keys" | "account"): st
   const link = (id: "pages" | "keys" | "account", href: string, label: string) => `<a href="${href}"${current === id ? ` aria-current="page"` : ""}>${label}</a>`;
   return `<div class="top">
 <nav><strong class="brand">Spectral Plane</strong> ${link("pages", "/pages", "Your pages")} ${link("keys", "/keys", "Keys")} ${link("account", "/account", "Account")}</nav>
-<div class="who note"><span>Signed in as <strong>${esc(session.name)}</strong></span>
+<div class="who note"><span>Signed in as <strong>${esc(session.displayName ?? session.name)}</strong></span>
 <form method="post" action="/auth/sign-out"><input type="hidden" name="csrf" value="${esc(session.csrf)}"><button type="submit" class="ghost sm">${icon("log-out")}Sign out</button></form></div>
 </div>`;
 }
@@ -408,7 +409,7 @@ async function makeKey(request: Request, env: Env): Promise<Response> {
   }
   if (!session.ok) return refusedPage();
   // The key is in this body and nowhere else: not a redirect, not a cookie, not a log line. The page is no-store.
-  return shownKey(String(form.get("name")), made.value.key, session.value, env);
+  return shownKey(String(form.get("name")), made.value.key, await withProfiles(session.value, env), env);
 }
 
 async function revokeKey(request: Request, env: Env): Promise<Response> {
@@ -432,7 +433,7 @@ async function revokeAgent(request: Request, env: Env): Promise<Response> {
 }
 
 export const notSetUp = () => html("Sign-in is not set up", "<h1>Sign-in is not set up</h1>\n<p>Sign-in is not set up on this service yet.</p>", 503);
-const notFound = () => html("Not found", "<h1>Not found</h1>\n<p>There is nothing at this address.</p>", 404);
+export const notFound = () => html("Not found", "<h1>Not found</h1>\n<p>There is nothing at this address.</p>", 404);
 
 /** The nonce of a sign-in: derived from the state cookie's value, so that it is bound to this browser and needs no cookie of its own. */
 export const nonceOf = (state: string) => sha256Hex(`nonce:${state}`);
@@ -759,6 +760,8 @@ export async function handleApp(request: Request, env: Env): Promise<Response> {
     if (route === "POST /account/remove") return await removeRequest(request, env);
     if (route === "POST /account/matching") return await matchingRequest(request, env);
     if (route === "POST /account/dismiss") return await dismissRequest(request, env);
+    // R-0017: the display name, only while the flag is on for this person; off, this is an unknown route (decided in the handler, which knows who asked).
+    if (route === "POST /account/profile/name") return await profileNameRequest(request, env);
     if (route === "POST /keys") return await makeKey(request, env);
     if (route === "POST /keys/revoke") return await revokeKey(request, env);
     // R-0011: revoking an allowed agent exists only while the flag is on; off, this is an unknown route.

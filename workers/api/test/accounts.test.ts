@@ -19,7 +19,7 @@ beforeEach(() => {
     const body = JSON.parse(init!.body as string);
     asked.push(body);
     return Response.json({
-      flags: Object.fromEntries(body.flag_keys_to_evaluate.map((k: string) => [k, { enabled: true }])),
+      flags: Object.fromEntries(body.flag_keys_to_evaluate.map((k: string) => [k, { enabled: k !== "spectral-profiles" }])),
       errorsWhileComputingFlags: false,
     });
   });

@@ -34,7 +34,7 @@ export type LogEvent = "publish" | "revise" | "take_down" | "put_back" | "image"
 /** Where a failure was caught. Chosen by the call site, never read from the error. */
 export type ErrorClass = "api_request" | "view_request" | "view_resolve";
 /** Every flag the code reads, so that a flag's name can be logged. */
-export type FlagKey = "spectral-revise" | "spectral-preview-images" | "spectral-state" | "spectral-wait" | "spectral-oauth-connectors" | "spectral-image-shrink" | "spectral-image-fetch" | "spectral-chat-preview" | "spectral-comments" | "sign-in-google" | "sign-in-email-join";
+export type FlagKey = "spectral-revise" | "spectral-preview-images" | "spectral-state" | "spectral-wait" | "spectral-oauth-connectors" | "spectral-image-shrink" | "spectral-image-fetch" | "spectral-chat-preview" | "spectral-comments" | "spectral-profiles" | "sign-in-google" | "sign-in-email-join";
 /** Why PostHog gave no complete answer. */
 export type FlagFailure = "timeout" | "network" | "status" | "quota" | "errors" | "malformed" | "missing";
 
@@ -60,7 +60,7 @@ export function writeRecord(record: unknown): void {
     if (
       flag !== "spectral-revise" && flag !== "spectral-preview-images" && flag !== "spectral-state" &&
       flag !== "spectral-oauth-connectors" && flag !== "spectral-image-shrink" && flag !== "spectral-image-fetch" &&
-      flag !== "spectral-chat-preview" && flag !== "spectral-comments" &&
+      flag !== "spectral-chat-preview" && flag !== "spectral-comments" && flag !== "spectral-profiles" &&
       flag !== "sign-in-google" && flag !== "sign-in-email-join"
     ) return;
     if (

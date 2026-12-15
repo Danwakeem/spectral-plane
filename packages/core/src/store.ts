@@ -473,6 +473,8 @@ export interface ArtifactStore {
   ): Promise<{
     accountId: string;
     name: string;
+    /** The account's display name (R-0017), null if it has none. */
+    displayName: string | null;
     house: boolean;
     /**
      * The provider of the way this session came in by, only while that very identity (provider and subject, recorded on the
@@ -484,6 +486,10 @@ export interface ArtifactStore {
     /** When the account recorded that a way was added because its address matched (T-0094): null if none ever was. */
     joinedAt: string | null;
   } | null>;
+  /** The display name of each account, null for one that has none or does not exist. Asked once for every distinct author of a list (R-0017 §5.3). */
+  displayNames(accountIds: string[]): Promise<Map<string, string | null>>;
+  /** Sets the account's display name (null clears it) and the time the profile changed. The core has checked the name and the session. */
+  setDisplayName(accountId: string, name: string | null, at: string): Promise<void>;
   /** Deletes the session. Deleting one that is gone is fine. */
   deleteSession(fingerprint: string): Promise<void>;
 

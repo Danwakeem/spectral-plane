@@ -11,7 +11,6 @@ import {
   readArtifact,
   readState,
   takeDownArtifact,
-  whoami,
   type CapabilityError,
   type ErrorCode,
   type Result,
@@ -25,6 +24,7 @@ import { addImage } from "./images";
 import { changeState } from "./state";
 import { previewPage } from "./preview";
 import { leaveComment, readComments, resolveComment } from "./comments";
+import { whoamiAnswer } from "./profile";
 
 const STATUS: Record<ErrorCode, number> = {
   invalid_request: 400,
@@ -75,7 +75,7 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
   }
 
   // Never behind a flag: the key migration needs it (R-0009 §6).
-  if (route === "GET /v1/whoami") return respond(whoami(await context(request, env)));
+  if (route === "GET /v1/whoami") return respond(await whoamiAnswer(request, env));
 
   if (route === "GET /v1/artifacts") {
     const { searchParams } = new URL(request.url);

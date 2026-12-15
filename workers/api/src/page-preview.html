@@ -140,6 +140,8 @@
   .thread.current { border-color: var(--ring); box-shadow: 0 0 0 2px var(--ring); }
   .comment { display: flex; flex-direction: column; gap: 0.25rem; }
   .who { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; font-size: 0.875rem; line-height: 1.25rem; font-weight: 500; }
+  .avatar { display: inline-flex; align-items: center; justify-content: center; width: 1.5rem; height: 1.5rem; flex: none; border-radius: 9999px; background: color-mix(in srgb, var(--hue) 28%, var(--card)); color: var(--foreground); font-size: 0.6875rem; line-height: 1; font-weight: 600; }
+  .avatar.c0 { --hue: #2563eb; } .avatar.c1 { --hue: #16a34a; } .avatar.c2 { --hue: #d97706; } .avatar.c3 { --hue: #db2777; } .avatar.c4 { --hue: #7c3aed; } .avatar.c5 { --hue: #0d9488; }
   .comment .note { margin: 0; color: var(--card-foreground); white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: isolate; }
   .reply { display: flex; flex-direction: column; gap: 0.5rem; }
 </style>
@@ -944,12 +946,34 @@ function writer(comment) {
   who.className = "who";
   const kind = Object.hasOwn(KINDS, comment.via) ? KINDS[comment.via] : "Agent";
   const name = document.createElement("span");
-  name.textContent = typeof comment.viaName === "string" && comment.viaName !== "" ? comment.viaName : kind;
+  const author = comment.author;
+  if (author && typeof author === "object" && author.kind === "agent" && typeof author.name === "string") {
+    // An agent: the bot icon, its own name, and for whom it wrote. Text only; both names are someone's claim.
+    name.textContent = typeof author.for === "string" && author.for !== "" ? author.name + ", for " + author.for : author.name;
+    who.append(icon("bot"), name);
+  } else if (author && typeof author === "object" && author.kind === "person") {
+    // A person: an initials mark (letters as text, its colour class chosen here from six) and their name, or "You".
+    const shown = typeof author.name === "string" && author.name !== "" ? author.name : "You";
+    name.textContent = shown;
+    who.append(initialsMark(shown), name);
+  } else {
+    name.textContent = typeof comment.viaName === "string" && comment.viaName !== "" ? comment.viaName : kind;
+    who.append(name);
+  }
   const badge = document.createElement("span");
   badge.className = "badge outline";
   badge.textContent = kind;
-  who.append(name, badge);
+  who.append(badge);
   return who;
+}
+function initialsMark(name) {
+  const words = name.split(/\s+/).filter((w) => w !== "");
+  const first = (w) => Array.from(w)[0] || "";
+  const mark = document.createElement("span");
+  mark.className = "avatar c" + (Array.from(name).reduce((n, c) => (n * 31 + c.codePointAt(0)) % 6, 0));
+  mark.textContent = (first(words[0] || "") + (words.length > 1 ? first(words[words.length - 1]) : "")).toUpperCase();
+  mark.setAttribute("aria-hidden", "true");
+  return mark;
 }
 
 function renderThreads() {

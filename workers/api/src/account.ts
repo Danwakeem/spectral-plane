@@ -15,6 +15,7 @@ import {
   otherAccountWords,
   removeWay,
   same,
+  setDisplayName,
   setMatching,
   startAddWay,
   type MyWay,
@@ -36,6 +37,7 @@ import {
   nonceOf,
   noSession,
   noState,
+  notFound,
   personContext,
   randomHex,
   redirect,
@@ -48,6 +50,7 @@ import {
 import type { Env } from "./env";
 import { icon, type IconName } from "./icons";
 import { isGuestFlagEnabled } from "./flags";
+import { profilesOn } from "./profile";
 import { agentGrants } from "./oauth";
 import { providers, type SignInProvider } from "./providers";
 
@@ -105,6 +108,10 @@ function resultWords(done: string, label: string | null, id: string | null): { t
       return { text: "New sign-ins that have your verified address will not be added to this account.", error: false };
     case "dismissed":
       return { text: "The notice was dismissed.", error: false };
+    case "name-saved":
+      return { text: "Your name was saved. Comments and the top of each page now use it.", error: false };
+    case "name-cleared":
+      return { text: "Your name was removed. The app shows the name you signed in with again, and comments say \"You\".", error: false };
     default:
       return null;
   }
@@ -186,7 +193,25 @@ export async function landingNotice(token: string, session: Session, env: Env, q
   return out;
 }
 
-export async function account(request: Request, session: Session, token: string, env: Env): Promise<Response> {
+/**
+ * The card "Your profile" (R-0017 §2.3, T-0100): the display name, and only while profiles are on for this person. With none
+ * chosen the field holds the name they signed in with, as a suggestion that Save turns into a choice. Every value is escaped.
+ */
+function profileCard(session: Session, shown: string, error: string | null): string {
+  const set = session.displayName !== null;
+  const note = set
+    ? "This is what comments and the top of each page call you. Agents that read your comments see it as text. Empty the field and Save to remove it."
+    : `You have not chosen a name. Until you do, the top of each page shows the name you signed in with, and comments say "You". The field holds that name as a suggestion: Save to use it, or type another.`;
+  return `<h2>Your profile</h2>
+<form method="post" action="/account/profile/name" class="make">
+<input type="hidden" name="csrf" value="${esc(session.csrf)}">
+${error !== null ? `${alert("error", esc(error))}\n` : ""}<label>Display name <input type="text" name="name" value="${esc(shown)}" autocomplete="nickname"></label>
+<button type="submit">Save</button>
+</form>
+<p class="note">${note}</p>`;
+}
+
+export async function account(request: Request, session: Session, token: string, env: Env, refused: { error: string; submitted: string } | null = null): Promise<Response> {
   const query = new URL(request.url).searchParams;
   const done = query.get("done");
   const result = done !== null ? resultWords(done, labelOf(query.get("p")), query.get("p")) : null;
@@ -195,13 +220,14 @@ export async function account(request: Request, session: Session, token: string,
   const free = await addable(env, mine.ways.map((w) => w.provider));
   const adds = free.map((p) => actionForm(session, `/account/add/${p.id}`, `Add ${p.label}`, "outline", {}, "plus")).join("\n");
   const notices = await wayNotices(token, session, env);
+  const profile = (await profilesOn(env, { label: `user:${session.accountId}` })) ? `${profileCard(session, refused?.submitted ?? session.displayName ?? session.name, refused?.error ?? null)}\n` : "";
   return html(
     "Account",
     `${top(session, "account")}
 <h1>Account</h1>
 <p>The ways you sign in. Each one opens this same account, with the same pages, keys and agents.</p>
 ${result ? `${alert(result.error ? "error" : "ok", esc(result.text))}\n` : ""}${notices}
-<h2>Ways to sign in</h2>
+${profile}<h2>Ways to sign in</h2>
 <div class="list">\n${mine.ways.map((w) => wayRow(w, session)).join("\n")}\n</div>
 <h2>Add a way</h2>
 ${free.length === 0 ? `<p class="note">There is no other way to add right now.</p>` : `<p>You will be sent to the provider to sign in, then brought back here.</p>\n<div class="actions">\n${adds}\n</div>`}
@@ -210,11 +236,33 @@ ${free.length === 0 ? `<p class="note">There is no other way to add right now.</
       mine.matchingLocked ? " A way that was added like this was removed, so this stays off and cannot be turned on again." : " Removing a way that was added like this turns it off for good."
     }</p>
 ${mine.matchingLocked ? "" : `<div class="actions">${actionForm(session, "/account/matching", mine.matching ? "Turn off" : "Turn on", "outline sm", { on: mine.matching ? "0" : "1" })}</div>`}`,
-    200,
+    refused === null ? 200 : 400,
     [],
     SAME_ORIGIN_POSTS,
     "medium",
   );
+}
+
+/**
+ * Saves the display name (R-0017 §2.4). The same checks as the page's other forms: the session cookie, the form token, the exact
+ * Origin. While profiles are off for this person the route answers as one that does not exist. A name that breaks a rule shows the
+ * Account page again with the core's words and what was typed, and nothing is saved.
+ */
+export async function profileNameRequest(request: Request, env: Env): Promise<Response> {
+  const token = cookieOf(request, SESSION);
+  if (token === null) return refusedPage();
+  const session = await sessionOf(request, env);
+  if (session === null) return refusedPage();
+  if (!(await profilesOn(env, { label: `user:${session.accountId}` }))) return notFound();
+  const form = await formOf(request, env);
+  if (form === null) return refusedPage();
+  const submitted = form.get("name") ?? "";
+  const set = await setDisplayName({ token, csrf: form.get("csrf"), name: submitted }, personContext(env));
+  if (!set.ok) {
+    if (set.error.code !== "invalid_request") return refusedPage();
+    return account(request, session, token, env, { error: `Nothing was saved: ${set.error.message}`, submitted });
+  }
+  return redirect(`/account?done=${set.value.name === null ? "name-cleared" : "name-saved"}`);
 }
 
 /** Step 2 of R-0012 §4: the form post that sets the state cookie and the binding cookie and sends the person to the provider. */

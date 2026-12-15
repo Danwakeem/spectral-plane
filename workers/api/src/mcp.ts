@@ -16,7 +16,6 @@ import {
   SHARE_METADATA_EXAMPLE,
   STATE_PAGE_EXAMPLE,
   takeDownArtifact,
-  whoami,
   type Result,
 } from "@spectral/core";
 import { logEvent } from "@spectral/core/log";
@@ -29,6 +28,7 @@ import { revise } from "./revise";
 import { addImage, imageFetchEnabled } from "./images";
 import { changeState } from "./state";
 import { registerWait } from "./wait";
+import { whoamiAnswer } from "./profile";
 import { MODEL_ONLY, PAGE_PREVIEW_URI, previewPage, showPage } from "./preview";
 import {
   ADD_COMMENT_DESCRIPTION,
@@ -398,7 +398,7 @@ function server(request: Request, env: Env, raw: Request, fetchByAddress: boolea
         "account-key or oauth (label user:<account id>), the way the caller was found. Reveals nothing else.",
       inputSchema: advertised({}),
     },
-    async () => toolResult(whoami(await context(request, env))),
+    async () => toolResult(await whoamiAnswer(request, env)),
   );
   // The first name of add_image, for a client that learned it. Listed last; the same description and the same code.
   mcp.registerTool("add_preview_image", { ...imageTool, description: `The first name of add_image; the same. ${imageTool.description}` }, addPicture);
