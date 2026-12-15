@@ -130,6 +130,7 @@
   #compose, .thread { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; margin: 0.75rem 0; padding: 1rem; background: var(--card); color: var(--card-foreground); border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: 0 1px 2px rgb(0 0 0 / 0.05); }
   #compose p, #compose div, .thread p, .thread div { margin: 0; }
   .field-label { font-size: 0.875rem; line-height: 1rem; font-weight: 500; }
+  .badge.changed { border-style: dashed; border-color: var(--ring); color: var(--muted-foreground); }
   .as-recorded { color: var(--muted-foreground); font-size: 0.75rem; line-height: 1rem; }
   #snapshot, .snap { padding: 0.5rem 0.75rem; background: var(--muted); border: 1px solid var(--border); border-radius: var(--radius-lg); font-size: 0.875rem; line-height: 1.25rem; unicode-bidi: isolate; white-space: pre-wrap; overflow-wrap: anywhere; }
   textarea { display: block; width: 100%; min-height: 5rem; padding: 0.5rem 0.75rem; border: 1px solid var(--field); border-radius: var(--radius-md); background: transparent; color: var(--foreground); font: 400 0.875rem/1.25rem var(--font); resize: vertical; }
@@ -479,6 +480,7 @@ function frameScript(sources) {
     let shown = [];         // { n, el, fx, fy, node }
     let flash = null;       // { el, node }
     const STYLE = ".b{position:absolute;box-sizing:border-box;min-width:22px;height:22px;margin:0;padding:0 5px;border:2px solid #fff;border-radius:11px;background:#2a7de1;color:#fff;font:700 12px/18px system-ui,sans-serif;text-align:center;transform:translate(-50%,-50%);cursor:pointer;box-shadow:0 1px 4px rgb(0 0 0 / .5)}" +
+      ".b.changed{background:#737373;border-style:solid}" +
       ".b.resolved{background:#fff;color:#1f5fb3;border:2px dashed #2a7de1;box-shadow:0 1px 3px rgb(0 0 0 / .3)}" +
       ".b.current{box-shadow:0 0 0 3px rgb(42 125 225 / .55),0 1px 4px rgb(0 0 0 / .5)}.b:focus-visible{outline:2px solid #1f5fb3;outline-offset:2px}" +
       "@keyframes speck-flash{from{opacity:1}to{opacity:0}}" +
@@ -559,7 +561,7 @@ function frameScript(sources) {
         used.add(item.n);
         const node = document.createElement("button");
         node.type = "button";
-        node.className = "b" + (item.resolved === true ? " resolved" : "") + (item.n === current ? " current" : "");
+        node.className = "b" + (item.resolved === true ? " resolved" : "") + (item.changed === true ? " changed" : "") + (item.n === current ? " current" : "");
         node.dataset.n = String(item.n);
         node.setAttribute("aria-label", "Comment " + item.n);
         node.textContent = String(item.n);
@@ -629,6 +631,7 @@ let people = new Map(); // author key -> { picture }: from preview_page's `peopl
 let picking = false;
 let picked = null;      // { el (a part of stored.doc, or null for the whole page), at }
 let places = new Map(); // thread number -> its part in stored.doc, or null (not on this version); only pinned threads are here
+let changed = new Set(); // the numbers of the threads found only by their place, their text having changed (T-0105)
 let drawn = new Set();  // the numbers of the bubbles last sent to the frame: the only ones a press is believed for
 let current = null;     // the number of the thread chosen in the list or by a bubble
 let live = false;       // whether the frame in view was last told to draw bubbles (a new page has none)
@@ -826,6 +829,63 @@ function finderOf(doc) {
       }
       // Layer 3, the text with its context.
       return byText(anchor);
+    },
+    // The last step (T-0105), tried only where `find` has no sure match: the part stands where it stood and only its text changed
+    // (a person asked for that very text to change). The stored path names exactly one element of the stored tag; no part of the page
+    // has the stored fingerprint any more (if one did, the content moved or was duplicated, and the layers above follow or refuse it);
+    // and the text on both sides of the part is still what it was written beside, which is what refuses an insertion before it, the
+    // part deleted with its neighbour slid into its place, and a reordered row. A side can be checked only against
+    // what the anchor stored: the prefix, the suffix (when the stored quote is the part's whole text; a quote cut at one of the caps
+    // of FITS may have stopped inside it, and then the suffix lies inside the old text), and the stored place when the part began the
+    // page. For a cut quote there is no suffix to check, so the part's new text must also share words with the quote (see below).
+    // With no side to check at all the answer is no.
+    sameSpot(anchor) {
+      if (!anchor || typeof anchor !== "object" || typeof anchor.tag !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(anchor.tag)) return null;
+      const tag = anchor.tag;
+      const path = anchor.path;
+      const t = anchor.text;
+      if (typeof anchor.look !== "string" || !t || typeof t.quote !== "string" || t.quote === "" || typeof t.prefix !== "string" || typeof t.suffix !== "string") return null;
+      if (!path || typeof path !== "object" || !Array.isArray(path.steps) || path.steps.length > 32 || !(path.from === null || typeof path.from === "string")) return null;
+      if (path.from !== null && !onlyId(path.from)) return null;
+      const el = resolveExact(doc, path.from, path.steps);
+      if (!tagged(tag)(el) || withLook(tag, anchor.look).length !== 0) return null;
+      const page = text();
+      const span = page.spans.get(el);
+      if (!span || span[0] >= span[1]) return null;
+      let checks = 0;
+      if (t.prefix !== "") {
+        if (span[0] < t.prefix.length || !page.text.startsWith(t.prefix, span[0] - t.prefix.length)) return null;
+        checks++;
+      } else if (t.position === 0) {
+        if (span[0] !== 0) return null;
+        checks++;
+      }
+      const length = Array.from(t.quote).length;
+      const maybeCut = FITS.some((fit) => fit[0] === length);
+      if (!maybeCut) {
+        // The quote is the part's whole text, so the suffix is what followed it: it must follow the part now, or, if nothing
+        // followed it, the part must still end the page.
+        if (t.suffix !== "" ? !page.text.startsWith(t.suffix, span[1]) : span[1] !== page.text.length) return null;
+        checks++;
+      }
+      if (checks === 0) return null;
+      if (maybeCut) {
+        // The quote may have stopped inside the part, so there is no suffix to check. Instead the new text must be the old one
+        // rewritten: it shares at least 3 (or all, if the quote has fewer) of the distinct words of 4 or more letters (case-folded)
+        // of the quote, at least a quarter of the quote's, and at least half of its own; and no other same-tag sibling under the same
+        // parent shares as many with the quote (the real part is then probably that one, moved by an insertion).
+        const words = (text) => new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => Array.from(w).length >= 4));
+        const old = words(t.quote);
+        const shareOf = (from, to) => { let n = 0; for (const w of words(page.text.slice(from, to))) if (old.has(w)) n++; return n; };
+        const shared = shareOf(span[0], span[1]);
+        const now = words(page.text.slice(span[0], span[1])).size;
+        if (old.size === 0 || shared < Math.min(3, old.size) || shared * 4 < old.size || shared * 2 < now) return null;
+        for (let sibling = el.parentElement ? el.parentElement.firstElementChild : null; sibling; sibling = sibling.nextElementSibling) {
+          const other = sibling === el || sibling.localName !== tag ? null : page.spans.get(sibling);
+          if (other && other[0] < other[1] && shareOf(other[0], other[1]) >= shared) return null;
+        }
+      }
+      return el;
     },
   };
 }
@@ -1049,6 +1109,18 @@ function renderThreads() {
       gone.textContent = "Not on this version";
       head.append(gone);
     }
+    // Found again only by its place: the part is where the comment was left, but its text is not what the comment was written on.
+    if (changed.has(thread.number)) {
+      const edited = document.createElement("span");
+      edited.className = "badge outline changed";
+      edited.dataset.changed = "";
+      edited.setAttribute("role", "note");
+      const sentence = "This part is in the same place as when the comment was written, but its text is not what the comment was written on. The recorded text below is.";
+      edited.title = sentence;
+      edited.setAttribute("aria-label", "Text changed since. " + sentence);
+      edited.textContent = "Text changed since";
+      head.append(edited);
+    }
     box.append(head);
     const snap = document.createElement("div");
     snap.className = "snap";
@@ -1095,8 +1167,17 @@ function renderThreads() {
 // layers of finderOf; the frame is sent only paths, places in the part's box, numbers and a resolved flag, and draws the bubbles.
 function placeThreads() {
   places = new Map();
+  changed = new Set();
   if (!stored) return;
-  for (const thread of threads) if (thread.anchor) places.set(thread.number, stored.finder.find(thread.anchor));
+  for (const thread of threads) {
+    if (!thread.anchor) continue;
+    let el = stored.finder.find(thread.anchor);
+    if (!el) {
+      el = stored.finder.sameSpot(thread.anchor);
+      if (el) changed.add(thread.number);
+    }
+    places.set(thread.number, el);
+  }
 }
 const fractionOf = (v) => (typeof v === "number" && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.5);
 function sendBubbles() {
@@ -1109,7 +1190,7 @@ function sendBubbles() {
       const path = pathOf(stored.doc, el);
       if (!path) continue;
       const at = thread.anchor.at && typeof thread.anchor.at === "object" ? thread.anchor.at : {};
-      items.push({ n: thread.number, from: path.from, steps: path.steps, fx: fractionOf(at.fx), fy: fractionOf(at.fy), resolved: thread.resolved === true });
+      items.push({ n: thread.number, from: path.from, steps: path.steps, fx: fractionOf(at.fx), fy: fractionOf(at.fy), resolved: thread.resolved === true, changed: changed.has(thread.number) });
       drawn.add(thread.number);
     }
   }

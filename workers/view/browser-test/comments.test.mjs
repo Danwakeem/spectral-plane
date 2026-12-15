@@ -196,7 +196,7 @@ const bubblesIn = (shown) =>
     if (!host) return [];
     return [...host.shadowRoot.querySelectorAll("[data-n]")].filter((b) => b.style.display !== "none").map((b) => {
       const r = b.getBoundingClientRect();
-      return { n: Number(b.dataset.n), resolved: b.classList.contains("resolved"), current: b.classList.contains("current"), x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      return { n: Number(b.dataset.n), resolved: b.classList.contains("resolved"), changed: b.classList.contains("changed"), current: b.classList.contains("current"), x: r.left + r.width / 2, y: r.top + r.height / 2 };
     });
   });
 const boxOf = (shown, selector) =>
@@ -235,7 +235,7 @@ const sketchRevisions = [
   ["the commented row deleted", sketchV1({ owners: sketchParts.owners(4, -1) })],
   ["a row added above the commented one", sketchV1({ owners: sketchParts.owners(6, 3) })],
   ["row 1 deleted and a row added at the end", sketchV1({ owners: sketchParts.owners(5, 1) })],
-  ["the risk sentence rewritten", sketchV1({ risks: `<section ID="risks"><h2>Risks</h2><p>Hiring is on track.</p><img ID="team-photo" ${TRUTH}="photo" src="/i/abc" alt="The team" width="80" height="40"></section>` })],
+  ["the risk sentence rewritten", sketchV1({ risks: `<section ID="risks"><h2>Risks</h2><p ${TRUTH}="risk">Hiring is on track.</p><img ID="team-photo" ${TRUTH}="photo" src="/i/abc" alt="The team" width="80" height="40"></section>` })],
   ["the photo replaced by another picture", sketchV1({ risks: sketchParts.risks().replace('src="/i/abc" alt="The team"', 'src="/i/xyz" alt="Office plan"').replace(` ${TRUTH}="photo"`, "") })],
   ["id summary reused on the risks section", sketchV1().replace(' ID="summary"', "").replace('ID="risks"', 'ID="summary"')],
 ];
@@ -244,10 +244,15 @@ const sketchComments = [["summary", "summary"], ["chart", "chart"], ["row", "row
 // still there, W the part the sketch calls wrong (a row of identical twins, a picture replaced under the same id: both stated in
 // R-0016 §4.4). Two differ from the sketch's own output by T-0093 correction 1: with ids, the summary follows its content when its id
 // is put on another section (the sketch's layer 1 trusted the id).
+// Two answers changed by T-0105 (the founder's case, a part whose text was rewritten where it stood now stays, marked "Text changed
+// since"): the risk sentence rewritten (col 9, was O: the revised paragraph now carries the truth mark, so R), and, on the page with no
+// ids, the summary with one number edited (col 4, was F). The label is checked in CHANGED below.
 const SKETCH_ANSWERS = {
-  ids: { summary: "RRRRRRRRRRR", chart: "RRRRRRRRRRR", row: "RRRRROFWRRR", risk: "RRRRRRRRORR", photo: "RRRRRRRRRWR" },
-  plain: { summary: "RRRFRRRRRRR", chart: "RFRRRRRRRRR", row: "RRRRROFWRRR", risk: "RRFRRRRRORR", photo: "FRFRRRRRROR" },
+  ids: { summary: "RRRRRRRRRRR", chart: "RRRRRRRRRRR", row: "RRRRROFWRRR", risk: "RRRRRRRRRRR", photo: "RRRRRRRRRWR" },
+  plain: { summary: "RRRRRRRRRRR", chart: "RFRRRRRRRRR", row: "RRRRROFWRRR", risk: "RRFRRRRRRRR", photo: "FRFRRRRRROR" },
 };
+/** Which comment, in which revision, is found by its place alone and marked "Text changed since". */
+const changedIn = (ids, revision, comment) => (revision === "the risk sentence rewritten" && comment === "risk") || (!ids && revision === "one number in the summary edited" && comment === "summary");
 /** What the frame shows for one comment: its bubble, if any, and whether it sits on the part the sketch marks as the truth. */
 async function verdictOf(shown, number, mark) {
   const bubbles = await bubblesIn(shown);
@@ -834,7 +839,7 @@ for (const mode of ["proxy", "direct"]) {
       for (const m of messages) {
         if (m.speckBubbles) {
           expect(Object.keys(m.speckBubbles).sort()).toEqual(["current", "items"]);
-          for (const item of m.speckBubbles.items) expect(Object.keys(item).sort()).toEqual(["from", "fx", "fy", "n", "resolved", "steps"]);
+          for (const item of m.speckBubbles.items) expect(Object.keys(item).sort()).toEqual(["changed", "from", "fx", "fy", "n", "resolved", "steps"]);
         } else expect(Object.keys(m.speckGo).sort()).toEqual(["from", "steps"]);
       }
       expect(pinned.threadId).toBe(thread.threadId);
@@ -931,12 +936,179 @@ describe("the sketch's revisions on rendered pages", () => {
           got[comment] += verdict;
           // A thread with no bubble is marked in the list, and one with a bubble is not.
           expect(await shown.view.locator(`.thread[data-thread="${i + 1}"] [data-lost]`).count(), `${name}: ${comment}`).toBe("OF".includes(verdict) ? 1 : 0);
+          expect(await shown.view.locator(`.thread[data-thread="${i + 1}"] [data-changed]`).count(), `${name}: ${comment}`).toBe(changedIn(ids, name, comment) ? 1 : 0);
         }
         await shown.page.close();
       }
       expect(got).toEqual(SKETCH_ANSWERS[kind]);
     }, 240_000);
   }
+});
+
+
+// T-0105: a comment stays on its part when only the part's text changed. Each case: version 1 with one comment pinned the way the
+// interface pins it, version 2 as the agent might write it, and what the person sees in each host shape. `TRUTH` marks, in version 2,
+// the part the comment is on (if any); R is a bubble on it, W a bubble elsewhere, O or F no bubble (thread marked "Not on this version").
+const LONG = "Rent is high and wages rise quickly this year, so the plan sets aside a larger share of the budget for both, and it asks every team to review its own costs before the end of the quarter, because last quarter's review found savings that nobody had looked for, and the finance group will report on the results to the whole company in January.";
+const SHORT_LONG = "Rent is high and wages rise, so the plan sets aside a larger share of the budget and every team reviews its own costs.";
+const UNRELATED = "Our offices will close on the last Friday of December for the holidays, and the team will be back on the second of January.";
+const page = (...parts) => `<!doctype html>${META}<body>${parts.join("")}</body>${READY}`;
+const mark = (html) => html.replace(/^<(\w+)/, `<$1 ${TRUTH}="t"`);
+const same = {
+  intro: "<p>First paragraph about the team.</p>",
+  tail: "<p>Closing words on hiring and on the plan for next year.</p>",
+};
+const SPOT_CASES = [
+  // [name, version 1 (the commented part is the one marked data-truth="c"), version 2, expected verdict, label expected]
+  ["the founder's case: a short paragraph rewritten where it stands", page("<h1>Plan</h1>", same.intro, '<p data-truth="c">Rent is high and wages rise quickly this year.</p>', same.tail), page("<h1>Plan</h1>", same.intro, mark("<p>Rent is up.</p>"), same.tail), "R", true],
+  ["the founder's case: a long paragraph (over the quote's cap) made shorter where it stands", page("<h1>Plan</h1>", same.intro, `<p data-truth="c">${LONG}</p>`, same.tail), page("<h1>Plan</h1>", same.intro, mark(`<p>${SHORT_LONG}</p>`), same.tail), "R", true],
+  ["a long paragraph replaced by words that have nothing to do with it", page("<h1>Plan</h1>", same.intro, `<p data-truth="c">${LONG}</p>`, same.tail), page("<h1>Plan</h1>", same.intro, mark(`<p>${UNRELATED}</p>`), same.tail), "F", false],
+  ["a paragraph inserted before the commented one, which was also rewritten (short)", page("<h1>Plan</h1>", same.intro, '<p data-truth="c">Rent is high and wages rise quickly this year.</p>', same.tail), page("<h1>Plan</h1>", same.intro, "<p>A new paragraph about travel.</p>", mark("<p>Rent is up.</p>"), same.tail), "F", false],
+  ["a paragraph inserted before the commented one, which was also rewritten (long)", page("<h1>Plan</h1>", same.intro, `<p data-truth="c">${LONG}</p>`, same.tail), page("<h1>Plan</h1>", same.intro, `<p>${UNRELATED}</p>`, mark(`<p>${SHORT_LONG}</p>`), same.tail), "F", false],
+  ["a paragraph inserted before the commented one, which did not change", page("<h1>Plan</h1>", same.intro, '<p data-truth="c">Rent is high and wages rise quickly this year.</p>', same.tail), page("<h1>Plan</h1>", same.intro, "<p>A new paragraph about travel.</p>", mark("<p>Rent is high and wages rise quickly this year.</p>"), same.tail), "R", false],
+  ["the commented paragraph deleted and the next one slid into its place", page("<h1>Plan</h1>", same.intro, '<p data-truth="c">Rent is high and wages rise quickly this year.</p>', same.tail), page("<h1>Plan</h1>", same.intro, same.tail), "O", false],
+  ["the commented paragraph deleted and the next one slid into its place, the next one rewritten too", page("<h1>Plan</h1>", same.intro, '<p data-truth="c">Rent is high and wages rise quickly this year.</p>', same.tail), page("<h1>Plan</h1>", same.intro, "<p>Closing words, rewritten.</p>"), "O", false],
+  ["a list item rewritten where it stands", page("<ul><li>Alpha one</li><li data-truth=\"c\">Beta two is the second item</li><li>Gamma three</li></ul>"), page("<ul><li>Alpha one</li><li data-truth=\"t\">Beta, reworded</li><li>Gamma three</li></ul>"), "R", true],
+  ["a list item rewritten and moved down one place", page("<ul><li>Alpha one</li><li data-truth=\"c\">Beta two is the second item</li><li>Gamma three</li></ul>"), page("<ul><li>Alpha one</li><li>Gamma three</li><li data-truth=\"t\">Beta, reworded</li></ul>"), "F", false],
+  ["a table row rewritten and moved", page("<table><tr><td>Row A</td></tr><tr data-truth=\"c\"><td>Row B with figures</td></tr><tr><td>Row C</td></tr></table>"), page("<table><tr><td>Row A</td></tr><tr><td>Row C</td></tr><tr data-truth=\"t\"><td>Row B, updated</td></tr></table>"), "F", false],
+  ["a whole section replaced (same tag, same place, neighbours as they were)", page("<h1>Plan</h1>", '<section data-truth="c"><h2>Costs</h2><p>Rent is high.</p></section>', "<section><h2>Risks</h2><p>Hiring is slow.</p></section>"), page("<h1>Plan</h1>", '<section data-truth="t"><h2>Budget</h2><p>Money is plentiful.</p></section>', "<section><h2>Risks</h2><p>Hiring is slow.</p></section>"), "R", true],
+  ["the part rewritten and made another tag", page("<h1>Plan</h1>", same.intro, '<p data-truth="c">Rent is high and wages rise quickly this year.</p>', same.tail), page("<h1>Plan</h1>", same.intro, mark("<div>Rent is up.</div>"), same.tail), "F", false],
+  ["the part rewritten with a heading added just before it", page("<h1>Plan</h1>", same.intro, '<p data-truth="c">Rent is high and wages rise quickly this year.</p>', same.tail), page("<h1>Plan</h1>", same.intro, "<h2>Costs</h2>", mark("<p>Rent is up.</p>"), same.tail), "F", false],
+  ["the part had an id, the id is gone and the text is rewritten", page("<h1>Plan</h1>", same.intro, '<p id="x" data-truth="c">Rent is high and wages rise quickly this year.</p>', same.tail), page("<h1>Plan</h1>", same.intro, mark("<p>Rent is up.</p>"), same.tail), "F", false],
+  ["the part kept its id and its text was rewritten (the id layer, as before: no label)", page("<h1>Plan</h1>", same.intro, '<p id="x" data-truth="c">Rent is high and wages rise quickly this year.</p>', same.tail), page("<h1>Plan</h1>", same.intro, '<p id="x" data-truth="t">Rent is up.</p>', same.tail), "R", false],
+  ["the part rewritten under a section that has an id", page('<section id="costs"><h2>Costs</h2><p data-truth="c">Rent is high and wages rise quickly this year.</p></section>'), page('<section id="costs"><h2>Costs</h2><p data-truth="t">Rent is up.</p></section>'), "R", true],
+  ["the part rewritten and also the paragraph before it", page("<h1>Plan</h1>", same.intro, '<p data-truth="c">Rent is high and wages rise quickly this year.</p>', same.tail), page("<h1>Plan</h1>", "<p>First paragraph, rewritten.</p>", mark("<p>Rent is up.</p>"), same.tail), "F", false],
+  ["the last paragraph rewritten where it stands", page("<h1>Plan</h1>", same.intro, '<p data-truth="c">Rent is high and wages rise quickly this year.</p>'), page("<h1>Plan</h1>", same.intro, mark("<p>Rent is up.</p>")), "R", true],
+  ["the last paragraph rewritten, with a short paragraph inserted before it", page("<h1>Plan</h1>", same.intro, '<p data-truth="c">Rent is high and wages rise quickly this year.</p>'), page("<h1>Plan</h1>", same.intro, "<p>A new paragraph about travel.</p>", mark("<p>Rent is up.</p>")), "F", false],
+  ["a long commented paragraph deleted and the short next paragraph slid into its place", page("<h1>Plan</h1>", same.intro, `<p data-truth="c">${LONG}</p>`, same.tail), page("<h1>Plan</h1>", same.intro, same.tail), "O", false],
+  ["a long paragraph shortened in place, with a short paragraph about the same subject inserted above it (founder check 6)", page("<h1>Plan</h1>", same.intro, `<p data-truth="c">${LONG}</p>`, same.tail), page("<h1>Plan</h1>", same.intro, "<p>A new paragraph about the plan for this year.</p>", mark(`<p>${SHORT_LONG}</p>`), same.tail), "F", false],
+  ["a long paragraph shortened in place, with a long paragraph inserted above it that shares many words", page("<h1>Plan</h1>", same.intro, `<p data-truth="c">${LONG}</p>`, same.tail), page("<h1>Plan</h1>", same.intro, `<p>${SHORT_LONG} It matters.</p>`, mark(`<p>${SHORT_LONG}</p>`), same.tail), "F", false],
+  ["KNOWN WRONG: a short item deleted and identical items sliding into its place", page("<ul><li>Intro</li><li data-truth=\"c\">Ship it</li>", "<li>Done</li>".repeat(10), "</ul>"), page("<ul><li>Intro</li>", "<li>Done</li>".repeat(10), "</ul>"), "W", true],
+  ["KNOWN WRONG: the same with one more identical item added at the end", page("<ul><li>Intro</li><li data-truth=\"c\">Ship it</li>", "<li>Done</li>".repeat(10), "</ul>"), page("<ul><li>Intro</li>", "<li>Done</li>".repeat(11), "</ul>"), "W", true],
+];
+
+for (const mode of ["proxy", "direct"]) {
+  describe(`T-0105 in the chat app's ${mode} shape: a comment on a part whose text changed`, () => {
+    it("gives each revision its stated answer", async () => {
+      for (const [name, v1, v2, verdict, labelled] of SPOT_CASES) {
+        const artifactId = await publish(on, "spot", v1);
+        const first = await draw(mode, on, artifactId);
+        await ready(first);
+        const anchor = await anchorOf(first, `[${TRUTH}="c"]`);
+        await first.page.close();
+        await addPinned(on, artifactId, "make this better", anchor);
+        expect((await api(on, `/v1/artifacts/${artifactId}/versions`, { html: v2, baseVersion: 1 })).status, name).toBe(201);
+        const shown = await draw(mode, on, artifactId);
+        await ready(shown);
+        await bubblesOn(shown);
+        const bubble = (await bubblesIn(shown)).find((b) => b.n === 1);
+        const row = shown.view.locator('.thread[data-thread="1"]');
+        expect(await verdictOf(shown, 1, "t"), name).toBe(verdict);
+        expect(await row.locator("[data-changed]").count(), name).toBe(labelled ? 1 : 0);
+        expect(await row.locator("[data-lost]").count(), name).toBe(bubble ? 0 : 1);
+        expect(bubble?.changed ?? false, name).toBe(labelled);
+        expect(await row.locator('button:text-is("Show on page")').count(), name).toBe(bubble ? 1 : 0);
+        expect(await row.locator(".snap").textContent(), name).toBe(anchor.snapshot);
+        if (labelled) {
+          expect(await row.locator("[data-changed]").textContent(), name).toBe("Text changed since");
+          expect(await row.locator("[data-changed]").getAttribute("title"), name).toContain("its text is not what the comment was written on");
+        }
+        await shown.page.close();
+      }
+    }, 300_000);
+
+    it("draws the changed bubble differently from an exact one and a resolved one, and Show on page and Ask the agent work on it", async () => {
+      const v1 = page("<h1>Plan</h1>", same.intro, '<p data-truth="c">Rent is high and wages rise quickly this year.</p>', same.tail);
+      const artifactId = await publish(on, "spot look", v1);
+      const first = await draw(mode, on, artifactId);
+      await ready(first);
+      const changed = await anchorOf(first, `[${TRUTH}="c"]`);
+      const exact = await anchorOf(first, "p:nth-of-type(1)");
+      await first.page.close();
+      await addPinned(on, artifactId, "make this shorter", changed);
+      await addPinned(on, artifactId, "this one is fine", exact);
+      expect((await api(on, `/v1/artifacts/${artifactId}/versions`, { html: page("<h1>Plan</h1>", same.intro, mark("<p>Rent is up.</p>"), same.tail), baseVersion: 1 })).status).toBe(201);
+      const shown = await draw(mode, on, artifactId);
+      await ready(shown);
+      await bubblesOn(shown);
+      expect((await bubblesIn(shown)).map((b) => [b.n, b.changed, b.resolved])).toEqual([[1, true, false], [2, false, false]]);
+      const look = await shown.pageFrame.locator("html").evaluate(() => {
+        const host = [...document.documentElement.children].find((e) => e.shadowRoot && e.shadowRoot.querySelector("style"));
+        const style = (n) => { const s = getComputedStyle(host.shadowRoot.querySelector(`[data-n="${n}"]`)); return [s.backgroundColor, s.borderTopStyle]; };
+        return { changed: style(1), exact: style(2) };
+      });
+      expect(look.changed).not.toEqual(look.exact);
+      // "Show on page" works on it.
+      await shown.view.locator('.thread[data-thread="1"] button:text-is("Show on page")').click();
+      await shown.view.locator('.thread[data-thread="1"].current').waitFor();
+      await shown.pageFrame.locator("[data-flash]").waitFor({ state: "attached" });
+      // So does "Ask the agent", which still quotes the recorded text and names this one thread.
+      await shown.view.locator('.thread[data-thread="1"] button:text-is("Ask the agent")').click();
+      await shown.view.locator("#comment-status").filter({ hasText: /./ }).waitFor();
+      const log = await shown.log();
+      expect(log.messages).toHaveLength(1);
+      expect(log.messages[0].content[0].text).toContain("The part it is on: «Rent is high and wages rise quickly this year.»");
+      await shown.page.close();
+    });
+  });
+}
+
+for (const mode of ["proxy", "direct"]) {
+  describe(`T-0105 in the chat app's ${mode} shape: a resolved thread found by its place`, () => {
+    it("keeps the hollow dashed look of a resolved bubble", async () => {
+      const artifactId = await publish(on, "spot resolved", page("<h1>Plan</h1>", same.intro, '<p data-truth="c">Rent is high and wages rise quickly this year.</p>', same.tail));
+      const first = await draw(mode, on, artifactId);
+      await ready(first);
+      const changed = await anchorOf(first, `[${TRUTH}="c"]`);
+      const exact = await anchorOf(first, "p:nth-of-type(1)");
+      await first.page.close();
+      const one = await addPinned(on, artifactId, "make this shorter", changed);
+      const two = await addPinned(on, artifactId, "this one is fine", exact);
+      for (const thread of [one, two]) await mcp(on, "tools/call", { name: "set_comment_resolved", arguments: { artifactId, threadId: thread.threadId, resolved: true } });
+      expect((await api(on, `/v1/artifacts/${artifactId}/versions`, { html: page("<h1>Plan</h1>", same.intro, mark("<p>Rent is up.</p>"), same.tail), baseVersion: 1 })).status).toBe(201);
+      const shown = await draw(mode, on, artifactId);
+      await ready(shown);
+      await shown.view.locator("#show-resolved").check();
+      await bubblesOn(shown);
+      const styles = await shown.pageFrame.locator("html").evaluate(() => {
+        const host = [...document.documentElement.children].find((e) => e.shadowRoot && e.shadowRoot.querySelector("style"));
+        const style = (n) => { const b = host.shadowRoot.querySelector(`[data-n="${n}"]`); const s = getComputedStyle(b); return [b.classList.contains("changed"), s.backgroundColor, s.borderTopStyle, s.color]; };
+        return [style(1), style(2)];
+      });
+      expect(styles[0][0]).toBe(true);
+      expect(styles[0].slice(1)).toEqual(styles[1].slice(1));
+      expect(styles[0][2]).toBe("dashed");
+      await shown.page.close();
+    });
+  });
+}
+
+// T-0105: the screenshot of the label and the bubble (390 wide; light and dark) for the task folder. Written only when T0105_SHOTS names
+// a folder.
+describe.runIf(process.env.T0105_SHOTS)("screenshots of a changed part", () => {
+  it("takes them", async () => {
+    const dir = process.env.T0105_SHOTS;
+    const v1 = page("<h1>Plan</h1>", same.intro, '<p data-truth="c">Rent is high and wages rise quickly this year, so the budget for both is larger.</p>', same.tail);
+    const artifactId = await publish(on, "Quarterly plan", v1);
+    const probe = await draw("proxy", on, artifactId);
+    await ready(probe);
+    const changed = await anchorOf(probe, `[${TRUTH}="c"]`, { fx: 0.5, fy: 0.5 });
+    const exact = await anchorOf(probe, "p:nth-of-type(1)", { fx: 0.5, fy: 0.5 });
+    await probe.page.close();
+    await addPinned(on, artifactId, "Can you make this shorter?", changed);
+    await addPinned(on, artifactId, "Is this the right team?", exact);
+    expect((await api(on, `/v1/artifacts/${artifactId}/versions`, { html: page("<h1>Plan</h1>", same.intro, mark("<p>Rent is up.</p>"), same.tail), baseVersion: 1 })).status).toBe(201);
+    for (const colorScheme of ["light", "dark"]) {
+      const shown = await draw("proxy", on, artifactId, { viewport: { width: 390, height: 1100 }, colorScheme });
+      await ready(shown);
+      await shown.view.locator(".thread").first().waitFor();
+      await shown.page.evaluate(() => { document.querySelector("#proxy").style.height = "1050px"; });
+      await shown.page.frameLocator("#proxy").locator("#view").evaluate((el) => { el.style.height = "1030px"; }).catch(() => {});
+      await bubblesOn(shown);
+      await shown.page.locator("#proxy").screenshot({ path: `${dir}/text-changed-${colorScheme}-390.png` });
+      await shown.page.close();
+    }
+  });
 });
 
 // T-0097: the screenshots of the view (list, form, picker; light and dark; 390 and 1100 wide) for the task folder. Written only when
