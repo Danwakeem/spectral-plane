@@ -21,7 +21,7 @@ let workersFetch;
 let workersChat;
 // With `spectral-comments` on, for the comment steps.
 let workersComments;
-// With `spectral-comments` and `spectral-profiles` on, for the profiles step.
+// With `spectral-chat-preview`, `spectral-comments` and `spectral-profiles` all on, as e2e sees production, for the profiles step.
 let workersProfiles;
 
 beforeAll(async () => {
@@ -32,7 +32,7 @@ beforeAll(async () => {
   workersFetch = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => false, () => true), production: true });
   workersChat = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => false, () => false, () => true), production: true });
   workersComments = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => false, () => false, () => false, () => true), production: true });
-  workersProfiles = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => false, () => false, () => false, () => true, () => true), production: true });
+  workersProfiles = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => false, () => false, () => true, () => true, () => true), production: true });
 });
 afterAll(() => Promise.all([workers?.dispose(), workersOn?.dispose(), workersShrink?.dispose(), workersFetch?.dispose(), workersChat?.dispose(), workersComments?.dispose(), workersProfiles?.dispose()]));
 
@@ -1019,6 +1019,13 @@ describe("scripts/smoke: profiles", () => {
       "smoke: ok: profiles: save_comment: no HTTP route: no such route",
       "smoke: ok: profiles: save_comment: an empty note is refused, as add_comment refuses it",
     ]);
+    expect(output).toContain("smoke: PASS");
+    expect(code).toBe(0);
+  });
+
+  it.concurrent("passes with chat preview, comments and profiles all on, as e2e sees production (preview_page's answer stays as it was for a house key)", async () => {
+    const { code, output } = await smokeAgainst({ profilesOn: true }, { SMOKE_EXPECT_CHAT_PREVIEW: "1", SMOKE_EXPECT_COMMENTS: "1", SMOKE_EXPECT_PROFILES: "1" });
+    expect(output).toContain("smoke: ok: chat preview: preview_page: the page's html, its version, the viewer's policy, and a short text");
     expect(output).toContain("smoke: PASS");
     expect(code).toBe(0);
   });

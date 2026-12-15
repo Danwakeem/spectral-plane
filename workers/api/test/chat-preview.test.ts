@@ -191,8 +191,6 @@ describe("preview_page and GET /v1/artifacts/{id}/preview (criterion 2)", () => 
       title: "bytes",
       version: 1,
       html: `<!doctype html>${text}`,
-      // Every flag is on here, so the interface is told its Save may call save_comment (T-0101).
-      saveComment: true,
       // The viewer's own policy for https://speck.page, less `sandbox` and `frame-ancestors`.
       policy:
         "default-src 'none'; script-src 'unsafe-inline' https://speck.page/_sdk/; style-src 'unsafe-inline' https://speck.page/_sdk/; " +

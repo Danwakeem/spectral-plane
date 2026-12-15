@@ -33,7 +33,8 @@ export async function previewPage(input: unknown, request: Request, env: Env): P
   const ctx = await context(request, env);
   if (await off(env, ctx)) return switchedOff();
   const result = await previewArtifact(input, ctx);
-  // The same flag that lists the tool (mcp.ts), asked for the same caller: where the tool is not listed, Save stays on add_comment.
-  // Said only when true: with the flag off the answer is as it was before.
-  return result.ok && ctx.principal !== null && (await profilesOn(env, ctx.principal)) ? { ok: true, value: { ...result.value, saveComment: true } } : result;
+  // Said only to a caller with an account (the rule the core uses to store `typed`: a house key such as e2e has no person to vouch for, and
+  // its answer stays as it was), and only while the flag that lists the tool (mcp.ts) is on for that caller. Otherwise Save stays on add_comment.
+  if (!result.ok || ctx.principal === null || ctx.principal.account === undefined) return result;
+  return (await profilesOn(env, ctx.principal)) ? { ok: true, value: { ...result.value, saveComment: true } } : result;
 }

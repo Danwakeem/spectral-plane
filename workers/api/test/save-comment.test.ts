@@ -177,7 +177,14 @@ describe("the flag (criterion 4)", () => {
     expect(result.tools.map((t: any) => t.name)).not.toContain("save_comment");
   });
 
-  it("on, preview_page tells the interface that Save may call it", async () => {
+  it("on, preview_page says nothing of saving to a house key (the post-deploy smoke's e2e answer stays as it was)", async () => {
+    const id = await publish(KEY);
+    expect((await tool("preview_page", { artifactId: id }, KEY)).structuredContent).not.toHaveProperty("saveComment");
+    const http = await call(`/v1/artifacts/${id}/preview`, { headers: headers(KEY) });
+    expect(await http.json<any>()).not.toHaveProperty("saveComment");
+  });
+
+  it("on, preview_page tells an account's interface that Save may call it", async () => {
     const owner = await account();
     const id = await publish(owner.key);
     expect((await tool("preview_page", { artifactId: id }, owner.key)).structuredContent.saveComment).toBe(true);

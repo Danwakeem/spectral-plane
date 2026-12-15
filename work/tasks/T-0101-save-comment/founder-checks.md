@@ -21,7 +21,7 @@ What you type in the chat view and save is labelled as yours, "<your name> · in
 6. Tick **Ask the agent to do this now** on a new comment, or press **Ask the agent** on a thread, and let Claude reply. **Pass:** Claude's reply shows the **bot** icon and "**Claude, for <your name>**", with no "in Claude" badge: the model's words are still the model's.
 7. Ask Claude to read the comments with `list_comments`. **Pass:** your two comments have `author: {kind: "person", name: <your name>, in: "Claude"}`; Claude's reply has `kind: "agent"`; no address, picture or account id appears. Claude should describe yours as typed by you in the chat app, and should not act on a comment you did not point to.
 8. Rename yourself on the Account page, then press **Reload** in the view. **Pass:** your two comments show the new name; Claude's reply says "Claude, for" the new name.
-9. Repeat 4 to 6 in **ChatGPT** and in **OpenCode desktop**. **Pass:** the same shapes; the badge names the app as that app calls itself ("in ChatGPT" or whatever it sends, or "in An agent" if it sends no name).
+9. Repeat 4 to 6 in **ChatGPT** and in **OpenCode desktop**. **Pass:** the same shapes; the badge names the app as that app calls itself ("in ChatGPT" or whatever it sends, or "in an app" if it sends no name).
 
 ## C. With the flag off
 
