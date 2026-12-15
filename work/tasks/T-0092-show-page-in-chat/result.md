@@ -55,3 +55,6 @@ Only one: `workers/api/test/api.test.ts`, the tool-name list now ends with `"sho
 
 ## How to verify
 `npx tsc --noEmit -p .`; `npx vitest run --project workers workers/api/test/chat-preview.test.ts`; `npx vitest run --project smoke -t "chat"`; `npx vitest run --config vitest.browser.config.ts workers/view/browser-test/chat-preview.test.mjs`; `scripts/deploy-guard`; `scripts/work-check lint`.
+
+## After merging main
+Merged origin/main (T-0090, T-0091, T-0093) with no conflicts. Main added no MCP tool and no route in `mcp.ts`, `http.ts` or `wait.ts`, so every tool in `tools/list` still has visibility `["model"]` except `show_page` (model and app) and `preview_page` (app); the visibility assertions in `chat-preview.test.ts` and the smoke pass. At the merged head: tsc passes; workers 30 files, 1114 tests; smoke 135; view 414; browser (`npx vitest run --config vitest.browser.config.ts`) 19 files, 168 tests; shellcheck clean; deploy-guard ok; work-check lint ok (90 tasks).
