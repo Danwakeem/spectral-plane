@@ -40,4 +40,14 @@ Read R-0012 A2, A3 and A5 in `docs/research/R-0012-more-ways-to-sign-in.md`, `wo
 
 ## Budget / stopping condition
 About 200 tool steps. Stop and report rather than widen: if holding the pending answer needs a session before the person has answered; if recording the way a session came in by cannot be added without breaking sessions made by the old code (state the fallback you would take); or if an existing security test can only pass by weakening it.
-Review rounds: 2
+Review rounds: 3
+
+## Amendment (executive, 2026-12-15, after review round 2)
+Both review rounds failed on the same class of defect: the 7-day hold is worked out from the ways the account has now, so a joined-way session can change those ways (round 1: remove and re-add in order; round 2: the same by racing an add against the removal) and then remove the owner's way. Patching each sequence is not converging. One more fix round and one more review round are allowed, with the design changed rather than patched:
+
+- **Record the join on the account, durably.** When a way is joined by address, the account records when (for example `accounts.email_joined_at`, in migration 0013, which is not deployed; add-only). The record stays when the joined way is removed.
+- **The hold reads that record, not the present ways.** For 7 days after the recorded join, a session may remove a way, dismiss the notice or turn matching on only if the way it came in by was on the account **before** the join. A way added after the join (by address or by hand), a session with no recorded way, and a session whose way is gone are all held. No sequence of adds and removes by a held session can change this, because the record is not theirs to change.
+- **An add that outlives its session does not complete:** the write that adds a way also requires that the session that started it still exists (review round 2, B2), with the reviewer's race as a regression test.
+- Keep round 1's fix (removing the way you came in by ends that session) and S1.
+- The third review checks this amendment and re-runs both rounds' attacks. If it fails again, the task stops and goes to the founder with the option of removing matching by address altogether (Account → Add already links two sign-ins with no matching).
+
