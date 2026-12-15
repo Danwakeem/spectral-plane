@@ -35,6 +35,8 @@ export interface Env {
   OAUTH_KV?: KVNamespace;
   /** Cloudflare Images (Free plan). Used only while `spectral-image-shrink` is on; absent or failing, pictures are stored as sent. */
   IMAGES?: ImagesBinding;
+  /** The built React app (Static Assets, workers/api/app-dist). Reached only through app-react.ts; absent in a test that builds none. */
+  ASSETS?: Fetcher;
   /** Which deployed version is running; /healthz reports its id. */
   CF_VERSION_METADATA?: WorkerVersionMetadata;
 }

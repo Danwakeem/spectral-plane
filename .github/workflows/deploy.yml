@@ -45,6 +45,10 @@ jobs:
         if: steps.fresh.outputs.fresh == 'true'
         timeout-minutes: 5
         run: npm ci --ignore-scripts
+      - id: build
+        if: steps.fresh.outputs.fresh == 'true'
+        timeout-minutes: 3
+        run: npm run build:app
       - id: checks
         if: steps.fresh.outputs.fresh == 'true'
         timeout-minutes: 2

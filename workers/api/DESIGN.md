@@ -57,3 +57,13 @@ Nothing is drawn by hand. Every `<svg>` the app serves comes from `src/icons.ts`
 ## Adding a page
 
 Use `html(title, body, status, cookies, head, layout)`, put the top bar first on signed-in pages, build with the components above, and run `npx vitest run --project workers` (the no-inline-style test covers the new page if you add it to its list) and `npm run test:browser`. Take the screenshots again (light and dark, 390 and 1280 px wide) and look at them.
+
+## The React app (T-0107, R-0018 §11.2)
+
+`/next/…` is a second look, built in `workers/api/app/` (Tailwind and shadcn/ui, the founder-approved prototype). This file's rules above still describe the server-rendered pages; for the React screens:
+
+- **Policy.** `style-src 'self' 'nonce-<fresh>'` for the shell: the nonce admits Radix's scroll-lock `<style>` and nothing else. No `style=` attribute, no `unsafe-inline`, no `data:` URL (`assetsInlineLimit: 0`), fonts self-hosted (`font-src 'self'`).
+- **Type.** Titles in OpenMono (SIL OFL 1.1, from the `sst/opencode` repository; licence file beside the fonts), the brand in Pixelify Sans, body in Geist Variable.
+- **Appearance.** Mode (System, Light, Dark) and Theme (Normal, Arcade) are kept in `localStorage` (`spectral-mode`, `spectral-theme`), read through `useSyncExternalStore`; `<html>` carries `dark` and `data-theme`. System follows the device. Storage that refuses is tolerated.
+- **Contrast.** Text is at least 4.5:1 in every mode and theme, measured in Chromium (listed in `work/tasks/T-0107-app-shell-pages/result.md`). Buttons are at least 40 px tall on a phone.
+- **Code.** No `useEffect` and no timers (FDN-027); components come from `npx shadcn add`, with only the `cn` import path changed.

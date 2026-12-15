@@ -1,0 +1,92 @@
+import { ArchiveIcon, ArchiveRestoreIcon, ImageOffIcon, MessageSquareIcon, MoreHorizontalIcon } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import type { PageData } from "@/lib/api";
+import { when } from "@/lib/when";
+import { cn } from "@/lib/utils";
+import { Planet, Star } from "./planet";
+
+/** The picture area until screenshots exist (T-0107 B2): the same words in both themes, a planet with stars in Arcade. */
+function Placeholder() {
+  return (
+    <div className="relative flex size-full flex-col items-center justify-center gap-2 bg-[radial-gradient(circle_at_30%_20%,var(--muted),transparent_70%)] text-muted-foreground">
+      <ImageOffIcon className="size-6 opacity-60 arcade:hidden" aria-hidden="true" />
+      <div className="hidden arcade:contents">
+        <Star className="absolute top-[22%] left-[18%] size-3" />
+        <Star className="absolute top-[30%] right-[20%] size-2" />
+        <Star className="absolute bottom-[24%] left-[30%] size-2" />
+        <Planet className="h-10 w-auto opacity-90" />
+      </div>
+      <span className="text-xs">Preview not ready yet</span>
+    </div>
+  );
+}
+
+/**
+ * One card. A published page's whole card is one link, the title's (a stretched link: its ::after covers the card), so the
+ * "…" menu is never inside an <a>. An archived page, or one whose link was not kept, is not a link.
+ */
+export function PageCard({ page, busy, onArchive, onRestore }: { page: PageData; busy: boolean; onArchive: (page: PageData) => void; onRestore: (page: PageData) => void }) {
+  const archived = page.state !== "published";
+  const link = page.state === "published" ? page.openUrl : null;
+  return (
+    <Card className={cn("page-card relative gap-0 overflow-hidden p-0 focus-within:ring-2 focus-within:ring-ring hover:shadow-md", archived && "opacity-80")}>
+      <div className={cn("relative aspect-[1200/630] w-full overflow-hidden border-b bg-muted", archived && "grayscale")}>
+        <Placeholder />
+      </div>
+      <div className="flex items-start gap-2 p-4">
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate font-heading text-sm leading-snug font-medium">
+            {link === null ? (
+              <span>{page.title}</span>
+            ) : (
+              <a href={link} target="_blank" rel="noopener noreferrer" className="outline-none after:absolute after:inset-0 after:z-0 after:content-['']">
+                {page.title}
+                <span className="sr-only"> (opens in a new tab)</span>
+              </a>
+            )}
+          </h3>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            <span>v{page.version}</span>
+            <span aria-hidden="true">·</span>
+            <time dateTime={page.updatedAt} title={page.updatedAt}>Published {when(page.updatedAt)}</time>
+            {page.state === "archived" && <Badge variant="secondary">Archived</Badge>}
+            {page.state === "removed" && <Badge variant="outline" className="border-destructive text-destructive">Removed by Spectral Plane</Badge>}
+            {page.openComments > 0 && (
+              <Badge variant="secondary" className="gap-1">
+                <MessageSquareIcon className="size-3" aria-hidden="true" />
+                {page.openComments} open
+              </Badge>
+            )}
+          </div>
+        </div>
+        {page.state === "published" && (
+          <ActionsMenu page={page} label="Archive" icon={<ArchiveIcon />} destructive busy={busy} onChoose={onArchive} />
+        )}
+        {page.state === "archived" && page.putBackId !== null && (
+          <ActionsMenu page={page} label="Restore" icon={<ArchiveRestoreIcon />} busy={busy} onChoose={onRestore} />
+        )}
+      </div>
+    </Card>
+  );
+}
+
+function ActionsMenu({ page, label, icon, destructive, busy, onChoose }: { page: PageData; label: string; icon: React.ReactNode; destructive?: boolean; busy: boolean; onChoose: (page: PageData) => void }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon" className="relative z-10 -mt-1 -mr-1.5 size-10 shrink-0 text-muted-foreground md:size-8" aria-label={`Actions for ${page.title}`}>
+          <MoreHorizontalIcon />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-44">
+        <DropdownMenuItem variant={destructive ? "destructive" : "default"} disabled={busy} onSelect={() => onChoose(page)}>
+          {icon}
+          {label}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}

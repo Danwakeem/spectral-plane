@@ -352,7 +352,8 @@ export function artifactStore(env: Env): ArtifactStore {
                 EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AS live,
                 (SELECT l.link_id FROM links l WHERE l.artifact_id = a.id AND l.link_id IS NOT NULL ORDER BY l.created_at LIMIT 1) AS linkId,
                 (SELECT t.id FROM takedowns t WHERE t.artifact_id = a.id AND t.undone_at IS NULL ORDER BY t.id DESC LIMIT 1) AS takedownId,
-                EXISTS (SELECT 1 FROM takedowns f WHERE f.artifact_id = a.id AND f.undone_at IS NULL AND f.created_by = 'founder') AS byFounder
+                EXISTS (SELECT 1 FROM takedowns f WHERE f.artifact_id = a.id AND f.undone_at IS NULL AND f.created_by = 'founder') AS byFounder,
+                (SELECT COUNT(*) FROM comment_threads ct WHERE ct.artifact_id = a.id AND NOT ${RESOLVED("ct")}) AS openComments
            FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.version = a.current_version
           WHERE (a.owner = ?1 OR (?2 = 1 AND a.owner IS NULL AND a.created_by <> 'e2e'))
             AND (?3 IS NULL OR a.created_at < ?3 OR (a.created_at = ?3 AND a.id < ?4))
@@ -369,6 +370,7 @@ export function artifactStore(env: Env): ArtifactStore {
           linkId: string | null;
           takedownId: number | null;
           byFounder: number;
+          openComments: number;
         }>();
       return results.map(({ takedownId, byFounder, live, ...row }): MyListedPage => ({
         ...row,

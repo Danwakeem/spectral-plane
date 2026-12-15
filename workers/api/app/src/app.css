@@ -1,0 +1,137 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/geist";
+@import "@fontsource/pixelify-sans/latin-600.css";
+@import "@fontsource/pixelify-sans/latin-700.css";
+
+/* OpenMono (SIL OFL 1.1, fonts/OpenMono-OFL.txt): the titles. Only the Latin subsets; anything else falls back to the monospace stack. */
+@font-face { font-family: OpenMono; src: url("./fonts/openmono-regular-latin.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: OpenMono; src: url("./fonts/openmono-bold-latin.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+
+@custom-variant dark (&:is(.dark *));
+/* Arcade is the attribute on <html>; these two let a component say what it looks like in each, in CSS alone. */
+@custom-variant arcade (:root[data-theme="arcade"] &);
+@custom-variant normal (:root:not([data-theme="arcade"]) &);
+
+@theme inline {
+  --font-heading: OpenMono, ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-pixel: "Pixelify Sans", "Geist Variable", sans-serif;
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+/* The palette of the planet (docs/brand/prism-orbit.svg), light. shadcn's own variables, overridden. */
+:root {
+  color-scheme: light;
+  --background: #faf7ff;
+  --foreground: #1b1736;
+  --card: #ffffff;
+  --card-foreground: #1b1736;
+  --popover: #ffffff;
+  --popover-foreground: #1b1736;
+  --primary: #664a9b;
+  --primary-foreground: #ffffff;
+  --secondary: #ece3fb;
+  --secondary-foreground: #3d2a6b;
+  --muted: #efe8fb;
+  --muted-foreground: #5f4f8a;
+  --accent: #cdf6f4;
+  --accent-foreground: #1b1736;
+  --destructive: #b4234f;
+  --border: #ddd0f5;
+  --input: #8f7cbf;
+  --ring: #7854ae;
+  --pixel-line: #664a9b;
+  --pixel-shadow: #d8c7fb;
+  --pixel-star: #fa8caa;
+  --radius: 0.625rem;
+}
+/* Dark: the space the planet sits in. */
+.dark {
+  color-scheme: dark;
+  --background: #100f25;
+  --foreground: #f4eefc;
+  --card: #1b1736;
+  --card-foreground: #f4eefc;
+  --popover: #1b1736;
+  --popover-foreground: #f4eefc;
+  --primary: #d89cfa;
+  --primary-foreground: #100f25;
+  --secondary: #291d45;
+  --secondary-foreground: #f4eefc;
+  --muted: #291d45;
+  --muted-foreground: #b4a3d9;
+  --accent: #392650;
+  --accent-foreground: #f4eefc;
+  --destructive: #ff8fae;
+  --border: #3a3160;
+  --input: #7a6aa8;
+  --ring: #bd80ee;
+  --pixel-line: #9a86d0;
+  --pixel-shadow: #000000;
+  --pixel-star: #9ff1ee;
+}
+
+@layer base {
+  * { @apply border-border outline-ring/50; }
+  html { @apply font-sans; background: var(--background); }
+  body { @apply bg-background text-foreground; }
+}
+
+.font-pixel { font-family: var(--font-pixel); }
+/* Titles are OpenMono: the page heading, card titles, and the titles of dialogs, sheets and menus. Set here so the shadcn files stay as the CLI wrote them. */
+.font-heading,
+[data-slot="card-title"], [data-slot="alert-dialog-title"], [data-slot="sheet-title"], [data-slot="dropdown-menu-label"] { font-family: var(--font-heading); }
+
+/* The inactive tab: shadcn mixes foreground at 60%, which measured 4.29:1 on the muted tab bar in Arcade (light). The token is 5.9:1. */
+[data-slot="tabs-trigger"][data-state="inactive"] { color: var(--muted-foreground); }
+
+/* ---- Arcade: square corners, 2px outlines, hard offset shadows, pixel-cut active items, a quiet starfield ---- */
+:root[data-theme="arcade"] { --radius: 0.125rem; --border: #b9a6e6; }
+.dark[data-theme="arcade"] { --border: #4b3f80; }
+[data-theme="arcade"] [data-slot="card"] { box-shadow: 0 0 0 2px var(--pixel-line), 4px 4px 0 2px var(--pixel-shadow); }
+[data-theme="arcade"] .page-card { transition: transform .12s steps(2), box-shadow .12s steps(2); }
+[data-theme="arcade"] .page-card:hover { transform: translate(-1px, -1px); box-shadow: 0 0 0 2px var(--pixel-line), 6px 6px 0 2px var(--pixel-shadow); }
+[data-theme="arcade"] [data-slot="button"].bg-primary { box-shadow: 3px 3px 0 0 var(--pixel-shadow); }
+.dark[data-theme="arcade"] [data-slot="button"].bg-primary { box-shadow: 3px 3px 0 0 #7854ae; }
+[data-theme="arcade"] [data-slot="button"].bg-primary:active { box-shadow: none; }
+[data-theme="arcade"] [data-slot="alert-dialog-content"],
+[data-theme="arcade"] [data-slot="dropdown-menu-content"],
+[data-theme="arcade"] [data-slot="sheet-content"] { box-shadow: 0 0 0 2px var(--pixel-line), 5px 5px 0 2px var(--pixel-shadow); }
+/* The pixel-cut corners of the active nav item and the active tab. */
+[data-theme="arcade"] [data-slot="button"][aria-current="page"],
+[data-theme="arcade"] [data-slot="tabs-trigger"][data-state="active"] {
+  --cut: 3px;
+  clip-path: polygon(0 var(--cut), var(--cut) var(--cut), var(--cut) 0, calc(100% - var(--cut)) 0, calc(100% - var(--cut)) var(--cut), 100% var(--cut), 100% 100%, 0 100%);
+  box-shadow: inset 0 -3px 0 0 var(--primary);
+  border-color: transparent;
+  background: var(--secondary);
+}
+[data-theme="arcade"] [data-slot="tabs-list"] { border-radius: 0; }
+[data-theme="arcade"] .sky::before {
+  content: ""; position: absolute; inset: -2.5rem -1rem -0.5rem; pointer-events: none; opacity: .75;
+  background-image: url("./sky.svg");
+  -webkit-mask-image: linear-gradient(to bottom, #000, transparent); mask-image: linear-gradient(to bottom, #000, transparent);
+}
+.dark[data-theme="arcade"] .sky::before { opacity: .8; }

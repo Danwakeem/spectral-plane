@@ -22,7 +22,7 @@ fail() {
   status=1
 }
 
-STEPS='checkout fresh skipped-note setup-node install checks record migrate deploy_start deploy smoke rollback'
+STEPS='checkout fresh skipped-note setup-node install build checks record migrate deploy_start deploy smoke rollback'
 GATE="if: steps.fresh.outputs.fresh == 'true'"
 ROLLBACK_IF="if: failure() && steps.deploy_start.outputs.started == 'true'"
 
@@ -92,6 +92,14 @@ YAML
         if: steps.fresh.outputs.fresh == 'true'
         timeout-minutes: 5
         run: npm ci --ignore-scripts
+YAML
+      ;;
+    build)
+      cat <<'YAML'
+      - id: build
+        if: steps.fresh.outputs.fresh == 'true'
+        timeout-minutes: 3
+        run: npm run build:app
 YAML
       ;;
     checks)
@@ -195,7 +203,7 @@ check_deploy_workflow() {
     block=$(step_block "$f" "$id")
     [ -n "$block" ] || { fail "$f" "step '$id' is missing"; continue; }
     case $id in
-      setup-node | install | checks | record | migrate | deploy_start | deploy | smoke)
+      setup-node | install | build | checks | record | migrate | deploy_start | deploy | smoke)
         printf '%s\n' "$block" | grep -qxF "        $GATE" || fail "$f" "step '$id' lacks exactly $GATE"
         ;;
       rollback)
@@ -548,6 +556,9 @@ check_logging() {
 VIEW_CONFIG='workers/view/wrangler.jsonc'
 VIEW_ASSETS='workers/view/assets'
 VIEW_ASSET_CONFIG='{"directory":"assets","binding":"ASSETS","html_handling":"none","run_worker_first":true}'
+# The API Worker serves the built React app (T-0107, R-0018 section 4): built by CI, never committed.
+API_CONFIG='workers/api/wrangler.jsonc'
+API_ASSET_CONFIG='{"directory":"app-dist","binding":"ASSETS","html_handling":"none","run_worker_first":true}'
 
 canonical_asset_headers() {
   cat <<'HEADERS'
@@ -564,13 +575,14 @@ HEADERS
 check_assets_setting() {
   local want=null
   [ "$1" != "$VIEW_CONFIG" ] || want=$VIEW_ASSET_CONFIG
+  [ "$1" != "$API_CONFIG" ] || want=$API_ASSET_CONFIG
   jq -e --argjson want "$want" \
     '.assets == $want and ([paths | .[-1] | select(. == "assets" or . == "site")] | length) == (if $want == null then 0 else 1 end)' \
     "$1" >/dev/null 2>&1 || {
     if [ "$want" = null ]; then
-      fail "$1" "only $VIEW_CONFIG may serve static assets"
+      fail "$1" "only $VIEW_CONFIG and $API_CONFIG may serve static assets"
     else
-      fail "$1" "assets must be exactly $VIEW_ASSET_CONFIG"
+      fail "$1" "assets must be exactly $want"
     fi
   }
 }
@@ -626,6 +638,8 @@ check_sdk_only_sources() {
     while IFS= read -r f; do
       case $f in
         packages/core/src/sdk-files.ts) ;;
+        # The management app's own assets are answered by the API Worker on the app origin, not by the viewer (T-0107).
+        workers/api/src/app-react.ts) ;;
         workers/view/src/header-constants.ts) [[ ${name,,} == access-control-allow-origin ]] || { grep -qiF -- "$text" "$f" 2>/dev/null && fail "$f" "names an SDK-only header or value: $text"; } ;;
         workers/*/src/* | packages/*/src/*)
           if grep -qiF -- "$text" "$f" 2>/dev/null; then fail "$f" "names an SDK-only header or value: $text"; fi
@@ -688,6 +702,10 @@ while IFS= read -r f; do
 done <<<"$files"
 check_deploy_configs
 [ ! -e workers/view ] || check_view_assets
+# The built app is never committed: CI builds it and it is git-ignored (T-0107).
+if printf '%s\n' "$files" | grep -q '^workers/api/app-dist/'; then
+  fail workers/api/app-dist "built output must not be committed (build:app makes it in CI)"
+fi
 [ ! -e workers/view ] || check_artifact_origin
 [ ! -e workers/api/wrangler.jsonc ] || check_strictly_public workers/api/wrangler.jsonc
 check_sdk_only_sources

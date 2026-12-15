@@ -10,6 +10,7 @@ const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 // Everything is local: workerd with local D1 and R2. No Cloudflare account or credential.
 export default defineConfig({
   test: {
+    globalSetup: [path("vitest.build-app.ts")],
     projects: [
       {
         plugins: [

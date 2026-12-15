@@ -2267,6 +2267,8 @@ export interface MyPage {
   putBackId: number | null;
   /** Taken down by the person who runs the service: not the owner's to put back. */
   takenDownByFounder: boolean;
+  /** Comment threads on the page that nobody has resolved (R-0016). */
+  openComments: number;
 }
 export interface MyPages {
   pages: MyPage[];
@@ -2482,6 +2484,7 @@ export async function listMyPages(input: unknown, ctx: PersonContext): Promise<R
     openUrl: row.live && row.linkId !== null && LINK_ID.test(row.linkId) ? new URL(`/a/${row.linkId}`, ctx.viewBase).href : null,
     putBackId: !row.live && row.takedown && !row.takedown.byFounder ? row.takedown.id : null,
     takenDownByFounder: row.takedown?.byFounder === true,
+    openComments: row.openComments,
   }));
   const last = pages[MY_PAGES_PER_PAGE - 1];
   const next = rows.length > MY_PAGES_PER_PAGE && last ? encodeCursor({ createdAt: last.createdAt, artifactId: last.artifactId }) : null;
