@@ -1,7 +1,7 @@
 ---
 id: T-0093
 title: Design, comments stored on a page (bubbles you can show, hide and resolve)
-status: in-review
+status: done
 objective: INIT-003
 assignee: architect
 reviewer: reviewer
