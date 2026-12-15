@@ -328,6 +328,15 @@ request "HTTP list" yes "/v1/artifacts?limit=100"
 want "HTTP list" 200
 check "HTTP list: finds the page, only e2e's, no link" "(.artifacts | map(select(.artifactId == \"$id\")) | length == 1 and .[0].live == true and .[0].createdBy == \"e2e\" and .[0].currentVersion == 1) and (.artifacts | all(.createdBy == \"e2e\")) and (tostring | contains(\"/a/\") | not)"
 
+# Search (T-0106): the page just made is found by its title in another letter case, and a title nobody has finds nothing.
+# Earlier runs left pages with the same title, so the answer may hold more than one; every one must match, ours among them.
+request "HTTP search" yes "/v1/artifacts?limit=100&query=$(jq -rn '"[E2E] SMOKE http" | @uri')"
+want "HTTP search" 200
+check "HTTP search: finds the page by its title, any letter case, and only pages that match" "(.artifacts | map(select(.artifactId == \"$id\")) | length == 1) and (.artifacts | all(.createdBy == \"e2e\" and (.title | ascii_downcase | contains(\"smoke\") and contains(\"http\")))) and (tostring | contains(\"/a/\") | not)"
+request "HTTP search for nothing" yes "/v1/artifacts?query=no-such-title-zq9x7"
+want "HTTP search for nothing" 200
+check "HTTP search for nothing: an empty list" '.artifacts == [] and .next == null'
+
 # Accounts (T-0061): only the founder key makes accounts and keys, and smoke has no such key. The e2e key
 # is refused as for an unknown route, and nothing is made.
 request "HTTP make account" yes /v1/accounts "${json[@]}" -X POST --data '{}'

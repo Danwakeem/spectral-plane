@@ -314,11 +314,13 @@ function server(request: Request, env: Env, raw: Request, fetchByAddress: boolea
         "List your pages, newest first: {artifacts: [{artifactId, title, createdAt, updatedAt, currentVersion, " +
         "live, createdBy}], next}. live is false while a page is taken down. If next is not null, call again " +
         "with before set to it for the following pages. Never returns a view URL. Founder key only: accountId " +
-        "lists that account's pages, and all true lists every page not made by e2e, each with its account.",
+        "lists that account's pages, and all true lists every page not made by e2e, each with its account. " +
+        "When the person names or describes a specific page, set query instead of paging through everything.",
       inputSchema: advertised(
         {
           limit: { type: "integer", description: "How many pages, 1 to 100. Left out, 50" },
           before: "The next value of the previous answer. Left out, the newest pages",
+          query: "Only pages whose title contains every word of this text, any letter case, 1 to 100 characters. Left out, all pages",
           accountId: "Founder key only: list this account's pages",
           all: { description: "Founder key only: true lists every page not made by e2e, with its account" },
         },
