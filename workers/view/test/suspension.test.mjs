@@ -7,15 +7,9 @@ import { AGENT_KEY, FOUNDER_KEY, META, startWorkers } from "./workers.mjs";
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...Array.from({ length: 64 }, (_, i) => i)]);
 
-// The flag is on for everyone, so that images and guests' state are not what refuses.
-const posthog = async (request) => {
-  const { flag_keys_to_evaluate: keys } = await request.json();
-  return Response.json({ flags: { [keys[0]]: { enabled: true } }, errorsWhileComputingFlags: false });
-};
-
 let workers;
 beforeAll(async () => {
-  workers = await startWorkers({ outbound: posthog });
+  workers = await startWorkers();
 });
 afterAll(() => workers?.dispose());
 

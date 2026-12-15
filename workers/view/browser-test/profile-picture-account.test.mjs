@@ -30,7 +30,6 @@ beforeAll(async () => {
   stack = await startStack({
     github: `http://127.0.0.1:${github.address().port}`,
     entries: { api: "../test/fixtures/profiles-api-entry.mjs" },
-    posthogToken: "phc_browser_test",
   });
   browser = await chromium.launch();
   page = await (await browser.newContext()).newPage();

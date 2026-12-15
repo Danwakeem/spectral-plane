@@ -4,7 +4,6 @@
 import { readSession, signIn } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { resetFlags } from "../src/flags";
 import { artifactStore } from "../src/store";
 import { call, env, headers, httpPublish, KEY, linkIdOf, META, migrate } from "./helpers";
 
@@ -19,12 +18,6 @@ const page = (title: string) => ({ title, html: `<!doctype html>${META}<p>${titl
 
 beforeAll(migrate);
 beforeEach(async () => {
-  resetFlags();
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
-    const body = JSON.parse(init!.body as string);
-    const flag = body.flag_keys_to_evaluate[0] as string;
-    return Response.json({ flags: { [flag]: { enabled: true } }, errorsWhileComputingFlags: false });
-  });
   await env.DB.batch([
     env.DB.prepare("DELETE FROM comment_changes"),
     env.DB.prepare("DELETE FROM comments"),

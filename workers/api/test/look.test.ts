@@ -1,6 +1,6 @@
 // The default look (T-0078, R-0013): what agents are told, and what publish accepts of it.
 import { exports } from "cloudflare:workers";
-import { LOOK_LINK, LOOK_PATH, LOOK_WORDS } from "@spectral/core";
+import { LOOK_LINK, LOOK_PATH, LOOK_WORDS, LOOK_WORDS_FETCH } from "@spectral/core";
 import { beforeAll, describe, expect, it } from "vitest";
 import { env, headers, httpPublish, KEY, META, migrate, rpc, tool } from "./helpers";
 
@@ -35,7 +35,7 @@ describe("the words about the default look", () => {
       expect(text).toContain('<li style="--value: N"><span>label N%</span></li>');
       expect(text).toContain('<polyline fill="none" stroke="currentColor" points="x,y …">');
     }
-    expect(instructions).toBe(LOOK_WORDS);
+    expect(instructions).toBe(LOOK_WORDS + LOOK_WORDS_FETCH);
   });
 
   it("are the same on the app's own host", async () => {

@@ -1,12 +1,10 @@
-// What both adapters call to add a picture: the capability behind its flags (R-0005 §10 Task E, R-0014 §3).
-// `spectral-preview-images` only switches adding off: reading an image has no flag, because a public page keeps
-// naming it (§7.6). `spectral-image-shrink` only switches making pictures small on: off, or whenever Images does not
-// answer, a picture is stored as sent, up to 500,000 bytes, as before. `spectral-image-fetch` only switches on taking
-// a picture from an address (`imageUrl`, T-0088): off, the core refuses it and base64 is unaffected.
+// What both adapters call to add a picture: the capability (R-0005 §10 Task E, R-0014 §3). Making pictures small with
+// the Images binding is switched off here, by `IMAGE_SHRINK` below: whenever it is off, or Images does not answer, a
+// picture is stored as sent, up to 500,000 bytes. Taking a picture from an address (`imageUrl`, T-0088) is on for a
+// caller with a valid key; its guards (hosts, sizes, types, no private addresses, the daily limit) are the core's.
 import { addImage as addImageCapability, type AddedImage, type ImageShrinker, type PublishContext, type Result } from "@spectral/core";
 import type { Env } from "./env";
 import { imageFetcher } from "./fetch-image";
-import { isFlagEnabled } from "./flags";
 
 /**
  * The Images binding as the port (R-0014 §3): resized to fit, never enlarged, as the format asked. Every call is one
@@ -28,23 +26,20 @@ export function imagesShrinker(images: ImagesBinding): ImageShrinker {
   };
 }
 
+/**
+ * Whether pictures are made small with Cloudflare Images. Off: Images can incur a charge and waits on the founder's check of the
+ * dashboard (AP-025). To turn it on, change `on` to `true` here (the `IMAGES` binding must then exist) and say so in the README.
+ * An object only so that the tests of the shrinking can switch it on; nothing else assigns to it.
+ */
+export const IMAGE_SHRINK = { on: false };
+
 export async function addImage(input: unknown, ctx: PublishContext, env: Env): Promise<Result<AddedImage>> {
-  // After the key: without a valid one the core answers, and PostHog is not asked.
-  if (ctx.principal && !(await isFlagEnabled(env, "spectral-preview-images", ctx.principal))) {
-    // scripts/smoke knows this message: it is the one refusal it passes over.
-    return { ok: false, error: { code: "not_found", message: "adding preview images is switched off right now" } };
-  }
-  const shrink = ctx.principal && env.IMAGES && (await isFlagEnabled(env, "spectral-image-shrink", ctx.principal));
+  const shrink = IMAGE_SHRINK.on && ctx.principal && env.IMAGES;
   const withShrinker = shrink ? { ...ctx, shrinker: imagesShrinker(env.IMAGES!) } : ctx;
-  // Asked only for a call that names an address, so that the others cost no flag lookup.
   const wantsFetch = typeof input === "object" && input !== null && Object.hasOwn(input, "imageUrl");
-  if (!wantsFetch || !ctx.principal || !(await imageFetchEnabled(env, ctx.principal))) return addImageCapability(input, withShrinker);
+  if (!wantsFetch || !ctx.principal) return addImageCapability(input, withShrinker);
   return addImageCapability(input, { ...withShrinker, fetcher: imageFetcher(), ownHosts: ownHosts(env) });
 }
-
-/** Whether `spectral-image-fetch` is on for this caller. Off by default and whenever PostHog does not answer. */
-export const imageFetchEnabled = (env: Env, principal: NonNullable<PublishContext["principal"]>) =>
-  isFlagEnabled(env, "spectral-image-fetch", principal);
 
 /** The hosts our own configuration names: the artifact origin and the app's. The core adds `speck.page` and `workers.dev`. */
 function ownHosts(env: Env): string[] {

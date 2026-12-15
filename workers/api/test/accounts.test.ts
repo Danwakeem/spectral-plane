@@ -1,29 +1,14 @@
 // Accounts that own pages, and personal keys (T-0061, R-0010 §6.1). One test per line of the task's
 // threat model. Every key here is made up for the test, except the ones the founder key makes.
 import { sha256Hex } from "@spectral/core";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { flagDistinctId, resetFlags } from "../src/flags";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { call, E2E_KEY, env, headers, httpPublish, KEY, linkIdOf, META, migrate, OTHER_KEY, tool } from "./helpers";
 
 const FOUNDER = "founder-test-key";
 const PNG = btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array(40).fill(7)));
 const page = (title: string) => ({ title, html: `<!doctype html>${META}<p>${title}</p>` });
 
-let asked: Array<{ distinct_id?: string; flag_keys_to_evaluate: string[] }>;
 beforeAll(migrate);
-beforeEach(() => {
-  resetFlags();
-  asked = [];
-  // Every flag is on, so that the core's rules are what refuses.
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
-    const body = JSON.parse(init!.body as string);
-    asked.push(body);
-    return Response.json({
-      flags: Object.fromEntries(body.flag_keys_to_evaluate.map((k: string) => [k, { enabled: k !== "spectral-profiles" }])),
-      errorsWhileComputingFlags: false,
-    });
-  });
-});
 afterEach(() => vi.restoreAllMocks());
 
 const post = (path: string, body: unknown, key: string | null, extra: Record<string, string> = {}) =>
@@ -88,8 +73,8 @@ describe("a person's key", () => {
     await publish("house page", KEY);
     const mine = await publish("mine", key);
 
-    expect(await (await call("/v1/whoami", { headers: headers(key) })).json()).toEqual({ label: `user:${accountId}`, via: "account-key" });
-    expect((await tool("whoami", {}, key)).structuredContent).toEqual({ label: `user:${accountId}`, via: "account-key" });
+    expect(await (await call("/v1/whoami", { headers: headers(key) })).json()).toEqual({ label: `user:${accountId}`, via: "account-key", name: null });
+    expect((await tool("whoami", {}, key)).structuredContent).toEqual({ label: `user:${accountId}`, via: "account-key", name: null });
 
     expect(await listIds(key)).toEqual([mine.artifactId]);
     expect((await tool("list_artifacts", {}, key)).structuredContent.artifacts.map((a: any) => a.artifactId)).toEqual([mine.artifactId]);
@@ -119,19 +104,11 @@ describe("a person's key", () => {
     expect(back.isError).toBe(false);
     expect((await listed(key))[0]).toMatchObject({ live: true });
 
-    // The page got its owner, and a feature flag sees `user:<id>`, never `guest`.
+    // The page got its owner.
     expect(await env.DB.prepare("SELECT owner FROM artifacts WHERE id = ?").bind(mine.artifactId).first("owner")).toBe(accountId);
-    expect(asked.length).toBeGreaterThan(0);
-    for (const request of asked) expect(request.distinct_id).toBe(`user:${accountId}`);
   });
 
   const listed = async (key: string) => (await (await call("/v1/artifacts", { headers: headers(key) })).json<any>()).artifacts as any[];
-
-  it("is given the flag id user:<id>, not guest", () => {
-    expect(flagDistinctId({ label: "user:0194f1a2-0000-7000-8000-000000000000", via: "account-key" })).toBe("user:0194f1a2-0000-7000-8000-000000000000");
-    expect(flagDistinctId({ label: "user:Alice" })).toBe("guest");
-    expect(flagDistinctId({ label: "founder" })).toBe("guest");
-  });
 
   it("gets not_found, the same as for an unknown page, for a house page, an e2e page and another account's page", async () => {
     const a = await makeAccount();
@@ -337,9 +314,6 @@ describe("a new key is shown once", () => {
       expect(text).not.toContain(second.key);
       expect(text).not.toContain(await sha256Hex(a.key));
     }
-    // No request a flag makes names a key or its fingerprint.
-    expect(JSON.stringify(asked)).not.toContain(a.key);
-    expect(JSON.stringify(asked)).not.toContain(await sha256Hex(a.key));
   });
 
   it("is not accepted as a bare fingerprint, and a different key of the same shape opens nothing", async () => {

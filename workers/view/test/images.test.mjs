@@ -7,14 +7,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { newLinkId } from "../../../packages/core/src/ids.ts";
 import { AGENT_KEY, KEY, META, startWorkers, VIEW_ORIGIN } from "./workers.mjs";
 
-/** The flag's answer: "on", "off", "e2e" (only for e2e) or "down" (PostHog unreachable). */
-const posthog = (mode) => async (request) => {
-  if (mode === "down") return new Response("down", { status: 503 });
-  const { distinct_id, flag_keys_to_evaluate: keys } = await request.json();
-  const enabled = mode === "on" || (mode === "e2e" && distinct_id === "e2e");
-  return Response.json({ flags: { [keys[0]]: { enabled } }, errorsWhileComputingFlags: false });
-};
-
 // Bytes no text decoding would keep: every value, after each signature.
 const BYTES = Uint8Array.from({ length: 256 }, (_, i) => i);
 export const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...BYTES]);
@@ -62,7 +54,7 @@ const pathOf = (imageUrl) => {
 describe("the viewer's /i/", () => {
   let workers;
   beforeAll(async () => {
-    workers = await startWorkers({ outbound: posthog("on") });
+    workers = await startWorkers();
   });
   afterAll(() => workers?.dispose());
 
@@ -128,7 +120,7 @@ describe("the viewer's /i/", () => {
   });
 });
 
-describe("images and the flag, over the same stored data", () => {
+describe("images over the same stored data", () => {
   let persist;
   beforeAll(async () => {
     persist = await mkdtemp(`${tmpdir()}/images.`);
@@ -144,8 +136,8 @@ describe("images and the flag, over the same stored data", () => {
     }
   };
 
-  // Criteria 10 and 11 share one history: images were on, then stopped, then the
-  // Workers were rolled back to before there were any.
+  // Criteria 10 and 11 share one history: images were added, the Workers were started again over the same data,
+  // then rolled back to before there were any.
   let theirs, e2e;
   const html = (url) => `<!doctype html>${META}<meta property="og:image" content="${url}">\n<p>é</p>`;
   const named = async (workers, key) => {
@@ -161,27 +153,17 @@ describe("images and the flag, over the same stored data", () => {
     (await workers.bucket.list()).objects.filter((o) => o.key.includes("/images/")).length,
   ];
 
-  it("refuses every key but e2e while the flag is on for e2e only, and stores nothing", async () => {
-    await using({ outbound: posthog("e2e") }, async (workers) => {
-      const page = await publish(workers, AGENT_KEY, `${META}<p>x</p>`);
-      const refused = await add(workers, AGENT_KEY, page.id, PNG);
-      expect(refused).toEqual({ status: 404, body: { error: { code: "not_found", message: "adding preview images is switched off right now" } } });
+  it("stores an image for the e2e key and for another key, and a page of each names its image", async () => {
+    await using({}, async (workers) => {
       expect(await counts(workers)).toEqual([0, 0]);
       e2e = await named(workers, KEY);
-      expect(await counts(workers)).toEqual([1, 1]);
-    });
-    // A non-e2e page names its image, from when images were on for everyone.
-    await using({ outbound: posthog("on"), migrate: false }, async (workers) => {
       theirs = await named(workers, AGENT_KEY);
+      expect(await counts(workers)).toEqual([2, 2]);
     });
   });
 
-  it.each([["off"], ["down"]])("with the flag %s: adds nothing, and still serves, hides and restores page and image", async (mode) => {
-    await using({ outbound: posthog(mode), migrate: false }, async (workers) => {
-      const before = await counts(workers);
-      expect(await add(workers, AGENT_KEY, theirs.id, JPEG)).toMatchObject({ status: 404, body: { error: { code: "not_found" } } });
-      expect(await counts(workers)).toEqual(before);
-
+  it("serves, hides and restores page and image over the same data in a later run of the Workers", async () => {
+    await using({ migrate: false }, async (workers) => {
       const bytes = new TextEncoder().encode(theirs.html);
       const served = async () => {
         for (const method of ["GET", "HEAD"]) {

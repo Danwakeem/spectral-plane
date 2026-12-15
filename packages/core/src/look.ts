@@ -85,8 +85,7 @@ export const LOOK_WORDS =
   COMMENT_ASK_WORDS;
 
 /**
- * Added to the words only for a caller for whom fetching a picture by its address is on (`spectral-image-fetch`,
- * T-0088): with the flag off the words do not promise it.
+ * Added to the words: fetching a picture by its address is on (T-0088).
  */
 export const LOOK_WORDS_FETCH =
   "\nA picture from the web can be added by its address: add_image with imageUrl, instead of the file's bytes.";

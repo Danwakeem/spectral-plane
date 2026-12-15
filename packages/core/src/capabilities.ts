@@ -61,7 +61,7 @@ export interface Context {
   /** null when the caller presented no valid publish key. */
   principal: AgentPrincipal | null;
   store: ArtifactStore;
-  /** Present only while profiles are on (a flag, in the adapter; R-0017): then `whoami` and `listComments` say who. Without it, as before. */
+  /** Set by the adapter for a caller that acts for an account (R-0017): then `whoami` and `listComments` say who. Without it, as before. */
   profiles?: boolean;
   /** Worker secret the opaque author keys are made under (R-0017 §5.2); any text, empty if the Worker has none. Read only with `profiles`. */
   authorKeySecret?: string;
@@ -80,9 +80,9 @@ export interface CommentContext extends ReviseContext {
 }
 export interface PublishContext extends ReviseContext {
   viewBase: URL;
-  /** Present only while pictures are made small (a flag, in the adapter). Without it, a picture is stored as sent. */
+  /** Present only while pictures are made small (`IMAGE_SHRINK` in the adapter, off). Without it, a picture is stored as sent. */
   shrinker?: ImageShrinker;
-  /** Present only while fetching pictures by address is on (a flag, in the adapter). Without it `imageUrl` is refused. */
+  /** Set by the adapter for a caller with a valid key. Without it `imageUrl` is refused. */
   fetcher?: ImageFetcher;
   /** Host names of ours beyond `speck.page` and `workers.dev`, from the adapter's configuration: never fetched from. */
   ownHosts?: readonly string[];
@@ -135,8 +135,6 @@ export interface GuestStateSet {
 export interface GuestContext {
   store: ArtifactStore;
   now: Date;
-  /** Asked once the request is valid and its link is live, and only then: whether guests may write now. */
-  writesEnabled: () => Promise<boolean>;
 }
 export interface AddedImage {
   /** Returned here and nowhere else; only its id's hash is stored. */
@@ -853,7 +851,7 @@ export async function setState(input: unknown, ctx: ReviseContext): Promise<Resu
   }
 }
 
-/** The slots of a page, and the changes after `afterSeq` if it is given (R-0007 §4.2). Never behind a flag. */
+/** The slots of a page, and the changes after `afterSeq` if it is given (R-0007 §4.2). */
 export async function readState(input: unknown, ctx: Context): Promise<Result<PageState>> {
   if (!ctx.principal) return unauthorized();
   const artifactId = field(input, "artifactId");
@@ -884,7 +882,7 @@ export async function readState(input: unknown, ctx: Context): Promise<Result<Pa
 
 /**
  * What a guest of a page sees of its state. Holding the link is the authorization. Malformed,
- * unknown, revoked and taken-down links are one answer. Never behind a flag.
+ * unknown, revoked and taken-down links are one answer.
  */
 export async function viewState(input: unknown, ctx: Pick<Context, "store">): Promise<Result<GuestState>> {
   const linkId = field(input, "linkId");
@@ -910,8 +908,7 @@ export async function viewState(input: unknown, ctx: Pick<Context, "store">): Pr
  * authorization, and no key is involved. `body` is the request's bytes, as sent: JSON text of
  * `{key, value, baseSeq}`. A guest never creates or removes a slot, so a missing one is `not_found`,
  * and `null` is stored as the value `null`. A guest's `null` is a value like any other.
- * Order: the link's shape, the link being live, the body, then the flag, then one write that checks
- * the link again. So what a taken-down link answers never depends on the flag.
+ * Order: the link's shape, the link being live, the body, then one write that checks the link again.
  */
 export async function writeState(input: unknown, ctx: GuestContext): Promise<Result<GuestStateSet>> {
   const linkId = field(input, "linkId");
@@ -942,7 +939,6 @@ export async function writeState(input: unknown, ctx: GuestContext): Promise<Res
     return fail("too_large", `value must be at most ${MAX_STATE_VALUE_BYTES} bytes written out as JSON`);
   }
 
-  if (!(await ctx.writesEnabled())) return fail("not_found", "page state is switched off right now");
   const outcome = await ctx.store.changeSlotAsGuest({
     linkHash,
     key,
@@ -974,7 +970,7 @@ export async function writeState(input: unknown, ctx: GuestContext): Promise<Res
 // ---- Comments on a page (R-0016, T-0095) ----------------------------------------------------------------------------
 // Notes left on a page by a person or an agent, in threads. Stored user content: the text is text everywhere it is
 // shown, the anchor is untrusted input (comment-anchor.ts), and who may read and write is decided here as for the page.
-// Behind the flag `spectral-comments` in the adapters; nothing here reads a flag.
+// Reached through the adapters (comments.ts).
 
 /** The limits of comments (R-0016 §11, C8 a), in one place. */
 export const COMMENT_LIMITS = {
@@ -1690,7 +1686,7 @@ async function emailHash(address: string, key: string): Promise<string> {
 export interface SignInContext extends ReviseContext {
   /** The Worker secret EMAIL_MATCH_KEY. Unset or empty: no hash is stored (and an earlier one is cleared). */
   emailMatchKey?: string | undefined;
-  /** Whether the flag `sign-in-email-join` is on (the adapter reads flags; the core never does). Absent: off. */
+  /** Whether joining by matching address is on (the app's sign-in sets it). Absent: off: nothing is read or asked. */
   emailJoin?: boolean | undefined;
   /** GitHub's number for the house account (HOUSE_GITHUB_ID): its account is never joined by address. */
   houseGithubId?: string | undefined;
@@ -1784,7 +1780,7 @@ export async function signIn(input: unknown, ctx: SignInContext): Promise<Result
   const who = identityOf(input);
   if (!who.ok) return who;
   const match = await matchOf(input, ctx);
-  // With the flag on, the candidates are read only for rule 4's offer.
+  // With joining on, the candidates are read only for rule 4's offer.
   const found = match !== null && ctx.emailJoin === true ? await ctx.store.joinCandidates({ provider: who.value.provider, subject: who.value.subject, emailHash: match.hash, houseIdentity: houseOf(ctx.houseGithubId) }) : null;
   return signInOwn(who.value, match, found, ctx);
 }
@@ -1850,7 +1846,7 @@ export async function signInOrAsk(input: unknown, ctx: SignInContext): Promise<R
  * form token is on its page). The answer is single use and expires: a missing, wrong, expired or replayed one changes nothing.
  * `yes` places the identity in the account the question named, only if every condition of rule 3 still holds in the write,
  * and signs the person in to it; if anything changed, nothing is joined and nothing is made. `no` makes the identity its own
- * account, as with the flag off, and remembers that it was asked.
+ * account, as without joining, and remembers that it was asked.
  */
 export async function answerJoin(input: unknown, ctx: SignInContext): Promise<Result<SignedIn>> {
   const token = field(input, "token");
@@ -2301,7 +2297,7 @@ async function personOf(input: unknown, ctx: PersonContext, needCsrf: boolean): 
 
 // A person's profile (R-0017 §2, §7, T-0100): a display name, set only by the person's own session on our app. A key or an
 // allowed agent has no way to call `setDisplayName`: it needs the session's token and its form token, which no key carries.
-// Behind the flag `spectral-profiles` in the adapters; nothing here reads a flag.
+// Reached through the adapters.
 
 /** The longest display name, in code points (R-0017 §2.2). */
 export const MAX_DISPLAY_NAME = 50;
@@ -2383,7 +2379,7 @@ export async function setDisplayName(input: unknown, ctx: PersonContext): Promis
 
 // A person's picture from the provider they signed in with (R-0017 §3, T-0102). Session-only like `setDisplayName`: it needs the
 // session's token (and for a change its form token), which no key and no allowed agent carries. The fetch is a server-side request
-// and goes only to the closed list of the provider's own hosts. Behind the flag `spectral-profiles` in the adapters.
+// and goes only to the closed list of the provider's own hosts.
 
 const PICTURE_PROVIDERS: readonly PictureProvider[] = ["github", "google"];
 /** The deadline of the fetch of a picture, and the redirects it may follow (each is checked against the list). */
@@ -2559,8 +2555,7 @@ export async function revokeMyKey(input: unknown, ctx: PersonContext): Promise<R
 
 // The agents a person allowed through OAuth (R-0011 §6, §8, §9; T-0071). A grant lives in the authorization library's
 // KV, not in `ArtifactStore`; the adapter supplies the small interface below (as it supplies `findGrant`), and the core
-// imports no library type. The account is always the session's; no input names one. Behind the flag
-// `spectral-oauth-connectors`, which the adapter checks before it calls any of this.
+// imports no library type. The account is always the session's; no input names one.
 
 /** One grant as the library holds it, reduced to what the core reads. `createdAt` and `expiresAt` are Unix seconds. */
 export interface AgentGrant {

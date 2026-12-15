@@ -70,6 +70,7 @@ describe("one capability core behind HTTP and MCP", () => {
       "preview_page",
       "list_comments",
       "add_comment",
+      "save_comment",
       "set_comment_resolved",
     ]);
     expect(result.tools[9].inputSchema.required).toEqual(["artifactId", "afterSeq"]);
@@ -83,7 +84,7 @@ describe("one capability core behind HTTP and MCP", () => {
     expect(result.tools[7].inputSchema.properties.value.type).toBeUndefined();
     expect(result.tools[7].inputSchema.required).toEqual(["artifactId", "key", "value", "baseSeq"]);
     expect(result.tools[8].inputSchema.required).toEqual(["artifactId"]);
-    expect(result.tools[4].inputSchema.required).toEqual(["artifactId", "imageBase64"]);
+    expect(result.tools[4].inputSchema.required).toEqual(["artifactId"]);
     expect(result.tools[5].inputSchema.required).toEqual(["artifactId"]);
     expect(result.tools[6].inputSchema.properties).toMatchObject({ takedownId: { type: "integer" } });
     expect(result.tools[6].inputSchema.required).toEqual(["artifactId", "takedownId"]);

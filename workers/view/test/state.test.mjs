@@ -5,38 +5,15 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { newLinkId } from "../../../packages/core/src/ids.ts";
 import { KEY, META, startWorkers, VIEW_ORIGIN } from "./workers.mjs";
 
-/**
- * The flag's answer for every caller, so that "guest" is on or off with the rest: "on", "off", "e2e"
- * (only e2e) or "down". The API caches an answer for 30 seconds, so each mode has its own Workers.
- */
-const posthog = (mode) => async (request) => {
-  if (mode === "down") return new Response("down", { status: 503 });
-  const { distinct_id, flag_keys_to_evaluate: keys } = await request.json();
-  const enabled = mode === "on" || (mode === "e2e" && distinct_id === "e2e");
-  return Response.json({ flags: { [keys[0]]: { enabled } }, errorsWhileComputingFlags: false });
-};
-
 const CSP_STATE = `connect-src ${VIEW_ORIGIN}/s/;`;
 const TRANSPORT = ["date", "connection", "keep-alive", "content-length", "transfer-encoding", "content-type"];
 const hashOf = (id) => createHash("sha256").update(id).digest("hex");
 
-const instances = {};
 let workers;
 beforeAll(async () => {
-  for (const mode of ["on", "off", "e2e", "down"]) instances[mode] = await startWorkers({ outbound: posthog(mode) });
-  workers = instances.on;
+  workers = await startWorkers();
 });
-afterAll(() => Promise.all(Object.values(instances).map((i) => i.dispose())));
-
-/** Runs `run` with the Workers whose flag is in this mode. */
-async function inMode(mode, run) {
-  workers = instances[mode];
-  try {
-    return await run();
-  } finally {
-    workers = instances.on;
-  }
-}
+afterAll(() => workers?.dispose());
 
 const agent = async (path, body) => {
   const response = await fetch(workers.urls.api + path, {
@@ -130,14 +107,6 @@ describe("reading", () => {
     expect(head.text).toBe("");
   });
 
-  it("reading is not behind the flag", async () => {
-    const { linkId } = await page();
-    for (const mode of ["off", "down"]) {
-      const { linkId: other } = await inMode(mode, page);
-      judged(await inMode(mode, () => read(other)), 200);
-    }
-    judged(await read(linkId), 200);
-  });
 });
 
 describe("a guest's change", () => {
@@ -234,47 +203,28 @@ describe("a guest's change", () => {
 
 });
 
-describe("the flag", () => {
-  it.each(["off", "e2e", "down"])("with %s, no guest write lands, and the answer says why", async (m) => {
-    await inMode(m, async () => {
-      const { artifactId, linkId } = await page();
-      const refused = await write(linkId, "note", "guest", 1);
-      judged(refused, 404);
-      expect(refused.json).toEqual({ error: { code: "not_found", message: "page state is switched off right now" } });
-      // Validation is not behind the flag, and neither is the answer for an unknown link.
-      judged(await guest("POST", `/s/${linkId}`, "nope", { "content-type": "text/plain" }), 400);
-      sameAsUnknown(await write(newLinkId(), "note", 1, 1), await unknown());
-      expect((await read(linkId)).json.slots.note.value).toBe("hello");
-      const count = await workers.db.prepare("SELECT COUNT(*) AS n FROM state_changes WHERE artifact_id = ?").bind(artifactId).first();
-      expect(count.n).toBe(1);
-    });
-  });
-});
-
 describe("take-down", () => {
-  it.each(["on", "off", "down"])("answers as a link that never existed, to a read and a write, with the flag %s; put back, the state is there", async (m) => {
-    await inMode(m, async () => {
-      const { artifactId, linkId } = await page();
-      const down = await agent(`/v1/artifacts/${artifactId}/take-down`, {});
-      expect(down.status).toBe(201);
-      const never = await unknown();
-      sameAsUnknown(await read(linkId), never);
-      sameAsUnknown(await write(linkId, "note", "during", 1), never);
-      sameAsUnknown(await guest("POST", `/s/${linkId}`, "nope", { "content-type": "text/plain" }), never);
-      const head = await guest("HEAD", `/s/${linkId}`);
-      expect([head.status, head.text]).toEqual([404, ""]);
-      // The same answer for a link that was never issued.
-      sameAsUnknown(await read(newLinkId()), never);
-      sameAsUnknown(await write(newLinkId(), "note", 1, 1), never);
-      // Nothing landed while it was down, and the agent still reads the state.
-      const seen = await agent(`/v1/artifacts/${artifactId}/state/read`, { afterSeq: 0 });
-      expect(seen.body.slots[0]).toMatchObject({ key: "note", value: "hello" });
-      expect(seen.body.changes).toHaveLength(1);
-      expect((await agent(`/v1/artifacts/${artifactId}/put-back`, { takedownId: down.body.takedownId })).status).toBe(200);
-      const back = await read(linkId);
-      judged(back, 200);
-      expect(back.json.slots.note.value).toBe("hello");
-    });
+  it("answers as a link that never existed, to a read and a write; put back, the state is there", async () => {
+    const { artifactId, linkId } = await page();
+    const down = await agent(`/v1/artifacts/${artifactId}/take-down`, {});
+    expect(down.status).toBe(201);
+    const never = await unknown();
+    sameAsUnknown(await read(linkId), never);
+    sameAsUnknown(await write(linkId, "note", "during", 1), never);
+    sameAsUnknown(await guest("POST", `/s/${linkId}`, "nope", { "content-type": "text/plain" }), never);
+    const head = await guest("HEAD", `/s/${linkId}`);
+    expect([head.status, head.text]).toEqual([404, ""]);
+    // The same answer for a link that was never issued.
+    sameAsUnknown(await read(newLinkId()), never);
+    sameAsUnknown(await write(newLinkId(), "note", 1, 1), never);
+    // Nothing landed while it was down, and the agent still reads the state.
+    const seen = await agent(`/v1/artifacts/${artifactId}/state/read`, { afterSeq: 0 });
+    expect(seen.body.slots[0]).toMatchObject({ key: "note", value: "hello" });
+    expect(seen.body.changes).toHaveLength(1);
+    expect((await agent(`/v1/artifacts/${artifactId}/put-back`, { takedownId: down.body.takedownId })).status).toBe(200);
+    const back = await read(linkId);
+    judged(back, 200);
+    expect(back.json.slots.note.value).toBe("hello");
   });
 
   it("a link revoked behind the capability still gets the 404 and no write", async () => {

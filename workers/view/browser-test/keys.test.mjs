@@ -169,7 +169,8 @@ describe("keys in a browser", () => {
     expect(await page.textContent("main")).toContain("Revoked");
     expect(await page.getByRole("button", { name: "Revoke" }).count()).toBe(0);
     const refused = await mcp(address, key, "publish_artifact", { title: "after", html: html("after") });
-    expect(refused.message.result.isError).toBe(true);
+    // At the app's /mcp, where OAuth for connectors is on, a refused key is the 401 that says where to sign in.
+    expect(refused.status).toBe(401);
     await page.reload();
     expect(await page.content()).not.toContain(key);
   });

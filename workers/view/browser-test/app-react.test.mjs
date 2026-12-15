@@ -1,4 +1,4 @@
-// T-0107: the React app's Pages screen at /next/pages, in Chromium against both Workers under local 'npm run dev' (the comments flag is on: test/fixtures/react-api-entry.mjs). A person signs in (GitHub is a stand-in on another site, as in
+// T-0107: the React app's Pages screen at /next/pages, in Chromium against both Workers under local 'npm run dev'. A person signs in (GitHub is a stand-in on another site, as in
 // my-pages.test.mjs), sees their pages as cards, opens one, archives (after a confirmation) and restores one, uses the phone menu
 // and the appearance menu; and no screen, menu or dialog breaks the Content-Security-Policy. Waits are on locators and events only.
 import { mkdir } from "node:fs/promises";
@@ -63,8 +63,6 @@ beforeAll(async () => {
   github = await standIn();
   stack = await startStack({
     github: `http://127.0.0.1:${github.address().port}`,
-    entries: { api: "../test/fixtures/react-api-entry.mjs" },
-    posthogToken: "phc_browser_test",
   });
   otherSite = createServer((request, response) => {
     response.writeHead(200, { "Content-Type": "text/html" }).end("<!doctype html><p>another site</p>");

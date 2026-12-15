@@ -3,7 +3,6 @@
 // tokens with a key of its own making and publishes it at the keys address. No test reaches the real Google.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { resetFlags } from "../src/flags";
 import { resetGoogleKeys } from "../src/google";
 import { artifactStore } from "../src/store";
 import { env, migrate } from "./helpers";
@@ -40,8 +39,6 @@ let keyRequests: number;
 let tokenRequests: Array<{ body: URLSearchParams; redirect?: string }>;
 let google: Map<string, { claims?: Record<string, unknown>; sign?: (c: Record<string, unknown>) => Promise<string>; status?: number; body?: unknown }>;
 let github: Map<string, { id: number; login: string; email?: string }>;
-let flags: Set<string>;
-let posthogCalls: number;
 
 beforeAll(async () => {
   published = await makePair("published-key");
@@ -49,28 +46,17 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  resetFlags();
   resetGoogleKeys();
   keysAnswer = { cache: "public, max-age=0" };
   keyRequests = 0;
   tokenRequests = [];
   google = new Map();
   github = new Map();
-  flags = new Set(["sign-in-google"]);
-  posthogCalls = 0;
   env.GOOGLE_CLIENT_ID = CLIENT_ID;
   env.GOOGLE_CLIENT_SECRET = "test-google-secret";
   await env.DB.batch([env.DB.prepare("DELETE FROM sessions"), env.DB.prepare("DELETE FROM identities"), env.DB.prepare("DELETE FROM accounts")]);
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-    if (url.startsWith("https://us.i.posthog.com/flags")) {
-      posthogCalls++;
-      const body = JSON.parse(init!.body as string);
-      return Response.json({
-        flags: Object.fromEntries(body.flag_keys_to_evaluate.map((k: string) => [k, { enabled: flags.has(k) }])),
-        errorsWhileComputingFlags: false,
-      });
-    }
     if (url === TOKEN_URL) {
       const body = init?.body as URLSearchParams;
       tokenRequests.push({ body, redirect: init?.redirect });
@@ -213,36 +199,18 @@ describe("signing in with Google", () => {
     expect(page).toContain("Gia &lt;b&gt;Google&lt;/b&gt;");
   });
 
-  it("shows the button only while sign-in-google is on, and answers the route either way", async () => {
-    flags = new Set();
-    resetFlags();
-    let home = await (await app("/")).text();
-    expect(home).not.toContain("/auth/google");
-    expect(home).toContain("Continue with GitHub");
+  it("shows the Google button next to GitHub's, and answers the route", async () => {
     expect((await app("/auth/google")).status).toBe(302);
-    flags = new Set(["sign-in-google"]);
-    resetFlags();
-    home = await (await app("/")).text();
+    const home = await (await app("/")).text();
     expect(home).toContain('<a class="button google" href="/auth/google">');
     expect(home).toContain("Continue with Google");
     expect(home).toContain('href="/auth/github"');
-  });
-
-  it("fails closed: no answer from PostHog means no button", async () => {
-    resetFlags();
-    vi.mocked(globalThis.fetch).mockImplementation(async (input) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.startsWith("https://us.i.posthog.com")) throw new TypeError("network");
-      return new Response("no network", { status: 599 });
-    });
-    expect(await (await app("/")).text()).not.toContain("/auth/google");
   });
 
   it("answers as a provider that is not set up, and nothing else breaks, when the client id or the secret is missing", async () => {
     for (const missing of ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"] as const) {
       const kept = env[missing];
       delete env[missing];
-      resetFlags();
       for (const path of ["/auth/google", "/auth/google/callback?code=x&state=y"]) {
         const r = await app(path);
         expect(r.status, `${missing} ${path}`).toBe(503);
@@ -406,7 +374,6 @@ describe("Google's keys", () => {
 
 describe("joining a new Google identity to the account with the same verified address (R-0012 A2 rule 3)", () => {
   const GMAIL = "Some.One@Gmail.com";
-  beforeEach(() => flags.add("sign-in-email-join"));
 
   /** A GitHub account with this address, and a Google sign-in with `google`; returns what the sign-in did. */
   async function scenario(githubAddress: string | undefined, google: Who, githubId = 4001, answer?: "yes" | "no") {
@@ -489,33 +456,6 @@ describe("joining a new Google identity to the account with the same verified ad
     expect(await accountCount()).toBe(2);
   });
 
-  it("does not join while sign-in-email-join is off (the default), and a new Google identity makes its own account", async () => {
-    flags.delete("sign-in-email-join");
-    resetFlags();
-    const { r, after, before } = await scenario(GMAIL, { sub: "2009", email: "some.one@gmail.com" });
-    expect(signedIn(r)).toBe(true);
-    expect(after).not.toBe(before);
-    expect(await accountCount()).toBe(2);
-    expect(await identities()).toMatchObject([{ provider: "github", how: "first" }, { provider: "google", how: "first", hosted: 1 }]);
-  });
-
-  it("does not join while PostHog does not answer: the rule fails closed", async () => {
-    await withGithub(new Map(), 4601, GMAIL);
-    resetFlags();
-    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.startsWith("https://us.i.posthog.com")) return new Response("down", { status: 500 });
-      if (url === TOKEN_URL) {
-        const entry = google.get((init!.body as URLSearchParams).get("code")!)!;
-        return Response.json({ id_token: await jwt(published, entry.claims!) });
-      }
-      if (url === KEYS_URL) return Response.json({ keys: [published.jwk] });
-      return new Response("no network", { status: 599 });
-    });
-    expect(signedIn(await withGoogle(new Map(), { sub: "2010", email: "some.one@gmail.com" }))).toBe(true);
-    expect(await accountOf("google", "2010")).not.toBe(await accountOf("github", "4601"));
-  });
-
   it("refuses a suspended match and makes no account", async () => {
     await withGithub(new Map(), 4701, GMAIL);
     await env.DB.prepare("UPDATE accounts SET suspended_at = '2026-12-01T00:00:00.000Z'").run();
@@ -539,13 +479,9 @@ describe("joining a new Google identity to the account with the same verified ad
   });
 
   it("never moves an identity that exists: a Google identity whose address now matches another account stays where it is", async () => {
-    flags.delete("sign-in-email-join");
-    resetFlags();
     expect(signedIn(await withGoogle(new Map(), { sub: "2014", email: "old@gmail.com" }))).toBe(true);
     const own = await accountOf("google", "2014");
     await withGithub(new Map(), 4901, "new@gmail.com");
-    flags.add("sign-in-email-join");
-    resetFlags();
     expect(signedIn(await withGoogle(new Map(), { sub: "2014", email: "new@gmail.com" }))).toBe(true);
     expect(await accountOf("google", "2014")).toBe(own);
     expect(await accountOf("google", "2014")).not.toBe(await accountOf("github", "4901"));

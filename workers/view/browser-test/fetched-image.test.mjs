@@ -23,9 +23,7 @@ beforeAll(async () => {
         asked.push(request.url);
         return new Response(PIXEL, { headers: { "Content-Type": "application/octet-stream" } });
       }
-      const body = await request.json();
-      const on = ["spectral-preview-images", "spectral-image-fetch"].includes(body.flag_keys_to_evaluate[0]);
-      return Response.json({ flags: { [body.flag_keys_to_evaluate[0]]: { enabled: on } }, errorsWhileComputingFlags: false });
+      return new Response("no network", { status: 599 });
     },
   });
   browser = await chromium.launch();

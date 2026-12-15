@@ -640,19 +640,19 @@ headers() { # headers EXTRA_LINE...
 
 fixture
 headers
-module workers/view/src/index.ts 'import "@spectral/core/log-guard";' 'import { flag } from "./flags";' \
+module workers/view/src/index.ts 'import "@spectral/core/log-guard";' 'import { other } from "./other";' \
   'import { withSecurityHeaders } from "./security-headers";' 'export default withSecurityHeaders;'
-module workers/view/src/flags.ts 'import "posthog-node";'
-passes "header module, its constants, and a caller that also uses flags"
+module workers/view/src/other.ts 'import "some-package";'
+passes "header module, its constants, and a caller that also imports other modules"
 
 fixture
-headers 'const f = await import("./f" + "lags.mjs");'
-module workers/view/src/flags.mjs 'export const enabled = true;'
+headers 'const f = await import("./o" + "ther.mjs");'
+module workers/view/src/other.mjs 'export const enabled = true;'
 rejects "concatenated import()" "line uses import, require or from"
 
 fixture
-headers "import f from \"${BS}u0070osthog-node\";"
-grep -qF "${BS}u0070osthog" "$H" || not_ok "fixture: the escape was not written"
+headers "import f from \"${BS}u0073ome-package\";"
+grep -qF "${BS}u0073ome" "$H" || not_ok "fixture: the escape was not written"
 rejects "Unicode-escaped specifier" "backslashes (escape sequences) are not allowed"
 
 fixture
@@ -693,17 +693,17 @@ rejects "transitive dynamic import" "$C: header module closure: line uses"
 for form in 'const f = await import("./header-constants");' 'const f = await import(name);' \
   'const f = require("./header-constants");' 'import "./header-constants";' 'import * as c from "./header-constants";' \
   'import c from "./header-constants";' 'export * from "./header-constants";' $'import {\n  CSP as c\n} from "./header-constants";' \
-  $'import { CSP as c } from\n  "./header-constants";' 'import { x } from "posthog-node";' 'import { x } from "node:fs";' \
+  $'import { CSP as c } from\n  "./header-constants";' 'import { x } from "some-package";' 'import { x } from "node:fs";' \
   'import { x } from "@spectral/core";' $'/*\n// */ const f = await import("./header-constants");' \
   $'/*\n// **/ const f = await import("./header-constants");'; do
   fixture
   headers "$form"
   rejects "header module: $form" "line uses import, require or from"
 done
-for form in 'import { x } from "./flags";' 'import { x } from "../src/openfeature";' 'import { isFlagEnabled } from "../../api/src/flags";'; do
+for form in 'import { x } from "./other";' 'import { x } from "../src/other";' 'import { y } from "../../api/src/other";'; do
   fixture
   headers "$form"
-  rejects "header module: $form" "imports the flag client"
+  rejects "header module: $form" "is not on the import allowlist"
 done
 fixture
 headers 'const t = `x`;'
@@ -715,7 +715,7 @@ for bytes in '\0342\0200\0250' '\015' '\0303\0251'; do
 done
 fixture
 headers
-module workers/view/src/header-constants.js 'import "posthog-node";'
+module workers/view/src/header-constants.js 'import "some-package";'
 rejects "a second file answering the specifier" "$C: header module closure: ambiguous"
 fixture
 headers

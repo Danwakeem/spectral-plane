@@ -1,6 +1,6 @@
 // T-0071: a person signs in, sees on /keys an agent allowed with the library's helpers, presses Revoke, the row is
 // gone, and that agent's token is refused at /mcp on the app's host. In Chromium against both Workers under local
-// 'npm run dev', with the flag spectral-oauth-connectors on (test-only entry: workers/view/test/fixtures/oauth-api-entry.mjs).
+// 'npm run dev' (test-only entry: workers/view/test/fixtures/oauth-api-entry.mjs).
 // GitHub is a stand-in on another site, as the real one is (see sign-in.test.mjs).
 import { createServer } from "node:http";
 import { chromium } from "playwright";
@@ -47,7 +47,6 @@ beforeAll(async () => {
   stack = await startStack({
     github: `http://127.0.0.1:${github.address().port}`,
     entries: { api: "../test/fixtures/oauth-api-entry.mjs" },
-    posthogToken: "phc_browser_test",
   });
   browser = await chromium.launch();
   page = await (await browser.newContext()).newPage();

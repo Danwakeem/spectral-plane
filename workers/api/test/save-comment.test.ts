@@ -1,28 +1,16 @@
 // Your own words in the chat view (T-0101, R-0017 task 2): the app-only tool save_comment, the label `author: {kind: "person", in}`
-// it earns, and what must not earn it. The flag `spectral-profiles` is on except where a test says otherwise (every other flag is on).
+// it earns, and what must not earn it.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { resetFlags } from "../src/flags";
 import { call, env, headers, httpPublish, E2E_KEY, KEY, META, migrate, rpc, tool } from "./helpers";
 
 const FOUNDER = "founder-test-key";
 const APP_VISIBLE = ["add_comment", "list_comments", "preview_page", "save_comment", "set_comment_resolved", "show_page"];
 
-let flags: Record<string, boolean>;
 beforeAll(migrate);
 beforeEach(async () => {
   await env.DB.batch([env.DB.prepare("DELETE FROM comment_changes"), env.DB.prepare("DELETE FROM comments"), env.DB.prepare("DELETE FROM comment_threads")]);
-  resetFlags();
-  flags = {};
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
-    const flag = JSON.parse((init as RequestInit).body as string).flag_keys_to_evaluate[0] as string;
-    return Response.json({ flags: { [flag]: { enabled: flags[flag] ?? true } }, errorsWhileComputingFlags: false });
-  });
 });
 afterEach(() => vi.restoreAllMocks());
-function setFlag(name: string, value: boolean) {
-  flags[name] = value;
-  resetFlags();
-}
 
 const post = (path: string, body: unknown, key: string | null) =>
   call(path, { method: "POST", headers: headers(key, { "Content-Type": "application/json" }), body: JSON.stringify(body) });
@@ -137,46 +125,17 @@ describe("who wrote it (criterion 2)", () => {
     expect(refused.structuredContent).toEqual(same.structuredContent);
   });
 
-  it("refuses with the same words as add_comment: bad input, and comments switched off", async () => {
+  it("refuses with the same words as add_comment on bad input", async () => {
     const owner = await account();
     const id = await publish(owner.key);
     const bad = await tool("save_comment", { artifactId: id, version: 1, text: "" }, owner.key);
     expect(bad.isError).toBe(true);
     expect(bad.structuredContent).toEqual((await tool("add_comment", { artifactId: id, version: 1, text: "" }, owner.key)).structuredContent);
-    setFlag("spectral-comments", false);
-    const off = await tool("save_comment", { artifactId: id, version: 1, text: "x" }, owner.key);
-    expect(off.structuredContent).toEqual({ error: { code: "not_found", message: "comments are switched off right now" } });
     expect(await typedRows()).toEqual([]);
   });
 });
 
-describe("the flag (criterion 4)", () => {
-  it("off, save_comment is not listed and answers as a tool that does not exist; nothing is written; list and preview are as before", async () => {
-    const owner = await account();
-    const id = await publish(owner.key);
-    setFlag("spectral-profiles", false);
-    const { result } = await rpc("tools/list", {}, owner.key);
-    expect(result.tools.map((t: any) => t.name)).not.toContain("save_comment");
-    const message = await rpc("tools/call", { name: "save_comment", arguments: { artifactId: id, version: 1, text: "x" } }, owner.key);
-    expect(JSON.stringify(message)).toMatch(/Tool save_comment not found/);
-    expect(message.result?.structuredContent?.threadId).toBeUndefined();
-    expect(await typedRows()).toEqual([]);
-    // As today: a comment lists with no `author`, and the preview says nothing of saving.
-    expect((await tool("add_comment", { artifactId: id, version: 1, text: "plain" }, owner.key)).isError).toBe(false);
-    expect((await listed(id, owner.key))[0]).not.toHaveProperty("author");
-    expect((await tool("preview_page", { artifactId: id }, owner.key)).structuredContent).not.toHaveProperty("saveComment");
-  });
-
-  it("fails closed: with the flag unanswerable, it is not listed", async () => {
-    const owner = await account();
-    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
-      throw new Error("no network");
-    });
-    resetFlags();
-    const { result } = await rpc("tools/list", {}, owner.key);
-    expect(result.tools.map((t: any) => t.name)).not.toContain("save_comment");
-  });
-
+describe("what the interface is told (criterion 4)", () => {
   it("on, preview_page says nothing of saving to a house key (the post-deploy smoke's e2e answer stays as it was)", async () => {
     const id = await publish(KEY);
     expect((await tool("preview_page", { artifactId: id }, KEY)).structuredContent).not.toHaveProperty("saveComment");

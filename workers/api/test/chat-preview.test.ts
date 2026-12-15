@@ -1,31 +1,14 @@
 // Showing a page in the chat (T-0092, R-0015 task 1): show_page, preview_page, the interface resource and
-// GET /v1/artifacts/{id}/preview, behind the flag spectral-chat-preview. The flag is on except where a test says
-// otherwise. One test per line of the task's threat model and acceptance criteria 1 and 2.
+// GET /v1/artifacts/{id}/preview. One test per line of the task's threat model and acceptance criteria 1 and 2.
 import { sha256Hex } from "@spectral/core";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { resetFlags } from "../src/flags";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { artifactStore } from "../src/store";
 import { call, E2E_KEY, env, headers, httpPublish, KEY, linkIdOf, META, migrate, OTHER_KEY, rpc, tool } from "./helpers";
 
 const FOUNDER = "founder-test-key";
 const URI = "ui://speck/page-preview-1";
-const OFF = "showing pages in the chat is switched off right now";
 
-let on: () => boolean | "down";
-let asked: number;
 beforeAll(migrate);
-beforeEach(() => {
-  resetFlags();
-  asked = 0;
-  on = () => true;
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
-    asked++;
-    const answer = on();
-    if (answer === "down") throw new Error("no network");
-    const flag = JSON.parse((init as RequestInit).body as string).flag_keys_to_evaluate[0] as string;
-    return Response.json({ flags: { [flag]: { enabled: answer } }, errorsWhileComputingFlags: false });
-  });
-});
 afterEach(() => vi.restoreAllMocks());
 
 const post = (path: string, body: unknown, key: string | null) =>
@@ -65,15 +48,11 @@ describe("the tools and the interface (criterion 1)", () => {
     // The three comment tools (T-0095) are for both; every other tool is for the model alone.
     const comments = ["list_comments", "add_comment", "set_comment_resolved"];
     for (const name of comments) expect(byName.get(name)._meta, name).toEqual({ ui: { visibility: ["model", "app"] } });
-    // save_comment (T-0101) is for the interface alone, like preview_page; it is listed here because every flag is on.
+    // save_comment (T-0101) is for the interface alone, like preview_page.
     expect(byName.get("save_comment")._meta).toEqual({ ui: { visibility: ["app"] } });
     const others = result.tools.filter((t: any) => t.name !== "show_page" && t.name !== "preview_page" && t.name !== "save_comment" && !comments.includes(t.name));
     expect(others).toHaveLength(18);
     for (const t of others) expect(t._meta, t.name).toEqual({ ui: { visibility: ["model"] } });
-    // The two are listed whatever the flag says.
-    on = () => false;
-    const off = await rpc("tools/list", {});
-    expect(off.result.tools.map((t: any) => t.name)).toEqual(result.tools.map((t: any) => t.name));
   });
 
   it("tells the agent when to show a page, and never offers the html or a link", async () => {
@@ -125,10 +104,6 @@ describe("the tools and the interface (criterion 1)", () => {
     expect(text).not.toContain("__LOOK_STYLES__");
   });
 
-  it("answers the interface without a flag lookup", async () => {
-    await rpc("resources/read", { uri: URI });
-    expect(asked).toBe(0);
-  });
 });
 
 describe("show_page (criterion 2)", () => {
@@ -168,16 +143,6 @@ describe("show_page (criterion 2)", () => {
     expect(await response.text()).toContain("unauthorized");
   });
 
-  it("is switched off by the flag, with the same words, and the flag is not asked of a caller with no key", async () => {
-    const page = await publish("flag");
-    on = () => false;
-    const r = await mcpShow({ artifactId: page.artifactId });
-    expect(r.isError).toBe(true);
-    expect(r.structuredContent).toEqual({ error: { code: "not_found", message: OFF } });
-    asked = 0;
-    expect((await mcpShow({ artifactId: page.artifactId }, null)).structuredContent.error.code).toBe("unauthorized");
-    expect(asked).toBe(0);
-  });
 });
 
 describe("preview_page and GET /v1/artifacts/{id}/preview (criterion 2)", () => {
@@ -272,29 +237,11 @@ describe("preview_page and GET /v1/artifacts/{id}/preview (criterion 2)", () => 
     expect((await both(mine.artifactId, FOUNDER)).http.status).toBe(200);
   });
 
-  it("is switched off by the flag, over both adapters, and when PostHog does not answer", async () => {
-    const page = await publish("flag");
-    for (const answer of [() => false, () => "down" as const]) {
-      resetFlags();
-      on = answer;
-      const { http, mcp } = await both(page.artifactId);
-      const off = { error: { code: "not_found", message: OFF } };
-      expect(http).toEqual({ status: 404, body: off });
-      expect([mcp.isError, mcp.body]).toEqual([true, off]);
-    }
-    // On again, it shows.
-    resetFlags();
-    on = () => true;
-    expect((await both(page.artifactId)).http.status).toBe(200);
-  });
-
-  it("asks the flag only once the caller is known, and refuses a web page's request like any other", async () => {
+  it("refuses a caller with no key, and a web page's request, like any other", async () => {
     const page = await publish("keyless");
-    asked = 0;
     const none = await both(page.artifactId, null);
     expect(none.http.status).toBe(401);
     expect(none.mcp.body.error.code).toBe("unauthorized");
-    expect(asked).toBe(0);
     const fromPage = await call(`/v1/artifacts/${page.artifactId}/preview`, { headers: headers(KEY, { Origin: "https://evil.example" }) });
     expect(fromPage.status).toBe(401);
   });

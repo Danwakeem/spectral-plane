@@ -1,22 +1,10 @@
-// Slots of state on a page, for agents (R-0007 §4 and Task S1). The flag is on for every
-// caller except where a test says otherwise.
+// Slots of state on a page, for agents (R-0007 §4 and Task S1).
 import { MAX_STATE_VALUE_BYTES, setState, type ReviseContext } from "@spectral/core";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { resetFlags } from "../src/flags";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { artifactStore } from "../src/store";
 import { call, E2E_KEY, env, headers, httpPublish, KEY, META, migrate, OTHER_KEY, tool } from "./helpers";
 
-let flag: () => boolean | Promise<Response>;
 beforeAll(migrate);
-beforeEach(() => {
-  resetFlags();
-  flag = () => true;
-  vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
-    const on = await flag();
-    if (on instanceof Response) return on;
-    return Response.json({ flags: { "spectral-state": { enabled: on } }, errorsWhileComputingFlags: false });
-  });
-});
 afterEach(() => vi.restoreAllMocks());
 
 async function publish(key = KEY) {
@@ -189,7 +177,8 @@ describe("an agent's slots", () => {
     expect(slots).toHaveLength(1);
     const read = (await http(id, "state/read", { afterSeq: 1000 }))[1];
     expect([read.seq, read.changes.map((c: any) => c.seq)]).toEqual([1005, [1001, 1002, 1003, 1004, 1005]]);
-  });
+    // 1,010 writes: 2.4 to 4 seconds on a CI runner, and past the default 5 on a busy one (2026-12-15).
+  }, 30_000);
 });
 
 describe("who reaches a page's state", () => {
@@ -217,16 +206,14 @@ describe("who reaches a page's state", () => {
     }
   });
 
-  it("refuses a call without a valid key, and a bad page id, and asks PostHog about neither", async () => {
+  it("refuses a call without a valid key, and a bad page id", async () => {
     const id = await publish();
-    const asked = vi.mocked(globalThis.fetch).mock.calls.length;
     for (const key of [null, "not-a-key"]) {
       expect((await http(id, "state", { key: "a", value: 1, baseSeq: 0 }, key))[0]).toBe(401);
       expect((await http(id, "state/read", {}, key))[0]).toBe(401);
       expect((await mcp("set_state", set(id, "a", 1, 0), key))[1].error.code).toBe("unauthorized");
       expect((await mcp("read_state", { artifactId: id }, key))[1].error.code).toBe("unauthorized");
     }
-    expect(vi.mocked(globalThis.fetch).mock.calls).toHaveLength(asked);
     for (const bad of ["x", "..", "0198F0F0-0000-7000-8000-000000000000"]) {
       expect((await http(bad, "state/read", {}))[0]).toBe(404);
     }
@@ -242,44 +229,6 @@ describe("who reaches a page's state", () => {
     });
     expect(response.status).toBe(401);
     expect((await rows(id)).slots).toEqual([]);
-  });
-});
-
-describe("page state is behind spectral-state", () => {
-  const OFF = { error: { code: "not_found", message: "page state is switched off right now" } };
-
-  it.each([
-    ["off", () => false],
-    ["not asked for at all", () => Promise.resolve(Response.json({ flags: {}, errorsWhileComputingFlags: false }))],
-    ["a PostHog failure", () => Promise.resolve(new Response("down", { status: 500 }))],
-  ])("writes nothing when it is %s, and still reads", async (_name, failure) => {
-    const id = await publish();
-    await both(id, "a", 1, 0);
-    const before = await rows(id);
-    flag = failure as () => boolean;
-    resetFlags();
-
-    expect(await http(id, "state", { key: "a", value: 2, baseSeq: 1 })).toEqual([404, OFF]);
-    expect(await http(id, "state", { key: "b", value: 2, baseSeq: 0 })).toEqual([404, OFF]);
-    expect(await http(id, "state", { key: "a", value: null, baseSeq: 1 })).toEqual([404, OFF]);
-    expect(await mcp("set_state", set(id, "b", 2, 0))).toEqual([true, OFF]);
-    expect(await rows(id)).toEqual(before);
-    expect((await http(id, "state/read", {}))[1].slots).toHaveLength(1);
-    expect((await mcp("read_state", { artifactId: id }))[0]).toBe(false);
-  });
-
-  it("is asked for the caller's label, after the key", async () => {
-    const asked: unknown[] = [];
-    vi.mocked(globalThis.fetch).mockImplementation(async (_url, init) => {
-      const { distinct_id, flag_keys_to_evaluate } = JSON.parse((init as RequestInit).body as string);
-      asked.push([distinct_id, flag_keys_to_evaluate]);
-      return Response.json({ flags: { "spectral-state": { enabled: distinct_id === "e2e" } }, errorsWhileComputingFlags: false });
-    });
-    const mine = await publish();
-    const e2e = await publish(E2E_KEY);
-    expect((await http(mine, "state", { key: "a", value: 1, baseSeq: 0 }))[0]).toBe(404);
-    expect((await http(e2e, "state", { key: "a", value: 1, baseSeq: 0 }, E2E_KEY))[0]).toBe(200);
-    expect(asked).toEqual([["agent:test", ["spectral-state"]], ["e2e", ["spectral-state"]]]);
   });
 });
 

@@ -1,5 +1,4 @@
-// Revising and restoring (R-0005 §3 and §5.2, Task B). The flag is on for every
-// caller here; flags.test.ts holds what it may and may not change.
+// Revising and restoring (R-0005 §3 and §5.2, Task B).
 import {
   MAX_HTML_BYTES,
   reviseArtifact,
@@ -8,18 +7,11 @@ import {
   type ArtifactStore,
   type ReviseContext,
 } from "@spectral/core";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { resetFlags } from "../src/flags";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { artifactStore } from "../src/store";
 import { call, E2E_KEY, env, headers, httpPublish, KEY, linkIdOf, META, migrate, OTHER_KEY, tool } from "./helpers";
 
 beforeAll(migrate);
-beforeEach(() => {
-  resetFlags();
-  vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
-    Response.json({ flags: { "spectral-revise": { enabled: true } }, errorsWhileComputingFlags: false }),
-  );
-});
 afterEach(() => vi.restoreAllMocks());
 
 const page = (text: string) => `<!doctype html>${META}<p>${text}</p>`;

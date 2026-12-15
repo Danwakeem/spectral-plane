@@ -1,5 +1,5 @@
-// T-0072: the whole Allow flow in Chromium, against both Workers under local 'npm run dev', with the flag
-// spectral-oauth-connectors on (test-only entry: workers/view/test/fixtures/oauth-api-entry.mjs).
+// T-0072: the whole Allow flow in Chromium, against both Workers under local 'npm run dev'
+// (test-only entry: workers/view/test/fixtures/oauth-api-entry.mjs).
 //
 // The client is a program on 127.0.0.1 (a loopback client, as Claude Code is): it makes a PKCE pair, sends the browser
 // to /authorize from its own page (a cross-site navigation, so the session cookie really is not sent and the hop
@@ -76,7 +76,6 @@ beforeAll(async () => {
   stack = await startStack({
     github: `http://127.0.0.1:${github.address().port}`,
     entries: { api: "../test/fixtures/oauth-api-entry.mjs" },
-    posthogToken: "phc_browser_test",
   });
   browser = await chromium.launch();
   context = await browser.newContext();

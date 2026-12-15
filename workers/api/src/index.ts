@@ -3,7 +3,6 @@ import "@spectral/core/log-guard";
 import { logEvent } from "@spectral/core/log";
 import { handleApp, isApiPath } from "./app";
 import { principalOf } from "./context";
-import { isOauthEnabled } from "./flags";
 import { isAppHost } from "./host";
 import { challengeIfNeeded, handleOAuth, isOauthPath } from "./oauth";
 import { deleteExpiredE2e } from "./cleanup";
@@ -18,9 +17,8 @@ export default {
     try {
       const { pathname } = new URL(request.url);
       if (isAppHost(request, env)) {
-        // R-0011, behind the flag spectral-oauth-connectors: the authorization server's endpoints, and the 401 that
-        // tells a connector where to start. Flag off: neither exists, and these paths are unknown routes below.
-        if (isOauthPath(pathname) && (await isOauthEnabled(env))) return await handleOAuth(request, env, ctx);
+        // R-0011: the authorization server's endpoints, and the 401 that tells a connector where to start.
+        if (isOauthPath(pathname)) return await handleOAuth(request, env, ctx);
         if (pathname === "/mcp") {
           const refused = await challengeIfNeeded(env, (await principalOf(request, env)) !== null);
           if (refused) return refused;

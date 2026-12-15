@@ -54,8 +54,7 @@ import {
 } from "./app";
 import type { Env } from "./env";
 import { icon, type IconName } from "./icons";
-import { isGuestFlagEnabled } from "./flags";
-import { keepPicture, profilesOn } from "./profile";
+import { keepPicture } from "./profile";
 import { agentGrants } from "./oauth";
 import { providers, type SignInProvider } from "./providers";
 
@@ -144,12 +143,11 @@ function wayRow(way: MyWay, session: Session): string {
 ${remove}</div>`;
 }
 
-/** The providers a person can add right now: set up here, and (for Google) switched on. */
+/** The providers a person can add right now: the ones set up here. */
 async function addable(env: Env, have: readonly string[]): Promise<SignInProvider[]> {
   const found: SignInProvider[] = [];
   for (const provider of providers) {
     if (have.includes(provider.id) || !provider.ready(env)) continue;
-    if (provider.id === "google" && !(await isGuestFlagEnabled(env, "sign-in-google"))) continue;
     found.push(provider);
   }
   return found;
@@ -213,8 +211,7 @@ function avatar(session: Session, shown: string): string {
 }
 
 /**
- * The card "Your profile" (R-0017 §2.3, T-0100, T-0102): the picture or the initials mark, the display name, and only while profiles
- * are on for this person. With no name chosen the field holds the name they signed in with, as a suggestion that Save turns into a
+ * The card "Your profile" (R-0017 §2.3, T-0100, T-0102): the picture or the initials mark, the display name. With no name chosen the field holds the name they signed in with, as a suggestion that Save turns into a
  * choice. A button "Use the picture from …" for each way the provider gave a picture for; "Remove picture" while there is one.
  * Every value is escaped.
  */
@@ -254,7 +251,7 @@ export async function account(request: Request, session: Session, token: string,
   const free = await addable(env, mine.ways.map((w) => w.provider));
   const adds = free.map((p) => actionForm(session, `/account/add/${p.id}`, `Add ${p.label}`, "outline", {}, "plus")).join("\n");
   const notices = await wayNotices(token, session, env);
-  const profile = (await profilesOn(env, { label: `user:${session.accountId}` })) ? `${profileCard(session, refused?.submitted ?? session.displayName ?? session.name, refused?.error ?? null, mine.ways)}\n` : "";
+  const profile = `${profileCard(session, refused?.submitted ?? session.displayName ?? session.name, refused?.error ?? null, mine.ways)}\n`;
   return html(
     "Account",
     `${top(session, "account")}
@@ -279,7 +276,7 @@ ${mine.matchingLocked ? "" : `<div class="actions">${actionForm(session, "/accou
 
 /**
  * Saves the display name (R-0017 §2.4). The same checks as the page's other forms: the session cookie, the form token, the exact
- * Origin. While profiles are off for this person the route answers as one that does not exist. A name that breaks a rule shows the
+ * Origin. A name that breaks a rule shows the
  * Account page again with the core's words and what was typed, and nothing is saved.
  */
 export async function profileNameRequest(request: Request, env: Env): Promise<Response> {
@@ -287,7 +284,6 @@ export async function profileNameRequest(request: Request, env: Env): Promise<Re
   if (token === null) return refusedPage();
   const session = await sessionOf(request, env);
   if (session === null) return refusedPage();
-  if (!(await profilesOn(env, { label: `user:${session.accountId}` }))) return notFound();
   const form = await formOf(request, env);
   if (form === null) return refusedPage();
   const submitted = form.get("name") ?? "";
@@ -306,7 +302,7 @@ const sentence = (words: string) => {
 
 /**
  * "Use the picture from <provider>" (R-0017 §2.4, T-0102): the same checks as the name form (the session cookie, the form token, the
- * exact Origin), and unknown while profiles are off for this person. The fetch, its host list and its limits are the core's. A picture
+ * exact Origin). The fetch, its host list and its limits are the core's. A picture
  * that is refused shows the Account page again with the core's words, and nothing is stored.
  */
 export async function profilePictureFromRequest(request: Request, env: Env, providerId: string): Promise<Response> {
@@ -314,7 +310,6 @@ export async function profilePictureFromRequest(request: Request, env: Env, prov
   if (token === null) return refusedPage();
   const session = await sessionOf(request, env);
   if (session === null) return refusedPage();
-  if (!(await profilesOn(env, { label: `user:${session.accountId}` }))) return notFound();
   const form = await formOf(request, env);
   if (form === null) return refusedPage();
   const saved = await setPictureFromProvider({ token, csrf: form.get("csrf"), provider: providerId }, personContext(env));
@@ -331,7 +326,6 @@ export async function profilePictureRemoveRequest(request: Request, env: Env): P
   if (token === null) return refusedPage();
   const session = await sessionOf(request, env);
   if (session === null) return refusedPage();
-  if (!(await profilesOn(env, { label: `user:${session.accountId}` }))) return notFound();
   const form = await formOf(request, env);
   if (form === null) return refusedPage();
   const removed = await removePicture({ token, csrf: form.get("csrf") }, personContext(env));
@@ -341,13 +335,13 @@ export async function profilePictureRemoveRequest(request: Request, env: Env): P
 
 /**
  * The signed-in person's own picture, for the Account page's `<img>`. Only the owner's session gets it: another session, no session,
- * a wrong id and profiles off all get the answer of a route that does not exist. The type is the stored one (read from the bytes
+ * and a wrong id all get the answer of a route that does not exist. The type is the stored one (read from the bytes
  * when it was stored), `nosniff` is on, and no shared cache keeps it.
  */
 export async function pictureRequest(request: Request, env: Env, pictureId: string): Promise<Response> {
   const token = cookieOf(request, SESSION);
   const session = token === null ? null : await sessionOf(request, env);
-  if (token === null || session === null || session.picture === null || !(await profilesOn(env, { label: `user:${session.accountId}` }))) return notFound();
+  if (token === null || session === null || session.picture === null) return notFound();
   const found = await readPicture({ token, pictureId }, personContext(env));
   if (!found.ok) return notFound();
   return picture(found.value.bytes, found.value.contentType);

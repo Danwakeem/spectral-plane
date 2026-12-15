@@ -17,11 +17,9 @@ import { freePort } from "./stack.mjs";
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const URI = "ui://speck/page-preview-1";
-const OFF = "showing pages in the chat is switched off right now";
 
 let browser;
-let on; // the API and the viewer, with spectral-chat-preview on
-let off; // the API alone, with it off
+let on; // the API and the viewer
 let viewOrigin;
 let hostJs;
 const servers = [];
@@ -49,13 +47,6 @@ const serve = (port, host, handler) =>
     server.listen(port, host, () => resolve(server));
   });
 
-/** One flag stand-in: the chat flag is on or off, and nothing else is asked. */
-const posthog = (chat) => async (request) => {
-  const body = await request.json();
-  const flag = body.flag_keys_to_evaluate[0];
-  return Response.json({ flags: { [flag]: { enabled: chat && flag === "spectral-chat-preview" } }, errorsWhileComputingFlags: false });
-};
-
 let hostPort;
 let sandboxPort;
 beforeAll(async () => {
@@ -63,8 +54,7 @@ beforeAll(async () => {
   viewOrigin = `http://127.0.0.1:${viewPort}`;
   // The viewer's own origin is the API's VIEW_BASE, so that what the interface names (its base address, its policy, the domains
   // it asks the host for) is a viewer the browser can reach.
-  on = await startWorkers({ viewPort, artifactOrigin: viewOrigin, viewBase: viewOrigin, outbound: posthog(true) });
-  off = await startWorkers({ outbound: posthog(false) });
+  on = await startWorkers({ viewPort, artifactOrigin: viewOrigin, viewBase: viewOrigin });
   hostJs = (
     await build({ entryPoints: [here("chat-preview-host/host.js")], bundle: true, write: false, format: "esm", logLevel: "silent" })
   ).outputFiles[0].text;
@@ -92,7 +82,6 @@ afterAll(async () => {
   await browser?.close();
   for (const server of servers) server.close();
   await on?.dispose();
-  await off?.dispose();
 });
 
 const api = (workers, path, body, method = "POST") =>
@@ -260,7 +249,7 @@ for (const mode of ["proxy", "direct"]) {
       expect(font.length).toBeGreaterThan(5);
       expect(shown.sent().some((url) => url === `${viewOrigin}/_sdk/@speck/look@0.2.0/look.css`)).toBe(true);
       const log = await shown.log();
-      // T-0095: the interface also asks list_comments once a page is drawn (comments are off in this file's flag stand-in, so it is refused and the panel hides).
+      // T-0095: the interface also asks list_comments once a page is drawn .
       expect(log.toolCalls).toEqual(["preview_page", "list_comments"]);
       expect({ refused: log.refused, messages: log.messages, other: log.other }).toEqual({ refused: [], messages: [], other: [] });
       expect(log.sizes).toBeGreaterThan(0);
@@ -405,14 +394,6 @@ for (const mode of ["proxy", "direct"]) {
       await shown.page.close();
     });
 
-    it("says that showing pages in the chat is switched off, when the flag is off", async () => {
-      const { artifactId } = await publish(off, "flag off", `<!doctype html>${META}<h1 id="head">Not shown</h1>`);
-      const shown = await draw(mode, off, artifactId);
-      await shown.view.locator("#status").filter({ hasText: OFF }).waitFor();
-      expect(await shown.view.locator("#frame").getAttribute("srcdoc")).toBeNull();
-      expect((await shown.log()).toolCalls).toEqual([]);
-      await shown.page.close();
-    });
   });
 }
 

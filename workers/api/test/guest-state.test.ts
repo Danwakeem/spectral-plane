@@ -1,7 +1,7 @@
 // A guest's change to a slot, at the statement (R-0007 §4.2, T-0047). The end-to-end behaviour is in
 // workers/view/test/state.test.mjs; here: what the one batch does when the page goes down after the
 // capability's own check, which no request can arrange.
-import { MAX_GUEST_CHANGES_PER_DAY, sha256Hex, writeState } from "@spectral/core";
+import { MAX_GUEST_CHANGES_PER_DAY, sha256Hex } from "@spectral/core";
 import { beforeAll, describe, expect, it } from "vitest";
 import { artifactStore } from "../src/store";
 import { env, httpPublish, KEY, linkIdOf, META, migrate } from "./helpers";
@@ -56,22 +56,5 @@ describe("changeSlotAsGuest", () => {
     expect(await artifactStore(env).changeSlotAsGuest(change(linkHash, { value: "3", baseSeq: 2, maxSince: 1 }))).toEqual({ kind: "limit" });
     expect(await artifactStore(env).changeSlotAsGuest(change(linkHash, { value: "3", baseSeq: 2, maxSince: 2 }))).toEqual({ kind: "done", seq: 3 });
     expect(await changes(artifactId)).toHaveLength(3);
-  });
-});
-
-describe("writeState", () => {
-  it("asks the flag only after the link is known to be live, and not at all for a link that is gone", async () => {
-    const { linkId, linkHash } = await published();
-    let asked = 0;
-    const ctx = { store: artifactStore(env), now: new Date(), writesEnabled: async () => (asked++, false) };
-    const body = new TextEncoder().encode(JSON.stringify({ key: "k", value: 2, baseSeq: 1 }));
-    expect(await writeState({ linkId: "x", body }, ctx)).toMatchObject({ ok: false, error: { code: "not_found" } });
-    expect(await writeState({ linkId: "0".repeat(26), body }, ctx)).toMatchObject({ ok: false, error: { code: "not_found" } });
-    expect(asked).toBe(0);
-    expect(await writeState({ linkId, body }, ctx)).toMatchObject({ ok: false, error: { message: "page state is switched off right now" } });
-    expect(asked).toBe(1);
-    await env.DB.prepare("UPDATE links SET revoked_at = '2026-01-01T00:00:00.000Z' WHERE link_hash = ?").bind(linkHash).run();
-    expect(await writeState({ linkId, body }, ctx)).toMatchObject({ ok: false, error: { message: "no such link" } });
-    expect(asked).toBe(1);
   });
 });

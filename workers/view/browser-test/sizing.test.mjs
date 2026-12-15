@@ -15,7 +15,7 @@ const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const LOOK = '<link rel="stylesheet" href="/_sdk/@speck/look@0.2.0/look.css">';
 
 let browser;
-let on; // chat preview, comments and revise on
+let on;
 let viewOrigin;
 let hostJs;
 let hostPort;
@@ -42,11 +42,6 @@ const serve = (port, host, handler) =>
     const server = createServer(handler);
     server.listen(port, host, () => resolve(server));
   });
-const posthog = (enabled) => async (request) => {
-  const body = await request.json();
-  const flag = body.flag_keys_to_evaluate[0];
-  return Response.json({ flags: { [flag]: { enabled: enabled.includes(flag) } }, errorsWhileComputingFlags: false });
-};
 
 beforeAll(async () => {
   const viewPort = await freePort();
@@ -55,7 +50,6 @@ beforeAll(async () => {
     viewPort,
     artifactOrigin: viewOrigin,
     viewBase: viewOrigin,
-    outbound: posthog(["spectral-chat-preview", "spectral-comments", "spectral-revise"]),
   });
   hostJs = (
     await build({ entryPoints: [here("chat-preview-host/host.js")], bundle: true, write: false, format: "esm", logLevel: "silent" })

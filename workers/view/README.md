@@ -31,7 +31,7 @@ Rules for changing this code:
 
 - `withSecurityHeaders` lives in `src/security-headers.ts` and may import only `src/header-constants.ts`, which imports nothing. Both are ASCII with no backslashes or template literals. `scripts/deploy-guard` enforces this.
 - It is applied once, around the whole handler including its `catch`, in `src/index.ts`.
-- **Headers and link checks are never behind a feature flag** (R-0003 §3.5). This Worker has no flag client.
+- **Headers and link checks are what they are for every request** (R-0003 §3.5). There are no feature flags in the product (T-0109).
 - **Never set a cookie** on any `workers.dev` or `speck.page` host (R-0003 decision 7), and never inject anything into an artifact.
 - **Log nothing taken from a request or an error.** The path holds the capability, and an error may repeat it. See [Logging](#logging). Workers observability is off in `wrangler.jsonc`.
 - The header values are written out again, independently, in the tests and in `scripts/smoke`. Change all of them together.
@@ -40,7 +40,7 @@ Rules for changing this code:
 
 A publisher's picture, for a page to show or for the preview of its page's link (R-0005 §7; adding one is [in the API](../api/README.md#images)). The viewer serves the stored bytes as they are, with the type the API read from them (since T-0085 the stored bytes are the small picture the API made, or the file as sent when it could not), and only as `image/png` or `image/jpeg`. The whole security header set applies, so a file that is also HTML runs nothing: it is declared an image, `nosniff` forbids guessing otherwise, and the CSP sandboxes the document (`browser-test/images.test.mjs`). **A page may show its pictures (T-0084, FDN-053, R-0014 §2):** the CSP's `img-src` is `data: blob: <ARTIFACT_ORIGIN>/_sdk/ <ARTIFACT_ORIGIN>/i/` (it ended at `/_sdk/`), the `/i/` source built from `ARTIFACT_ORIGIN` as `/_sdk/` and `/s/` are, so `<img src="/i/<imageId>">` loads and a picture from any other site still does not. Nothing else in any route's header set changed. What this opens for a sandboxed page: a cookie-less, key-less `GET` of one `/i/<segment>` on this origin, and learning whether an address it already holds is live. It cannot read the bytes (a canvas drawn from one is tainted), and it cannot load `/i/` as a script, stylesheet, font, frame or by `fetch`. **Rules `/i/` must keep:** the source matches exactly one path segment; `/i/` never redirects (a redirect would walk past the policy's path); only `image/png` and `image/jpeg` are served, with `nosniff`; and every answer stays `no-store`, because a cached picture would outlive a take-down. A picture follows its own page: taking that page down makes the picture a 404, also inside another page that shows it (`browser-test/images.test.mjs`).
 
-**The reader is behind no flag and must stay.** A public page holds its picture's address and is served byte for byte, so removing `/i/` or `resolveImage` would break the picture for good (R-0005 §7.6; the rollback floor is in [`workers/api`](../api/README.md#deploy)).
+**The reader must stay.** A public page holds its picture's address and is served byte for byte, so removing `/i/` or `resolveImage` would break the picture for good (R-0005 §7.6; the rollback floor is in [`workers/api`](../api/README.md#deploy)).
 
 ## State (`/s/`)
 
@@ -50,7 +50,7 @@ A page reads and changes the state an agent made for it (R-0007 §4, Task S2; th
 - **`POST` body:** plain text (so that a page's `fetch` needs no preliminary `OPTIONS`), JSON of `{"key","value","baseSeq"}`. At most 4,096 bytes are read before anything is parsed; more is `413`. A guest changes the value of a slot an agent created: `baseSeq` is the slot's `seq` as read (1 or more), a missing slot is `404` JSON (`not_found`), a stale `baseSeq` is `409` (`conflict`), a bad key or body `400`, a value over 2,048 bytes, a body over 4,096 or the page's 200th-plus guest change in 24 hours `413`. A guest's `null` is a value; it never removes a slot. The change is recorded as `guest`.
 - **Answers are JSON** (`application/json`), built by our code from stored values, never a stored value as a document, with the whole security header set, `X-Content-Type-Options: nosniff` and `Access-Control-Allow-Origin: *` (so the sandboxed page may read them). The unknown-link `404` is the plain text of `/a/`, also with that header.
 - **Take-down:** both methods answer exactly as for a link that never existed, and the check is part of the write (one D1 batch). It is never behind a flag.
-- **The flag:** guest writes ask the API's `spectral-state` flag with the id `guest`, after the link is known to be live and the body valid, and fail closed. One switch: it must be on for everyone, not only for `e2e`, before a guest can write. Reading has no flag. This Worker still has no flag client.
+- **No switch:** a guest can write whenever the link is live and the body is valid. The emergency off switch for guest writes (the flag `spectral-state`) is gone with all the other flags (T-0109); to stop it, revert the change.
 - **Deploy order:** API first, then this Worker. If this Worker is rolled back, `/s/` answers `404` and pages lose their state until it returns; a page should treat a failed request as "no state".
 - **A page's script** is about fifteen lines. Show values with `textContent`, never as HTML (a guest can write anything). The example is in the `publish_artifact` and `set_state` tool descriptions.
 
@@ -192,7 +192,7 @@ A single share or progress value needs no block: `<progress value="72" max="100"
 
 ## Logging
 
-Both Workers log only through `packages/core/src/log.ts`. A line holds nothing but an event (`publish`, `revise`, `take_down`, `put_back`, `image`, `error`), an HTTP status and, for errors, a class naming where it was caught (`view_request`, `view_resolve`, `api_request`). The one other line is the API's `flag` event, which names a flag and why its lookup failed ([Feature flags](../api/README.md#feature-flags)). `view_resolve` means the API failed to resolve a link: its `ViewResolver` passes the viewer a fixed error, never the original.
+Both Workers log only through `packages/core/src/log.ts`. A line holds nothing but an event (`publish`, `revise`, `take_down`, `put_back`, `image`, `error`), an HTTP status and, for errors, a class naming where it was caught (`view_request`, `view_resolve`, `api_request`). `view_resolve` means the API failed to resolve a link: its `ViewResolver` passes the viewer a fixed error, never the original.
 
 **The control is at run time** (`packages/core/src/log-guard.ts`):
 
@@ -243,7 +243,7 @@ To try it by hand, run `npm run dev` (API) and `npm run dev:view` (viewer) in tw
 
 | Tests | What they cover |
 | --- | --- |
-| `test/view.test.mjs` | headers on every path and failure, routing, bindings, logs, flag-state matrix |
+| `test/view.test.mjs` | headers on every path and failure, routing, bindings, logs |
 | `test/sdk.test.mjs` | the vendored files against the npm package, `/_sdk/` serving and routing, the pass-through, publish refusals |
 | `browser-test/sdk.test.mjs` | the SDK in Chromium under the sandbox CSP, and its failure without ACAO |
 | `test/look.test.mjs` | the default look: the frozen hash of every file, what it may load, contrast of its tokens, `/_sdk/@speck/look@0.1.0/` serving and media types, a page's headers unchanged |
@@ -251,13 +251,13 @@ To try it by hand, run `npm run dev` (API) and `npm run dev:view` (viewer) in tw
 | `browser-test/charts.test.mjs` | one page with every chart block written as the words give it, published over `/mcp`: light and dark, 360 and 1,280 pixels, under the real headers, nothing blocked, no sideways scroll, no overlapping labels; the same page with the 0.1.0 line and with no stylesheet still shows every label and number; screenshots to `$CHARTS_SHOTS` |
 | `browser-test/look.test.mjs` | three pages (article, comparison, form) published over `/mcp` with only the link line, in Chromium under the real headers: light and dark, 360 and 1,280 pixels, fonts load, nothing blocked, no sideways scroll, a page's own rule wins; screenshots to `$LOOK_SHOTS` |
 | `test/robots.test.mjs` | `robots.txt` under the RFC 9309 matching rules: preview bots reach `/a/` and `/i/` only, everyone else nothing |
-| `test/images.test.mjs` | `/i/`: bytes, type and headers; take-down; the flag off or PostHog down; a rollback to the Workers from before images (`test/fixtures/before-images/`) |
+| `test/images.test.mjs` | `/i/`: bytes, type and headers; take-down; a rollback to the Workers from before images (`test/fixtures/before-images/`) |
 | `browser-test/images.test.mjs` | a PNG holding HTML runs nothing at `/i/`; a page shows its own picture; a take-down makes it a 404, also in another page, and a put-back restores it; a page still cannot load a picture from another site or read `/i/` bytes through a canvas |
 | `test/security-headers.test.mjs` | the header function ignores extra arguments and reads no other global |
 | `test/origin.test.mjs` | `ARTIFACT_ORIGIN` equals `VIEW_BASE` in the configs; both Workers on those values: HTTP and MCP links on `https://speck.page`, a CSP naming `https://speck.page/_sdk/` and no `workers.dev` |
 | `browser-test/old-address.test.mjs` | an SDK artifact opened where the CSP names another origin (the old `workers.dev` address) loses its components; a plain page renders |
 | `browser-test/isolation.test.mjs` | the blocked channels (each with a control page that proves the attempt works without the headers), G1, G2, N1, N4; `/s/` is reachable and nothing else is, and its requests carry no cookie |
-| `test/state.test.mjs` | `/s/`: reading, a guest's change, conflicts, limits, the flag off or down, take-down and put-back, encoded paths, methods |
+| `test/state.test.mjs` | `/s/`: reading, a guest's change, conflicts, limits, take-down and put-back, encoded paths, methods |
 | `browser-test/state.test.mjs` | a page reads, changes and shows its state in Chromium; a second browser sees it; two pages at once; take-down |
 
 ## Deploy

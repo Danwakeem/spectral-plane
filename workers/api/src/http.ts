@@ -10,6 +10,8 @@ import {
   putBackArtifact,
   readArtifact,
   readState,
+  reviseArtifact,
+  setState,
   takeDownArtifact,
   type CapabilityError,
   type ErrorCode,
@@ -19,9 +21,7 @@ import { logEvent } from "@spectral/core/log";
 import { context, readBody } from "./context";
 import type { Env } from "./env";
 import { AMBIGUOUS_RECEIPT, isUnambiguousJson } from "./strict-json";
-import { revise } from "./revise";
 import { addImage } from "./images";
-import { changeState } from "./state";
 import { previewPage } from "./preview";
 import { leaveComment, readComments, resolveComment } from "./comments";
 import { whoamiAnswer } from "./profile";
@@ -74,7 +74,7 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
     return json({ status: "ok", version: env.CF_VERSION_METADATA?.id });
   }
 
-  // Never behind a flag: the key migration needs it (R-0009 §6).
+  // The key migration needs it (R-0009 §6).
   if (route === "GET /v1/whoami") return respond(await whoamiAnswer(request, env));
 
   if (route === "GET /v1/artifacts") {
@@ -131,7 +131,7 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
     return body ? respond(await getArtifact(body.input, ctx)) : tooLarge();
   }
 
-  // Never behind a flag (R-0005 §6.3): both work whether or not PostHog answers.
+  // Take-down and put-back (R-0005 §6.3).
   const [, hidden, hide] = /^\/v1\/artifacts\/([^/]+)\/(take-down|put-back)$/.exec(pathname) ?? [];
   if (request.method === "POST" && hidden) {
     const ctx = await context(request, env);
@@ -160,7 +160,7 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
     if (!body) return tooLarge();
     // The address names the artifact; nothing in the body can name another.
     const fields = typeof body.input === "object" && body.input !== null ? body.input : {};
-    const result = await revise({ ...fields, artifactId: revised }, ctx, env);
+    const result = await reviseArtifact({ ...fields, artifactId: revised }, ctx);
     if (!result.ok) return errorResponse(result.error);
     logEvent("revise", 201);
     return json(result.value, 201);
@@ -187,10 +187,10 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
     // The address names the artifact; nothing in the body can name another.
     const fields = typeof body.input === "object" && body.input !== null ? body.input : {};
     if (stateRead) return respond(await readState({ ...fields, artifactId: stated }, ctx));
-    return respond(await changeState({ ...fields, artifactId: stated }, ctx, env));
+    return respond(await setState({ ...fields, artifactId: stated }, ctx));
   }
 
-  // Comments (R-0016): the same three capabilities as the MCP tools, behind the same flag. The address names the page and the
+  // Comments (R-0016): the same three capabilities as the MCP tools. The address names the page and the
   // thread; nothing in the body can name another.
   const [, commented, thread, standing_] = /^\/v1\/artifacts\/([^/]+)\/comments(?:\/([^/]+)\/(resolve|reopen))?$/.exec(pathname) ?? [];
   if (commented !== undefined) {

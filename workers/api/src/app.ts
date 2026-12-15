@@ -38,7 +38,6 @@ import {
 import { logEvent } from "@spectral/core/log";
 import { readBody } from "./context";
 import type { Env } from "./env";
-import { isGuestFlagEnabled, isOauthEnabled } from "./flags";
 import { google } from "./google";
 import { GITHUB_MARK, GOOGLE_G, icon, type IconName } from "./icons";
 import { agentGrants, authorizationServer } from "./oauth";
@@ -46,7 +45,7 @@ import { providerFor, type SignInProvider } from "./providers";
 import { STYLE } from "./app-style";
 import { account, dismissRequest, pictureRequest, profileNameRequest, profilePictureFromRequest, profilePictureRemoveRequest, finishAddWay, landingNotice, LINK, matchingRequest, noLink, removeRequest, startAdd, wayNotices } from "./account";
 import { artifactStore } from "./store";
-import { keepPicture, withProfiles } from "./profile";
+import { keepPicture } from "./profile";
 import { imageFetcher } from "./fetch-image";
 import { handleReact } from "./app-react";
 
@@ -149,7 +148,7 @@ export async function sessionOf(request: Request, env: Env): Promise<Session | n
   const token = cookieOf(request, SESSION);
   if (token === null) return null;
   const session = await readSession({ token }, context(env));
-  return session.ok ? await withProfiles(session.value, env) : null;
+  return session.ok ? session.value : null;
 }
 
 export const randomHex = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -162,10 +161,10 @@ const SIGN_IN_NOTES: Record<string, string> = {
   "unreachable-google": "Google did not answer. Please try again in a moment.",
 };
 
-// The Google button (R-0012 §6, T-0089, T-0090): Google's own "G" (icons.ts) and its wording. It shows only while the flag
-// sign-in-google is on and the provider is set up; the route answers either way. No script, no style.
+// The Google button (R-0012 §6, T-0089, T-0090): Google's own "G" (icons.ts) and its wording. It shows only while the provider
+// is set up; the route answers either way. No script, no style.
 async function googleButton(env: Env): Promise<string> {
-  if (!google.ready(env) || !(await isGuestFlagEnabled(env, "sign-in-google"))) return "";
+  if (!google.ready(env)) return "";
   return `<a class="button google" href="/auth/google">${GOOGLE_G}Continue with Google</a>`;
 }
 
@@ -294,7 +293,7 @@ const makeForm = (session: Session) =>
 <button type="submit">${icon("key-round")}Make a key</button>
 </form>`;
 
-// What /keys says after an agent is revoked (only with the flag on): fixed words, chosen by a fixed key.
+// What /keys says after an agent is revoked fixed words, chosen by a fixed key.
 const AGENT_RESULTS: Record<string, { text: string; error: boolean }> = {
   "agent-revoked": { text: "The agent was revoked. It may keep working for up to about a minute, then it is refused.", error: false },
   "agent-refused": { text: "Nothing was changed: that agent is not among yours.", error: true },
@@ -309,7 +308,7 @@ function agentRow(agent: MyAgent, session: Session): string {
     `<input type="hidden" name="agentId" value="${esc(agent.agentId)}"><button type="submit" class="destructive sm">${icon("ban")}Revoke</button></form></div></div>`;
 }
 
-/** The section "Agents you allowed": only while the flag is on. A KV that does not answer costs this section only. */
+/** The section "Agents you allowed": A KV that does not answer costs this section only. */
 async function agentsSection(token: string, session: Session, env: Env, done: string | null): Promise<string> {
   const result = done !== null && Object.hasOwn(AGENT_RESULTS, done) ? AGENT_RESULTS[done]! : null;
   const listed = await listMyAgents({ token }, { ...personContext(env), grants: agentGrants(env) });
@@ -330,9 +329,8 @@ async function keys(request: Request, session: Session, token: string, env: Env)
   const listed = await listMyKeys({ token }, personContext(env));
   const mine = listed.ok ? listed.value : { keys: [], inUse: 0, max: 5 };
   const full = mine.inUse >= mine.max;
-  // With the flag off the page is as it was before agents existed: no KV is read and nothing here changes.
-  const agents = (await isOauthEnabled(env)) ? await agentsSection(token, session, env, done) : null;
-  const heading = agents === null ? "Your keys" : "Keys and agents";
+  const agents = await agentsSection(token, session, env, done);
+  const heading = "Keys and agents";
   return html(
     heading,
     `${top(session, "keys")}
@@ -342,7 +340,7 @@ ${result ? `${alert(result.error ? "error" : "ok", esc(result.text))}\n` : ""}${
       full ? `<p class="note">You have ${mine.max} keys in use, the most allowed. Revoke one to make another.</p>` : `<div class="panel">${makeForm(session)}</div>`
     }
 <h2>Keys</h2>
-${mine.keys.length === 0 ? `<p class="note">${icon("key-round")}You have not made a key yet.</p>` : `<div class="list">\n${mine.keys.map((key) => keyRow(key, session)).join("\n")}\n</div>`}${agents ?? ""}`,
+${mine.keys.length === 0 ? `<p class="note">${icon("key-round")}You have not made a key yet.</p>` : `<div class="list">\n${mine.keys.map((key) => keyRow(key, session)).join("\n")}\n</div>`}${agents}`,
     200,
     [],
     SAME_ORIGIN_POSTS,
@@ -424,7 +422,7 @@ async function makeKey(request: Request, env: Env): Promise<Response> {
   }
   if (!session.ok) return refusedPage();
   // The key is in this body and nowhere else: not a redirect, not a cookie, not a log line. The page is no-store.
-  return shownKey(String(form.get("name")), made.value.key, await withProfiles(session.value, env), env);
+  return shownKey(String(form.get("name")), made.value.key, session.value, env);
 }
 
 async function revokeKey(request: Request, env: Env): Promise<Response> {
@@ -476,8 +474,8 @@ async function finishSignIn(request: Request, env: Env, provider: SignInProvider
   const person = await provider.person(env, { code, nonce: await nonceOf(sent) });
   if (person === "unreachable") return to(provider.id === "github" ? "unreachable" : `unreachable-${provider.id}`);
   if (person === "refused") return to("failed");
-  // The joining rule's flag is read only when there is an address to join by (adapter-level, as every flag: AP-009).
-  const emailJoin = person.email !== undefined && (await isGuestFlagEnabled(env, "sign-in-email-join"));
+  // Joining by address needs an address to join by (R-0012 Amendment 2: the person is asked before anything joins).
+  const emailJoin = person.email !== undefined;
   // The picture address is the app's to keep, not a field of the sign-in: the core's sign-in never sees it.
   const { picture, ...who } = person;
   const step = await signInOrAsk(
@@ -501,7 +499,7 @@ async function finishSignIn(request: Request, env: Env, provider: SignInProvider
  * /authorize checks it again from the start. With no such cookie this is exactly the page above.
  */
 async function signedInPage(request: Request, env: Env, signedIn: SignedIn, extra: string[] = []): Promise<Response> {
-  const resuming = cookieOf(request, AUTHORIZE) !== null && (await isOauthEnabled(env));
+  const resuming = cookieOf(request, AUTHORIZE) !== null;
   // A5: after a join by address, the page landed on says so once; after rule 4, it offers to make the two accounts one.
   const landing = signedIn.joined ? "/pages?joined=1" : signedIn.offer !== null ? `/pages?offer=${signedIn.offer}` : "/pages";
   const target = resuming ? (resumeTarget(request) ?? landing) : landing;
@@ -540,7 +538,7 @@ async function joinAnswer(request: Request, env: Env): Promise<Response> {
   const form = await formOf(request, env);
   const token = cookieOf(request, JOIN);
   if (form === null || token === null) return refusedPage();
-  const emailJoin = await isGuestFlagEnabled(env, "sign-in-email-join");
+  const emailJoin = true;
   const answered = await answerJoin(
     { token, csrf: form.get("csrf"), answer: form.get("answer") },
     { ...context(env), emailMatchKey: env.EMAIL_MATCH_KEY, emailJoin, houseGithubId: env.HOUSE_GITHUB_ID },
@@ -567,7 +565,7 @@ async function signOutRequest(request: Request, env: Env): Promise<Response> {
   return redirect("/", [noSession()]);
 }
 
-// --- The Allow page (R-0011 §5, T-0072): only while the flag spectral-oauth-connectors is on ---------------------
+// --- The Allow page (R-0011 §5, T-0072): ---------------------
 // Everything a client says (its name, the domain of its document, the host of its redirect address) is a stranger's
 // text: it goes through `esc`, is cut to a length, and is shown, never used as markup or as an address. The one
 // address the browser is sent to is the library's own `redirectTo`, made only after it checked the client and that
@@ -782,9 +780,9 @@ export async function handleApp(request: Request, env: Env): Promise<Response> {
     if (route === "POST /account/remove") return await removeRequest(request, env);
     if (route === "POST /account/matching") return await matchingRequest(request, env);
     if (route === "POST /account/dismiss") return await dismissRequest(request, env);
-    // R-0017: the display name, only while the flag is on for this person; off, this is an unknown route (decided in the handler, which knows who asked).
+    // R-0017: the display name.
     if (route === "POST /account/profile/name") return await profileNameRequest(request, env);
-    // R-0017, T-0102: the picture, the same way. Each decides in its handler whether the flag is on for the person who asked.
+    // R-0017, T-0102: the picture.
     const picturing = /^POST \/account\/profile\/picture\/from\/([a-z]+)$/.exec(route);
     if (picturing) return await profilePictureFromRequest(request, env, picturing[1]!);
     if (route === "POST /account/profile/picture/remove") return await profilePictureRemoveRequest(request, env);
@@ -792,15 +790,15 @@ export async function handleApp(request: Request, env: Env): Promise<Response> {
     if (picture) return await pictureRequest(request, env, picture[1]!);
     if (route === "POST /keys") return await makeKey(request, env);
     if (route === "POST /keys/revoke") return await revokeKey(request, env);
-    // R-0011: revoking an allowed agent exists only while the flag is on; off, this is an unknown route.
-    if (route === "POST /keys/agents/revoke" && (await isOauthEnabled(env))) return await revokeAgent(request, env);
+    // R-0011: revoking an allowed agent.
+    if (route === "POST /keys/agents/revoke") return await revokeAgent(request, env);
     if (route === "POST /pages/take-down") return await changePage(request, env, false);
     if (route === "POST /pages/put-back") return await changePage(request, env, true);
     if (route === "POST /auth/sign-out") return await signOutRequest(request, env);
     if (route === "POST /auth/join") return await joinAnswer(request, env);
-    // R-0011: the Allow page, only while the flag is on; off, these are unknown routes and nothing is read or written.
-    if (route === "GET /authorize" && (await isOauthEnabled(env))) return await authorize(request, env);
-    if (route === "POST /authorize" && (await isOauthEnabled(env))) return await decide(request, env);
+    // R-0011: the Allow page.
+    if (route === "GET /authorize") return await authorize(request, env);
+    if (route === "POST /authorize") return await decide(request, env);
     return notFound();
   } catch {
     // Nothing from the error or the request (which carries the cookie) is logged.

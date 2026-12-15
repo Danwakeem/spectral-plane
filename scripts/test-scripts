@@ -51,7 +51,7 @@ needed() {
   [ "$all" -eq 0 ] || return 0
   case $stem in
     agent-identity) extra='agent-git agent-gh gh-agent-token' ;;
-    agent-artifact | agent-publish | agent-flags) extra='agent-key.lib' ;;
+    agent-artifact | agent-publish) extra='agent-key.lib' ;;
     shadowing) # it reads every script
       [ -z "$changed" ] || return 0
       extra=''

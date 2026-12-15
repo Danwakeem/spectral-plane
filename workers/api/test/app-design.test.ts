@@ -3,7 +3,6 @@
 import { readSession, signIn } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { resetFlags } from "../src/flags";
 import { GITHUB_MARK, GOOGLE_G, ICON_NAMES, icon } from "../src/icons";
 import { artifactStore } from "../src/store";
 import { call, env, headers, META, migrate } from "./helpers";
@@ -20,10 +19,6 @@ beforeAll(migrate);
 beforeEach(() => {
   env.GOOGLE_CLIENT_ID = "design-client.apps.googleusercontent.com";
   env.GOOGLE_CLIENT_SECRET = "design-secret";
-  resetFlags();
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) =>
-    Response.json({ flags: Object.fromEntries(JSON.parse(init!.body as string).flag_keys_to_evaluate.map((k: string) => [k, { enabled: k !== "spectral-oauth-connectors" }])), errorsWhileComputingFlags: false }),
-  );
 });
 afterEach(() => {
   vi.restoreAllMocks();

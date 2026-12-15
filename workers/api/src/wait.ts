@@ -14,7 +14,6 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { context } from "./context";
 import type { Env } from "./env";
-import { isFlagEnabled } from "./flags";
 import { MODEL_ONLY } from "./preview";
 
 const TASKS_EXTENSION = "io.modelcontextprotocol/tasks";
@@ -41,13 +40,10 @@ function body<T extends object>(result: Result<T>): Body {
 
 type Check = { result: Result<PageState>; body: Body };
 
-/** One check: the flag (after the key), then the same capability `read_state` calls. */
+/** One check: the same capability `read_state` calls. */
 async function check(input: unknown, request: Request, env: Env): Promise<Check> {
   const ctx = await context(request, env);
-  const result: Result<PageState> =
-    ctx.principal && !(await isFlagEnabled(env, "spectral-wait", ctx.principal))
-      ? { ok: false, error: { code: "not_found", message: "waiting is switched off right now" } }
-      : await readState(input, ctx);
+  const result: Result<PageState> = await readState(input, ctx);
   return { result, body: body(result) };
 }
 

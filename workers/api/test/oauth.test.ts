@@ -1,10 +1,9 @@
-// OAuth for connectors, the resource side, behind the flag spectral-oauth-connectors (T-0070, R-0011). A grant and its
+// OAuth for connectors, the resource side (T-0070, R-0011). A grant and its
 // token are made with the library's own helpers, as the Allow page will, and then used at the real routes. One group
 // of tests per line of the task's threat model.
 import { authenticate } from "@spectral/core";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { resetFlags } from "../src/flags";
 import { authorizationServer } from "../src/oauth";
 import { ORIGIN, env as baseEnv, headers, META, migrate } from "./helpers";
 
@@ -13,23 +12,9 @@ const RESOURCE = `${APP}/mcp`;
 const METADATA = `${APP}/.well-known/oauth-protected-resource/mcp`;
 const FOUNDER = "founder-test-key";
 const REDIRECT = "http://127.0.0.1:8123/callback";
-const FLAG = "spectral-oauth-connectors";
 const page = (title: string) => ({ title, html: `<!doctype html>${META}<p>${title}</p>` });
 
-let oauthOn: boolean;
 beforeAll(migrate);
-beforeEach(() => {
-  resetFlags();
-  oauthOn = true;
-  // Every flag is on, OAuth for connectors as the test says.
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
-    const body = JSON.parse(init!.body as string);
-    return Response.json({
-      flags: Object.fromEntries(body.flag_keys_to_evaluate.map((k: string) => [k, { enabled: k === FLAG ? oauthOn : k !== "spectral-profiles" }])),
-      errorsWhileComputingFlags: false,
-    });
-  });
-});
 afterEach(() => vi.restoreAllMocks());
 
 /** The real bindings, or the same with a KV namespace that counts what is done to it (and may fail). */
@@ -138,7 +123,7 @@ describe("a token is the caller its account's key is, at /mcp on the app's host"
     expect(said(listed).body.artifacts.map((a: any) => a.title)).toEqual(["by token"]);
 
     const who = await tool(APP, grant.access_token, "whoami", {});
-    expect(said(who).body).toEqual({ label: `user:${account.accountId}`, via: "oauth" });
+    expect(said(who).body).toEqual({ label: `user:${account.accountId}`, via: "oauth", name: null });
     // O3: the Allow lasts 30 days from now and moves on with each refresh.
     const [stored] = (await grant.api.listUserGrants(account.accountId)).items;
     // The library stamps the two times a moment apart, so a second may tick over between them.
@@ -146,7 +131,7 @@ describe("a token is the caller its account's key is, at /mcp on the app's host"
     expect([30 * 24 * 3600, 30 * 24 * 3600 + 1]).toContain(lasts);
     expect(stored!.scope).toEqual([]);
     // The key says what it said before.
-    expect(said(await tool(APP, account.key, "whoami", {})).body).toEqual({ label: `user:${account.accountId}`, via: "account-key" });
+    expect(said(await tool(APP, account.key, "whoami", {})).body).toEqual({ label: `user:${account.accountId}`, via: "account-key", name: null });
   });
 
   it("refreshes with a rotating refresh token, and the new access token works at /mcp", async () => {
@@ -201,24 +186,6 @@ describe("a token is the caller its account's key is, at /mcp on the app's host"
     expect(said(await tool(APP, account.key, "publish_artifact", page("three"))).body.error.code).toBe("limit_reached");
   });
 
-  it("gives other flags the same distinct id as the key does", async () => {
-    const account = await makeAccount();
-    const grant = await allow(account.accountId);
-    const asked: string[] = [];
-    vi.mocked(globalThis.fetch).mockImplementation(async (_url, init) => {
-      const body = JSON.parse(init!.body as string);
-      if (!body.flag_keys_to_evaluate.includes(FLAG)) asked.push(body.distinct_id);
-      return Response.json({
-        flags: Object.fromEntries(body.flag_keys_to_evaluate.map((k: string) => [k, { enabled: true }])),
-        errorsWhileComputingFlags: false,
-      });
-    });
-    const published = await publishVia(grant.access_token, "flagged");
-    const artifactId = said(published).body.artifactId as string;
-    await tool(APP, grant.access_token, "revise_artifact", { artifactId, baseVersion: 1, html: page("v2").html });
-    expect(asked.length).toBeGreaterThan(0);
-    expect(new Set(asked)).toEqual(new Set([`user:${account.accountId}`]));
-  });
 });
 
 describe("where a token works, and where it is refused as an unknown key", () => {
@@ -287,17 +254,6 @@ describe("where a token works, and where it is refused as an unknown key", () =>
     expect(await listTitles(account.key)).toEqual(["before"]);
   });
 
-  it("is refused with the flag off, and the page it published stays", async () => {
-    const account = await makeAccount();
-    const grant = await allow(account.accountId);
-    expect(said(await publishVia(grant.access_token, "on")).error).toBe(false);
-    oauthOn = false;
-    resetFlags();
-    const off = await publishVia(grant.access_token, "off");
-    expect(isUnauthorizedResult(off)).toBe(true);
-    expect(await listTitles(account.key)).toEqual(["on"]);
-  });
-
   it("refuses what only looks like a token, without an error and without a reason", async () => {
     const account = await makeAccount();
     const grant = await allow(account.accountId);
@@ -361,24 +317,6 @@ describe("the 401 that starts a connector's sign-in", () => {
     }
   });
 
-  it("is not asked at all when the caller is known: a key costs no PostHog call for it", async () => {
-    const account = await makeAccount();
-    const asked: string[][] = [];
-    vi.mocked(globalThis.fetch).mockImplementation(async (_url, init) => {
-      const body = JSON.parse(init!.body as string);
-      asked.push(body.flag_keys_to_evaluate);
-      return Response.json({ flags: Object.fromEntries(body.flag_keys_to_evaluate.map((k: string) => [k, { enabled: true }])), errorsWhileComputingFlags: false });
-    });
-    await tool(APP, account.key, "whoami", {});
-    await tool(ORIGIN, "x:y:z", "whoami", {});
-    await send(`${APP}/v1/whoami`, { headers: headers("x:y:z") });
-    expect(asked.flat()).not.toContain(FLAG);
-    // And a request with no credential asks once, then not again while the answer is fresh.
-    await tool(APP, null, "whoami", {});
-    await tool(APP, null, "whoami", {});
-    await send(`${APP}/.well-known/oauth-authorization-server`);
-    expect(asked.flat().filter((k) => k === FLAG)).toEqual([FLAG]);
-  });
 });
 
 describe("what the metadata says", () => {
@@ -479,61 +417,6 @@ describe("what a stranger can and cannot make the Worker do", () => {
     const bad = await publishVia(`${secret}:${secret}:${secret}`, "x");
     expect(bad.text).not.toContain(secret);
     expect(JSON.stringify([...bad.response.headers])).not.toContain(secret);
-  });
-});
-
-describe("with the flag off, the product is what it was, and KV is never read", () => {
-  it("answers the new paths as unknown routes, /mcp as before, a colon as an unknown key, and touches no KV", async () => {
-    oauthOn = false;
-    const account = await makeAccount();
-    const watched = withKv();
-    const unknownPage = await send(`${APP}/nothing-here`, {}, watched.env);
-    const unknownText = await unknownPage.text();
-    for (const [path, init] of [
-      ["/.well-known/oauth-authorization-server", {}],
-      ["/.well-known/oauth-protected-resource/mcp", {}],
-      ["/oauth/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "grant_type=authorization_code" }],
-      ["/oauth/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "client_assertion=a.b.c" }],
-      ["/authorize?client_id=x", {}],
-    ] as const) {
-      const r = await send(`${APP}${path}`, init, watched.env);
-      expect([r.status, await r.text()], path).toEqual([unknownPage.status, unknownText]);
-    }
-    // /mcp: no credential or a refused one is 200 with an unauthorized result, as today; a colon is an unknown key.
-    for (const bearer of [null, "x:y:z", "nonsense", "u:g:s"]) {
-      const r = await tool(APP, bearer, "publish_artifact", page("no"), {}, watched.env);
-      expect(isUnauthorizedResult(r), String(bearer)).toBe(true);
-      expect(r.response.headers.get("www-authenticate")).toBeNull();
-    }
-    expect((await mcp(APP, null, "tools/list", {}, {}, watched.env)).response.status).toBe(200);
-    // Keys, at both hosts, /mcp and /v1.
-    for (const base of [APP, ORIGIN]) {
-      expect(said(await tool(base, account.key, "publish_artifact", page(`k ${base}`), {}, watched.env)).error).toBe(false);
-      const who = await send(`${base}/v1/whoami`, { headers: headers(account.key) }, watched.env);
-      expect(who.status).toBe(200);
-      expect((await send(`${base}/v1/whoami`, { headers: headers("x:y:z") }, watched.env)).status).toBe(401);
-    }
-    expect((await send(`${APP}/`, {}, watched.env)).status).toBe(200);
-    expect(watched.operations).toEqual([]);
-  });
-
-  it("is off whenever PostHog does not know the flag or does not answer, and does not ask again for every request", async () => {
-    let asked = 0;
-    vi.mocked(globalThis.fetch).mockImplementation(async (_url, init) => {
-      asked++;
-      const body = JSON.parse(init!.body as string);
-      return Response.json({ flags: Object.fromEntries(body.flag_keys_to_evaluate.filter((k: string) => k !== FLAG).map((k: string) => [k, { enabled: true }])), errorsWhileComputingFlags: false });
-    });
-    const watched = withKv();
-    for (let i = 0; i < 5; i++) {
-      expect((await send(`${APP}/.well-known/oauth-authorization-server`, {}, watched.env)).status).toBe(404);
-      expect(isUnauthorizedResult(await tool(APP, null, "whoami", {}, {}, watched.env))).toBe(true);
-    }
-    expect(asked).toBe(1);
-    resetFlags();
-    vi.mocked(globalThis.fetch).mockRejectedValue(new TypeError("network error"));
-    expect((await send(`${APP}/.well-known/oauth-authorization-server`, {}, watched.env)).status).toBe(404);
-    expect(watched.operations).toEqual([]);
   });
 });
 

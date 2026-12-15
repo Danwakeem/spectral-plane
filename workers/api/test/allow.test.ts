@@ -1,41 +1,29 @@
-// The Allow page (T-0072, R-0011 §5): GET and POST /authorize, and the sign-in that resumes it, behind the flag
-// spectral-oauth-connectors. The client is a real client metadata document (the library fetches it; the fetch is
+// The Allow page (T-0072, R-0011 §5): GET and POST /authorize, and the sign-in that resumes it.
+// The client is a real client metadata document (the library fetches it; the fetch is
 // answered here), a person is made with the core's own sign-in, and what the page grants is read back with the
 // library's own list. One group of tests per line of the task's threat model.
 import { readSession, signIn } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { resetFlags } from "../src/flags";
 import { agentGrants, authorizationServer } from "../src/oauth";
 import { artifactStore } from "../src/store";
 import { env as baseEnv, headers, migrate } from "./helpers";
 
 const APP = "https://app.speck.page";
 const RESOURCE = `${APP}/mcp`;
-const FLAG = "spectral-oauth-connectors";
 const FOUNDER = "founder-test-key";
 const LOOPBACK = "http://127.0.0.1:8123/callback";
 const HTTPS_BACK = "https://client.example/callback";
 const SECURITY = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
-let oauthOn: boolean;
 let documents: Map<string, unknown>;
 let githubUser: { id: number; login: string };
 beforeAll(migrate);
 beforeEach(() => {
-  resetFlags();
-  oauthOn = true;
   documents = new Map();
   githubUser = { id: 91000, login: "allower" };
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-    if (url.startsWith("https://us.i.posthog.com/flags")) {
-      const body = JSON.parse(init!.body as string);
-      return Response.json({
-        flags: Object.fromEntries(body.flag_keys_to_evaluate.map((k: string) => [k, { enabled: k === FLAG ? oauthOn : true }])),
-        errorsWhileComputingFlags: false,
-      });
-    }
     if (documents.has(url)) return Response.json(documents.get(url));
     if (url === "https://github.com/login/oauth/access_token") return Response.json({ access_token: "gho_allow", token_type: "bearer", scope: "" });
     if (url === "https://api.github.com/user") return Response.json(githubUser);
@@ -445,28 +433,5 @@ describe("signing in with the query kept hands back to /authorize, and only ther
   it("with no such cookie the sign-in page is exactly as before", async () => {
     const html = await (await callback([])).text();
     expect(html).toBe(`<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="0;url=/pages"><title>Signing you in</title><link rel="stylesheet" href="/app.css"></head><body>\n<main>\n<h1>Signed in</h1>\n<p><a class="button" href="/pages">Continue</a></p>\n</main></body></html>\n`);
-  });
-});
-
-describe("with the flag off, nothing here exists and KV is untouched", () => {
-  it("answers /authorize as an unknown route and sign-in as before, with no KV operation", async () => {
-    oauthOn = false;
-    const { env, operations } = withKv();
-    const p = await person();
-    const q = await query(client());
-    for (const init of [{ headers: same }, { headers: { "Sec-Fetch-Site": "cross-site" } }, { headers: same, cookies: [sessionCookie(p)] }]) {
-      const response = await app(`/authorize?${q}`, init, env);
-      expect(response.status).toBe(404);
-      expect(response.headers.getSetCookie()).toEqual([]);
-    }
-    const post = await app("/authorize", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: APP }, body: "csrf=x&handle=y&decision=approve", cookies: [sessionCookie(p)] }, env);
-    expect(post.status).toBe(404);
-    // Sign-in, even with a __Host-authorize cookie left over, goes to /pages and touches nothing.
-    const start = await app("/auth/github", {}, env);
-    const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
-    const done = await app(`/auth/github/callback?code=abc123&state=${state}`, { cookies: [`__Host-oauth-state=${state}`, `__Host-authorize=${btoa(q)}`] }, env);
-    expect(refreshTarget(await done.text())).toBe("/pages");
-    expect(done.headers.getSetCookie().some((c) => c.startsWith("__Host-authorize"))).toBe(false);
-    expect(operations).toEqual([]);
   });
 });

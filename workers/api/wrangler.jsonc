@@ -10,7 +10,6 @@
   "preview_urls": false,
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "vars": {
-    "POSTHOG_PROJECT_TOKEN": "phc_V8pBe64CK3C9MGPQS2Yl6q2xYrOPqSOyw0Dsj5TKOoN",
     "VIEW_BASE": "https://speck.page",
     "APP_ORIGIN": "https://app.speck.page",
     "GITHUB_CLIENT_ID": "Ov23livGiGF5NZepztQF",

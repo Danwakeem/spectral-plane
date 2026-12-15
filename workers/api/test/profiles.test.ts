@@ -1,10 +1,9 @@
 // A display name on your account, shown on comments (T-0100, R-0017 task 1): the "Your profile" card, the name rules, who may set
-// the name, `author` on list_comments and `name` on whoami, and the flag `spectral-profiles`. A person's session is made with the
-// core's own sign-in; the Account page is driven over HTTP as a browser does it. The flag is on except where a test says otherwise.
+// the name, `author` on list_comments and `name` on whoami. A person's session is made with the
+// core's own sign-in; the Account page is driven over HTTP as a browser does it.
 import { addComment, setDisplayName, signIn as coreSignIn } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { resetFlags } from "../src/flags";
 import { artifactStore } from "../src/store";
 import { call, env, headers, httpPublish, META, migrate, rpc, tool } from "./helpers";
 
@@ -14,11 +13,8 @@ const FOUNDER = "founder-test-key";
 const KEY = expect.stringMatching(/^[0-9a-f]{32}$/);
 const SECURITY = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
-let on: boolean;
 beforeAll(migrate);
 beforeEach(async () => {
-  on = true;
-  resetFlags();
   await env.DB.batch([
     env.DB.prepare("DELETE FROM comment_changes"),
     env.DB.prepare("DELETE FROM comments"),
@@ -31,19 +27,10 @@ beforeEach(async () => {
     env.DB.prepare("DELETE FROM artifacts"),
     env.DB.prepare("DELETE FROM accounts"),
   ]);
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
-    const flag = JSON.parse((init as RequestInit).body as string).flag_keys_to_evaluate[0] as string;
-    return Response.json({ flags: { [flag]: { enabled: flag === "spectral-profiles" ? on : true } }, errorsWhileComputingFlags: false });
-  });
 });
 afterEach(() => vi.restoreAllMocks());
 
 const ctx = () => ({ principal: null, store: artifactStore(env), now: new Date(), viewBase: new URL(env.VIEW_BASE), houseGithubId: env.HOUSE_GITHUB_ID });
-/** Flag changes show at once: the provider keeps an answer for 30 seconds, so it is dropped. */
-function flag(value: boolean) {
-  on = value;
-  resetFlags();
-}
 
 type Jar = Map<string, string>;
 async function app(path: string, jar: Jar, init: RequestInit = {}): Promise<Response> {
@@ -282,47 +269,5 @@ describe("author on list_comments, and name on whoami", () => {
     const house = await who("test-publish-key");
     expect(house.http).toEqual({ label: "agent:test", via: "legacy-list" });
     expect(house.mcp).toEqual(house.http);
-  });
-});
-
-describe("with the flag off, everything is as it was", () => {
-  it("hides the card, answers the route as an unknown one, leaves author and name out, and the top bar on the sign-in name", async () => {
-    const p = await person("octo-cat");
-    const id = await publishFor(p);
-    expect((await saveName(p.jar, "Dana Whit")).status).toBe(303);
-    expect((await put(`/v1/artifacts/${id}/comments`, { version: 1, text: "note" }, p.key)).status).toBe(201);
-    flag(false);
-
-    const page = await (await app("/account", p.jar)).text();
-    expect(page).not.toContain("Your profile");
-    expect(page).not.toContain("profile/name");
-    expect(topBar(page)).toBe("octo-cat");
-    expect(topBar(await (await app("/pages", p.jar)).text())).toBe("octo-cat");
-    const refused = await saveName(p.jar, "Other");
-    expect(refused.status).toBe(404);
-    expect((await stored(p.accountId)).name).toBe("Dana Whit");
-
-    for (const listed of [await hList(id, p.key), await mList(id, p.key)]) {
-      expect(JSON.stringify(listed)).not.toContain('"author"');
-    }
-    expect(await (await call("/v1/whoami", { headers: headers(p.key) })).json()).toEqual({ label: `user:${p.accountId}`, via: "account-key" });
-    expect((await tool("whoami", {}, p.key)).structuredContent).toEqual({ label: `user:${p.accountId}`, via: "account-key" });
-
-    // Back on, the same name is there: nothing was lost.
-    flag(true);
-    expect(topBar(await (await app("/account", p.jar)).text())).toBe("Dana Whit");
-  });
-
-  it("fails closed when PostHog does not answer", async () => {
-    const p = await person("octo-cat");
-    expect((await saveName(p.jar, "Dana Whit")).status).toBe(303);
-    vi.mocked(globalThis.fetch).mockImplementation(async () => {
-      throw new Error("no network");
-    });
-    resetFlags();
-    const page = await (await app("/account", p.jar)).text();
-    expect(page).not.toContain("Your profile");
-    expect(topBar(page)).toBe("octo-cat");
-    expect((await tool("whoami", {}, p.key)).structuredContent).toEqual({ label: `user:${p.accountId}`, via: "account-key" });
   });
 });

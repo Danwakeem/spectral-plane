@@ -420,8 +420,8 @@ check_package_json() {
   done <<<"$scripts"
 }
 
-# --- the security-header module must not depend on feature flags (§3.5) ---
-# An allowlist, not a search for flag imports. withSecurityHeaders lives in one
+# --- the security-header module depends on nothing but its constants (§3.5) ---
+# An allowlist, not a search for particular imports. withSecurityHeaders lives in one
 # file; that file and everything it imports must be plain enough that every
 # dependency is visible on one canonical line, and each dependency must be listed
 # here. Anything else fails. Extending the list is a reviewed change to this file.
@@ -481,9 +481,6 @@ check_header_closure() {
       fi
       spec=${line##*from \"}
       spec=${spec%\";}
-      if grep -qiE 'flag|openfeature|posthog' <<<"$spec"; then
-        fail "$f" "the withSecurityHeaders module imports the flag client: '$spec'"
-      fi
       target=$(normalize "$(dirname "$f")/$spec").ts
       if [[ " $HEADER_ALLOWLIST " != *" $target "* ]]; then
         fail "$f" "header module closure: '$spec' is not on the import allowlist"

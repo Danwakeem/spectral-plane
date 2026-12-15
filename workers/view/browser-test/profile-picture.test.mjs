@@ -19,8 +19,7 @@ const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const LOOK = '<link rel="stylesheet" href="/_sdk/@speck/look@0.2.0/look.css">';
 
 let browser;
-let on; // chat preview, comments and profiles on
-let off; // chat preview and comments on, profiles off
+let on;
 let viewOrigin;
 let hostJs;
 let hostPort;
@@ -49,11 +48,6 @@ const serve = (port, host, handler) =>
     const server = createServer(handler);
     server.listen(port, host, () => resolve(server));
   });
-const posthog = (enabled) => async (request) => {
-  const body = await request.json();
-  const flag = body.flag_keys_to_evaluate[0];
-  return Response.json({ flags: { [flag]: { enabled: enabled.includes(flag) } }, errorsWhileComputingFlags: false });
-};
 
 beforeAll(async () => {
   const viewPort = await freePort();
@@ -62,9 +56,7 @@ beforeAll(async () => {
     viewPort,
     artifactOrigin: viewOrigin,
     viewBase: viewOrigin,
-    outbound: posthog(["spectral-chat-preview", "spectral-comments", "spectral-profiles"]),
   });
-  off = await startWorkers({ outbound: posthog(["spectral-chat-preview", "spectral-comments"]) });
   hostJs = (
     await build({ entryPoints: [here("chat-preview-host/host.js")], bundle: true, write: false, format: "esm", logLevel: "silent" })
   ).outputFiles[0].text;
@@ -90,7 +82,6 @@ afterAll(async () => {
   await browser?.close();
   for (const server of servers) server.close();
   await on?.dispose();
-  await off?.dispose();
 });
 
 const api = (workers, path, body, method = "POST") =>
@@ -248,20 +239,13 @@ for (const mode of ["proxy", "direct"]) {
       }
     });
 
-    it("keeps the initials mark for an author the people list does not name, and with profiles off draws no mark at all", async () => {
+    it("keeps the initials mark for an author the people list does not name, ", async () => {
       const { artifactId, rewrite } = await page1(on);
       const shown = await draw(mode, on, artifactId, { rewrite, people: [{ key: "e".repeat(32), name: "Someone Else", picture: ONE_PIXEL }] });
       await ready(shown);
       await shown.view.locator(".thread .who span.avatar").waitFor();
       expect(await marks(shown)).toEqual([{ img: null, mark: "DW" }]);
       await shown.page.close();
-      const plain = await publish(off, "plain", PAGE);
-      await mcp(off, "tools/call", { name: "add_comment", arguments: { artifactId: plain, text: "plain", version: 1 } });
-      const unmarked = await draw(mode, off, plain);
-      await ready(unmarked);
-      await unmarked.view.locator(".thread .note").filter({ hasText: "plain" }).waitFor();
-      expect(await marks(unmarked)).toEqual([{ img: null, mark: null }]);
-      await unmarked.page.close();
     });
   });
 }
