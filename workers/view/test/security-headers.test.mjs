@@ -3,7 +3,7 @@
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { withSecurityHeaders } from "../src/security-headers.ts";
+import { withPageSecurityHeaders, withSecurityHeaders } from "../src/security-headers.ts";
 
 const ORIGIN = "https://view.example";
 const source = () => new Response("x", { status: 201, headers: { "Content-Type": "text/plain" } });
@@ -29,6 +29,22 @@ describe("withSecurityHeaders", () => {
     const now = withSecurityHeaders(source(), ORIGIN).headers.get("Content-Security-Policy");
     expect(now).toBe(before.replace(`img-src data: blob: ${ORIGIN}/_sdk/;`, `img-src data: blob: ${ORIGIN}/_sdk/ ${ORIGIN}/i/;`));
     expect(now.split("; ").filter((directive) => !before.split("; ").includes(directive))).toEqual([`img-src data: blob: ${ORIGIN}/_sdk/ ${ORIGIN}/i/`]);
+  });
+
+  // T-0117: a live page's policy is today's policy and two more exact img-src addresses; nothing else, on any answer.
+  it("gives a page's policy exactly the planet's two addresses more, and every other answer none", () => {
+    const plain =
+      `sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' ${ORIGIN}/_sdk/; style-src 'unsafe-inline' ${ORIGIN}/_sdk/; ` +
+      `img-src data: blob: ${ORIGIN}/_sdk/ ${ORIGIN}/i/; font-src data: ${ORIGIN}/_sdk/; media-src data: blob:; connect-src ${ORIGIN}/s/; ` +
+      "form-action 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; webrtc 'block'";
+    const page = withPageSecurityHeaders(source(), ORIGIN);
+    expect(page.headers.get("Content-Security-Policy")).toBe(
+      plain.replace(`${ORIGIN}/i/;`, `${ORIGIN}/i/ ${ORIGIN}/favicon.ico ${ORIGIN}/favicon.svg;`),
+    );
+    expect(withSecurityHeaders(source(), ORIGIN).headers.get("Content-Security-Policy")).toBe(plain);
+    // Every other header is the same on both.
+    const without = (response) => headersOf(response).filter(([name]) => name !== "content-security-policy");
+    expect(without(page)).toEqual(without(withSecurityHeaders(source(), ORIGIN)));
   });
 
   it("overrides weaker values already on the response", () => {

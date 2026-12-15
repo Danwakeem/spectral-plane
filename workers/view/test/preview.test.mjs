@@ -31,6 +31,9 @@ const api = async (key, path, body) => {
   return { status: response.status, body: await response.json() };
 };
 
+/** A page's policy as every other answer has it: without the planet's two addresses (T-0117). */
+const plainPolicy = (policy) => policy.replace(/ \S+\/favicon\.ico \S+\/favicon\.svg;/, ";");
+
 /** What a stranger gets: status, headers less the transport's, and the bytes. */
 async function get(path, method = "GET") {
   const response = await fetch(workers.urls.view + path, { method });
@@ -169,7 +172,7 @@ describe("/a/<linkId>/preview.jpg", () => {
     const picture = await get(`/a/${page.link}/preview.jpg`);
     expect(picture.status).toBe(200);
     expect(Buffer.from(picture.bytes).equals(Buffer.from(JPEG))).toBe(true);
-    expect(picture.headers).toEqual({ ...html.headers, "content-type": "image/jpeg" });
+    expect(picture.headers).toEqual({ ...html.headers, "content-security-policy": plainPolicy(html.headers["content-security-policy"]), "content-type": "image/jpeg" });
     expect(picture.headers["cache-control"]).toBe("no-store, no-transform");
     expect(picture.headers["content-security-policy"]).toContain("sandbox allow-scripts; default-src 'none'");
     expect(Object.keys(picture.headers).filter((h) => h.startsWith("access-control-") || h === "set-cookie")).toEqual([]);
@@ -279,7 +282,7 @@ describe("the planet favicon", () => {
     const page = await get(`/a/${newLinkId()}`);
     for (const icon of [svg, ico]) {
       // The viewer's fixed set, with a cache header that lets a browser keep an icon that never changes and holds nothing of anyone's.
-      expect(icon.headers).toEqual({ ...page.headers, "content-type": icon.headers["content-type"], "cache-control": "public, max-age=86400, no-transform" });
+      expect(icon.headers).toEqual({ ...page.headers, "content-security-policy": plainPolicy(page.headers["content-security-policy"]), "content-type": icon.headers["content-type"], "cache-control": "public, max-age=86400, no-transform" });
       expect(Object.keys(icon.headers).filter((h) => h.startsWith("access-control-") || h === "set-cookie")).toEqual([]);
     }
     for (const path of ["/favicon.svg", "/favicon.ico"]) {

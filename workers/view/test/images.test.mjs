@@ -37,8 +37,11 @@ async function view(workers, path, method = "GET") {
   return { status: response.status, headers, bytes: new Uint8Array(await response.arrayBuffer()) };
 }
 
+/** A page's policy as every other answer has it: without the planet's two addresses (T-0117). */
+const plainPolicy = (policy) => policy.replace(/ \S+\/favicon\.ico \S+\/favicon\.svg;/, ";");
+
 /** A page's answer with another content type: the headers an image must have. */
-const asType = (page, type) => ({ ...page.headers, "content-type": type });
+const asType = (page, type) => ({ ...page.headers, "content-security-policy": plainPolicy(page.headers["content-security-policy"]), "content-type": type });
 
 async function expectImage(workers, path, bytes, type, page) {
   expect(await view(workers, path)).toEqual({ status: 200, headers: asType(page, type), bytes });

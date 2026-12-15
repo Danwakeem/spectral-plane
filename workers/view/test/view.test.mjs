@@ -9,10 +9,11 @@ import viewer from "../src/index.ts";
 import { bundleSource, KEY, META, startWorkers, VIEW_ORIGIN } from "./workers.mjs";
 
 // R-0003 §1.5, written out here so the test does not trust the code's constants.
-const securityHeaders = (origin) => ({
+// A live page's img-src also names the planet's two exact addresses (T-0117); every other answer's does not.
+const securityHeaders = (origin, icons = "") => ({
   "content-security-policy":
     `sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' ${origin}/_sdk/; ` +
-    `style-src 'unsafe-inline' ${origin}/_sdk/; img-src data: blob: ${origin}/_sdk/ ${origin}/i/; font-src data: ${origin}/_sdk/; ` +
+    `style-src 'unsafe-inline' ${origin}/_sdk/; img-src data: blob: ${origin}/_sdk/ ${origin}/i/${icons}; font-src data: ${origin}/_sdk/; ` +
     `media-src data: blob:; connect-src ${origin}/s/; form-action 'none'; frame-src 'none'; worker-src 'none'; ` +
     "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; webrtc 'block'",
   "referrer-policy": "no-referrer",
@@ -34,7 +35,8 @@ const forbidden = (headers) => Object.keys(headers).filter((h) => h.startsWith("
 /** Every response must have exactly these headers: nothing missing, changed or added. */
 function exactly(headers, type, extra = {}) {
   const actual = Object.fromEntries(Object.entries(headers).filter(([name]) => !TRANSPORT.includes(name)));
-  expect(actual).toEqual({ ...securityHeaders(VIEW_ORIGIN), "content-type": type, ...extra });
+  const icons = type === HTML ? ` ${VIEW_ORIGIN}/favicon.ico ${VIEW_ORIGIN}/favicon.svg` : "";
+  expect(actual).toEqual({ ...securityHeaders(VIEW_ORIGIN, icons), "content-type": type, ...extra });
 }
 
 /** A request over a socket, so the path and the method arrive exactly as written. */

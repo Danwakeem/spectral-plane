@@ -88,6 +88,10 @@ security_headers=(
   "cross-origin-opener-policy: same-origin"
   "permissions-policy: camera=(), microphone=(), geolocation=(), usb=(), payment=(), clipboard-read=()"
 )
+# A live page's set (T-0117): the same, and its img-src also names the planet's two exact addresses, so that a browser may load
+# its tab icon. Written out in full, not derived from the set above. Every other answer keeps the set above.
+page_security_headers=("${security_headers[@]}")
+page_security_headers[0]="content-security-policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' $sdk; style-src 'unsafe-inline' $sdk; img-src data: blob: $sdk $view_origin/i/ $view_origin/favicon.ico $view_origin/favicon.svg; font-src data: $sdk; media-src data: blob:; connect-src $view_origin/s/; form-action 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; webrtc 'block'"
 
 # sdk_only: what assets/_headers adds for /_sdk/ that the set above does not
 # hold, derived rather than listed. "name" must be absent; "name: value" is a
@@ -457,6 +461,14 @@ view_headers() {
   done
 }
 
+# view_page_headers LABEL: the live page's set.
+view_page_headers() {
+  local line
+  for line in "${page_security_headers[@]}"; do
+    header_is "$1" "$line"
+  done
+}
+
 # link_path LABEL VIEW_URL: its path, if the link is on the deployed viewer.
 link_path() {
   local path=${2#"$view_origin"}
@@ -471,7 +483,7 @@ printf '%s' "$mcp_html" >"$tmp/want-mcp"
 # published bytes, with the header set. NOTE ends the message if the bytes differ.
 judge_artifact() {
   want "$1" 200
-  view_headers "$1"
+  view_page_headers "$1"
   cmp -s "$tmp/body" "$2" || die "$1: body differs from the published bytes${3-}"
   echo "smoke: ok: $1: 200, published bytes, header set"
 }
@@ -491,16 +503,16 @@ navigation=(
 # The readiness gate (T-0026). A deploy takes a moment to reach every request, so
 # before judging the viewer, poll one plain view until 3 answers in a row come
 # from the new version. The one answer waited for is the previous version's:
-# right in every way, except that Cache-Control is plain no-store. Anything else
-# fails at once. Nothing after the gate waits or asks again.
+# right in every way, except that its policy does not name the planet's two
+# addresses (T-0117). Anything else fails at once. Nothing after the gate waits or asks again.
 previous_version() {
   local line
   for line in "${security_headers[@]}"; do
-    header_matches "${line/%, no-transform/}" || return 1
+    header_matches "$line" || return 1
   done
 }
 ready=0
-gate_start "viewer ready: no 3 responses in a row with no-transform"
+gate_start "viewer ready: no 3 responses in a row with the page policy"
 while :; do
   gate_limit
   view_request "viewer ready" "$http_path" "${limit[@]}"
@@ -510,7 +522,7 @@ while :; do
   if previous_version; then
     ready=0
   else
-    view_headers "viewer ready"
+    view_page_headers "viewer ready"
     ready=$((ready + 1))
   fi
   [ "$ready" -lt 3 ] || break
@@ -527,7 +539,7 @@ judge_artifact "view MCP publish" "$tmp/want-mcp"
 
 view_request "view HEAD" "$http_path" --head
 want "view HEAD" 200
-view_headers "view HEAD"
+view_page_headers "view HEAD"
 echo "smoke: ok: view HEAD: 200, header set"
 
 view_request "view unknown link" /a/00000000000000000000000000
@@ -1033,7 +1045,7 @@ shown_update "image: show it in the page"
 want "image: show it in the page" 201
 view_request "image: the page that shows it" "$mcp_path"
 judge_artifact "image: the page that shows it" "$tmp/want-shown"
-grep -qiF "img-src data: blob: $sdk $view_origin/i/;" "$tmp/headers" || die "image: the page that shows it: the policy does not name the /i/ source"
+grep -qiF "img-src data: blob: $sdk $view_origin/i/ $view_origin/favicon.ico $view_origin/favicon.svg;" "$tmp/headers" || die "image: the page that shows it: the policy does not name the /i/ source"
 view_request "image: view from the page" "$image"
 judge_image "image: view from the page" "$tmp/image"
 echo "smoke: ok: image: a page that shows its picture: the policy names $view_origin/i/ and the picture answers"
