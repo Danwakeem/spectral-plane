@@ -1,4 +1,4 @@
-// T-0063: a person signs in with GitHub, reaches /pages, and signs out, in Chromium against both Workers under
+// T-0063: a person signs in with GitHub, reaches /pages (the React screen since T-0113), and signs out, in Chromium against both Workers under
 // local 'npm run dev'. GitHub is a stand-in on a different site from the app (127.0.0.1 and localhost), as the
 // real one is, so that the session cookie's SameSite=Strict is tested across the return from GitHub.
 import { createHmac } from "node:crypto";
@@ -109,14 +109,14 @@ describe("sign in with GitHub in a browser", () => {
     await page.waitForURL(`${stack.app}/pages`);
     // The code and state are not left in the address.
     expect(page.url()).toBe(`${stack.app}/pages`);
-    expect(await page.textContent("body")).toContain("browser-person");
+    // The screen is React (T-0113): who is signed in is what its own route says, and the person menu shows it.
+    expect((await page.evaluate(() => fetch("/_api/session").then((r) => r.json()))).name).toBe("browser-person");
     const jar = await cookies();
     expect(Object.keys(jar)).toEqual(["__Host-session"]);
     expect(jar["__Host-session"]).toMatchObject({ httpOnly: true, secure: true, sameSite: "Strict", path: "/" });
     expect(jar["__Host-session"].value).toMatch(/^[0-9a-f]{64}$/);
-    // No script can read it, and the page has none.
+    // No script can read it.
     expect(await page.evaluate(() => document.cookie)).toBe("");
-    expect(await page.evaluate(() => document.scripts.length)).toBe(0);
     // One account with one GitHub identity, holding only the keyed hash of the verified address.
     const rows = await stack.query("SELECT provider, subject, email_hash AS hash, email_hosted AS hosted FROM identities");
     expect(rows).toEqual([{ provider: "github", subject: "90210", hash: createHmac("sha256", "browser-test-email-key").update("browser.person@example.com").digest("hex"), hosted: 0 }]);
@@ -134,7 +134,8 @@ describe("sign in with GitHub in a browser", () => {
 
   it("signs out with the page's own form, and /pages then goes back to the home page", async () => {
     await page.goto(`${stack.app}/pages`);
-    await page.getByRole("button", { name: "Sign out" }).click();
+    await page.getByRole("button", { name: "Account menu" }).click();
+    await page.getByRole("menuitem", { name: "Sign out" }).click();
     await page.waitForURL(`${stack.app}/`);
     expect(await cookies()).toEqual({});
     await page.goto(`${stack.app}/pages`);
@@ -146,7 +147,7 @@ describe("sign in with GitHub in a browser", () => {
     await page.goto(`${stack.app}/`);
     await page.getByRole("link", { name: "Continue with GitHub" }).click();
     await page.waitForURL(`${stack.app}/pages`);
-    expect(await page.textContent("body")).toContain("browser-person");
+    expect((await page.evaluate(() => fetch("/_api/session").then((r) => r.json()))).name).toBe("browser-person");
     const session = (await cookies())["__Host-session"].value;
     expect(asked.filter((line) => line === "POST /login/oauth/access_token")).toHaveLength(2);
     // Everything the two dev servers printed, but for npm's echo of the command line this test itself gave them.

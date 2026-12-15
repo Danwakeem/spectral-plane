@@ -90,12 +90,13 @@ const takedownRows = async () => (await env.DB.prepare("SELECT COUNT(*) AS n FRO
 describe("the shell and the built files", () => {
   it("sends no session to the home page, and a session the shell with the policy, a fresh nonce, and nothing inline", async () => {
     const a = await person();
-    const out = await app("/next/pages");
-    expect(out.status).toBe(303);
-    expect(out.headers.get("location")).toBe("/");
-    expect((await app("/next", { token: a.token })).headers.get("location")).toBe("/next/pages");
-    const one = await app("/next/pages", { token: a.token });
-    const two = await app("/next/pages", { token: a.token });
+    for (const path of ["/pages", "/access", "/account"]) {
+      const out = await app(path);
+      expect(out.status, path).toBe(303);
+      expect(out.headers.get("location"), path).toBe("/");
+    }
+    const one = await app("/pages", { token: a.token });
+    const two = await app("/pages", { token: a.token });
     expect(one.status).toBe(200);
     const text = await one.text();
     const nonce = /<meta name="style-nonce" content="([0-9a-f]{64})">/.exec(text)![1]!;
@@ -115,7 +116,7 @@ describe("the shell and the built files", () => {
   });
   it("serves the files named by the shell under their own path, immutable, and nothing else", async () => {
     const a = await person();
-    const text = await (await app("/next/pages", { token: a.token })).text();
+    const text = await (await app("/pages", { token: a.token })).text();
     for (const address of [/src="(\/_app\/assets\/[^"]+)"/, /href="(\/_app\/assets\/[^"]+)"/].map((r) => r.exec(text)![1]!)) {
       const r = await app(address);
       expect(r.status, address).toBe(200);
@@ -139,8 +140,70 @@ describe("the shell and the built files", () => {
   it("leaves every server-rendered page its old policy, byte for byte", async () => {
     const a = await person();
     const OLD = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
-    for (const path of ["/", "/pages", "/keys", "/account", "/app.css", "/nothing-here"]) {
+    // `/keys` and `/next/…` answer a redirect, which carries the same set.
+    for (const path of ["/", "/keys", "/next/pages", "/app.css", "/nothing-here", "/next/nothing-here"]) {
       expect((await app(path, { token: a.token })).headers.get("content-security-policy"), path).toBe(OLD);
+    }
+  });
+  it("sends the old addresses to the screens' main addresses with their query, and a visitor with no session home, as /pages always did", async () => {
+    const a = await person();
+    const to = async (path: string, token: string | null) => {
+      const r = await app(path, { token });
+      expect(r.status, path).toBe(303);
+      expect(await r.text(), path).toBe("");
+      return r.headers.get("location");
+    };
+    expect(await to("/next/pages", a.token)).toBe("/pages");
+    expect(await to("/next/access", a.token)).toBe("/access");
+    expect(await to("/next/account", a.token)).toBe("/account");
+    expect(await to("/next/pages?q=hello%20world", a.token)).toBe("/pages?q=hello%20world");
+    expect(await to("/keys", a.token)).toBe("/access");
+    expect(await to("/keys?done=held", a.token)).toBe("/access?done=held");
+    // The target is a fixed path: nothing in the request picks another, whatever the query holds.
+    expect(await to("/next/pages?q=%0d%0aLocation:%20https://evil.example", a.token)).toBe("/pages?q=%0d%0aLocation:%20https://evil.example");
+    expect(await to("/keys?x=https://evil.example//", a.token)).toBe("/access?x=https://evil.example//");
+    for (const path of ["/next", "/next/", "/next/nothing-here", "/next/pages/", "/next//evil.example"]) expect(await to(path, a.token), path).toBe("/pages");
+    // No session: home, for every one of them (`/next/…` and `/keys` answered so before this change).
+    for (const path of ["/next", "/next/pages", "/next/access", "/next/account?x=1", "/next/nothing-here", "/keys", "/keys?done=held"]) expect(await to(path, null), path).toBe("/");
+    expect(await to("/keys", "0".repeat(64))).toBe("/");
+    // Only a GET moves. POST /keys is the server-rendered step that shows a key once; the rest are unknown routes.
+    for (const path of ["/next/pages", "/pages", "/access", "/account"]) {
+      expect((await app(path, { method: "POST", token: a.token, headers: { Origin: APP }, body: "x" })).status, path).toBe(404);
+    }
+  });
+  it("serves the planet as the app's icon: the SVG and the ICO, public, from its own origin, under a policy that allows nothing", async () => {
+    for (const [path, type] of [["/favicon.svg", "image/svg+xml"], ["/favicon.ico", "image/x-icon"]] as const) {
+      const r = await app(path);
+      expect(r.status, path).toBe(200);
+      expect(r.headers.get("content-type")).toBe(type);
+      expect(r.headers.get("content-security-policy")).toBe(ASSET_POLICY);
+      expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(r.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+      expect(r.headers.get("cache-control")).toBe("public, max-age=86400");
+      expect([...r.headers.keys()].filter((h) => h.startsWith("access-control-") || h === "set-cookie")).toEqual([]);
+      const bytes = new Uint8Array(await r.arrayBuffer());
+      expect(bytes.byteLength).toBeGreaterThan(200);
+      if (path === "/favicon.ico") {
+        // An ICO: reserved 0, type 1, three images, the first of them a PNG.
+        expect([...bytes.slice(0, 6)]).toEqual([0, 0, 1, 0, 3, 0]);
+        expect([...bytes.slice(54, 58)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+      } else {
+        const svg = new TextDecoder().decode(bytes);
+        expect(svg).toMatch(/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="/);
+        // A drawing and nothing else: no script, no handler, no outside address, no style.
+        expect(svg).not.toMatch(/<script|\son[a-z]+=|https?:\/\/(?!www\.w3\.org)|<style|\sstyle=|<image|foreignObject/i);
+      }
+      expect((await app(path, { method: "HEAD" })).status).toBe(200);
+      expect((await app(path, { method: "POST", body: "x" })).status).toBe(404);
+    }
+    // On any other host these are unknown routes, as every address of the app is.
+    expect((await worker.fetch(new Request("https://spectral-api.example.workers.dev/favicon.svg") as never, env)).status).toBe(404);
+  });
+  it("links the icon from the shell and from every server-rendered page", async () => {
+    const a = await person();
+    const links = '<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="48x48">';
+    for (const [path, token] of [["/pages", a.token], ["/access", a.token], ["/account", a.token], ["/", null], ["/nothing-here", null]] as const) {
+      expect(await (await app(path, { token })).text(), path).toContain(links);
     }
   });
 });

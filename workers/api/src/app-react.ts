@@ -1,16 +1,19 @@
-// The React app (R-0018, T-0107): a fourth kind of answer of the app's host. It serves
-//   GET /next/pages, /next/access, /next/account   the shell: one HTML file written here, with a fresh style nonce (the policy of R-0018 §5.1)
+// The React app (R-0018, T-0107, T-0113): the management screens of the app's host. It serves
+//   GET /pages, /access, /account   the shell: one HTML file written here, with a fresh style nonce (the policy of R-0018 §5.1)
+//   GET /keys, /next/…              a redirect to the screen's main address, keeping the query; with no session, `/` as every screen does
 //   GET /_app/assets/…      the built files, from Static Assets (the binding ASSETS), under their own path only
+//   GET /favicon.svg, /favicon.ico  the planet, on the app's own origin (favicon.ts)
 //   /_api/…                 session-only JSON routes for the screens (R-0018 §5.3)
-// An adapter like http.ts and mcp.ts (AP-009): it parses, calls the same capabilities as today's handlers, and shapes the answer.
-// Flag off, or the lookup failing: nothing here answers, and every one of these addresses is an unknown route, as before.
+// An adapter like http.ts and mcp.ts (AP-009): it parses, calls the same capabilities as the forms did, and shapes the answer.
 // Never reads `Authorization` for anything but to refuse a request that carries one. No CORS header, ever. Nothing is logged.
 import {
+  checkOffer,
   dismissWayNotice,
   listMyAgents,
   listMyKeys,
   listMyPages,
   listMyWays,
+  PROVIDER_LABELS,
   putBackMyPage,
   readPagePicture,
   removePicture,
@@ -28,6 +31,7 @@ import {
 import manifest from "../app-dist/.vite/manifest.json";
 import { cookieOf, noSession, personContext, randomHex, redirect, SESSION, sessionOf } from "./app";
 import type { Env } from "./env";
+import { FAVICON_ICO, FAVICON_SVG, ICON_LINKS } from "./favicon";
 import { agentGrants } from "./oauth";
 import { providers } from "./providers";
 import { isUnambiguousJson } from "./strict-json";
@@ -83,10 +87,26 @@ function shell(): Response {
   const styles = (built.css ?? []).map((file) => `<link rel="stylesheet" href="/_app/${file}">`).join("");
   const html =
     `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">` +
-    `<meta name="referrer" content="same-origin"><meta name="style-nonce" content="${nonce}"><title>Spectral Plane</title>${styles}` +
+    `<meta name="referrer" content="same-origin"><meta name="style-nonce" content="${nonce}"><title>Spectral Plane</title>${ICON_LINKS}${styles}` +
     `<script type="module" src="/_app/${built.file}"></script></head><body><div id="root"></div></body></html>\n`;
   return new Response(html, {
     headers: { ...COMMON, "Content-Security-Policy": shellPolicy(nonce), "Cache-Control": "no-store", "Content-Type": "text/html; charset=utf-8" },
+  });
+}
+
+/** The planet, for the browser tab: public (the sign-in page shows it too), kept a day, never a script (the policy is `default-src 'none'`). */
+function favicon(request: Request, pathname: string): Response | null {
+  if (request.method !== "GET" && request.method !== "HEAD") return null;
+  const svg = pathname === "/favicon.svg";
+  const body = svg ? FAVICON_SVG : FAVICON_ICO;
+  return new Response(request.method === "HEAD" ? null : body, {
+    headers: {
+      ...COMMON,
+      "Content-Security-Policy": ASSET_POLICY,
+      "Cross-Origin-Resource-Policy": "same-origin",
+      "Cache-Control": "public, max-age=86400",
+      "Content-Type": svg ? "image/svg+xml" : "image/x-icon",
+    },
   });
 }
 
@@ -152,6 +172,7 @@ const pageOf = (page: MyPage) => ({
 /** The routes, and the one capability each calls. A route not here is an unknown address: this adapter does not answer it. */
 const KNOWN = new Set([
   "GET /_api/session",
+  "GET /_api/landing",
   "GET /_api/pages",
   "POST /_api/pages/take-down",
   "POST /_api/pages/put-back",
@@ -216,6 +237,27 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
   switch (route) {
     case "GET /_api/session":
       return jsonAnswer({ name: session.displayName ?? session.name, picture: session.picture === null ? null : `/account/picture/${session.picture.id}`, csrf: session.csrf });
+    case "GET /_api/landing": {
+      // What a person lands on after a sign-in (A5), and the notice of a way added by address. Words are the screen's; nothing from the address is
+      // ever an answer but a provider's name from the fixed table, and only when the offer is real for this account (T-0091, N5).
+      const query = new URL(request.url).searchParams;
+      const listed = await listMyWays({ token }, context);
+      if (!listed.ok) return errorAnswer(listed.error);
+      const mine = listed.value;
+      const notice = mine.joined !== null && mine.joined.notice ? { provider: mine.joined.provider, label: mine.joined.label, at: mine.joined.at, present: mine.joined.present } : null;
+      // After the person said Yes: only to a session that came in through the way that was added by address.
+      const via = mine.ways.find((w) => w.how === "email" && w.provider === mine.via);
+      const others = mine.ways.filter((w) => w.how !== "email");
+      const joined = query.get("joined") === "1" && via !== undefined && others.length > 0 ? { label: via.label, others: others.map((w) => w.label) } : null;
+      const offered = query.get("offer");
+      let offer: { provider: string; label: string } | null = null;
+      if (offered !== null && Object.hasOwn(PROVIDER_LABELS, offered) && !mine.ways.some((w) => w.provider === offered)) {
+        const real = await checkOffer({ token, provider: offered }, context);
+        const provider = providers.find((p) => p.id === offered);
+        if (real.ok && real.value.real && provider !== undefined && provider.ready(env)) offer = { provider: provider.id, label: provider.label };
+      }
+      return jsonAnswer({ notice, joined, offer });
+    }
     case "GET /_api/pages": {
       const query = new URL(request.url).searchParams;
       const before = query.get("before");
@@ -291,6 +333,10 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
   }
 }
 
+/** The three screens, at the app's main addresses. */
+const SCREENS = new Set(["/pages", "/access", "/account"]);
+/** Old addresses of a screen, each answered with a redirect to a fixed path of this origin. */
+const MOVED: Record<string, string> = { "/next/pages": "/pages", "/next/access": "/access", "/next/account": "/account", "/keys": "/access" };
 const isNext = (pathname: string) => pathname === "/next" || pathname.startsWith("/next/");
 const isApi = (pathname: string) => pathname.startsWith("/_api/");
 const isAsset = (pathname: string) => pathname.startsWith("/_app/");
@@ -300,13 +346,17 @@ const isAsset = (pathname: string) => pathname.startsWith("/_app/");
  * through to the unknown route, byte for byte as before).
  */
 export async function handleReact(request: Request, env: Env): Promise<Response | null> {
-  const { pathname } = new URL(request.url);
-  if (!isNext(pathname) && !isApi(pathname) && !isAsset(pathname)) return null;
-  const session = await sessionOf(request, env);
-  if (isApi(pathname)) return await apiRoute(request, env, `${request.method} ${pathname}`, session);
+  const { pathname, search } = new URL(request.url);
+  if (pathname === "/favicon.svg" || pathname === "/favicon.ico") return favicon(request, pathname);
   if (isAsset(pathname)) return await asset(request, env, pathname);
-  if (request.method !== "GET") return null;
-  if (pathname === "/next" || pathname === "/next/") return redirect(session ? "/next/pages" : "/");
-  if (pathname !== "/next/pages" && pathname !== "/next/access" && pathname !== "/next/account") return null;
-  return session ? shell() : redirect("/");
+  const api = isApi(pathname);
+  // Only a GET of a screen or of an old address is the app's; a POST to /keys is the server-rendered "key shown once".
+  if (!api && (request.method !== "GET" || !(SCREENS.has(pathname) || pathname === "/keys" || isNext(pathname)))) return null;
+  const session = await sessionOf(request, env);
+  if (api) return await apiRoute(request, env, `${request.method} ${pathname}`, session);
+  // A visitor with no session is sent home from every one of these addresses, as `/pages` always did.
+  if (session === null) return redirect("/");
+  if (SCREENS.has(pathname)) return shell();
+  // An old address goes to the screen's main address with the query it came with (`?q=`, `?done=`); the target is never taken from the request.
+  return redirect(Object.hasOwn(MOVED, pathname) ? `${MOVED[pathname]}${search}` : "/pages");
 }

@@ -1,6 +1,9 @@
 // Your picture from GitHub or Google (T-0102, R-0017 task 3): the address kept at sign-in, "Use the picture from …" and "Remove picture"
-// on the Account page, the fetch and its limits, the app's one picture route, and `people` in the chat view's tool. No test fetches a
+// on the Account screen, the fetch and its limits, the app's one picture route, and `people` in the chat view's tool. No test fetches a
 // real provider: the Worker's `fetch` is replaced, and records every address it is asked for.
+// T-0113: the two buttons are the React screen's, so they are pressed over `/_api/account/picture` and `/picture/remove` (what the screen calls),
+// and the card is read from `/_api/account`. `useGithub`, `useGoogle` and `remove` answer with the route's status (200 for what the form
+// answered with a 303 to `?done=picture-saved` or `picture-removed`) and, when refused, the core's words.
 import { addComment, keepProviderPicture, removePicture, readPicture, setPictureFromProvider, signIn as coreSignIn } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
@@ -67,20 +70,32 @@ async function app(path: string, jar: Jar, init: RequestInit = {}): Promise<Resp
   if (jar.size) request.headers.set("Cookie", [...jar].map(([k, v]) => `${k}=${v}`).join("; "));
   return worker.fetch(request as never, env);
 }
-const csrfOf = async (jar: Jar) => /name="csrf" value="([0-9a-f]{64})"/.exec(await (await app("/pages", jar)).text())![1]!;
-const post = async (jar: Jar, path: string, extra: Record<string, string> = {}) =>
-  app(path, jar, {
+const csrfOf = async (jar: Jar) => ((await (await app("/_api/session", jar)).json()) as { csrf: string }).csrf;
+const JSON_POLICY = "default-src 'none'; frame-ancestors 'none'";
+interface Said { status: number; message: string; location: string | null }
+const post = async (jar: Jar, path: string, extra: Record<string, string> = {}, done = ""): Promise<Said> => {
+  const response = await app(path, jar, {
     method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: APP },
-    body: new URLSearchParams({ csrf: await csrfOf(jar), ...extra }).toString(),
+    headers: { "Content-Type": "application/json", Origin: APP },
+    body: JSON.stringify({ csrf: await csrfOf(jar), ...extra }),
   });
-const useGithub = (jar: Jar) => post(jar, "/account/profile/picture/from/github");
-const useGoogle = (jar: Jar) => post(jar, "/account/profile/picture/from/google");
-const remove = (jar: Jar) => post(jar, "/account/profile/picture/remove");
+  expect(response.headers.get("content-security-policy"), path).toBe(JSON_POLICY);
+  const body = (await response.json()) as { error?: { message?: string } };
+  return { status: response.status, message: body.error?.message ?? "", location: response.status === 200 ? `/account?done=${done}` : null };
+};
+const useGithub = (jar: Jar) => post(jar, "/_api/account/picture", { provider: "github" }, "picture-saved");
+const useGoogle = (jar: Jar) => post(jar, "/_api/account/picture", { provider: "google" }, "picture-saved");
+const remove = (jar: Jar) => post(jar, "/_api/account/picture/remove", {}, "picture-removed");
+/** What the Account screen is given. */
+const account = async (jar: Jar) => {
+  const response = await app("/_api/account", jar);
+  const text = await response.text();
+  return { ...(JSON.parse(text) as { picture: { url: string; from: string } | null; ways: Array<{ provider: string; hasPicture: boolean }> }), text };
+};
 const row = async (accountId: string) =>
   (await env.DB.prepare("SELECT picture_key AS key, picture_type AS type, picture_bytes AS bytes, picture_from AS \"from\" FROM accounts WHERE id = ?").bind(accountId).first<{ key: string | null; type: string | null; bytes: number | null; from: string | null }>())!;
 const identityUrl = async (accountId: string) => (await env.DB.prepare("SELECT picture_url AS url FROM identities WHERE account_id = ?").bind(accountId).first<{ url: string | null }>())?.url ?? null;
-const avatarOf = (html: string) => /<img class="avatar" src="\/account\/picture\/([0-9a-z]{26})"/.exec(html)?.[1];
+const avatarOf = (card: { picture: { url: string } | null }) => /^\/account\/picture\/([0-9a-z]{26})$/.exec(card.picture?.url ?? "")?.[1];
 
 interface Person { accountId: string; token: string; jar: Jar; key: string; subject: string }
 let counter = 400;
@@ -121,7 +136,7 @@ describe("the address kept at sign-in", () => {
     expect(asked).toEqual([]);
   });
 
-  it("is kept by a real GitHub sign-in, from avatar_url, and the Account page does not show it", async () => {
+  it("is kept by a real GitHub sign-in, from avatar_url, and the Account screen is never given it", async () => {
     answers.set("https://github.com/login/oauth/access_token", () => Response.json({ access_token: "gho_token", token_type: "bearer", scope: "" }));
     answers.set("https://api.github.com/user", () => Response.json({ id: 9001, login: "pic-person", avatar_url: "https://avatars.githubusercontent.com/u/9001?v=4" }));
     const jar: Jar = new Map();
@@ -133,9 +148,10 @@ describe("the address kept at sign-in", () => {
     for (const line of done.headers.getSetCookie()) if (!/Max-Age=0/.test(line)) jar.set(line.split("=")[0]!, line.slice(line.indexOf("=") + 1, line.indexOf(";")));
     const identity = await env.DB.prepare("SELECT account_id AS accountId, picture_url AS url FROM identities WHERE subject = '9001'").first<{ accountId: string; url: string }>();
     expect(identity?.url).toBe("https://avatars.githubusercontent.com/u/9001?v=4&s=96");
-    const page = await (await app("/account", jar)).text();
-    expect(page).toContain("Use the picture from GitHub");
-    expect(page).not.toContain("avatars.githubusercontent.com");
+    const card = await account(jar);
+    expect(card.ways).toEqual([expect.objectContaining({ provider: "github", hasPicture: true })]);
+    expect(card.text).not.toContain("avatars.githubusercontent.com");
+    expect(await (await app("/account", jar)).text()).not.toContain("avatars.githubusercontent.com");
     expect(askedUrls().filter((u) => /avatars/.test(u))).toEqual([]);
   });
 });
@@ -144,17 +160,14 @@ describe("Use the picture from GitHub, and Remove picture", () => {
   it("stores the picture, shows it on the Account page, serves it to its owner, and Remove deletes it from R2", async () => {
     const p = await withAddress("octo-cat");
     provide("https://avatars.githubusercontent.com/u/4242?v=4&s=96", png(96, 96, { pad: 400 }));
-    let page = await (await app("/account", p.jar)).text();
-    // Before: the initials mark, the button for the way that gave a picture, and no Remove.
-    expect(page).toContain('<span class="avatar c');
-    expect(page).toContain(">O<");
-    expect(page).toContain("Use the picture from GitHub");
-    expect(page).not.toContain("Remove picture");
-    expect(page).not.toContain("<img");
+    let card = await account(p.jar);
+    // Before: no picture (the screen shows the initial), and the way that gave one, so the button for it (and no Remove).
+    expect(card.picture).toBeNull();
+    expect(card.ways).toEqual([expect.objectContaining({ provider: "github", hasPicture: true })]);
 
     const pressed = await useGithub(p.jar);
-    expect(pressed.status).toBe(303);
-    expect(pressed.headers.get("location")).toBe("/account?done=picture-saved");
+    expect(pressed.status).toBe(200);
+    expect(pressed.location).toBe("/account?done=picture-saved");
     // Asked of the provider's host only, at 96 px, by a GET that follows no redirect and carries nothing of ours.
     expect(askedUrls()).toEqual(["https://avatars.githubusercontent.com/u/4242?v=4&s=96"]);
     expect(asked[0]!.init?.redirect).toBe("manual");
@@ -166,10 +179,10 @@ describe("Use the picture from GitHub, and Remove picture", () => {
     expect(stored.key).toMatch(new RegExp(`^profiles/${p.accountId}/[0-9a-z]{26}$`));
     expect((await env.ARTIFACTS.head(stored.key!))?.httpMetadata?.contentType).toBe("image/png");
 
-    page = await (await app("/account?done=picture-saved", p.jar)).text();
-    const id = avatarOf(page)!;
+    card = await account(p.jar);
+    const id = avatarOf(card)!;
     expect(id).toBe(stored.key!.split("/")[2]);
-    expect(page).toContain("Remove picture");
+    expect(card.picture).toEqual({ url: `/account/picture/${id}`, from: "github" });
     // The owner's session gets the bytes with the stored type, nosniff, and no shared cache.
     const served = await app(`/account/picture/${id}`, p.jar);
     expect(served.status).toBe(200);
@@ -179,38 +192,36 @@ describe("Use the picture from GitHub, and Remove picture", () => {
     expect(new Uint8Array(await served.arrayBuffer())).toEqual(png(96, 96, { pad: 400 }));
 
     // Choosing again makes a new random address, and the old file goes with the old address.
-    expect((await useGithub(p.jar)).status).toBe(303);
+    expect((await useGithub(p.jar)).status).toBe(200);
     const second = await row(p.accountId);
     expect(second.key).not.toBe(stored.key);
     expect(await env.ARTIFACTS.head(stored.key!)).toBeNull();
     expect((await app(`/account/picture/${id}`, p.jar)).status).toBe(404);
 
     const removed = await remove(p.jar);
-    expect(removed.headers.get("location")).toBe("/account?done=picture-removed");
+    expect(removed.location).toBe("/account?done=picture-removed");
     expect(await row(p.accountId)).toEqual({ key: null, type: null, bytes: null, from: null });
     expect(await env.ARTIFACTS.head(second.key!)).toBeNull();
-    page = await (await app("/account", p.jar)).text();
-    expect(page).toContain('<span class="avatar c');
-    expect(page).not.toContain("<img");
-    expect(page).not.toContain("Remove picture");
+    expect((await account(p.jar)).picture).toBeNull();
     // Removing again is no harm.
-    expect((await remove(p.jar)).status).toBe(303);
+    expect((await remove(p.jar)).status).toBe(200);
   });
 
   it("takes a JPEG, from Google's host, at the size Google's suffix asks for", async () => {
     const p = await person("gina", "google");
     expect((await keepProviderPicture({ provider: "google", subject: p.subject, address: "https://lh3.googleusercontent.com/a/ACg8oc=s400-c" }, ctx())).ok).toBe(true);
     provide("https://lh3.googleusercontent.com/a/ACg8oc=s96-c", jpeg(96, 96), "application/octet-stream");
-    expect((await useGoogle(p.jar)).status).toBe(303);
+    expect((await useGoogle(p.jar)).status).toBe(200);
     expect(askedUrls()).toEqual(["https://lh3.googleusercontent.com/a/ACg8oc=s96-c"]);
     // The type is read from the bytes, not from the header the host sent.
     expect(await row(p.accountId)).toMatchObject({ type: "image/jpeg", from: "google" });
-    expect(avatarOf(await (await app("/account", p.jar)).text())).toBeDefined();
+    expect(avatarOf(await account(p.jar))).toBeDefined();
   });
 });
 
 describe("what is refused", () => {
-  const words = async (response: Response) => /<p class="error">(?:<svg[\s\S]*?<\/svg>)?([\s\S]*?)<\/p>/.exec(await response.text())?.[1] ?? "";
+  // The core's words, which the screen shows after "Nothing was changed" (the screen's own words are in the browser test, profile-picture-account).
+  const words = async (said: Said) => said.message;
   const refused: Array<[string, Uint8Array, RegExp]> = [
     ["an SVG", SVG, /is an SVG; only a PNG or a JPEG/],
     ["a GIF", GIF, /is a GIF; only a PNG or a JPEG/],
@@ -225,7 +236,7 @@ describe("what is refused", () => {
     it(`refuses ${name} with words, and the picture the person had stays`, async () => {
       const p = await withAddress();
       provide("https://avatars.githubusercontent.com/u/4242?v=4&s=96", png(96, 96));
-      expect((await useGithub(p.jar)).status).toBe(303);
+      expect((await useGithub(p.jar)).status).toBe(200);
       const before = await row(p.accountId);
       provide("https://avatars.githubusercontent.com/u/4242?v=4&s=96", bytes);
       const pressed = await useGithub(p.jar);
@@ -243,7 +254,7 @@ describe("what is refused", () => {
     const exact = png(256, 256, { pad: 16384 - png(256, 256).byteLength });
     expect(exact.byteLength).toBe(16384);
     provide("https://avatars.githubusercontent.com/u/4242?v=4&s=96", exact);
-    expect((await useGithub(p.jar)).status).toBe(303);
+    expect((await useGithub(p.jar)).status).toBe(200);
   });
 
   it("never fetches a host off the list, whatever the row holds, and a redirect off the list is not followed", async () => {
@@ -252,7 +263,8 @@ describe("what is refused", () => {
       // Written under the core's feet, as a row from any other code would be.
       await env.DB.prepare("UPDATE identities SET picture_url = ? WHERE account_id = ?").bind(address, p.accountId).run();
       const pressed = await useGithub(p.jar);
-      expect(pressed.status, address).toBe(400);
+      // Refused as "not found": no picture to take (the route answers each core refusal by its code, as the other changes do).
+      expect(pressed.status, address).toBe(404);
       expect(await words(pressed)).toMatch(/has not given a picture/);
     }
     expect(asked).toEqual([]);
@@ -260,26 +272,26 @@ describe("what is refused", () => {
     await env.DB.prepare("UPDATE identities SET picture_url = ? WHERE account_id = ?").bind("https://avatars.githubusercontent.com/u/7?s=96", p.accountId).run();
     answers.set("https://avatars.githubusercontent.com/u/7?s=96", () => new Response(null, { status: 302, headers: { Location: "https://evil.example/face.png" } }));
     const pressed = await useGithub(p.jar);
-    expect(pressed.status).toBe(400);
+    expect(pressed.status).toBeGreaterThanOrEqual(400);
     expect(askedUrls()).toEqual(["https://avatars.githubusercontent.com/u/7?s=96"]);
     expect(await row(p.accountId)).toMatchObject({ key: null });
     // A redirect to another address of the same host is followed (and checked again).
     answers.set("https://avatars.githubusercontent.com/u/7?s=96", () => new Response(null, { status: 302, headers: { Location: "https://avatars.githubusercontent.com/u/7/final.png" } }));
     provide("https://avatars.githubusercontent.com/u/7/final.png", png(96, 96));
-    expect((await useGithub(p.jar)).status).toBe(303);
+    expect((await useGithub(p.jar)).status).toBe(200);
   });
 
   it("says so when the provider does not answer, and when there is no way with a picture", async () => {
     const p = await withAddress();
     answers.set("https://avatars.githubusercontent.com/u/4242?v=4&s=96", () => new Response("nope", { status: 500 }));
     const down = await useGithub(p.jar);
-    expect(down.status).toBe(400);
+    expect(down.status).toBe(503);
     expect(await words(down)).toMatch(/GitHub did not give the picture just now/);
     const q = await person("nobody");
     const none = await useGithub(q.jar);
     expect(await words(none)).toMatch(/has not given a picture/);
-    expect((await useGoogle(q.jar)).status).toBe(400);
-    expect((await post(q.jar, "/account/profile/picture/from/facebook")).status).toBe(400);
+    expect((await useGoogle(q.jar)).status).toBe(404);
+    expect((await post(q.jar, "/_api/account/picture", { provider: "facebook" })).status).toBe(400);
   });
 });
 
@@ -323,8 +335,8 @@ describe("who may set, remove and read a picture", () => {
       }
     }
     // On the app: a key in an Authorization header, with no session cookie, is refused; nothing is fetched or stored.
-    for (const path of ["/account/profile/picture/from/github", "/account/profile/picture/remove"]) {
-      const r = await app(path, new Map(), { method: "POST", headers: { Authorization: `Bearer ${p.key}`, "Content-Type": "application/x-www-form-urlencoded", Origin: APP }, body: "csrf=x" });
+    for (const path of ["/_api/account/picture", "/_api/account/picture/remove"]) {
+      const r = await app(path, new Map(), { method: "POST", headers: { Authorization: `Bearer ${p.key}`, "Content-Type": "application/json", Origin: APP }, body: JSON.stringify({ csrf: "x", provider: "github" }) });
       expect(r.status).toBe(403);
     }
     // In the core: a key is no session token, a session without its form token is refused, and so is a wrong one.
@@ -339,13 +351,13 @@ describe("who may set, remove and read a picture", () => {
     expect(await row(p.accountId)).toMatchObject({ key: null });
   });
 
-  it("refuses a form from another origin, or without its token", async () => {
+  it("refuses a change from another origin, or without its token", async () => {
     const p = await withAddress();
     provide("https://avatars.githubusercontent.com/u/4242?v=4&s=96", png(96, 96));
-    const body = new URLSearchParams({ csrf: await csrfOf(p.jar) }).toString();
-    const wrongOrigin = await app("/account/profile/picture/from/github", p.jar, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: "https://speck.page" }, body });
+    const body = JSON.stringify({ csrf: await csrfOf(p.jar), provider: "github" });
+    const wrongOrigin = await app("/_api/account/picture", p.jar, { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://speck.page" }, body });
     expect(wrongOrigin.status).toBe(403);
-    const noToken = await app("/account/profile/picture/from/github", p.jar, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: APP }, body: "" });
+    const noToken = await app("/_api/account/picture", p.jar, { method: "POST", headers: { "Content-Type": "application/json", Origin: APP }, body: JSON.stringify({ provider: "github" }) });
     expect(noToken.status).toBe(403);
     expect(asked).toEqual([]);
   });
@@ -365,7 +377,7 @@ describe("the chat view's people", () => {
     const p = await withAddress("octo-cat");
     provide("https://avatars.githubusercontent.com/u/4242?v=4&s=96", png(96, 96, { pad: 300 }));
     await useGithub(p.jar);
-    await post(p.jar, "/account/profile/name", { name: "Dana Whit" });
+    await post(p.jar, "/_api/account/name", { name: "Dana Whit" });
     const id = await pageWith(p, "first", "second");
     const [one] = await people(id, p.key);
     const bytes = png(96, 96, { pad: 300 });

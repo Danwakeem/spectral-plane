@@ -1,24 +1,30 @@
 import { BanIcon, BotIcon, KeyRoundIcon } from "lucide-react";
-import { useFetcher, useLoaderData, useRouteLoaderData, type ActionFunctionArgs } from "react-router";
+import { useFetcher, useLoaderData, useRouteLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { ConfirmButton, ListRow, Said, type Outcome } from "@/components/list-row";
+import { Notices, accessResult, dismiss } from "@/components/notices";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
-import { getAgents, getKeys, revokeAgent, revokeKey, type AgentData, type KeysData, type SessionData } from "@/lib/api";
+import { getAgents, getKeys, getLanding, revokeAgent, revokeKey, type AgentData, type KeysData, type LandingData, type SessionData } from "@/lib/api";
 import { when } from "@/lib/when";
 
 interface Data {
   keys: KeysData;
   /** null: the agents could not be read just now. */
   agents: AgentData[] | null;
+  /** The notice of a way added by address, or null. */
+  landing: LandingData | null;
+  /** What Make a key said when it could not make one (the server-rendered step leaves `?done=` here), or null. */
+  made: Outcome | null;
 }
 
-export const loader = async (): Promise<Data> => {
-  const [keys, agents] = await Promise.all([getKeys(), getAgents()]);
-  return { keys, agents };
+export const loader = async ({ request }: LoaderFunctionArgs): Promise<Data> => {
+  const search = new URL(request.url).searchParams;
+  const [keys, agents, landing] = await Promise.all([getKeys(), getAgents(), getLanding(new URLSearchParams())]);
+  return { keys, agents, landing, made: accessResult(search.get("done")) };
 };
 
 /** The words after a change: fixed, chosen by the code, never the server's. */
@@ -30,6 +36,7 @@ const FAILED: Record<string, string> = {
 export async function action({ request }: ActionFunctionArgs): Promise<Outcome> {
   const form = await request.formData();
   const csrf = String(form.get("csrf") ?? "");
+  if (form.get("intent") === "dismiss") return await dismiss(csrf, String(form.get("provider") ?? ""));
   const agent = form.get("intent") === "revoke-agent";
   const done = agent ? await revokeAgent(csrf, String(form.get("agentId") ?? "")) : await revokeKey(csrf, String(form.get("keyId") ?? ""));
   if (done.ok) {
@@ -42,7 +49,7 @@ export async function action({ request }: ActionFunctionArgs): Promise<Outcome> 
 }
 
 export function Component() {
-  const { keys, agents } = useLoaderData() as Data;
+  const { keys, agents, landing, made } = useLoaderData() as Data;
   const session = useRouteLoaderData("root") as SessionData;
   const fetcher = useFetcher<Outcome>();
   const busy = fetcher.state !== "idle";
@@ -56,7 +63,9 @@ export function Component() {
         <p className="mt-1 text-sm text-muted-foreground">Let agents and scripts publish pages as you.</p>
       </div>
 
-      <Said outcome={fetcher.data} />
+      <Said outcome={fetcher.data ?? made ?? undefined} />
+
+      <Notices landing={landing} csrf={session.csrf} busy={busy} onDismiss={(provider) => send({ intent: "dismiss", provider })} />
 
       <Card>
         <CardHeader>

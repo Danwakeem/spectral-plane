@@ -63,6 +63,13 @@ export interface AccountData {
   notice: { provider: string; label: string; at: string; present: boolean } | null;
 }
 
+/** What a person lands on after a sign-in, and the notice of a way added by address (A5). `joined` and `offer` come only from the address's `?joined=1` and `?offer=`, checked by the server. */
+export interface LandingData {
+  notice: { provider: string; label: string; at: string; present: boolean } | null;
+  joined: { label: string; others: string[] } | null;
+  offer: { provider: string; label: string } | null;
+}
+
 const signedOut = (): Promise<never> => {
   window.location.assign("/");
   return new Promise<never>(() => {});
@@ -109,6 +116,19 @@ export const getAgents = async (): Promise<AgentData[] | null> => {
   return response.ok ? ((await response.json()) as { agents: AgentData[] }).agents : null;
 };
 export const getAccount = () => get<AccountData>("/_api/account");
+/**
+ * The landing notices for the address the screen was opened at: only `joined=1` and an `offer` that looks like a provider's id are passed on (the
+ * server checks both again). Null if they could not be read just now: the screen is not held back by a notice.
+ */
+export async function getLanding(search: URLSearchParams): Promise<LandingData | null> {
+  const params = new URLSearchParams();
+  if (search.get("joined") === "1") params.set("joined", "1");
+  const offer = search.get("offer");
+  if (offer !== null && /^[a-z]{1,20}$/.test(offer)) params.set("offer", offer);
+  const response = await fetch(`/_api/landing${params.size === 0 ? "" : `?${params}`}`, { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+  if (response.status === 401) return await signedOut();
+  return response.ok ? ((await response.json()) as LandingData) : null;
+}
 
 export type Change = { ok: true; body: Record<string, unknown> } | { ok: false; code: string; message: string | null };
 

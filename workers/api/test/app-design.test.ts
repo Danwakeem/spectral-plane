@@ -43,32 +43,21 @@ describe("the app's pages carry no inline style, no script and no outside file, 
         new Request(APP + path, { method: "POST", redirect: "manual", headers: { Cookie: `__Host-session=${token}`, Origin: origin, "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(fields).toString() }) as never,
         env,
       );
-    // A page whose title tries to become markup, a taken-down one, and a key.
-    const made = await post("/keys", { csrf, name: "laptop" });
-    const key = /<pre>([a-z0-9]+)<\/pre>/.exec(await made.clone().text())![1]!;
-    for (const title of [`<b onclick="x()" style="color:red">hostile</b>`, "second"]) {
-      const r = await call("/v1/artifacts", { method: "POST", headers: headers(key), body: JSON.stringify({ title, html: `<!doctype html>${META}<p>x</p>` }) });
-      expect(r.status).toBe(201);
-    }
+    // A key whose name tries to become markup: the one place a server-rendered page of the app shows text a person chose.
+    const made = await post("/keys", { csrf, name: `<b onclick="x()" style="color:red">hostile</b>` });
+    expect(made.status).toBe(200);
+    expect(await made.clone().text()).toContain("&lt;b onclick=&quot;x()&quot; style=&quot;color:red&quot;&gt;hostile&lt;/b&gt;");
+    // Every server-rendered page the app still has (the screens are the React app's, checked in app-react.test.ts): home and its notes,
+    // the key shown once, the page that sends the person to the provider's sign-in, an unknown address, and a refusal.
     const pages = [
       made,
       await get("/", false),
       await get("/?signin=failed", false),
-      await get("/pages"),
-      await get("/pages?done=down"),
-      await get("/pages?done=stale"),
-      await get("/keys"),
-      await get("/keys?done=name"),
-      await get("/keys?done=revoked"),
-      await get("/pages?before=zzzz"),
-      // T-0091: the Account page, its messages, the landing notices, the page that sends the person to the provider, and the hop.
-      await get("/account"),
-      await get("/account?done=refused&p=google"),
-      await get("/account?done=last&p=github"),
-      await get("/pages?joined=1"),
-      await get("/pages?offer=google"),
+      await get("/?signin=way-removed", false),
+      await get("/account/picture/nothing"),
       await get("/nothing-here"),
-      await post("/pages/take-down", { csrf: "wrong" }, "https://evil.example"),
+      await get("/pages/take-down"),
+      await post("/keys", { csrf: "wrong" }, "https://evil.example"),
     ];
     expect(pages.map((p) => p.status)).toContain(404);
     expect(pages.map((p) => p.status)).toContain(403);
@@ -84,15 +73,15 @@ describe("the app's pages carry no inline style, no script and no outside file, 
       expect(body).not.toMatch(/<[^>]*\son[a-z]+\s*=/i);
       // T-0090: every <svg> is one the icons module wrote, and none can load, run or draw anything else.
       for (const drawing of body.match(/<svg[\s\S]*?<\/svg>/g) ?? []) expect(KNOWN_SVG, drawing).toContain(drawing);
-      expect(body).not.toMatch(/<(?:use|image|foreignObject|script|style|link(?![^>]*stylesheet))\b/i);
+      expect(body).not.toMatch(/<(?:use|image|foreignObject|script|style|link(?![^>]*(?:stylesheet|rel="icon")))\b/i);
       expect(body).not.toMatch(/<svg(?![^>]*aria-hidden="true")/);
       // The one style sheet is the only file a page names, and it is on the app's own host.
       expect([...body.matchAll(/(?:href|src)="([^"]*)"/g)].map((m) => m[1]!).filter((u) => /^(https?:)?\/\//.test(u) && !u.startsWith("https://speck.page/a/"))).toEqual([]);
     }
-    // The icons are really on the pages that use them: the home page's two marks, a card's actions, Sign out, the alerts.
+    // The icons are really on the pages that use them: the home page's two marks, Sign out, the alerts.
     const all = bodies.join("\n");
     for (const mark of [GOOGLE_G, GITHUB_MARK]) expect(all).toContain(mark);
-    for (const name of ["external-link", "eye-off", "log-out", "key-round", "circle-check", "circle-alert", "plus"] as const) expect(all, name).toContain(icon(name));
+    for (const name of ["log-out", "circle-check", "circle-alert"] as const) expect(all, name).toContain(icon(name));
     // The page that sends the person to the provider names the provider's address, as the Allow page's hand-back names the
     // agent's: that link is its only outside address, and the page carries no style and no script.
     const toProvider = await post("/account/add/github", { csrf });

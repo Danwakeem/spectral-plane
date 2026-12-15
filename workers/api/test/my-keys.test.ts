@@ -1,6 +1,9 @@
 // "Keys" on the app: a signed-in person makes, sees and revokes their agent keys (T-0066, R-0010 §3 steps 4 to 8).
 // One group of tests per line of the task's threat model. A session is made with the core's own sign-in; the key
 // the page shows is then used at the address the page shows.
+// T-0113: Make a key is still the server-rendered form and page that show a key once; the list and Revoke are the React app's, so they are
+// read and changed over `/_api/keys` (app-access-account.test.ts has the adapter's own groups). `revoke` answers in the old form's words
+// (`/keys?done=…` became `/access?done=…`) so that each case keeps its assertion.
 import { readSession, signIn } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
@@ -39,12 +42,14 @@ async function person(): Promise<Person> {
 }
 
 const SECURITY = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+const JSON_POLICY = "default-src 'none'; frame-ancestors 'none'";
 async function app(path: string, init: RequestInit & { token?: string | null } = {}) {
   const { token, ...rest } = init;
   const request = new Request(APP + path, { redirect: "manual", ...rest });
   if (token) request.headers.set("Cookie", `__Host-session=${token}`);
   const response = await worker.fetch(request as never, env);
-  expect(response.headers.get("content-security-policy"), path).toBe(SECURITY);
+  // One of the three policies of the app's host: the server-rendered pages', the JSON routes', the React shell's.
+  expect([SECURITY, JSON_POLICY].includes(response.headers.get("content-security-policy")!) || response.headers.get("content-security-policy")!.startsWith("default-src 'none'; script-src 'self'; style-src 'self' 'nonce-"), path).toBe(true);
   expect(response.headers.get("cache-control"), path).toBe("no-store");
   return response;
 }
@@ -57,9 +62,22 @@ const form = (path: string, p: { token: string | null; csrf?: string | null; ori
   });
 const make = (p: Person, name = "laptop", over: Partial<Parameters<typeof form>[1]> = {}) =>
   form("/keys", { token: p.token, csrf: p.csrf, fields: { name }, ...over });
-const revoke = (p: Person, keyId: string, over: Partial<Parameters<typeof form>[1]> = {}) =>
-  form("/keys/revoke", { token: p.token, csrf: p.csrf, fields: { keyId }, ...over });
-const keysPage = async (p: Person, query = "") => (await app(`/keys${query}`, { token: p.token })).text();
+/** A revoke over the JSON route: `location` is where the form sent the person, by the outcome the route answered. */
+const revoke = async (p: Person, keyId: string, over: Partial<Parameters<typeof form>[1]> = {}) => {
+  const response = await app("/_api/keys/revoke", {
+    method: "POST",
+    token: over.token === undefined ? p.token : over.token,
+    headers: { "Content-Type": over.type ?? "application/json", ...(over.origin === null ? {} : { Origin: over.origin ?? APP }) },
+    body: JSON.stringify({ ...((over.csrf ?? p.csrf) === null || over.csrf === null ? {} : { csrf: over.csrf ?? p.csrf }), ...over.fields, keyId: over.fields?.keyId ?? keyId }),
+  });
+  return { status: response.status, location: response.status === 200 ? "/access?done=revoked" : response.status === 404 ? "/access?done=refused" : null };
+};
+interface KeyRow { id: string; name: string; createdAt: string; inUse: boolean }
+/** What the screen is given: the keys by handle, name, time and state, and how many are in use. */
+const keysList = async (p: Person) => {
+  const response = await app("/_api/keys", { token: p.token });
+  return (await response.json()) as { keys: KeyRow[]; inUse: number; max: number };
+};
 const keyIds = async (p: Person) =>
   (await env.DB.prepare("SELECT id FROM account_keys WHERE account_id = ? ORDER BY created_at, id").bind(p.accountId).all<{ id: string }>()).results.map((r) => r.id);
 const liveCount = async (p: Person) =>
@@ -90,7 +108,7 @@ const publishVia = async (address: string, key: string, title: string) => {
 describe("making a key", () => {
   it("shows the key once, with both instructions and the real address, and a key made there publishes at that address and lists on /pages", async () => {
     const a = await person();
-    expect(await keysPage(a)).not.toContain('class="key"');
+    expect((await keysList(a)).keys).toEqual([]);
     const response = await make(a);
     expect(response.status).toBe(200);
     const html = await response.text();
@@ -111,23 +129,22 @@ describe("making a key", () => {
     // The very address and header the page showed publish a page that the person's list then shows.
     const published = await publishVia(address!, keyInCommand!, "from my laptop");
     expect(published.message.result.isError).toBe(false);
-    expect(await (await app("/pages", { token: a.token })).text()).toContain("from my laptop");
+    expect(JSON.stringify(await (await app("/_api/pages", { token: a.token })).json())).toContain("from my laptop");
 
     // Only its SHA-256 is stored, and the key is on no later page.
     const rows = JSON.stringify((await env.DB.prepare("SELECT * FROM account_keys").all()).results);
     expect(rows).not.toContain(key);
-    for (const path of ["/keys", "/pages", "/keys?done=full"]) expect(await (await app(path, { token: a.token })).text()).not.toContain(key);
-    const listed = await keysPage(a);
-    expect(listed).toContain("<strong>laptop</strong>");
-    expect(listed).toContain(">In use</span>");
-    expect(listed).toContain("Made ");
+    for (const path of ["/keys", "/pages", "/access", "/access?done=full", "/account", "/_api/keys", "/_api/pages", "/_api/agents", "/_api/account", "/_api/session"]) expect(await (await app(path, { token: a.token })).text(), path).not.toContain(key);
+    const listed = await keysList(a);
+    expect(listed.keys).toEqual([{ id: expect.any(String), name: "laptop", createdAt: expect.stringMatching(/^\d{4}-/), inUse: true }]);
+    expect(JSON.stringify(listed)).not.toContain(key);
   });
 
   it("writes the key to no log line, and the make form's answer is the only place it appears", async () => {
     const logs = [vi.spyOn(console, "log"), vi.spyOn(console, "info"), vi.spyOn(console, "warn"), vi.spyOn(console, "error")];
     const a = await person();
     const { key } = shown(await (await make(a)).text());
-    await keysPage(a);
+    await keysList(a);
     await publishVia(`${APP}/mcp`, key, "x");
     expect(JSON.stringify(logs.flatMap((l) => l.mock.calls))).not.toContain(key);
   });
@@ -136,36 +153,33 @@ describe("making a key", () => {
     const a = await person();
     for (const name of ["", "x".repeat(65), "café", "\u{1F600}"]) {
       const response = await make(a, name);
-      expect([response.status, response.headers.get("location")]).toEqual([303, "/keys?done=name"]);
+      expect([response.status, response.headers.get("location")]).toEqual([303, "/access?done=name"]);
     }
     expect(await keyIds(a)).toEqual([]);
-    expect(await keysPage(a, "?done=name")).toContain("Nothing was made");
+    // The words for `?done=name` are the screen's (browser test, keys: "answers a name that is not allowed ...").
   });
 
-  it("treats the name as text: markup in it is shown as text on the answer and on the list", async () => {
+  it("treats the name as text: markup in it is escaped on the answer, and is a plain string in the list (the screen draws it as text)", async () => {
     const a = await person();
     const name = `<b>"x"</b> & <script>1</script>`;
     const html = await (await make(a, name)).text();
-    const list = await keysPage(a);
-    for (const page of [html, list]) {
-      expect(page).not.toContain("<b>");
-      expect(page).not.toContain("<script>");
-      expect(page).toContain("&lt;b&gt;&quot;x&quot;&lt;/b&gt; &amp; &lt;script&gt;1&lt;/script&gt;");
-    }
+    expect(html).not.toContain("<b>");
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("&lt;b&gt;&quot;x&quot;&lt;/b&gt; &amp; &lt;script&gt;1&lt;/script&gt;");
+    expect((await keysList(a)).keys[0]!.name).toBe(name);
   });
 
   it("allows 5 keys in use, says so plainly for a sixth, and allows one more after a revoke", async () => {
     const a = await person();
     for (let i = 0; i < 5; i++) expect((await make(a, `k${i}`)).status).toBe(200);
     const sixth = await make(a, "k5");
-    expect([sixth.status, sixth.headers.get("location")]).toEqual([303, "/keys?done=full"]);
+    expect([sixth.status, sixth.headers.get("location")]).toEqual([303, "/access?done=full"]);
     expect(await liveCount(a)).toBe(5);
-    const page = await keysPage(a, "?done=full");
-    expect(page).toContain("You already have 5 keys in use. Revoke one first, then make another.");
-    expect(page).not.toContain('action="/keys"');
+    // The screen says so and stops offering the form (browser test, access-account-react: "stops offering Make a key at five keys in use").
+    expect(await keysList(a)).toMatchObject({ inUse: 5, max: 5 });
     const [first] = await keyIds(a);
-    expect((await revoke(a, first!)).headers.get("location")).toBe("/keys?done=revoked");
-    expect(await keysPage(a)).toContain('action="/keys"');
+    expect((await revoke(a, first!)).location).toBe("/access?done=revoked");
+    expect(await keysList(a)).toMatchObject({ inUse: 4, max: 5 });
     expect((await make(a, "k5")).status).toBe(200);
     expect(await liveCount(a)).toBe(5);
   });
@@ -177,17 +191,14 @@ describe("revoking a key", () => {
     const { key } = shown(await (await make(a)).text());
     expect((await publishVia(`${APP}/mcp`, key, "before")).message.result.isError).toBe(false);
     const [id] = await keyIds(a);
-    expect((await revoke(a, id!)).headers.get("location")).toBe("/keys?done=revoked");
+    expect((await revoke(a, id!)).location).toBe("/access?done=revoked");
     // Refused at the app's /mcp, where OAuth for connectors is on: the 401 that says where to sign in (oauth.test.ts).
     expect((await publishVia(`${APP}/mcp`, key, "after")).status).toBe(401);
     const v1 = await call("/v1/artifacts", { method: "POST", headers: headers(key, { "Content-Type": "application/json" }), body: "{}" });
     expect(v1.status).toBe(401);
-    const html = await keysPage(a, "?done=revoked");
-    expect(html).toContain(">Revoked</span>");
-    expect(html).toContain("Made ");
-    expect(html).not.toContain('action="/keys/revoke"');
+    expect((await keysList(a)).keys).toEqual([{ id, name: "laptop", createdAt: expect.stringMatching(/^\d{4}-/), inUse: false }]);
     // Revoking again is harmless.
-    expect((await revoke(a, id!)).headers.get("location")).toBe("/keys?done=revoked");
+    expect((await revoke(a, id!)).location).toBe("/access?done=revoked");
   });
 
   it("answers another account's key id, a made-up one and a malformed one identically, and changes nothing", async () => {
@@ -198,10 +209,10 @@ describe("revoking a key", () => {
     const answers = [];
     for (const id of [bId!, crypto.randomUUID(), "not-an-id", "", "' OR 1=1 --"]) {
       const response = await revoke(a, id);
-      answers.push([response.status, response.headers.get("location")]);
+      answers.push([response.status, response.location]);
     }
     expect(new Set(answers.map((x) => JSON.stringify(x))).size).toBe(1);
-    expect(answers[0]).toEqual([303, "/keys?done=refused"]);
+    expect(answers[0]).toEqual([404, "/access?done=refused"]);
     expect(await liveCount(b)).toBe(1);
     expect((await publishVia(`${APP}/mcp`, key, "still works")).message.result.isError).toBe(false);
   });
@@ -211,14 +222,15 @@ describe("revoking a key", () => {
     const b = await person();
     await make(a, "alpha");
     await make(b, "bravo");
-    const html = await keysPage(a);
-    expect(html).toContain("alpha");
-    expect(html).not.toContain("bravo");
+    const text = JSON.stringify(await keysList(a));
+    expect(text).toContain("alpha");
+    expect(text).not.toContain("bravo");
   });
 });
 
 describe("a forged form makes nothing and revokes nothing", () => {
   it("refuses a wrong, missing, speck.page or look-alike Origin; a missing or another session's token; a wrong body type; an oversized body; a GET", async () => {
+    // Make is the form; Revoke is the JSON route, whose own body type is JSON.
     const a = await person();
     const other = await person();
     await make(a, "mine");
@@ -237,15 +249,15 @@ describe("a forged form makes nothing and revokes nothing", () => {
       { type: "text/plain" },
       { fields: { name: "x", pad: "y".repeat(5000) } },
     ];
-    for (const over of bad) {
-      expect((await make(a, "forged", over)).status, JSON.stringify(over).slice(0, 80)).toBe(403);
-      expect((await revoke(a, id!, over)).status, JSON.stringify(over).slice(0, 80)).toBe(403);
-    }
+    for (const over of bad) expect((await make(a, "forged", over)).status, JSON.stringify(over).slice(0, 80)).toBe(403);
+    for (const over of bad.filter((o) => o.type !== "application/json" && !o.fields)) expect((await revoke(a, id!, over)).status, JSON.stringify(over).slice(0, 80)).toBe(403);
+    expect((await revoke(a, id!, { type: "application/x-www-form-urlencoded" })).status).toBe(403);
+    expect((await revoke(a, id!, { fields: { pad: "y".repeat(5000) } })).status).toBe(403);
     expect((await form("/keys", { token: null, csrf: a.csrf, fields: { name: "no cookie" } })).status).toBe(403);
-    expect((await form("/keys/revoke", { token: null, csrf: a.csrf, fields: { keyId: id! } })).status).toBe(403);
-    for (const path of [`/keys?name=get&csrf=${a.csrf}`, `/keys/revoke?keyId=${id}&csrf=${a.csrf}`]) {
-      const response = await app(path, { token: a.token });
-      expect(response.status).toBe(path.startsWith("/keys/revoke") ? 404 : 200);
+    expect((await revoke(a, id!, { token: null })).status).toBe(401);
+    // Nothing is made or revoked by a GET: the old form's address is the screen's redirect, the change's address is not a route.
+    for (const [path, status] of [[`/keys?name=get&csrf=${a.csrf}`, 303], [`/keys/revoke?keyId=${id}&csrf=${a.csrf}`, 404], [`/_api/keys/revoke?keyId=${id}&csrf=${a.csrf}`, 404], [`/access?name=get&csrf=${a.csrf}`, 200]] as const) {
+      expect((await app(path, { token: a.token })).status, path).toBe(status);
     }
     expect(await keyIds(a)).toEqual(before);
     expect(await liveCount(a)).toBe(1);
@@ -287,21 +299,19 @@ describe("a suspended account", () => {
   });
 });
 
-describe("the header and the empty list", () => {
-  it("has links to both pages and Sign out at the top, beside Signed in as, on /pages and /keys", async () => {
+describe("the header of the page that shows a key, and the old address", () => {
+  it("has links to the three screens at their main addresses and Sign out at the top, beside Signed in as, and goes back to Access", async () => {
     const a = await person();
-    for (const path of ["/pages", "/keys"]) {
-      const html = await (await app(path, { token: a.token })).text();
-      const top = html.slice(html.indexOf('<div class="top">'), html.indexOf("</div>\n</div>") + 1);
-      expect(top).toMatch(/<a href="\/pages"[^>]*>Your pages<\/a>/);
-      expect(top).toMatch(/<a href="\/keys"[^>]*>Keys<\/a>/);
-      // The page you are on is marked (T-0086).
-      expect(top).toContain(`<a href="${path}" aria-current="page">`);
-      expect(top).toContain("Signed in as");
-      expect(top).toContain('action="/auth/sign-out"');
-      expect(html).toContain('<meta name="referrer" content="same-origin">');
-    }
-    expect((await (await app("/pages", { token: a.token })).text()).replace(/<svg[\s\S]*?<\/svg>/g, "")).toContain('<a class="button" href="/keys">Make a key</a>');
+    const html = await (await make(a)).text();
+    const top = html.slice(html.indexOf('<div class="top">'), html.indexOf("</div>\n</div>") + 1);
+    expect(top).toMatch(/<a href="\/pages">Pages<\/a>/);
+    expect(top).toMatch(/<a href="\/access" aria-current="page">Access<\/a>/);
+    expect(top).toMatch(/<a href="\/account">Account<\/a>/);
+    expect(top).toContain("Signed in as");
+    expect(top).toContain('action="/auth/sign-out"');
+    expect(html).toContain('<meta name="referrer" content="same-origin">');
+    expect(html).toContain('<a class="button outline" href="/access">Back to Access</a>');
+    expect(html).not.toMatch(/href="\/keys"/);
   });
 
   it("sends a person with no session from /keys to the home page", async () => {

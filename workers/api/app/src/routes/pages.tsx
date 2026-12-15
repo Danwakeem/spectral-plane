@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ArchiveIcon, BotIcon, KeyRoundIcon, SearchIcon, SearchXIcon, XIcon } from "lucide-react";
 import { Form, Link, useFetcher, useLoaderData, useRouteLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
+import { Notices, dismiss } from "@/components/notices";
 import { PageCard } from "@/components/page-card";
 import { Planet, Star } from "@/components/planet";
 import {
@@ -17,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { archivePage, getPages, restorePage, type PageData, type SessionData } from "@/lib/api";
+import { archivePage, getLanding, getPages, restorePage, type LandingData, type PageData, type SessionData } from "@/lib/api";
 
 interface Listed {
   pages: PageData[];
@@ -25,12 +26,16 @@ interface Listed {
   q: string | null;
   /** The server refused the text (empty, or over 100 characters). */
   refused: boolean;
+  /** The notices for a person just signed in, or null. */
+  landing: LandingData | null;
 }
 
 /** The search lives in the address (`?q=`), so it survives a reload and Back; the server filters by title. */
 export async function loader({ request }: LoaderFunctionArgs): Promise<Listed> {
-  const q = new URL(request.url).searchParams.get("q");
-  return { q, ...(await getPages(q)) };
+  const search = new URL(request.url).searchParams;
+  const q = search.get("q");
+  const [listed, landing] = await Promise.all([getPages(q), getLanding(search)]);
+  return { q, ...listed, landing };
 }
 
 /** What the screen says after a change: fixed words, chosen by a fixed key, never the server's text. */
@@ -47,6 +52,7 @@ export interface Outcome {
 export async function action({ request }: ActionFunctionArgs): Promise<Outcome> {
   const form = await request.formData();
   const csrf = String(form.get("csrf") ?? "");
+  if (form.get("intent") === "dismiss") return await dismiss(csrf, String(form.get("provider") ?? ""));
   const artifactId = String(form.get("artifactId") ?? "");
   const archiving = form.get("intent") === "archive";
   const done = archiving ? await archivePage(csrf, artifactId) : await restorePage(csrf, artifactId, Number(form.get("putBackId")));
@@ -113,7 +119,7 @@ function Empty({ published }: { published: boolean }) {
 }
 
 export function Component() {
-  const { pages, q, refused } = useLoaderData() as Listed;
+  const { pages, q, refused, landing } = useLoaderData() as Listed;
   const session = useRouteLoaderData("root") as SessionData;
   const fetcher = useFetcher<Outcome>();
   const [confirming, setConfirming] = useState<PageData | null>(null);
@@ -147,6 +153,10 @@ export function Component() {
           <h1 className="font-heading text-3xl font-bold tracking-tight">Pages</h1>
           <p className="mt-1 text-sm text-muted-foreground">Everything your agents have published as you.</p>
         </div>
+      </div>
+
+      <div className="mb-4 empty:hidden">
+        <Notices landing={landing} csrf={session.csrf} busy={busy} onDismiss={(provider) => send({ intent: "dismiss", provider })} />
       </div>
 
       {/* The search: a plain GET form to the same screen, so the text is in the address and the loader asks the server. */}

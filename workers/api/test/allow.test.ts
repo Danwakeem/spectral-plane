@@ -118,7 +118,7 @@ describe("the Allow page, signed in", () => {
     expect(page.html).toContain("access is sent to <strong>127.0.0.1</strong>");
     expect(page.html).toContain("This sends access to a program on your computer.");
     expect(page.html).toContain("never see your keys");
-    expect(page.html).toContain('"Agents you allowed" on <a href="/keys">Keys</a>');
+    expect(page.html).toContain('"Agents you allowed" on <a href="/access">Access</a>');
     expect(page.html).toContain(`name="csrf" value="${p.csrf}"`);
     expect(page.html).toMatch(/name="decision" value="approve">Allow<\/button>/);
     expect(page.html).toMatch(/name="decision" value="deny" class="outline">Deny<\/button>/);
@@ -432,6 +432,6 @@ describe("signing in with the query kept hands back to /authorize, and only ther
 
   it("with no such cookie the sign-in page is exactly as before", async () => {
     const html = await (await callback([])).text();
-    expect(html).toBe(`<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="0;url=/pages"><title>Signing you in</title><link rel="stylesheet" href="/app.css"></head><body>\n<main>\n<h1>Signed in</h1>\n<p><a class="button" href="/pages">Continue</a></p>\n</main></body></html>\n`);
+    expect(html).toBe(`<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="0;url=/pages"><title>Signing you in</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="stylesheet" href="/app.css"></head><body>\n<main>\n<h1>Signed in</h1>\n<p><a class="button" href="/pages">Continue</a></p>\n</main></body></html>\n`);
   });
 });

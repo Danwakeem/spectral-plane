@@ -1,6 +1,7 @@
 import { ImageIcon, LogOutIcon, PlusIcon, ShieldCheckIcon, UnlinkIcon } from "lucide-react";
-import { useFetcher, useLoaderData, useRouteLoaderData, type ActionFunctionArgs } from "react-router";
+import { useFetcher, useLoaderData, useRouteLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { ConfirmButton, ListRow, Said, type Outcome } from "@/components/list-row";
+import { accountResult, dismiss } from "@/components/notices";
 import { SignOut } from "@/components/top-bar";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -10,7 +11,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import {
-  dismissNotice,
   getAccount,
   leave,
   removePicture,
@@ -23,7 +23,16 @@ import {
   type SessionData,
 } from "@/lib/api";
 
-export const loader = () => getAccount();
+interface Data {
+  account: AccountData;
+  /** What the server-rendered "Add a way" said when it brought the person back (`?done=`), or null. */
+  came: Outcome | null;
+}
+
+export async function loader({ request }: LoaderFunctionArgs): Promise<Data> {
+  const search = new URL(request.url).searchParams;
+  return { account: await getAccount(), came: accountResult(search.get("done"), search.get("p")) };
+}
 
 const HOW = { first: "Made this account", link: "Added by you", email: "Added because its address matched" } as const;
 const day = (iso: string) => new Date(iso).toLocaleDateString("en", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
@@ -82,10 +91,8 @@ export async function action({ request }: ActionFunctionArgs): Promise<Outcome> 
         message: done.body.matching === true ? "New sign-ins that have your verified address will be added to this account." : "New sign-ins that have your verified address will not be added to this account.",
       };
     }
-    case "dismiss": {
-      const done = await dismissNotice(csrf, provider);
-      return done.ok ? { ok: true, message: "The notice was dismissed." } : { ok: false, message: "Nothing was changed: this session may not dismiss that notice." };
-    }
+    case "dismiss":
+      return await dismiss(csrf, provider);
     default:
       return { ok: false, message: NOT_DONE };
   }
@@ -94,7 +101,7 @@ export async function action({ request }: ActionFunctionArgs): Promise<Outcome> 
 const initial = (name: string) => Array.from(name.trim())[0]?.toUpperCase() ?? "?";
 
 export function Component() {
-  const account = useLoaderData() as AccountData;
+  const { account, came } = useLoaderData() as Data;
   const session = useRouteLoaderData("root") as SessionData;
   const fetcher = useFetcher<Outcome>();
   const busy = fetcher.state !== "idle";
@@ -109,7 +116,7 @@ export function Component() {
         <p className="mt-1 text-sm text-muted-foreground">How you look and how you sign in. Each way opens this same account, with the same pages, keys and agents.</p>
       </div>
 
-      <Said outcome={fetcher.data} />
+      <Said outcome={fetcher.data ?? came ?? undefined} />
 
       {account.notice !== null && (
         <Card>

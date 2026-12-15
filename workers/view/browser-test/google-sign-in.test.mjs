@@ -119,7 +119,8 @@ const counts = async () => ({
 });
 const signOut = async () => {
   await page.goto(`${stack.app}/pages`);
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: "Account menu" }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
   await page.waitForURL(`${stack.app}/`);
 };
 
@@ -130,7 +131,7 @@ describe("sign in with Google in a browser", () => {
     await page.getByRole("link", { name: "Continue with Google" }).click();
     await page.waitForURL(`${stack.app}/pages`);
     expect(page.url()).toBe(`${stack.app}/pages`);
-    expect(await page.textContent("body")).toContain("Gia Browser");
+    expect((await page.evaluate(() => fetch("/_api/session").then((r) => r.json()))).name).toBe("Gia Browser");
     const [session] = (await context.cookies()).filter((c) => c.name === "__Host-session");
     expect(session).toMatchObject({ httpOnly: true, secure: true, sameSite: "Strict", path: "/" });
     expect([...codes.values()].at(-1).scope).toBe("openid email profile");
@@ -147,7 +148,7 @@ describe("sign in with Google in a browser", () => {
     await page.goto(`${stack.app}/`);
     await page.getByRole("link", { name: "Continue with GitHub" }).click();
     await page.waitForURL(`${stack.app}/pages`);
-    expect(await page.textContent("body")).toContain("gh-browser");
+    expect((await page.evaluate(() => fetch("/_api/session").then((r) => r.json()))).name).toBe("gh-browser");
     await signOut();
     googleWho = { sub: "55002", name: "Gia Other Name", email: "Gia.Browser@Gmail.com" };
     const before = await counts();
@@ -163,9 +164,9 @@ describe("sign in with Google in a browser", () => {
     await page.getByRole("button", { name: "Yes, this is me: use that account" }).click();
     // The person is signed in to the GitHub account and lands on Your pages.
     await page.waitForURL(`${stack.app}/pages?joined=1`);
-    expect(await page.textContent("body")).toContain("Google now signs in to this account too");
+    await page.getByText("Google now signs in to this account too").waitFor();
     // The account's first name, GitHub's: it is the GitHub account.
-    expect(await page.textContent("body")).toContain("gh-browser");
+    expect((await page.evaluate(() => fetch("/_api/session").then((r) => r.json()))).name).toBe("gh-browser");
     const rows = await stack.query("SELECT provider, subject, added_how AS how FROM identities ORDER BY provider, subject");
     expect(rows).toEqual([
       { provider: "github", subject: "55100", how: "first" },
@@ -175,7 +176,7 @@ describe("sign in with Google in a browser", () => {
     expect((await stack.query("SELECT COUNT(*) AS n FROM accounts"))[0].n).toBe(2);
     expect((await context.cookies()).map((c) => c.name)).toEqual(["__Host-session"]);
     await page.goto(`${stack.app}/account`);
-    expect(await page.textContent("body")).toContain("added because its address matched");
+    await page.getByText("Added because its address matched").waitFor();
     await signOut();
   });
 
@@ -191,8 +192,8 @@ describe("sign in with Google in a browser", () => {
     await page.getByRole("heading", { name: "Is this your account?" }).waitFor();
     await page.getByRole("button", { name: "No, keep them separate" }).click();
     await page.waitForURL(`${stack.app}/pages`);
-    expect(await page.textContent("body")).toContain("Gia No");
-    expect(await page.textContent("body")).toContain("Connect an agent");
+    expect((await page.evaluate(() => fetch("/_api/session").then((r) => r.json()))).name).toBe("Gia No");
+    await page.getByText("Connect an agent and ask it to publish your first page").waitFor();
     const after = await counts();
     expect(after.accounts).toBe(before.accounts + 1);
     const [github, google] = await stack.query("SELECT account_id AS a FROM identities WHERE subject IN ('55300', '55301') ORDER BY subject");

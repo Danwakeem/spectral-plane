@@ -1,4 +1,5 @@
-// "Agents you allowed" on /keys, and the rule the Allow page will ask (T-0071, R-0011 task 3). Grants are made with the
+// "Agents you allowed" on Access (T-0113: read and revoked over `/_api/agents`, the React screen's routes; `revokeForm` answers in the old
+// form's words, `/keys?done=…` now `/access?done=…`), and the rule the Allow page will ask (T-0071, R-0011 task 3). Grants are made with the
 // library's own helpers, as the Allow page will; a person is made with the core's own sign-in. One group of tests per
 // line of the task's threat model.
 import { listMyAgents, mayAllowAgent, readSession, revokeMyAgent, signIn, type AgentGrants } from "@spectral/core";
@@ -63,23 +64,33 @@ async function allow(accountId: string, clientId: string, clientName: string | n
 }
 const grantsOf = (accountId: string) => agentGrants(baseEnv).listGrants(accountId);
 
-const SECURITY = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+const JSON_POLICY = "default-src 'none'; frame-ancestors 'none'";
 async function app(path: string, init: RequestInit & { token?: string | null } = {}, e = baseEnv) {
   const { token, ...rest } = init;
   const request = new Request(APP + path, { redirect: "manual", ...rest });
   if (token) request.headers.set("Cookie", `__Host-session=${token}`);
   const response = await worker.fetch(request as never, e);
-  expect(response.headers.get("content-security-policy"), path).toBe(SECURITY);
+  expect(response.headers.get("content-security-policy"), path).toBe(JSON_POLICY);
   return response;
 }
-const revokeForm = (p: Person, agentId: string, over: { csrf?: string | null; origin?: string | null; token?: string | null; method?: string } = {}, e = baseEnv) =>
-  app("/keys/agents/revoke", {
+/** A revoke over the JSON route. `location` is what the form's redirect said, by the outcome the route answered. */
+const revokeForm = async (p: Person, agentId: string, over: { csrf?: string | null; origin?: string | null; token?: string | null; method?: string } = {}, e = baseEnv) => {
+  const response = await app("/_api/agents/revoke", {
     method: over.method ?? "POST",
     token: over.token === undefined ? p.token : over.token,
-    headers: { "Content-Type": "application/x-www-form-urlencoded", ...(over.origin === null ? {} : { Origin: over.origin ?? APP }) },
-    body: new URLSearchParams({ ...(over.csrf === null ? {} : { csrf: over.csrf ?? p.csrf }), agentId }).toString(),
+    headers: { "Content-Type": "application/json", ...(over.origin === null ? {} : { Origin: over.origin ?? APP }) },
+    body: JSON.stringify({ ...(over.csrf === null ? {} : { csrf: over.csrf ?? p.csrf }), agentId }),
   }, e);
-const keysPage = async (p: Person, query = "", e = baseEnv) => (await app(`/keys${query}`, { token: p.token }, e)).text();
+  const code = ((await response.json()) as { error?: { code: string } }).error?.code;
+  const location = response.status === 200 ? "/access?done=agent-revoked" : code === "unavailable" ? "/access?done=agent-failed" : response.status === 404 ? "/access?done=agent-refused" : null;
+  return { status: response.status, location };
+};
+interface AgentRow { id: string; name: string; allowedAt: string }
+/** What the screen is given: the agents, newest first, by handle, name and time. */
+const agentsList = async (p: Person, e = baseEnv) => {
+  const response = await app("/_api/agents", { token: p.token }, e);
+  return { status: response.status, text: await response.clone().text(), agents: ((await response.json()) as { agents?: AgentRow[] }).agents ?? [] };
+};
 
 const coreContext = (grants: AgentGrants = agentGrants(baseEnv)) => ({ store: artifactStore(baseEnv), now: new Date(), viewBase: new URL("https://speck.page"), houseGithubId: undefined, grants });
 const setSuspended = (id: string, suspend: boolean) =>
@@ -107,12 +118,13 @@ describe("a person sees and revokes only their own agents", () => {
       ["Second agent", "2026-12-02T10:00:00.000Z"],
       ["First agent", "2026-12-01T10:00:00.000Z"],
     ]);
-    const html = await keysPage(a);
-    expect(html).toContain("<h2>Agents you allowed</h2>");
-    expect(html.indexOf("Third agent")).toBeLessThan(html.indexOf("Second agent"));
-    expect(html.indexOf("Second agent")).toBeLessThan(html.indexOf("First agent"));
-    expect(html).not.toContain("Someone else's agent");
-    expect(html).toContain("Allowed ");
+    const shown = await agentsList(a);
+    expect(shown.agents.map((x) => [x.name, x.allowedAt])).toEqual([
+      ["Third agent", "2026-12-03T10:00:00.000Z"],
+      ["Second agent", "2026-12-02T10:00:00.000Z"],
+      ["First agent", "2026-12-01T10:00:00.000Z"],
+    ]);
+    expect(shown.text).not.toContain("Someone else's agent");
   });
 
   it("revokes one's own grant: its token records are gone and the page says so; the list no longer shows it", async () => {
@@ -120,12 +132,10 @@ describe("a person sees and revokes only their own agents", () => {
     await allow(a.accountId, await client(), "Mine");
     const [grant] = await grantsOf(a.accountId);
     const response = await revokeForm(a, grant!.grantId);
-    expect(response.status).toBe(303);
-    expect(response.headers.get("location")).toBe("/keys?done=agent-revoked");
+    expect(response.status).toBe(200);
+    expect(response.location).toBe("/access?done=agent-revoked");
     expect(await grantsOf(a.accountId)).toEqual([]);
-    const html = await keysPage(a, "?done=agent-revoked");
-    expect(html).toContain("The agent was revoked.");
-    expect(html).toContain("You have not allowed an agent yet.");
+    expect((await agentsList(a)).agents).toEqual([]);
   });
 
   it("answers an id of another account, a made-up one and a malformed one the same way, and changes nothing", async () => {
@@ -136,10 +146,10 @@ describe("a person sees and revokes only their own agents", () => {
     const seen = [];
     for (const id of [theirs!.grantId, "A".repeat(16), "not an id", "../../x", ""]) {
       const response = await revokeForm(a, id);
-      seen.push([response.status, response.headers.get("location")]);
+      seen.push([response.status, response.location]);
     }
     expect(new Set(seen.map((s) => JSON.stringify(s))).size).toBe(1);
-    expect(seen[0]).toEqual([303, "/keys?done=agent-refused"]);
+    expect(seen[0]).toEqual([404, "/access?done=agent-refused"]);
     expect(await grantsOf(b.accountId)).toHaveLength(1);
     // The same in the core: not found, in both cases.
     const ctx = coreContext();
@@ -154,48 +164,40 @@ describe("a person sees and revokes only their own agents", () => {
     await allow(a.accountId, await client(), "Mine");
     const [grant] = await grantsOf(a.accountId);
     const id = grant!.grantId;
-    expect((await revokeForm(a, id, { token: null })).status).toBe(403);
+    expect((await revokeForm(a, id, { token: null })).status).toBe(401);
     expect((await revokeForm(a, id, { csrf: "wrong" })).status).toBe(403);
     expect((await revokeForm(a, id, { csrf: null })).status).toBe(403);
     expect((await revokeForm(a, id, { origin: "https://speck.page" })).status).toBe(403);
     expect((await revokeForm(a, id, { origin: null })).status).toBe(403);
-    expect((await app("/keys/agents/revoke", { token: a.token })).status).toBe(404);
+    // A GET of the change's address, like the old form's address, is an unknown route.
+    expect((await worker.fetch(new Request(`${APP}/_api/agents/revoke`, { headers: { Cookie: `__Host-session=${a.token}` } }) as never, baseEnv)).status).toBe(404);
+    expect((await worker.fetch(new Request(`${APP}/keys/agents/revoke`, { method: "POST", headers: { Origin: APP, "Content-Type": "application/x-www-form-urlencoded", Cookie: `__Host-session=${a.token}` }, body: `csrf=${a.csrf}&agentId=${id}` }) as never, baseEnv)).status).toBe(404);
     expect(await grantsOf(a.accountId)).toHaveLength(1);
   });
 });
 
 describe("a client's name is text from a stranger", () => {
-  it("is escaped on the page, cut to 100 characters, and a missing name is 'An agent'", async () => {
+  it("is cut to 100 characters, a missing name is 'An agent', and the answer is JSON text, never markup (the screen draws it as text)", async () => {
     const a = await person();
     await allow(a.accountId, await client(), `<script>alert(1)</script>"><img src=x>`);
     await allow(a.accountId, await client(), "x".repeat(300));
     await allow(a.accountId, await client(), null);
-    const html = await keysPage(a);
-    expect(html).not.toContain("<script>alert");
-    expect(html).not.toContain("<img src=x>");
-    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
-    expect(html).toContain(`<strong>${"x".repeat(100)}</strong>`);
-    expect(html).toContain("<strong>An agent</strong>");
+    const names = (await agentsList(a)).agents.map((x) => x.name);
+    expect(names).toContain(`<script>alert(1)</script>"><img src=x>`);
+    expect(names).toContain("x".repeat(100));
+    expect(names).toContain("An agent");
+    expect(names.every((n) => n.length <= 100)).toBe(true);
+    expect((await app("/_api/agents", { token: a.token })).headers.get("content-type")).toBe("application/json; charset=utf-8");
   });
 
-  it("puts no secret on the page: a grant id is only the Revoke handle, and no token, code or client secret appears", async () => {
+  it("puts no secret in the answer: a grant id is only the Revoke handle, and no token, code or client secret appears", async () => {
     const a = await person();
     await allow(a.accountId, await client(), "Mine");
     const [grant] = await grantsOf(a.accountId);
-    const html = await keysPage(a);
-    expect(html).toContain(`name="agentId" value="${grant!.grantId}"`);
-    expect(html).not.toMatch(/[0-9a-f-]{36}:[A-Za-z0-9_-]{16}:/);
+    const shown = await agentsList(a);
+    expect(shown.agents).toEqual([{ id: grant!.grantId, name: "Mine", allowedAt: expect.any(String) }]);
+    expect(shown.text).not.toMatch(/[0-9a-f-]{36}:[A-Za-z0-9_-]{16}:/);
     expect(JSON.stringify(await listMyAgents({ token: a.token }, coreContext()))).not.toMatch(/clientId|userId|encrypted/i);
-  });
-});
-
-describe("the keys page", () => {
-  it("the title and heading are 'Keys and agents'", async () => {
-    const a = await person();
-    const page = await keysPage(a);
-    expect(page).toContain("<title>Keys and agents</title>");
-    expect(page).toContain("<h1>Keys and agents</h1>");
-    expect(page).toContain("A revoked agent can keep working for up to about a minute.");
   });
 });
 
@@ -203,21 +205,21 @@ describe("a KV that does not answer", () => {
   it("leaves the keys working and says the agents could not be loaded, never a 500", async () => {
     const a = await person();
     const { env, operations } = withKv(true);
-    const response = await app("/keys", { token: a.token }, env);
-    expect(response.status).toBe(200);
-    const html = await response.text();
+    // The agents' route says unavailable, in fixed words; the keys' route is not affected (the screen shows one message and the keys, browser test).
+    const agents = await app("/_api/agents", { token: a.token }, env);
+    expect(agents.status).toBe(503);
+    expect(await agents.json()).toEqual({ error: { code: "unavailable" } });
     expect(operations.length).toBeGreaterThan(0);
-    expect(html).toContain("The agents you allowed could not be loaded just now.");
-    expect(html).toContain("<h2>Keys</h2>");
-    expect(html.replace(/<svg[\s\S]*?<\/svg>/g, "")).toContain('<button type="submit">Make a key</button>');
-    expect(html).not.toContain("KV is not answering");
+    const keys = await app("/_api/keys", { token: a.token }, env);
+    expect(keys.status).toBe(200);
+    expect(await keys.text()).not.toContain("KV is not answering");
   });
 
   it("answers a revoke with a fixed message, and the core answers with a Result, not a throw", async () => {
     const a = await person();
     const { env } = withKv(true);
     const response = await revokeForm(a, "A".repeat(16), {}, env);
-    expect(response.headers.get("location")).toBe("/keys?done=agent-failed");
+    expect(response.location).toBe("/access?done=agent-failed");
     const broken: AgentGrants = { listGrants: () => Promise.reject(new Error("down")), revokeGrant: () => Promise.reject(new Error("down")) };
     const ctx = coreContext(broken);
     expect(await listMyAgents({ token: a.token }, ctx)).toMatchObject({ ok: false, error: { code: "unavailable" } });

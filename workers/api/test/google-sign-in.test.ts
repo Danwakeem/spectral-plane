@@ -195,8 +195,11 @@ describe("signing in with Google", () => {
   it("shows the account's name after signing in: a Google-only account shows its Google name", async () => {
     const jar: Jar = new Map();
     await withGoogle(jar, { sub: "1002", name: "Gia <b>Google</b>" });
-    const page = await (await app("/pages", jar)).text();
-    expect(page).toContain("Gia &lt;b&gt;Google&lt;/b&gt;");
+    // The name is as the account has it, text: the screen draws it as text (browser test, "a title ... shows as text"); the shell holds no name.
+    const named = await app("/_api/session", jar);
+    expect(named.status).toBe(200);
+    expect(((await named.json()) as { name: string }).name).toBe("Gia <b>Google</b>");
+    expect(await (await app("/pages", jar)).text()).not.toContain("Gia");
   });
 
   it("shows the Google button next to GitHub's, and answers the route", async () => {
@@ -390,7 +393,7 @@ describe("joining a new Google identity to the account with the same verified ad
     expect(await accountCount()).toBe(1);
     expect(await identities()).toMatchObject([{ provider: "github", how: "first", hosted: 0 }, { provider: "google", subject: "2001", how: "email", hosted: 1 }]);
     // Same pages: the session is the GitHub account's, which is shown by its first name.
-    expect(await (await (async () => { const jar: Jar = new Map(); await googleAnswering(jar, { sub: "2001", email: "some.one@gmail.com" }, "yes"); return app("/pages", jar); })()).text()).toContain("person-4001");
+    expect(((await (await (async () => { const jar: Jar = new Map(); await googleAnswering(jar, { sub: "2001", email: "some.one@gmail.com" }, "yes"); return app("/_api/session", jar); })()).json()) as { name: string }).name).toBe("person-4001");
   });
 
   it("matches addresses that differ in letter case", async () => {

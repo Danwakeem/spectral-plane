@@ -4,7 +4,7 @@
 # contains a response body, a view URL, a link id, an image address or the publish key.
 #
 # The app at https://app.speck.page (R-0010 §6.3, T-0063) is checked last, without the key: the sign-in pages' headers,
-# that /pages needs a session, and that /auth/github sends the browser to GitHub with our client id and callback.
+# that /pages, /access and /account need a session, and that /auth/github sends the browser to GitHub with our client id and callback.
 #
 # Env: E2E_PUBLISH_KEY, and either WRANGLER_OUTPUT_FILE_PATH (written by the
 # deploy step) or, for tests, SMOKE_LOCAL_URL and SMOKE_LOCAL_VIEW_URL
@@ -128,6 +128,8 @@ sdk_only_header() {
 # Set to yes only while a request to the app is made: the sign-in pages are the one place that may set a cookie
 # (T-0063). Everywhere else, /v1, /mcp and the viewer included, a cookie is forbidden.
 cookie_allowed=no
+# yes only while the app's icon step runs.
+app_icon=no
 
 # forbidden_headers PATH HEADER_FILE: true if the response has a header it may
 # not. A cookie nowhere but the app; outside /_sdk/ and /s/, no CORS header (matched on the start of
@@ -141,6 +143,8 @@ forbidden_headers() {
   [[ $1 != /_sdk/* ]] || return 1
   # The React app's files carry the immutable cache value the SDK's do; the step that fetches one checks the rest itself.
   [[ $1 != /_app/assets/* ]] || return 1
+  # The app's icon (only while its own step runs: the viewer's icon keeps the full check) carries the same-origin resource policy the files do; its step checks the rest (and that no CORS header is there).
+  [ "$app_icon" != yes ] || [[ $1 != /favicon.svg && $1 != /favicon.ico ]] || return 1
   # /s/ answers carry one, so that a page may read them; no other CORS header.
   if [[ $1 == /s/* ]]; then
     ! grep -iE '^access-control-' "$2" | grep -viE '^access-control-allow-origin:[[:space:]]*\*[[:space:]]*$' | grep -q . || return 0
@@ -1429,7 +1433,9 @@ want "app home" 200
 app_headers_are "app home"
 [ -z "$(set_cookie_lines)" ] || die "app home: sets a cookie"
 grep -q 'Continue with GitHub' "$tmp/body" || die "app home: no sign-in link"
-echo "smoke: ok: app home: 200, header set, no cookie, a sign-in link"
+# T-0113: the app's icon, linked from every page (the planet, served from the app's own address).
+grep -q '<link rel="icon" href="/favicon.svg" type="image/svg+xml">' "$tmp/body" || die "app home: no icon link"
+echo "smoke: ok: app home: 200, header set, no cookie, a sign-in link, the icon"
 
 app_request "app pages without a session" /pages
 want "app pages without a session" 303
@@ -1438,17 +1444,13 @@ header_is "app pages without a session" "location: /"
 [ -z "$(set_cookie_lines)" ] || die "app pages without a session: sets a cookie"
 echo "smoke: ok: app pages without a session: redirected to the home page, header set, no cookie"
 
-# T-0064: a take-down posted with no session and no Origin is refused, and nothing is changed (the same request is
-# refused for a wrong Origin or token; those need a session and are tested in workerd and in a browser).
-app_request "app take-down without a session" /pages/take-down -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data 'artifactId=0'
-want "app take-down without a session" 403
-app_headers_are "app take-down without a session"
-[ -z "$(set_cookie_lines)" ] || die "app take-down without a session: sets a cookie"
-grep -q 'Refused' "$tmp/body" || die "app take-down without a session: not refused"
-echo "smoke: ok: app take-down without a session: refused, header set, no cookie"
-
-# T-0066: the keys page needs a session: no session leads home, and a key made with no session and no Origin is refused
-# (a wrong Origin or token needs a session and is tested in workerd and in a browser).
+# T-0066 and T-0113: /keys is now an address that leads to Access (and home with no session), and a key made with no session and no
+# Origin is refused (a wrong Origin or token needs a session and is tested in workerd and in a browser). Access is checked here too.
+app_request "app access without a session" /access
+want "app access without a session" 303
+app_headers_are "app access without a session"
+header_is "app access without a session" "location: /"
+[ -z "$(set_cookie_lines)" ] || die "app access without a session: sets a cookie"
 app_request "app keys without a session" /keys
 want "app keys without a session" 303
 app_headers_are "app keys without a session"
@@ -1459,7 +1461,7 @@ want "app make a key without a session" 403
 app_headers_are "app make a key without a session"
 [ -z "$(set_cookie_lines)" ] || die "app make a key without a session: sets a cookie"
 grep -q 'Refused' "$tmp/body" || die "app make a key without a session: not refused"
-echo "smoke: ok: app keys without a session: redirected home; making a key refused, header set, no cookie"
+echo "smoke: ok: app access and keys without a session: redirected home; making a key refused, header set, no cookie"
 
 # T-0091: the Account page needs a session, and the form that starts adding a way, posted with no session and no Origin, is
 # refused and sets no cookie (the binding cookie is set only for a signed-in person with the form token; a wrong Origin or
@@ -1477,23 +1479,13 @@ grep -q 'Refused' "$tmp/body" || die "app add a way without a session: not refus
 echo "smoke: ok: app account without a session: redirected home; adding a way refused, header set, no cookie"
 
 # T-0102: a person's picture is served only to its owner's session, on the app and nowhere else. With no session the route answers as one
-# that does not exist (and sets no cookie), and the two forms that set and remove a picture, posted with no session and no Origin,
-# are refused. The app's policy allows its own images (`img-src 'self'`, in the header set above) and nothing more.
+# that does not exist (and sets no cookie); setting and removing one are JSON routes, checked with the others below. The app's policy allows its own images (`img-src 'self'`, in the header set above) and nothing more.
 app_request "app picture without a session" /account/picture/00000000000000000000000000
 want "app picture without a session" 404
 app_headers_are "app picture without a session"
 [ -z "$(set_cookie_lines)" ] || die "app picture without a session: sets a cookie"
 grep -q 'There is nothing at this address' "$tmp/body" || die "app picture without a session: not the answer of an unknown route"
-app_request "app use a picture without a session" /account/profile/picture/from/github -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data 'csrf=0'
-want "app use a picture without a session" 403
-app_headers_are "app use a picture without a session"
-[ -z "$(set_cookie_lines)" ] || die "app use a picture without a session: sets a cookie"
-grep -q 'Refused' "$tmp/body" || die "app use a picture without a session: not refused"
-app_request "app remove a picture without a session" /account/profile/picture/remove -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data 'csrf=0'
-want "app remove a picture without a session" 403
-app_headers_are "app remove a picture without a session"
-grep -q 'Refused' "$tmp/body" || die "app remove a picture without a session: not refused"
-echo "smoke: ok: app picture without a session: the answer of an unknown route; setting and removing one refused, header set, no cookie"
+echo "smoke: ok: app picture without a session: the answer of an unknown route, header set, no cookie"
 
 app_request "app sign-in" /auth/github
 if [ "$status" = 503 ] && grep -q 'Sign-in is not set up' "$tmp/body"; then
@@ -1586,7 +1578,8 @@ no_location "app oauth: authorize with an unknown client"
 echo "smoke: ok: oauth: authorize with an unknown client: our error page, no redirect, no cookie"
 
 # --- the React app (T-0107, R-0018 §12.4): no flag; served to everyone, and every answer needs a session ---
-# This script has no session: /next/pages sends it home (303) with the app's header set, and /_api refuses it in JSON.
+# This script has no session: the three screens, and the old /next addresses, send it home (303) with the app's header set, and /_api
+# refuses it in JSON. (T-0113: the screens are at /pages, /access and /account, checked above; /next/... is what they answered at before.)
 unknown_route() { # LABEL
   want "$1" 404
   app_headers_are "$1"
@@ -1642,7 +1635,7 @@ for path in /_api/keys /_api/agents /_api/account; do
   json_headers_are "app react: $path without a session"
   check "app react: $path without a session: one fixed error and nothing else" '. == {"error": {"code": "unauthorized"}}'
 done
-for path in /_api/keys/revoke /_api/agents/revoke /_api/account/name /_api/account/ways/remove; do
+for path in /_api/keys/revoke /_api/agents/revoke /_api/account/name /_api/account/ways/remove /_api/account/picture /_api/account/picture/remove; do
   app_request "app react: $path without a session" "$path" -X POST -H "Origin: $app_origin" -H 'Content-Type: application/json' --data '{}'
   want "app react: $path without a session" 401
   json_headers_are "app react: $path without a session"
@@ -1669,6 +1662,29 @@ header_is "app react: the app's script" "referrer-policy: no-referrer"
 app_request "app react: an unbuilt file" /_app/assets/not-built-0000.js
 unknown_route "app react: an unbuilt file"
 echo "smoke: ok: app react: the app's script: 200, immutable, same-origin, nosniff, no CORS; an unbuilt name is an unknown route"
+
+# The app's icon (T-0113): the planet, an SVG and an .ico fallback, from the app's own address under the strictest policy; nothing in it runs.
+for icon in svg:image/svg+xml ico:image/x-icon; do
+  ext=${icon%%:*}
+  type=${icon#*:}
+  app_icon=yes
+  app_request "app icon: /favicon.$ext" "/favicon.$ext"
+  app_icon=no
+  want "app icon: /favicon.$ext" 200
+  header_is "app icon: /favicon.$ext" "content-security-policy: default-src 'none'"
+  header_is "app icon: /favicon.$ext" "content-type: $type"
+  header_is "app icon: /favicon.$ext" "cross-origin-resource-policy: same-origin"
+  header_is "app icon: /favicon.$ext" "x-content-type-options: nosniff"
+  [ -z "$(set_cookie_lines)" ] || die "app icon: /favicon.$ext: sets a cookie"
+  ! grep -qiE '^access-control-' "$tmp/headers" || die "app icon: /favicon.$ext: carries a CORS header"
+  [ -s "$tmp/body" ] || die "app icon: /favicon.$ext is empty"
+  if [ "$ext" = svg ]; then
+    ! grep -qiE '<script|<foreignObject|<image|[[:space:]]on[a-z]+=|href=.[^#]' "$tmp/body" || die "app icon: the SVG carries a script, an event or a link outside itself"
+  else
+    [ "$(head -c 4 "$tmp/body" | od -An -tx1 | tr -d ' \n')" = 00000100 ] || die "app icon: /favicon.ico is not an icon file"
+  fi
+done
+echo "smoke: ok: app icon: /favicon.svg and /favicon.ico: 200, default-src 'none', same-origin, nosniff, no cookie, nothing that runs"
 
 # A page's picture (T-0110, R-0018 §7.4): only its owner's session reads it, and this script has none. For a stranger, a key (not sent
 # here: the key goes to the API only, workers/api/test/screenshots.test.ts holds it), a page that has no picture and an id that is nobody's, the answer is the unknown route's, byte for byte: nothing says whether the
