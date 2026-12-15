@@ -1,6 +1,6 @@
 # Design guideline of app.speck.page
 
-The pages of `app.ts` (home, sign-in, Your pages, Keys and agents, the key shown once, the Allow page, the hop and message pages) share one look: the visual language of shadcn/ui's default neutral theme, written as plain CSS in `src/app-style.ts` and served at `/app.css` (T-0086). This is the app's guideline; the default look for published pages (`@speck/look`, R-0013) is a different, frozen thing and is not used here.
+The pages of `app.ts` (home, sign-in, Your pages, Keys and agents, Account, the key shown once, the Allow page, the hop and message pages) share one look: the visual language of shadcn/ui's default neutral theme, written as plain CSS in `src/app-style.ts` and served at `/app.css` (T-0086). This is the app's guideline; the default look for published pages (`@speck/look`, R-0013) is a different, frozen thing and is not used here.
 
 ## Rules that do not bend
 
@@ -25,7 +25,7 @@ Focus: every link, button and field shows a 2px `--ring` outline with a 2px offs
 
 | Component | Markup |
 | --- | --- |
-| Top bar | `.top` with `nav` (brand, two links, the current one `aria-current="page"`), `.who` (signed in as, Sign out as `ghost sm`) |
+| Top bar | `.top` with `nav` (brand, three links: Your pages, Keys, Account, the current one `aria-current="page"`), `.who` (signed in as, Sign out as `ghost sm`) |
 | Card | `.card` (also `.page`, `.key`), with `.card-header`, `.card-content`, `.card-footer`; `.facts` is a `dl` of label and value |
 | Badge | `<span class="badge">` (default), `secondary`, `outline`, `destructive` |
 | Alert | `<p class="ok">` default alert, `<p class="error">` destructive alert |

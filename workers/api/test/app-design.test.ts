@@ -56,6 +56,12 @@ describe("the app's pages carry no inline style, no script and no outside file, 
       await get("/keys?done=name"),
       await get("/keys?done=revoked"),
       await get("/pages?before=zzzz"),
+      // T-0091: the Account page, its messages, the landing notices, the page that sends the person to the provider, and the hop.
+      await get("/account"),
+      await get("/account?done=refused&p=google"),
+      await get("/account?done=last&p=github"),
+      await get("/pages?joined=1"),
+      await get("/pages?offer=google"),
       await get("/nothing-here"),
       await post("/pages/take-down", { csrf: "wrong" }, "https://evil.example"),
     ];
@@ -72,6 +78,13 @@ describe("the app's pages carry no inline style, no script and no outside file, 
       // The one style sheet is the only file a page names, and it is on the app's own host.
       expect([...body.matchAll(/(?:href|src)="([^"]*)"/g)].map((m) => m[1]!).filter((u) => /^(https?:)?\/\//.test(u) && !u.startsWith("https://speck.page/a/"))).toEqual([]);
     }
+    // The page that sends the person to the provider names the provider's address, as the Allow page's hand-back names the
+    // agent's: that link is its only outside address, and the page carries no style and no script.
+    const toProvider = await post("/account/add/github", { csrf });
+    const toBody = await toProvider.text();
+    for (const [name, value] of Object.entries(HEADERS)) expect(toProvider.headers.get(name), name).toBe(value);
+    expect(toBody).not.toMatch(/<[^>]*\sstyle\s*=|<style|<script|<[^>]*\son[a-z]+\s*=/i);
+    expect([...toBody.matchAll(/(?:href|src)="([^"]*)"/g)].map((m) => m[1]!).filter((u) => /^(https?:)?\/\//.test(u)).every((u) => u.startsWith("https://github.com/login/oauth/authorize?"))).toBe(true);
     const css = await get("/app.css", false);
     expect(css.headers.get("content-type")).toBe("text/css; charset=utf-8");
     for (const [name, value] of Object.entries(HEADERS)) expect(css.headers.get(name), name).toBe(value);

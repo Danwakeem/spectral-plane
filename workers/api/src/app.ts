@@ -38,10 +38,11 @@ import { google } from "./google";
 import { agentGrants, authorizationServer } from "./oauth";
 import { providerFor, type SignInProvider } from "./providers";
 import { STYLE } from "./app-style";
+import { account, dismissRequest, finishAddWay, landingNotice, LINK, matchingRequest, noLink, removeRequest, startAdd, wayNotices } from "./account";
 import { artifactStore } from "./store";
 
-const SESSION = "__Host-session";
-const STATE = "__Host-oauth-state";
+export const SESSION = "__Host-session";
+export const STATE = "__Host-oauth-state";
 const STATE_SECONDS = 600;
 // The query of an /authorize request, kept in the browser while the person signs in (R-0011 §5 step 4).
 const AUTHORIZE = "__Host-authorize";
@@ -49,7 +50,7 @@ const AUTHORIZE_SECONDS = 600;
 /** The most bytes of a query kept; its encoded form then stays under 2 KB. A real agent's is about 600. */
 const MAX_AUTHORIZE_QUERY = 1500;
 /** Added to /authorize by the page that carries the session cookie across a cross-site hop; never given to the library. */
-const HOP = "_hop";
+export const HOP = "_hop";
 const MAX_FORM_BYTES = 2048;
 
 /** The paths that belong to /v1, /mcp and /healthz on every host, whatever the host. */
@@ -77,10 +78,10 @@ function respond(body: string, status: number, type: string, extra: Record<strin
 // A page with a form says so: under `Referrer-Policy: no-referrer` (the header on every answer) a browser sends
 // `Origin: null` with a form posted to the same origin, which the Origin check must refuse. This meta tag lowers the
 // policy for that page to `same-origin`: its form sends the exact origin, and nothing is ever sent to another site.
-const SAME_ORIGIN_POSTS = `<meta name="referrer" content="same-origin">`;
+export const SAME_ORIGIN_POSTS = `<meta name="referrer" content="same-origin">`;
 
 /** `wide` and `medium` are the signed-in pages (no card around the whole page); the default is one narrow card. */
-const html = (title: string, main: string, status = 200, cookies: string[] = [], head = "", layout: "narrow" | "medium" | "wide" = "narrow") =>
+export const html = (title: string, main: string, status = 200, cookies: string[] = [], head = "", layout: "narrow" | "medium" | "wide" = "narrow") =>
   respond(
     `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${head}` +
       `<title>${esc(title)}</title><link rel="stylesheet" href="/app.css"></head><body>\n<main${layout === "narrow" ? "" : ` class="${layout}"`}>\n${main}\n</main></body></html>\n`,
@@ -90,21 +91,21 @@ const html = (title: string, main: string, status = 200, cookies: string[] = [],
     cookies,
   );
 
-const redirect = (to: string, cookies: string[] = [], status = 303) => respond("", status, "text/plain; charset=utf-8", { Location: to }, cookies);
+export const redirect = (to: string, cookies: string[] = [], status = 303) => respond("", status, "text/plain; charset=utf-8", { Location: to }, cookies);
 
 // A cookie of this app: `__Host-` (so only this exact host can set or send it), Secure, HttpOnly, Path=/.
-const cookie = (name: string, value: string, seconds: number, sameSite: "Strict" | "Lax") =>
+export const cookie = (name: string, value: string, seconds: number, sameSite: "Strict" | "Lax") =>
   `${name}=${value}; Max-Age=${seconds}; Path=/; Secure; HttpOnly; SameSite=${sameSite}`;
-const sessionCookie = (token: string) => cookie(SESSION, token, SESSION_SECONDS, "Strict");
+export const sessionCookie = (token: string) => cookie(SESSION, token, SESSION_SECONDS, "Strict");
 const noSession = () => cookie(SESSION, "", 0, "Strict");
-const stateCookie = (state: string) => cookie(STATE, state, STATE_SECONDS, "Lax");
-const noState = () => cookie(STATE, "", 0, "Lax");
+export const stateCookie = (state: string) => cookie(STATE, state, STATE_SECONDS, "Lax");
+export const noState = () => cookie(STATE, "", 0, "Lax");
 // The authorize query is plain ASCII (a URL's own), kept as base64url so that no `;` or `,` of it reaches the header.
 const authorizeCookie = (query: string) => cookie(AUTHORIZE, btoa(query).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", ""), AUTHORIZE_SECONDS, "Lax");
 const noAuthorize = () => cookie(AUTHORIZE, "", 0, "Lax");
 
 /** The one cookie of this name, or null: a request with two is not trusted for either. */
-function cookieOf(request: Request, name: string): string | null {
+export function cookieOf(request: Request, name: string): string | null {
   const found: string[] = [];
   for (const part of (request.headers.get("cookie") ?? "").split(";")) {
     const at = part.indexOf("=");
@@ -117,14 +118,14 @@ function context(env: Env) {
   return { principal: null, store: artifactStore(env), now: new Date() };
 }
 
-async function sessionOf(request: Request, env: Env): Promise<Session | null> {
+export async function sessionOf(request: Request, env: Env): Promise<Session | null> {
   const token = cookieOf(request, SESSION);
   if (token === null) return null;
   const session = await readSession({ token }, context(env));
   return session.ok ? session.value : null;
 }
 
-const randomHex = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
+export const randomHex = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
 
 const SIGN_IN_NOTES: Record<string, string> = {
   failed: "Sign-in did not complete. Nothing was changed. Please try again.",
@@ -169,7 +170,7 @@ const RESULTS: Record<string, { text: string; error: boolean }> = {
   refused: { text: "Nothing was changed: that page is not among yours.", error: true },
 };
 
-const when = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+export const when = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 
 function pageRow(page: MyPage, session: Session): string {
   // The look of a button is chosen here, never from data: Open and Put back are safe (outline), Take down is the
@@ -203,10 +204,10 @@ ${note}</div>
 }
 
 /** The header of the signed-in pages: the service, the two places to go (the current one marked), who is signed in, and Sign out. */
-function top(session: Session, current: "pages" | "keys"): string {
-  const link = (id: "pages" | "keys", href: string, label: string) => `<a href="${href}"${current === id ? ` aria-current="page"` : ""}>${label}</a>`;
+export function top(session: Session, current: "pages" | "keys" | "account"): string {
+  const link = (id: "pages" | "keys" | "account", href: string, label: string) => `<a href="${href}"${current === id ? ` aria-current="page"` : ""}>${label}</a>`;
   return `<div class="top">
-<nav><strong class="brand">Spectral Plane</strong> ${link("pages", "/pages", "Your pages")} ${link("keys", "/keys", "Keys")}</nav>
+<nav><strong class="brand">Spectral Plane</strong> ${link("pages", "/pages", "Your pages")} ${link("keys", "/keys", "Keys")} ${link("account", "/account", "Account")}</nav>
 <div class="who note"><span>Signed in as <strong>${esc(session.name)}</strong></span>
 <form method="post" action="/auth/sign-out"><input type="hidden" name="csrf" value="${esc(session.csrf)}"><button type="submit" class="ghost sm">Sign out</button></form></div>
 </div>`;
@@ -228,7 +229,7 @@ async function pages(request: Request, session: Session, token: string, env: Env
     "Your pages",
     `${top(session, "pages")}
 <h1>Your pages</h1>
-${result ? `<p class="${result.error ? "error" : "ok"}">${esc(result.text)}</p>\n` : ""}${body}
+${result ? `<p class="${result.error ? "error" : "ok"}">${esc(result.text)}</p>\n` : ""}${query.has("joined") || query.has("offer") ? await landingNotice(token, session, env, query) : await wayNotices(token, session, env)}${body}
 ${older}`,
     200,
     [],
@@ -307,7 +308,7 @@ async function keys(request: Request, session: Session, token: string, env: Env)
     `${top(session, "keys")}
 <h1>${heading}</h1>
 <p>A key lets an agent publish pages as you. Make one for each agent, and revoke it when you stop using that agent. You may have ${mine.max} in use at once.</p>
-${result ? `<p class="${result.error ? "error" : "ok"}">${esc(result.text)}</p>\n` : ""}${
+${result ? `<p class="${result.error ? "error" : "ok"}">${esc(result.text)}</p>\n` : ""}${await wayNotices(token, session, env)}${
       full ? `<p class="note">You have ${mine.max} keys in use, the most allowed. Revoke one to make another.</p>` : `<div class="panel">${makeForm(session)}</div>`
     }
 <h2>Keys</h2>
@@ -349,12 +350,12 @@ function shownKey(name: string, key: string, session: Session, env: Env): Respon
   );
 }
 
-function personContext(env: Env): PersonContext {
+export function personContext(env: Env): PersonContext {
   return { store: artifactStore(env), now: new Date(), viewBase: new URL(env.VIEW_BASE), houseGithubId: env.HOUSE_GITHUB_ID };
 }
 
 /** A form post of this app: the exact origin, a form body, a size bound. Null if any is wrong. */
-async function formOf(request: Request, env: Env): Promise<URLSearchParams | null> {
+export async function formOf(request: Request, env: Env): Promise<URLSearchParams | null> {
   if (request.headers.get("origin") !== new URL(env.APP_ORIGIN!).origin) return null;
   if (!(request.headers.get("content-type") ?? "").toLowerCase().startsWith("application/x-www-form-urlencoded")) return null;
   const body = await readBody(request);
@@ -377,7 +378,7 @@ async function changePage(request: Request, env: Env, putBack: boolean): Promise
   return redirect("/pages?done=refused");
 }
 
-const refusedPage = () => html("Refused", "<h1>Refused</h1>\n<p>That request was not accepted. Nothing was changed.</p>", 403);
+export const refusedPage = () => html("Refused", "<h1>Refused</h1>\n<p>That request was not accepted. Nothing was changed.</p>", 403);
 
 async function makeKey(request: Request, env: Env): Promise<Response> {
   const form = await formOf(request, env);
@@ -415,20 +416,24 @@ async function revokeAgent(request: Request, env: Env): Promise<Response> {
   return redirect(result.error.code === "unavailable" ? "/keys?done=agent-failed" : "/keys?done=agent-refused");
 }
 
-const notSetUp = () => html("Sign-in is not set up", "<h1>Sign-in is not set up</h1>\n<p>Sign-in is not set up on this service yet.</p>", 503);
+export const notSetUp = () => html("Sign-in is not set up", "<h1>Sign-in is not set up</h1>\n<p>Sign-in is not set up on this service yet.</p>", 503);
 const notFound = () => html("Not found", "<h1>Not found</h1>\n<p>There is nothing at this address.</p>", 404);
 
 /** The nonce of a sign-in: derived from the state cookie's value, so that it is bound to this browser and needs no cookie of its own. */
-const nonceOf = (state: string) => sha256Hex(`nonce:${state}`);
+export const nonceOf = (state: string) => sha256Hex(`nonce:${state}`);
 
-async function startSignIn(env: Env, provider: SignInProvider): Promise<Response> {
+async function startSignIn(request: Request, env: Env, provider: SignInProvider): Promise<Response> {
   if (!provider.ready(env)) return notSetUp();
   const state = randomHex();
-  return redirect(provider.authorizeUrl(env, { state, nonce: await nonceOf(state) }).toString(), [stateCookie(state)], 302);
+  // A plain sign-in ends any half-made attempt to add a way (T-0091): its binding must not turn this one into one.
+  return redirect(provider.authorizeUrl(env, { state, nonce: await nonceOf(state) }).toString(), [stateCookie(state), ...(cookieOf(request, LINK) !== null ? [noLink()] : [])], 302);
 }
 
 async function finishSignIn(request: Request, env: Env, provider: SignInProvider): Promise<Response> {
   if (!provider.ready(env)) return notSetUp();
+  // The browser began an attempt to add a way to a signed-in account: the binding cookie says so (Account, T-0091).
+  // Without it this is a plain sign-in, which adds no identity to any account.
+  if (cookieOf(request, LINK) !== null) return finishAddWay(request, env, provider);
   const query = new URL(request.url).searchParams;
   const sent = cookieOf(request, STATE);
   const given = query.get("state");
@@ -454,7 +459,9 @@ async function finishSignIn(request: Request, env: Env, provider: SignInProvider
   // An agent that began signing in (R-0011 §5 step 4) is handed back to /authorize instead, with the query it kept;
   // /authorize checks it again from the start. With no such cookie this is exactly the page above.
   const resuming = cookieOf(request, AUTHORIZE) !== null && (await isOauthEnabled(env));
-  const target = resuming ? (resumeTarget(request) ?? "/pages") : "/pages";
+  // A5: after a join by address, the page landed on says so once; after rule 4, it offers to make the two accounts one.
+  const landing = signedIn.value.joined ? "/pages?joined=1" : signedIn.value.offer !== null ? `/pages?offer=${signedIn.value.offer}` : "/pages";
+  const target = resuming ? (resumeTarget(request) ?? landing) : landing;
   return html(
     "Signing you in",
     `<h1>Signed in</h1>\n<p><a class="button" href="${esc(target)}">Continue</a></p>`,
@@ -528,7 +535,7 @@ function whoAsks(details: ConsentDescription): string {
 }
 
 /** The page that carries the session cookie across a cross-site hop: no script, one refresh to the same request. */
-function hopPage(url: URL): Response {
+export function hopPage(url: URL): Response {
   const next = new URL(url);
   next.searchParams.set(HOP, "1");
   const to = esc(next.pathname + next.search);
@@ -667,7 +674,7 @@ export async function handleApp(request: Request, env: Env): Promise<Response> {
     if (route === "GET /") return (await sessionOf(request, env)) ? redirect("/pages") : await home(request, env);
     const auth = /^GET \/auth\/([a-z]+)(\/callback)?$/.exec(route);
     const provider = auth ? providerFor(auth[1]!) : undefined;
-    if (auth && provider) return auth[2] ? await finishSignIn(request, env, provider) : await startSignIn(env, provider);
+    if (auth && provider) return auth[2] ? await finishSignIn(request, env, provider) : await startSignIn(request, env, provider);
     if (route === "GET /pages") {
       const session = await sessionOf(request, env);
       return session ? await pages(request, session, cookieOf(request, SESSION)!, env) : redirect("/");
@@ -676,6 +683,15 @@ export async function handleApp(request: Request, env: Env): Promise<Response> {
       const session = await sessionOf(request, env);
       return session ? await keys(request, session, cookieOf(request, SESSION)!, env) : redirect("/");
     }
+    if (route === "GET /account") {
+      const session = await sessionOf(request, env);
+      return session ? await account(request, session, cookieOf(request, SESSION)!, env) : redirect("/");
+    }
+    const adding = /^POST \/account\/add\/([a-z]+)$/.exec(route);
+    if (adding && providerFor(adding[1]!)) return await startAdd(request, env, providerFor(adding[1]!)!);
+    if (route === "POST /account/remove") return await removeRequest(request, env);
+    if (route === "POST /account/matching") return await matchingRequest(request, env);
+    if (route === "POST /account/dismiss") return await dismissRequest(request, env);
     if (route === "POST /keys") return await makeKey(request, env);
     if (route === "POST /keys/revoke") return await revokeKey(request, env);
     // R-0011: revoking an allowed agent exists only while the flag is on; off, this is an unknown route.

@@ -1173,6 +1173,13 @@ export interface SignedIn {
   token: string;
   /** When the cookie should end. */
   expires: string;
+  /** This sign-in added the identity to an existing account because its address matched (R-0012 A2 rule 3, A5). */
+  joined: boolean;
+  /**
+   * R-0012 A2 rule 4: this identity is new and made its own account, and a different account that is not suspended has
+   * the same verified address and signs in with this other provider. The page offers to make them one (A5).
+   */
+  offer: SignInProviderId | null;
 }
 export interface Session {
   accountId: string;
@@ -1213,13 +1220,8 @@ export interface SignInContext extends ReviseContext {
   houseGithubId?: string | undefined;
 }
 
-/**
- * Signs in a person a provider has vouched for: finds their account by (provider, subject) and nothing else, or
- * makes it, and starts a session. Anyone may sign in; a suspended account cannot. An address, a name or a login
- * never finds, moves or joins an account. The store keeps, for this identity, the name and a keyed hash of the
- * provider's verified address as the provider says them now (or none), overwriting what was there.
- */
-export async function signIn(input: unknown, ctx: SignInContext): Promise<Result<SignedIn>> {
+/** The provider, subject and name of an identity, checked: what `signIn` and `addWay` both accept. */
+function identityOf(input: unknown): Result<{ provider: SignInProviderId; subject: string; name: string }> {
   const provider = field(input, "provider");
   const subject = field(input, "subject");
   const rawName = field(input, "name");
@@ -1234,22 +1236,39 @@ export async function signIn(input: unknown, ctx: SignInContext): Promise<Result
   const name = Array.from(cleaned.join("").trim()).slice(0, MAX_NAME).join("");
   if (name === "") return fail("invalid_request", "name must not be empty");
   if (provider === "github" && !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(name)) return fail("invalid_request", "name is not a GitHub user name");
+  return { ok: true, value: { provider: provider as SignInProviderId, subject, name } };
+}
 
+/** The keyed hash of the verified address the provider gave, or null (no address, an unusable one, or no key). */
+async function matchOf(input: unknown, ctx: { emailMatchKey?: string | undefined }): Promise<{ hash: string; hosted: boolean } | null> {
   const given = field(input, "email");
   const address = given === undefined ? null : normalizedAddress(field(given, "address"));
   const hosted = field(given, "hosted") === true;
-  const match =
-    address !== null && typeof ctx.emailMatchKey === "string" && ctx.emailMatchKey.length > 0
-      ? { hash: await emailHash(address, ctx.emailMatchKey), hosted }
-      : null;
+  return address !== null && typeof ctx.emailMatchKey === "string" && ctx.emailMatchKey.length > 0 ? { hash: await emailHash(address, ctx.emailMatchKey), hosted } : null;
+}
+
+const houseOf = (houseId: string | undefined) => (houseId !== undefined && /^[1-9][0-9]{0,15}$/.test(houseId) ? { provider: "github", subject: houseId } : null);
+
+/**
+ * Signs in a person a provider has vouched for: finds their account by (provider, subject) and nothing else, or
+ * makes it, and starts a session. Anyone may sign in; a suspended account cannot. An address, a name or a login
+ * never finds, moves or joins an account. The store keeps, for this identity, the name and a keyed hash of the
+ * provider's verified address as the provider says them now (or none), overwriting what was there.
+ */
+export async function signIn(input: unknown, ctx: SignInContext): Promise<Result<SignedIn>> {
+  const who = identityOf(input);
+  if (!who.ok) return who;
+  const { provider, subject, name } = who.value;
+
+  const match = await matchOf(input, ctx);
 
   // R-0012 A2, rules 2 to 4. An identity that exists is signed in to its own account and never moved (rule 1, in the
   // store). A new one is placed in an existing account only when every condition holds; otherwise it makes its own.
   let joinAccountId: string | null = null;
-  const houseId = ctx.houseGithubId;
-  const house = houseId !== undefined && /^[1-9][0-9]{0,15}$/.test(houseId) ? { provider: "github", subject: houseId } : null;
+  let found: Awaited<ReturnType<ArtifactStore["joinCandidates"]>> = null;
+  const house = houseOf(ctx.houseGithubId);
   if (match !== null && ctx.emailJoin === true) {
-    const found = await ctx.store.joinCandidates({ provider, subject, emailHash: match.hash, houseIdentity: house });
+    found = await ctx.store.joinCandidates({ provider, subject, emailHash: match.hash, houseIdentity: house });
     // Exactly one account has that address; it is not the house account; it has not switched matching off; it has no
     // identity of this provider yet; and the provider runs the mailbox (the new identity's or the matching one's).
     const only = found !== null && found.length === 1 ? found[0]! : null;
@@ -1272,7 +1291,18 @@ export async function signIn(input: unknown, ctx: SignInContext): Promise<Result
     expiresAt: expires,
   });
   if (outcome === "suspended") return fail("unauthorized", "this account is suspended");
-  return { ok: true, value: { accountId: outcome.accountId, token, expires } };
+  // Rule 4: the identity made its own account although another one, not suspended, has this address (A5's offer).
+  let offer: SignInProviderId | null = null;
+  if (found !== null && !outcome.joined) {
+    for (const candidate of found) {
+      const other = candidate.suspended ? undefined : candidate.providers.find((p): p is SignInProviderId => p !== provider && (PROVIDERS as readonly string[]).includes(p));
+      if (other !== undefined) {
+        offer = other;
+        break;
+      }
+    }
+  }
+  return { ok: true, value: { accountId: outcome.accountId, token, expires, joined: outcome.joined, offer } };
 }
 
 /** Who a session cookie's value stands for, or "not signed in". Nothing is cached: a suspension ends it at once. */
@@ -1282,8 +1312,7 @@ export async function readSession(
 ): Promise<Result<Session>> {
   const token = field(input, "token");
   if (typeof token !== "string" || !SESSION_TOKEN.test(token)) return fail("unauthorized", "not signed in");
-  const houseId = ctx.houseGithubId;
-  const house = houseId !== undefined && /^[1-9][0-9]{0,15}$/.test(houseId) ? { provider: "github", subject: houseId } : null;
+  const house = houseOf(ctx.houseGithubId);
   const found = await ctx.store.findSession(await sha256Hex(token), ctx.now.toISOString(), house);
   if (!found) return fail("unauthorized", "not signed in");
   return { ok: true, value: { ...found, csrf: await csrfOf(token) } };
@@ -1309,6 +1338,226 @@ export async function signOut(input: unknown, ctx: Pick<ReviseContext, "store" |
   if (typeof csrf !== "string" || !same(csrf, await csrfOf(token))) return fail("unauthorized", "the form token is missing or wrong");
   await ctx.store.deleteSession(await sha256Hex(token));
   return { ok: true, value: { signedOut: true } };
+}
+
+// The Account page (R-0012 §4, A2, A5, A6; T-0091): the ways a person signs in, added and removed from a signed-in session.
+// Every rule is here; the adapter parses a form, calls, and shows the outcome. The account is always the session's.
+
+/** What the people see of a provider. */
+export const PROVIDER_LABELS: Record<SignInProviderId, string> = { github: "GitHub", google: "Google" };
+const labelOf = (provider: string) => (Object.hasOwn(PROVIDER_LABELS, provider) ? PROVIDER_LABELS[provider as SignInProviderId] : provider);
+
+/** The words of the refusal when the identity being added already opens an account that cannot be absorbed (R-0012 §4 step 5). */
+export const otherAccountWords = (provider: SignInProviderId) => `That ${labelOf(provider)} account already signs in to a different account here.`;
+
+export interface MyWay {
+  provider: SignInProviderId;
+  label: string;
+  /** What the person was called there at the last sign-in. Untrusted text: a page must escape it. */
+  name: string;
+  addedAt: string;
+  /** "first": it made the account; "link": added by the person; "email": added because its address matched. */
+  how: "first" | "link" | "email";
+  /** Whether Remove would be accepted now: another way remains and this is not the house identity. */
+  removable: boolean;
+  /** The notice of A5 for a way added by address that the person has not dismissed. */
+  notice: boolean;
+}
+export interface MyWays {
+  ways: MyWay[];
+  /** Whether new sign-ins that have the verified address are added to the account (the switch). */
+  matching: boolean;
+}
+
+/** The ways the signed-in person's account signs in with, oldest first. */
+export async function listMyWays(input: unknown, ctx: Pick<PersonContext, "store" | "now" | "houseGithubId">): Promise<Result<MyWays>> {
+  const session = await readSession({ token: field(input, "token") }, ctx);
+  if (!session.ok) return session;
+  const listed = await ctx.store.listWays(session.value.accountId, houseOf(ctx.houseGithubId));
+  const many = listed.ways.length > 1;
+  const ways = listed.ways
+    .filter((w) => (PROVIDERS as readonly string[]).includes(w.provider))
+    .map(
+      (w): MyWay => ({
+        provider: w.provider as SignInProviderId,
+        label: labelOf(w.provider),
+        name: w.name,
+        addedAt: w.createdAt,
+        how: w.how === "email" || w.how === "link" ? w.how : "first",
+        removable: many && !w.house,
+        notice: w.how === "email" && !w.noticeDismissed,
+      }),
+    );
+  return { ok: true, value: { ways, matching: !listed.emailJoinOff } };
+}
+
+/** What ties one attempt to add a way to the session that began it: a hash of the session's secret and the state. */
+const bindingOf = (token: string, provider: string, state: string) => sha256Hex(`link:${provider}:${state}:${token}`);
+const STATE = /^[0-9a-f]{64}$/;
+
+/**
+ * Step 2 of R-0012 §4: the form post that starts adding a way. Needs the session and its form token; gives back the
+ * binding the adapter keeps in its own short cookie beside the state. The state is the adapter's own random value.
+ */
+export async function startAddWay(input: unknown, ctx: Pick<PersonContext, "store" | "now" | "houseGithubId">): Promise<Result<{ binding: string }>> {
+  const session = await readFormSession({ token: field(input, "token"), csrf: field(input, "csrf") }, ctx);
+  if (!session.ok) return session;
+  const provider = field(input, "provider");
+  const state = field(input, "state");
+  if (typeof provider !== "string" || !(PROVIDERS as readonly string[]).includes(provider)) return fail("invalid_request", "provider is not one we sign in with");
+  if (typeof state !== "string" || !STATE.test(state)) return fail("invalid_request", "state is not a state");
+  return { ok: true, value: { binding: await bindingOf(field(input, "token") as string, provider, state) } };
+}
+
+/**
+ * Whether this attempt was begun by this session: the binding the adapter kept in its own cookie must be the hash of
+ * this session's secret, this state and this provider. The adapter asks before it spends the provider's code;
+ * `addWay` asks again.
+ */
+export async function checkAddWay(input: unknown, ctx: Pick<PersonContext, "store" | "now" | "houseGithubId">): Promise<Result<{ accountId: string }>> {
+  const token = field(input, "token");
+  const session = await readSession({ token }, ctx);
+  if (!session.ok) return session;
+  const provider = field(input, "provider");
+  const state = field(input, "state");
+  const binding = field(input, "binding");
+  if (typeof state !== "string" || !STATE.test(state) || typeof binding !== "string" || typeof provider !== "string" || typeof token !== "string") {
+    return fail("unauthorized", "this attempt was not started by this session");
+  }
+  if (!(PROVIDERS as readonly string[]).includes(provider) || !same(binding, await bindingOf(token, provider, state))) {
+    return fail("unauthorized", "this attempt was not started by this session");
+  }
+  return { ok: true, value: { accountId: session.value.accountId } };
+}
+
+export interface LinkContext extends Pick<PersonContext, "store" | "now" | "houseGithubId"> {
+  emailMatchKey?: string | undefined;
+  /** The grants of allowed agents: an account that has one is not empty. */
+  grants: AgentGrants;
+}
+export type AddedWay =
+  | {
+      outcome: "added" | "absorbed" | "already";
+      /** Set when the person's own account was the empty one: they continue in the surviving account, with this session. */
+      session?: { accountId: string; token: string; expires: string };
+    }
+  | { outcome: "refused"; reason: "other_account" | "has_provider" };
+
+/**
+ * Steps 3 to 5 of R-0012 §4 and A6: the provider has vouched for an identity, and the browser that began this is the
+ * signed-in session. Nothing is added unless the binding matches this session, this state and this provider. A new
+ * identity joins the session's account (one for each provider). An identity that already opens another account is
+ * refused, unless one of the two accounts is empty (no page in any state, no key, no allowed agent), neither is
+ * suspended and the empty one is not the house account: then the empty one is absorbed and the person continues in
+ * the other. If both are empty, the signed-in account survives unless it is the one that holds nothing and the other
+ * is the house account. Two accounts that both hold something are never merged.
+ */
+export async function addWay(input: unknown, ctx: LinkContext): Promise<Result<AddedWay>> {
+  // The binding first: whatever else is valid, an attempt that this session did not begin adds nothing.
+  const checked = await checkAddWay(input, ctx);
+  if (!checked.ok) return checked;
+  const session = { value: { accountId: checked.value.accountId } };
+  const who = identityOf(input);
+  if (!who.ok) return who;
+  const { provider, subject, name } = who.value;
+  const match = await matchOf(input, ctx);
+  const house = houseOf(ctx.houseGithubId);
+  const current = session.value.accountId;
+
+  const mine = await ctx.store.accountFacts(current, house);
+  if (!mine || mine.suspended || mine.absorbed) return fail("unauthorized", "not signed in");
+  const owner = await ctx.store.identityOwner(provider, subject);
+  if (owner === current) return { ok: true, value: { outcome: "already" } };
+  const at = ctx.now.toISOString();
+  const change = { accountId: current, provider, subject, name, emailHash: match?.hash ?? null, emailHosted: match?.hosted ?? false, houseIdentity: house, at };
+
+  if (owner === null) {
+    if (mine.providers.includes(provider)) return { ok: true, value: { outcome: "refused", reason: "has_provider" } };
+    const added = await ctx.store.addIdentity({ ...change, absorb: null, session: null });
+    return { ok: true, value: added === "added" ? { outcome: "added" } : { outcome: "refused", reason: "has_provider" } };
+  }
+
+  // The identity opens another account (A6).
+  const refused: Result<AddedWay> = { ok: true, value: { outcome: "refused", reason: "other_account" } };
+  const theirs = await ctx.store.accountFacts(owner, house);
+  if (!theirs || theirs.suspended || theirs.absorbed) return refused;
+  const nothingHeld = async (accountId: string, facts: { empty: boolean }): Promise<boolean | null> => {
+    if (!facts.empty) return false;
+    try {
+      return (await liveGrants(ctx.grants, accountId, Math.floor(ctx.now.getTime() / 1000))).length === 0;
+    } catch {
+      return null;
+    }
+  };
+  // The other account is absorbed if it holds nothing; else this one, if it holds nothing and is not the house account.
+  let plan: { survivor: string; absorbed: string } | null = null;
+  if (!theirs.house) {
+    const empty = await nothingHeld(owner, theirs);
+    if (empty === null) return fail("unavailable", "the allowed agents could not be read just now");
+    if (empty) plan = { survivor: current, absorbed: owner };
+  }
+  if (plan === null && !mine.house) {
+    const empty = await nothingHeld(current, mine);
+    if (empty === null) return fail("unavailable", "the allowed agents could not be read just now");
+    if (empty) plan = { survivor: owner, absorbed: current };
+  }
+  if (plan === null) return refused;
+  const survivorProviders = plan.survivor === current ? mine.providers : theirs.providers;
+  const absorbedProviders = plan.absorbed === current ? mine.providers : theirs.providers;
+  if (survivorProviders.some((p) => absorbedProviders.includes(p))) return refused;
+
+  // When the person's own account is the absorbed one, its sessions end: they continue in the survivor, in a new session.
+  const continued = plan.absorbed === current;
+  const newToken = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
+  const expires = new Date(ctx.now.getTime() + SESSION_SECONDS * 1000).toISOString();
+  const done = await ctx.store.addIdentity({
+    ...change,
+    absorb: plan,
+    session: continued ? { fingerprint: await sha256Hex(newToken), expiresAt: expires } : null,
+  });
+  if (done !== "absorbed") return refused;
+  return { ok: true, value: { outcome: "absorbed", ...(continued ? { session: { accountId: plan.survivor, token: newToken, expires } } : {}) } };
+}
+
+export type RemovedWay = { outcome: "removed" | "last" | "house" | "none" };
+
+/**
+ * Removes one way to sign in from the signed-in person's account, if another remains and it is not the house identity.
+ * The account's other sessions end; the one that asked stays. Removing a way that was added because its address matched
+ * switches that matching off for good; removing GitHub clears the account's GitHub number.
+ */
+export async function removeWay(input: unknown, ctx: Pick<PersonContext, "store" | "now" | "houseGithubId">): Promise<Result<RemovedWay>> {
+  const session = await readFormSession({ token: field(input, "token"), csrf: field(input, "csrf") }, ctx);
+  if (!session.ok) return session;
+  const provider = field(input, "provider");
+  if (typeof provider !== "string" || !(PROVIDERS as readonly string[]).includes(provider)) return { ok: true, value: { outcome: "none" } };
+  const outcome = await ctx.store.removeIdentity({
+    accountId: session.value.accountId,
+    provider,
+    houseIdentity: houseOf(ctx.houseGithubId),
+    keepFingerprint: await sha256Hex(field(input, "token") as string),
+  });
+  return { ok: true, value: { outcome } };
+}
+
+/** The switch "Add new sign-ins that have my verified address" (A5): `on` is "1" or "0". */
+export async function setMatching(input: unknown, ctx: Pick<PersonContext, "store" | "now" | "houseGithubId">): Promise<Result<{ matching: boolean }>> {
+  const session = await readFormSession({ token: field(input, "token"), csrf: field(input, "csrf") }, ctx);
+  if (!session.ok) return session;
+  const on = field(input, "on");
+  if (on !== "1" && on !== "0") return fail("invalid_request", "on must be 1 or 0");
+  await ctx.store.setEmailJoinOff(session.value.accountId, on === "0");
+  return { ok: true, value: { matching: on === "1" } };
+}
+
+/** Dismisses the notice of a way added because its address matched. Only the session's own account's way is touched. */
+export async function dismissWayNotice(input: unknown, ctx: Pick<PersonContext, "store" | "now" | "houseGithubId">): Promise<Result<{ dismissed: true }>> {
+  const session = await readFormSession({ token: field(input, "token"), csrf: field(input, "csrf") }, ctx);
+  if (!session.ok) return session;
+  const provider = field(input, "provider");
+  if (typeof provider !== "string" || !(PROVIDERS as readonly string[]).includes(provider)) return fail("invalid_request", "provider is not one we sign in with");
+  await ctx.store.dismissNotice(session.value.accountId, provider);
+  return { ok: true, value: { dismissed: true } };
 }
 
 // The signed-in person's own pages (R-0010 §6.3 and S8, T-0064). A fourth kind of caller beside e2e, a house key and

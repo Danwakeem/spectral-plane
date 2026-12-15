@@ -330,13 +330,15 @@ export function artifactStore(env: Env): ArtifactStore {
             WHERE i.provider = ?4 AND i.subject = ?5 AND a.suspended_at IS NULL`,
         ).bind(p.fingerprint, p.at, p.expiresAt, p.provider, p.subject),
         env.DB.prepare(
-          `SELECT a.id AS id, a.suspended_at AS suspendedAt FROM identities i JOIN accounts a ON a.id = i.account_id
+          `SELECT a.id AS id, a.suspended_at AS suspendedAt, i.added_how AS how, i.created_at AS createdAt
+             FROM identities i JOIN accounts a ON a.id = i.account_id
             WHERE i.provider = ? AND i.subject = ?`,
         ).bind(p.provider, p.subject),
         env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(p.at),
       ]);
-      const row = (found!.results as Array<{ id: string; suspendedAt: string | null }>)[0];
-      return row && row.suspendedAt === null ? { accountId: row.id } : "suspended";
+      const row = (found!.results as Array<{ id: string; suspendedAt: string | null; how: string; createdAt: string }>)[0];
+      // Joined by address in this very sign-in: the identity was placed now, and by the matching rule.
+      return row && row.suspendedAt === null ? { accountId: row.id, joined: row.how === "email" && row.createdAt === p.at } : "suspended";
     },
 
     async joinCandidates(ask) {
@@ -346,18 +348,21 @@ export function artifactStore(env: Env): ArtifactStore {
           `SELECT i.account_id AS accountId, MAX(i.email_hosted) AS hosted,
                   EXISTS (SELECT 1 FROM identities x WHERE x.account_id = i.account_id AND x.provider = ?2) AS hasProvider,
                   EXISTS (SELECT 1 FROM identities h WHERE h.account_id = i.account_id AND h.provider = ?3 AND h.subject = ?4) AS house,
-                  COALESCE(a.email_join_off, 0) AS joinOff
+                  COALESCE(a.email_join_off, 0) AS joinOff, a.suspended_at IS NOT NULL AS suspended,
+                  GROUP_CONCAT(DISTINCT i.provider) AS providers
              FROM identities i JOIN accounts a ON a.id = i.account_id
             WHERE i.email_hash = ?1 GROUP BY i.account_id LIMIT 3`,
         ).bind(ask.emailHash, ask.provider, ask.houseIdentity?.provider ?? null, ask.houseIdentity?.subject ?? null),
       ]);
       if (existing!.results.length > 0) return null;
-      return (found!.results as Array<{ accountId: string; hosted: number; hasProvider: number; house: number; joinOff: number }>).map((r) => ({
+      return (found!.results as Array<{ accountId: string; hosted: number; hasProvider: number; house: number; joinOff: number; suspended: number; providers: string }>).map((r) => ({
         accountId: r.accountId,
         hosted: r.hosted === 1,
         hasProvider: r.hasProvider === 1,
         house: r.house === 1,
         joinOff: r.joinOff !== 0,
+        suspended: r.suspended === 1,
+        providers: r.providers.split(","),
       }));
     },
 
@@ -375,6 +380,164 @@ export function artifactStore(env: Env): ArtifactStore {
         .bind(fingerprint, at, houseIdentity?.provider ?? null, houseIdentity?.subject ?? null)
         .first<{ accountId: string; name: string; house: number }>();
       return row ? { accountId: row.accountId, name: row.name, house: row.house === 1 } : null;
+    },
+
+    async listWays(accountId, houseIdentity) {
+      const [ways, account] = await env.DB.batch([
+        env.DB.prepare(
+          `SELECT provider, display_name AS name, created_at AS createdAt, added_how AS how, notice_dismissed AS dismissed,
+                  (provider = ?2 AND subject = ?3) AS house
+             FROM identities WHERE account_id = ?1 ORDER BY created_at, provider, subject LIMIT 20`,
+        ).bind(accountId, houseIdentity?.provider ?? null, houseIdentity?.subject ?? null),
+        env.DB.prepare("SELECT COALESCE(email_join_off, 0) AS off FROM accounts WHERE id = ?").bind(accountId),
+      ]);
+      const rows = ways!.results as Array<{ provider: string; name: string; createdAt: string; how: string; dismissed: number; house: number | null }>;
+      const off = (account!.results as Array<{ off: number }>)[0]?.off ?? 0;
+      return {
+        ways: rows.map((r) => ({ provider: r.provider, name: r.name, createdAt: r.createdAt, how: r.how, noticeDismissed: r.dismissed === 1, house: r.house === 1 })),
+        emailJoinOff: off !== 0,
+      };
+    },
+
+    async identityOwner(provider, subject) {
+      const row = await env.DB.prepare(
+        `SELECT account_id AS id FROM (
+           SELECT account_id, 0 AS rank FROM identities WHERE provider = ?1 AND subject = ?2
+           UNION ALL
+           SELECT id, 1 FROM accounts WHERE ?1 = 'github' AND ?3 IS NOT NULL AND github_id = ?3
+         ) ORDER BY rank LIMIT 1`,
+      )
+        .bind(provider, subject, provider === "github" && /^[1-9][0-9]{0,15}$/.test(subject) ? Number(subject) : null)
+        .first<{ id: string }>();
+      return row?.id ?? null;
+    },
+
+    async accountFacts(accountId, houseIdentity) {
+      const [account, providers] = await env.DB.batch([
+        env.DB.prepare(
+          `SELECT a.suspended_at IS NOT NULL AS suspended, a.absorbed_into IS NOT NULL AS absorbed,
+                  EXISTS (SELECT 1 FROM identities WHERE account_id = a.id AND provider = ?2 AND subject = ?3) AS house,
+                  (NOT EXISTS (SELECT 1 FROM artifacts WHERE owner = a.id) AND NOT EXISTS (SELECT 1 FROM account_keys WHERE account_id = a.id)) AS empty
+             FROM accounts a WHERE a.id = ?1`,
+        ).bind(accountId, houseIdentity?.provider ?? null, houseIdentity?.subject ?? null),
+        env.DB.prepare("SELECT provider FROM identities WHERE account_id = ?").bind(accountId),
+      ]);
+      const row = (account!.results as Array<{ suspended: number; absorbed: number; house: number; empty: number }>)[0];
+      if (!row) return null;
+      return {
+        suspended: row.suspended === 1,
+        absorbed: row.absorbed === 1,
+        house: row.house === 1,
+        empty: row.empty === 1,
+        providers: (providers!.results as Array<{ provider: string }>).map((r) => r.provider),
+      };
+    },
+
+    async addIdentity(c) {
+      const legacy = c.provider === "github" ? Number(c.subject) : null;
+      const abs = c.absorb;
+      // The survivor and the absorbed account must be two accounts, and the caller's own account must be one of them.
+      if (abs !== null && (abs.survivor === abs.absorbed || (c.accountId !== abs.survivor && c.accountId !== abs.absorbed))) return "refused";
+      const survivor = abs?.survivor ?? c.accountId;
+      const absorbed = abs?.absorbed ?? "";
+      // The account that holds the identity being added: the other of the two when absorbing.
+      const holder = abs === null ? "" : c.accountId === survivor ? absorbed : survivor;
+      const marked = `(SELECT absorbed_into FROM accounts WHERE id = ?2) = ?1`;
+      let results: D1Result[];
+      try {
+        results = await env.DB.batch([
+          // 0. The account the code before identities made has no row yet: make it, as `signIn` does, so that the
+          // identity is found where it belongs and is never added a second time.
+          env.DB.prepare(
+            `INSERT OR IGNORE INTO identities (provider, subject, account_id, display_name, created_at)
+             SELECT 'github', ?1, id, COALESCE(github_login, ?2), created_at FROM accounts WHERE github_id = ?3 AND ?4 = 'github'`,
+          ).bind(c.subject, c.name, legacy, c.provider),
+          // 1. A new identity into this account, only if it still has none of this provider, is not suspended, and
+          // nobody holds (provider, subject).
+          env.DB.prepare(
+            `INSERT OR IGNORE INTO identities (provider, subject, account_id, display_name, created_at, added_how, email_hash, email_hosted)
+             SELECT ?1, ?2, a.id, ?3, ?4, 'link', ?5, ?6 FROM accounts a
+              WHERE ?7 = 0 AND a.id = ?8 AND a.suspended_at IS NULL AND a.absorbed_into IS NULL
+                AND NOT EXISTS (SELECT 1 FROM identities y WHERE y.account_id = a.id AND y.provider = ?1)
+                AND NOT EXISTS (SELECT 1 FROM identities n WHERE n.provider = ?1 AND n.subject = ?2)`,
+          ).bind(c.provider, c.subject, c.name, c.at, c.emailHash, c.emailHosted ? 1 : 0, abs === null ? 0 : 1, c.accountId),
+          // 2. The one write that decides an absorption: the absorbed account is marked, if and only if every condition
+          // holds now. Everything after it moves only what the mark names.
+          env.DB.prepare(
+            `UPDATE accounts SET absorbed_into = ?1
+              WHERE id = ?2 AND ?3 = 1 AND absorbed_into IS NULL AND suspended_at IS NULL AND ?1 <> ?2
+                AND NOT EXISTS (SELECT 1 FROM artifacts WHERE owner = ?2)
+                AND NOT EXISTS (SELECT 1 FROM account_keys WHERE account_id = ?2)
+                AND NOT EXISTS (SELECT 1 FROM identities h WHERE h.account_id = ?2 AND h.provider = ?4 AND h.subject = ?5)
+                AND EXISTS (SELECT 1 FROM accounts s WHERE s.id = ?1 AND s.suspended_at IS NULL AND s.absorbed_into IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM identities x JOIN identities y ON x.provider = y.provider WHERE x.account_id = ?1 AND y.account_id = ?2)
+                AND EXISTS (SELECT 1 FROM identities t WHERE t.provider = ?6 AND t.subject = ?7 AND t.account_id = ?8)`,
+          ).bind(survivor, absorbed, abs === null ? 0 : 1, c.houseIdentity?.provider ?? null, c.houseIdentity?.subject ?? null, c.provider, c.subject, holder),
+          // 3. The GitHub number leaves the absorbed account (it is unique), then 4. its identities move, 5. its sessions end.
+          env.DB.prepare("UPDATE accounts SET github_id = NULL, github_login = NULL WHERE id = ?2 AND absorbed_into = ?1").bind(survivor, absorbed),
+          env.DB.prepare(`UPDATE identities SET account_id = ?1, added_how = 'link', created_at = ?3 WHERE account_id = ?2 AND ${marked}`).bind(survivor, absorbed, c.at),
+          env.DB.prepare(`DELETE FROM sessions WHERE account_id = ?2 AND ${marked}`).bind(survivor, absorbed),
+          // 6. The person's own account was the absorbed one: they continue in the survivor, in a new session.
+          env.DB.prepare(
+            `INSERT INTO sessions (fingerprint, account_id, created_at, expires_at)
+             SELECT ?3, ?1, ?4, ?5 FROM accounts WHERE id = ?1 AND ?6 = ?2 AND ?3 <> '' AND ${marked}`,
+          ).bind(survivor, absorbed, c.session?.fingerprint ?? "", c.at, c.session?.expiresAt ?? "", c.accountId),
+          // 7. `accounts.github_id` moves with the GitHub identity: the account that gained one takes its number.
+          env.DB.prepare(
+            `UPDATE accounts SET
+               github_id = (SELECT CAST(subject AS INTEGER) FROM identities WHERE account_id = accounts.id AND provider = 'github'),
+               github_login = (SELECT display_name FROM identities WHERE account_id = accounts.id AND provider = 'github')
+              WHERE id = ?1 AND github_id IS NULL AND EXISTS (SELECT 1 FROM identities WHERE account_id = ?1 AND provider = 'github')`,
+          ).bind(survivor),
+          // 8. What the provider says now, as at every sign-in, but only for an identity that is now in the survivor.
+          env.DB.prepare(
+            "UPDATE identities SET display_name = ?3, email_hash = ?4, email_hosted = ?5 WHERE provider = ?1 AND subject = ?2 AND account_id = ?6",
+          ).bind(c.provider, c.subject, c.name, c.emailHash, c.emailHosted ? 1 : 0, survivor),
+        ]);
+      } catch {
+        // A constraint (a GitHub number already on another account) rolls the whole batch back.
+        return "refused";
+      }
+      if (abs === null) return results[1]!.meta.changes === 1 ? "added" : "refused";
+      return results[2]!.meta.changes === 1 ? "absorbed" : "refused";
+    },
+
+    async removeIdentity(c) {
+      // The conditions are the statement's own: another identity remains, and it is not the house identity.
+      const removable = `EXISTS (SELECT 1 FROM identities r WHERE r.account_id = ?1 AND r.provider = ?2
+                                   AND (SELECT COUNT(*) FROM identities WHERE account_id = ?1) > 1
+                                   AND NOT (r.provider = ?3 AND r.subject = ?4))`;
+      const house = [c.houseIdentity?.provider ?? null, c.houseIdentity?.subject ?? null] as const;
+      const results = await env.DB.batch([
+        // A way that was added by address switches matching off for good, or it would join again.
+        env.DB.prepare(
+          `UPDATE accounts SET email_join_off = 1 WHERE id = ?1
+             AND EXISTS (SELECT 1 FROM identities WHERE account_id = ?1 AND provider = ?2 AND added_how = 'email') AND ${removable}`,
+        ).bind(c.accountId, c.provider, ...house),
+        env.DB.prepare(`UPDATE accounts SET github_id = NULL, github_login = NULL WHERE id = ?1 AND ?2 = 'github' AND ${removable}`).bind(c.accountId, c.provider, ...house),
+        env.DB.prepare(`DELETE FROM sessions WHERE account_id = ?1 AND fingerprint <> ?5 AND ${removable}`).bind(c.accountId, c.provider, ...house, c.keepFingerprint),
+        env.DB.prepare(`DELETE FROM identities WHERE account_id = ?1 AND provider = ?2 AND ${removable}`).bind(c.accountId, c.provider, ...house),
+      ]);
+      if (results[3]!.meta.changes === 1) return "removed";
+      const left = await env.DB.prepare(
+        `SELECT (SELECT COUNT(*) FROM identities WHERE account_id = ?1) AS n,
+                EXISTS (SELECT 1 FROM identities WHERE account_id = ?1 AND provider = ?2) AS has,
+                EXISTS (SELECT 1 FROM identities WHERE account_id = ?1 AND provider = ?2 AND provider = ?3 AND subject = ?4) AS house`,
+      )
+        .bind(c.accountId, c.provider, ...house)
+        .first<{ n: number; has: number; house: number }>();
+      if (!left || left.has !== 1) return "none";
+      return left.house === 1 ? "house" : "last";
+    },
+
+    async setEmailJoinOff(accountId, off) {
+      await env.DB.prepare("UPDATE accounts SET email_join_off = ? WHERE id = ?").bind(off ? 1 : null, accountId).run();
+    },
+
+    async dismissNotice(accountId, provider) {
+      await env.DB.prepare("UPDATE identities SET notice_dismissed = 1 WHERE account_id = ? AND provider = ? AND added_how = 'email'")
+        .bind(accountId, provider)
+        .run();
     },
 
     async deleteSession(fingerprint) {
