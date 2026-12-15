@@ -882,7 +882,7 @@ else
   # not answering, the API refuses it as it always did, and this step says so and passes: the first deploy must
   # not fail on it. SMOKE_EXPECT_IMAGE_SHRINK=1 makes that refusal a failure, for a run after the flag is turned on.
   # Its time is printed and not judged (R-0014 task 3: whether 3 MB fits the free CPU limit is the founder's call).
-  photo_fixture=$(dirname "$0")/smoke-fixtures/photo-with-gps-4000x3000.jpg
+  photo_fixture=$(dirname "$0")/../workers/api/smoke-test/fixtures/photo-with-gps-4000x3000.jpg
   # The latitude's three rationals (47/1, 38/1, 59/1) as the fixture stores them, big- and little-endian: if the
   # served bytes hold them, the location came with the picture.
   gps_marks=(0000002f000000010000002600000001 2f000000010000002600000001000000)

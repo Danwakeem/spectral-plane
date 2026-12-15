@@ -15,7 +15,7 @@ How it is built:
 - `workers/api/src/mcp.ts`: tool `add_image` (new description, from R-0014 §5), `add_preview_image` registered last with the same handler (so the list's other positions are unchanged). The HTTP route is unchanged.
 - `workers/api/wrangler.jsonc`: `"images": {"binding": "IMAGES"}`. `scripts/deploy-guard` accepts it (no change to the script).
 - `LOOK_WORDS` names `add_image` and says pictures from other sites are blocked.
-- `scripts/smoke`: a photo step (below). New fixture `scripts/smoke-fixtures/photo-with-gps-4000x3000.jpg` (220 KB, 4,000 x 3,000 pixels, with GPS data).
+- `scripts/smoke`: a photo step (below). New fixture `workers/api/smoke-test/fixtures/photo-with-gps-4000x3000.jpg` (220 KB, 4,000 x 3,000 pixels, with GPS data).
 - Docs: `workers/api/README.md` ("Preview images" is now "Images"), `workers/view/README.md`, `infra/MANUAL.md` (new section "Cloudflare Images").
 
 ## Before the merge
@@ -97,3 +97,7 @@ shellcheck scripts/smoke                   no findings
 - **A distinct smoke signal** for "flag on but Images failing" versus "flag off": today both print "not checked". A flag-state read in the smoke (the executive's `scripts/agent-flags`) in the post-merge check, or running `SMOKE_EXPECT_IMAGE_SHRINK=1 scripts/smoke` by hand after the flag is on, covers it.
 - If the CPU time of a 3 MB upload on Workers Free is over 10 ms in production (read from the smoke's time and the Workers metrics), the fallback in T-0082's correction 3 is a lower accepted size; the constant is `MAX_IMAGE_UPLOAD_BYTES` in `packages/core/src/capabilities.ts`.
 - Allow `base64` in tooling, or encode binary in the smoke another way.
+
+## Change after CI (fixture moved)
+
+CI's `shellcheck scripts/*` failed on the directory `scripts/smoke-fixtures`. The fixture now lives at `workers/api/smoke-test/fixtures/photo-with-gps-4000x3000.jpg`; `scripts/smoke`, `smoke.test.mjs` and the API README name the new path.

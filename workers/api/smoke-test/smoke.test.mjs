@@ -604,7 +604,7 @@ describe("feature flags in workerd with real outbound fetch", () => {
 // Pictures made small (T-0085): the photo step, against the real Worker with the Images binding simulated, and
 // against responses that break each of its claims.
 describe("scripts/smoke: a photo made small", () => {
-  const FIXTURE = path("../../../scripts/smoke-fixtures/photo-with-gps-4000x3000.jpg");
+  const FIXTURE = path("fixtures/photo-with-gps-4000x3000.jpg");
   const photoStep = (output) => output.split("\n").filter((line) => line.startsWith("smoke: ") && /image: (made small|adding)/.test(line));
 
   it.concurrent("passes when the picture comes back small and without GPS, and prints how long it took", async () => {
