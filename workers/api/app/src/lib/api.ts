@@ -20,6 +20,18 @@ export interface PageData {
   /** The number a restore must carry, only for a page its owner archived. */
   putBackId: number | null;
   openComments: number;
+  /** The folder the page sits in, or null at the top level. */
+  folderId: string | null;
+}
+/** A folder of the person's. The name is the person's own text: draw it as text. */
+export interface FolderData {
+  id: string;
+  name: string;
+  parentId: string | null;
+  createdAt: string;
+  /** Pages directly in it, archived or not, and folders directly in it. */
+  pages: number;
+  folders: number;
 }
 interface PagesAnswer {
   pages: PageData[];
@@ -108,6 +120,8 @@ export async function getPages(query: string | null): Promise<{ pages: PageData[
   return { pages: all, refused: false };
 }
 
+export const getFolders = async () => (await get<{ folders: FolderData[] }>("/_api/folders")).folders;
+
 export const getKeys = () => get<KeysData>("/_api/keys");
 /** The agents the person allowed, or null: the list could not be read just now (the keys above it are not affected). */
 export const getAgents = async (): Promise<AgentData[] | null> => {
@@ -149,6 +163,12 @@ async function post(path: string, body: Record<string, unknown>): Promise<Change
 
 export const archivePage = (csrf: string, artifactId: string) => post("/_api/pages/take-down", { csrf, artifactId });
 export const restorePage = (csrf: string, artifactId: string, takedownId: number) => post("/_api/pages/put-back", { csrf, artifactId, takedownId });
+
+export const makeFolder = (csrf: string, name: string, parentId: string | null) => post("/_api/folders/make", { csrf, name, parentId });
+export const renameFolder = (csrf: string, folderId: string, name: string) => post("/_api/folders/rename", { csrf, folderId, name });
+export const deleteFolder = (csrf: string, folderId: string) => post("/_api/folders/delete", { csrf, folderId });
+/** Pages and folders into a folder (`to` null: the top level), all or none. */
+export const moveItems = (csrf: string, to: string | null, pageIds: string[], folderIds: string[]) => post("/_api/folders/move", { csrf, to, pageIds, folderIds });
 
 export const revokeKey = (csrf: string, keyId: string) => post("/_api/keys/revoke", { csrf, keyId });
 export const revokeAgent = (csrf: string, agentId: string) => post("/_api/agents/revoke", { csrf, agentId });

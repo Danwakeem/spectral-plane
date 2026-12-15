@@ -147,6 +147,18 @@ export interface MyListedPage {
   takedown: { id: number; byFounder: boolean } | null;
   /** Comment threads nobody has resolved. */
   openComments: number;
+  /** The folder the page sits in (T-0118), or null at the top level. */
+  folderId: string | null;
+}
+
+/** One folder of an account (T-0118): where pages are kept on the app's Pages screen, and nowhere else. */
+export interface FolderRow {
+  id: string;
+  name: string;
+  parentId: string | null;
+  createdAt: string;
+  /** How many pages sit directly in it. */
+  pages: number;
 }
 
 /** Where a list continues: after the page with this `createdAt` and `artifactId`, newest first. */
@@ -346,6 +358,27 @@ export interface ArtifactStore {
    * owner that `e2e` did not make; after `before`, at most `limit`. Only those whose title holds every one of `words`, as in `list`.
    */
   listMine(query: { owner: string; house: boolean; words: string[]; before: ListCursor | null; limit: number }): Promise<MyListedPage[]>;
+  /** Every folder of the account, with how many pages sit directly in each. */
+  listFolders(owner: string): Promise<FolderRow[]>;
+  /**
+   * Makes a folder, in one statement that also checks that the account has fewer than `max` folders and that `parentId`, if given, is its own.
+   * False: it was not made (the checks failed, or a folder of that name is in that place already).
+   */
+  createFolder(folder: { id: string; owner: string; name: string; parentId: string | null; createdAt: string; max: number }): Promise<boolean>;
+  /** Renames the account's folder. "missing": none of that id is the account's. "exists": a folder in the same place has that name. */
+  renameFolder(owner: string, id: string, name: string): Promise<"renamed" | "missing" | "exists">;
+  /**
+   * Moves folders and pages into folder `to` (null: the top level), all or none, in one transaction. Only folders of `owner` and pages
+   * `owner` may list (`house`: also the pages of no owner that `e2e` did not make) move; `to` must be the owner's. "exists": two folders would share a name.
+   */
+  moveItems(move: { owner: string; house: boolean; folderIds: string[]; pageIds: string[]; to: string | null }): Promise<"moved" | "exists" | "cycle">;
+  /** The ids among `ids` that are pages `owner` may list (`house` as in `listMine`), taken down or not. */
+  ownedPages(owner: string, house: boolean, ids: string[]): Promise<string[]>;
+  /**
+   * Deletes the folder and, in the same transaction, moves the pages and folders in it up to its parent (the top level if none).
+   * "exists": a folder in it has the name of one in the parent, nothing was changed. "missing": none of that id is the account's.
+   */
+  deleteFolder(owner: string, id: string): Promise<"deleted" | "missing" | "exists">;
   stateOf(artifactId: string): Promise<ArtifactState | null>;
   /** One read of what a preview needs; null if there is no such page, or it has no link or version. */
   previewOf(artifactId: string): Promise<PreviewState | null>;

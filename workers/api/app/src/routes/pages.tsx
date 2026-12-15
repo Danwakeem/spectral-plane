@@ -1,6 +1,24 @@
 import { useState } from "react";
-import { ArchiveIcon, BotIcon, KeyRoundIcon, SearchIcon, SearchXIcon, XIcon } from "lucide-react";
-import { Form, Link, useFetcher, useLoaderData, useRouteLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
+import {
+  DndContext,
+  DragOverlay,
+  KeyboardSensor,
+  MouseSensor,
+  TouchSensor,
+  pointerWithin,
+  rectIntersection,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type Announcements,
+  type CollisionDetection,
+  type DragEndEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import { ArchiveIcon, BotIcon, ChevronRightIcon, FolderPlusIcon, KeyRoundIcon, SearchIcon, SearchXIcon, XIcon } from "lucide-react";
+import { Form, Link, useFetcher, useLoaderData, useRevalidator, useRouteLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
+import { DeleteFolderDialog, MoveDialog, NameDialog, refusedWords } from "@/components/folder-dialogs";
+import { FolderCard } from "@/components/folder-card";
 import { Notices, dismiss } from "@/components/notices";
 import { PageCard } from "@/components/page-card";
 import { Planet, Star } from "@/components/planet";
@@ -18,10 +36,33 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { archivePage, getLanding, getPages, restorePage, type LandingData, type PageData, type SessionData } from "@/lib/api";
+import {
+  archivePage,
+  deleteFolder,
+  getFolders,
+  getLanding,
+  getPages,
+  makeFolder,
+  moveItems,
+  renameFolder,
+  restorePage,
+  type Change,
+  type FolderData,
+  type LandingData,
+  type PageData,
+  type SessionData,
+} from "@/lib/api";
+import { idsOf, isWithin, itemKey, MOVE_MAX, pathLabel, pathTo } from "@/lib/folders";
+import { folderKeyboardCoordinates } from "@/lib/keyboard-targets";
+import { cn } from "@/lib/utils";
 
 interface Listed {
   pages: PageData[];
+  folders: FolderData[];
+  /** The folder the address opens (`?folder=`), or null at the top level. */
+  place: string | null;
+  /** The address named a folder that is not among the person's. */
+  placeMissing: boolean;
   /** The search text as it is in the address, or null. */
   q: string | null;
   /** The server refused the text (empty, or over 100 characters). */
@@ -34,8 +75,11 @@ interface Listed {
 export async function loader({ request }: LoaderFunctionArgs): Promise<Listed> {
   const search = new URL(request.url).searchParams;
   const q = search.get("q");
-  const [listed, landing] = await Promise.all([getPages(q), getLanding(search)]);
-  return { q, ...listed, landing };
+  const [listed, folders, landing] = await Promise.all([getPages(q), getFolders(), getLanding(search)]);
+  // Where the person is is in the address, so reload, Back and a pasted address work. A folder that is not theirs is no folder.
+  const asked = search.get("folder");
+  const place = asked !== null && folders.some((f) => f.id === asked) ? asked : null;
+  return { q, ...listed, folders, place, placeMissing: asked !== null && place === null, landing };
 }
 
 /** What the screen says after a change: fixed words, chosen by a fixed key, never the server's text. */
@@ -118,20 +162,128 @@ function Empty({ published }: { published: boolean }) {
   );
 }
 
+/** Where a drop counts: the pointer's own place when there is a pointer, else (a keyboard) where the picked-up card overlaps. */
+const detect: CollisionDetection = (args) => (args.pointerCoordinates ? pointerWithin(args) : rectIntersection(args));
+
+const MOVE_REFUSED = "Nothing was moved. Please try again.";
+
+type Dialog =
+  | { kind: "new" }
+  | { kind: "rename"; folder: FolderData }
+  | { kind: "delete"; folder: FolderData }
+  | { kind: "move"; keys: string[]; label: string; from: string | null };
+
+/** One step of the path above the folders: a link that also takes a drop, so a card can go up without a dialog. */
+function Crumb({ id, name, blocked, first }: { id: string | null; name: string; blocked: boolean; first: boolean }) {
+  const drop = useDroppable({ id: `into:${id ?? "top"}`, disabled: blocked, data: { label: id === null ? "the top level of Pages" : `the folder ${name}` } });
+  return (
+    <li className="flex items-center gap-0.5">
+      {!first && <ChevronRightIcon className="size-4 text-muted-foreground" aria-hidden="true" />}
+      <span ref={drop.setNodeRef} className={cn("rounded-md", drop.isOver && "bg-accent ring-2 ring-primary")}>
+        <Link to={id === null ? "/pages" : `/pages?folder=${id}`} className="inline-block rounded-md px-2 py-1.5 text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring max-md:py-2.5">
+          {name}
+        </Link>
+      </span>
+    </li>
+  );
+}
+
 export function Component() {
-  const { pages, q, refused, landing } = useLoaderData() as Listed;
+  const data = useLoaderData() as Listed;
+  // Selecting is reset by the key when the place or the search changes, never by an effect.
+  return <Screen key={`${data.place ?? "top"}|${data.q ?? ""}`} data={data} />;
+}
+
+function Screen({ data }: { data: Listed }) {
+  const { pages, folders, place, placeMissing, q, refused, landing } = data;
   const session = useRouteLoaderData("root") as SessionData;
   const fetcher = useFetcher<Outcome>();
+  const revalidator = useRevalidator();
   const [confirming, setConfirming] = useState<PageData | null>(null);
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [dragging, setDragging] = useState<string[] | null>(null);
+  const [own, setOwn] = useState<{ ok: boolean; text: string } | null>(null);
+  const [showing, setShowing] = useState<"fetcher" | "own">("fetcher");
   const busy = fetcher.state !== "idle";
-  const published = pages.filter((p) => p.state === "published");
-  const archived = pages.filter((p) => p.state !== "published");
-  const send = (fields: Record<string, string>) => void fetcher.submit({ csrf: session.csrf, ...fields }, { method: "post" });
+  const send = (fields: Record<string, string>) => {
+    setShowing("fetcher");
+    void fetcher.submit({ csrf: session.csrf, ...fields }, { method: "post" });
+  };
+  const say = (ok: boolean, text: string) => {
+    setOwn({ ok, text });
+    setShowing("own");
+  };
 
   const searching = q !== null && q !== "";
+  // Where the person is: a search looks at every folder, otherwise one place, with its folders first.
+  const here = searching ? pages : pages.filter((p) => p.folderId === place);
+  const folderCards = searching ? [] : folders.filter((f) => f.parentId === place);
+  const published = here.filter((p) => p.state === "published");
+  const archived = here.filter((p) => p.state !== "published");
+  const path = pathTo(folders, place);
+
+  // What is ticked, and only what is still on the screen.
+  const onScreen = new Set([...here.map((p) => itemKey("page", p.id)), ...folderCards.map((f) => itemKey("folder", f.id))]);
+  const ticked = [...selected].filter((key) => onScreen.has(key));
+  const tick = (key: string, checked: boolean) =>
+    setSelected((now) => {
+      const next = new Set(now);
+      if (checked) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  /** What a drag of this card moves: all that are ticked if it is one of them, else only it. */
+  const movedBy = (key: string) => (ticked.includes(key) ? ticked : [key]);
+  const labelOf = (keys: string[]) => {
+    const first = keys[0] ?? "";
+    const id = first.slice(first.indexOf(":") + 1);
+    const name = first.startsWith("page:") ? pages.find((p) => p.id === id)?.title : folders.find((f) => f.id === id)?.name;
+    const one = `${first.startsWith("page:") ? "the page" : "the folder"} ${name ?? ""}`.trim();
+    return keys.length > 1 ? `${keys.length} items` : one;
+  };
+
+  async function move(keys: string[], to: string | null): Promise<Change> {
+    if (keys.length > MOVE_MAX) return { ok: false, code: "invalid_request", message: `Move at most ${MOVE_MAX} items at once.` };
+    const done = await moveItems(session.csrf, to, idsOf(keys, "page"), idsOf(keys, "folder"));
+    if (done.ok) {
+      setSelected(new Set());
+      say(true, `Moved ${labelOf(keys)} to ${pathLabel(folders, to)}.`);
+      await revalidator.revalidate();
+    }
+    return done;
+  }
+
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
+    // A finger that stays still for a moment picks a card up; one that moves first is scrolling.
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: folderKeyboardCoordinates }),
+  );
+  const words: Announcements = {
+    onDragStart: ({ active }) => `Picked up ${labelOf(movedBy(String(active.id)))}. Use the arrow keys to choose a folder, the space bar to drop it there, or escape to put it back.`,
+    onDragOver: ({ active, over }) => (over ? `${labelOf(movedBy(String(active.id)))} is over ${String(over.data.current?.label ?? "a folder")}.` : `${labelOf(movedBy(String(active.id)))} is not over a folder.`),
+    onDragEnd: ({ active, over }) => (over ? `Dropped ${labelOf(movedBy(String(active.id)))} on ${String(over.data.current?.label ?? "a folder")}.` : `${labelOf(movedBy(String(active.id)))} was put back where it was.`),
+    onDragCancel: ({ active }) => `Moving ${labelOf(movedBy(String(active.id)))} was cancelled. It is back where it was.`,
+  };
+  const onDragStart = (event: DragStartEvent) => setDragging(movedBy(String(event.active.id)));
+  async function onDragEnd(event: DragEndEvent) {
+    const moving = dragging;
+    setDragging(null);
+    const over = event.over === null ? null : String(event.over.id);
+    if (moving === null || over === null || !over.startsWith("into:")) return;
+    const done = await move(moving, over === "into:top" ? null : over.slice("into:".length));
+    // The card was never moved on the screen, so a refused drop leaves it where it was: the words say why.
+    if (!done.ok) say(false, refusedWords(done, MOVE_REFUSED));
+  }
+
+  // Nothing may be dropped on a folder that is being moved, or on one inside it.
+  const draggedFolders = dragging === null ? [] : idsOf(dragging, "folder");
+  const blocked = (id: string) => draggedFolders.some((moved) => isWithin(folders, id, moved));
+
   const grid = (list: PageData[], isPublished: boolean) =>
     list.length === 0 ? (
-      refused ? null : searching ? <NoMatch q={q} /> : <Empty published={isPublished} />
+      refused ? null : searching ? <NoMatch q={q} /> : folderCards.length > 0 ? <p className="text-sm text-muted-foreground">{isPublished ? "No published pages here." : "No archived pages here."}</p> : place !== null ? <EmptyFolder /> : <Empty published={isPublished} />
     ) : (
       <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {list.map((page) => (
@@ -139,6 +291,10 @@ export function Component() {
             key={page.id}
             page={page}
             busy={busy}
+            selected={ticked.includes(itemKey("page", page.id))}
+            where={searching ? { label: pathLabel(folders, page.folderId), to: page.folderId === null ? "/pages" : `/pages?folder=${page.folderId}` } : null}
+            onSelect={(p, checked) => tick(itemKey("page", p.id), checked)}
+            onMove={(p) => setDialog({ kind: "move", keys: [itemKey("page", p.id)], label: `“${p.title}”`, from: p.folderId })}
             onArchive={setConfirming}
             onRestore={(p) => send({ intent: "restore", artifactId: p.id, putBackId: String(p.putBackId) })}
           />
@@ -146,66 +302,214 @@ export function Component() {
       </div>
     );
 
+  const shownWords = showing === "own" ? own : fetcher.data ? { ok: fetcher.data.ok, text: fetcher.data.message } : null;
+
   return (
-    <Tabs defaultValue="published">
-      <div className="sky relative mb-6">
-        <div>
-          <h1 className="font-heading text-3xl font-bold tracking-tight">Pages</h1>
-          <p className="mt-1 text-sm text-muted-foreground">Everything your agents have published as you.</p>
+    <DndContext
+      id="pages"
+      sensors={sensors}
+      collisionDetection={detect}
+      accessibility={{
+        announcements: words,
+        screenReaderInstructions: { draggable: "To move this, press the space bar. Then use the arrow keys to choose a folder, press the space bar to drop it there, or escape to put it back." },
+      }}
+      onDragStart={onDragStart}
+      onDragEnd={(event) => void onDragEnd(event)}
+      onDragCancel={() => setDragging(null)}
+    >
+      <Tabs defaultValue="published">
+        <div className="sky relative mb-6">
+          <div>
+            <h1 className="font-heading text-3xl font-bold tracking-tight">Pages</h1>
+            <p className="mt-1 text-sm text-muted-foreground">Everything your agents have published as you.</p>
+          </div>
         </div>
-      </div>
 
-      <div className="mb-4 empty:hidden">
-        <Notices landing={landing} csrf={session.csrf} busy={busy} onDismiss={(provider) => send({ intent: "dismiss", provider })} />
-      </div>
-
-      {/* The search: a plain GET form to the same screen, so the text is in the address and the loader asks the server. */}
-      <Form method="get" role="search" className="mb-4 flex max-w-xl gap-2">
-        <label htmlFor="search" className="sr-only">Search your pages by title</label>
-        {/* Reset by the key when the address changes (Back, Clear), never by an effect. */}
-        <div className="relative flex-1" key={q ?? ""}>
-          <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-          <Input id="search" name="q" type="search" defaultValue={q ?? ""} placeholder="Search by title" autoComplete="off" className="pl-9 max-md:h-10" />
+        <div className="mb-4 empty:hidden">
+          <Notices landing={landing} csrf={session.csrf} busy={busy} onDismiss={(provider) => send({ intent: "dismiss", provider })} />
         </div>
-        <Button type="submit" variant="outline" className="max-md:h-10">Search</Button>
-        {searching && (
-          <Button asChild variant="ghost" className="max-md:h-10">
-            <Link to="/pages"><XIcon />Clear</Link>
-          </Button>
+
+        {/* The search: a plain GET form to the same screen, so the text is in the address and the loader asks the server. */}
+        <Form method="get" role="search" className="mb-4 flex max-w-xl gap-2">
+          <label htmlFor="search" className="sr-only">Search your pages by title</label>
+          {/* Reset by the key when the address changes (Back, Clear), never by an effect. */}
+          <div className="relative flex-1" key={q ?? ""}>
+            <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+            <Input id="search" name="q" type="search" defaultValue={q ?? ""} placeholder="Search by title" autoComplete="off" className="pl-9 max-md:h-10" />
+          </div>
+          {/* A search from inside a folder keeps the folder in the address, so Clear comes back to it. */}
+          {place !== null && <input type="hidden" name="folder" value={place} />}
+          <Button type="submit" variant="outline" className="max-md:h-10">Search</Button>
+          {searching && (
+            <Button asChild variant="ghost" className="max-md:h-10">
+              <Link to={place === null ? "/pages" : `/pages?folder=${place}`}><XIcon />Clear</Link>
+            </Button>
+          )}
+        </Form>
+        {refused && <p role="alert" className="mb-4 rounded-md border border-destructive px-4 py-2.5 text-sm text-destructive">Search for 1 to 100 characters of text. Nothing was searched.</p>}
+        {placeMissing && (
+          <p role="alert" className="mb-4 rounded-md border border-destructive px-4 py-2.5 text-sm text-destructive">
+            That folder is not among yours. <Link to="/pages" className="underline">Back to Pages</Link>
+          </p>
         )}
-      </Form>
-      {refused && <p role="alert" className="mb-4 rounded-md border border-destructive px-4 py-2.5 text-sm text-destructive">Search for 1 to 100 characters of text. Nothing was searched.</p>}
 
-      <TabsList className="mb-6 max-md:group-data-[orientation=horizontal]/tabs:h-12">
-        <TabsTrigger value="published">Published <span className="ml-1 text-muted-foreground">{published.length}</span></TabsTrigger>
-        <TabsTrigger value="archived">Archived <span className="ml-1 text-muted-foreground">{archived.length}</span></TabsTrigger>
-      </TabsList>
+        {searching && <p className="mb-4 text-sm text-muted-foreground">Searching every folder.</p>}
+        {!searching && place !== null && (
+          <nav aria-label="Folder path" className="mb-4">
+            <ol className="flex flex-wrap items-center gap-0.5 text-sm">
+              <Crumb id={null} name="Pages" blocked={false} first />
+              {path.map((folder, index) =>
+                index === path.length - 1 ? (
+                  <li key={folder.id} className="flex items-center gap-0.5">
+                    <ChevronRightIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+                    <span aria-current="page" className="px-2 py-1.5 font-medium">{folder.name}</span>
+                  </li>
+                ) : (
+                  <Crumb key={folder.id} id={folder.id} name={folder.name} blocked={blocked(folder.id)} first={false} />
+                ),
+              )}
+            </ol>
+          </nav>
+        )}
 
-      {fetcher.data && (
-        <p role={fetcher.data.ok ? "status" : "alert"} className={`mb-4 rounded-md border px-4 py-2.5 text-sm ${fetcher.data.ok ? "bg-muted/50" : "border-destructive text-destructive"}`}>
-          {fetcher.data.message}
-        </p>
-      )}
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <TabsList className="max-md:group-data-[orientation=horizontal]/tabs:h-12">
+            <TabsTrigger value="published">Published <span className="ml-1 text-muted-foreground">{published.length}</span></TabsTrigger>
+            <TabsTrigger value="archived">Archived <span className="ml-1 text-muted-foreground">{archived.length}</span></TabsTrigger>
+          </TabsList>
+          {!searching && (
+            <Button variant="outline" className="max-md:h-10" onClick={() => setDialog({ kind: "new" })}>
+              <FolderPlusIcon />New folder
+            </Button>
+          )}
+        </div>
 
-      <TabsContent value="published">{grid(published, true)}</TabsContent>
-      <TabsContent value="archived">{grid(archived, false)}</TabsContent>
+        {shownWords && (
+          <p role={shownWords.ok ? "status" : "alert"} className={`mb-4 rounded-md border px-4 py-2.5 text-sm ${shownWords.ok ? "bg-muted/50" : "border-destructive text-destructive"}`}>
+            {shownWords.text}
+          </p>
+        )}
 
-      <AlertDialog open={confirming !== null} onOpenChange={(open) => !open && setConfirming(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Archive this page?</AlertDialogTitle>
-            <AlertDialogDescription>
-              “{confirming?.title}” stops being visible at its link right away. Nothing is deleted: you can restore it from the Archived tab.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => confirming && send({ intent: "archive", artifactId: confirming.id })}>
-              Archive
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </Tabs>
+        {folderCards.length > 0 && (
+          <section aria-label="Folders" className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {folderCards.map((folder) => (
+              <FolderCard
+                key={folder.id}
+                folder={folder}
+                selected={ticked.includes(itemKey("folder", folder.id))}
+                blocked={blocked(folder.id)}
+                onSelect={(f, checked) => tick(itemKey("folder", f.id), checked)}
+                onRename={(f) => setDialog({ kind: "rename", folder: f })}
+                onMove={(f) => setDialog({ kind: "move", keys: [itemKey("folder", f.id)], label: `the folder “${f.name}”`, from: f.parentId })}
+                onDelete={(f) => setDialog({ kind: "delete", folder: f })}
+              />
+            ))}
+          </section>
+        )}
+
+        <TabsContent value="published">{grid(published, true)}</TabsContent>
+        <TabsContent value="archived">{grid(archived, false)}</TabsContent>
+
+        {ticked.length > 0 && (
+          <div role="region" aria-label="Selected items" className="sticky bottom-4 z-20 mt-6 flex flex-wrap items-center gap-2 rounded-xl border bg-card px-4 py-3 shadow-lg">
+            <p role="status" className="mr-auto text-sm font-medium">{ticked.length} selected</p>
+            <Button size="sm" className="max-md:h-10" onClick={() => setDialog({ kind: "move", keys: ticked, label: ticked.length === 1 ? labelOf(ticked) : `${ticked.length} items`, from: place })}>Move to…</Button>
+            <Button size="sm" variant="ghost" className="max-md:h-10" onClick={() => setSelected(new Set())}>Clear</Button>
+          </div>
+        )}
+
+        <AlertDialog open={confirming !== null} onOpenChange={(open) => !open && setConfirming(null)}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Archive this page?</AlertDialogTitle>
+              <AlertDialogDescription>
+                “{confirming?.title}” stops being visible at its link right away. Nothing is deleted: you can restore it from the Archived tab.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction variant="destructive" onClick={() => confirming && send({ intent: "archive", artifactId: confirming.id })}>
+                Archive
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+
+        {dialog?.kind === "new" && (
+          <NameDialog
+            title="New folder"
+            description={place === null ? "It is made at the top level of Pages." : `It is made inside “${pathLabel(folders, place)}”.`}
+            initial=""
+            action="Create folder"
+            run={async (name) => {
+              const done = await makeFolder(session.csrf, name, place);
+              if (done.ok) {
+                say(true, "The folder is made.");
+                await revalidator.revalidate();
+              }
+              return done;
+            }}
+            onClose={() => setDialog(null)}
+          />
+        )}
+        {dialog?.kind === "rename" && (
+          <NameDialog
+            title="Rename folder"
+            description="Pages in it stay where they are."
+            initial={dialog.folder.name}
+            action="Save name"
+            run={async (name) => {
+              const done = await renameFolder(session.csrf, dialog.folder.id, name);
+              if (done.ok) {
+                say(true, "The folder is renamed.");
+                await revalidator.revalidate();
+              }
+              return done;
+            }}
+            onClose={() => setDialog(null)}
+          />
+        )}
+        {dialog?.kind === "delete" && (
+          <DeleteFolderDialog
+            folder={dialog.folder}
+            folders={folders}
+            run={async () => {
+              const done = await deleteFolder(session.csrf, dialog.folder.id);
+              if (done.ok) {
+                say(true, `The folder is deleted. What was in it is now in ${pathLabel(folders, dialog.folder.parentId)}.`);
+                await revalidator.revalidate();
+              }
+              return done;
+            }}
+            onClose={() => setDialog(null)}
+          />
+        )}
+        {dialog?.kind === "move" && (
+          <MoveDialog label={dialog.label} folders={folders} folderIds={idsOf(dialog.keys, "folder")} from={dialog.from} run={(to) => move(dialog.keys, to)} onClose={() => setDialog(null)} />
+        )}
+      </Tabs>
+
+      <DragOverlay>
+        {dragging === null ? null : (
+          <div className="w-max max-w-[80vw] truncate rounded-md border bg-card px-3 py-2 text-sm font-medium shadow-lg">{labelOf(dragging)}</div>
+        )}
+      </DragOverlay>
+    </DndContext>
+  );
+}
+
+function EmptyFolder() {
+  return (
+    <Card className="border-dashed bg-transparent shadow-none">
+      <CardContent className="flex flex-col items-center gap-3 py-16 text-center">
+        <div className="grid size-12 place-items-center rounded-full bg-muted text-muted-foreground">
+          <FolderPlusIcon className="size-5" aria-hidden="true" />
+        </div>
+        <div>
+          <p className="font-medium">This folder is empty</p>
+          <p className="mt-1 max-w-sm text-sm text-muted-foreground">Drag pages here, or choose “Move to…” on a page or tick several.</p>
+        </div>
+      </CardContent>
+    </Card>
   );
 }

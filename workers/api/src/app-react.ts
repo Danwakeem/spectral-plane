@@ -8,16 +8,21 @@
 // Never reads `Authorization` for anything but to refuse a request that carries one. No CORS header, ever. Nothing is logged.
 import {
   checkOffer,
+  deleteMyFolder,
   dismissWayNotice,
+  listMyFolders,
   listMyAgents,
   listMyKeys,
   listMyPages,
   listMyWays,
+  makeMyFolder,
+  moveMyItems,
   PROVIDER_LABELS,
   putBackMyPage,
   readPagePicture,
   removePicture,
   removeWay,
+  renameMyFolder,
   revokeMyAgent,
   revokeMyKey,
   setDisplayName,
@@ -38,6 +43,8 @@ import { isUnambiguousJson } from "./strict-json";
 
 /** The bytes a JSON request may have (the same bound as a form of the app). */
 const MAX_JSON_BYTES = 2048;
+/** A move names up to 100 ids (T-0118): the one body that may be larger, and by a fixed amount. */
+const MAX_MOVE_BYTES = 8192;
 
 /** The policy of the shell, and only of the shell. `nonce` is fresh for every answer and admits `<style>` elements, never script. */
 export const shellPolicy = (nonce: string) =>
@@ -64,12 +71,14 @@ function errorAnswer(error: { code: string; message?: string }, words = false): 
       return refusal("unavailable", 503, said);
     case "too_large":
       return refusal("too_large", 400, said);
+    case "limit_reached":
+      return refusal("limit_reached", 429, said);
     case "not_found":
       return refusal("not_found", 404, said);
     case "taken_down_by_founder":
       return refusal("taken_down_by_founder", 409);
     case "conflict":
-      return refusal("conflict", 409);
+      return refusal("conflict", 409, said);
     case "unauthorized":
       return refusal("refused", 403);
     default:
@@ -131,19 +140,19 @@ async function asset(request: Request, env: Env, pathname: string): Promise<Resp
 }
 
 /** The JSON body of a POST of this app, or null: the exact origin, `application/json`, a size bound, one unambiguous object. */
-async function jsonBody(request: Request, env: Env): Promise<Record<string, unknown> | null> {
+async function jsonBody(request: Request, env: Env, maxBytes = MAX_JSON_BYTES): Promise<Record<string, unknown> | null> {
   if (request.headers.get("origin") !== new URL(env.APP_ORIGIN!).origin) return null;
   const site = request.headers.get("sec-fetch-site");
   if (site !== null && site !== "same-origin") return null;
   if ((request.headers.get("content-type") ?? "").trim().toLowerCase() !== "application/json") return null;
   const declared = request.headers.get("content-length");
-  if (declared !== null && Number(declared) > MAX_JSON_BYTES) return null;
+  if (declared !== null && Number(declared) > maxBytes) return null;
   const decoder = new TextDecoder();
   let text = "";
   let size = 0;
   for await (const chunk of request.body ?? []) {
     size += chunk.byteLength;
-    if (size > MAX_JSON_BYTES) return null;
+    if (size > maxBytes) return null;
     text += decoder.decode(chunk, { stream: true });
   }
   text += decoder.decode();
@@ -167,6 +176,7 @@ const pageOf = (page: MyPage) => ({
   openUrl: page.openUrl,
   putBackId: page.putBackId,
   openComments: page.openComments,
+  folderId: page.folderId,
 });
 
 /** The routes, and the one capability each calls. A route not here is an unknown address: this adapter does not answer it. */
@@ -176,6 +186,11 @@ const KNOWN = new Set([
   "GET /_api/pages",
   "POST /_api/pages/take-down",
   "POST /_api/pages/put-back",
+  "GET /_api/folders",
+  "POST /_api/folders/make",
+  "POST /_api/folders/rename",
+  "POST /_api/folders/delete",
+  "POST /_api/folders/move",
   "GET /_api/keys",
   "POST /_api/keys/revoke",
   "GET /_api/agents",
@@ -227,7 +242,7 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
   const post = request.method === "POST";
   let body: Record<string, unknown> = {};
   if (post) {
-    const parsed = await jsonBody(request, env);
+    const parsed = await jsonBody(request, env, route === "POST /_api/folders/move" ? MAX_MOVE_BYTES : MAX_JSON_BYTES);
     if (parsed === null) return refusal("refused", 403);
     body = parsed;
   }
@@ -270,6 +285,27 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
       const input = { token, csrf, artifactId: body.artifactId, takedownId: body.takedownId };
       const done: Result<unknown> = route === "POST /_api/pages/put-back" ? await putBackMyPage(input, context) : await takeDownMyPage(input, context);
       return done.ok ? jsonAnswer({ ok: true }) : errorAnswer(done.error);
+    }
+    // Folders (T-0118): the app's own. Each answer's words are the core's, fixed, and never carry the request's text.
+    case "GET /_api/folders": {
+      const listed = await listMyFolders({ token }, context);
+      return listed.ok ? jsonAnswer({ folders: listed.value.folders }) : errorAnswer(listed.error);
+    }
+    case "POST /_api/folders/make": {
+      const done = await makeMyFolder({ token, csrf, name: body.name, parentId: body.parentId }, context);
+      return done.ok ? jsonAnswer({ folder: done.value }) : errorAnswer(done.error, true);
+    }
+    case "POST /_api/folders/rename": {
+      const done = await renameMyFolder({ token, csrf, folderId: body.folderId, name: body.name }, context);
+      return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
+    }
+    case "POST /_api/folders/delete": {
+      const done = await deleteMyFolder({ token, csrf, folderId: body.folderId }, context);
+      return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
+    }
+    case "POST /_api/folders/move": {
+      const done = await moveMyItems({ token, csrf, pageIds: body.pageIds, folderIds: body.folderIds, to: body.to }, context);
+      return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
     }
     case "GET /_api/keys": {
       const listed = await listMyKeys({ token }, context);

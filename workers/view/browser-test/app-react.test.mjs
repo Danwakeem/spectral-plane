@@ -246,16 +246,19 @@ describe("the Pages screen", () => {
     await noViolations("archive and restore");
   });
 
-  it("shows a page removed by the founder key as removed, with no menu and no Restore", async () => {
+  it("shows a page removed by the founder key as removed, with no Archive and no Restore (T-0118: only Move to…, which changes nothing about it)", async () => {
     const down = await fetch(`${stack.api}/v1/artifacts/${marked.artifactId}/take-down`, { method: "POST", headers: bearer(FOUNDER_KEY), body: "{}" });
     expect(down.status).toBe(201);
     await page.reload();
     await page.getByRole("tab", { name: /Archived 1/ }).click();
     const removed = card(MARKUP);
     await see(removed.getByText("Removed by Spectral Plane"));
-    await count(removed.getByRole("button"), 0);
     await count(removed.getByRole("link"), 0);
+    await removed.getByRole("button", { name: /^Actions for/ }).click();
+    await see(page.getByRole("menuitem", { name: "Move to…" }));
     await count(page.getByRole("menuitem", { name: "Restore" }), 0);
+    await count(page.getByRole("menuitem", { name: "Archive" }), 0);
+    await page.keyboard.press("Escape");
   });
 
   it("changes nothing when another site asks for a take-down with the person's cookie", async () => {
