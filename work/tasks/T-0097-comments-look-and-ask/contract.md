@@ -1,7 +1,7 @@
 ---
 id: T-0097
 title: The comments view looks like the rest of the app, and "Ask the agent" names one comment and asks for action
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
