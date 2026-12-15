@@ -12,6 +12,7 @@ import {
   putBackArtifact,
   readArtifact,
   readState,
+  REVISE_ID_WORDS,
   SHARE_METADATA_EXAMPLE,
   STATE_PAGE_EXAMPLE,
   takeDownArtifact,
@@ -29,6 +30,14 @@ import { addImage, imageFetchEnabled } from "./images";
 import { changeState } from "./state";
 import { registerWait } from "./wait";
 import { MODEL_ONLY, PAGE_PREVIEW_URI, previewPage, showPage } from "./preview";
+import {
+  ADD_COMMENT_DESCRIPTION,
+  leaveComment,
+  LIST_COMMENTS_DESCRIPTION,
+  readComments,
+  resolveComment,
+  SET_COMMENT_RESOLVED_DESCRIPTION,
+} from "./comments";
 import PAGE_PREVIEW_HTML from "./page-preview.html";
 
 // The schema advertises types and required fields to clients but enforces neither:
@@ -141,7 +150,8 @@ function server(request: Request, env: Env, raw: Request, fetchByAddress: boolea
         "and must read the new version and redo your change. Give exactly one of html (the whole new document, " +
         "with the same share metadata publish_artifact requires) or fromVersion (restore that version; no html " +
         "needed). If you get no answer or an internal error, send exactly the same call again: it is saved once. " +
-        "live false means the link is revoked, so the version is saved but not shown.",
+        "live false means the link is revoked, so the version is saved but not shown." +
+        REVISE_ID_WORDS,
       inputSchema: advertised(
         {
           artifactId: "The id returned by get_artifact",
@@ -392,7 +402,66 @@ function server(request: Request, env: Env, raw: Request, fetchByAddress: boolea
   // The first name of add_image, for a client that learned it. Listed last; the same description and the same code.
   mcp.registerTool("add_preview_image", { ...imageTool, description: `The first name of add_image; the same. ${imageTool.description}` }, addPicture);
   registerPagePreview(mcp, request, env);
+  registerComments(mcp, request, env);
   return mcp;
+}
+
+/**
+ * Comments (R-0016, T-0095): three tools, each for the model and the chat interface alike, so that a person's note typed
+ * in the interface and an agent's reply are the same call. They reach comment rows on pages the caller may act on and
+ * nothing else; every other tool stays for the model alone.
+ */
+function registerComments(mcp: McpServer, request: Request, env: Env): void {
+  const BOTH = { ui: { visibility: ["model", "app"] } };
+  mcp.registerTool(
+    "list_comments",
+    {
+      _meta: BOTH,
+      description: LIST_COMMENTS_DESCRIPTION,
+      inputSchema: advertised(
+        {
+          artifactId: "The id returned by publish_artifact or get_artifact",
+          include: "\"open\" (the default) or \"all\", which adds the resolved threads",
+          afterSeq: { type: "integer", description: "Only the threads that changed after this comment change number" },
+        },
+        ["artifactId"],
+      ),
+    },
+    async (input) => toolResult(await readComments(input, request, env)),
+  );
+  mcp.registerTool(
+    "add_comment",
+    {
+      _meta: BOTH,
+      description: ADD_COMMENT_DESCRIPTION,
+      inputSchema: advertised(
+        {
+          artifactId: "The id returned by publish_artifact or get_artifact",
+          text: "The note: plain text, at most 4,000 characters",
+          version: { type: "integer", description: "For a new thread: the page's current version" },
+          threadId: "To reply: the threadId list_comments gave. Left out, this starts a new thread",
+          anchor: { description: "For a new thread: the part of the page it is about, or left out for the whole page" },
+        },
+        ["artifactId", "text"],
+      ),
+    },
+    async (input) => toolResult(await leaveComment(input, request, env)),
+  );
+  mcp.registerTool(
+    "set_comment_resolved",
+    {
+      _meta: BOTH,
+      description: SET_COMMENT_RESOLVED_DESCRIPTION,
+      inputSchema: advertised(
+        {
+          artifactId: "The id returned by publish_artifact or get_artifact",
+          threadId: "The threadId list_comments gave",
+          resolved: { description: "true to resolve the thread, false to reopen it" },
+        },
+      ),
+    },
+    async (input) => toolResult(await resolveComment(input, request, env)),
+  );
 }
 
 /** The page shown in the chat (R-0015, T-0092): two tools and the interface they point at. */

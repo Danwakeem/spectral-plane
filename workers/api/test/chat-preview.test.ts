@@ -62,7 +62,10 @@ describe("the tools and the interface (criterion 1)", () => {
     const byName = new Map<string, any>(result.tools.map((t: any) => [t.name, t]));
     expect(byName.get("show_page")._meta).toEqual({ ui: { resourceUri: URI, visibility: ["model", "app"] } });
     expect(byName.get("preview_page")._meta).toEqual({ ui: { visibility: ["app"] } });
-    const others = result.tools.filter((t: any) => t.name !== "show_page" && t.name !== "preview_page");
+    // The three comment tools (T-0095) are for both; every other tool is for the model alone.
+    const comments = ["list_comments", "add_comment", "set_comment_resolved"];
+    for (const name of comments) expect(byName.get(name)._meta, name).toEqual({ ui: { visibility: ["model", "app"] } });
+    const others = result.tools.filter((t: any) => t.name !== "show_page" && t.name !== "preview_page" && !comments.includes(t.name));
     expect(others).toHaveLength(18);
     for (const t of others) expect(t._meta, t.name).toEqual({ ui: { visibility: ["model"] } });
     // The two are listed whatever the flag says.

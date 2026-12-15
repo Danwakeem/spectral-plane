@@ -370,8 +370,20 @@ export interface ArtifactStore {
     artifactId: string,
     afterSeq: number | null,
   ): Promise<{ seq: number; slots: StoredSlot[]; changes: StoredChange[] }>;
-  /** The live (not revoked) account key with this fingerprint: its id and account. */
-  findAccountKey(fingerprint: string): Promise<{ keyId: string; accountId: string } | null>;
+  /**
+   * The page's current version, its newest comment change number (0 for none) and its threads by number, with their
+   * comments oldest first; with `afterSeq`, only the threads that had a change after it. Null if there is no such page.
+   */
+  readComments(artifactId: string, afterSeq: number | null): Promise<{ version: number; seq: number; threads: StoredCommentThread[] } | null>;
+  /**
+   * One comment write, in one transaction that checks everything again at write time (the core decided; the store
+   * does not trust it): the page exists, a link of it is not revoked and its account is not suspended; for a new thread,
+   * the page is at `version`; the limits. Nothing is written unless all hold. The storage the account's comments take
+   * is counted with its pages and pictures.
+   */
+  writeComment(write: CommentWrite): Promise<CommentOutcome>;
+  /** The live (not revoked) account key with this fingerprint: its id, its name (the one it was made with) and account. */
+  findAccountKey(fingerprint: string): Promise<{ keyId: string; accountId: string; name?: string } | null>;
   /** Whether the account exists and is not suspended: the rule `findAccountKey` applies to a key (R-0011 §3). */
   accountIsActive(accountId: string): Promise<boolean>;
   /** Makes the account and its first key, in one transaction. */
@@ -503,6 +515,76 @@ export interface ArtifactStore {
   /** Marks the notice of the account's identity of this provider (added by address) as dismissed. */
   dismissNotice(accountId: string, provider: string): Promise<void>;
 }
+
+/** One comment as stored (R-0016 §3). `label`, `via` and `viaName` are the credential's, never the person's. */
+export interface StoredComment {
+  commentId: string;
+  body: string;
+  label: string;
+  via: string;
+  viaName: string | null;
+  /** The page version when it was written. */
+  version: number;
+  createdAt: string;
+}
+
+export interface StoredCommentThread {
+  threadId: string;
+  number: number;
+  version: number;
+  /** JSON text, as stored (the core wrote it); null is the whole page. */
+  anchor: string | null;
+  resolved: boolean;
+  createdAt: string;
+  /** Oldest first. */
+  comments: StoredComment[];
+}
+
+/** What an account's comment write is counted against, inside the statement that writes (R-0016 §11). */
+export interface CommentGuard {
+  owner: string;
+  /** The start of the UTC day: comment writes at or after it count against the day. */
+  since: string;
+  /** The storage limit when the account has none of its own. */
+  maxBytes: number;
+  maxWrites: number;
+}
+
+export type CommentKind = "thread" | "reply" | "resolve" | "reopen";
+
+/** One comment write. `threadId` and `commentId` are new for a thread, `threadId` is the thread's for the others. */
+export interface CommentWrite {
+  artifactId: string;
+  kind: CommentKind;
+  threadId: string;
+  commentId: string;
+  /** The page version a new thread is written on: refused as `conflict` if the page has moved on. */
+  version: number;
+  anchor: string | null;
+  body: string;
+  label: string;
+  via: string;
+  viaName: string | null;
+  /** What the write adds to the account's storage. */
+  bytes: number;
+  at: string;
+  maxThreads: number;
+  maxComments: number;
+  /** Null for a caller that is not limited per account (a house key). */
+  guard: CommentGuard | null;
+}
+
+/**
+ * What a comment write did. `done` recorded it; `unchanged` found the thread already as a resolve or reopen asked and
+ * recorded nothing; `conflict` found the page at another version; `gone` found no such page or thread, or the page
+ * not shown (every link revoked, or its account suspended); `limit` found the limit named.
+ */
+export type CommentOutcome =
+  | { kind: "done"; threadId: string; number: number; commentId: string | null; seq: number }
+  | { kind: "unchanged"; seq: number }
+  | { kind: "conflict"; version: number }
+  | { kind: "gone" }
+  | { kind: "limit"; limit: "threads" | "comments" | "day" | "storage" };
 
 /** One way to sign in, as the Account page lists it. The name is the provider's, untrusted text. */
 export interface StoredWay {

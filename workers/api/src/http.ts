@@ -24,6 +24,7 @@ import { revise } from "./revise";
 import { addImage } from "./images";
 import { changeState } from "./state";
 import { previewPage } from "./preview";
+import { leaveComment, readComments, resolveComment } from "./comments";
 
 const STATUS: Record<ErrorCode, number> = {
   invalid_request: 400,
@@ -185,6 +186,35 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
     const fields = typeof body.input === "object" && body.input !== null ? body.input : {};
     if (stateRead) return respond(await readState({ ...fields, artifactId: stated }, ctx));
     return respond(await changeState({ ...fields, artifactId: stated }, ctx, env));
+  }
+
+  // Comments (R-0016): the same three capabilities as the MCP tools, behind the same flag. The address names the page and the
+  // thread; nothing in the body can name another.
+  const [, commented, thread, standing_] = /^\/v1\/artifacts\/([^/]+)\/comments(?:\/([^/]+)\/(resolve|reopen))?$/.exec(pathname) ?? [];
+  if (commented !== undefined) {
+    if (request.method === "GET" && thread === undefined) {
+      const { searchParams } = new URL(request.url);
+      const after = searchParams.get("afterSeq");
+      return respond(
+        await readComments(
+          {
+            artifactId: commented,
+            include: searchParams.get("include") ?? undefined,
+            // A query value is text; anything that is not a number is left for the core to refuse.
+            afterSeq: after === null ? undefined : /^[0-9]{1,9}$/.test(after) ? Number(after) : after,
+          },
+          request,
+          env,
+        ),
+      );
+    }
+    if (request.method === "POST") {
+      const body = await readInput(request);
+      if (!body) return tooLarge();
+      const fields = typeof body.input === "object" && body.input !== null ? body.input : {};
+      if (thread === undefined) return respondCreated(await leaveComment({ ...fields, artifactId: commented }, request, env));
+      return respond(await resolveComment({ artifactId: commented, threadId: thread, resolved: standing_ === "resolve" }, request, env));
+    }
   }
 
   // The page's html as the viewer would show it, for whoever may reach the page (the same answer as the MCP tool preview_page).
