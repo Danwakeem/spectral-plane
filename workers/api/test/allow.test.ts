@@ -354,7 +354,7 @@ describe("signed out: the hop, and the query kept for after sign-in", () => {
     const html = await response.text();
     expect(response.status).toBe(200);
     expect(html).toContain("<strong>client.example</strong>, which calls itself <strong>Claude Test</strong>");
-    expect(html).toContain('href="/auth/github">Sign in with GitHub</a>');
+    expect(html).toMatch(/href="\/auth\/github"><svg class="mark [^>]*>.*<\/svg>Continue with GitHub<\/a>/);
     expect(html).not.toContain('name="handle"');
     const [line] = response.headers.getSetCookie();
     expect(line).toMatch(/^__Host-authorize=[A-Za-z0-9_-]+; Max-Age=600; Path=\/; Secure; HttpOnly; SameSite=Lax$/);

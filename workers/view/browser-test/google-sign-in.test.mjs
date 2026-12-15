@@ -122,7 +122,7 @@ const signOut = async () => {
 describe("sign in with Google in a browser", () => {
   it("shows the Google button beside GitHub's, and signs a person who has only Google in, with the session in a hardened cookie", async () => {
     await page.goto(`${stack.app}/`);
-    expect(await page.getByRole("link", { name: "Sign in with GitHub" }).count()).toBe(1);
+    expect(await page.getByRole("link", { name: "Continue with GitHub" }).count()).toBe(1);
     await page.getByRole("link", { name: "Continue with Google" }).click();
     await page.waitForURL(`${stack.app}/pages`);
     expect(page.url()).toBe(`${stack.app}/pages`);
@@ -141,13 +141,15 @@ describe("sign in with Google in a browser", () => {
 
   it("puts a Google sign-in with the same verified Gmail address into the GitHub account, with the same pages", async () => {
     await page.goto(`${stack.app}/`);
-    await page.getByRole("link", { name: "Sign in with GitHub" }).click();
+    await page.getByRole("link", { name: "Continue with GitHub" }).click();
     await page.waitForURL(`${stack.app}/pages`);
     expect(await page.textContent("body")).toContain("gh-browser");
     await signOut();
     googleWho = { sub: "55002", name: "Gia Other Name", email: "Gia.Browser@Gmail.com" };
     await page.getByRole("link", { name: "Continue with Google" }).click();
-    await page.waitForURL(`${stack.app}/pages`);
+    // A join by address lands on the page that says so, once (R-0012 A5, T-0091).
+    await page.waitForURL(`${stack.app}/pages?joined=1`);
+    expect(await page.textContent("body")).toContain("Its verified address is the same as your GitHub sign-in, so this is the same account.");
     // The account's first name, GitHub's: it is the GitHub account.
     expect(await page.textContent("body")).toContain("gh-browser");
     const rows = await stack.query("SELECT provider, subject, added_how AS how FROM identities ORDER BY provider, subject");

@@ -204,12 +204,12 @@ describe("signing in with Google", () => {
     resetFlags();
     let home = await (await app("/")).text();
     expect(home).not.toContain("/auth/google");
-    expect(home).toContain("Sign in with GitHub");
+    expect(home).toContain("Continue with GitHub");
     expect((await app("/auth/google")).status).toBe(302);
     flags = new Set(["sign-in-google"]);
     resetFlags();
     home = await (await app("/")).text();
-    expect(home).toContain('<a class="button outline" href="/auth/google">');
+    expect(home).toContain('<a class="button google" href="/auth/google">');
     expect(home).toContain("Continue with Google");
     expect(home).toContain('href="/auth/github"');
   });
@@ -559,13 +559,13 @@ describe("the store re-checks the joining conditions when it writes (a change be
     await env.DB.prepare("INSERT INTO identities (provider, subject, account_id, display_name, created_at, email_hash, email_hosted) VALUES ('github','1','a-1','x','x','H',0), ('github','2','a-2','x','x','H',0)").run();
     const store = artifactStore(env);
     // Two accounts have the address now: no placement, even though the core asked for one.
-    expect(await store.signIn(person("new-1", "s1", "H", true, "a-1"))).toEqual({ accountId: "new-1" });
+    expect(await store.signIn(person("new-1", "s1", "H", true, "a-1"))).toEqual({ accountId: "new-1", joined: false });
     await env.DB.prepare("DELETE FROM identities WHERE account_id = 'a-2'").run();
     // One account, but nobody's mailbox host speaks (the new identity is not hosted, the matching one is not).
-    expect(await store.signIn(person("new-2", "s2", "H", false, "a-1"))).toEqual({ accountId: "new-2" });
+    expect(await store.signIn(person("new-2", "s2", "H", false, "a-1"))).toEqual({ accountId: "new-2", joined: false });
     // The two identities made above carry the address too; remove them so that one account has it.
     await env.DB.prepare("DELETE FROM identities WHERE provider = 'google'").run();
     // One account and the new identity is hosted: placed.
-    expect(await store.signIn(person("new-3", "s3", "H", true, "a-1"))).toEqual({ accountId: "a-1" });
+    expect(await store.signIn(person("new-3", "s3", "H", true, "a-1"))).toEqual({ accountId: "a-1", joined: true });
   });
 });

@@ -1,0 +1,46 @@
+
+== 1. Words inside a sentence, repeated later
+anchor: {"quote":"hiring is slow","prefix":" 4% in July. Costs fell. Risks: ","suffix":". Next steps: hire two engineers","position":53,"nth":0,"of":1}
+v2: a paragraph added before it
+  rule A (quote alone is enough) -> quote and both sides at 68
+  rule B (one side must match)  -> quote and both sides at 68
+v3: the same words added elsewhere, context kept
+  rule A (quote alone is enough) -> quote and one side at 69
+  rule B (one side must match)  -> quote and one side at 69
+v4: the quoted words rewritten (the change asked for)
+  rule A (quote alone is enough) -> quote alone at 112  <- WRONG PART
+  rule B (one side must match)  -> not attached (no side matches)
+v5: context on both sides changed, quote twice
+  rule A (quote alone is enough) -> quote alone, nearest of 2 at 58
+  rule B (one side must match)  -> not attached (no side matches)  <- FALSE ORPHAN
+v6: the whole sentence removed
+  rule A (quote alone is enough) -> quote alone at 85  <- WRONG PART
+  rule B (one side must match)  -> not attached (no side matches)
+
+== 2. Identical table rows (the reviewer's case), comment on row 3
+anchor: {"quote":"Owner: to be decided by the team lead","prefix":" to be decided by the team lead ","suffix":" Owner: to be decided by the tea","position":90,"nth":1,"of":3}
+150 characters inserted above the table
+  rule A (quote alone is enough) -> quote and both sides, nearest of 3 at 203  <- WRONG PART
+  rule B (one side must match)  -> quote and both sides, 2 of 3 equal at 241
+the commented row 3 deleted
+  rule A (quote alone is enough) -> quote and both sides, nearest of 2 at 90  <- WRONG PART
+  rule B (one side must match)  -> not attached (2 equal places, was 3)
+a sixth identical row added at the end
+  rule A (quote alone is enough) -> quote and both sides, nearest of 4 at 90
+  rule B (one side must match)  -> not attached (4 equal places, was 3)  <- FALSE ORPHAN
+
+== 3. A quote that is the whole text (stored without context, step 3)
+anchor: {"quote":"Ship it on Friday","prefix":"","suffix":"","position":0,"nth":0,"of":1}
+unchanged
+  rule A (quote alone is enough) -> quote alone, stored without context, only one at 0
+  rule B (one side must match)  -> quote alone, stored without context, only one at 0
+changed
+  rule A (quote alone is enough) -> not attached (quote gone)
+  rule B (one side must match)  -> not attached (quote gone)
+
+== 4. Emoji before the quote: context cut on whole code points
+prefix well formed: true; prefix length in code points: 21
+
+== Tally over these 10 revisions (made up to probe the rules, not a sample of real pages)
+rule A: right part 5, wrong part 4, rightly not attached 1, false orphan 0
+rule B: right part 4, wrong part 0, rightly not attached 4, false orphan 2

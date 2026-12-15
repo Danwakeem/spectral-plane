@@ -44,7 +44,7 @@ beforeAll(async () => {
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.goto(`${stack.app}/`);
-  await page.getByRole("link", { name: "Sign in with GitHub" }).click();
+  await page.getByRole("link", { name: "Continue with GitHub" }).click();
   await page.waitForURL(`${stack.app}/pages`);
   await page.goto(`${stack.app}/keys`);
   await page.getByLabel("Name").fill("designer");

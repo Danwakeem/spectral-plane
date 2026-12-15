@@ -420,7 +420,7 @@ export interface ArtifactStore {
     fingerprint: string;
     at: string;
     expiresAt: string;
-  }): Promise<{ accountId: string } | "suspended">;
+  }): Promise<{ accountId: string; joined: boolean } | "suspended">;
   /**
    * For the joining rule: null if (`provider`, `subject`) already is an identity; else one entry for each account that
    * has an identity with this `emailHash` (at most 3), saying whether one of those identities is `hosted`, whether the
@@ -431,7 +431,16 @@ export interface ArtifactStore {
     subject: string;
     emailHash: string;
     houseIdentity: { provider: string; subject: string } | null;
-  }): Promise<Array<{ accountId: string; hosted: boolean; hasProvider: boolean; house: boolean; joinOff: boolean }> | null>;
+  }): Promise<Array<{
+    accountId: string;
+    hosted: boolean;
+    hasProvider: boolean;
+    house: boolean;
+    joinOff: boolean;
+    suspended: boolean;
+    /** The providers of this account's identities that have this address. */
+    providers: string[];
+  }> | null>;
   /**
    * The signed-in person: null if there is no such session, it has ended, its account is suspended or it holds
    * no identity. `house` says whether the account holds the identity `houseIdentity` names, if one is given.
@@ -443,4 +452,77 @@ export interface ArtifactStore {
   ): Promise<{ accountId: string; name: string; house: boolean } | null>;
   /** Deletes the session. Deleting one that is gone is fine. */
   deleteSession(fingerprint: string): Promise<void>;
+
+  /** The ways to sign in the account has, oldest first, and whether it switched matching by address off. */
+  listWays(accountId: string, houseIdentity: { provider: string; subject: string } | null): Promise<{ ways: StoredWay[]; emailJoinOff: boolean }>;
+  /**
+   * The account that opens (`provider`, `subject`), or null. An account with a GitHub number and no identities row
+   * for it (made by the code before identities) still opens that GitHub identity (R-0012 task 1, C3).
+   */
+  identityOwner(provider: string, subject: string): Promise<string | null>;
+  /** What the rules of linking ask about one account; null if there is no such account. */
+  accountFacts(accountId: string, houseIdentity: { provider: string; subject: string } | null): Promise<AccountFacts | null>;
+  /**
+   * Adds one identity to the account `accountId`, or absorbs an empty account (R-0012 A6), in one transaction in which
+   * every condition is checked again at write time (the core decided; the store does not trust it):
+   * - `absorb` null: the identity is new, the account is not suspended and has no identity of this provider.
+   * - `absorb` set: `absorbed` has no page in any state and no key (a revoked one counts), is not suspended and does
+   *   not hold the house identity; `survivor` is not suspended; the survivor has no identity of a provider the absorbed
+   *   one has; (`provider`, `subject`) is held by the one of the two that is not `accountId`. Then the absorbed
+   *   account's identities move to the survivor, its sessions end, `accounts.github_id` moves with the GitHub
+   *   identity, and the absorbed row stays (`absorbed_into`). When `accountId` is the absorbed one, a session for the
+   *   survivor is stored under `session`.
+   * "refused" changed nothing.
+   */
+  addIdentity(change: {
+    accountId: string;
+    provider: string;
+    subject: string;
+    name: string;
+    emailHash: string | null;
+    emailHosted: boolean;
+    houseIdentity: { provider: string; subject: string } | null;
+    absorb: { survivor: string; absorbed: string } | null;
+    session: { fingerprint: string; expiresAt: string } | null;
+    at: string;
+  }): Promise<"added" | "absorbed" | "refused">;
+  /**
+   * Removes the account's identity of this provider, in one statement that checks again at write time: another identity
+   * remains, it is not the house identity, and the account exists. Ends every session of the account but `keepFingerprint`.
+   * Removing one that was added by address also switches matching off for good. Clears `accounts.github_id` with a
+   * GitHub identity. "last" and "house" and "none" (no such identity) changed nothing.
+   */
+  removeIdentity(change: {
+    accountId: string;
+    provider: string;
+    houseIdentity: { provider: string; subject: string } | null;
+    keepFingerprint: string;
+  }): Promise<"removed" | "last" | "house" | "none">;
+  /** Switches matching by address off (true) or on (false) for the account. */
+  setEmailJoinOff(accountId: string, off: boolean): Promise<void>;
+  /** Marks the notice of the account's identity of this provider (added by address) as dismissed. */
+  dismissNotice(accountId: string, provider: string): Promise<void>;
+}
+
+/** One way to sign in, as the Account page lists it. The name is the provider's, untrusted text. */
+export interface StoredWay {
+  provider: string;
+  name: string;
+  createdAt: string;
+  /** `first` (it made the account), `email` (added because its address matched), `link` (added by the person). */
+  how: string;
+  noticeDismissed: boolean;
+  /** This is the house identity. */
+  house: boolean;
+}
+
+/** What the rules of linking ask about an account. */
+export interface AccountFacts {
+  suspended: boolean;
+  absorbed: boolean;
+  /** Holds the house identity. */
+  house: boolean;
+  /** Has no page in any state and no key (revoked or not). Allowed agents are not here: they live in another store. */
+  empty: boolean;
+  providers: string[];
 }

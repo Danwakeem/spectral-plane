@@ -145,12 +145,12 @@ describe("the Allow page, in a browser", () => {
     await connect(auth);
     // From another site the page is reached by the hop, and says who asks and offers sign-in.
     await page.waitForURL(/\/authorize\?/);
-    await page.getByRole("link", { name: "Sign in with GitHub" }).waitFor();
+    await page.getByRole("link", { name: "Continue with GitHub" }).waitFor();
     expect(await page.textContent("main")).toContain("client.example");
     expect(await page.textContent("main")).toContain("Browser Test Agent");
     // The hop marks its own address and nothing else: the page was reached from another site, with no session cookie.
     expect(page.url()).toContain("_hop=1");
-    await page.getByRole("link", { name: "Sign in with GitHub" }).click();
+    await page.getByRole("link", { name: "Continue with GitHub" }).click();
     // The GitHub stand-in answers, the callback signs in, and the browser comes back to /authorize with the query kept.
     await page.getByRole("button", { name: "Allow" }).waitFor();
     expect(new URL(page.url()).pathname).toBe("/authorize");

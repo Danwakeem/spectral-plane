@@ -35,13 +35,15 @@ import { readBody } from "./context";
 import type { Env } from "./env";
 import { isGuestFlagEnabled, isOauthEnabled } from "./flags";
 import { google } from "./google";
+import { GITHUB_MARK, GOOGLE_G, icon, type IconName } from "./icons";
 import { agentGrants, authorizationServer } from "./oauth";
 import { providerFor, type SignInProvider } from "./providers";
 import { STYLE } from "./app-style";
+import { account, dismissRequest, finishAddWay, landingNotice, LINK, matchingRequest, noLink, removeRequest, startAdd, wayNotices } from "./account";
 import { artifactStore } from "./store";
 
-const SESSION = "__Host-session";
-const STATE = "__Host-oauth-state";
+export const SESSION = "__Host-session";
+export const STATE = "__Host-oauth-state";
 const STATE_SECONDS = 600;
 // The query of an /authorize request, kept in the browser while the person signs in (R-0011 §5 step 4).
 const AUTHORIZE = "__Host-authorize";
@@ -49,7 +51,7 @@ const AUTHORIZE_SECONDS = 600;
 /** The most bytes of a query kept; its encoded form then stays under 2 KB. A real agent's is about 600. */
 const MAX_AUTHORIZE_QUERY = 1500;
 /** Added to /authorize by the page that carries the session cookie across a cross-site hop; never given to the library. */
-const HOP = "_hop";
+export const HOP = "_hop";
 const MAX_FORM_BYTES = 2048;
 
 /** The paths that belong to /v1, /mcp and /healthz on every host, whatever the host. */
@@ -77,10 +79,10 @@ function respond(body: string, status: number, type: string, extra: Record<strin
 // A page with a form says so: under `Referrer-Policy: no-referrer` (the header on every answer) a browser sends
 // `Origin: null` with a form posted to the same origin, which the Origin check must refuse. This meta tag lowers the
 // policy for that page to `same-origin`: its form sends the exact origin, and nothing is ever sent to another site.
-const SAME_ORIGIN_POSTS = `<meta name="referrer" content="same-origin">`;
+export const SAME_ORIGIN_POSTS = `<meta name="referrer" content="same-origin">`;
 
 /** `wide` and `medium` are the signed-in pages (no card around the whole page); the default is one narrow card. */
-const html = (title: string, main: string, status = 200, cookies: string[] = [], head = "", layout: "narrow" | "medium" | "wide" = "narrow") =>
+export const html = (title: string, main: string, status = 200, cookies: string[] = [], head = "", layout: "narrow" | "medium" | "wide" = "narrow") =>
   respond(
     `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${head}` +
       `<title>${esc(title)}</title><link rel="stylesheet" href="/app.css"></head><body>\n<main${layout === "narrow" ? "" : ` class="${layout}"`}>\n${main}\n</main></body></html>\n`,
@@ -90,21 +92,21 @@ const html = (title: string, main: string, status = 200, cookies: string[] = [],
     cookies,
   );
 
-const redirect = (to: string, cookies: string[] = [], status = 303) => respond("", status, "text/plain; charset=utf-8", { Location: to }, cookies);
+export const redirect = (to: string, cookies: string[] = [], status = 303) => respond("", status, "text/plain; charset=utf-8", { Location: to }, cookies);
 
 // A cookie of this app: `__Host-` (so only this exact host can set or send it), Secure, HttpOnly, Path=/.
-const cookie = (name: string, value: string, seconds: number, sameSite: "Strict" | "Lax") =>
+export const cookie = (name: string, value: string, seconds: number, sameSite: "Strict" | "Lax") =>
   `${name}=${value}; Max-Age=${seconds}; Path=/; Secure; HttpOnly; SameSite=${sameSite}`;
-const sessionCookie = (token: string) => cookie(SESSION, token, SESSION_SECONDS, "Strict");
+export const sessionCookie = (token: string) => cookie(SESSION, token, SESSION_SECONDS, "Strict");
 const noSession = () => cookie(SESSION, "", 0, "Strict");
-const stateCookie = (state: string) => cookie(STATE, state, STATE_SECONDS, "Lax");
-const noState = () => cookie(STATE, "", 0, "Lax");
+export const stateCookie = (state: string) => cookie(STATE, state, STATE_SECONDS, "Lax");
+export const noState = () => cookie(STATE, "", 0, "Lax");
 // The authorize query is plain ASCII (a URL's own), kept as base64url so that no `;` or `,` of it reaches the header.
 const authorizeCookie = (query: string) => cookie(AUTHORIZE, btoa(query).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", ""), AUTHORIZE_SECONDS, "Lax");
 const noAuthorize = () => cookie(AUTHORIZE, "", 0, "Lax");
 
 /** The one cookie of this name, or null: a request with two is not trusted for either. */
-function cookieOf(request: Request, name: string): string | null {
+export function cookieOf(request: Request, name: string): string | null {
   const found: string[] = [];
   for (const part of (request.headers.get("cookie") ?? "").split(";")) {
     const at = part.indexOf("=");
@@ -117,14 +119,14 @@ function context(env: Env) {
   return { principal: null, store: artifactStore(env), now: new Date() };
 }
 
-async function sessionOf(request: Request, env: Env): Promise<Session | null> {
+export async function sessionOf(request: Request, env: Env): Promise<Session | null> {
   const token = cookieOf(request, SESSION);
   if (token === null) return null;
   const session = await readSession({ token }, context(env));
   return session.ok ? session.value : null;
 }
 
-const randomHex = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
+export const randomHex = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
 
 const SIGN_IN_NOTES: Record<string, string> = {
   failed: "Sign-in did not complete. Nothing was changed. Please try again.",
@@ -133,24 +135,22 @@ const SIGN_IN_NOTES: Record<string, string> = {
   "unreachable-google": "Google did not answer. Please try again in a moment.",
 };
 
-// The Google button (R-0012 §6, T-0089): Google's own "G" in its own colors, unaltered, and its wording. It shows only
-// while the flag sign-in-google is on and the provider is set up; the route answers either way. No script, no style.
-const GOOGLE_G =
-  '<svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true" focusable="false"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
+// The Google button (R-0012 §6, T-0089, T-0090): Google's own "G" (icons.ts) and its wording. It shows only while the flag
+// sign-in-google is on and the provider is set up; the route answers either way. No script, no style.
 async function googleButton(env: Env): Promise<string> {
   if (!google.ready(env) || !(await isGuestFlagEnabled(env, "sign-in-google"))) return "";
-  return `<a class="button outline" href="/auth/google">${GOOGLE_G} Continue with Google</a>`;
+  return `<a class="button google" href="/auth/google">${GOOGLE_G}Continue with Google</a>`;
 }
 
 /** The sign-in buttons, one under the other and equally wide (a `.list` stretches them): GitHub's, then Google's if it is on. */
 async function signInButtons(env: Env): Promise<string> {
-  return `<div class="list">\n<a class="button" href="/auth/github">Sign in with GitHub</a>\n${await googleButton(env)}</div>`;
+  return `<div class="list">\n<a class="button" href="/auth/github">${GITHUB_MARK}Continue with GitHub</a>\n${await googleButton(env)}</div>`;
 }
 
 async function home(request: Request, env: Env): Promise<Response> {
   const note = new URL(request.url).searchParams.get("signin");
   // Only these words, from a fixed table: nothing in the address is ever put in the page.
-  const message = note !== null && Object.hasOwn(SIGN_IN_NOTES, note) ? `<p class="error">${esc(SIGN_IN_NOTES[note]!)}</p>\n` : "";
+  const message = note !== null && Object.hasOwn(SIGN_IN_NOTES, note) ? `${alert("error", esc(SIGN_IN_NOTES[note]!))}\n` : "";
   return html(
     "Spectral Plane",
     `<h1>Spectral Plane</h1>
@@ -169,29 +169,32 @@ const RESULTS: Record<string, { text: string; error: boolean }> = {
   refused: { text: "Nothing was changed: that page is not among yours.", error: true },
 };
 
-const when = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+/** An alert: its icon says what kind it is, its words come from the caller (escaped there or fixed in code). */
+export const alert = (kind: "ok" | "error", inner: string) => `<p class="${kind}">${icon(kind === "ok" ? "circle-check" : "circle-alert")}${inner}</p>`;
+
+export const when = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 
 function pageRow(page: MyPage, session: Session): string {
   // The look of a button is chosen here, never from data: Open and Put back are safe (outline), Take down is the
   // destructive one and so is never the more prominent of the two (DESIGN.md, "Buttons").
-  const form = (action: string, label: string, variant: string, extra = "") =>
+  const form = (action: string, label: string, variant: string, extra: string, glyph: IconName) =>
     `<form method="post" action="${action}">` +
     `<input type="hidden" name="csrf" value="${esc(session.csrf)}">` +
     `<input type="hidden" name="artifactId" value="${esc(page.artifactId)}">${extra}` +
-    `<button type="submit" class="${variant} sm">${label}</button></form>`;
+    `<button type="submit" class="${variant} sm">${icon(glyph)}${label}</button></form>`;
   let status: string;
   let actions: string;
   if (page.shown) {
     status = `<span class="badge">Shown</span>`;
     actions =
-      (page.openUrl !== null ? `<a class="button outline sm" href="${esc(page.openUrl)}" rel="noreferrer">Open</a>` : "") +
-      form("/pages/take-down", "Take down", "destructive-outline");
+      (page.openUrl !== null ? `<a class="button outline sm" href="${esc(page.openUrl)}" rel="noreferrer">${icon("external-link")}Open</a>` : "") +
+      form("/pages/take-down", "Take down", "destructive-outline", "", "eye-off");
   } else if (page.takenDownByFounder) {
     status = `<span class="badge destructive">Taken down by the person who runs the service</span>`;
     actions = "";
   } else {
     status = `<span class="badge secondary">Taken down</span>`;
-    actions = page.putBackId !== null ? form("/pages/put-back", "Put back", "outline", `<input type="hidden" name="takedownId" value="${page.putBackId}">`) : "";
+    actions = page.putBackId !== null ? form("/pages/put-back", "Put back", "outline", `<input type="hidden" name="takedownId" value="${page.putBackId}">`, "undo-2") : "";
   }
   const note = page.shown && page.openUrl === null ? `<p class="note">The link to this page was not kept, so it cannot be opened from here.</p>` : "";
   return `<div class="page card">
@@ -203,12 +206,12 @@ ${note}</div>
 }
 
 /** The header of the signed-in pages: the service, the two places to go (the current one marked), who is signed in, and Sign out. */
-function top(session: Session, current: "pages" | "keys"): string {
-  const link = (id: "pages" | "keys", href: string, label: string) => `<a href="${href}"${current === id ? ` aria-current="page"` : ""}>${label}</a>`;
+export function top(session: Session, current: "pages" | "keys" | "account"): string {
+  const link = (id: "pages" | "keys" | "account", href: string, label: string) => `<a href="${href}"${current === id ? ` aria-current="page"` : ""}>${label}</a>`;
   return `<div class="top">
-<nav><strong class="brand">Spectral Plane</strong> ${link("pages", "/pages", "Your pages")} ${link("keys", "/keys", "Keys")}</nav>
+<nav><strong class="brand">Spectral Plane</strong> ${link("pages", "/pages", "Your pages")} ${link("keys", "/keys", "Keys")} ${link("account", "/account", "Account")}</nav>
 <div class="who note"><span>Signed in as <strong>${esc(session.name)}</strong></span>
-<form method="post" action="/auth/sign-out"><input type="hidden" name="csrf" value="${esc(session.csrf)}"><button type="submit" class="ghost sm">Sign out</button></form></div>
+<form method="post" action="/auth/sign-out"><input type="hidden" name="csrf" value="${esc(session.csrf)}"><button type="submit" class="ghost sm">${icon("log-out")}Sign out</button></form></div>
 </div>`;
 }
 
@@ -219,16 +222,16 @@ async function pages(request: Request, session: Session, token: string, env: Env
   const listed = await listMyPages({ token, before: query.get("before") ?? undefined }, personContext(env));
   const rows = listed.ok ? listed.value : { pages: [], next: null };
   const body = !listed.ok
-    ? `<p class="error">That list address is not valid. <a href="/pages">Back to the newest pages</a></p>`
+    ? alert("error", `That list address is not valid. <a href="/pages">Back to the newest pages</a>`)
     : rows.pages.length === 0
-      ? `<div class="panel"><p>Connect an agent to publish your first page.</p>\n<p><a class="button" href="/keys">Make a key</a></p></div>`
+      ? `<div class="panel empty">${icon("bot")}<p>Connect an agent to publish your first page.</p>\n<p><a class="button" href="/keys">${icon("key-round")}Make a key</a></p></div>`
       : `<div class="grid">\n${rows.pages.map((page) => pageRow(page, session)).join("\n")}\n</div>`;
   const older = rows.next !== null ? `<p class="more"><a class="button outline" href="/pages?before=${esc(rows.next)}">Older</a></p>` : "";
   return html(
     "Your pages",
     `${top(session, "pages")}
 <h1>Your pages</h1>
-${result ? `<p class="${result.error ? "error" : "ok"}">${esc(result.text)}</p>\n` : ""}${body}
+${result ? `${alert(result.error ? "error" : "ok", esc(result.text))}\n` : ""}${query.has("joined") || query.has("offer") ? await landingNotice(token, session, env, query) : await wayNotices(token, session, env)}${body}
 ${older}`,
     200,
     [],
@@ -248,7 +251,7 @@ const KEY_RESULTS: Record<string, { text: string; error: boolean }> = {
 function keyRow(key: MyKey, session: Session): string {
   const action = key.inUse
     ? `<div class="actions"><form method="post" action="/keys/revoke"><input type="hidden" name="csrf" value="${esc(session.csrf)}">` +
-      `<input type="hidden" name="keyId" value="${esc(key.keyId)}"><button type="submit" class="destructive sm">Revoke</button></form></div>`
+      `<input type="hidden" name="keyId" value="${esc(key.keyId)}"><button type="submit" class="destructive sm">${icon("ban")}Revoke</button></form></div>`
     : "";
   return `<div class="key">
 <div class="grow"><p class="name"><strong>${esc(key.name)}</strong> <span class="badge${key.inUse ? "" : " secondary"}">${key.inUse ? "In use" : "Revoked"}</span></p>
@@ -260,7 +263,7 @@ const makeForm = (session: Session) =>
   `<form method="post" action="/keys" class="make">
 <input type="hidden" name="csrf" value="${esc(session.csrf)}">
 <label>Name <input type="text" name="name" maxlength="64" required placeholder="laptop"></label>
-<button type="submit">Make a key</button>
+<button type="submit">${icon("key-round")}Make a key</button>
 </form>`;
 
 // What /keys says after an agent is revoked (only with the flag on): fixed words, chosen by a fixed key.
@@ -275,7 +278,7 @@ function agentRow(agent: MyAgent, session: Session): string {
 <div class="grow"><p class="name"><strong>${esc(agent.name)}</strong> <span class="badge outline">Allowed</span></p>
 <p class="note">Allowed ${when(agent.allowedAt)}.</p></div>
 <div class="actions"><form method="post" action="/keys/agents/revoke"><input type="hidden" name="csrf" value="${esc(session.csrf)}">` +
-    `<input type="hidden" name="agentId" value="${esc(agent.agentId)}"><button type="submit" class="destructive sm">Revoke</button></form></div></div>`;
+    `<input type="hidden" name="agentId" value="${esc(agent.agentId)}"><button type="submit" class="destructive sm">${icon("ban")}Revoke</button></form></div></div>`;
 }
 
 /** The section "Agents you allowed": only while the flag is on. A KV that does not answer costs this section only. */
@@ -283,14 +286,14 @@ async function agentsSection(token: string, session: Session, env: Env, done: st
   const result = done !== null && Object.hasOwn(AGENT_RESULTS, done) ? AGENT_RESULTS[done]! : null;
   const listed = await listMyAgents({ token }, { ...personContext(env), grants: agentGrants(env) });
   const body = !listed.ok
-    ? `<p class="error">The agents you allowed could not be loaded just now. Your keys above are not affected. Please try again in a moment.</p>`
+    ? alert("error", "The agents you allowed could not be loaded just now. Your keys above are not affected. Please try again in a moment.")
     : listed.value.agents.length === 0
-      ? `<p class="note">You have not allowed an agent yet.</p>`
+      ? `<p class="note">${icon("bot")}You have not allowed an agent yet.</p>`
       : `<div class="list">\n${listed.value.agents.map((agent) => agentRow(agent, session)).join("\n")}\n</div>`;
   return `
 <h2>Agents you allowed</h2>
 <p>An agent you allow can publish, read, change and take down your pages, until you revoke it or it goes unused for 30 days. A revoked agent can keep working for up to about a minute.</p>
-${result ? `<p class="${result.error ? "error" : "ok"}">${esc(result.text)}</p>\n` : ""}${body}`;
+${result ? `${alert(result.error ? "error" : "ok", esc(result.text))}\n` : ""}${body}`;
 }
 
 async function keys(request: Request, session: Session, token: string, env: Env): Promise<Response> {
@@ -307,11 +310,11 @@ async function keys(request: Request, session: Session, token: string, env: Env)
     `${top(session, "keys")}
 <h1>${heading}</h1>
 <p>A key lets an agent publish pages as you. Make one for each agent, and revoke it when you stop using that agent. You may have ${mine.max} in use at once.</p>
-${result ? `<p class="${result.error ? "error" : "ok"}">${esc(result.text)}</p>\n` : ""}${
+${result ? `${alert(result.error ? "error" : "ok", esc(result.text))}\n` : ""}${await wayNotices(token, session, env)}${
       full ? `<p class="note">You have ${mine.max} keys in use, the most allowed. Revoke one to make another.</p>` : `<div class="panel">${makeForm(session)}</div>`
     }
 <h2>Keys</h2>
-${mine.keys.length === 0 ? `<p class="note">You have not made a key yet.</p>` : `<div class="list">\n${mine.keys.map((key) => keyRow(key, session)).join("\n")}\n</div>`}${agents ?? ""}`,
+${mine.keys.length === 0 ? `<p class="note">${icon("key-round")}You have not made a key yet.</p>` : `<div class="list">\n${mine.keys.map((key) => keyRow(key, session)).join("\n")}\n</div>`}${agents ?? ""}`,
     200,
     [],
     SAME_ORIGIN_POSTS,
@@ -329,7 +332,7 @@ function shownKey(name: string, key: string, session: Session, env: Env): Respon
     "Your new key",
     `${top(session, "keys")}
 <h1>Your new key</h1>
-<p class="ok">Key <strong>${esc(name)}</strong> is made. Copy it now: it is shown this once and cannot be shown again. Do not reload this page.</p>
+${alert("ok", `Key <strong>${esc(name)}</strong> is made. Copy it now: it is shown this once and cannot be shown again. Do not reload this page.`)}
 <pre>${esc(key)}</pre>
 <h2>Connect Claude Code</h2>
 <p>Run this once in your terminal:</p>
@@ -349,12 +352,12 @@ function shownKey(name: string, key: string, session: Session, env: Env): Respon
   );
 }
 
-function personContext(env: Env): PersonContext {
+export function personContext(env: Env): PersonContext {
   return { store: artifactStore(env), now: new Date(), viewBase: new URL(env.VIEW_BASE), houseGithubId: env.HOUSE_GITHUB_ID };
 }
 
 /** A form post of this app: the exact origin, a form body, a size bound. Null if any is wrong. */
-async function formOf(request: Request, env: Env): Promise<URLSearchParams | null> {
+export async function formOf(request: Request, env: Env): Promise<URLSearchParams | null> {
   if (request.headers.get("origin") !== new URL(env.APP_ORIGIN!).origin) return null;
   if (!(request.headers.get("content-type") ?? "").toLowerCase().startsWith("application/x-www-form-urlencoded")) return null;
   const body = await readBody(request);
@@ -377,7 +380,7 @@ async function changePage(request: Request, env: Env, putBack: boolean): Promise
   return redirect("/pages?done=refused");
 }
 
-const refusedPage = () => html("Refused", "<h1>Refused</h1>\n<p>That request was not accepted. Nothing was changed.</p>", 403);
+export const refusedPage = () => html("Refused", "<h1>Refused</h1>\n<p>That request was not accepted. Nothing was changed.</p>", 403);
 
 async function makeKey(request: Request, env: Env): Promise<Response> {
   const form = await formOf(request, env);
@@ -415,20 +418,24 @@ async function revokeAgent(request: Request, env: Env): Promise<Response> {
   return redirect(result.error.code === "unavailable" ? "/keys?done=agent-failed" : "/keys?done=agent-refused");
 }
 
-const notSetUp = () => html("Sign-in is not set up", "<h1>Sign-in is not set up</h1>\n<p>Sign-in is not set up on this service yet.</p>", 503);
+export const notSetUp = () => html("Sign-in is not set up", "<h1>Sign-in is not set up</h1>\n<p>Sign-in is not set up on this service yet.</p>", 503);
 const notFound = () => html("Not found", "<h1>Not found</h1>\n<p>There is nothing at this address.</p>", 404);
 
 /** The nonce of a sign-in: derived from the state cookie's value, so that it is bound to this browser and needs no cookie of its own. */
-const nonceOf = (state: string) => sha256Hex(`nonce:${state}`);
+export const nonceOf = (state: string) => sha256Hex(`nonce:${state}`);
 
-async function startSignIn(env: Env, provider: SignInProvider): Promise<Response> {
+async function startSignIn(request: Request, env: Env, provider: SignInProvider): Promise<Response> {
   if (!provider.ready(env)) return notSetUp();
   const state = randomHex();
-  return redirect(provider.authorizeUrl(env, { state, nonce: await nonceOf(state) }).toString(), [stateCookie(state)], 302);
+  // A plain sign-in ends any half-made attempt to add a way (T-0091): its binding must not turn this one into one.
+  return redirect(provider.authorizeUrl(env, { state, nonce: await nonceOf(state) }).toString(), [stateCookie(state), ...(cookieOf(request, LINK) !== null ? [noLink()] : [])], 302);
 }
 
 async function finishSignIn(request: Request, env: Env, provider: SignInProvider): Promise<Response> {
   if (!provider.ready(env)) return notSetUp();
+  // The browser began an attempt to add a way to a signed-in account: the binding cookie says so (Account, T-0091).
+  // Without it this is a plain sign-in, which adds no identity to any account.
+  if (cookieOf(request, LINK) !== null) return finishAddWay(request, env, provider);
   const query = new URL(request.url).searchParams;
   const sent = cookieOf(request, STATE);
   const given = query.get("state");
@@ -454,7 +461,9 @@ async function finishSignIn(request: Request, env: Env, provider: SignInProvider
   // An agent that began signing in (R-0011 §5 step 4) is handed back to /authorize instead, with the query it kept;
   // /authorize checks it again from the start. With no such cookie this is exactly the page above.
   const resuming = cookieOf(request, AUTHORIZE) !== null && (await isOauthEnabled(env));
-  const target = resuming ? (resumeTarget(request) ?? "/pages") : "/pages";
+  // A5: after a join by address, the page landed on says so once; after rule 4, it offers to make the two accounts one.
+  const landing = signedIn.value.joined ? "/pages?joined=1" : signedIn.value.offer !== null ? `/pages?offer=${signedIn.value.offer}` : "/pages";
+  const target = resuming ? (resumeTarget(request) ?? landing) : landing;
   return html(
     "Signing you in",
     `<h1>Signed in</h1>\n<p><a class="button" href="${esc(target)}">Continue</a></p>`,
@@ -506,7 +515,7 @@ const cut = (value: string, max: number) => (value.length > max ? `${value.slice
 
 /** The error page of /authorize: our own words, and nothing from the request but what the library calls wire-safe. */
 const authorizeError = (note: string, status = 400, cookies: string[] = []) =>
-  html("This cannot be allowed", `<h1>This cannot be allowed</h1>\n<p class="error">${esc(note)}</p>\n<p class="note">Nothing was changed. Start again from your agent.</p>`, status, cookies);
+  html("This cannot be allowed", `<h1>This cannot be allowed</h1>\n${alert("error", esc(note))}\n<p class="note">Nothing was changed. Start again from your agent.</p>`, status, cookies);
 
 /**
  * An error of the library's helpers: always our page, never a redirect. Anyone can publish a client document that
@@ -528,7 +537,7 @@ function whoAsks(details: ConsentDescription): string {
 }
 
 /** The page that carries the session cookie across a cross-site hop: no script, one refresh to the same request. */
-function hopPage(url: URL): Response {
+export function hopPage(url: URL): Response {
   const next = new URL(url);
   next.searchParams.set(HOP, "1");
   const to = esc(next.pathname + next.search);
@@ -567,7 +576,7 @@ async function authorize(request: Request, env: Env): Promise<Response> {
   }
   const consent = await api.beginConsent(authRequest);
   const loopback = details.redirectIsLoopback
-    ? `<p class="error"><strong>This sends access to a program on your computer.</strong> Continue only if you just started connecting from it.</p>\n`
+    ? `${alert("error", "<strong>This sends access to a program on your computer.</strong> Continue only if you just started connecting from it.")}\n`
     : "";
   const page = html(
     "Allow an agent?",
@@ -667,7 +676,7 @@ export async function handleApp(request: Request, env: Env): Promise<Response> {
     if (route === "GET /") return (await sessionOf(request, env)) ? redirect("/pages") : await home(request, env);
     const auth = /^GET \/auth\/([a-z]+)(\/callback)?$/.exec(route);
     const provider = auth ? providerFor(auth[1]!) : undefined;
-    if (auth && provider) return auth[2] ? await finishSignIn(request, env, provider) : await startSignIn(env, provider);
+    if (auth && provider) return auth[2] ? await finishSignIn(request, env, provider) : await startSignIn(request, env, provider);
     if (route === "GET /pages") {
       const session = await sessionOf(request, env);
       return session ? await pages(request, session, cookieOf(request, SESSION)!, env) : redirect("/");
@@ -676,6 +685,15 @@ export async function handleApp(request: Request, env: Env): Promise<Response> {
       const session = await sessionOf(request, env);
       return session ? await keys(request, session, cookieOf(request, SESSION)!, env) : redirect("/");
     }
+    if (route === "GET /account") {
+      const session = await sessionOf(request, env);
+      return session ? await account(request, session, cookieOf(request, SESSION)!, env) : redirect("/");
+    }
+    const adding = /^POST \/account\/add\/([a-z]+)$/.exec(route);
+    if (adding && providerFor(adding[1]!)) return await startAdd(request, env, providerFor(adding[1]!)!);
+    if (route === "POST /account/remove") return await removeRequest(request, env);
+    if (route === "POST /account/matching") return await matchingRequest(request, env);
+    if (route === "POST /account/dismiss") return await dismissRequest(request, env);
     if (route === "POST /keys") return await makeKey(request, env);
     if (route === "POST /keys/revoke") return await revokeKey(request, env);
     // R-0011: revoking an allowed agent exists only while the flag is on; off, this is an unknown route.
