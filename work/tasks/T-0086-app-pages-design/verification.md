@@ -2,7 +2,7 @@
 task: T-0086
 reviewer: reviewer
 model: claude-opus-5-5
-reviewed_head: 164c88b632e6cb613d55df6731144a8eafaa2f34
+reviewed_head: 9680aaf810f9af6648543b4e8dae647f89beec20
 verdict: pass-with-notes
 ---
 
@@ -60,3 +60,7 @@ None.
 - Production: the post-deploy smoke and the founder's look at live pages (after merge).
 - The "link not kept" note and multi-version cards in a browser (covered by workers tests only).
 - Real mobile Safari/Firefox rendering; only Chromium.
+
+## Re-check at 9680aaf
+
+`git diff 164c88b..9680aaf` changes only: `ready()`'s deadline in `workers/view/browser-test/stack.mjs` (30 s to 55 s), an "After review" note in result.md, this file, and `status: done` in the contract. No product code, test assertion or other file changed. The longer wait hides no failure: `ready()` still throws `not ready` with the stack's log at its deadline, and every file that calls `startStack` keeps its 120 s `beforeAll` timeout, so a stack that never starts still fails (in the worst case, both waits at about 55 to 65 s each, by the hook timeout instead of the `not ready` message, so the log may not be printed). Verdict unchanged: pass-with-notes.
