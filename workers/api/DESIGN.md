@@ -1,6 +1,6 @@
 # Design guideline of app.speck.page
 
-The pages of `app.ts` (home, sign-in, Your pages, Keys and agents, Account, the key shown once, the Allow page, the hop and message pages) share one look: the visual language of shadcn/ui's default neutral theme, written as plain CSS in `src/app-style.ts` and served at `/app.css` (T-0086). This is the app's guideline; the default look for published pages (`@speck/look`, R-0013) is a different, frozen thing and is not used here.
+The pages of `app.ts` (home, sign-in, the question "Is this your account?" (T-0094), Your pages, Keys and agents, Account, the key shown once, the Allow page, the hop and message pages) share one look: the visual language of shadcn/ui's default neutral theme, written as plain CSS in `src/app-style.ts` and served at `/app.css` (T-0086). This is the app's guideline; the default look for published pages (`@speck/look`, R-0013) is a different, frozen thing and is not used here.
 
 ## Rules that do not bend
 

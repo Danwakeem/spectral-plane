@@ -2,8 +2,9 @@
 // are stand-ins on another site from the app (127.0.0.1 and localhost). Google signs its ID tokens with a key made here
 // and publishes it. The flags sign-in-google and sign-in-email-join are on (fixtures/google-api-entry.mjs). The journey:
 // a person who has only Google; a person who signs in with GitHub (verified Gmail address) and then with Google, and
-// lands in the same account, with the same pages.
+// is asked whether it is them and, on Yes, lands in the same account with the same pages (No: a separate one).
 import { generateKeyPairSync, sign } from "node:crypto";
+import { mkdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -113,6 +114,11 @@ afterAll(async () => {
   await stack?.stop();
 });
 
+const counts = async () => ({
+  accounts: (await stack.query("SELECT COUNT(*) AS n FROM accounts"))[0].n,
+  identities: (await stack.query("SELECT COUNT(*) AS n FROM identities"))[0].n,
+  sessions: (await stack.query("SELECT COUNT(*) AS n FROM sessions"))[0].n,
+});
 const signOut = async () => {
   await page.goto(`${stack.app}/pages`);
   await page.getByRole("button", { name: "Sign out" }).click();
@@ -139,17 +145,27 @@ describe("sign in with Google in a browser", () => {
     await signOut();
   });
 
-  it("puts a Google sign-in with the same verified Gmail address into the GitHub account, with the same pages", async () => {
+  it("asks before putting a Google sign-in with the same verified Gmail address into the GitHub account, and Yes does", async () => {
     await page.goto(`${stack.app}/`);
     await page.getByRole("link", { name: "Continue with GitHub" }).click();
     await page.waitForURL(`${stack.app}/pages`);
     expect(await page.textContent("body")).toContain("gh-browser");
     await signOut();
     googleWho = { sub: "55002", name: "Gia Other Name", email: "Gia.Browser@Gmail.com" };
+    const before = await counts();
     await page.getByRole("link", { name: "Continue with Google" }).click();
-    // A join by address lands on the page that says so, once (R-0012 A5, T-0091).
+    // R-0012 Amendment 2: the callback asks first. Nothing is joined or made, and no session exists yet.
+    await page.getByRole("heading", { name: "Is this your account?" }).waitFor();
+    expect(new URL(page.url()).pathname).toBe("/auth/google/callback");
+    expect(await page.textContent("body")).toContain("An account here already signs in with GitHub");
+    expect(await counts()).toEqual(before);
+    const asking = await context.cookies();
+    expect(asking.find((c) => c.name === "__Host-session")).toBeUndefined();
+    expect(asking.find((c) => c.name === "__Host-join")).toMatchObject({ httpOnly: true, secure: true, sameSite: "Strict", path: "/" });
+    await page.getByRole("button", { name: "Yes, this is me: use that account" }).click();
+    // The person is signed in to the GitHub account and lands on Your pages.
     await page.waitForURL(`${stack.app}/pages?joined=1`);
-    expect(await page.textContent("body")).toContain("Its verified address is the same as your GitHub sign-in, so this is the same account.");
+    expect(await page.textContent("body")).toContain("Google now signs in to this account too");
     // The account's first name, GitHub's: it is the GitHub account.
     expect(await page.textContent("body")).toContain("gh-browser");
     const rows = await stack.query("SELECT provider, subject, added_how AS how FROM identities ORDER BY provider, subject");
@@ -159,5 +175,83 @@ describe("sign in with Google in a browser", () => {
       { provider: "google", subject: "55002", how: "email" },
     ]);
     expect((await stack.query("SELECT COUNT(*) AS n FROM accounts"))[0].n).toBe(2);
+    expect((await context.cookies()).map((c) => c.name)).toEqual(["__Host-session"]);
+    await page.goto(`${stack.app}/account`);
+    expect(await page.textContent("body")).toContain("added because its address matched");
+    await signOut();
+  });
+
+  it("No makes a separate, empty account and a later Google sign-in with it asks nothing", async () => {
+    githubWho = { id: 55300, login: "gh-no", email: "no.person@gmail.com" };
+    await page.goto(`${stack.app}/`);
+    await page.getByRole("link", { name: "Continue with GitHub" }).click();
+    await page.waitForURL(`${stack.app}/pages`);
+    await signOut();
+    googleWho = { sub: "55301", name: "Gia No", email: "no.person@gmail.com" };
+    const before = await counts();
+    await page.getByRole("link", { name: "Continue with Google" }).click();
+    await page.getByRole("heading", { name: "Is this your account?" }).waitFor();
+    await page.getByRole("button", { name: "No, keep them separate" }).click();
+    await page.waitForURL(`${stack.app}/pages`);
+    expect(await page.textContent("body")).toContain("Gia No");
+    expect(await page.textContent("body")).toContain("Connect an agent");
+    const after = await counts();
+    expect(after.accounts).toBe(before.accounts + 1);
+    const [github, google] = await stack.query("SELECT account_id AS a FROM identities WHERE subject IN ('55300', '55301') ORDER BY subject");
+    expect(google.a).not.toBe(github.a);
+    await signOut();
+    // Again: the identity exists, so there is no question.
+    await page.getByRole("link", { name: "Continue with Google" }).click();
+    await page.waitForURL(`${stack.app}/pages`);
+    expect((await counts()).accounts).toBe(after.accounts);
+    await signOut();
+  });
+
+  it("leaving the question unanswered leaves no identity and no account, and the next sign-in asks again", async () => {
+    githubWho = { id: 55400, login: "gh-leave", email: "leave.person@gmail.com" };
+    await page.goto(`${stack.app}/`);
+    await page.getByRole("link", { name: "Continue with GitHub" }).click();
+    await page.waitForURL(`${stack.app}/pages`);
+    await signOut();
+    googleWho = { sub: "55401", name: "Gia Leave", email: "leave.person@gmail.com" };
+    const before = await counts();
+    await page.getByRole("link", { name: "Continue with Google" }).click();
+    await page.getByRole("heading", { name: "Is this your account?" }).waitFor();
+    await page.goto(`${stack.app}/`);
+    expect(await counts()).toEqual(before);
+    expect(await stack.query("SELECT 1 FROM identities WHERE subject = '55401'")).toEqual([]);
+    await page.getByRole("link", { name: "Continue with Google" }).click();
+    await page.getByRole("heading", { name: "Is this your account?" }).waitFor();
+    // The page of the first time is not the one that answers: only one question is kept for the identity.
+    expect((await stack.query("SELECT COUNT(*) AS n FROM pending_joins"))[0].n).toBeGreaterThanOrEqual(1);
+    expect(await counts()).toEqual(before);
+    await page.goto(`${stack.app}/`);
+  });
+
+  it("looks right, light and dark, at 390 and 1280 wide (screenshots when SHOTS is set)", async () => {
+    githubWho = { id: 55500, login: "gh-shot", email: "shot.person@gmail.com" };
+    await page.goto(`${stack.app}/`);
+    await page.getByRole("link", { name: "Continue with GitHub" }).click();
+    await page.waitForURL(`${stack.app}/pages`);
+    await signOut();
+    googleWho = { sub: "55501", name: "Gia Shot", email: "shot.person@gmail.com" };
+    if (process.env.SHOTS) await mkdir(process.env.SHOTS, { recursive: true });
+    for (const [width, scheme] of [[390, "light"], [390, "dark"], [1280, "light"], [1280, "dark"]]) {
+      const shot = await browser.newContext({ viewport: { width, height: 800 }, colorScheme: scheme });
+      const p = await shot.newPage();
+      await p.goto(`${stack.app}/`);
+      await p.getByRole("link", { name: "Continue with Google" }).click();
+      await p.getByRole("heading", { name: "Is this your account?" }).waitFor();
+      // Both buttons fit, at least 40 px tall, and nothing scrolls sideways.
+      for (const name of ["Yes, this is me: use that account", "No, keep them separate"]) {
+        const box = await p.getByRole("button", { name }).boundingBox();
+        expect(box.height).toBeGreaterThanOrEqual(40);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+      }
+      expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/question-${width}-${scheme}.png`, fullPage: true });
+      await shot.close();
+    }
+    expect(await stack.query("SELECT 1 FROM identities WHERE subject = '55501'")).toEqual([]);
   });
 });

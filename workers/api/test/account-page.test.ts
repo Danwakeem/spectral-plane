@@ -202,6 +202,28 @@ async function addWay(p: Person, provider: "github" | "google", subject: string,
   return arrive(p, provider, code, started.state);
 }
 const where = (r: Response) => r.headers.get("location");
+/** The question page of R-0012 Amendment 2, if this response is one: the form token on it. */
+const questionOf = async (r: Response) => {
+  const text = await r.clone().text();
+  return r.status === 200 && text.includes('action="/auth/join"') ? { csrf: /name="csrf" value="([0-9a-f]{64})"/.exec(text)![1]!, text } : null;
+};
+/** Presses a button of the question page. `over` changes what the form carries. */
+const answerWith = (jar: Jar, csrf: string, answer: string, over: { origin?: string | null } = {}) =>
+  app("/auth/join", jar, {
+    method: "POST",
+    headers: { ...(over.origin === null ? {} : { Origin: over.origin ?? APP }), "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ csrf, answer }).toString(),
+  });
+/** Signs in with Google through the callback, as a browser does; presses `answer` if the page asks. Returns the last answer and the first. */
+async function googleHttp(jar: Jar, subject: string, email: string | undefined, answer?: "yes" | "no") {
+  const start = await app("/auth/google", jar);
+  const to = new URL(start.headers.get("location")!);
+  const code = vouch("google", subject, { nonce: to.searchParams.get("nonce")!, ...(email === undefined ? {} : { email }) });
+  const first = await app(callbackPath("google", code, to.searchParams.get("state")!), jar);
+  const q = await questionOf(first);
+  return { first, question: q, last: q !== null && answer !== undefined ? await answerWith(jar, q.csrf, answer) : first };
+}
+const accountOfProvider = async (provider: string, subject: string, _after?: unknown) => (await identities()).find((i: any) => i.provider === provider && i.subject === subject)?.accountId;
 const notAdded = async () => (await identities()).length;
 const OTHER_ACCOUNT = "That Google account already signs in to a different account here.";
 
@@ -861,14 +883,16 @@ describe("removing a way", () => {
     flags.add("sign-in-email-join");
     resetFlags();
     const gh = await person("github", "607", "octo-cat", "match@gmail.com");
-    const joined = await coreSignIn({ provider: "google", subject: "g-607", name: "Gia", email: { address: "match@gmail.com", hosted: true } }, ctx());
-    expect(joined.ok && joined.value.accountId).toBe(gh.accountId);
+    // The person is asked, and says yes (T-0094: the silent join of T-0091 is now this question).
+    expect(await accountOfProvider("google", "g-607", await googleHttp(new Map(), "g-607", "match@gmail.com", "yes"))).toBe(gh.accountId);
     expect((await identities()).find((i: any) => i.provider === "google")).toMatchObject({ how: "email" });
     expect((await account(gh.accountId)).off).toBeNull();
     expect(where(await post("/account/remove", gh.jar, { provider: "google" }))).toBe("/account?done=removed&p=google");
     expect((await account(gh.accountId)).off).toBe(1);
-    const again = await coreSignIn({ provider: "google", subject: "g-607", name: "Gia", email: { address: "match@gmail.com", hosted: true } }, ctx());
-    expect(again.ok && again.value.accountId).not.toBe(gh.accountId);
+    // Signing in with that Google identity again asks nothing (matching is off) and makes its own account.
+    const again = await googleHttp(new Map(), "g-607", "match@gmail.com");
+    expect(again.question).toBeNull();
+    expect(await accountOfProvider("google", "g-607")).not.toBe(gh.accountId);
     expect(await identitiesOf(gh.accountId)).toEqual(["github:607"]);
   });
 
@@ -887,12 +911,9 @@ describe("the notice (A5) and the switch", () => {
     resetFlags();
     const gh = await person("github", "701", "octo-cat", gmail);
     await addPage(gh.accountId);
-    // Sign in with Google through the whole flow: the callback joins the identity, and lands on the notice.
+    // Sign in with Google through the whole flow: the callback asks, and the person says yes.
     const jar: Jar = new Map();
-    const start = await app("/auth/google", jar);
-    const to = new URL(start.headers.get("location")!);
-    const code = vouch("google", "g-701", { nonce: to.searchParams.get("nonce")!, email: gmail });
-    const landed = await app(callbackPath("google", code, to.searchParams.get("state")!), jar);
+    const { last: landed } = await googleHttp(jar, "g-701", gmail, "yes");
     return { gh, jar, landed };
   }
 
@@ -902,7 +923,7 @@ describe("the notice (A5) and the switch", () => {
     expect((await identities()).find((i: any) => i.provider === "google")).toMatchObject({ how: "email" });
     expect(await landed.text()).toContain('href="/pages?joined=1"');
     const landing = await (await app("/pages?joined=1", jar)).text();
-    expect(landing).toContain("You signed in with Google. Its verified address is the same as your GitHub sign-in, so this is the same account. Not you? Remove it on <a href=\"/account\">Account</a>.");
+    expect(landing).toContain("Google now signs in to this account too, with the same pages and keys as your GitHub sign-in. You can remove it on <a href=\"/account\">Account</a>.");
     // The landing words are not the later notice, and nothing else about the page changed.
     expect(landing).not.toContain("was added to this account on");
     expect(landing).toContain("A page");
