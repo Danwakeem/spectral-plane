@@ -94,7 +94,7 @@ describe("sign in with GitHub in a browser", () => {
     const response = await page.goto(`${stack.app}/`);
     expect(response.status()).toBe(200);
     expect(response.headers()["content-security-policy"]).toBe("default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
-    expect(await page.getByRole("link", { name: "Sign in with GitHub" }).count()).toBe(1);
+    expect(await page.getByRole("link", { name: "Continue with GitHub" }).count()).toBe(1);
     expect(await context.cookies()).toEqual([]);
     await page.goto(`${stack.app}/pages`);
     expect(page.url()).toBe(`${stack.app}/`);
@@ -104,7 +104,7 @@ describe("sign in with GitHub in a browser", () => {
 
   it("signs a new person in from the home page, through GitHub's Authorize page, shows their GitHub name, and keeps the session in a hardened cookie", async () => {
     await page.goto(`${stack.app}/`);
-    await page.getByRole("link", { name: "Sign in with GitHub" }).click();
+    await page.getByRole("link", { name: "Continue with GitHub" }).click();
     await page.getByRole("button", { name: "Authorize" }).click();
     await page.waitForURL(`${stack.app}/pages`);
     // The code and state are not left in the address.
@@ -144,7 +144,7 @@ describe("sign in with GitHub in a browser", () => {
   it("signs the same person in again when GitHub sends them straight back, and leaves no code, state, token, session or secret in what either Worker logged", async () => {
     consent = false;
     await page.goto(`${stack.app}/`);
-    await page.getByRole("link", { name: "Sign in with GitHub" }).click();
+    await page.getByRole("link", { name: "Continue with GitHub" }).click();
     await page.waitForURL(`${stack.app}/pages`);
     expect(await page.textContent("body")).toContain("browser-person");
     const session = (await cookies())["__Host-session"].value;
