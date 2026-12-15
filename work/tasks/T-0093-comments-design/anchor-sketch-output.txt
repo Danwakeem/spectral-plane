@@ -1,0 +1,16 @@
+anchor: {"quote":"hiring is slow","prefix":" 4% in July. Costs fell. Risks: ","suffix":". Next steps: hire two engineers","position":53}
+v2: a paragraph added before it
+  rule A (quote alone is enough) -> quote and both sides: "…ell. Risks: hiring is slow. Next steps…"
+  rule B (one side must match)  -> quote and both sides: "…ell. Risks: hiring is slow. Next steps…"
+v3: the same words elsewhere, context kept
+  rule A (quote alone is enough) -> quote and one side: "…low. Risks: hiring is slow. Next steps…"
+  rule B (one side must match)  -> quote and one side: "…low. Risks: hiring is slow. Next steps…"
+v4: the quoted words rewritten (the change the comment asked for)
+  rule A (quote alone is enough) -> quote alone, only one: "…ers. Risks: hiring is slow in the EU t…"
+  rule B (one side must match)  -> ORPHAN (shown under 'not on this version')
+v5: context on both sides changed, quote twice
+  rule A (quote alone is enough) -> quote alone, nearest to where it was: "…Open issue: hiring is slow! Then: hire…"
+  rule B (one side must match)  -> ORPHAN (shown under 'not on this version')
+v6: the whole sentence removed
+  rule A (quote alone is enough) -> quote alone, only one: "…ers. Risks: hiring is slow in the EU t…"
+  rule B (one side must match)  -> ORPHAN (shown under 'not on this version')
