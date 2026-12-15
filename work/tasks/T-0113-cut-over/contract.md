@@ -1,7 +1,7 @@
 ---
 id: T-0113
 title: The React screens become the app's main routes, /next goes away, and the app gets the planet favicon
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
