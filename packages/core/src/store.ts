@@ -413,7 +413,8 @@ export interface ArtifactStore {
    * Signs in the person with this identity, in one transaction: finds the account that holds (`provider`,
    * `subject`) or makes it with `accountId`, records `name` and the email columns as that identity's current
    * values (overwriting; null clears), and, unless the account is suspended, stores a session under `fingerprint`.
-   * Sessions past their end are deleted on the way. Nothing but the pair finds an account.
+   * Sessions past their end are deleted on the way. Nothing but the pair finds an account. The session remembers `provider`
+   * as the way it came in by (T-0094).
    */
   signIn(person: {
     /**
@@ -432,9 +433,17 @@ export interface ArtifactStore {
     fingerprint: string;
     at: string;
     expiresAt: string;
-  }): Promise<{ accountId: string; joined: boolean } | "suspended">;
+    /**
+     * Only with `joinAccountId`: if the placement is not made (a condition no longer holds, or the account is suspended), make
+     * nothing and store no session: the answer is "unjoined". The answer "Yes" is written this way (T-0094).
+     */
+    joinOnly?: boolean;
+    /** The person answered "No, keep them separate": remember it for this identity, in the same transaction. */
+    declined?: boolean;
+  }): Promise<{ accountId: string; joined: boolean } | "suspended" | "unjoined">;
   /**
-   * For the joining rule: null if (`provider`, `subject`) already is an identity; else one entry for each account that
+   * For the joining rule: null if (`provider`, `subject`) already is an identity or its person once answered "No" to the
+   * question (T-0094); else one entry for each account that
    * has an identity with this `emailHash` (at most 3), saying whether one of those identities is `hosted`, whether the
    * account already has an identity of `provider`, whether it holds `houseIdentity`, and whether it switched matching off.
    */
@@ -461,12 +470,38 @@ export interface ArtifactStore {
     fingerprint: string,
     at: string,
     houseIdentity: { provider: string; subject: string } | null,
-  ): Promise<{ accountId: string; name: string; house: boolean } | null>;
+  ): Promise<{
+    accountId: string;
+    name: string;
+    house: boolean;
+    /**
+     * The provider of the way this session came in by, only while that very identity (provider and subject, recorded on the
+     * session) is still on the account; null for a session that recorded none (made by the code before), and when it is gone.
+     */
+    via: string | null;
+    /** When that identity was added to the account (null with `via`). A way removed and added again is a new row with a new time. */
+    viaAt: string | null;
+    /** When the account recorded that a way was added because its address matched (T-0094): null if none ever was. */
+    joinedAt: string | null;
+  } | null>;
   /** Deletes the session. Deleting one that is gone is fine. */
   deleteSession(fingerprint: string): Promise<void>;
 
   /** The ways to sign in the account has, oldest first, and whether it switched matching by address off. */
-  listWays(accountId: string, houseIdentity: { provider: string; subject: string } | null): Promise<{ ways: StoredWay[]; emailJoinOff: boolean }>;
+  listWays(
+    accountId: string,
+    houseIdentity: { provider: string; subject: string } | null,
+  ): Promise<{
+    ways: StoredWay[];
+    emailJoinOff: boolean;
+    /** A way added by address was removed: it stays off for good. */
+    emailJoinLocked: boolean;
+    /**
+     * The account's durable record that a way was added because its address matched (T-0094): which provider, when, and whether
+     * the notice was dismissed. It stays when that way is removed. Null if no way was ever added like this.
+     */
+    joined: { provider: string; at: string; dismissed: boolean } | null;
+  }>;
   /**
    * The account that opens (`provider`, `subject`), or null. An account with a GitHub number and no identities row
    * for it (made by the code before identities) still opens that GitHub identity (R-0012 task 1, C3).
@@ -497,23 +532,61 @@ export interface ArtifactStore {
     absorb: { survivor: string; absorbed: string } | null;
     session: { fingerprint: string; expiresAt: string } | null;
     at: string;
+    /** The session that started the add: the write is refused if it no longer exists or is not `accountId`'s (T-0094, B2). */
+    sessionFingerprint: string;
   }): Promise<"added" | "absorbed" | "refused">;
   /**
    * Removes the account's identity of this provider, in one statement that checks again at write time: another identity
-   * remains, it is not the house identity, and the account exists. Ends every session of the account but `keepFingerprint`.
-   * Removing one that was added by address also switches matching off for good. Clears `accounts.github_id` with a
-   * GitHub identity. "last" and "house" and "none" (no such identity) changed nothing.
+   * remains, it is not the house identity, the account exists, and the hold is not in the way: for `JOINED_WAY_HOLD_DAYS` after the
+   * account's recorded join (`holdCutoff` is now less that long, as a stored time) the session `fingerprint` must either have come
+   * in by the identity being removed (that is only a sign-out) or by an identity added strictly before the recorded join.
+   * Ends every session of the account but `fingerprint`; then ends `fingerprint` too if it came in by the way that is now gone.
+   * Removing one that was added by address also switches matching off for good (and locks it off). Clears `accounts.github_id` with a
+   * GitHub identity. "last", "house", "held" and "none" (no such identity) changed nothing.
    */
   removeIdentity(change: {
     accountId: string;
     provider: string;
     houseIdentity: { provider: string; subject: string } | null;
-    keepFingerprint: string;
-  }): Promise<"removed" | "last" | "house" | "none">;
-  /** Switches matching by address off (true) or on (false) for the account. */
-  setEmailJoinOff(accountId: string, off: boolean): Promise<void>;
-  /** Marks the notice of the account's identity of this provider (added by address) as dismissed. */
-  dismissNotice(accountId: string, provider: string): Promise<void>;
+    fingerprint: string;
+    holdCutoff: string;
+  }): Promise<"removed" | "last" | "house" | "none" | "held">;
+  /**
+   * Switches matching by address off (true) or on (false) for the account. An account that is locked (a way added by address
+   * was removed from it) stays off: turning it on changes nothing and the answer is "locked". Turning it on is also refused
+   * ("held") for a session inside the hold that did not come in by an identity added before the recorded join.
+   */
+  setEmailJoinOff(accountId: string, off: boolean, guard: { fingerprint: string; holdCutoff: string }): Promise<"set" | "locked" | "held">;
+  /**
+   * Marks the account's notice of a way added by address as dismissed, only if `provider` is the recorded one and the session
+   * `fingerprint` came in by an identity added strictly before the recorded join. True if it was marked.
+   */
+  dismissNotice(accountId: string, provider: string, fingerprint: string): Promise<boolean>;
+  /**
+   * Keeps a new identity that waits for the answer to "is this you?" (T-0094), under the SHA-256 of the secret the browser
+   * holds. Deletes expired ones and any earlier one for the same (`provider`, `subject`) on the way. It grants nothing.
+   */
+  createPendingJoin(pending: PendingJoin & { fingerprint: string; createdAt: string; expiresAt: string }): Promise<void>;
+  /**
+   * Takes the pending identity out, in one statement: returns it only if it exists and `at` is before its end, and deletes it
+   * either way. So an answer is used at most once, and an expired one is gone.
+   */
+  takePendingJoin(fingerprint: string, at: string): Promise<PendingJoin | null>;
+  /**
+   * Whether the account has an identity with the same stored address as an identity of `provider` in a different account that
+   * is not suspended and not absorbed: whether the offer of R-0012 A5 for `provider` is real for this account.
+   */
+  hasOfferFrom(accountId: string, provider: string): Promise<boolean>;
+}
+
+/** An identity that waits for its person's answer: what `signIn` needs to place it, and the one account the question named. */
+export interface PendingJoin {
+  provider: string;
+  subject: string;
+  name: string;
+  emailHash: string;
+  emailHosted: boolean;
+  accountId: string;
 }
 
 /** One comment as stored (R-0016 §3). `label`, `via` and `viaName` are the credential's, never the person's. */

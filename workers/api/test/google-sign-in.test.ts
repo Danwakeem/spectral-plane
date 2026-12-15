@@ -108,8 +108,8 @@ afterEach(() => {
 
 // --- a tiny browser ----------------------------------------------------------------------------------------------
 type Jar = Map<string, string>;
-async function app(path: string, jar?: Jar): Promise<Response> {
-  const request = new Request(APP + path, { redirect: "manual" });
+async function app(path: string, jar?: Jar, init: RequestInit = {}): Promise<Response> {
+  const request = new Request(APP + path, { redirect: "manual", ...init });
   if (jar?.size) request.headers.set("Cookie", [...jar].map(([k, v]) => `${k}=${v}`).join("; "));
   const response = await worker.fetch(request as never, env);
   for (const line of response.headers.getSetCookie()) {
@@ -155,6 +155,20 @@ async function withGithub(jar: Jar, id: number, email?: string) {
 }
 const signedIn = (r: Response) => r.status === 200 && r.headers.getSetCookie().some((c) => c.startsWith("__Host-session=") && !/Max-Age=0/.test(c));
 const refusedWith = (r: Response, note = "failed") => r.status === 303 && r.headers.get("location") === `/?signin=${note}` && !r.headers.getSetCookie().some((c) => c.startsWith("__Host-session="));
+/** The question page of R-0012 Amendment 2, if this response is one: the form token on it. */
+const questionOf = async (r: Response) => {
+  const text = await r.clone().text();
+  return r.status === 200 && text.includes('action="/auth/join"') ? { csrf: /name="csrf" value="([0-9a-f]{64})"/.exec(text)![1]!, text } : null;
+};
+/** Presses a button of the question page, from the browser whose jar holds the secret. */
+const answerWith = (jar: Jar, csrf: string, answer: string, origin: string | null = APP) =>
+  app("/auth/join", jar, { method: "POST", headers: { ...(origin === null ? {} : { Origin: origin }), "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ csrf, answer }).toString() });
+/** Signs in with Google and, if the answer is a question, presses this answer. Returns what the browser got last. */
+async function googleAnswering(jar: Jar, who: Who, answer: "yes" | "no") {
+  const r = await withGoogle(jar, who);
+  const q = await questionOf(r);
+  return q === null ? r : answerWith(jar, q.csrf, answer);
+}
 const identities = async () => (await env.DB.prepare("SELECT provider, subject, account_id AS accountId, display_name AS name, email_hash AS hash, email_hosted AS hosted, added_how AS how FROM identities ORDER BY provider, subject").all<any>()).results;
 const accountCount = async () => (await env.DB.prepare("SELECT COUNT(*) AS n FROM accounts").first<{ n: number }>())!.n;
 const sessionCount = async () => (await env.DB.prepare("SELECT COUNT(*) AS n FROM sessions").first<{ n: number }>())!.n;
@@ -395,25 +409,25 @@ describe("joining a new Google identity to the account with the same verified ad
   beforeEach(() => flags.add("sign-in-email-join"));
 
   /** A GitHub account with this address, and a Google sign-in with `google`; returns what the sign-in did. */
-  async function scenario(githubAddress: string | undefined, google: Who, githubId = 4001) {
+  async function scenario(githubAddress: string | undefined, google: Who, githubId = 4001, answer?: "yes" | "no") {
     expect(signedIn(await withGithub(new Map(), githubId, githubAddress))).toBe(true);
     const before = await accountOf("github", String(githubId));
-    const r = await withGoogle(new Map(), google);
+    const r = answer === undefined ? await withGoogle(new Map(), google) : await googleAnswering(new Map(), google, answer);
     return { r, before, after: await accountOf("google", google.sub) };
   }
 
-  it("joins the one account whose GitHub hash matches, with a verified Gmail address: same account, no new one, added by email", async () => {
-    const { r, before, after } = await scenario(GMAIL, { sub: "2001", email: "some.one@gmail.com" });
+  it("joins the one account whose GitHub hash matches, with a verified Gmail address, once the person says yes: same account, no new one, added by email", async () => {
+    const { r, before, after } = await scenario(GMAIL, { sub: "2001", email: "some.one@gmail.com" }, 4001, "yes");
     expect(signedIn(r)).toBe(true);
     expect(after).toBe(before);
     expect(await accountCount()).toBe(1);
     expect(await identities()).toMatchObject([{ provider: "github", how: "first", hosted: 0 }, { provider: "google", subject: "2001", how: "email", hosted: 1 }]);
     // Same pages: the session is the GitHub account's, which is shown by its first name.
-    expect(await (await (async () => { const jar: Jar = new Map(); await withGoogle(jar, { sub: "2001", email: "some.one@gmail.com" }); return app("/pages", jar); })()).text()).toContain("person-4001");
+    expect(await (await (async () => { const jar: Jar = new Map(); await googleAnswering(jar, { sub: "2001", email: "some.one@gmail.com" }, "yes"); return app("/pages", jar); })()).text()).toContain("person-4001");
   });
 
   it("matches addresses that differ in letter case", async () => {
-    const { after, before } = await scenario("SOME.ONE@GMAIL.COM", { sub: "2002", email: "some.one@gmail.com" });
+    const { after, before } = await scenario("SOME.ONE@GMAIL.COM", { sub: "2002", email: "some.one@gmail.com" }, 4001, "yes");
     expect(after).toBe(before);
   });
 
@@ -467,7 +481,7 @@ describe("joining a new Google identity to the account with the same verified ad
 
   it("does not join an account that already has a Google identity", async () => {
     await withGithub(new Map(), 4501, GMAIL);
-    expect(signedIn(await withGoogle(new Map(), { sub: "2007", email: "some.one@gmail.com" }))).toBe(true);
+    expect(signedIn(await googleAnswering(new Map(), { sub: "2007", email: "some.one@gmail.com" }, "yes"))).toBe(true);
     expect(await accountOf("google", "2007")).toBe(await accountOf("github", "4501"));
     // A second Google account with the same address.
     expect(signedIn(await withGoogle(new Map(), { sub: "2008", email: "some.one@gmail.com" }))).toBe(true);
@@ -520,7 +534,7 @@ describe("joining a new Google identity to the account with the same verified ad
     expect(signedIn(await withGoogle(new Map(), { sub: "2012", email: "one@gmail.com" }))).toBe(true);
     expect(await accountOf("google", "2012")).not.toBe(await accountOf("github", "4801"));
     // The new one does.
-    expect(signedIn(await withGoogle(new Map(), { sub: "2013", email: "two@gmail.com" }))).toBe(true);
+    expect(signedIn(await googleAnswering(new Map(), { sub: "2013", email: "two@gmail.com" }, "yes"))).toBe(true);
     expect(await accountOf("google", "2013")).toBe(await accountOf("github", "4801"));
   });
 
@@ -541,7 +555,7 @@ describe("joining a new Google identity to the account with the same verified ad
   });
 
   it("keeps no address: only hashes are stored, and the joined account's session is the GitHub account's", async () => {
-    await scenario(GMAIL, { sub: "2015", email: "some.one@gmail.com" });
+    await scenario(GMAIL, { sub: "2015", email: "some.one@gmail.com" }, 4001, "yes");
     const rows = JSON.stringify(await identities());
     expect(rows.toLowerCase()).not.toContain("gmail");
     expect(rows).not.toContain("@");

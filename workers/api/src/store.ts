@@ -194,6 +194,19 @@ async function writeComment(env: Env, w: CommentWrite): Promise<CommentOutcome> 
 
 // These tables are never read through withSession: a lagging copy could show what
 // was since revoked, or refuse an agent its own update (R-0005 §3.3).
+/**
+ * SQL for the hold of T-0094, true when the session `fp` may change the account `acct`'s ways now. The hold reads the account's
+ * durable record of a join (`email_joined_at`), never the ways it has now: for `JOINED_WAY_HOLD_DAYS` after that time (`cut` is
+ * now less that long, as a stored time) the session must exist and have come in by an identity (provider AND subject, recorded
+ * on the session) that is still on the account and was added strictly before the record, or, when `own` names a provider, by
+ * that provider's identity (removing the way you came in by is only a sign-out). Compared where it is written, in the statement.
+ */
+const mayChangeWays = (acct: number, fp: number, cut: number, own: number | null) =>
+  `(NOT EXISTS (SELECT 1 FROM accounts j WHERE j.id = ?${acct} AND j.email_joined_at > ?${cut})
+    OR EXISTS (SELECT 1 FROM sessions s JOIN identities v ON v.account_id = s.account_id AND v.provider = s.via_provider AND v.subject = s.via_subject
+                WHERE s.fingerprint = ?${fp} AND s.account_id = ?${acct}
+                  AND (${own === null ? "0" : `v.provider = ?${own}`} OR v.created_at < (SELECT email_joined_at FROM accounts WHERE id = ?${acct}))))`;
+
 export function artifactStore(env: Env): ArtifactStore {
   const put = (key: string, html: Uint8Array) =>
     env.ARTIFACTS.put(key, html, { httpMetadata: { contentType: "text/html; charset=utf-8" } });
@@ -486,14 +499,15 @@ export function artifactStore(env: Env): ArtifactStore {
     async signIn(p) {
       // GitHub accounts also keep the old columns, so that a rollback to the code before identities still finds them.
       const legacy = p.provider === "github" ? Number(p.subject) : null;
-      const [, , , , , , , found] = await env.DB.batch([
-        // R-0012 A2 rule 3: the core decided this new identity joins `joinAccountId`. Still true here, in the same
-        // transaction: the account has that address, no identity of this provider, matching on, and is not the house
-        // account. If not, nothing is inserted and the statements below make the identity its own account.
+      const only = p.joinOnly === true ? 1 : 0;
+      const [, , , , , , , , found] = await env.DB.batch([
+        // R-0012 A2 rule 3, as the person answered "Yes" (T-0094): the core decided this new identity joins `joinAccountId`.
+        // Still true here, in the same transaction: the account has that address, no identity of this provider, matching on,
+        // is not suspended and is not the house account. If not, nothing is inserted.
         env.DB.prepare(
           `INSERT OR IGNORE INTO identities (provider, subject, account_id, display_name, created_at, added_how)
            SELECT ?1, ?2, a.id, ?3, ?4, 'email' FROM accounts a
-            WHERE a.id = ?5 AND COALESCE(a.email_join_off, 0) = 0 AND ?6 IS NOT NULL
+            WHERE a.id = ?5 AND COALESCE(a.email_join_off, 0) = 0 AND ?6 IS NOT NULL AND a.suspended_at IS NULL
               AND EXISTS (SELECT 1 FROM identities x WHERE x.account_id = a.id AND x.email_hash = ?6)
               AND NOT EXISTS (SELECT 1 FROM identities y WHERE y.account_id = a.id AND y.provider = ?1)
               AND NOT EXISTS (SELECT 1 FROM identities z WHERE z.account_id = a.id AND z.provider = ?7 AND z.subject = ?8)
@@ -501,50 +515,65 @@ export function artifactStore(env: Env): ArtifactStore {
               AND (SELECT COUNT(DISTINCT m.account_id) FROM identities m WHERE m.email_hash = ?6) = 1
               AND (?9 = 1 OR EXISTS (SELECT 1 FROM identities w WHERE w.account_id = a.id AND w.email_hash = ?6 AND w.email_hosted = 1))`,
         ).bind(p.provider, p.subject, p.name, p.at, p.joinAccountId, p.emailHash, p.houseIdentity?.provider ?? null, p.houseIdentity?.subject ?? null, p.emailHosted ? 1 : 0),
+        // The durable record of the join, in this same batch: which provider and when. It stays when the way is removed, and the
+        // hold of T-0094 reads it. Only written when the identity above was placed now, by address.
+        env.DB.prepare(
+          `UPDATE accounts SET email_joined_at = ?4, email_joined_provider = ?1, email_joined_dismissed = NULL WHERE id = ?5
+             AND EXISTS (SELECT 1 FROM identities WHERE provider = ?1 AND subject = ?2 AND account_id = ?5 AND added_how = 'email' AND created_at = ?4)`,
+        ).bind(p.provider, p.subject, p.name, p.at, p.joinAccountId),
         // The back-fill gap (T-0075 correction 3): an account the code before identities made after the migration
         // ran has a github_id and no identities row. Its row is made here, for the account that has that github_id
         // and for no other, so the person finds themselves and no second account is made.
         env.DB.prepare(
           `INSERT OR IGNORE INTO identities (provider, subject, account_id, display_name, created_at)
-           SELECT 'github', ?1, id, COALESCE(github_login, ?2), created_at FROM accounts WHERE github_id = ?3 AND ?4 = 'github'`,
-        ).bind(p.subject, p.name, legacy, p.provider),
-        // A new identity makes a new account; one that exists makes nothing. Only (provider, subject) is looked at.
+           SELECT 'github', ?1, id, COALESCE(github_login, ?2), created_at FROM accounts WHERE github_id = ?3 AND ?4 = 'github' AND ?5 = 0`,
+        ).bind(p.subject, p.name, legacy, p.provider, only),
+        // A new identity makes a new account; one that exists makes nothing. Only (provider, subject) is looked at. An
+        // answer that may only join (`joinOnly`) never makes one.
         env.DB.prepare(
           `INSERT INTO accounts (id, created_at, github_id, github_login)
-           SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS (SELECT 1 FROM identities WHERE provider = ?5 AND subject = ?6)`,
-        ).bind(p.accountId, p.at, legacy, legacy === null ? null : p.name, p.provider, p.subject),
+           SELECT ?1, ?2, ?3, ?4 WHERE ?7 = 0 AND NOT EXISTS (SELECT 1 FROM identities WHERE provider = ?5 AND subject = ?6)`,
+        ).bind(p.accountId, p.at, legacy, legacy === null ? null : p.name, p.provider, p.subject, only),
         env.DB.prepare(
           `INSERT OR IGNORE INTO identities (provider, subject, account_id, display_name, created_at)
-           SELECT ?1, ?2, id, ?3, ?4 FROM accounts WHERE id = ?5`,
-        ).bind(p.provider, p.subject, p.name, p.at, p.accountId),
+           SELECT ?1, ?2, id, ?3, ?4 FROM accounts WHERE id = ?5 AND ?6 = 0`,
+        ).bind(p.provider, p.subject, p.name, p.at, p.accountId, only),
         // What the provider says now, whether or not the identity is new.
         env.DB.prepare(
-          "UPDATE identities SET display_name = ?3, email_hash = ?4, email_hosted = ?5 WHERE provider = ?1 AND subject = ?2",
-        ).bind(p.provider, p.subject, p.name, p.emailHash, p.emailHosted ? 1 : 0),
+          "UPDATE identities SET display_name = ?3, email_hash = ?4, email_hosted = ?5 WHERE provider = ?1 AND subject = ?2 AND (?6 = 0 OR (added_how = 'email' AND created_at = ?7))",
+        ).bind(p.provider, p.subject, p.name, p.emailHash, p.emailHosted ? 1 : 0, only, p.at),
         env.DB.prepare(
           `UPDATE accounts SET github_login = ?1 WHERE github_id = ?2 AND ?3 = 'github'
              AND id = (SELECT account_id FROM identities WHERE provider = 'github' AND subject = ?4)`,
         ).bind(p.name, legacy, p.provider, p.subject),
+        // The session remembers the way it came in by. An answer that may only join is given a session only for an
+        // identity that was placed in this very write.
         env.DB.prepare(
-          `INSERT INTO sessions (fingerprint, account_id, created_at, expires_at)
-           SELECT ?1, a.id, ?2, ?3 FROM identities i JOIN accounts a ON a.id = i.account_id
-            WHERE i.provider = ?4 AND i.subject = ?5 AND a.suspended_at IS NULL`,
-        ).bind(p.fingerprint, p.at, p.expiresAt, p.provider, p.subject),
+          `INSERT INTO sessions (fingerprint, account_id, created_at, expires_at, via_provider, via_subject)
+           SELECT ?1, a.id, ?2, ?3, ?4, ?5 FROM identities i JOIN accounts a ON a.id = i.account_id
+            WHERE i.provider = ?4 AND i.subject = ?5 AND a.suspended_at IS NULL
+              AND (?6 = 0 OR (i.added_how = 'email' AND i.created_at = ?2))`,
+        ).bind(p.fingerprint, p.at, p.expiresAt, p.provider, p.subject, only),
         env.DB.prepare(
           `SELECT a.id AS id, a.suspended_at AS suspendedAt, i.added_how AS how, i.created_at AS createdAt
              FROM identities i JOIN accounts a ON a.id = i.account_id
             WHERE i.provider = ? AND i.subject = ?`,
         ).bind(p.provider, p.subject),
         env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(p.at),
+        // "No, keep them separate": remembered for this identity, even if its way is removed one day.
+        env.DB.prepare("INSERT OR IGNORE INTO join_declined (provider, subject, declined_at) SELECT ?1, ?2, ?3 WHERE ?4 = 1").bind(p.provider, p.subject, p.at, p.declined === true ? 1 : 0),
       ]);
       const row = (found!.results as Array<{ id: string; suspendedAt: string | null; how: string; createdAt: string }>)[0];
+      // An answer that may only join, and was not placed: nothing was made.
+      if (only === 1 && !(row && row.how === "email" && row.createdAt === p.at && row.suspendedAt === null)) return "unjoined";
       // Joined by address in this very sign-in: the identity was placed now, and by the matching rule.
       return row && row.suspendedAt === null ? { accountId: row.id, joined: row.how === "email" && row.createdAt === p.at } : "suspended";
     },
 
     async joinCandidates(ask) {
-      const [existing, found] = await env.DB.batch([
+      const [existing, declined, found] = await env.DB.batch([
         env.DB.prepare("SELECT 1 AS found FROM identities WHERE provider = ? AND subject = ?").bind(ask.provider, ask.subject),
+        env.DB.prepare("SELECT 1 AS found FROM join_declined WHERE provider = ? AND subject = ?").bind(ask.provider, ask.subject),
         env.DB.prepare(
           `SELECT i.account_id AS accountId, MAX(i.email_hosted) AS hosted,
                   EXISTS (SELECT 1 FROM identities x WHERE x.account_id = i.account_id AND x.provider = ?2) AS hasProvider,
@@ -555,7 +584,7 @@ export function artifactStore(env: Env): ArtifactStore {
             WHERE i.email_hash = ?1 GROUP BY i.account_id LIMIT 3`,
         ).bind(ask.emailHash, ask.provider, ask.houseIdentity?.provider ?? null, ask.houseIdentity?.subject ?? null),
       ]);
-      if (existing!.results.length > 0) return null;
+      if (existing!.results.length > 0 || declined!.results.length > 0) return null;
       return (found!.results as Array<{ accountId: string; hosted: number; hasProvider: number; house: number; joinOff: number; suspended: number; providers: string }>).map((r) => ({
         accountId: r.accountId,
         hosted: r.hosted === 1,
@@ -573,14 +602,16 @@ export function artifactStore(env: Env): ArtifactStore {
       const row = await env.DB.prepare(
         `SELECT a.id AS accountId,
                 (SELECT display_name FROM identities WHERE account_id = a.id ORDER BY created_at, provider, subject LIMIT 1) AS name,
-                EXISTS (SELECT 1 FROM identities WHERE account_id = a.id AND provider = ?3 AND subject = ?4) AS house
+                EXISTS (SELECT 1 FROM identities WHERE account_id = a.id AND provider = ?3 AND subject = ?4) AS house,
+                v.provider AS via, v.created_at AS viaAt, a.email_joined_at AS joinedAt
            FROM sessions s JOIN accounts a ON a.id = s.account_id
+           LEFT JOIN identities v ON v.account_id = a.id AND v.provider = s.via_provider AND v.subject = s.via_subject
           WHERE s.fingerprint = ?1 AND s.expires_at > ?2 AND a.suspended_at IS NULL
             AND EXISTS (SELECT 1 FROM identities WHERE account_id = a.id)`,
       )
         .bind(fingerprint, at, houseIdentity?.provider ?? null, houseIdentity?.subject ?? null)
-        .first<{ accountId: string; name: string; house: number }>();
-      return row ? { accountId: row.accountId, name: row.name, house: row.house === 1 } : null;
+        .first<{ accountId: string; name: string; house: number; via: string | null; viaAt: string | null; joinedAt: string | null }>();
+      return row ? { accountId: row.accountId, name: row.name, house: row.house === 1, via: row.via, viaAt: row.viaAt, joinedAt: row.joinedAt } : null;
     },
 
     async listWays(accountId, houseIdentity) {
@@ -590,13 +621,19 @@ export function artifactStore(env: Env): ArtifactStore {
                   (provider = ?2 AND subject = ?3) AS house
              FROM identities WHERE account_id = ?1 ORDER BY created_at, provider, subject LIMIT 20`,
         ).bind(accountId, houseIdentity?.provider ?? null, houseIdentity?.subject ?? null),
-        env.DB.prepare("SELECT COALESCE(email_join_off, 0) AS off FROM accounts WHERE id = ?").bind(accountId),
+        env.DB.prepare(
+          `SELECT COALESCE(email_join_off, 0) AS off, COALESCE(email_join_locked, 0) AS locked, email_joined_at AS joinedAt,
+                  email_joined_provider AS joinedProvider, COALESCE(email_joined_dismissed, 0) AS joinedDismissed FROM accounts WHERE id = ?`,
+        ).bind(accountId),
       ]);
       const rows = ways!.results as Array<{ provider: string; name: string; createdAt: string; how: string; dismissed: number; house: number | null }>;
-      const off = (account!.results as Array<{ off: number }>)[0]?.off ?? 0;
+      const facts = (account!.results as Array<{ off: number; locked: number; joinedAt: string | null; joinedProvider: string | null; joinedDismissed: number }>)[0];
+      const off = facts?.off ?? 0;
       return {
         ways: rows.map((r) => ({ provider: r.provider, name: r.name, createdAt: r.createdAt, how: r.how, noticeDismissed: r.dismissed === 1, house: r.house === 1 })),
         emailJoinOff: off !== 0,
+        emailJoinLocked: (facts?.locked ?? 0) !== 0,
+        joined: facts?.joinedAt && facts.joinedProvider ? { provider: facts.joinedProvider, at: facts.joinedAt, dismissed: facts.joinedDismissed !== 0 } : null,
       };
     },
 
@@ -653,15 +690,17 @@ export function artifactStore(env: Env): ArtifactStore {
             `INSERT OR IGNORE INTO identities (provider, subject, account_id, display_name, created_at)
              SELECT 'github', ?1, id, COALESCE(github_login, ?2), created_at FROM accounts WHERE github_id = ?3 AND ?4 = 'github'`,
           ).bind(c.subject, c.name, legacy, c.provider),
-          // 1. A new identity into this account, only if it still has none of this provider, is not suspended, and
-          // nobody holds (provider, subject).
+          // 1. A new identity into this account, only if it still has none of this provider, is not suspended, nobody holds
+          // (provider, subject), and the session that began the add still exists (T-0094, B2): an add that was in flight when
+          // its session ended (by removing its own way) writes nothing.
           env.DB.prepare(
             `INSERT OR IGNORE INTO identities (provider, subject, account_id, display_name, created_at, added_how, email_hash, email_hosted)
              SELECT ?1, ?2, a.id, ?3, ?4, 'link', ?5, ?6 FROM accounts a
               WHERE ?7 = 0 AND a.id = ?8 AND a.suspended_at IS NULL AND a.absorbed_into IS NULL
                 AND NOT EXISTS (SELECT 1 FROM identities y WHERE y.account_id = a.id AND y.provider = ?1)
-                AND NOT EXISTS (SELECT 1 FROM identities n WHERE n.provider = ?1 AND n.subject = ?2)`,
-          ).bind(c.provider, c.subject, c.name, c.at, c.emailHash, c.emailHosted ? 1 : 0, abs === null ? 0 : 1, c.accountId),
+                AND NOT EXISTS (SELECT 1 FROM identities n WHERE n.provider = ?1 AND n.subject = ?2)
+                AND EXISTS (SELECT 1 FROM sessions q WHERE q.fingerprint = ?9 AND q.account_id = a.id AND q.expires_at > ?4)`,
+          ).bind(c.provider, c.subject, c.name, c.at, c.emailHash, c.emailHosted ? 1 : 0, abs === null ? 0 : 1, c.accountId, c.sessionFingerprint),
           // 2. The one write that decides an absorption: the absorbed account is marked, if and only if every condition
           // holds now. Everything after it moves only what the mark names.
           env.DB.prepare(
@@ -672,17 +711,18 @@ export function artifactStore(env: Env): ArtifactStore {
                 AND NOT EXISTS (SELECT 1 FROM identities h WHERE h.account_id = ?2 AND h.provider = ?4 AND h.subject = ?5)
                 AND EXISTS (SELECT 1 FROM accounts s WHERE s.id = ?1 AND s.suspended_at IS NULL AND s.absorbed_into IS NULL)
                 AND NOT EXISTS (SELECT 1 FROM identities x JOIN identities y ON x.provider = y.provider WHERE x.account_id = ?1 AND y.account_id = ?2)
-                AND EXISTS (SELECT 1 FROM identities t WHERE t.provider = ?6 AND t.subject = ?7 AND t.account_id = ?8)`,
-          ).bind(survivor, absorbed, abs === null ? 0 : 1, c.houseIdentity?.provider ?? null, c.houseIdentity?.subject ?? null, c.provider, c.subject, holder),
+                AND EXISTS (SELECT 1 FROM identities t WHERE t.provider = ?6 AND t.subject = ?7 AND t.account_id = ?8)
+                AND EXISTS (SELECT 1 FROM sessions q WHERE q.fingerprint = ?9 AND q.account_id = ?11 AND q.expires_at > ?10)`,
+          ).bind(survivor, absorbed, abs === null ? 0 : 1, c.houseIdentity?.provider ?? null, c.houseIdentity?.subject ?? null, c.provider, c.subject, holder, c.sessionFingerprint, c.at, c.accountId),
           // 3. The GitHub number leaves the absorbed account (it is unique), then 4. its identities move, 5. its sessions end.
           env.DB.prepare("UPDATE accounts SET github_id = NULL, github_login = NULL WHERE id = ?2 AND absorbed_into = ?1").bind(survivor, absorbed),
           env.DB.prepare(`UPDATE identities SET account_id = ?1, added_how = 'link', created_at = ?3 WHERE account_id = ?2 AND ${marked}`).bind(survivor, absorbed, c.at),
           env.DB.prepare(`DELETE FROM sessions WHERE account_id = ?2 AND ${marked}`).bind(survivor, absorbed),
           // 6. The person's own account was the absorbed one: they continue in the survivor, in a new session.
           env.DB.prepare(
-            `INSERT INTO sessions (fingerprint, account_id, created_at, expires_at)
-             SELECT ?3, ?1, ?4, ?5 FROM accounts WHERE id = ?1 AND ?6 = ?2 AND ?3 <> '' AND ${marked}`,
-          ).bind(survivor, absorbed, c.session?.fingerprint ?? "", c.at, c.session?.expiresAt ?? "", c.accountId),
+            `INSERT INTO sessions (fingerprint, account_id, created_at, expires_at, via_provider, via_subject)
+             SELECT ?3, ?1, ?4, ?5, ?7, ?8 FROM accounts WHERE id = ?1 AND ?6 = ?2 AND ?3 <> '' AND ${marked}`,
+          ).bind(survivor, absorbed, c.session?.fingerprint ?? "", c.at, c.session?.expiresAt ?? "", c.accountId, c.provider, c.subject),
           // 7. `accounts.github_id` moves with the GitHub identity: the account that gained one takes its number.
           env.DB.prepare(
             `UPDATE accounts SET
@@ -704,41 +744,106 @@ export function artifactStore(env: Env): ArtifactStore {
     },
 
     async removeIdentity(c) {
-      // The conditions are the statement's own: another identity remains, and it is not the house identity.
+      // The conditions are the statement's own: another identity remains, it is not the house identity, and the hold does not stand
+      // in the way (?5 is the session, ?6 the earliest record of a join that still holds).
       const removable = `EXISTS (SELECT 1 FROM identities r WHERE r.account_id = ?1 AND r.provider = ?2
                                    AND (SELECT COUNT(*) FROM identities WHERE account_id = ?1) > 1
-                                   AND NOT (r.provider = ?3 AND r.subject = ?4))`;
+                                   AND (?3 IS NULL OR NOT (r.provider = ?3 AND r.subject = ?4)))
+                         AND ${mayChangeWays(1, 5, 6, 2)}`;
       const house = [c.houseIdentity?.provider ?? null, c.houseIdentity?.subject ?? null] as const;
+      const args = [c.accountId, c.provider, ...house, c.fingerprint, c.holdCutoff] as const;
       const results = await env.DB.batch([
         // A way that was added by address switches matching off for good, or it would join again.
         env.DB.prepare(
-          `UPDATE accounts SET email_join_off = 1 WHERE id = ?1
+          `UPDATE accounts SET email_join_off = 1, email_join_locked = 1 WHERE id = ?1
              AND EXISTS (SELECT 1 FROM identities WHERE account_id = ?1 AND provider = ?2 AND added_how = 'email') AND ${removable}`,
-        ).bind(c.accountId, c.provider, ...house),
-        env.DB.prepare(`UPDATE accounts SET github_id = NULL, github_login = NULL WHERE id = ?1 AND ?2 = 'github' AND ${removable}`).bind(c.accountId, c.provider, ...house),
-        env.DB.prepare(`DELETE FROM sessions WHERE account_id = ?1 AND fingerprint <> ?5 AND ${removable}`).bind(c.accountId, c.provider, ...house, c.keepFingerprint),
-        env.DB.prepare(`DELETE FROM identities WHERE account_id = ?1 AND provider = ?2 AND ${removable}`).bind(c.accountId, c.provider, ...house),
+        ).bind(...args),
+        env.DB.prepare(`UPDATE accounts SET github_id = NULL, github_login = NULL WHERE id = ?1 AND ?2 = 'github' AND ${removable}`).bind(...args),
+        // Every other session of the account ends; the one that asked is ended after, below, if it came in by this way.
+        env.DB.prepare(`DELETE FROM sessions WHERE account_id = ?1 AND fingerprint <> ?5 AND ${removable}`).bind(...args),
+        env.DB.prepare(`DELETE FROM identities WHERE account_id = ?1 AND provider = ?2 AND ${removable}`).bind(...args),
+        // No session outlives the way it came in by (T-0094, B1): the asker's own ends if that way is gone now.
+        env.DB.prepare(
+          `DELETE FROM sessions WHERE fingerprint = ?5 AND account_id = ?1 AND via_provider = ?2
+             AND NOT EXISTS (SELECT 1 FROM identities WHERE account_id = ?1 AND provider = ?2) AND ?6 <> ''`,
+        ).bind(...args),
       ]);
       if (results[3]!.meta.changes === 1) return "removed";
       const left = await env.DB.prepare(
         `SELECT (SELECT COUNT(*) FROM identities WHERE account_id = ?1) AS n,
                 EXISTS (SELECT 1 FROM identities WHERE account_id = ?1 AND provider = ?2) AS has,
-                EXISTS (SELECT 1 FROM identities WHERE account_id = ?1 AND provider = ?2 AND provider = ?3 AND subject = ?4) AS house`,
+                EXISTS (SELECT 1 FROM identities WHERE account_id = ?1 AND provider = ?2 AND provider = ?3 AND subject = ?4) AS house,
+                ${mayChangeWays(1, 5, 6, 2)} AS free`,
       )
-        .bind(c.accountId, c.provider, ...house)
-        .first<{ n: number; has: number; house: number }>();
+        .bind(...args)
+        .first<{ n: number; has: number; house: number; free: number }>();
       if (!left || left.has !== 1) return "none";
-      return left.house === 1 ? "house" : "last";
+      if (left.house === 1) return "house";
+      return left.n <= 1 ? "last" : left.free === 1 ? "last" : "held";
     },
 
-    async setEmailJoinOff(accountId, off) {
-      await env.DB.prepare("UPDATE accounts SET email_join_off = ? WHERE id = ?").bind(off ? 1 : null, accountId).run();
-    },
-
-    async dismissNotice(accountId, provider) {
-      await env.DB.prepare("UPDATE identities SET notice_dismissed = 1 WHERE account_id = ? AND provider = ? AND added_how = 'email'")
-        .bind(accountId, provider)
+    async setEmailJoinOff(accountId, off, guard) {
+      // A locked account stays off: only the write that turns it off may touch it. Turning it on is also held (T-0094): a session
+      // inside the hold that did not come in by an older way may not. (?4 is the session, ?5 the earliest record that still holds.)
+      const result = await env.DB.prepare(
+        `UPDATE accounts SET email_join_off = ?1 WHERE id = ?2 AND (?3 = 1 OR (COALESCE(email_join_locked, 0) = 0 AND ${mayChangeWays(2, 4, 5, null)}))`,
+      )
+        .bind(off ? 1 : null, accountId, off ? 1 : 0, guard.fingerprint, guard.holdCutoff)
         .run();
+      if (result.meta.changes === 1) return "set";
+      const row = await env.DB.prepare("SELECT COALESCE(email_join_locked, 0) AS locked FROM accounts WHERE id = ?").bind(accountId).first<{ locked: number }>();
+      return row && row.locked === 0 ? "held" : "locked";
+    },
+
+    async dismissNotice(accountId, provider, fingerprint) {
+      // The record is the account's, not the way's, so it survives the way's removal. Only a session that came in by an identity
+      // added strictly before the join may dismiss it.
+      const [marked] = await env.DB.batch([
+        env.DB.prepare(
+          `UPDATE accounts SET email_joined_dismissed = 1 WHERE id = ?1 AND email_joined_provider = ?2 AND email_joined_at IS NOT NULL
+             AND EXISTS (SELECT 1 FROM sessions s JOIN identities v ON v.account_id = s.account_id AND v.provider = s.via_provider AND v.subject = s.via_subject
+                          WHERE s.fingerprint = ?3 AND s.account_id = ?1 AND v.created_at < email_joined_at)`,
+        ).bind(accountId, provider, fingerprint),
+        env.DB.prepare("UPDATE identities SET notice_dismissed = 1 WHERE account_id = ?1 AND provider = ?2 AND added_how = 'email' AND EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND email_joined_dismissed = 1)").bind(accountId, provider),
+      ]);
+      return marked!.meta.changes === 1;
+    },
+
+    async createPendingJoin(p) {
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM pending_joins WHERE expires_at <= ?1 OR (provider = ?2 AND subject = ?3)").bind(p.createdAt, p.provider, p.subject),
+        env.DB.prepare(
+          `INSERT INTO pending_joins (fingerprint, provider, subject, display_name, email_hash, email_hosted, account_id, created_at, expires_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
+        ).bind(p.fingerprint, p.provider, p.subject, p.name, p.emailHash, p.emailHosted ? 1 : 0, p.accountId, p.createdAt, p.expiresAt),
+      ]);
+    },
+
+    async takePendingJoin(fingerprint, at) {
+      // One statement: whoever deletes the row gets it, so two answers cannot both be served.
+      const { results } = await env.DB.prepare(
+        `DELETE FROM pending_joins WHERE fingerprint = ?1
+         RETURNING provider, subject, display_name AS name, email_hash AS emailHash, email_hosted AS emailHosted, account_id AS accountId, expires_at AS expiresAt`,
+      )
+        .bind(fingerprint)
+        .all<{ provider: string; subject: string; name: string; emailHash: string; emailHosted: number; accountId: string; expiresAt: string }>();
+      const row = results[0];
+      return row && at < row.expiresAt
+        ? { provider: row.provider, subject: row.subject, name: row.name, emailHash: row.emailHash, emailHosted: row.emailHosted === 1, accountId: row.accountId }
+        : null;
+    },
+
+    async hasOfferFrom(accountId, provider) {
+      const row = await env.DB.prepare(
+        `SELECT 1 AS found FROM identities mine
+           JOIN identities theirs ON theirs.email_hash = mine.email_hash AND theirs.account_id <> mine.account_id
+           JOIN accounts a ON a.id = theirs.account_id
+          WHERE mine.account_id = ?1 AND mine.email_hash IS NOT NULL AND theirs.provider = ?2
+            AND a.suspended_at IS NULL AND a.absorbed_into IS NULL LIMIT 1`,
+      )
+        .bind(accountId, provider)
+        .first();
+      return row !== null;
     },
 
     async deleteSession(fingerprint) {

@@ -6,7 +6,7 @@ import { readSession, signIn } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { resetFlags } from "../src/flags";
-import { agentGrants } from "../src/oauth";
+import { agentGrants, authorizationServer } from "../src/oauth";
 import { artifactStore } from "../src/store";
 import { env as baseEnv, headers, migrate } from "./helpers";
 
@@ -240,9 +240,43 @@ describe("an Allow cannot be forged, replayed or made for another person", () =>
     const page = await allowPage(p, id);
     const form = new URLSearchParams({ csrf: p.csrf, handle: page.handle, decision: "approve", client_id: client("Other"), redirect_uri: "https://evil.example/cb", scope: "x" });
     const done = await app("/authorize", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: APP }, body: form.toString(), cookies: page.cookies });
-    expect(new URL(refreshTarget(await done.text())!).origin).toBe("http://127.0.0.1:8123");
+    const target = new URL(refreshTarget(await done.text())!);
+    expect(target.origin).toBe("http://127.0.0.1:8123");
     const [grant] = await grantsOf(p.accountId);
     expect(grant).toMatchObject({ clientId: id, metadata: { clientName: "Stored" } });
+    // The grant's props carry the allowed agent's name too (nothing reads it yet): seen in the props of the token it issues.
+    const code = target.searchParams.get("code")!;
+    const exchanged = await worker.fetch(
+      new Request(`${APP}/oauth/token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: LOOPBACK, client_id: id, code_verifier: "v".repeat(43), resource: RESOURCE }).toString(),
+      }) as never,
+      baseEnv,
+    );
+    expect(exchanged.status).toBe(200);
+    const { access_token } = (await exchanged.json()) as { access_token: string };
+    const unwrapped = await authorizationServer(baseEnv).getOAuthApi(baseEnv).unwrapToken(access_token);
+    expect(unwrapped?.grant.props).toEqual({ clientName: "Stored" });
+    // T-0095 reads that name: a comment this agent leaves is labelled "via Stored" (the grant's props, through the real Allow).
+    const call = async (name: string, args: object) => {
+      const r = await worker.fetch(
+        new Request(`${APP}/mcp`, {
+          method: "POST",
+          headers: headers(access_token, { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }),
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+        }) as never,
+        baseEnv,
+      );
+      const text = await r.text();
+      const result = JSON.parse(text.startsWith("{") ? text : /^data: ([^\r\n]*)/m.exec(text)![1]!).result;
+      expect(result.isError, text).toBe(false);
+      return result.structuredContent ?? JSON.parse(result.content[0].text);
+    };
+    const made = await call("publish_artifact", { title: "t", html: "<!doctype html><html><head><title>t</title><meta name=\"description\" content=\"d\"><meta property=\"og:title\" content=\"t\"><meta property=\"og:description\" content=\"d\"></head><body><p>hi</p></body></html>" });
+    await call("add_comment", { artifactId: made.artifactId, version: 1, text: "from the allowed agent" });
+    const listed = await call("list_comments", { artifactId: made.artifactId });
+    expect(listed.threads[0].comments[0]).toMatchObject({ via: "oauth", viaName: "Stored" });
   });
 
   it("makes no grant for a suspended account", async () => {

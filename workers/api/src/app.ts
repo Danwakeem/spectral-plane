@@ -15,19 +15,24 @@ import {
   mayAllowAgent,
   putBackMyPage,
   readFormSession,
+  PROVIDER_LABELS,
+  JOIN_QUESTION_SECONDS,
+  answerJoin,
   readSession,
   revokeMyAgent,
   revokeMyKey,
   same,
-  signIn,
+  signInOrAsk,
   signOut,
   takeDownMyPage,
   SESSION_SECONDS,
   sha256Hex,
   type MyAgent,
+  type JoinQuestion,
   type MyKey,
   type MyPage,
   type PersonContext,
+  type SignedIn,
   type Session,
 } from "@spectral/core";
 import { logEvent } from "@spectral/core/log";
@@ -44,6 +49,8 @@ import { artifactStore } from "./store";
 
 export const SESSION = "__Host-session";
 export const STATE = "__Host-oauth-state";
+/** The secret of a question "is this you?" (T-0094): held by the browser that completed the provider's sign-in, grants nothing. */
+export const JOIN = "__Host-join";
 const STATE_SECONDS = 600;
 // The query of an /authorize request, kept in the browser while the person signs in (R-0011 §5 step 4).
 const AUTHORIZE = "__Host-authorize";
@@ -98,9 +105,12 @@ export const redirect = (to: string, cookies: string[] = [], status = 303) => re
 export const cookie = (name: string, value: string, seconds: number, sameSite: "Strict" | "Lax") =>
   `${name}=${value}; Max-Age=${seconds}; Path=/; Secure; HttpOnly; SameSite=${sameSite}`;
 export const sessionCookie = (token: string) => cookie(SESSION, token, SESSION_SECONDS, "Strict");
-const noSession = () => cookie(SESSION, "", 0, "Strict");
+export const noSession = () => cookie(SESSION, "", 0, "Strict");
 export const stateCookie = (state: string) => cookie(STATE, state, STATE_SECONDS, "Lax");
 export const noState = () => cookie(STATE, "", 0, "Lax");
+// Strict: the answer is a form post from our own page, which sends it; no other site's request does.
+const joinCookie = (token: string) => cookie(JOIN, token, JOIN_QUESTION_SECONDS, "Strict");
+const noJoin = () => cookie(JOIN, "", 0, "Strict");
 // The authorize query is plain ASCII (a URL's own), kept as base64url so that no `;` or `,` of it reaches the header.
 const authorizeCookie = (query: string) => cookie(AUTHORIZE, btoa(query).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", ""), AUTHORIZE_SECONDS, "Lax");
 const noAuthorize = () => cookie(AUTHORIZE, "", 0, "Lax");
@@ -130,6 +140,7 @@ export const randomHex = () => Array.from(crypto.getRandomValues(new Uint8Array(
 
 const SIGN_IN_NOTES: Record<string, string> = {
   failed: "Sign-in did not complete. Nothing was changed. Please try again.",
+  "way-removed": "You removed the way you signed in by, so this browser was signed out too. Sign in again with a way you still have.",
   suspended: "This account is suspended, so it cannot sign in.",
   unreachable: "GitHub did not answer. Please try again in a moment.",
   "unreachable-google": "Google did not answer. Please try again in a moment.",
@@ -246,6 +257,7 @@ const KEY_RESULTS: Record<string, { text: string; error: boolean }> = {
   full: { text: "You already have 5 keys in use. Revoke one first, then make another.", error: true },
   name: { text: "Nothing was made: a key's name is 1 to 64 letters, digits, spaces or punctuation (no accents or emoji).", error: true },
   refused: { text: "Nothing was changed: that key is not among yours.", error: true },
+  held: { text: "Nothing was made: a way was added to this account because its address matched less than 7 days ago, and this session did not sign in with a way that was here before it. Sign in with an older way to make a key, or wait.", error: true },
 };
 
 function keyRow(key: MyKey, session: Session): string {
@@ -391,6 +403,7 @@ async function makeKey(request: Request, env: Env): Promise<Response> {
   const made = await makeMyKey({ token, csrf: form.get("csrf"), name: form.get("name") }, context);
   if (!made.ok) {
     if (made.error.code === "unauthorized") return refusedPage();
+    if (made.error.code === "held") return redirect("/keys?done=held");
     return redirect(made.error.code === "conflict" ? "/keys?done=full" : "/keys?done=name");
   }
   if (!session.ok) return refusedPage();
@@ -449,28 +462,76 @@ async function finishSignIn(request: Request, env: Env, provider: SignInProvider
   if (person === "refused") return to("failed");
   // The joining rule's flag is read only when there is an address to join by (adapter-level, as every flag: AP-009).
   const emailJoin = person.email !== undefined && (await isGuestFlagEnabled(env, "sign-in-email-join"));
-  const signedIn = await signIn(
+  const step = await signInOrAsk(
     { provider: provider.id, ...person },
     { ...context(env), emailMatchKey: env.EMAIL_MATCH_KEY, emailJoin, houseGithubId: env.HOUSE_GITHUB_ID },
   );
-  if (!signedIn.ok) return to(signedIn.error.code === "unauthorized" ? "suspended" : "failed");
-  // Not a redirect: with SameSite=Strict, a redirect that ends a navigation begun on github.com (GitHub's Authorize
-  // page, the first sign-in) is sent without the session cookie. A page answers instead, sets the cookie, and hands
-  // over to /pages by a refresh that this app's own document starts, so the cookie is sent. No script. The page is
-  // no-store and no-referrer, and the code is single-use, so it leaves the address at the refresh.
-  // An agent that began signing in (R-0011 §5 step 4) is handed back to /authorize instead, with the query it kept;
-  // /authorize checks it again from the start. With no such cookie this is exactly the page above.
+  if (!step.ok) return to(step.error.code === "unauthorized" ? "suspended" : "failed");
+  // R-0012 Amendment 2: the identity matches one account, so nothing is joined or made until the person answers. No session.
+  if ("question" in step.value) return joinQuestionPage(step.value.question, [noState(), joinCookie(step.value.question.token)]);
+  return await signedInPage(request, env, step.value.signedIn);
+}
+
+/**
+ * The page that signs the person in: not a redirect. With SameSite=Strict, a redirect that ends a navigation begun on
+ * github.com (GitHub's Authorize page, the first sign-in) is sent without the session cookie. A page answers instead, sets the
+ * cookie, and hands over to /pages by a refresh that this app's own document starts, so the cookie is sent. No script. The page
+ * is no-store and no-referrer, and the code is single-use, so it leaves the address at the refresh.
+ * An agent that began signing in (R-0011 §5 step 4) is handed back to /authorize instead, with the query it kept;
+ * /authorize checks it again from the start. With no such cookie this is exactly the page above.
+ */
+async function signedInPage(request: Request, env: Env, signedIn: SignedIn, extra: string[] = []): Promise<Response> {
   const resuming = cookieOf(request, AUTHORIZE) !== null && (await isOauthEnabled(env));
   // A5: after a join by address, the page landed on says so once; after rule 4, it offers to make the two accounts one.
-  const landing = signedIn.value.joined ? "/pages?joined=1" : signedIn.value.offer !== null ? `/pages?offer=${signedIn.value.offer}` : "/pages";
+  const landing = signedIn.joined ? "/pages?joined=1" : signedIn.offer !== null ? `/pages?offer=${signedIn.offer}` : "/pages";
   const target = resuming ? (resumeTarget(request) ?? landing) : landing;
   return html(
     "Signing you in",
     `<h1>Signed in</h1>\n<p><a class="button" href="${esc(target)}">Continue</a></p>`,
     200,
-    [noState(), sessionCookie(signedIn.value.token), ...(resuming ? [noAuthorize()] : [])],
+    [noState(), ...extra, sessionCookie(signedIn.token), ...(resuming ? [noAuthorize()] : [])],
     `<meta http-equiv="refresh" content="0;url=${esc(target)}">`,
   );
+}
+
+/** The small page that asks before an identity joins an account with the same verified address (R-0012 Amendment 2). */
+function joinQuestionPage(question: JoinQuestion, cookies: string[]): Response {
+  const named = (ids: readonly string[]) => ids.map((id) => (Object.hasOwn(PROVIDER_LABELS, id) ? PROVIDER_LABELS[id as keyof typeof PROVIDER_LABELS] : "another provider")).join(" and ");
+  const now = named([question.provider]);
+  const existing = named(question.existing);
+  return html(
+    "Is this your account?",
+    `<h1>Is this your account?</h1>
+<p>You signed in with ${esc(now)}. An account here already signs in with ${esc(existing)}, and it has the same verified email address as this ${esc(now)} sign-in.</p>
+<p>If both are yours, use that account: ${esc(now)} will open it, with its pages and keys. If you are not sure, or it is not yours, keep them separate.</p>
+<form method="post" action="/auth/join" class="list"><input type="hidden" name="csrf" value="${esc(question.csrf)}">
+<button type="submit" name="answer" value="yes">Yes, this is me: use that account</button>
+<button type="submit" name="answer" value="no" class="outline">No, keep them separate</button>
+</form>
+<p class="note">Nothing has been joined or made yet. This question closes in ${Math.round(JOIN_QUESTION_SECONDS / 60)} minutes; if you leave without answering, you will be asked again the next time you sign in.</p>`,
+    200,
+    cookies,
+    SAME_ORIGIN_POSTS,
+  );
+}
+
+/** The answer to the question: the form post, from the browser that holds the secret, with the form token and the exact Origin. */
+async function joinAnswer(request: Request, env: Env): Promise<Response> {
+  const form = await formOf(request, env);
+  const token = cookieOf(request, JOIN);
+  if (form === null || token === null) return refusedPage();
+  const emailJoin = await isGuestFlagEnabled(env, "sign-in-email-join");
+  const answered = await answerJoin(
+    { token, csrf: form.get("csrf"), answer: form.get("answer") },
+    { ...context(env), emailMatchKey: env.EMAIL_MATCH_KEY, emailJoin, houseGithubId: env.HOUSE_GITHUB_ID },
+  );
+  if (!answered.ok) {
+    const code = answered.error.code;
+    if (code === "invalid_request") return refusedPage();
+    const gone = code === "conflict" ? "That account has changed since you were asked, so nothing was joined or made." : "This question has expired, or was already answered, or was not asked in this browser. Nothing was joined or made.";
+    return html("This question is closed", `<h1>This question is closed</h1>\n${alert("error", esc(gone))}\n<p><a class="button" href="/">Sign in again</a></p>`, 400, [noJoin()]);
+  }
+  return await signedInPage(request, env, answered.value, [noJoin()]);
 }
 
 async function signOutRequest(request: Request, env: Env): Promise<Response> {
@@ -625,6 +686,8 @@ async function decide(request: Request, env: Env): Promise<Response> {
   const handle = form.get("handle");
   const decision = form.get("decision");
   if (!session.ok || handle === null || handle === "" || handle.length > 200 || (decision !== "approve" && decision !== "deny")) return refusedPage();
+  // An allowed agent outlives this session and its way: a session inside the hold of a join by address may not allow one (T-0094).
+  if (decision === "approve" && session.value.held) return authorizeError("Nothing was allowed: a way was added to this account because its address matched less than 7 days ago, and this session did not sign in with a way that was here before it. Sign in with an older way to allow an agent, or wait.", 403, []);
   const api = authorizationServer(env).getOAuthApi(env);
   // The library reads its own binding cookie from the request: that is what ties the handle to this browser.
   const library = new Request(new URL("/authorize", new URL(env.APP_ORIGIN!).origin), { method: "POST", headers: { cookie: request.headers.get("cookie") ?? "" } });
@@ -651,12 +714,14 @@ async function decide(request: Request, env: Env): Promise<Response> {
         : authorizeError("This account cannot allow an agent.", 403, cookies);
     }
     const details = await api.describeConsent(approved.request);
+    const clientName = details.clientName.trim().slice(0, AGENT_NAME_MAX);
     const { redirectTo } = await api.completeAuthorization({
       request: approved.request,
       userId: session.value.accountId,
-      metadata: { clientName: details.clientName.trim().slice(0, AGENT_NAME_MAX) },
+      metadata: { clientName },
       scope: approved.request.scope,
-      props: {},
+      // The allowed agent's name travels with the grant (a later task reads it); an agent with no name leaves it empty.
+      props: clientName === "" ? {} : { clientName },
       // A reconnect replaces this account's earlier grants of this client (review correction 6), as the rule decided.
       revokeExistingGrants: true,
     });
@@ -701,6 +766,7 @@ export async function handleApp(request: Request, env: Env): Promise<Response> {
     if (route === "POST /pages/take-down") return await changePage(request, env, false);
     if (route === "POST /pages/put-back") return await changePage(request, env, true);
     if (route === "POST /auth/sign-out") return await signOutRequest(request, env);
+    if (route === "POST /auth/join") return await joinAnswer(request, env);
     // R-0011: the Allow page, only while the flag is on; off, these are unknown routes and nothing is read or written.
     if (route === "GET /authorize" && (await isOauthEnabled(env))) return await authorize(request, env);
     if (route === "POST /authorize" && (await isOauthEnabled(env))) return await decide(request, env);

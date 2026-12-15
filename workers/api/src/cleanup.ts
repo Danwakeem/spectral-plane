@@ -8,6 +8,8 @@ export async function deleteExpiredE2e(env: Env, now: Date): Promise<void> {
   const cutoff = new Date(now.getTime() - MAX_AGE_MS).toISOString();
   // Sessions past their end are of no use (a request already refuses them); the row only takes room.
   await env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now.toISOString()).run();
+  // Likewise a question nobody answered in time (T-0094): it already grants nothing.
+  await env.DB.prepare("DELETE FROM pending_joins WHERE expires_at <= ?").bind(now.toISOString()).run();
   // DISTINCT: a restored version shares its source's file.
   const { results: pages } = await env.DB.prepare(EXPIRED).bind(cutoff).all<{ id: string }>();
   const { results } = await env.DB.prepare(

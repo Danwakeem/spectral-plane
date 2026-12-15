@@ -202,6 +202,28 @@ async function addWay(p: Person, provider: "github" | "google", subject: string,
   return arrive(p, provider, code, started.state);
 }
 const where = (r: Response) => r.headers.get("location");
+/** The question page of R-0012 Amendment 2, if this response is one: the form token on it. */
+const questionOf = async (r: Response) => {
+  const text = await r.clone().text();
+  return r.status === 200 && text.includes('action="/auth/join"') ? { csrf: /name="csrf" value="([0-9a-f]{64})"/.exec(text)![1]!, text } : null;
+};
+/** Presses a button of the question page. `over` changes what the form carries. */
+const answerWith = (jar: Jar, csrf: string, answer: string, over: { origin?: string | null } = {}) =>
+  app("/auth/join", jar, {
+    method: "POST",
+    headers: { ...(over.origin === null ? {} : { Origin: over.origin ?? APP }), "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ csrf, answer }).toString(),
+  });
+/** Signs in with Google through the callback, as a browser does; presses `answer` if the page asks. Returns the last answer and the first. */
+async function googleHttp(jar: Jar, subject: string, email: string | undefined, answer?: "yes" | "no") {
+  const start = await app("/auth/google", jar);
+  const to = new URL(start.headers.get("location")!);
+  const code = vouch("google", subject, { nonce: to.searchParams.get("nonce")!, ...(email === undefined ? {} : { email }) });
+  const first = await app(callbackPath("google", code, to.searchParams.get("state")!), jar);
+  const q = await questionOf(first);
+  return { first, question: q, last: q !== null && answer !== undefined ? await answerWith(jar, q.csrf, answer) : first };
+}
+const accountOfProvider = async (provider: string, subject: string, _after?: unknown) => (await identities()).find((i: any) => i.provider === provider && i.subject === subject)?.accountId;
 const notAdded = async () => (await identities()).length;
 const OTHER_ACCOUNT = "That Google account already signs in to a different account here.";
 
@@ -506,8 +528,10 @@ describe("the store checks again when it writes (the core's decision is not trus
     const absorbed = await person("google", "g-401");
     return { survivor, absorbed };
   }
-  const change = (accountId: string, absorb: { survivor: string; absorbed: string } | null, over: Record<string, unknown> = {}) => ({
-    accountId, provider: "google", subject: "g-401", name: "Gia", emailHash: null, emailHosted: false, houseIdentity: house, absorb, session: null, at: new Date().toISOString(), ...over,
+  // The session that began the add must exist when the store writes (T-0094, B2): the account's own.
+  const change = async (accountId: string, absorb: { survivor: string; absorbed: string } | null, over: Record<string, unknown> = {}) => ({
+    accountId, provider: "google", subject: "g-401", name: "Gia", emailHash: null, emailHosted: false, houseIdentity: house, absorb, session: null, at: new Date().toISOString(),
+    sessionFingerprint: (await env.DB.prepare("SELECT fingerprint FROM sessions WHERE account_id = ? LIMIT 1").bind(accountId).first<{ fingerprint: string }>())?.fingerprint ?? "no-session", ...over,
   });
   const store = () => artifactStore(env);
   const unchanged = async (ids: string[]) => {
@@ -517,7 +541,7 @@ describe("the store checks again when it writes (the core's decision is not trus
 
   it("absorbs an empty account when every condition holds", async () => {
     const { survivor, absorbed } = await pair();
-    expect(await store().addIdentity(change(survivor.accountId, { survivor: survivor.accountId, absorbed: absorbed.accountId }))).toBe("absorbed");
+    expect(await store().addIdentity(await change(survivor.accountId, { survivor: survivor.accountId, absorbed: absorbed.accountId }))).toBe("absorbed");
   });
 
   it("refuses to absorb an account that has a page in any state, a key (revoked too), or that is suspended or the house account", async () => {
@@ -531,24 +555,24 @@ describe("the store checks again when it writes (the core's decision is not trus
       const { survivor, absorbed } = await pair();
       // Written after the core would have decided: the account holds something now.
       await hold(absorbed.accountId);
-      expect(await store().addIdentity(change(survivor.accountId, { survivor: survivor.accountId, absorbed: absorbed.accountId })), why).toBe("refused");
+      expect(await store().addIdentity(await change(survivor.accountId, { survivor: survivor.accountId, absorbed: absorbed.accountId })), why).toBe("refused");
       await unchanged([survivor.accountId, absorbed.accountId]);
       await wipe();
     }
     const { survivor, absorbed } = await pair();
     await env.DB.prepare("UPDATE accounts SET suspended_at = 'x' WHERE id = ?").bind(absorbed.accountId).run();
-    expect(await store().addIdentity(change(survivor.accountId, { survivor: survivor.accountId, absorbed: absorbed.accountId }))).toBe("refused");
+    expect(await store().addIdentity(await change(survivor.accountId, { survivor: survivor.accountId, absorbed: absorbed.accountId }))).toBe("refused");
     await unchanged([survivor.accountId, absorbed.accountId]);
     await env.DB.prepare("UPDATE accounts SET suspended_at = NULL WHERE id = ?").bind(absorbed.accountId).run();
     await env.DB.prepare("UPDATE accounts SET suspended_at = 'x' WHERE id = ?").bind(survivor.accountId).run();
-    expect(await store().addIdentity(change(survivor.accountId, { survivor: survivor.accountId, absorbed: absorbed.accountId }))).toBe("refused");
+    expect(await store().addIdentity(await change(survivor.accountId, { survivor: survivor.accountId, absorbed: absorbed.accountId }))).toBe("refused");
     await unchanged([survivor.accountId, absorbed.accountId]);
   });
 
   it("refuses to absorb the house account, whatever the core asked", async () => {
     const survivor = await person("google", "g-401");
     const houseAccount = await person("github", HOUSE);
-    const ask = change(survivor.accountId, { survivor: survivor.accountId, absorbed: houseAccount.accountId }, { provider: "github", subject: HOUSE });
+    const ask = await change(survivor.accountId, { survivor: survivor.accountId, absorbed: houseAccount.accountId }, { provider: "github", subject: HOUSE });
     expect(await store().addIdentity(ask)).toBe("refused");
     expect(await identitiesOf(houseAccount.accountId)).toEqual([`github:${HOUSE}`]);
     expect((await account(houseAccount.accountId)).absorbedInto).toBeNull();
@@ -557,26 +581,26 @@ describe("the store checks again when it writes (the core's decision is not trus
   it("refuses a plan that does not name the caller's account, names one account twice, or points at an identity the other account does not hold", async () => {
     const { survivor, absorbed } = await pair();
     const third = await person("github", "402");
-    expect(await store().addIdentity(change(third.accountId, { survivor: survivor.accountId, absorbed: absorbed.accountId }))).toBe("refused");
-    expect(await store().addIdentity(change(survivor.accountId, { survivor: survivor.accountId, absorbed: survivor.accountId }))).toBe("refused");
+    expect(await store().addIdentity(await change(third.accountId, { survivor: survivor.accountId, absorbed: absorbed.accountId }))).toBe("refused");
+    expect(await store().addIdentity(await change(survivor.accountId, { survivor: survivor.accountId, absorbed: survivor.accountId }))).toBe("refused");
     // The identity named is the third account's, not the absorbed one's.
-    expect(await store().addIdentity(change(survivor.accountId, { survivor: survivor.accountId, absorbed: absorbed.accountId }, { subject: "g-none" }))).toBe("refused");
+    expect(await store().addIdentity(await change(survivor.accountId, { survivor: survivor.accountId, absorbed: absorbed.accountId }, { subject: "g-none" }))).toBe("refused");
     await unchanged([survivor.accountId, absorbed.accountId]);
   });
 
   it("refuses a second identity of a provider, and a new identity for a suspended account", async () => {
     const a = await person("github", "403");
     await addWay(a, "google", "g-403");
-    expect(await store().addIdentity(change(a.accountId, null, { subject: "g-403b" }))).toBe("refused");
+    expect(await store().addIdentity(await change(a.accountId, null, { subject: "g-403b" }))).toBe("refused");
     const s = await person("github", "404");
     await env.DB.prepare("UPDATE accounts SET suspended_at = 'x' WHERE id = ?").bind(s.accountId).run();
-    expect(await store().addIdentity(change(s.accountId, null, { subject: "g-404" }))).toBe("refused");
+    expect(await store().addIdentity(await change(s.accountId, null, { subject: "g-404" }))).toBe("refused");
     expect(await identitiesOf(s.accountId)).toEqual(["github:404"]);
   });
 
   it("does not place an identity somebody holds: a plain add of an existing (provider, subject) is refused", async () => {
     const { survivor, absorbed } = await pair();
-    expect(await store().addIdentity(change(survivor.accountId, null))).toBe("refused");
+    expect(await store().addIdentity(await change(survivor.accountId, null))).toBe("refused");
     await unchanged([survivor.accountId, absorbed.accountId]);
   });
 });
@@ -800,7 +824,7 @@ describe("removing a way", () => {
     const core = await removeWay({ token: a.token, csrf: (await readSession({ token: a.token }, ctx()) as any).value.csrf, provider: "github" }, ctx());
     expect(core).toEqual({ ok: true, value: { outcome: "last" } });
     // The store alone, asked to remove it whatever the core said.
-    expect(await artifactStore(env).removeIdentity({ accountId: a.accountId, provider: "github", houseIdentity: null, keepFingerprint: "x" })).toBe("last");
+    expect(await artifactStore(env).removeIdentity({ accountId: a.accountId, provider: "github", houseIdentity: null, fingerprint: "x", holdCutoff: "2000-01-01T00:00:00.000Z" })).toBe("last");
     expect(await identitiesOf(a.accountId)).toEqual(["github:602"]);
     expect(await sessionCount(a.accountId)).toBe(1);
   });
@@ -816,7 +840,7 @@ describe("removing a way", () => {
     expect(await identitiesOf(house.accountId)).toEqual([`github:${HOUSE}`, "google:g-603"]);
     const csrf = (await readSession({ token: house.token }, ctx()) as any).value.csrf;
     expect(await removeWay({ token: house.token, csrf, provider: "github" }, ctx())).toEqual({ ok: true, value: { outcome: "house" } });
-    expect(await artifactStore(env).removeIdentity({ accountId: house.accountId, provider: "github", houseIdentity: { provider: "github", subject: HOUSE }, keepFingerprint: "x" })).toBe("house");
+    expect(await artifactStore(env).removeIdentity({ accountId: house.accountId, provider: "github", houseIdentity: { provider: "github", subject: HOUSE }, fingerprint: "x", holdCutoff: "2000-01-01T00:00:00.000Z" })).toBe("house");
     expect(await identitiesOf(house.accountId)).toEqual([`github:${HOUSE}`, "google:g-603"]);
     expect(await account(house.accountId)).toMatchObject({ githubId: Number(HOUSE) });
     // The other way is allowed (the house account may drop a Google way).
@@ -861,14 +885,16 @@ describe("removing a way", () => {
     flags.add("sign-in-email-join");
     resetFlags();
     const gh = await person("github", "607", "octo-cat", "match@gmail.com");
-    const joined = await coreSignIn({ provider: "google", subject: "g-607", name: "Gia", email: { address: "match@gmail.com", hosted: true } }, ctx());
-    expect(joined.ok && joined.value.accountId).toBe(gh.accountId);
+    // The person is asked, and says yes (T-0094: the silent join of T-0091 is now this question).
+    expect(await accountOfProvider("google", "g-607", await googleHttp(new Map(), "g-607", "match@gmail.com", "yes"))).toBe(gh.accountId);
     expect((await identities()).find((i: any) => i.provider === "google")).toMatchObject({ how: "email" });
     expect((await account(gh.accountId)).off).toBeNull();
     expect(where(await post("/account/remove", gh.jar, { provider: "google" }))).toBe("/account?done=removed&p=google");
     expect((await account(gh.accountId)).off).toBe(1);
-    const again = await coreSignIn({ provider: "google", subject: "g-607", name: "Gia", email: { address: "match@gmail.com", hosted: true } }, ctx());
-    expect(again.ok && again.value.accountId).not.toBe(gh.accountId);
+    // Signing in with that Google identity again asks nothing (matching is off) and makes its own account.
+    const again = await googleHttp(new Map(), "g-607", "match@gmail.com");
+    expect(again.question).toBeNull();
+    expect(await accountOfProvider("google", "g-607")).not.toBe(gh.accountId);
     expect(await identitiesOf(gh.accountId)).toEqual(["github:607"]);
   });
 
@@ -887,12 +913,9 @@ describe("the notice (A5) and the switch", () => {
     resetFlags();
     const gh = await person("github", "701", "octo-cat", gmail);
     await addPage(gh.accountId);
-    // Sign in with Google through the whole flow: the callback joins the identity, and lands on the notice.
+    // Sign in with Google through the whole flow: the callback asks, and the person says yes.
     const jar: Jar = new Map();
-    const start = await app("/auth/google", jar);
-    const to = new URL(start.headers.get("location")!);
-    const code = vouch("google", "g-701", { nonce: to.searchParams.get("nonce")!, email: gmail });
-    const landed = await app(callbackPath("google", code, to.searchParams.get("state")!), jar);
+    const { last: landed } = await googleHttp(jar, "g-701", gmail, "yes");
     return { gh, jar, landed };
   }
 
@@ -902,7 +925,7 @@ describe("the notice (A5) and the switch", () => {
     expect((await identities()).find((i: any) => i.provider === "google")).toMatchObject({ how: "email" });
     expect(await landed.text()).toContain('href="/pages?joined=1"');
     const landing = await (await app("/pages?joined=1", jar)).text();
-    expect(landing).toContain("You signed in with Google. Its verified address is the same as your GitHub sign-in, so this is the same account. Not you? Remove it on <a href=\"/account\">Account</a>.");
+    expect(landing).toContain("Google now signs in to this account too, with the same pages and keys as your GitHub sign-in. You can remove it on <a href=\"/account\">Account</a>.");
     // The landing words are not the later notice, and nothing else about the page changed.
     expect(landing).not.toContain("was added to this account on");
     expect(landing).toContain("A page");
