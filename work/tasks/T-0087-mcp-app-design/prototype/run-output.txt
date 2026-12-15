@@ -1,0 +1,51 @@
+PASS  app-only page_html is not offered to the model  [show_page,revise_page,take_down_page]
+PASS  show_page answers in text a terminal can show  [{"artifactId":"a1","title":"Garden plan","version":1,"live":true}]
+PASS  show_page's answer holds no html
+PASS  resources/read works on a stateless server (no initialize, no session)
+PASS  [proxy] the page renders in a nested srcdoc frame under the view's policy (frame-src 'none')  [{"toView":"sent","toProxy":"sent","toTop":"sent","forgedPick":"sent","readView":"blocked","readTop":"blocked","origin":"null","storage":"blocked","popup":"blocked","fetchApi":"blocked","fetchViewer":"blocked","imgFromA":"blocked","violations":"connect-src,img-src","font":"Inter, ui-sans-serif"}]
+PASS  [proxy] the page's origin is opaque  [null]
+PASS  [proxy] the page cannot read the view
+PASS  [proxy] the page cannot read the host
+PASS  [proxy] the page has no storage
+PASS  [proxy] the page cannot open a window
+PASS  [proxy] the page cannot reach the MCP server
+PASS  [proxy] the page cannot fetch the viewer either (connect-src 'none')
+PASS  [proxy] the viewer's own policy holds inside the frame: an image from /a/ is blocked (img-src)  [blocked; connect-src,img-src]
+PASS  [proxy] the page's /_sdk/ look loads through <base> (resourceDomains + baseUriDomains)  [Inter, ui-sans-serif]
+PASS  [proxy] the host received only the view's own call (page_html), none from the page  [["page_html"]]
+PASS  [proxy] no ui/message reached the host from the page
+PASS  [proxy] the proxy dropped the page's message to it  [1]
+PASS  [proxy] the view reported its size
+PASS  [proxy] a page CAN forge a pick (accepted: shown to the person, never sent alone)  [forged pick from the page's own script]
+PASS  [proxy] clicking a part of the page selects it in the view
+PASS  [proxy] the comment reaches the host as one ui/message naming page, version and part  [Comment on my page "Garden plan" (artifactId a1, version 1), on the part that reads: "Tomatoes go in the sunny bed in May.". My comment: Say which variety.]
+PASS  [proxy] the agent saves version 2
+PASS  [proxy] an edit based on an old version is refused as a conflict  [Not saved: the page is at version 2. Reload and try again.]
+PASS  [proxy] after reload the in-place edit saves version 3 and the frame shows it
+PASS  [proxy] version 3 keeps the agent's change (late May)
+PASS  [proxy] an open preview keeps showing what it loaded until it reloads (stated limit)
+PASS  [proxy] after take-down, Reload shows 'taken down' and no page
+PASS  [proxy] no console errors other than the blocked attempts  [Blocked opening 'https://example.com/' in a new window because the request was made in a sandboxed frame whose 'allow-popups' permission is not set. | Connecting to 'http://127.0.0.1:8790/mcp' violates the following Content Security Policy directive: "connect-src 'none'". The action has been blocked. | Connecting to 'http://127.0.0.1:8790/mcp' violates the following Content Security Policy directi]
+PASS  [direct] the page renders in a nested srcdoc frame under the view's policy (frame-src 'none')  [{"toView":"sent","toProxy":"sent","toTop":"sent","forgedPick":"sent","readView":"blocked","readTop":"blocked","origin":"null","storage":"blocked","popup":"blocked","fetchApi":"blocked","fetchViewer":"blocked","imgFromA":"blocked","violations":"connect-src,img-src","font":"Inter, ui-sans-serif"}]
+PASS  [direct] the page's origin is opaque  [null]
+PASS  [direct] the page cannot read the view
+PASS  [direct] the page cannot read the host
+PASS  [direct] the page has no storage
+PASS  [direct] the page cannot open a window
+PASS  [direct] the page cannot reach the MCP server
+PASS  [direct] the page cannot fetch the viewer either (connect-src 'none')
+PASS  [direct] the viewer's own policy holds inside the frame: an image from /a/ is blocked (img-src)  [blocked; connect-src,img-src]
+PASS  [direct] the page's /_sdk/ look loads through <base> (resourceDomains + baseUriDomains)  [Inter, ui-sans-serif]
+PASS  [direct] the host received only the view's own call (page_html), none from the page  [["page_html"]]
+PASS  [direct] no ui/message reached the host from the page
+PASS  [direct] the view reported its size
+PASS  [direct] a page CAN forge a pick (accepted: shown to the person, never sent alone)  [forged pick from the page's own script]
+PASS  [direct] clicking a part of the page selects it in the view
+PASS  [direct] the comment reaches the host as one ui/message naming page, version and part  [Comment on my page "Garden plan" (artifactId a1, version 1), on the part that reads: "Tomatoes go in the sunny bed in May.". My comment: Say which variety.]
+PASS  [direct] the agent saves version 2
+PASS  [direct] an edit based on an old version is refused as a conflict  [Not saved: the page is at version 2. Reload and try again.]
+PASS  [direct] after reload the in-place edit saves version 3 and the frame shows it
+PASS  [direct] version 3 keeps the agent's change (late May)
+PASS  [direct] an open preview keeps showing what it loaded until it reloads (stated limit)
+PASS  [direct] after take-down, Reload shows 'taken down' and no page
+PASS  [direct] no console errors other than the blocked attempts  [Blocked opening 'https://example.com/' in a new window because the request was made in a sandboxed frame whose 'allow-popups' permission is not set. | Connecting to 'http://127.0.0.1:8790/mcp' violates the following Content Security Policy directive: "connect-src 'none'". The action has been blocked. | Connecting to 'http://127.0.0.1:8790/mcp' violates the following Content Security Policy directi]
