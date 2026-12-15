@@ -2,7 +2,7 @@
 task: T-0109
 reviewer: reviewer
 model: claude-opus-5-5
-reviewed_head: 8725acf43f1406b1a478298a652fa20c10068d01
+reviewed_head: 3ddf0a5dbbd221aba26239a11395bcc16cab3aaf
 verdict: pass-with-notes
 ---
 
@@ -64,3 +64,10 @@ Round 1. HEAD 8725acf is one commit on origin/main (538bc72). Risk `boundary`. I
 2. `answerJoin`'s `if (ctx.emailJoin !== true)` and the core's fallback "imageUrl … not available" (when no fetcher is given) are now reached only by a keyless caller or not at all. They are harmless; leave them for a later change if wanted.
 3. `app.ts` has two comments that lost punctuation in the edit: "What /keys says after an agent is revoked fixed words" and "The section "Agents you allowed": A KV …". These are cosmetic.
 4. The stale flag mentions are already known and out of scope: `AGENTS.md`, `opencode.jsonc`, `.opencode/**`, `infra/MANUAL.md` (the PostHog section, the agent-flags steps, and the "Behind a flag" paragraphs for shrink and fetch), and the dead "switched off" handling in `page-preview.html`.
+
+## Round 2 (CI fix)
+On the PR, CI failed only on `state.test.ts > an agent's slots > keeps the last 1,000 changes, and numbers on`: it timed out after 5294 ms against the 5 s default. HEAD 3ddf0a5 adds a fix on top of 8725acf and the verification commit.
+- `git diff 8725acf HEAD -- . ':!work'` changes one file, `workers/api/test/state.test.ts`, by +2 and -1 lines. The fix is one comment line and a `30_000` timeout on that one test. No assertion was changed, removed or skipped, and no other test was touched.
+- `git diff origin/main HEAD -- workers/api/test/state.test.ts`: this test's body is the same as on main. T-0109 removed the file's `beforeEach` (the flag reset and the `fetch` mock that answered the flag lookup), and with it the flag check before each write. Each of the test's 1,010 writes now does the same work as before or less. So T-0109 did not make the test slower, and the CI timeout came from a slow runner: earlier green runs of main took 2421 to 3983 ms.
+- `npx vitest run --project workers workers/api/test/state.test.ts` passed 10 of 10 tests. The 1,000-changes test took 1800 ms.
+- Verdict on the delta: pass. The verdict above stands.
