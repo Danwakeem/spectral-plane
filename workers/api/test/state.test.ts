@@ -177,7 +177,8 @@ describe("an agent's slots", () => {
     expect(slots).toHaveLength(1);
     const read = (await http(id, "state/read", { afterSeq: 1000 }))[1];
     expect([read.seq, read.changes.map((c: any) => c.seq)]).toEqual([1005, [1001, 1002, 1003, 1004, 1005]]);
-  });
+    // 1,010 writes: 2.4 to 4 seconds on a CI runner, and past the default 5 on a busy one (2026-12-15).
+  }, 30_000);
 });
 
 describe("who reaches a page's state", () => {
