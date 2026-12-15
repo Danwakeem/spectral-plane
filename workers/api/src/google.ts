@@ -38,6 +38,9 @@ export const google: SignInProvider = {
     location.searchParams.set("nonce", ask.nonce);
     return location;
   },
+  // Google documents no alphabet or length for its codes; its own examples and real codes look like `4/0A...`. A slash
+  // is allowed (GitHub's pattern has none), everything else stays ordinary URL-safe characters, and the length is bounded.
+  isCode: (value): value is string => value !== null && /^[A-Za-z0-9_.~/-]{1,512}$/.test(value),
   person: googlePerson,
 };
 

@@ -21,6 +21,8 @@ export interface SignInProvider {
   label: string;
   /** Its settings and secret exist. */
   ready(env: Env): boolean;
+  /** Whether what the redirect carried as `code` is the shape of this provider's codes (checked before anything is asked of it). */
+  isCode(value: string | null): value is string;
   /** Where the browser is sent first. */
   authorizeUrl(env: Env, ask: { state: string; nonce: string }): URL;
   /** Trades what the provider's redirect carried for the person, or says why not. Nothing here is logged. */

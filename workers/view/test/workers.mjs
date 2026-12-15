@@ -134,7 +134,7 @@ export async function startWorkers({
             GITHUB_CLIENT_ID: apiVars.GITHUB_CLIENT_ID,
             HOUSE_GITHUB_ID: apiVars.HOUSE_GITHUB_ID,
             ...(signIn && { GITHUB_CLIENT_SECRET: "smoke-test-client-secret" }),
-            ...(google && { GOOGLE_CLIENT_ID: "1234567890-smoke.apps.googleusercontent.com", GOOGLE_CLIENT_SECRET: "smoke-test-google-secret" }),
+            ...(google && { GOOGLE_CLIENT_ID: apiVars.GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET: "smoke-test-google-secret" }),
             POSTHOG_PROJECT_TOKEN: "phc_test",
             CF_VERSION_METADATA: { id: VERSION, tag: "", timestamp: "2026-01-01T00:00:00.000Z" },
           },

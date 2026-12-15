@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import worker from "../src/index";
 import { resetFlags } from "../src/flags";
 import { resetGoogleKeys } from "../src/google";
+import { artifactStore } from "../src/store";
 import { env, migrate } from "./helpers";
 
 const APP = "https://app.speck.page";
@@ -140,10 +141,10 @@ const goodClaims = (who: Who, nonce: string, over: Record<string, unknown> = {})
 async function withGoogle(jar: Jar, who: Who, opts: { claims?: Record<string, unknown>; nonce?: string; sign?: (c: Record<string, unknown>) => Promise<string>; state?: string | null; status?: number } = {}) {
   const started = await app("/auth/google", jar);
   const to = new URL(started.headers.get("location")!);
-  const code = `gcode-${++counter}`;
+  const code = `4/0AeanS0${++counter}-aBcDeFgHiJkLmNoPqRs_tUvWxYz`;
   google.set(code, { claims: goodClaims(who, opts.nonce ?? to.searchParams.get("nonce")!, opts.claims), sign: opts.sign, ...(opts.status ? { status: opts.status } : {}) });
   const state = opts.state === undefined ? to.searchParams.get("state")! : opts.state;
-  return app(`/auth/google/callback?code=${code}${state === null ? "" : `&state=${state}`}`, jar);
+  return app(`/auth/google/callback?code=${encodeURIComponent(code)}${state === null ? "" : `&state=${state}`}`, jar);
 }
 async function withGithub(jar: Jar, id: number, email?: string) {
   const code = `hcode-${++counter}`;
@@ -248,6 +249,32 @@ describe("signing in with Google", () => {
     expect(Object.fromEntries(tokenRequests[0]!.body)).toMatchObject({ client_id: CLIENT_ID, client_secret: "test-google-secret", grant_type: "authorization_code", redirect_uri: `${APP}/auth/google/callback` });
     const everything = (await r.text()) + r.headers.getSetCookie().join("\n") + r.headers.get("location");
     for (const secret of ["test-google-secret", "gcode-", "ya29"]) expect(everything).not.toContain(secret);
+  });
+});
+
+describe("the code Google sends", () => {
+  it("is traded when it has Google's real shape (4/0A..., sent as 4%2F0A...), and the token address gets the decoded code", async () => {
+    expect(signedIn(await withGoogle(new Map(), { sub: "1020" }))).toBe(true);
+    expect(tokenRequests).toHaveLength(1);
+    expect(tokenRequests[0]!.body.get("code")).toMatch(/^4\/0AeanS0\d+-/);
+  });
+
+  it("is refused before the token address is called when it is not a code's shape", async () => {
+    for (const bad of ["", "a b", "x".repeat(513), "4/0A<script>", "4/0A%00", "a\\b", "x;y"]) {
+      const jar: Jar = new Map();
+      const started = await app("/auth/google", jar);
+      const state = new URL(started.headers.get("location")!).searchParams.get("state")!;
+      expect(refusedWith(await app(`/auth/google/callback?code=${encodeURIComponent(bad)}&state=${state}`, jar)), JSON.stringify(bad)).toBe(true);
+    }
+    expect(tokenRequests).toEqual([]);
+    expect(await accountCount()).toBe(0);
+  });
+
+  it("is checked by each provider: a slash still refuses GitHub's code", async () => {
+    const jar: Jar = new Map();
+    const started = await app("/auth/github", jar);
+    const state = new URL(started.headers.get("location")!).searchParams.get("state")!;
+    expect(refusedWith(await app(`/auth/github/callback?code=${encodeURIComponent("4/0AeanS0abc")}&state=${state}`, jar))).toBe(true);
   });
 });
 
@@ -518,5 +545,27 @@ describe("joining a new Google identity to the account with the same verified ad
     const rows = JSON.stringify(await identities());
     expect(rows.toLowerCase()).not.toContain("gmail");
     expect(rows).not.toContain("@");
+  });
+});
+
+describe("the store re-checks the joining conditions when it writes (a change between the core's check and the write)", () => {
+  const person = (accountId: string, subject: string, hash: string, hosted: boolean, join: string | null) => ({
+    joinAccountId: join, houseIdentity: null, accountId, provider: "google", subject, name: "G", emailHash: hash, emailHosted: hosted,
+    fingerprint: `f-${subject}`, at: "2026-12-15T00:00:00.000Z", expiresAt: "2027-01-15T00:00:00.000Z",
+  });
+
+  it("does not place an identity when a second account now has the address, or when nothing is hosted; it makes its own account", async () => {
+    await env.DB.prepare("INSERT INTO accounts (id, created_at) VALUES ('a-1', 'x'), ('a-2', 'x')").run();
+    await env.DB.prepare("INSERT INTO identities (provider, subject, account_id, display_name, created_at, email_hash, email_hosted) VALUES ('github','1','a-1','x','x','H',0), ('github','2','a-2','x','x','H',0)").run();
+    const store = artifactStore(env);
+    // Two accounts have the address now: no placement, even though the core asked for one.
+    expect(await store.signIn(person("new-1", "s1", "H", true, "a-1"))).toEqual({ accountId: "new-1" });
+    await env.DB.prepare("DELETE FROM identities WHERE account_id = 'a-2'").run();
+    // One account, but nobody's mailbox host speaks (the new identity is not hosted, the matching one is not).
+    expect(await store.signIn(person("new-2", "s2", "H", false, "a-1"))).toEqual({ accountId: "new-2" });
+    // The two identities made above carry the address too; remove them so that one account has it.
+    await env.DB.prepare("DELETE FROM identities WHERE provider = 'google'").run();
+    // One account and the new identity is hosted: placed.
+    expect(await store.signIn(person("new-3", "s3", "H", true, "a-1"))).toEqual({ accountId: "a-1" });
   });
 });

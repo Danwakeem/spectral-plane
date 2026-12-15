@@ -31,7 +31,7 @@ async function googleStandIn() {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://stand-in");
     if (request.method === "GET" && url.pathname === "/o/oauth2/v2/auth") {
-      const code = `g-code-${codes.size + 1}`;
+      const code = `4/0AeanS0-browser-${codes.size + 1}_aBcDeFgHiJk`;
       codes.set(code, { ...googleWho, nonce: url.searchParams.get("nonce"), scope: url.searchParams.get("scope") });
       const back = new URL(url.searchParams.get("redirect_uri"));
       back.searchParams.set("code", code);

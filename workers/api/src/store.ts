@@ -296,8 +296,10 @@ export function artifactStore(env: Env): ArtifactStore {
               AND EXISTS (SELECT 1 FROM identities x WHERE x.account_id = a.id AND x.email_hash = ?6)
               AND NOT EXISTS (SELECT 1 FROM identities y WHERE y.account_id = a.id AND y.provider = ?1)
               AND NOT EXISTS (SELECT 1 FROM identities z WHERE z.account_id = a.id AND z.provider = ?7 AND z.subject = ?8)
-              AND NOT EXISTS (SELECT 1 FROM identities n WHERE n.provider = ?1 AND n.subject = ?2)`,
-        ).bind(p.provider, p.subject, p.name, p.at, p.joinAccountId, p.emailHash, p.houseIdentity?.provider ?? null, p.houseIdentity?.subject ?? null),
+              AND NOT EXISTS (SELECT 1 FROM identities n WHERE n.provider = ?1 AND n.subject = ?2)
+              AND (SELECT COUNT(DISTINCT m.account_id) FROM identities m WHERE m.email_hash = ?6) = 1
+              AND (?9 = 1 OR EXISTS (SELECT 1 FROM identities w WHERE w.account_id = a.id AND w.email_hash = ?6 AND w.email_hosted = 1))`,
+        ).bind(p.provider, p.subject, p.name, p.at, p.joinAccountId, p.emailHash, p.houseIdentity?.provider ?? null, p.houseIdentity?.subject ?? null, p.emailHosted ? 1 : 0),
         // The back-fill gap (T-0075 correction 3): an account the code before identities made after the migration
         // ran has a github_id and no identities row. Its row is made here, for the account that has that github_id
         // and for no other, so the person finds themselves and no second account is made.

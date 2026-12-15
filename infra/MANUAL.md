@@ -484,7 +484,7 @@ Done by hand by the founder; none of it is in OpenTofu or a workflow. Until step
 3. **Data access**: only the scopes `openid`, `email` and `profile`.
 4. **Clients**: create an OAuth client of type **Web application**. Authorized redirect URI: `https://app.speck.page/auth/google/callback`, exactly, and no other. You get a **client ID** (public) and a **client secret**.
 5. **The two settings.**
-   - The client ID goes in `workers/api/wrangler.jsonc` under `vars` as `"GOOGLE_CLIENT_ID": "<id>.apps.googleusercontent.com"`, by a reviewed pull request (the smoke checks its shape and our callback, not the exact value).
+   - The client ID is in `workers/api/wrangler.jsonc` under `vars` as `GOOGLE_CLIENT_ID` (public; done), and `scripts/smoke` holds the same value: change both together.
    - The client secret is the Worker secret `GOOGLE_CLIENT_SECRET` on `spectral-api` (type Secret; dashboard, `spectral-api`, Settings, Variables and Secrets, or `npx wrangler secret put GOOGLE_CLIENT_SECRET --name spectral-api`, pasting the value at the prompt). Never put it in the repository, a chat or a workflow.
 6. **Audience: Publish app**, so that its status is "In production". While it says "Testing", only people you list (at most 100) can sign in.
 7. **Flags** (PostHog; the executive runs `scripts/agent-flags`, after the steps above): `sign-in-google` shows the button; turn it on, then open `https://app.speck.page` in a private window and sign in with Google. `sign-in-email-join` stays **off**: it needs the notice and the Account page of R-0012 task 4 first.
