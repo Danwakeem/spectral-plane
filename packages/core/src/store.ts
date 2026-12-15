@@ -274,6 +274,42 @@ export interface StoredAccountKey {
   revokedAt: string | null;
 }
 
+/** What the screenshot of a page needs to know of its current version (T-0110). */
+export interface ScreenshotTarget {
+  createdBy: string;
+  /** The owning account; null for a house page. */
+  owner: string | null;
+  /** The current version: the only one that gets a screenshot. */
+  version: number;
+  /** The id of its link, if one was kept (pages published since T-0064); the public address is built on it. */
+  linkId: string | null;
+  /** A link that is not revoked, and an owner who is not suspended: the page is shown at its public address. */
+  live: boolean;
+  /** Where the current version's html is. */
+  fileKey: string;
+  /** Where its screenshot is, if it has one. */
+  screenshotKey: string | null;
+  /** The id hash of the page's own preview picture: null not looked at yet, '' there is none. */
+  ownImage: string | null;
+}
+
+/** One call to Browser Run we ask to make, checked against the day's cap in the statement that writes it. */
+export interface ScreenshotReservation {
+  /** The UTC date, `YYYY-MM-DD`. */
+  day: string;
+  owner: string;
+  artifactId: string;
+  version: number;
+  at: string;
+  /** Counted for the call until Cloudflare reports the real time. */
+  assumedMs: number;
+  maxCalls: number;
+  maxCallsPerOwner: number;
+  maxMs: number;
+  /** A call made after this time (an ISO string) means this one is too soon: Workers Free allows one Quick Action every 10 seconds. */
+  notAfter: string;
+}
+
 export interface ArtifactStore {
   /**
    * Stores the version bytes and all rows, all rows or none. With a guard, only if the account stays within
@@ -345,6 +381,38 @@ export interface ArtifactStore {
   countImageFetch(count: { owner: string; at: string; since: string; max: number }): Promise<boolean>;
   /** The image's bytes and type, only while its artifact has a link that is not revoked. */
   readImage(idHash: string): Promise<{ contentType: string; bytes: Uint8Array } | null>;
+  /** The screenshot facts of a page's current version, or null for no such page. */
+  screenshotTargetOf(artifactId: string): Promise<ScreenshotTarget | null>;
+  /**
+   * Pages whose current version still lacks a screenshot or a look at its own picture, newest first, at most
+   * `limit`: only pages with a link kept and not made by `e2e`, and none whose version was already tried
+   * `maxTries` times without a stored result.
+   */
+  screenshotCandidates(query: {
+    limit: number;
+    maxTries: number;
+    /** The frequent job: only versions with no screenshot, and none at all when `day` has a stop or its calls are used up. */
+    onlyUnshot?: { day: string; maxCalls: number };
+  }): Promise<string[]>;
+  /**
+   * Counts one call, in the statement that writes it, and returns its number; null (nothing written) when the day
+   * has a stop, or has reached its calls, the owner's calls or its browser time; "too_soon" (nothing written) when the
+   * last call was made at or after `notAfter`, whoever it was for. Never given back.
+   */
+  reserveScreenshot(reservation: ScreenshotReservation): Promise<number | "too_soon" | null>;
+  /** Replaces the assumed time of a reserved call with what was reported (when it is known), and records how it ended. */
+  settleScreenshot(settle: { id: number; ms: number | null; outcome: "stored" | "discarded" | "refused" | "failed" }): Promise<void>;
+  /** No call is made again on this UTC day. */
+  stopScreenshots(stop: { day: string; at: string }): Promise<void>;
+  /**
+   * Stores the JPEG as `screenshots/<artifactId>/<version>.jpg` and names it on the version, only while that version is
+   * still the page's current one, then deletes the file of every other version. False: the page had moved on, nothing is kept.
+   */
+  putScreenshot(screenshot: { artifactId: string; version: number; bytes: Uint8Array }): Promise<boolean>;
+  /** Records the id hash of the version's own preview picture, or '' for none. */
+  setOwnImage(own: { artifactId: string; version: number; idHash: string }): Promise<void>;
+  /** The bytes and type of one of this page's own pictures, whether or not the page is shown (the owner's own view). */
+  readPageImage(artifactId: string, idHash: string): Promise<{ contentType: string; bytes: Uint8Array } | null>;
   /**
    * Records a new take-down and revokes every link of the artifact, in one
    * transaction. Returns the number of the row this request itself created, or null, with nothing written, if

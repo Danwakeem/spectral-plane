@@ -33,6 +33,8 @@ export interface Env {
   OAUTH_KV?: KVNamespace;
   /** Cloudflare Images (Free plan). Used only while `IMAGE_SHRINK` (src/images.ts) is on, which it is not; absent or failing, pictures are stored as sent. */
   IMAGES?: ImagesBinding;
+  /** Browser Run (T-0110): takes the screenshot of a published page, after the answer. Absent in a test or local run without a stand-in: no screenshot is taken. */
+  BROWSER?: BrowserRun;
   /** The built React app (Static Assets, workers/api/app-dist). Reached only through app-react.ts; absent in a test that builds none. */
   ASSETS?: Fetcher;
   /** Which deployed version is running; /healthz reports its id. */

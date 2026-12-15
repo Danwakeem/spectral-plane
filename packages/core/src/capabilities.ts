@@ -1,6 +1,7 @@
 import { same, type AgentPrincipal, type KeyPath } from "./auth";
 import { newLinkId, sha256Hex, uuidv7 } from "./ids";
 import { shareMetadataRefusal } from "./share-metadata";
+import { ownImageId } from "./own-image";
 import { LOOK_LINK } from "./look";
 import { SDK_DECODE_ROUNDS, SDK_VERSIONS, sdkRefusal } from "./sdk";
 import { IMAGE_FETCH_TIMEOUT_MS, imageAddress, MAX_IMAGE_REDIRECTS } from "./image-address";
@@ -2675,4 +2676,195 @@ export async function mayAllowAgent(
   } catch {
     return unavailable();
   }
+}
+
+// The picture of a page (R-0018 §7.3 to §7.5, T-0110). The screenshot is of the page at its public address, as any visitor
+// sees it, taken once for each version after it is published, and shown only to the page's owner in the app. Browser Run
+// is the one thing here that can cost money: on Workers Free it refuses (429) past its daily allowance, and our own cap,
+// counted in the store before every call, keeps a paid plan inside what it includes. No input of a caller reaches it:
+// the adapter calls `takeScreenshot` only after a publish or revise succeeded, and the nightly job calls `catchUpScreenshots`.
+
+/** Our cap on Browser Run, per UTC day (R-0018 §7.5). Cloudflare's own allowance on Workers Free is 10 minutes (600,000 ms). */
+export const SCREENSHOT_CAP = {
+  calls: 40,
+  callsPerOwner: 10,
+  ms: 360_000,
+  /** Counted for a call whose answer does not say how long the browser ran. */
+  assumedMs: 15_000,
+  /** Workers Free allows one Quick Action every 10 seconds: no call is made within this long of the last one, whoever it was for. */
+  spacingMs: 10_000,
+  /** The calls for one version that ended without a stored picture, after which the nightly job stops trying it. */
+  maxTries: 3,
+} as const;
+/** The render: 1200 x 630 CSS pixels, the shape of a link preview (R-0018 §7.3). */
+export const SCREENSHOT_SIZE = { width: 1200, height: 630 } as const;
+/** The most bytes of a screenshot that is kept. */
+export const MAX_SCREENSHOT_BYTES = 2_000_000;
+
+/** What the platform's browser answers, as the adapter reads it. No platform type here (AP-009). */
+export interface Screenshotter {
+  /** Takes a picture of this public address and nothing else: no cookie, header or credential is ever sent. */
+  shoot(address: string): Promise<{ status: number; bytes: Uint8Array | null; ms: number | null; limited: boolean; rateLimited?: boolean }>;
+}
+export interface ScreenshotContext {
+  store: ArtifactStore;
+  now: Date;
+  /** The artifact origin, https://speck.page: the address of a page is built on it. */
+  viewBase: URL;
+  /** Absent when the Worker has no browser: pages are then only looked at for their own picture. */
+  shooter?: Screenshotter;
+}
+export type ScreenshotOutcome = "too_soon" | "rate_limited" | "stored" | "already" | "skipped" | "capped" | "refused" | "failed" | "discarded" | "no_browser";
+
+/**
+ * Whether a refusal's words are about the REQUEST RATE (one Quick Action every 10 seconds on Free, error 2001 "Rate limit exceeded")
+ * and not about the day's browser time ("Browser time limit exceeded for today"). Only the second ends the day. A 429 whose words
+ * say neither is taken for the second: when the two cannot be told apart, any 429 ends the day.
+ */
+export const isRateLimitWords = (words: string) => /rate limit|\b2001\b/i.test(words) && !/browser time|for today|daily/i.test(words);
+
+const isJpeg = (bytes: Uint8Array) => bytes.byteLength > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+
+/** Looks at the current version's own `og:image` and records the id hash of a picture that is the page's own, or ''. */
+async function recordOwnImage(artifactId: string, version: number, fileKey: string, ctx: ScreenshotContext): Promise<void> {
+  const html = await ctx.store.readFile(fileKey);
+  const id = html ? await ownImageId(new TextDecoder().decode(html), ctx.viewBase.origin) : null;
+  const idHash = id !== null ? await sha256Hex(id) : "";
+  const own = idHash !== "" && (await ctx.store.readPageImage(artifactId, idHash)) !== null ? idHash : "";
+  await ctx.store.setOwnImage({ artifactId, version, idHash: own });
+}
+
+/**
+ * Takes the screenshot of the page's current version, if it needs one and the day's cap allows. Never throws for what
+ * the browser does: every failure ends as a counted call. A page that is taken down, was made by `e2e`, or has no
+ * link kept is left alone.
+ */
+export async function takeScreenshot(input: unknown, ctx: ScreenshotContext): Promise<Result<{ outcome: ScreenshotOutcome }>> {
+  const artifactId = field(input, "artifactId");
+  const target = typeof artifactId === "string" && ARTIFACT_ID.test(artifactId) ? await ctx.store.screenshotTargetOf(artifactId) : null;
+  if (!target || typeof artifactId !== "string") return noSuchArtifact();
+  const done = (outcome: ScreenshotOutcome): Result<{ outcome: ScreenshotOutcome }> => ({ ok: true, value: { outcome } });
+  if (!target.live || target.createdBy === "e2e" || target.linkId === null || !LINK_ID.test(target.linkId)) return done("skipped");
+  if (target.ownImage === null) {
+    try {
+      await recordOwnImage(artifactId, target.version, target.fileKey, ctx);
+    } catch {
+      // Looked at again by the nightly job; the screenshot is still taken.
+    }
+  }
+  if (target.screenshotKey !== null) return done("already");
+  if (!ctx.shooter) return done("no_browser");
+
+  const day = ctx.now.toISOString().slice(0, 10);
+  const id = await ctx.store.reserveScreenshot({
+    day,
+    owner: target.owner ?? target.createdBy,
+    artifactId,
+    version: target.version,
+    at: ctx.now.toISOString(),
+    assumedMs: SCREENSHOT_CAP.assumedMs,
+    notAfter: new Date(ctx.now.getTime() - SCREENSHOT_CAP.spacingMs).toISOString(),
+    maxCalls: SCREENSHOT_CAP.calls,
+    maxCallsPerOwner: SCREENSHOT_CAP.callsPerOwner,
+    maxMs: SCREENSHOT_CAP.ms,
+  });
+  // Too soon after the last call: no call, no wait. The page keeps no screenshot and the nightly job takes it later.
+  if (id === "too_soon") return done("too_soon");
+  if (id === null) return done("capped");
+
+  let answer: Awaited<ReturnType<Screenshotter["shoot"]>>;
+  try {
+    answer = await ctx.shooter.shoot(new URL(`/a/${target.linkId}`, ctx.viewBase).href);
+  } catch (error) {
+    // Only the words of the platform's own error are looked at, never kept: a limit answer ends the day's calls.
+    const words = error instanceof Error ? error.message : "";
+    if (isRateLimitWords(words)) {
+      await ctx.store.settleScreenshot({ id, ms: null, outcome: "refused" });
+      return done("rate_limited");
+    }
+    const limited = /\b429\b|limit/i.test(words);
+    if (limited) await ctx.store.stopScreenshots({ day, at: ctx.now.toISOString() });
+    await ctx.store.settleScreenshot({ id, ms: null, outcome: limited ? "refused" : "failed" });
+    return done(limited ? "refused" : "failed");
+  }
+  const ms = answer.ms !== null && Number.isFinite(answer.ms) && answer.ms >= 0 ? Math.round(answer.ms) : null;
+  if (answer.rateLimited === true) {
+    // Too fast, not out of time: the day goes on, and this page waits for the nightly job.
+    await ctx.store.settleScreenshot({ id, ms, outcome: "refused" });
+    return done("rate_limited");
+  }
+  if (answer.status === 429 || answer.limited) {
+    // No further call this UTC day, whatever else the answer says (T-0104, S-B2).
+    await ctx.store.stopScreenshots({ day, at: ctx.now.toISOString() });
+    await ctx.store.settleScreenshot({ id, ms, outcome: "refused" });
+    return done("refused");
+  }
+  if (answer.status !== 200 || !answer.bytes || answer.bytes.byteLength > MAX_SCREENSHOT_BYTES || !isJpeg(answer.bytes)) {
+    await ctx.store.settleScreenshot({ id, ms, outcome: "failed" });
+    return done("failed");
+  }
+  const kept = await ctx.store.putScreenshot({ artifactId, version: target.version, bytes: answer.bytes });
+  await ctx.store.settleScreenshot({ id, ms, outcome: kept ? "stored" : "discarded" });
+  return done(kept ? "stored" : "discarded");
+}
+
+/**
+ * The frequent job (every 10 minutes): at most one page whose current version has no screenshot, newest first, inside the
+ * same cap and spacing. With nothing to shoot, or the day stopped or full, it is one query and it returns.
+ */
+export async function catchUpOneScreenshot(ctx: ScreenshotContext): Promise<{ looked: number; stored: number }> {
+  const ids = await ctx.store.screenshotCandidates({
+    limit: 1,
+    maxTries: SCREENSHOT_CAP.maxTries,
+    onlyUnshot: { day: ctx.now.toISOString().slice(0, 10), maxCalls: SCREENSHOT_CAP.calls },
+  });
+  let stored = 0;
+  for (const artifactId of ids) {
+    const done = await takeScreenshot({ artifactId }, ctx);
+    if (done.ok && done.value.outcome === "stored") stored++;
+  }
+  return { looked: ids.length, stored };
+}
+
+/**
+ * The nightly job: the pages that still lack a picture, newest first, within what is left of the day's cap and the same
+ * spacing between calls. A page it has to skip for the spacing waits for the next night (nothing sleeps), so a night takes about one.
+ */
+export async function catchUpScreenshots(ctx: ScreenshotContext, limit = 100): Promise<{ looked: number; stored: number }> {
+  const ids = await ctx.store.screenshotCandidates({ limit, maxTries: SCREENSHOT_CAP.maxTries });
+  let stored = 0;
+  for (const artifactId of ids) {
+    try {
+      const done = await takeScreenshot({ artifactId }, ctx);
+      if (done.ok && done.value.outcome === "stored") stored++;
+    } catch {
+      // One page's failure does not stop the others.
+    }
+  }
+  return { looked: ids.length, stored };
+}
+
+/**
+ * The picture of one of the signed-in person's own pages: our screenshot of its current version, else the page's own
+ * preview picture. Anything else (no picture yet, another person's page, no such page) is one answer: not found.
+ */
+export async function readPagePicture(
+  input: unknown,
+  ctx: PersonContext,
+): Promise<Result<{ bytes: Uint8Array; contentType: string; source: "screenshot" | "own" }>> {
+  const person = await personOf(input, ctx, false);
+  if (!person.ok) return person;
+  const artifactId = field(input, "artifactId");
+  const target = typeof artifactId === "string" && ARTIFACT_ID.test(artifactId) ? await ctx.store.screenshotTargetOf(artifactId) : null;
+  const none = () => fail("not_found", "no such picture");
+  if (!target || typeof artifactId !== "string" || !mayActOn(person.value.principal, target.createdBy, target.owner)) return none();
+  if (target.screenshotKey !== null) {
+    const bytes = await ctx.store.readFile(target.screenshotKey);
+    if (bytes) return { ok: true, value: { bytes, contentType: "image/jpeg", source: "screenshot" } };
+  }
+  if (target.ownImage) {
+    const image = await ctx.store.readPageImage(artifactId, target.ownImage);
+    if (image) return { ok: true, value: { bytes: image.bytes, contentType: image.contentType, source: "own" } };
+  }
+  return none();
 }

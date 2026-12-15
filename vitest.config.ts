@@ -3,9 +3,13 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { writeApiTestConfig } from "./workers/view/test/api-test-config.mjs";
 
 const path = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+
+// The API's config without its `browser` binding (T-0110): see workers/view/test/api-test-config.mjs.
+const testConfig = () => writeApiTestConfig(path("./"));
 
 // Everything is local: workerd with local D1 and R2. No Cloudflare account or credential.
 export default defineConfig({
@@ -15,7 +19,7 @@ export default defineConfig({
       {
         plugins: [
           cloudflareTest(async () => ({
-            wrangler: { configPath: path("workers/api/wrangler.jsonc") },
+            wrangler: { configPath: testConfig() },
             remoteBindings: false,
             miniflare: {
               // No test reaches the network: anything not stubbed per test fails.

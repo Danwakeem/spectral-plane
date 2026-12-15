@@ -15,3 +15,4 @@ node_modules/
 
 # T-0107: the React app, built by npm run build:app (CI builds it fresh)
 workers/api/app-dist/
+workers/api/wrangler.test.jsonc

@@ -10,6 +10,10 @@ export async function deleteExpiredE2e(env: Env, now: Date): Promise<void> {
   await env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now.toISOString()).run();
   // Likewise a question nobody answered in time (T-0094): it already grants nothing.
   await env.DB.prepare("DELETE FROM pending_joins WHERE expires_at <= ?").bind(now.toISOString()).run();
+  // The day counts of Browser Run calls (T-0110) matter only for the day: keep a month for a look, then drop them.
+  const monthAgo = new Date(now.getTime() - 30 * MAX_AGE_MS).toISOString().slice(0, 10);
+  await env.DB.prepare("DELETE FROM screenshot_calls WHERE day < ?").bind(monthAgo).run();
+  await env.DB.prepare("DELETE FROM screenshot_stops WHERE day < ?").bind(monthAgo).run();
   // DISTINCT: a restored version shares its source's file.
   const { results: pages } = await env.DB.prepare(EXPIRED).bind(cutoff).all<{ id: string }>();
   const { results } = await env.DB.prepare(

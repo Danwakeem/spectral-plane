@@ -29,7 +29,7 @@ BS=$(printf '%b' '\0134') # one backslash, for the escape fixtures
 GATE="        if: steps.fresh.outputs.fresh == 'true'"
 ROLLBACK_IF="        if: failure() && steps.deploy_start.outputs.started == 'true'"
 # Raise or lower this with the cases: it fails a run that silently skips some.
-EXPECTED_CHECKS=552
+EXPECTED_CHECKS=560
 MAX_WORKERS=8
 
 passed=0
@@ -864,6 +864,21 @@ for filter in '.assets = {"directory": "src"}' '.site = {"bucket": "src"}' '.env
   jq "$filter" "$ROOT/$CONFIG" >"$CONFIG"
   rejects "API config: $filter" "$CONFIG: assets must be exactly"
 done
+# The browser binding is the one that can cost money (T-0110): only exactly {"binding":"BROWSER"}, and never on the viewer.
+for filter in '.browser = {"binding": "OTHER"}' '.browser = {"binding": "BROWSER", "remote": true}' '.browser = {}' \
+  '.env.x.browser = {"binding": "SOMETHING"}' '.browser = "BROWSER"'; do
+  fixture
+  jq "$filter" "$ROOT/$CONFIG" >"$CONFIG"
+  rejects "API config: $filter" "$CONFIG: browser must be exactly"
+done
+for filter in '.browser = {"binding": "BROWSER"}' '.env.x.browser = {"binding": "BROWSER"}'; do
+  fixture
+  jq "$filter" "$ROOT/$VIEW_CONFIG" >"$VIEW_CONFIG"
+  rejects "viewer config: $filter" "$VIEW_CONFIG: browser must be exactly"
+done
+fixture
+jq 'del(.browser)' "$ROOT/$CONFIG" >"$CONFIG"
+passes "API config without the browser binding"
 # The built app is never committed (T-0107).
 fixture
 mkdir -p workers/api/app-dist

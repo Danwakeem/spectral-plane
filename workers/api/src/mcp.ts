@@ -40,6 +40,7 @@ import {
   saveComment,
   SET_COMMENT_RESOLVED_DESCRIPTION,
 } from "./comments";
+import { screenshotAfterWrite } from "./screenshot";
 import PAGE_PREVIEW_HTML from "./page-preview.html";
 import { lookStylesLiteral } from "./look-css";
 
@@ -70,7 +71,7 @@ function toolResult<T extends object>(result: Result<T>) {
   };
 }
 
-function server(request: Request, env: Env, raw: Request): McpServer {
+function server(request: Request, env: Env, raw: Request, execution?: ExecutionContext): McpServer {
   // Listed so that a client which offers tasks only to servers that name the extension will offer them here.
   const mcp = new McpServer(
     { name: "spectral-api", version: "0.1.0" },
@@ -104,7 +105,10 @@ function server(request: Request, env: Env, raw: Request): McpServer {
     async (input) => {
       const ctx = await context(request, env);
       const result = await publishArtifact(input, ctx);
-      if (result.ok) logEvent("publish", 200);
+      if (result.ok) {
+        logEvent("publish", 200);
+        screenshotAfterWrite(execution, env, result.value.artifactId);
+      }
       return toolResult(result);
     },
   );
@@ -168,7 +172,10 @@ function server(request: Request, env: Env, raw: Request): McpServer {
     },
     async (input) => {
       const result = await reviseArtifact(input, await context(request, env));
-      if (result.ok) logEvent("revise", 200);
+      if (result.ok) {
+        logEvent("revise", 200);
+        screenshotAfterWrite(execution, env, result.value.artifactId);
+      }
       return toolResult(result);
     },
   );
@@ -547,12 +554,12 @@ function registerPagePreview(mcp: McpServer, request: Request, env: Env): void {
   );
 }
 
-export async function handleMcp(request: Request, env: Env): Promise<Response> {
+export async function handleMcp(request: Request, env: Env, execution?: ExecutionContext): Promise<Response> {
   // A copy for put_back_artifact alone, which must see the text the SDK parsed (see there).
   // Nothing reads it unless that tool is called, so no other request is parsed twice.
   const raw = request.clone();
   // The SDK handler sends no Access-Control-Allow-* header, as the API requires (R-0003 §1.1).
-  return createMcpHandler(() => server(request, env, raw), {
+  return createMcpHandler(() => server(request, env, raw, execution), {
     // The SDK default (4 MiB) would refuse valid html that HTTP accepts.
     maxRequestBodySize: MAX_BODY_BYTES,
   }).fetch(request);

@@ -238,7 +238,7 @@ describe("criterion 2: routing and bindings", () => {
     const key = `artifacts/${artifactId}/v2.html`;
     await workers.bucket.put(key, "<p>version 2</p>");
     await workers.db.batch([
-      workers.db.prepare("INSERT INTO versions VALUES (?, 2, ?, 'x', 16, '2026-01-01', 'e2e', NULL)").bind(artifactId, key),
+      workers.db.prepare("INSERT INTO versions (artifact_id, version, r2_key, sha256, bytes, created_at, created_by, title) VALUES (?, 2, ?, 'x', 16, '2026-01-01', 'e2e', NULL)").bind(artifactId, key),
       workers.db.prepare("UPDATE artifacts SET current_version = 2 WHERE id = ?").bind(artifactId),
     ]);
     expect((await view("GET", `/a/${id}`)).body).toBe("<p>version 2</p>");

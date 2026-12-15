@@ -12,6 +12,7 @@ import {
   listMyPages,
   listMyWays,
   putBackMyPage,
+  readPagePicture,
   removePicture,
   removeWay,
   revokeMyAgent,
@@ -170,7 +171,34 @@ const KNOWN = new Set([
 /** A key is only ever named by its handle here: never the key, its hash or its fingerprint. */
 const keyOf = (key: { keyId: string; name: string; createdAt: string; inUse: boolean }) => ({ id: key.keyId, name: key.name, createdAt: key.createdAt, inUse: key.inUse });
 
+/** A page's picture: the one route that answers with bytes, for the owner's session only (R-0018 §7.4, T-0110). */
+const PICTURE_ROUTE = /^GET \/_api\/pages\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/picture$/;
+
+/**
+ * The page's picture, or null, which the caller answers as an unknown route, byte for byte: no session, a request that
+ * carries a key, another person's page, no such page and a page with no picture yet are all that one answer.
+ */
+async function pictureRoute(request: Request, env: Env, artifactId: string, session: Session | null): Promise<Response | null> {
+  const token = cookieOf(request, SESSION);
+  if (token === null || session === null || request.headers.has("authorization")) return null;
+  const found = await readPagePicture({ token, artifactId }, personContext(env));
+  if (!found.ok) return null;
+  return new Response(found.value.bytes, {
+    headers: {
+      ...COMMON,
+      "Content-Security-Policy": ASSET_POLICY,
+      "Cross-Origin-Resource-Policy": "same-origin",
+      // The address carries the page's version, so a screenshot may be kept a day. The page's own picture, shown until the
+      // screenshot exists, is checked again each time: the address does not change when the screenshot arrives.
+      "Cache-Control": found.value.source === "screenshot" ? "private, max-age=86400" : "private, no-cache",
+      "Content-Type": found.value.contentType,
+    },
+  });
+}
+
 async function apiRoute(request: Request, env: Env, route: string, session: Session | null): Promise<Response | null> {
+  const picture = PICTURE_ROUTE.exec(route);
+  if (picture) return await pictureRoute(request, env, picture[1]!, session);
   if (!KNOWN.has(route)) return null;
   // The cookie routes never read `Authorization`: a request that carries one is refused, whatever else it says.
   if (request.headers.has("authorization")) return refusal("refused", 403);

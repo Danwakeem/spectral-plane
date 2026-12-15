@@ -7,9 +7,12 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { getPlatformProxy } from "wrangler";
+import { writeApiTestConfig } from "../test/api-test-config.mjs";
 import { META, migrationStatements } from "../test/workers.mjs";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
+/** The API's config without its `browser` binding: no browser test may start a Chrome or call Browser Run (T-0110). */
+const API_CONFIG = writeApiTestConfig(ROOT);
 export const KEY = "browser-test-key";
 /** The founder key of a stack that has a GitHub stand-in: it makes the personal keys of the people who sign in (T-0064). */
 export const FOUNDER_KEY = "browser-test-founder-key";
@@ -25,7 +28,7 @@ export async function freePort() {
 /** Creates the local D1 tables in the directory 'wrangler dev --persist-to' will read. */
 async function migrate(state) {
   const platform = await getPlatformProxy({
-    configPath: `${ROOT}workers/api/wrangler.jsonc`,
+    configPath: API_CONFIG,
     persist: { path: `${state}/v3` },
     remoteBindings: false,
   });
@@ -69,9 +72,11 @@ export async function startStack({ entries = {}, artifactOrigin, github, google 
   };
 
   async function dev(script, port, args) {
+    // The API runs `wrangler dev` on the config without the browser binding (a second --config would not replace the first).
+    const [command, base] = script === "dev" ? ["npx", ["--no-install", "wrangler", "dev", "--config", API_CONFIG]] : ["npm", ["run", script, "--"]];
     const child = spawn(
-      "npm",
-      ["run", script, "--", "--ip", "127.0.0.1", "--port", String(port), "--inspector-port", String(await freePort()), ...args],
+      command,
+      [...base, "--ip", "127.0.0.1", "--port", String(port), "--inspector-port", String(await freePort()), ...args],
       { cwd: ROOT, env, detached: true, stdio: ["ignore", "pipe", "pipe"] },
     );
     children.push(child);
@@ -151,7 +156,7 @@ export async function startStack({ entries = {}, artifactOrigin, github, google 
     // Reads the local database, for what a test cannot ask the product: the id an account was given when it signed in.
     async function query(sql, ...binds) {
       const platform = await getPlatformProxy({
-        configPath: `${ROOT}workers/api/wrangler.jsonc`,
+        configPath: API_CONFIG,
         persist: { path: `${state}/v3` },
         remoteBindings: false,
       });

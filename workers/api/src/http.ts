@@ -25,6 +25,7 @@ import { addImage } from "./images";
 import { previewPage } from "./preview";
 import { leaveComment, readComments, resolveComment } from "./comments";
 import { whoamiAnswer } from "./profile";
+import { screenshotAfterWrite } from "./screenshot";
 
 const STATUS: Record<ErrorCode, number> = {
   invalid_request: 400,
@@ -65,7 +66,7 @@ async function readInput(request: Request): Promise<{ input: unknown; text: stri
   }
 }
 
-export async function handleHttp(request: Request, env: Env): Promise<Response> {
+export async function handleHttp(request: Request, env: Env, execution?: ExecutionContext): Promise<Response> {
   const { pathname } = new URL(request.url);
   const route = `${request.method} ${pathname}`;
 
@@ -121,6 +122,7 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
     const result = await publishArtifact(body.input, ctx);
     if (!result.ok) return errorResponse(result.error);
     logEvent("publish", 201);
+    screenshotAfterWrite(execution, env, result.value.artifactId);
     return json(result.value, 201);
   }
 
@@ -163,6 +165,7 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
     const result = await reviseArtifact({ ...fields, artifactId: revised }, ctx);
     if (!result.ok) return errorResponse(result.error);
     logEvent("revise", 201);
+    screenshotAfterWrite(execution, env, result.value.artifactId);
     return json(result.value, 201);
   }
 

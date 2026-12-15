@@ -9,6 +9,7 @@ import { deleteExpiredE2e } from "./cleanup";
 import type { Env } from "./env";
 import { handleHttp, json } from "./http";
 import { handleMcp } from "./mcp";
+import { FREQUENT_CRON, screenshotCatchUp, screenshotCatchUpOne } from "./screenshot";
 
 export { ViewResolver } from "./view";
 
@@ -28,8 +29,8 @@ export default {
       // other host the app's paths are unknown routes, answered by the API as before.
       if (isAppHost(request, env) && !isApiPath(pathname)) return await handleApp(request, env);
       return pathname === "/mcp"
-        ? await handleMcp(request, env)
-        : await handleHttp(request, env);
+        ? await handleMcp(request, env, ctx)
+        : await handleHttp(request, env, ctx);
     } catch {
       // Nothing from the error or the request (which may carry a key) is logged.
       logEvent("error", 500, "api_request");
@@ -38,6 +39,14 @@ export default {
   },
 
   async scheduled(controller, env) {
-    await deleteExpiredE2e(env, new Date(controller.scheduledTime));
+    const now = new Date(controller.scheduledTime);
+    // Two cron times (wrangler.jsonc): the frequent one only takes one missing screenshot; the nightly one does what it always did.
+    if (controller.cron === FREQUENT_CRON) {
+      await screenshotCatchUpOne(env, now);
+      return;
+    }
+    await deleteExpiredE2e(env, now);
+    // After the clean-up, which it never holds back (T-0110): the pages that still lack a picture, within the day's cap.
+    await screenshotCatchUp(env, now);
   },
 } satisfies ExportedHandler<Env>;
