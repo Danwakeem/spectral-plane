@@ -288,11 +288,14 @@ export interface ArtifactStore {
    * Pages newest first by `createdAt`, then `artifactId`: only those owned by account `owner` if it is
    * set; else, if `all`, every page not made by `e2e` whoever owns it, with `account` set; else only those
    * with no owner, made by `e2e` if `onlyE2e`, not made by `e2e` otherwise; always after `before`, at most `limit`.
+   * Only those whose title contains every one of `words`, ignoring letter case, when `words` is not empty. The words are
+   * plain text, not patterns: the store matches them literally and only narrows the rows the rest of the query picks.
    */
   list(query: {
     onlyE2e: boolean;
     owner: string | null;
     all: boolean;
+    words: string[];
     before: ListCursor | null;
     limit: number;
   }): Promise<ListedArtifact[]>;

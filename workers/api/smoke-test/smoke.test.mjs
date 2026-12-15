@@ -295,6 +295,8 @@ describe("scripts/smoke", () => {
     ["publishing without a key", (r, q) => !authorized(q) && q.method === "POST" && q.url === "/v1/artifacts" && Object.assign(r, { status: 201 }), "without a key: status 201"],
     ["a whoami that names another label", (r, q) => q.url === "/v1/whoami" && (r.body = r.body.replace('"e2e"', '"agent:other"')), "HTTP whoami: label e2e: unexpected response body"],
     ["a list without the page", (r, q) => q.url.startsWith("/v1/artifacts?") && (r.body = '{"artifacts":[],"next":null}'), "HTTP list: finds the page, only e2e's, no link: unexpected response body"],
+    ["a search that does not find the page", (r, q) => q.url.includes("query=%5BE2E%5D") && (r.body = '{"artifacts":[],"next":null}'), "HTTP search: finds the page by its title, any letter case, and only pages that match: unexpected response body"],
+    ["a search for nothing that finds a page", (r, q) => q.url.includes("query=no-such-title") && Object.assign(r, { body: '{"artifacts":[{"artifactId":"a"}],"next":null}' }), "HTTP search for nothing: an empty list: unexpected response body"],
     ["a list that carries a link", (r, q) => q.url.startsWith("/v1/artifacts?") && (r.body = r.body.replace('"live":true', '"live":true,"viewUrl":"https://speck.page/a/x"')), "HTTP list: finds the page, only e2e's, no link: unexpected response body"],
     ["an e2e key that suspends an account", (r, q) => q.url.endsWith("/suspend") && Object.assign(r, { status: 200, body: '{"accountId":"a","suspended":true}' }), "HTTP suspend account: status 200"],
     ["an e2e key that lists all pages", (r, q) => q.url === "/v1/artifacts?all=true" && Object.assign(r, { status: 200, body: '{"artifacts":[],"next":null}' }), "HTTP list all pages: status 200"],

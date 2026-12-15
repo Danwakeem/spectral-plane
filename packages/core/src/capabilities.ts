@@ -409,6 +409,7 @@ export interface ArtifactList {
   next: string | null;
 }
 
+const MAX_QUERY_LENGTH = 100;
 const CURSOR_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const encodeCursor = (c: ListCursor) => btoa(`${c.createdAt}|${c.artifactId}`).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 function decodeCursor(raw: string): ListCursor | null {
@@ -442,6 +443,16 @@ export async function listArtifacts(input: unknown, ctx: Context): Promise<Resul
     before = typeof rawBefore === "string" ? decodeCursor(rawBefore) : null;
     if (!before) return fail("invalid_request", "before must be the next value of a previous answer");
   }
+  // A search is a filter on the same pages: text of 1 to 100 characters, each space-separated word of it in the title.
+  const rawQuery = field(input, "query");
+  let words: string[] = [];
+  if (rawQuery !== undefined) {
+    const query = typeof rawQuery === "string" ? rawQuery.trim() : "";
+    if (query.length < 1 || query.length > MAX_QUERY_LENGTH) {
+      return fail("invalid_request", `query must be text of 1 to ${MAX_QUERY_LENGTH} characters`);
+    }
+    words = query.split(/\s+/);
+  }
   // The founder key may ask for one account's pages, or for every page not made by `e2e`. Anyone else who
   // names either gets the answer an unknown route gets.
   const rawAccount = field(input, "accountId");
@@ -458,7 +469,7 @@ export async function listArtifacts(input: unknown, ctx: Context): Promise<Resul
     if (rawAccount !== undefined) owner = rawAccount as string;
     all = rawAll === true;
   }
-  const rows = await ctx.store.list({ onlyE2e: ctx.principal.label === "e2e", owner, all, before, limit: limit + 1 });
+  const rows = await ctx.store.list({ onlyE2e: ctx.principal.label === "e2e", owner, all, words, before, limit: limit + 1 });
   // The owning account is shown only in a list of all pages: it is the founder's to see.
   const artifacts = rows.slice(0, limit).map(({ account, ...row }) => (all ? { ...row, account } : row));
   const last = artifacts[limit - 1];

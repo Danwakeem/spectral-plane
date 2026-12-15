@@ -313,7 +313,12 @@ export function artifactStore(env: Env): ArtifactStore {
         .first<string>("artifact_id");
     },
 
-    async list({ onlyE2e, owner, all, before, limit }) {
+    async list({ onlyE2e, owner, all, words, before, limit }) {
+      // One `instr` test for each word, the word bound as a parameter. Not `LIKE`: D1 refuses a `LIKE` pattern over 50 bytes, and a
+      // word may be 100 characters long. `instr` takes the word as plain text, so `%`, `_` and `\` match as themselves and nothing
+      // needs escaping; `lower` on both sides ignores case as `LIKE` does (ASCII letters). The text of the statement depends
+      // only on how many words there are, never on what they say.
+      const titleHas = words.map((_, i) => `AND instr(lower(COALESCE(v.title, a.title)), lower(?${7 + i})) > 0`).join(" ");
       const { results } = await env.DB.prepare(
         `SELECT a.id AS artifactId, COALESCE(v.title, a.title) AS title, a.created_at AS createdAt,
                 v.created_at AS updatedAt, a.current_version AS currentVersion, a.created_by AS createdBy,
@@ -323,6 +328,7 @@ export function artifactStore(env: Env): ArtifactStore {
           WHERE ((?6 = 1 AND a.created_by <> 'e2e')
                  OR (?6 = 0 AND ((?5 IS NULL AND a.owner IS NULL AND (a.created_by = 'e2e') = ?1) OR a.owner = ?5)))
             AND (?2 IS NULL OR a.created_at < ?2 OR (a.created_at = ?2 AND a.id < ?3))
+            ${titleHas}
           ORDER BY a.created_at DESC, a.id DESC LIMIT ?4`,
       )
         .bind(
@@ -332,6 +338,7 @@ export function artifactStore(env: Env): ArtifactStore {
           limit,
           owner,
           all ? 1 : 0,
+          ...words,
         )
         .all<Omit<ListedArtifact, "live"> & { live: number }>();
       return results.map((row) => ({ ...row, live: row.live === 1 }));
