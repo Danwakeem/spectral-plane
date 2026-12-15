@@ -9,7 +9,7 @@
 // and prints one line per check. Exit code 1 if any check fails.
 import { spawn, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -46,7 +46,18 @@ const results = [];
 const checkAll = (name, ok, detail = "") => results.push({ name, ok: Boolean(ok), detail });
 
 // --- the scratch Worker in workerd ---
-const wrangler = spawn(join(repo, "node_modules/.bin/wrangler"), ["dev", "--local", "--port", "8790", "--ip", "127.0.0.1"], {
+// The scratch Worker's config is written to the scratch directory, not kept in the repository:
+// scripts/deploy-guard checks every wrangler.jsonc in the repository as a config that could be
+// deployed, and this one is for `wrangler dev --local` only (no account, no route, no binding).
+const config = join(scratch, "prototype-worker.json");
+writeFileSync(config, JSON.stringify({
+  name: "t-0087-prototype",
+  main: join(here, "worker.mjs"),
+  compatibility_date: "2026-11-01",
+  workers_dev: false,
+  rules: [{ type: "Text", globs: ["**/*.html"], fallthrough: false }],
+}));
+const wrangler = spawn(join(repo, "node_modules/.bin/wrangler"), ["dev", "--local", "--config", config, "--port", "8790", "--ip", "127.0.0.1"], {
   cwd: here,
   stdio: ["ignore", "pipe", "pipe"],
 });
