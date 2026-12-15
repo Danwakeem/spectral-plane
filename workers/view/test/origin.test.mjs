@@ -78,11 +78,13 @@ describe("both Workers under the production configuration", () => {
     const csp = response.headers.get("content-security-policy");
     expect(csp).toContain(`script-src 'unsafe-inline' ${ORIGIN}/_sdk/;`);
     // The four SDK sources, the one address a page may show pictures from (T-0084: after img-src's SDK source),
-    // and the one address a page may call for its state (R-0007 §5).
+    // the planet's two exact addresses (T-0117), and the one address a page may call for its state (R-0007 §5).
     expect(csp).toContain(`connect-src ${ORIGIN}/s/;`);
     expect(csp.match(/https:\/\/[^\s;]+/g)).toEqual([
       ...Array(3).fill(`${ORIGIN}/_sdk/`),
       `${ORIGIN}/i/`,
+      `${ORIGIN}/favicon.ico`,
+      `${ORIGIN}/favicon.svg`,
       `${ORIGIN}/_sdk/`,
       `${ORIGIN}/s/`,
     ]);

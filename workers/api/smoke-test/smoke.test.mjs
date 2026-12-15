@@ -124,6 +124,9 @@ const OTHER_VERSION = "99999999-8888-4777-8666-555555555555";
 
 const NO_SECRETS = [/\/a\/[0-9a-z]{26}/, /\/i\/[0-9a-z]{26}/, new RegExp(KEY)];
 
+/** A page's policy as the previous viewer sent it: without the planet's two addresses (T-0117). */
+const PLAIN_POLICY = (r) => r.headers["content-security-policy"].replace(` ${ORIGIN}/favicon.ico ${ORIGIN}/favicon.svg;`, ";");
+
 const SECURITY = [
   "content-security-policy",
   "referrer-policy",
@@ -378,7 +381,9 @@ describe("scripts/smoke", () => {
     ["a guest write that ignores an old number", (r, q) => q.method === "POST" && q.url.startsWith("/s/") && r.status === 409 && Object.assign(r, { status: 200 }), "state: guest conflict: status 200"],
     ["a guest who may create a slot", (r, q) => q.method === "POST" && q.url.startsWith("/s/") && r.status === 404 && r.body.includes("no slot") && Object.assign(r, { status: 200, body: "{\"key\":\"made-by-guest\",\"seq\":9}" }), "state: guest creates: status 200"],
     ["a taken-down page that still shows its state", (r, q) => q.method === "GET" && q.url.startsWith("/s/") && r.status === 404 && r.body === "Not found\n" && Object.assign(r, { status: 200, headers: { ...r.headers, "content-type": "application/json" }, body: "{\"seq\":0,\"slots\":{}}" }), "state: unknown link over GET: status 200"],
-    ["a page whose policy does not name /i/", (r, q) => q.method === "GET" && q.url.startsWith("/a/") && r.body.includes("smoke picture") && (r.headers["content-security-policy"] = r.headers["content-security-policy"].replace(` ${ORIGIN}/i/;`, ";")), "image: the page that shows it: header content-security-policy is missing or differs"],
+    ["a page whose policy names the planet's directory", (r, q) => q.method === "GET" && /^\/a\/(?!0{26})/.test(q.url) && (r.headers["content-security-policy"] = r.headers["content-security-policy"].replace(`${ORIGIN}/favicon.ico `, `${ORIGIN}/favicon.ico/ `)), "header content-security-policy is missing or differs"],
+    ["a favicon whose policy names the planet", (r, q) => q.url === "/favicon.ico" && (r.headers["content-security-policy"] = r.headers["content-security-policy"].replace(` ${ORIGIN}/i/;`, ` ${ORIGIN}/i/ ${ORIGIN}/favicon.ico ${ORIGIN}/favicon.svg;`)), "favicon: ico: header content-security-policy is missing or differs"],
+    ["a page whose policy does not name /i/", (r, q) => q.method === "GET" && q.url.startsWith("/a/") && r.body.includes("smoke picture") && (r.headers["content-security-policy"] = r.headers["content-security-policy"].replace(` ${ORIGIN}/i/ `, " ")), "image: the page that shows it: header content-security-policy is missing or differs"],
     ["an image of another type", (r, q) => q.method === "GET" && q.url.startsWith("/i/") && (r.headers["content-type"] = "text/html"), "image: view: header content-type is missing or differs"],
   ])("fails on a viewer with %s, without leaking secrets", async (_name, mutate, message) => {
     await expectFailure({ view: mutate }, message);
@@ -410,7 +415,7 @@ describe("scripts/smoke waits for the versions it deployed", { timeout: 30_000 }
     const { code, output } = await smokeAgainst(
       {
         api: (r, q) => healthz(q) && seen.api++ < 2 && (r.body = r.body.replace(VERSION, OTHER_VERSION)),
-        view: (r, q) => page(q) && seen.view++ < 2 && (r.headers["cache-control"] = "no-store"),
+        view: (r, q) => page(q) && seen.view++ < 2 && (r.headers["content-security-policy"] = PLAIN_POLICY(r)),
       },
       { SMOKE_LOCAL_STALE_SECONDS: "30" },
     );
@@ -426,8 +431,8 @@ describe("scripts/smoke waits for the versions it deployed", { timeout: 30_000 }
 
   it("fails when the viewer never serves the new headers", async () => {
     await expectFailure(
-      { view: (r) => (r.headers["cache-control"] = "no-store") },
-      "smoke: FAIL: viewer ready: no 3 responses in a row with no-transform within the 3 s stale budget",
+      { view: (r, q) => page(q) && (r.headers["content-security-policy"] = PLAIN_POLICY(r)) },
+      "smoke: FAIL: viewer ready: no 3 responses in a row with the page policy within the 3 s stale budget",
       BUDGET,
     );
   });

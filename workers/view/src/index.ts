@@ -8,7 +8,7 @@ import { addPreviewTags, previewTags } from "@spectral/core/preview-tags";
 import { SDK_FILES } from "@spectral/core/sdk-files";
 import { FAVICON_SVG, faviconIco } from "./favicon";
 import { FAVICON_HEADERS, STATE_ANSWER_HEADERS } from "./header-constants";
-import { withSecurityHeaders } from "./security-headers";
+import { withPageSecurityHeaders, withSecurityHeaders } from "./security-headers";
 
 export interface Env {
   /** spectral-api's ViewResolver entrypoint. */
@@ -208,9 +208,12 @@ export default {
       response = text("Internal error\n", 500);
     }
     if (request.method === "HEAD") response = new Response(null, response);
-    const secured = withSecurityHeaders(response, env.ARTIFACT_ORIGIN);
+    const { pathname } = new URL(request.url);
+    // A live page, and nothing else, also lets the browser load the planet for its tab (T-0117). A taken-down or unknown link is a 404 and keeps the plain set.
+    const livePage = response.status === 200 && /^\/a\/[^/]+$/.test(pathname);
+    const secured = (livePage ? withPageSecurityHeaders : withSecurityHeaders)(response, env.ARTIFACT_ORIGIN);
     // The planet never changes under its address and holds nothing of anyone's: the one answer a browser may keep.
-    if (response.status === 200 && FAVICON_PATHS.has(new URL(request.url).pathname)) {
+    if (response.status === 200 && FAVICON_PATHS.has(pathname)) {
       for (const [name, value] of FAVICON_HEADERS) secured.headers.set(name, value);
     }
     return secured;

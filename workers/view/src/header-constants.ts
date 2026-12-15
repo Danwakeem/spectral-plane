@@ -7,6 +7,9 @@ export const SDK_SOURCE = "{sdk}";
 export const STATE_SOURCE = "{state}";
 /** Stands for "<artifact origin>/i/" in the policy: the pictures agents added to pages (R-0014 section 2, T-0084). */
 export const IMAGE_SOURCE = "{images}";
+/** Stand for "<artifact origin>/favicon.ico" and "<artifact origin>/favicon.svg" in a page's policy: exactly these two addresses, no prefix (T-0117). */
+export const FAVICON_ICO_SOURCE = "{favicon-ico}";
+export const FAVICON_SVG_SOURCE = "{favicon-svg}";
 
 export const CSP = [
   "sandbox allow-scripts",
@@ -25,6 +28,10 @@ export const CSP = [
   "frame-ancestors 'none'",
   "webrtc 'block'",
 ].join("; ");
+
+// A live page's policy (T-0117): the policy above, and in img-src the planet's two addresses. A browser applies the page's img-src to
+// its own request for the tab's icon, so without them a page shows no icon. Every other answer keeps the policy above.
+export const PAGE_CSP = CSP.replace(IMAGE_SOURCE, IMAGE_SOURCE + " " + FAVICON_ICO_SOURCE + " " + FAVICON_SVG_SOURCE);
 
 export const SECURITY_HEADERS: [string, string][] = [
   ["Referrer-Policy", "no-referrer"],
