@@ -99,7 +99,7 @@ describe("sign in with GitHub in a browser", () => {
     await page.goto(`${stack.app}/pages`);
     expect(page.url()).toBe(`${stack.app}/`);
     // The style sheet loads from the app's own path under the strict policy.
-    expect(await page.evaluate(() => getComputedStyle(document.body).maxWidth)).not.toBe("none");
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector("main")).maxWidth)).not.toBe("none");
   });
 
   it("signs a new person in from the home page, through GitHub's Authorize page, shows their GitHub name, and keeps the session in a hardened cookie", async () => {

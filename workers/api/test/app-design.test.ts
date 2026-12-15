@@ -1,0 +1,81 @@
+// T-0086: the look of the app's pages is plain CSS from /app.css and nothing else. Every page the app serves has no
+// `style=` attribute, no <style> element, no script and no outside file, and the response headers are the same fixed set.
+import { readSession, signIn } from "@spectral/core";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import worker from "../src/index";
+import { resetFlags } from "../src/flags";
+import { artifactStore } from "../src/store";
+import { call, env, headers, META, migrate } from "./helpers";
+
+const APP = "https://app.speck.page";
+const HEADERS = {
+  "content-security-policy": "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  "cache-control": "no-store",
+  "referrer-policy": "no-referrer",
+  "x-content-type-options": "nosniff",
+};
+
+beforeAll(migrate);
+beforeEach(() => {
+  resetFlags();
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) =>
+    Response.json({ flags: Object.fromEntries(JSON.parse(init!.body as string).flag_keys_to_evaluate.map((k: string) => [k, { enabled: k !== "spectral-oauth-connectors" }])), errorsWhileComputingFlags: false }),
+  );
+});
+afterEach(() => vi.restoreAllMocks());
+
+describe("the app's pages carry no inline style, no script and no outside file, and the headers do not change", () => {
+  it("holds for every page the app serves, signed out and signed in", async () => {
+    const ctx = { principal: null, store: artifactStore(env), now: new Date() };
+    const signed = await signIn({ provider: "github", subject: "86001", name: "design" }, ctx);
+    if (!signed.ok) throw new Error("sign-in");
+    const read = await readSession({ token: signed.value.token }, ctx);
+    if (!read.ok) throw new Error("session");
+    const { token, csrf } = { token: signed.value.token, csrf: read.value.csrf };
+    const get = (path: string, cookie = true) => worker.fetch(new Request(APP + path, { redirect: "manual", headers: cookie ? { Cookie: `__Host-session=${token}` } : {} }) as never, env);
+    const post = (path: string, fields: Record<string, string>, origin = APP) =>
+      worker.fetch(
+        new Request(APP + path, { method: "POST", redirect: "manual", headers: { Cookie: `__Host-session=${token}`, Origin: origin, "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(fields).toString() }) as never,
+        env,
+      );
+    // A page whose title tries to become markup, a taken-down one, and a key.
+    const made = await post("/keys", { csrf, name: "laptop" });
+    const key = /<pre>([a-z0-9]+)<\/pre>/.exec(await made.clone().text())![1]!;
+    for (const title of [`<b onclick="x()" style="color:red">hostile</b>`, "second"]) {
+      const r = await call("/v1/artifacts", { method: "POST", headers: headers(key), body: JSON.stringify({ title, html: `<!doctype html>${META}<p>x</p>` }) });
+      expect(r.status).toBe(201);
+    }
+    const pages = [
+      made,
+      await get("/", false),
+      await get("/?signin=failed", false),
+      await get("/pages"),
+      await get("/pages?done=down"),
+      await get("/pages?done=stale"),
+      await get("/keys"),
+      await get("/keys?done=name"),
+      await get("/keys?done=revoked"),
+      await get("/pages?before=zzzz"),
+      await get("/nothing-here"),
+      await post("/pages/take-down", { csrf: "wrong" }, "https://evil.example"),
+    ];
+    expect(pages.map((p) => p.status)).toContain(404);
+    expect(pages.map((p) => p.status)).toContain(403);
+    for (const response of pages) {
+      const body = await response.text();
+      expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
+      for (const [name, value] of Object.entries(HEADERS)) expect(response.headers.get(name), name).toBe(value);
+      expect(body).not.toMatch(/<[^>]*\sstyle\s*=/i);
+      expect(body).not.toMatch(/<style/i);
+      expect(body).not.toMatch(/<script/i);
+      expect(body).not.toMatch(/<[^>]*\son[a-z]+\s*=/i);
+      // The one style sheet is the only file a page names, and it is on the app's own host.
+      expect([...body.matchAll(/(?:href|src)="([^"]*)"/g)].map((m) => m[1]!).filter((u) => /^(https?:)?\/\//.test(u) && !u.startsWith("https://speck.page/a/"))).toEqual([]);
+    }
+    const css = await get("/app.css", false);
+    expect(css.headers.get("content-type")).toBe("text/css; charset=utf-8");
+    for (const [name, value] of Object.entries(HEADERS)) expect(css.headers.get(name), name).toBe(value);
+    // Nothing in the sheet reaches another file or site (the policy would refuse it, and we do not ask).
+    expect(await css.text()).not.toMatch(/@import|url\(|@font-face/i);
+  });
+});
