@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { ArchiveIcon, ArchiveRestoreIcon, ImageOffIcon, MessageSquareIcon, MoreHorizontalIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -8,7 +9,7 @@ import { when } from "@/lib/when";
 import { cn } from "@/lib/utils";
 import { Planet, Star } from "./planet";
 
-/** The picture area until screenshots exist (T-0107 B2): the same words in both themes, a planet with stars in Arcade. */
+/** The picture area while there is no picture (T-0107, T-0110): the same words in both themes, a planet with stars in Arcade. */
 function Placeholder() {
   return (
     <div className="relative flex size-full flex-col items-center justify-center gap-2 bg-[radial-gradient(circle_at_30%_20%,var(--muted),transparent_70%)] text-muted-foreground">
@@ -31,10 +32,25 @@ function Placeholder() {
 export function PageCard({ page, busy, onArchive, onRestore }: { page: PageData; busy: boolean; onArchive: (page: PageData) => void; onRestore: (page: PageData) => void }) {
   const archived = page.state !== "published";
   const link = page.state === "published" ? page.openUrl : null;
+  // The picture is asked for by its address, which carries the version. An answer that is not a picture (none yet) leaves the
+  // placeholder showing; it is remembered for this version only, so a later version is asked again.
+  const [missing, setMissing] = useState<number | null>(null);
   return (
     <Card className={cn("page-card relative gap-0 overflow-hidden p-0 focus-within:ring-2 focus-within:ring-ring hover:shadow-md", archived && "opacity-80")}>
       <div className={cn("relative aspect-[1200/630] w-full overflow-hidden border-b bg-muted", archived && "grayscale")}>
         <Placeholder />
+        {missing !== page.version && (
+          <img
+            src={`/_api/pages/${page.id}/picture?v=${page.version}`}
+            alt=""
+            width={1200}
+            height={630}
+            loading="lazy"
+            decoding="async"
+            className="absolute inset-0 size-full object-cover object-top"
+            onError={() => setMissing(page.version)}
+          />
+        )}
       </div>
       <div className="flex items-start gap-2 p-4">
         <div className="min-w-0 flex-1">

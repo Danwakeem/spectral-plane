@@ -1628,6 +1628,22 @@ app_request "app react: an unbuilt file" /_app/assets/not-built-0000.js
 unknown_route "app react: an unbuilt file"
 echo "smoke: ok: app react: the app's script: 200, immutable, same-origin, nosniff, no CORS; an unbuilt name is an unknown route"
 
+# A page's picture (T-0110, R-0018 §7.4): only its owner's session reads it, and this script has none. For a stranger, a key (not sent
+# here: the key goes to the API only, workers/api/test/screenshots.test.ts holds it), a page that has no picture and an id that is nobody's, the answer is the unknown route's, byte for byte: nothing says whether the
+# page or its picture exists. The smoke does not depend on a screenshot having been taken, and takes none: e2e's pages are not
+# shot, so a deploy never spends the day's Browser Run allowance.
+app_request "app react: the answer for an unknown /_api picture" "/_api/pages/$id/pictures"
+unknown_route "app react: the answer for an unknown /_api picture"
+cp "$tmp/body" "$tmp/unknown-picture"
+unknown_status=$status
+app_request "app react: picture without a session" "/_api/pages/$id/picture?v=1"
+unknown_route "app react: picture without a session"
+cmp -s "$tmp/body" "$tmp/unknown-picture" || die "app react: picture without a session: not the unknown route's bytes"
+app_request "app react: picture of an id that is nobody's" "/_api/pages/00000000-0000-7000-8000-000000000000/picture?v=1"
+unknown_route "app react: picture of an id that is nobody's"
+[ "$unknown_status" = 404 ] || die "app react: the unknown /_api picture: status $unknown_status, want 404"
+echo "smoke: ok: app react: a page's picture with no session, or for an id nobody has: the unknown route's answer, byte for byte"
+
 # The key still works at /mcp on the app's host (keys are unchanged there).
 app_api "app MCP publish with the key" yes /mcp "${mcp[@]}" --data "$mcp_publish"
 want "app MCP publish with the key" 200

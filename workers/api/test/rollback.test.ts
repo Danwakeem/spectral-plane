@@ -84,8 +84,15 @@ describe("migration 0002", () => {
       "0015_profile_name.sql",
       "0016_comment_typed.sql",
       "0017_profile_picture.sql",
+      "0018_screenshots.sql",
     ]);
-    expect(after).toEqual([...before, { name: "title", notnull: 0, dflt_value: null }]);
+    // `title` (0002), and the two nullable columns of 0018 (T-0110): every later column is nullable and has no default.
+    expect(after).toEqual([
+      ...before,
+      { name: "title", notnull: 0, dflt_value: null },
+      { name: "screenshot_key", notnull: 0, dflt_value: null },
+      { name: "own_image", notnull: 0, dflt_value: null },
+    ]);
   });
 
   it("leaves the old code able to publish, find, serve and clean up", async () => {

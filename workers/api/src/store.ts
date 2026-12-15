@@ -7,6 +7,7 @@ import type {
   LimitName,
   ListedArtifact,
   MyListedPage,
+  ScreenshotTarget,
   StoredChange,
   StoredComment,
   StoredCommentThread,
@@ -1092,6 +1093,102 @@ export function artifactStore(env: Env): ArtifactStore {
         .bind(idHash)
         .first<{ r2_key: string; content_type: string }>();
       // A file erased by hand leaves its row behind; that image is gone.
+      const object = row && (await env.ARTIFACTS.get(row.r2_key));
+      return object ? { contentType: row.content_type, bytes: new Uint8Array(await object.arrayBuffer()) } : null;
+    },
+
+    async screenshotTargetOf(artifactId) {
+      const row = await env.DB.prepare(
+        `SELECT a.created_by AS createdBy, a.owner, v.version, v.r2_key AS fileKey, v.screenshot_key AS screenshotKey, v.own_image AS ownImage,
+                (SELECT l.link_id FROM links l WHERE l.artifact_id = a.id AND l.link_id IS NOT NULL ORDER BY l.created_at LIMIT 1) AS linkId,
+                (EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AND NOT ${suspended("a.id")}) AS live
+           FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.version = a.current_version
+          WHERE a.id = ?`,
+      )
+        .bind(artifactId)
+        .first<Omit<ScreenshotTarget, "live"> & { live: number }>();
+      return row && { ...row, live: row.live === 1 };
+    },
+
+    async screenshotCandidates({ limit, maxTries, onlyUnshot }) {
+      const { results } = await env.DB.prepare(
+        `SELECT a.id FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.version = a.current_version
+          WHERE a.created_by <> 'e2e'
+            AND (v.screenshot_key IS NULL OR (?3 = 0 AND v.own_image IS NULL))
+            AND (?3 = 0 OR (NOT EXISTS (SELECT 1 FROM screenshot_stops WHERE day = ?4) AND (SELECT COUNT(*) FROM screenshot_calls WHERE day = ?4) < ?5))
+            AND EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL AND l.link_id IS NOT NULL)
+            AND NOT ${suspended("a.id")}
+            AND (SELECT COUNT(*) FROM screenshot_calls c WHERE c.artifact_id = a.id AND c.version = v.version AND c.outcome <> 'stored') < ?2
+          ORDER BY a.created_at DESC, a.id DESC LIMIT ?1`,
+      )
+        .bind(limit, maxTries, onlyUnshot ? 1 : 0, onlyUnshot?.day ?? "", onlyUnshot?.maxCalls ?? 0)
+        .all<{ id: string }>();
+      return results.map((row) => row.id);
+    },
+
+    async reserveScreenshot(r) {
+      // Every limit is counted in the statement that writes the row, so calls made at once cannot all pass.
+      const reserved = await env.DB.prepare(
+        `INSERT INTO screenshot_calls (day, owner, artifact_id, version, created_at, ms, outcome)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'started'
+          WHERE NOT EXISTS (SELECT 1 FROM screenshot_stops WHERE day = ?1)
+            AND (SELECT COUNT(*) FROM screenshot_calls WHERE day = ?1) < ?7
+            AND (SELECT COUNT(*) FROM screenshot_calls WHERE day = ?1 AND owner = ?2) < ?8
+            AND (SELECT COALESCE(SUM(ms), 0) FROM screenshot_calls WHERE day = ?1) < ?9
+            AND NOT EXISTS (SELECT 1 FROM screenshot_calls WHERE created_at > ?10)`,
+      )
+        .bind(r.day, r.owner, r.artifactId, r.version, r.at, r.assumedMs, r.maxCalls, r.maxCallsPerOwner, r.maxMs, r.notAfter)
+        .run();
+      if (reserved.meta.changes === 1) return reserved.meta.last_row_id;
+      // Not written: too soon after the last call, or over the day's cap or stopped. Asked after, only for the answer.
+      const recent = await env.DB.prepare("SELECT EXISTS (SELECT 1 FROM screenshot_calls WHERE created_at > ?) AS recent").bind(r.notAfter).first<{ recent: number }>();
+      return recent?.recent === 1 ? "too_soon" : null;
+    },
+
+    async settleScreenshot({ id, ms, outcome }) {
+      await env.DB.prepare("UPDATE screenshot_calls SET ms = COALESCE(?2, ms), outcome = ?3 WHERE id = ?1").bind(id, ms, outcome).run();
+    },
+
+    async stopScreenshots({ day, at }) {
+      await env.DB.prepare("INSERT OR IGNORE INTO screenshot_stops (day, created_at) VALUES (?, ?)").bind(day, at).run();
+    },
+
+    async putScreenshot({ artifactId, version, bytes }) {
+      const key = `screenshots/${artifactId}/${version}.jpg`;
+      await env.ARTIFACTS.put(key, bytes, { httpMetadata: { contentType: "image/jpeg" } });
+      const named = await env.DB.prepare(
+        `UPDATE versions SET screenshot_key = ?3
+          WHERE artifact_id = ?1 AND version = ?2 AND EXISTS (SELECT 1 FROM artifacts WHERE id = ?1 AND current_version = ?2)`,
+      )
+        .bind(artifactId, version, key)
+        .run();
+      if (named.meta.changes !== 1) {
+        // The page moved on while the browser worked: this picture is of an older version.
+        await env.ARTIFACTS.delete(key);
+        return false;
+      }
+      // Only the newest version keeps a file: the others' are deleted, first the files, then the names.
+      const { results } = await env.DB.prepare(
+        "SELECT screenshot_key AS key FROM versions WHERE artifact_id = ?1 AND version <> ?2 AND screenshot_key IS NOT NULL",
+      )
+        .bind(artifactId, version)
+        .all<{ key: string }>();
+      const old = results.map((row) => row.key).filter((other) => other !== key);
+      if (old.length > 0) await env.ARTIFACTS.delete(old);
+      await env.DB.prepare("UPDATE versions SET screenshot_key = NULL WHERE artifact_id = ?1 AND version <> ?2 AND screenshot_key IS NOT NULL")
+        .bind(artifactId, version)
+        .run();
+      return true;
+    },
+
+    async setOwnImage({ artifactId, version, idHash }) {
+      await env.DB.prepare("UPDATE versions SET own_image = ?3 WHERE artifact_id = ?1 AND version = ?2").bind(artifactId, version, idHash).run();
+    },
+
+    async readPageImage(artifactId, idHash) {
+      const row = await env.DB.prepare("SELECT r2_key, content_type FROM images WHERE id_hash = ?1 AND artifact_id = ?2")
+        .bind(idHash, artifactId)
+        .first<{ r2_key: string; content_type: string }>();
       const object = row && (await env.ARTIFACTS.get(row.r2_key));
       return object ? { contentType: row.content_type, bytes: new Uint8Array(await object.arrayBuffer()) } : null;
     },

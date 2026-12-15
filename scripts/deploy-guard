@@ -584,6 +584,20 @@ check_assets_setting() {
   }
 }
 
+# --- the browser binding (T-0110, R-0018 section 7.5) ---
+# Browser Run is the one product here that can cost money (Workers Free refuses past its daily allowance; Paid bills past
+# its included time, which our own cap in D1 keeps us inside). So its binding is allowed only in exactly one shape, the one
+# the code and the cap were written for, and never on the viewer.
+BROWSER_CONFIG='{"binding":"BROWSER"}'
+
+# check_browser_setting CONFIG: a `browser` setting, anywhere in a config, is exactly BROWSER_CONFIG; the viewer has none.
+check_browser_setting() {
+  jq -e --argjson want "$BROWSER_CONFIG" --arg viewer "$([ "$1" = "$VIEW_CONFIG" ] && echo yes || echo no)" \
+    '[.. | objects | select(has("browser")) | .browser] as $all
+     | ($all | all(. == $want)) and ($viewer == "no" or ($all | length) == 0)' \
+    "$1" >/dev/null 2>&1 || fail "$1" "browser must be exactly $BROWSER_CONFIG, and only on the API Worker (it is the one binding that can cost money)"
+}
+
 check_view_assets() {
   local entry name
   if [ ! -d "$VIEW_ASSETS" ] || [ -L "$VIEW_ASSETS" ]; then
@@ -678,6 +692,7 @@ add_config() {
   configs=$((configs + 1))
   check_wrangler_config "$1"
   check_assets_setting "$1"
+  check_browser_setting "$1"
 }
 while IFS= read -r f; do
   [ -f "$f" ] || continue
