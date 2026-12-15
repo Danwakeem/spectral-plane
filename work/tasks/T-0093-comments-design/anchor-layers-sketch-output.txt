@@ -1,0 +1,138 @@
+
+==== The page written WITH ids on its major parts
+
+-- comment on the summary section: id summary, path section[1], "Larger part" pressed 1x, snapshot "<section id=\"summary\"> SummaryRevenue rose 4% in July.", bubble at 0.5,0.1 of its box
+   a section added at the top: right, by layer 1 id
+   the costs and owners sections swapped: right, by layer 1 id
+   risks moved to the top: right, by layer 1 id
+   one number in the summary edited (4% to 5%): right, by layer 1 id
+   the chart redrawn with new numbers: right, by layer 1 id
+   the commented row deleted: right, by layer 1 id
+   a row added above the commented one: right, by layer 1 id
+   row 1 deleted and a row added at the end (as many twins as before): right, by layer 1 id
+   the risk sentence rewritten (the change asked for): right, by layer 1 id
+   the photo replaced by another picture (debatable: counted as a different part): right, by layer 1 id
+   ids reused carelessly: id summary now on risks: WRONG PART, by layer 1 id
+
+-- comment on the chart (the picker takes its figure): id costs-chart, path #costs/figure[1], "Larger part" pressed 0x, snapshot "<figure id=\"costs-chart\"> Costs by month", bubble at 0.8,0.3 of its box
+   a section added at the top: right, by layer 1 id
+   the costs and owners sections swapped: right, by layer 1 id
+   risks moved to the top: right, by layer 1 id
+   one number in the summary edited (4% to 5%): right, by layer 1 id
+   the chart redrawn with new numbers: right, by layer 1 id
+   the commented row deleted: right, by layer 1 id
+   a row added above the commented one: right, by layer 1 id
+   row 1 deleted and a row added at the end (as many twins as before): right, by layer 1 id
+   the risk sentence rewritten (the change asked for): right, by layer 1 id
+   the photo replaced by another picture (debatable: counted as a different part): right, by layer 1 id
+   ids reused carelessly: id summary now on risks: right, by layer 1 id
+
+-- comment on table row 3 of 5 identical: id none, path #owners/table[1]/tr[3], "Larger part" pressed 0x, snapshot "<tr> Owner: to be decided by the team lead", bubble at 0.1,0.5 of its box
+   a section added at the top: right, by layer 2 path, looks the same
+   the costs and owners sections swapped: right, by layer 2 path, looks the same
+   risks moved to the top: right, by layer 2 path, looks the same
+   one number in the summary edited (4% to 5%): right, by layer 2 path, looks the same
+   the chart redrawn with new numbers: right, by layer 2 path, looks the same
+   the commented row deleted: not attached (right) (text: 2 equal places, was 3)
+   a row added above the commented one: FALSE ORPHAN (text: 4 equal places, was 3)
+   row 1 deleted and a row added at the end (as many twins as before): WRONG PART, by layer 2 path, looks the same
+   the risk sentence rewritten (the change asked for): right, by layer 2 path, looks the same
+   the photo replaced by another picture (debatable: counted as a different part): right, by layer 2 path, looks the same
+   ids reused carelessly: id summary now on risks: right, by layer 2 path, looks the same
+
+-- comment on the risk sentence: id none, path #risks/p[1], "Larger part" pressed 0x, snapshot "<p> Hiring is slow.", bubble at 0.3,0.5 of its box
+   a section added at the top: right, by layer 2 path, looks the same
+   the costs and owners sections swapped: right, by layer 2 path, looks the same
+   risks moved to the top: right, by layer 2 path, looks the same
+   one number in the summary edited (4% to 5%): right, by layer 2 path, looks the same
+   the chart redrawn with new numbers: right, by layer 2 path, looks the same
+   the commented row deleted: right, by layer 2 path, looks the same
+   a row added above the commented one: right, by layer 2 path, looks the same
+   row 1 deleted and a row added at the end (as many twins as before): right, by layer 2 path, looks the same
+   the risk sentence rewritten (the change asked for): not attached (right) (text: quote gone)
+   the photo replaced by another picture (debatable: counted as a different part): right, by layer 2 path, looks the same
+   ids reused carelessly: id summary now on risks: right, by layer 3 text with context
+
+-- comment on the photo: id team-photo, path #risks/img[1], "Larger part" pressed 0x, snapshot "<img id=\"team-photo\" alt=\"The team\" src=\"/i/abc\">", bubble at 0.5,0.5 of its box
+   a section added at the top: right, by layer 1 id
+   the costs and owners sections swapped: right, by layer 1 id
+   risks moved to the top: right, by layer 1 id
+   one number in the summary edited (4% to 5%): right, by layer 1 id
+   the chart redrawn with new numbers: right, by layer 1 id
+   the commented row deleted: right, by layer 1 id
+   a row added above the commented one: right, by layer 1 id
+   row 1 deleted and a row added at the end (as many twins as before): right, by layer 1 id
+   the risk sentence rewritten (the change asked for): right, by layer 1 id
+   the photo replaced by another picture (debatable: counted as a different part): WRONG PART, by layer 1 id
+   ids reused carelessly: id summary now on risks: right, by layer 1 id
+
+Tally (5 comments x 11 revisions, made up to probe the layers, not a sample of real pages): right 49, wrong part 3, rightly not attached 2, false orphan 1; found by {"1 id":33,"2 path, looks the same":18,"3 text with context":1}
+
+==== The page written WITHOUT ids
+
+-- comment on the summary section: id none, path section[1], "Larger part" pressed 1x, snapshot "<section> SummaryRevenue rose 4% in July.", bubble at 0.5,0.1 of its box
+   a section added at the top: right, by layer 3 text with context
+   the costs and owners sections swapped: right, by layer 2 path, looks the same
+   risks moved to the top: right, by layer 3 text with context
+   one number in the summary edited (4% to 5%): FALSE ORPHAN (text: quote gone)
+   the chart redrawn with new numbers: right, by layer 2 path, looks the same
+   the commented row deleted: right, by layer 2 path, looks the same
+   a row added above the commented one: right, by layer 2 path, looks the same
+   row 1 deleted and a row added at the end (as many twins as before): right, by layer 2 path, looks the same
+   the risk sentence rewritten (the change asked for): right, by layer 2 path, looks the same
+   the photo replaced by another picture (debatable: counted as a different part): right, by layer 2 path, looks the same
+   ids reused carelessly: id summary now on risks: right, by layer 2 path, looks the same
+
+-- comment on the chart (the picker takes its figure): id none, path section[2]/figure[1], "Larger part" pressed 0x, snapshot "<figure> Costs by month", bubble at 0.8,0.3 of its box
+   a section added at the top: right, by layer 3 text with context
+   the costs and owners sections swapped: FALSE ORPHAN (text: no side matches)
+   risks moved to the top: right, by layer 3 text with context
+   one number in the summary edited (4% to 5%): right, by layer 2 path, looks the same
+   the chart redrawn with new numbers: right, by layer 2 path, looks the same
+   the commented row deleted: right, by layer 2 path, looks the same
+   a row added above the commented one: right, by layer 2 path, looks the same
+   row 1 deleted and a row added at the end (as many twins as before): right, by layer 2 path, looks the same
+   the risk sentence rewritten (the change asked for): right, by layer 2 path, looks the same
+   the photo replaced by another picture (debatable: counted as a different part): right, by layer 2 path, looks the same
+   ids reused carelessly: id summary now on risks: right, by layer 2 path, looks the same
+
+-- comment on table row 3 of 5 identical: id none, path section[3]/table[1]/tr[3], "Larger part" pressed 0x, snapshot "<tr> Owner: to be decided by the team lead", bubble at 0.1,0.5 of its box
+   a section added at the top: right, by layer 3 text with context
+   the costs and owners sections swapped: right, by layer 3 text with context
+   risks moved to the top: right, by layer 3 text with context
+   one number in the summary edited (4% to 5%): right, by layer 2 path, looks the same
+   the chart redrawn with new numbers: right, by layer 2 path, looks the same
+   the commented row deleted: not attached (right) (text: 2 equal places, was 3)
+   a row added above the commented one: FALSE ORPHAN (text: 4 equal places, was 3)
+   row 1 deleted and a row added at the end (as many twins as before): WRONG PART, by layer 2 path, looks the same
+   the risk sentence rewritten (the change asked for): right, by layer 2 path, looks the same
+   the photo replaced by another picture (debatable: counted as a different part): right, by layer 2 path, looks the same
+   ids reused carelessly: id summary now on risks: right, by layer 2 path, looks the same
+
+-- comment on the risk sentence: id none, path section[4]/p[1], "Larger part" pressed 0x, snapshot "<p> Hiring is slow.", bubble at 0.3,0.5 of its box
+   a section added at the top: right, by layer 3 text with context
+   the costs and owners sections swapped: right, by layer 2 path, looks the same
+   risks moved to the top: FALSE ORPHAN (text: no side matches)
+   one number in the summary edited (4% to 5%): right, by layer 2 path, looks the same
+   the chart redrawn with new numbers: right, by layer 2 path, looks the same
+   the commented row deleted: right, by layer 2 path, looks the same
+   a row added above the commented one: right, by layer 2 path, looks the same
+   row 1 deleted and a row added at the end (as many twins as before): right, by layer 2 path, looks the same
+   the risk sentence rewritten (the change asked for): not attached (right) (text: quote gone)
+   the photo replaced by another picture (debatable: counted as a different part): right, by layer 2 path, looks the same
+   ids reused carelessly: id summary now on risks: right, by layer 2 path, looks the same
+
+-- comment on the photo: id none, path section[4]/img[1], "Larger part" pressed 0x, snapshot "<img alt=\"The team\" src=\"/i/abc\">", bubble at 0.5,0.5 of its box
+   a section added at the top: FALSE ORPHAN (no id, path changed, no text)
+   the costs and owners sections swapped: right, by layer 2 path, looks the same
+   risks moved to the top: FALSE ORPHAN (no id, path changed, no text)
+   one number in the summary edited (4% to 5%): right, by layer 2 path, looks the same
+   the chart redrawn with new numbers: right, by layer 2 path, looks the same
+   the commented row deleted: right, by layer 2 path, looks the same
+   a row added above the commented one: right, by layer 2 path, looks the same
+   row 1 deleted and a row added at the end (as many twins as before): right, by layer 2 path, looks the same
+   the risk sentence rewritten (the change asked for): right, by layer 2 path, looks the same
+   the photo replaced by another picture (debatable: counted as a different part): not attached (right) (no id, path changed, no text)
+   ids reused carelessly: id summary now on risks: right, by layer 2 path, looks the same
+
+Tally (5 comments x 11 revisions, made up to probe the layers, not a sample of real pages): right 45, wrong part 1, rightly not attached 3, false orphan 6; found by {"3 text with context":8,"2 path, looks the same":38}
