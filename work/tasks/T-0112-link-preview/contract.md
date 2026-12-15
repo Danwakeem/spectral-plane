@@ -1,7 +1,7 @@
 ---
 id: T-0112
 title: The link preview shows the page's screenshot, and speck.page gets the planet as its favicon
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
