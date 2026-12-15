@@ -1,7 +1,7 @@
 ---
 id: T-0100
 title: A display name on your account, shown on comments
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
