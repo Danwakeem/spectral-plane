@@ -88,3 +88,40 @@ Merged origin/main into the branch (merge commit, no rebase). One conflict, in t
 `completeAuthorization` in `workers/api/src/app.ts` now stores `props: { clientName }` (the client's name, trimmed and cut to `AGENT_NAME_MAX`, 60), and `{}` when there is no name. Nothing reads it yet. `allow.test.ts` "allows the request stored when the page was shown" now exchanges the code and asserts the token's grant props are `{ clientName: "Stored" }`; all existing answers are unchanged.
 
 **Counts at the fix head:** tsc clean; workers 1146 (31 files); smoke 135; view 414 (13 files); browser 171 (19 files); shellcheck clean; deploy-guard ok; work-check lint 91 tasks ok.
+
+## Fix round 2 (review finding B2; the executive's amendment; S5 and S6)
+Round 2 failed on B2: removing the joined way ended its session, but an Add Google callback that had read the session before the removal still wrote after it, so a plain `link` Google way dated now existed and a session by it could remove GitHub. Both rounds failed for the same reason: the hold was worked out from the ways the account has now, and a joined session could change those. This round changes the design instead of patching a sequence.
+
+### The design
+1. **A durable record on the account.** Migration `0013` (still undeployed, add-only, nullable) adds `accounts.email_joined_at`, `email_joined_provider`, `email_joined_dismissed` and `sessions.via_subject`. `store.signIn` writes the record in the same D1 batch that places the joined identity, only if that identity was placed now by address (`added_how = 'email' AND created_at = at`). Nothing ever clears it; removing the joined way leaves it. The migration back-fills it for an account that already had a way added by address. The old code never names these columns.
+2. **The hold reads the record.** `findSession` returns the session's way only while that very identity (provider AND subject, recorded on the session at sign-in) is still on the account, with the identity's `created_at` (`viaAt`), and the account's `joinedAt`. `readSession` sets `Session.held`: inside 7 days of `joinedAt` and not (`viaAt < joinedAt`, strictly). So a way added after the join (by address or by hand: a removed and re-added way is a new row with a new time), a session with no recorded way (NULL via, or via without subject), a session whose way is gone or replaced by another identity, and a tie, are all held. A held session may remove only the way it came in by (a sign-out; B1 kept), may not dismiss the notice, turn matching on, make a key or press Allow (S5, done: it was small).
+3. **Enforced twice.** In the core (`removeWay`, `setMatching`, `dismissWayNotice`, `makeMyKey`; AP-009), and in the store's own statements: `removeIdentity` (every statement of its batch carries the same `mayChangeWays` condition, with the session fingerprint and the earliest stored time that still holds), `setEmailJoinOff` (turning on), `dismissNotice`. The Allow check is in the `/authorize` POST, before the library is touched.
+4. **B2.** `addIdentity` statement 1 (the plain add) and statement 2 (the absorb mark) require, in the statement, that the session that began the add exists, belongs to the account and has not expired. `removeIdentity` ends the asker's own session in the same batch when it came in by the way now gone. An add that loses the race writes nothing, and `addWay` then answers "not signed in" instead of a refusal about the way.
+5. **The notice** is now the account's, not the way's: shown, until dismissed, to a session whose way is older than the join, whether or not the joined way is still there (then it adds "It has since been removed"). The intruder cannot erase it by removing the way; a held session cannot dismiss it.
+
+### Why no sequence by a held session can lift the hold
+The hold depends on three things: the account's record (written only by a join and never cleared), the session's recorded identity (fixed when the session was made), and that identity's `created_at` (changes only by removing and re-adding the identity, which makes it later, never earlier, so the session stays held; and removing the way it came in by ends the session). A held session's adds and removes touch none of these in its favour, and the store re-checks in the statement, so a race cannot slip past the core. The only writes a held session can still make are: remove its own way (a sign-out, matching locks off), add a way (does not change the hold), turn matching off.
+
+### Tests (all in `workers/api/test/ask-before-joining.test.ts` unless named)
+- Record: written in the join, kept after the joined way is removed, never written with the flag off.
+- B2 (the reviewer's R8): six Add Google callbacks sent with `POST /account/remove provider=google` by `Promise.all`, the removal at each of seven positions; the account ends with GitHub only, a new Google sign-in is a separate account, and it cannot remove GitHub. Deterministic version: `store.addIdentity` with the fingerprint of a deleted, another account's or an expired session is refused.
+- No sequence lifts the hold: remove own way, owner signs in again and adds Google by hand, a sign-in by that Google way is held for GitHub, cannot dismiss, cannot make a key; the owner's session can still remove Google.
+- A `link` Google way existing after the join (made straight in the table), a session with no recorded way, another subject and a replaced way: all held for remove, dismiss and matching on; the owner's older session is not.
+- Store-level: `removeIdentity`, `setEmailJoinOff` and `dismissNotice` refuse a held session (also an unknown fingerprint), and go through once the record is outside the window.
+- Notice stays after the joined way is removed, until the owner dismisses it; a later session cannot see or dismiss it.
+- S5: key and Allow refused for a held session, allowed for the owner and after the window. Matching: a held session can turn it off, not on.
+- Existing tests: the 7-day tests now age the record (`email_joined_at`), the held message says "another way" (was "an older way"), `account-page.test.ts` store tests pass the session fingerprint, and `ask-before-joining.test.ts` also clears `account_keys`.
+
+### Flag off
+No join can happen, so no record is ever written and `held` is always false. Behaviour is that of the previous head (plus B1's sign-out, which was already in).
+
+### S6
+README: "An empty account an intruder holds can still be absorbed into the owner's when someone proves the owner's GitHub from it (A6): that is as designed."
+
+### Limits
+- The race test is probabilistic (it depends on how workerd interleaves the requests); the deterministic store test is the one that always catches a missing session condition.
+- A key or an agent made by a session before a join, or by the owner, outlives everything as before; only creation from a held session is refused.
+- Removing the way a session came in by also ends the account's other sessions (as every removal does), so an intruder who removes its own way signs the owner out; the owner signs in again.
+- After the window (7 days) the joined way is a way like any other.
+
+**Counts at the round 2 fix head:** tsc clean; workers 1156 (31 files); smoke 135; view 414 (13 files); browser 171 (19 files, passed first run); shellcheck clean; deploy-guard ok; work-check lint 91 tasks ok. No `setTimeout`/`setInterval` added.

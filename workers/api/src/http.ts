@@ -33,6 +33,7 @@ const STATUS: Record<ErrorCode, number> = {
   taken_down_by_founder: 409,
   too_large: 413,
   limit_reached: 429,
+  held: 403,
   unavailable: 503,
 };
 

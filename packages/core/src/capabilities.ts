@@ -43,6 +43,8 @@ export type ErrorCode =
   | "not_found"
   | "conflict"
   | "limit_reached"
+  /** A session inside the hold of a join by address (T-0094) asked for something it may not do yet. Nothing was changed. */
+  | "held"
   /** A put-back refused because a take-down by the person who runs the service is in force on the page. */
   | "taken_down_by_founder"
   /** A store the capability needs did not answer (the grants of allowed agents, R-0011). Nothing was changed. */
@@ -1238,9 +1240,30 @@ export interface Session {
   house: boolean;
   /** What a form on a page must carry to act as this session; the same for as long as the session lasts. */
   csrf: string;
-  /** The provider of the way this session came in by; null for a session the code before T-0094 made (origin unknown). */
+  /**
+   * The provider of the way this session came in by, only while that very identity (provider and subject) is still on the
+   * account; null for a session the code before T-0094 made (origin unknown) and for one whose way is gone.
+   */
   via: string | null;
+  /** When that identity was added to the account (null exactly when `via` is). */
+  viaAt: string | null;
+  /** When the account recorded a join by address, if it ever did (T-0094). Kept when the joined way is removed. */
+  joinedAt: string | null;
+  /**
+   * The hold of T-0094: inside `JOINED_WAY_HOLD_DAYS` after the recorded join, this session did not come in by a way that was on
+   * the account strictly before it (a way added by address or by hand after it, an unknown origin and a way that is gone all
+   * count). It may then not remove a way other than its own, dismiss the notice, turn matching on, make a key or allow an agent.
+   */
+  held: boolean;
 }
+
+/** For how many days after a way is added because its address matched, a session that did not come in by an older way is held. */
+export const JOINED_WAY_HOLD_DAYS = 7;
+const HOLD_MS = JOINED_WAY_HOLD_DAYS * 86_400_000;
+/** The stored time before which a record of a join no longer holds: now less the hold. Compared by the store where it writes. */
+const holdCutoff = (now: Date) => new Date(now.getTime() - HOLD_MS).toISOString();
+/** A session that came in by a way that was on the account strictly before the recorded join: the owner's side of it. */
+const establishedBefore = (s: { viaAt: string | null; joinedAt: string | null }) => s.viaAt !== null && s.joinedAt !== null && s.viaAt < s.joinedAt;
 
 /** The form token of a session: not the session's secret, and not computable without it. */
 const csrfOf = (token: string) => sha256Hex(`csrf:${token}`);
@@ -1478,7 +1501,8 @@ export async function readSession(
   const house = houseOf(ctx.houseGithubId);
   const found = await ctx.store.findSession(await sha256Hex(token), ctx.now.toISOString(), house);
   if (!found) return fail("unauthorized", "not signed in");
-  return { ok: true, value: { ...found, csrf: await csrfOf(token) } };
+  const inWindow = found.joinedAt !== null && ctx.now.getTime() < Date.parse(found.joinedAt) + HOLD_MS;
+  return { ok: true, value: { ...found, csrf: await csrfOf(token), held: inWindow && !establishedBefore(found) } };
 }
 
 /**
@@ -1524,13 +1548,24 @@ export interface MyWay {
   /** Whether Remove would be accepted now: another way remains, this is not the house identity, and this session is not held. */
   removable: boolean;
   /**
-   * When Remove becomes possible from this session, if only the hold below stands in the way: this session came in through a way
-   * added by address, less than `JOINED_WAY_HOLD_DAYS` ago, and this way is older than that one (T-0094).
+   * When Remove becomes possible from this session, if only the hold stands in the way: the account recorded a join by address
+   * less than `JOINED_WAY_HOLD_DAYS` ago and this session did not come in by a way older than it (T-0094).
    */
   holdUntil: string | null;
+  /** This way is the one the account's notice is about, and the notice is shown to this session (see `MyWays.joined`). */
+  notice: boolean;
+}
+/** The account's record that a way was added because its address matched (T-0094). It stays when that way is removed. */
+export interface MyJoin {
+  provider: SignInProviderId;
+  label: string;
+  /** When it was added. */
+  at: string;
+  /** The way is still on the account. */
+  present: boolean;
   /**
-   * The notice of A5 for a way added by address that the person has not dismissed, shown to a session that came in through a way
-   * older than it, and to no other (T-0094): a way added by address cannot tell the account's owner nothing.
+   * The notice of A5: shown, until it is dismissed, to a session that came in through a way older than the join and to no other:
+   * a way added by address cannot tell the account's owner nothing, and removing the way does not erase the notice.
    */
   notice: boolean;
 }
@@ -1542,43 +1577,26 @@ export interface MyWays {
   matchingLocked: boolean;
   /** The provider of the way this session came in by, if that way is still on the account. */
   via: SignInProviderId | null;
+  /** The record of a join by address, if the account has one. */
+  joined: MyJoin | null;
 }
 
-/** For how many days after a way is added because its address matched, a session that came in through it cannot remove an older way. */
-export const JOINED_WAY_HOLD_DAYS = 7;
-const HOLD_MS = JOINED_WAY_HOLD_DAYS * 86_400_000;
-
-/**
- * What a session may do about the ways added by address (T-0094, N1 of T-0091's review). Pure: the facts are the account's ways
- * and the provider the session came in by (null when the session was made by the code before, whose origin is unknown).
- * A session that came in through a way added by address (or whose origin is unknown) is the one an intruder would hold, so:
- * it neither sees nor dismisses the notice of a way added by address unless it came in through a way older than that one, and
- * it cannot remove a way older than a way added by address for `JOINED_WAY_HOLD_DAYS` days after that one was added.
- */
-function waysOf(listed: { ways: StoredWay[] }, via: string | null, now: Date) {
-  const viaWay = via === null ? undefined : listed.ways.find((w) => w.provider === via);
-  const inWindow = (j: StoredWay) => j.how === "email" && now.getTime() < Date.parse(j.createdAt) + HOLD_MS;
-  // The ways added by address that bind this session: its own; or, when its way is unknown or gone, every one.
-  const binding = viaWay === undefined ? listed.ways.filter(inWindow) : inWindow(viaWay) ? [viaWay] : [];
-  const holdUntil = (way: StoredWay): string | null => {
-    // Equal times hold too (only the joined way itself is left out), so a tie never releases the hold.
-    const held = binding.filter((j) => j.provider !== way.provider && way.createdAt <= j.createdAt);
-    return held.length === 0 ? null : new Date(Math.max(...held.map((j) => Date.parse(j.createdAt))) + HOLD_MS).toISOString();
-  };
-  const sees = (notice: StoredWay) => notice.how === "email" && viaWay !== undefined && viaWay.createdAt < notice.createdAt;
-  return { viaWay, holdUntil, sees };
-}
+/** When the hold ends for a record of a join at `at`. */
+const holdEnds = (at: string) => new Date(Date.parse(at) + HOLD_MS).toISOString();
 
 /** The ways the signed-in person's account signs in with, oldest first. */
 export async function listMyWays(input: unknown, ctx: Pick<PersonContext, "store" | "now" | "houseGithubId">): Promise<Result<MyWays>> {
   const session = await readSession({ token: field(input, "token") }, ctx);
   if (!session.ok) return session;
-  const listed = await ctx.store.listWays(session.value.accountId, houseOf(ctx.houseGithubId));
-  const known = { ways: listed.ways.filter((w) => (PROVIDERS as readonly string[]).includes(w.provider)) };
-  const rules = waysOf(known, session.value.via, ctx.now);
-  const many = known.ways.length > 1;
-  const ways = known.ways.map((w): MyWay => {
-    const holdUntil = rules.holdUntil(w);
+  const me = session.value;
+  const listed = await ctx.store.listWays(me.accountId, houseOf(ctx.houseGithubId));
+  const known = listed.ways.filter((w) => (PROVIDERS as readonly string[]).includes(w.provider));
+  const many = known.length > 1;
+  const record = listed.joined !== null && (PROVIDERS as readonly string[]).includes(listed.joined.provider) ? listed.joined : null;
+  const noticeShown = record !== null && !record.dismissed && establishedBefore(me) && me.joinedAt === record.at;
+  const ways = known.map((w): MyWay => {
+    // Held: not for the way it came in by (removing it is only a sign-out).
+    const holdUntil = me.held && me.joinedAt !== null && me.via !== w.provider ? holdEnds(me.joinedAt) : null;
     return {
       provider: w.provider as SignInProviderId,
       label: labelOf(w.provider),
@@ -1587,12 +1605,22 @@ export async function listMyWays(input: unknown, ctx: Pick<PersonContext, "store
       how: w.how === "email" || w.how === "link" ? w.how : "first",
       removable: many && !w.house && holdUntil === null,
       holdUntil: many && !w.house ? holdUntil : null,
-      notice: !w.noticeDismissed && rules.sees(w),
+      notice: noticeShown && record !== null && w.how === "email" && w.provider === record.provider,
     };
   });
+  const joined: MyJoin | null =
+    record === null
+      ? null
+      : {
+          provider: record.provider as SignInProviderId,
+          label: labelOf(record.provider),
+          at: record.at,
+          present: known.some((w) => w.provider === record.provider && w.how === "email"),
+          notice: noticeShown,
+        };
   return {
     ok: true,
-    value: { ways, matching: !listed.emailJoinOff, matchingLocked: listed.emailJoinLocked, via: rules.viaWay ? (rules.viaWay.provider as SignInProviderId) : null },
+    value: { ways, matching: !listed.emailJoinOff, matchingLocked: listed.emailJoinLocked, via: me.via as SignInProviderId | null, joined },
   };
 }
 
@@ -1686,11 +1714,17 @@ export async function addWay(input: unknown, ctx: LinkContext): Promise<Result<A
   const owner = await ctx.store.identityOwner(provider, subject);
   if (owner === current) return { ok: true, value: { outcome: "already" } };
   const at = ctx.now.toISOString();
-  const change = { accountId: current, provider, subject, name, emailHash: match?.hash ?? null, emailHosted: match?.hosted ?? false, houseIdentity: house, at };
+  // The session that started the add must still exist when the store writes (T-0094, B2): an add already in flight when its
+  // session ended (it removed its own way) writes nothing. The store checks it in the statement; this is its fingerprint.
+  const sessionFingerprint = await sha256Hex(field(input, "token") as string);
+  const change = { accountId: current, provider, subject, name, emailHash: match?.hash ?? null, emailHosted: match?.hosted ?? false, houseIdentity: house, at, sessionFingerprint };
+  /** A refusal of the store may be because the session ended meanwhile: then it is "not signed in", not a refusal about the way. */
+  const endedMeanwhile = async (): Promise<boolean> => !(await readSession({ token: field(input, "token") }, ctx)).ok;
 
   if (owner === null) {
     if (mine.providers.includes(provider)) return { ok: true, value: { outcome: "refused", reason: "has_provider" } };
     const added = await ctx.store.addIdentity({ ...change, absorb: null, session: null });
+    if (added !== "added" && (await endedMeanwhile())) return fail("unauthorized", "not signed in");
     return { ok: true, value: added === "added" ? { outcome: "added" } : { outcome: "refused", reason: "has_provider" } };
   }
 
@@ -1732,7 +1766,7 @@ export async function addWay(input: unknown, ctx: LinkContext): Promise<Result<A
     absorb: plan,
     session: continued ? { fingerprint: await sha256Hex(newToken), expiresAt: expires } : null,
   });
-  if (done !== "absorbed") return refused;
+  if (done !== "absorbed") return (await endedMeanwhile()) ? fail("unauthorized", "not signed in") : refused;
   return { ok: true, value: { outcome: "absorbed", ...(continued ? { session: { accountId: plan.survivor, token: newToken, expires } } : {}) } };
 }
 
@@ -1746,28 +1780,31 @@ export type RemovedWay = {
 
 /**
  * Removes one way to sign in from the signed-in person's account, if another remains and it is not the house identity.
- * The account's other sessions end; the one that asked stays. Removing a way that was added because its address matched
- * switches that matching off for good; removing GitHub clears the account's GitHub number. A session that came in through a
- * way added by address cannot remove an older way for `JOINED_WAY_HOLD_DAYS` days after that way was added ("held").
- * A session that removes the way it came in by ends too (`signedOut`): no session outlives the way it came in by (T-0094, B1).
+ * The account's other sessions end; the one that asked stays, unless it came in by the way it removed: no session outlives the
+ * way it came in by (`signedOut`, T-0094 B1). A session inside the hold (see `Session.held`, read from the account's durable
+ * record of a join, not from the ways it has now) may remove only the way it came in by ("held" otherwise): so nothing it does
+ * to the ways, in any order, lifts the hold. The store checks the same in its statement.
  */
 export async function removeWay(input: unknown, ctx: Pick<PersonContext, "store" | "now" | "houseGithubId">): Promise<Result<RemovedWay>> {
   const session = await readFormSession({ token: field(input, "token"), csrf: field(input, "csrf") }, ctx);
   if (!session.ok) return session;
+  const me = session.value;
   const provider = field(input, "provider");
   if (typeof provider !== "string" || !(PROVIDERS as readonly string[]).includes(provider)) return { ok: true, value: { outcome: "none" } };
-  const listed = await ctx.store.listWays(session.value.accountId, houseOf(ctx.houseGithubId));
-  const target = listed.ways.find((w) => w.provider === provider);
-  const holdUntil = target === undefined ? null : waysOf(listed, session.value.via, ctx.now).holdUntil(target);
-  // The facts the hold rests on (when a way was added, and how) never change once written, so a check made here stands.
-  if (holdUntil !== null) return { ok: true, value: { outcome: "held", holdUntil } };
-  const ownWay = session.value.via === provider;
+  const ownWay = me.via === provider;
+  const heldUntil = () => (me.joinedAt !== null ? holdEnds(me.joinedAt) : new Date(ctx.now.getTime() + HOLD_MS).toISOString());
+  if (me.held && !ownWay) {
+    const listed = await ctx.store.listWays(me.accountId, houseOf(ctx.houseGithubId));
+    if (listed.ways.some((w) => w.provider === provider)) return { ok: true, value: { outcome: "held", holdUntil: heldUntil() } };
+  }
   const outcome = await ctx.store.removeIdentity({
-    accountId: session.value.accountId,
+    accountId: me.accountId,
     provider,
     houseIdentity: houseOf(ctx.houseGithubId),
-    keepFingerprint: ownWay ? null : await sha256Hex(field(input, "token") as string),
+    fingerprint: await sha256Hex(field(input, "token") as string),
+    holdCutoff: holdCutoff(ctx.now),
   });
+  if (outcome === "held") return { ok: true, value: { outcome, holdUntil: heldUntil() } };
   return { ok: true, value: outcome === "removed" && ownWay ? { outcome, signedOut: true } : { outcome } };
 }
 
@@ -1775,30 +1812,38 @@ export async function removeWay(input: unknown, ctx: Pick<PersonContext, "store"
  * The switch "Add new sign-ins that have my verified address" (A5): `on` is "1" or "0". Once a way added by address has been
  * removed, matching stays off for good: turning it on changes nothing and says `locked`.
  */
-export async function setMatching(input: unknown, ctx: Pick<PersonContext, "store" | "now" | "houseGithubId">): Promise<Result<{ matching: boolean; locked: boolean }>> {
+export async function setMatching(
+  input: unknown,
+  ctx: Pick<PersonContext, "store" | "now" | "houseGithubId">,
+): Promise<Result<{ matching: boolean; locked: boolean; held?: true }>> {
   const session = await readFormSession({ token: field(input, "token"), csrf: field(input, "csrf") }, ctx);
   if (!session.ok) return session;
   const on = field(input, "on");
   if (on !== "1" && on !== "0") return fail("invalid_request", "on must be 1 or 0");
-  const set = await ctx.store.setEmailJoinOff(session.value.accountId, on === "0");
+  // Turning it on is held like a removal: a session that did not come in by an older way may not (turning it off may).
+  if (on === "1" && session.value.held) return { ok: true, value: { matching: false, locked: false, held: true } };
+  const set = await ctx.store.setEmailJoinOff(session.value.accountId, on === "0", {
+    fingerprint: await sha256Hex(field(input, "token") as string),
+    holdCutoff: holdCutoff(ctx.now),
+  });
+  if (set === "held") return { ok: true, value: { matching: false, locked: false, held: true } };
   return { ok: true, value: { matching: on === "1" && set === "set", locked: set === "locked" } };
 }
 
 /**
- * Dismisses the notice of a way added because its address matched. Only a session that came in through a way older than that
- * one may (it is the notice for the account's other ways); any other is refused and nothing changes. The way is the session's
- * own account's.
+ * Dismisses the account's notice of a way added because its address matched. Only a session that came in through a way older
+ * than the recorded join may (it is the notice for the account's other ways); any other is refused and nothing changes. The
+ * record is the account's own, so this works after the joined way was removed too.
  */
 export async function dismissWayNotice(input: unknown, ctx: Pick<PersonContext, "store" | "now" | "houseGithubId">): Promise<Result<{ dismissed: true }>> {
   const session = await readFormSession({ token: field(input, "token"), csrf: field(input, "csrf") }, ctx);
   if (!session.ok) return session;
   const provider = field(input, "provider");
   if (typeof provider !== "string" || !(PROVIDERS as readonly string[]).includes(provider)) return fail("invalid_request", "provider is not one we sign in with");
-  const listed = await ctx.store.listWays(session.value.accountId, houseOf(ctx.houseGithubId));
-  const target = listed.ways.find((w) => w.provider === provider);
-  if (target === undefined || !waysOf(listed, session.value.via, ctx.now).sees(target)) return fail("unauthorized", "this session may not dismiss that notice");
-  await ctx.store.dismissNotice(session.value.accountId, provider);
-  return { ok: true, value: { dismissed: true } };
+  const refused = fail("unauthorized", "this session may not dismiss that notice");
+  if (!establishedBefore(session.value)) return refused;
+  const marked = await ctx.store.dismissNotice(session.value.accountId, provider, await sha256Hex(field(input, "token") as string));
+  return marked ? { ok: true, value: { dismissed: true } } : refused;
 }
 
 // The signed-in person's own pages (R-0010 §6.3 and S8, T-0064). A fourth kind of caller beside e2e, a house key and
@@ -1926,6 +1971,8 @@ export async function listMyKeys(input: unknown, ctx: PersonContext): Promise<Re
 export async function makeMyKey(input: unknown, ctx: PersonContext): Promise<Result<IssuedKey>> {
   const person = await personOf(input, ctx, true);
   if (!person.ok) return person;
+  // A key outlives the session and the way that made it: a session inside the hold may not make one (T-0094, S5).
+  if (person.value.session.held) return fail("held", "this session may not make a key yet");
   const name = keyName(input);
   if (!name.ok) return name;
   return issueKey(person.value.session.accountId, name.value, ctx);

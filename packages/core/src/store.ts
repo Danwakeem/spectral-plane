@@ -458,7 +458,20 @@ export interface ArtifactStore {
     fingerprint: string,
     at: string,
     houseIdentity: { provider: string; subject: string } | null,
-  ): Promise<{ accountId: string; name: string; house: boolean; via: string | null } | null>;
+  ): Promise<{
+    accountId: string;
+    name: string;
+    house: boolean;
+    /**
+     * The provider of the way this session came in by, only while that very identity (provider and subject, recorded on the
+     * session) is still on the account; null for a session that recorded none (made by the code before), and when it is gone.
+     */
+    via: string | null;
+    /** When that identity was added to the account (null with `via`). A way removed and added again is a new row with a new time. */
+    viaAt: string | null;
+    /** When the account recorded that a way was added because its address matched (T-0094): null if none ever was. */
+    joinedAt: string | null;
+  } | null>;
   /** Deletes the session. Deleting one that is gone is fine. */
   deleteSession(fingerprint: string): Promise<void>;
 
@@ -466,7 +479,17 @@ export interface ArtifactStore {
   listWays(
     accountId: string,
     houseIdentity: { provider: string; subject: string } | null,
-  ): Promise<{ ways: StoredWay[]; emailJoinOff: boolean; /** A way added by address was removed: it stays off for good. */ emailJoinLocked: boolean }>;
+  ): Promise<{
+    ways: StoredWay[];
+    emailJoinOff: boolean;
+    /** A way added by address was removed: it stays off for good. */
+    emailJoinLocked: boolean;
+    /**
+     * The account's durable record that a way was added because its address matched (T-0094): which provider, when, and whether
+     * the notice was dismissed. It stays when that way is removed. Null if no way was ever added like this.
+     */
+    joined: { provider: string; at: string; dismissed: boolean } | null;
+  }>;
   /**
    * The account that opens (`provider`, `subject`), or null. An account with a GitHub number and no identities row
    * for it (made by the code before identities) still opens that GitHub identity (R-0012 task 1, C3).
@@ -497,26 +520,36 @@ export interface ArtifactStore {
     absorb: { survivor: string; absorbed: string } | null;
     session: { fingerprint: string; expiresAt: string } | null;
     at: string;
+    /** The session that started the add: the write is refused if it no longer exists or is not `accountId`'s (T-0094, B2). */
+    sessionFingerprint: string;
   }): Promise<"added" | "absorbed" | "refused">;
   /**
    * Removes the account's identity of this provider, in one statement that checks again at write time: another identity
-   * remains, it is not the house identity, and the account exists. Ends every session of the account but `keepFingerprint` (none kept when null).
+   * remains, it is not the house identity, the account exists, and the hold is not in the way: for `JOINED_WAY_HOLD_DAYS` after the
+   * account's recorded join (`holdCutoff` is now less that long, as a stored time) the session `fingerprint` must either have come
+   * in by the identity being removed (that is only a sign-out) or by an identity added strictly before the recorded join.
+   * Ends every session of the account but `fingerprint`; then ends `fingerprint` too if it came in by the way that is now gone.
    * Removing one that was added by address also switches matching off for good (and locks it off). Clears `accounts.github_id` with a
-   * GitHub identity. "last" and "house" and "none" (no such identity) changed nothing.
+   * GitHub identity. "last", "house", "held" and "none" (no such identity) changed nothing.
    */
   removeIdentity(change: {
     accountId: string;
     provider: string;
     houseIdentity: { provider: string; subject: string } | null;
-    keepFingerprint: string | null;
-  }): Promise<"removed" | "last" | "house" | "none">;
+    fingerprint: string;
+    holdCutoff: string;
+  }): Promise<"removed" | "last" | "house" | "none" | "held">;
   /**
    * Switches matching by address off (true) or on (false) for the account. An account that is locked (a way added by address
-   * was removed from it) stays off: turning it on changes nothing and the answer is "locked".
+   * was removed from it) stays off: turning it on changes nothing and the answer is "locked". Turning it on is also refused
+   * ("held") for a session inside the hold that did not come in by an identity added before the recorded join.
    */
-  setEmailJoinOff(accountId: string, off: boolean): Promise<"set" | "locked">;
-  /** Marks the notice of the account's identity of this provider (added by address) as dismissed. */
-  dismissNotice(accountId: string, provider: string): Promise<void>;
+  setEmailJoinOff(accountId: string, off: boolean, guard: { fingerprint: string; holdCutoff: string }): Promise<"set" | "locked" | "held">;
+  /**
+   * Marks the account's notice of a way added by address as dismissed, only if `provider` is the recorded one and the session
+   * `fingerprint` came in by an identity added strictly before the recorded join. True if it was marked.
+   */
+  dismissNotice(accountId: string, provider: string, fingerprint: string): Promise<boolean>;
   /**
    * Keeps a new identity that waits for the answer to "is this you?" (T-0094), under the SHA-256 of the secret the browser
    * holds. Deletes expired ones and any earlier one for the same (`provider`, `subject`) on the way. It grants nothing.

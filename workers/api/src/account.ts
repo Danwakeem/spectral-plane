@@ -94,7 +94,9 @@ function resultWords(done: string, label: string | null, id: string | null): { t
     case "none":
       return { text: "Nothing was changed: that way is not one of yours.", error: true };
     case "held":
-      return { text: `Nothing was removed: this session signed in with a way that was added because its address matched, less than ${JOINED_WAY_HOLD_DAYS} days ago, so it cannot remove an older way yet. Sign in with an older way to remove it, or wait.`, error: true };
+      return { text: `Nothing was removed: a way was added to this account because its address matched less than ${JOINED_WAY_HOLD_DAYS} days ago, and this session did not sign in with a way that was here before it, so it cannot remove another way yet. Sign in with an older way to remove it, or wait.`, error: true };
+    case "matching-held":
+      return { text: `Nothing was changed: a way was added to this account because its address matched less than ${JOINED_WAY_HOLD_DAYS} days ago, and this session did not sign in with a way that was here before it, so it cannot turn matching on yet.`, error: true };
     case "matching-locked":
       return { text: "Matching stays off: a way that was added because its address matched was removed from this account, and that cannot be undone.", error: true };
     case "matching-on":
@@ -119,7 +121,7 @@ const actionForm = (session: Session, action: string, button: string, variant: s
 function wayRow(way: MyWay, session: Session): string {
   const remove = way.removable ? `<div class="actions">${actionForm(session, "/account/remove", `Remove ${way.label}`, "destructive-outline sm", { provider: way.provider }, "unlink")}</div>` : "";
   // This session came in through a way added by address, recently: it may not remove this older way yet (T-0094).
-  const hold = way.holdUntil !== null ? `\n<p class="note">This session cannot remove it before ${esc(dayOf(way.holdUntil))}, because you signed in with a way that was added because its address matched. Sign in with an older way to remove it sooner.</p>` : "";
+  const hold = way.holdUntil !== null ? `\n<p class="note">This session cannot remove it before ${esc(dayOf(way.holdUntil))}, because a way was added to this account because its address matched and you did not sign in with a way that was here before it. Sign in with an older way to remove it sooner.</p>` : "";
   return `<div class="key">
 <div class="grow"><p class="name"><strong>${esc(way.label)}</strong> <span class="badge outline">${esc(HOW[way.how])}</span></p>
 <p class="note">Called <strong>${esc(way.name)}</strong> when you last signed in with it. Added ${esc(dayOf(way.addedAt))}.</p>${hold}</div>
@@ -138,20 +140,19 @@ async function addable(env: Env, have: readonly string[]): Promise<SignInProvide
 }
 
 /**
- * The notice of A5, for every way added because its address matched and not yet dismissed: on the pages a signed-in
- * person sees, until they dismiss it. Words, and a form `POST` to dismiss.
+ * The notice of A5, for the account's record of a way added because its address matched, until the person dismisses it: on the
+ * pages a signed-in person sees, to a session that came in through a way older than the join (and to no other), whether or not
+ * the way is still there. Words, and a form `POST` to dismiss.
  */
 export async function wayNotices(token: string, session: Session, env: Env): Promise<string> {
   const listed = await listMyWays({ token }, personContext(env));
-  if (!listed.ok) return "";
-  return listed.value.ways
-    .filter((w) => w.notice)
-    .map(
-      (w) =>
-        `<div class="ok"><p>${esc(w.label)} was added to this account on ${esc(day(w.addedAt))} because its address matched. Not you? Remove it on <a href="/account">Account</a>.</p>` +
-        `<p class="actions">${actionForm(session, "/account/dismiss", "Dismiss", "outline sm", { provider: w.provider })}</p></div>`,
-    )
-    .join("\n");
+  const joined = listed.ok ? listed.value.joined : null;
+  if (joined === null || !joined.notice) return "";
+  const then = joined.present ? `Not you? Remove it on <a href="/account">Account</a>.` : `It has since been removed. Not you? Check the ways on <a href="/account">Account</a>.`;
+  return (
+    `<div class="ok"><p>${esc(joined.label)} was added to this account on ${esc(day(joined.at))} because its address matched. ${then}</p>` +
+    `<p class="actions">${actionForm(session, "/account/dismiss", "Dismiss", "outline sm", { provider: joined.provider })}</p></div>`
+  );
 }
 
 /**
@@ -297,7 +298,7 @@ export async function matchingRequest(request: Request, env: Env): Promise<Respo
   if (form === null || token === null) return refusedPage();
   const set = await setMatching({ token, csrf: form.get("csrf"), on: form.get("on") }, personContext(env));
   if (!set.ok) return set.error.code === "unauthorized" ? refusedPage() : actionFailed("none");
-  return redirect(`/account?done=${set.value.locked ? "matching-locked" : set.value.matching ? "matching-on" : "matching-off"}`);
+  return redirect(`/account?done=${set.value.held ? "matching-held" : set.value.locked ? "matching-locked" : set.value.matching ? "matching-on" : "matching-off"}`);
 }
 
 export async function dismissRequest(request: Request, env: Env): Promise<Response> {

@@ -257,6 +257,7 @@ const KEY_RESULTS: Record<string, { text: string; error: boolean }> = {
   full: { text: "You already have 5 keys in use. Revoke one first, then make another.", error: true },
   name: { text: "Nothing was made: a key's name is 1 to 64 letters, digits, spaces or punctuation (no accents or emoji).", error: true },
   refused: { text: "Nothing was changed: that key is not among yours.", error: true },
+  held: { text: "Nothing was made: a way was added to this account because its address matched less than 7 days ago, and this session did not sign in with a way that was here before it. Sign in with an older way to make a key, or wait.", error: true },
 };
 
 function keyRow(key: MyKey, session: Session): string {
@@ -402,6 +403,7 @@ async function makeKey(request: Request, env: Env): Promise<Response> {
   const made = await makeMyKey({ token, csrf: form.get("csrf"), name: form.get("name") }, context);
   if (!made.ok) {
     if (made.error.code === "unauthorized") return refusedPage();
+    if (made.error.code === "held") return redirect("/keys?done=held");
     return redirect(made.error.code === "conflict" ? "/keys?done=full" : "/keys?done=name");
   }
   if (!session.ok) return refusedPage();
@@ -684,6 +686,8 @@ async function decide(request: Request, env: Env): Promise<Response> {
   const handle = form.get("handle");
   const decision = form.get("decision");
   if (!session.ok || handle === null || handle === "" || handle.length > 200 || (decision !== "approve" && decision !== "deny")) return refusedPage();
+  // An allowed agent outlives this session and its way: a session inside the hold of a join by address may not allow one (T-0094).
+  if (decision === "approve" && session.value.held) return authorizeError("Nothing was allowed: a way was added to this account because its address matched less than 7 days ago, and this session did not sign in with a way that was here before it. Sign in with an older way to allow an agent, or wait.", 403, []);
   const api = authorizationServer(env).getOAuthApi(env);
   // The library reads its own binding cookie from the request: that is what ties the handle to this browser.
   const library = new Request(new URL("/authorize", new URL(env.APP_ORIGIN!).origin), { method: "POST", headers: { cookie: request.headers.get("cookie") ?? "" } });
