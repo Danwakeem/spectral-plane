@@ -101,7 +101,8 @@ async function app(path: string, jar?: Jar, init: RequestInit = {}): Promise<Res
   if (jar?.size) request.headers.set("Cookie", [...jar].map(([k, v]) => `${k}=${v}`).join("; "));
   const response = await worker.fetch(request as never, env);
   // Every answer of the app carries the fixed header set: the question and its answer change none of it.
-  expect(response.headers.get("content-security-policy"), path).toBe("default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+  // The server-rendered pages' policy; the React shell and the JSON routes carry their own (T-0113), pinned byte for byte in app-react.test.ts.
+  if (!/^\/(?:pages|access|account)$|^\/_api\//.test(path.split("?")[0]!)) expect(response.headers.get("content-security-policy"), path).toBe("default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
   expect(response.headers.get("cache-control"), path).toBe("no-store");
   for (const line of response.headers.getSetCookie()) {
     const [pair] = line.split(";");
@@ -174,7 +175,16 @@ const rows = async (sql: string, ...binds: unknown[]) => (await env.DB.prepare(s
 const count = async (table: string) => ((await rows(`SELECT COUNT(*) AS n FROM ${table}`))[0].n as number);
 /** Everything a question must leave alone. */
 const snapshot = async () => ({ accounts: await count("accounts"), identities: await count("identities"), sessions: await count("sessions"), declined: await count("join_declined") });
-const csrfOf = async (jar: Jar) => /name="csrf" value="([0-9a-f]{64})"/.exec(await (await app("/account", jar)).text())![1]!;
+const csrfOf = async (jar: Jar) => ((await (await app("/_api/session", jar)).json()) as { csrf: string }).csrf;
+/** The screens' own routes (T-0113): the Account and Access screens call these, with the form token in a JSON body. */
+const apiPost = (path: string, jar: Jar, body: Record<string, unknown>, origin: string | null = APP) =>
+  app(path, jar, { method: "POST", headers: { ...(origin === null ? {} : { Origin: origin }), "Content-Type": "application/json" }, body: JSON.stringify(body) });
+/** The notice and the ways of the account, as the screens read them. */
+const accountOfJar = async (jar: Jar) => (await (await app("/_api/account", jar)).json()) as { notice: { provider: string; label: string; at: string; present: boolean } | null; ways: Array<{ provider: string; removable: boolean; holdUntil: string | null }>; matching: boolean; matchingLocked: boolean };
+const landingOf = async (jar: Jar, query = "") => (await (await app(`/_api/landing${query}`, jar)).json()) as { notice: { label: string; present: boolean } | null; joined: { label: string; others: string[] } | null; offer: { provider: string; label: string } | null };
+/** What the old forms answered as a redirect, read from the screens' own answers: the words the screens show are chosen from these. */
+type Said = Response & { where: string | null };
+const said = async (r: Response, where: (body: any) => string | null): Promise<Said> => Object.assign(r, { where: r.status === 200 ? where(await r.clone().json()) : null });
 const postForm = (path: string, jar: Jar, fields: Record<string, string>, origin: string | null = APP) =>
   app(path, jar, { method: "POST", headers: { ...(origin === null ? {} : { Origin: origin }), "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(fields).toString() });
 /** The GitHub account with the address, signed in: its browser. */
@@ -250,6 +260,8 @@ describe("the question (R-0012 Amendment 2)", () => {
     const answered = await answerWith(jar, csrf, "yes");
     expect(signedIn(answered)).toBe(true);
     expect(await answered.text()).toContain('href="/pages?joined=1"');
+    // The landing words on Pages: this session came in by the way added by address and the account has another way.
+    expect((await landingOf(jar, "?joined=1")).joined).toEqual({ label: "Google", others: ["GitHub"] });
     expect(cookieNames(answered)).toEqual(["__Host-oauth-state", "__Host-join", "__Host-session"]);
     expect(answered.headers.getSetCookie().find((c) => c.startsWith("__Host-session="))).toContain("SameSite=Strict");
     expect(jar.has("__Host-join")).toBe(false);
@@ -258,11 +270,9 @@ describe("the question (R-0012 Amendment 2)", () => {
     expect(await identities()).toMatchObject([{ provider: "github", how: "first" }, { provider: "google", subject: "g-1", how: "email", hosted: 1, name: "Gia Google" }]);
     expect(await count("pending_joins")).toBe(0);
     // Same pages and keys: the session is the GitHub account's.
-    const pages = await (await app("/pages", jar)).text();
-    expect(pages).toContain("person-5001");
+    expect(((await (await app("/_api/session", jar)).json()) as { name: string }).name).toBe("person-5001");
     // The account lists Google as added because its address matched.
-    expect(await (await app("/account", jar)).text()).toContain("added because its address matched");
-    expect(await (await app("/account", ownerJar)).text()).toContain("added because its address matched");
+    for (const j of [jar, ownerJar]) expect((await accountOfJar(j)).ways.map((w: any) => [w.provider, w.how].join(":")).sort()).toEqual(["github:first", "google:email"]);
     // The session knows which way it came in by.
     expect((await rows("SELECT via_provider AS via FROM sessions ORDER BY created_at")).map((x: any) => x.via).sort()).toEqual(["github", "google"]);
   });
@@ -279,7 +289,7 @@ describe("the question (R-0012 Amendment 2)", () => {
     expect(await rows("SELECT provider, subject FROM join_declined")).toEqual([{ provider: "google", subject: "g-1" }]);
     expect(await count("pending_joins")).toBe(0);
     // The new account has nothing, and the GitHub one is untouched.
-    expect(await (await app("/pages", jar)).text()).toContain("Connect an agent");
+    expect(((await (await app("/_api/pages", jar)).json()) as { pages: unknown[] }).pages).toEqual([]);
     // Again: the identity exists, so it signs in to its own account and nothing asks.
     const again = await withGoogle(new Map(), WHO);
     expect(signedIn(again)).toBe(true);
@@ -435,10 +445,11 @@ describe("the pending answer grants nothing and belongs to one browser (threat m
     await owner();
     const { jar, csrf } = await asked();
     const secret = jar.get("__Host-join")!;
-    for (const path of ["/pages", "/keys", "/account"]) {
+    for (const path of ["/pages", "/access", "/account", "/keys"]) {
       expect((await app(path, new Map([["__Host-session", secret]]))).headers.get("location"), path).toBe("/");
       expect((await app(path, new Map([["__Host-session", csrf]]))).headers.get("location"), path).toBe("/");
     }
+    expect((await app("/_api/session", new Map([["__Host-session", secret]]))).status).toBe(401);
     const posted = await postForm("/keys", new Map([["__Host-session", secret]]), { csrf, name: "x" });
     expect(posted.status).toBe(403);
     const asKey = await worker.fetch(new Request(`${APP}/v1/artifacts`, { headers: { Authorization: `Bearer ${secret}` } }) as never, env);
@@ -493,10 +504,17 @@ describe("the pending answer grants nothing and belongs to one browser (threat m
 });
 
 // --- N1 and N2 of T-0091's review ----------------------------------------------------------------------------------------
-const NOTICE = /Google was added to this account on \d{1,2} [A-Z][a-z]+ because its address matched/;
-const DISMISS = 'action="/account/dismiss"';
-const removeFrom = async (jar: Jar, provider: string) => postForm("/account/remove", jar, { csrf: await csrfOf(jar), provider });
-const where = (r: Response) => r.headers.get("location");
+const NOTICE = { label: "Google", at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) };
+const removing = async (jar: Jar, fields: Record<string, unknown>): Promise<Said> => {
+  const r = await apiPost("/_api/account/ways/remove", jar, { csrf: await csrfOf(jar), ...fields });
+  const p = typeof fields.provider === "string" && /^(github|google)$/.test(fields.provider) ? `&p=${fields.provider}` : "";
+  return said(r, (b) => (b.signedOut ? "/?signin=way-removed" : `/account?done=${b.outcome}${p}`));
+};
+const removeFrom = (jar: Jar, provider: string) => removing(jar, { provider });
+const dismissFrom = async (jar: Jar, provider: string): Promise<Said> => said(await apiPost("/_api/account/notice/dismiss", jar, { csrf: await csrfOf(jar), provider }), () => "/account?done=dismissed");
+const matchingTo = async (jar: Jar, on: string): Promise<Said> =>
+  said(await apiPost("/_api/account/matching", jar, { csrf: await csrfOf(jar), on }), (b) => `/account?done=${b.held ? "matching-held" : b.locked ? "matching-locked" : b.matching ? "matching-on" : "matching-off"}`);
+const where = (r: Said | Response) => ("where" in r ? r.where : r.headers.get("location"));
 /** Account -> Add Google by hand, through the stand-in: the form post, then the provider's redirect back (with the one-hop page's own refresh). */
 async function addGoogle(jar: Jar, who: Who, csrf?: string) {
   const started = await postForm("/account/add/google", jar, { csrf: csrf ?? (await csrfOf(jar)) });
@@ -519,24 +537,22 @@ describe("a joined way cannot quietly take the account from its owner (N1)", () 
 
   it("shows the notice to a session that came in through an older way, and not to the session that came in through the joined way", async () => {
     const { ownerJar, googleJar } = await both();
-    for (const path of ["/pages", "/keys", "/account"]) {
-      expect(await (await app(path, ownerJar)).text(), `owner ${path}`).toMatch(NOTICE);
-      const text = await (await app(path, googleJar)).text();
-      expect(text, `joined ${path}`).not.toContain("was added to this account on");
-      expect(text, `joined ${path}`).not.toContain(DISMISS);
+    // Pages and Access read it from the landing route, Account from its own: the same notice, only for the older way's session.
+    for (const read of [async (j: Jar) => (await landingOf(j)).notice, async (j: Jar) => (await accountOfJar(j)).notice]) {
+      expect(await read(ownerJar)).toMatchObject(NOTICE);
+      expect(await read(googleJar)).toBeNull();
     }
-    expect(await (await app("/account", ownerJar)).text()).toContain(DISMISS);
   });
 
   it("refuses the joined way's dismissal by POST and leaves the notice for the owner", async () => {
     const { ownerJar, googleJar } = await both();
-    const r = await postForm("/account/dismiss", googleJar, { csrf: await csrfOf(googleJar), provider: "google" });
+    const r = await dismissFrom(googleJar, "google");
     expect(r.status).toBe(403);
     expect(await rows("SELECT notice_dismissed AS d FROM identities WHERE provider = 'google'")).toEqual([{ d: 0 }]);
-    expect(await (await app("/pages", ownerJar)).text()).toMatch(NOTICE);
+    expect((await landingOf(ownerJar)).notice).toMatchObject(NOTICE);
     // The owner's session may.
-    expect(where(await postForm("/account/dismiss", ownerJar, { csrf: await csrfOf(ownerJar), provider: "google" }))).toBe("/account?done=dismissed");
-    expect(await (await app("/pages", ownerJar)).text()).not.toContain("was added to this account on");
+    expect(where(await dismissFrom(ownerJar, "google"))).toBe("/account?done=dismissed");
+    expect((await landingOf(ownerJar)).notice).toBeNull();
   });
 
   it("cannot remove an older way for the first 7 days: refused, nothing changes, and the owner stays signed in", async () => {
@@ -549,11 +565,9 @@ describe("a joined way cannot quietly take the account from its owner (N1)", () 
     expect((await app("/pages", ownerJar)).status).toBe(200);
     expect(await rows("SELECT email_join_off AS off FROM accounts")).toEqual([{ off: null }]);
     // The page says so and offers no Remove for the older way, only for its own.
-    const page = await (await app("/account", googleJar)).text();
-    expect(page).toContain("This session cannot remove it before");
-    expect(page).not.toContain("Remove GitHub");
-    expect(page).toContain("Remove Google");
-    expect(await (await app("/account?done=held", googleJar)).text()).toContain("cannot remove another way yet");
+    const { ways } = await accountOfJar(googleJar);
+    expect(ways.find((w) => w.provider === "github")).toMatchObject({ removable: false, holdUntil: expect.any(String) });
+    expect(ways.find((w) => w.provider === "google")).toMatchObject({ removable: true });
   });
 
   it("can remove an older way once the 7 days are over, and can always remove its own way", async () => {
@@ -628,19 +642,19 @@ describe("a joined way cannot quietly take the account from its owner (N1)", () 
       .run();
     const old: Jar = new Map([["__Host-session", secret]]);
     expect((await app("/pages", old)).status).toBe(200);
-    expect(await (await app("/pages", old)).text()).not.toContain("was added to this account on");
-    expect((await postForm("/account/dismiss", old, { csrf: await csrfOf(old), provider: "google" })).status).toBe(403);
+    expect((await landingOf(old)).notice).toBeNull();
+    expect((await dismissFrom(old, "google")).status).toBe(403);
     expect(where(await removeFrom(old, "github"))).toBe("/account?done=held&p=github");
     expect(await identities()).toHaveLength(2);
     // The owner's own newly made session is not affected.
-    expect(await (await app("/pages", ownerJar)).text()).toMatch(NOTICE);
+    expect((await landingOf(ownerJar)).notice).toMatchObject(NOTICE);
   });
 
   it("does not let the joined way take the account by turning the switch or by any other route either: the account is the session's", async () => {
     const { ownerJar, googleJar } = await both();
     // It cannot remove the owner's way even by naming another account or another provider spelling.
     for (const provider of ["GitHub", "github ", "github\u0000", "githu"]) {
-      const r = await postForm("/account/remove", googleJar, { csrf: await csrfOf(googleJar), provider, accountId: await accountOf("github", "5001") });
+      const r = await removing(googleJar, { provider, accountId: await accountOf("github", "5001") });
       expect(where(r)).toMatch(/^\/account\?done=none/);
     }
     expect(await identities()).toHaveLength(2);
@@ -654,14 +668,10 @@ describe("matching stays off for good once a way added by address was removed (N
     const ownerJar = await owner();
     await joinedBrowser();
     expect(where(await removeFrom(ownerJar, "google"))).toBe("/account?done=removed&p=google");
-    const page = await (await app("/account", ownerJar)).text();
-    expect(page).toContain("<strong>Off</strong>");
-    expect(page).toContain("cannot be turned on again");
-    expect(page).not.toContain('action="/account/matching"');
-    const csrf = await csrfOf(ownerJar);
-    expect(where(await postForm("/account/matching", ownerJar, { csrf, on: "1" }))).toBe("/account?done=matching-locked");
+    // The screen shows Off and no button when the switch is locked; its words follow `matchingLocked`.
+    expect(await accountOfJar(ownerJar)).toMatchObject({ matching: false, matchingLocked: true });
+    expect(where(await matchingTo(ownerJar, "1"))).toBe("/account?done=matching-locked");
     expect(await rows("SELECT email_join_off AS off FROM accounts")).toEqual([{ off: 1 }]);
-    expect(await (await app("/account?done=matching-locked", ownerJar)).text()).toContain("stays off");
     // The same Google identity signing in again is not asked and does not join.
     const again = await withGoogle(new Map(), WHO);
     expect(await questionOf(again)).toBeNull();
@@ -670,9 +680,8 @@ describe("matching stays off for good once a way added by address was removed (N
 
   it("is a switch the person can still turn off and on while no way added by address was removed", async () => {
     const ownerJar = await owner();
-    const csrf = await csrfOf(ownerJar);
-    expect(where(await postForm("/account/matching", ownerJar, { csrf, on: "0" }))).toBe("/account?done=matching-off");
-    expect(where(await postForm("/account/matching", ownerJar, { csrf, on: "1" }))).toBe("/account?done=matching-on");
+    expect(where(await matchingTo(ownerJar, "0"))).toBe("/account?done=matching-off");
+    expect(where(await matchingTo(ownerJar, "1"))).toBe("/account?done=matching-on");
     expect(await rows("SELECT email_join_off AS off FROM accounts")).toEqual([{ off: null }]);
   });
 });
@@ -698,18 +707,19 @@ describe("the small fixes carried from T-0091's review", () => {
     // Google has an account of its own; GitHub's address matches nothing: /pages?offer=github is no offer.
     const jar: Jar = new Map();
     await withGoogle(jar, { sub: "g-51", name: "Gia", email: "nobody.else@gmail.com" });
-    const fake = await (await app("/pages?offer=github", jar)).text();
-    expect(fake).not.toContain("Another account here has the same address");
+    expect((await landingOf(jar, "?offer=github")).offer).toBeNull();
     // A real one: another account has the address and signs in with GitHub (matching off, so no question was asked).
     await owner(5401);
     await env.DB.prepare("UPDATE accounts SET email_join_off = 1 WHERE id = ?").bind(await accountOf("github", "5401")).run();
     const jar2: Jar = new Map();
     await withGoogle(jar2, { sub: "g-52", name: "Gia", email: "some.one@gmail.com" });
-    expect(await (await app("/pages?offer=github", jar2)).text()).toContain("Another account here has the same address and signs in with GitHub");
+    expect((await landingOf(jar2, "?offer=github")).offer).toEqual({ provider: "github", label: "GitHub" });
     // A person who has no address, or whose address nobody else has, sees no offer however the link is written.
     const jar3: Jar = new Map();
     await withGoogle(jar3, { sub: "g-53", name: "Gia" });
-    expect(await (await app("/pages?offer=github", jar3)).text()).not.toContain("Another account here");
+    expect((await landingOf(jar3, "?offer=github")).offer).toBeNull();
+    // Nothing but a provider's name from the fixed table is ever an offer.
+    expect((await landingOf(jar2, "?offer=%3Cscript%3E")).offer).toBeNull();
   });
 });
 
@@ -765,7 +775,7 @@ describe("the hold reads the record of the join, not the ways the account has no
         callbacks.push({ jar: new Map(googleJar), url: `/auth/google/callback?code=${encodeURIComponent(code)}&state=${to.searchParams.get("state")}&_hop=1` });
       }
       const sends = callbacks.map((c) => () => app(c.url, c.jar));
-      sends.splice(at, 0, () => postForm("/account/remove", googleJar, { csrf, provider: "google" }));
+      sends.splice(at, 0, () => removeFrom(googleJar, "google"));
       await Promise.all(sends.map((send) => send()));
       expect((await identities()).map((i: any) => `${i.provider}:${i.how}`), `remove at position ${at}`).toEqual(["github:first"]);
       // Signing in with that Google again is a separate account (matching is locked), and the owner's GitHub cannot be removed by it.
@@ -816,10 +826,10 @@ describe("the hold reads the record of the join, not the ways the account has no
     expect(await accountOf("google", "g-1")).toBe(accountId);
     expect(where(await removeFrom(intruder, "github"))).toBe("/account?done=held&p=github");
     await githubStays();
-    expect(await (await app("/account", intruder)).text()).not.toContain("Remove GitHub");
+    expect((await accountOfJar(intruder)).ways.find((w) => w.provider === "github")?.removable).toBe(false);
     // 4. It cannot dismiss, cannot turn matching on (the record locks it off anyway), and cannot make a key.
-    expect((await postForm("/account/dismiss", intruder, { csrf: await csrfOf(intruder), provider: "google" })).status).toBe(403);
-    expect(where(await postForm("/keys", intruder, { csrf: await csrfOf(intruder), name: "mine" }))).toBe("/keys?done=held");
+    expect((await dismissFrom(intruder, "google")).status).toBe(403);
+    expect(where(await postForm("/keys", intruder, { csrf: await csrfOf(intruder), name: "mine" }))).toBe("/access?done=held");
     // 5. The owner's session, older than the join, may still remove it.
     expect(where(await removeFrom(ownerJar, "google"))).toBe("/account?done=removed&p=google");
     await githubStays();
@@ -832,7 +842,7 @@ describe("the hold reads the record of the join, not the ways the account has no
     await env.DB.prepare("UPDATE identities SET added_how = 'link', created_at = ? WHERE provider = 'google'").bind(new Date(Date.now() + 1000).toISOString()).run();
     const jar = await sessionBy(accountId, ["google", "g-1"]);
     expect(where(await removeFrom(jar, "github"))).toBe("/account?done=held&p=github");
-    expect(await (await app("/pages", jar)).text()).not.toContain("was added to this account on");
+    expect((await landingOf(jar)).notice).toBeNull();
     await githubStays();
     expect((await app("/pages", ownerJar)).status).toBe(200);
   });
@@ -846,8 +856,8 @@ describe("the hold reads the record of the join, not the ways the account has no
     await env.DB.prepare("UPDATE identities SET subject = 'g-replaced' WHERE provider = 'google'").run(); // g-1 was removed and another Google took its place
     for (const [name, jar] of [["no recorded way", unknown], ["another subject", wrongSubject], ["way replaced", goneWay]] as const) {
       expect(where(await removeFrom(jar, "github")), name).toBe("/account?done=held&p=github");
-      expect((await postForm("/account/dismiss", jar, { csrf: await csrfOf(jar), provider: "google" })).status, name).toBe(403);
-      expect(where(await postForm("/account/matching", jar, { csrf: await csrfOf(jar), on: "1" })), name).toBe("/account?done=matching-held");
+      expect((await dismissFrom(jar, "google")).status, name).toBe(403);
+      expect(where(await matchingTo(jar, "1")), name).toBe("/account?done=matching-held");
     }
     await githubStays();
     // The way the owner came in by was on the account before the join: not held (it removes the joined way).
@@ -877,26 +887,23 @@ describe("the hold reads the record of the join, not the ways the account has no
     // The intruder's session removes its own way, hoping to erase the notice. (The owner's session ended with it: sign in again.)
     expect(where(await removeFrom(googleJar, "google"))).toBe("/?signin=way-removed");
     expect(signedIn(await withGithub(ownerJar, 5001, GMAIL))).toBe(true);
-    const text = await (await app("/pages", ownerJar)).text();
-    expect(text).toMatch(NOTICE);
-    expect(text).toContain("It has since been removed");
-    expect(await (await app("/account", ownerJar)).text()).toContain(DISMISS);
+    expect((await landingOf(ownerJar)).notice).toMatchObject({ ...NOTICE, present: false });
+    expect((await accountOfJar(ownerJar)).notice).toMatchObject({ ...NOTICE, present: false });
     // A session that came in after the join (here by a new Google way) neither sees nor dismisses it.
     await addGoogle(ownerJar, WHO);
     const late: Jar = new Map();
     expect(signedIn(await withGoogle(late, WHO))).toBe(true);
-    expect(await (await app("/pages", late)).text()).not.toContain("was added to this account on");
-    expect((await postForm("/account/dismiss", late, { csrf: await csrfOf(late), provider: "google" })).status).toBe(403);
+    expect((await landingOf(late)).notice).toBeNull();
+    expect((await dismissFrom(late, "google")).status).toBe(403);
     // The owner dismisses it, and it is gone for good.
-    expect(where(await postForm("/account/dismiss", ownerJar, { csrf: await csrfOf(ownerJar), provider: "google" }))).toBe("/account?done=dismissed");
-    expect(await (await app("/pages", ownerJar)).text()).not.toContain("was added to this account on");
+    expect(where(await dismissFrom(ownerJar, "google"))).toBe("/account?done=dismissed");
+    expect((await landingOf(ownerJar)).notice).toBeNull();
   });
 
   it("S5: a held session cannot make a key or allow an agent; the owner's can", async () => {
     const { ownerJar, googleJar } = await both();
-    expect(where(await postForm("/keys", googleJar, { csrf: await csrfOf(googleJar), name: "intruder" }))).toBe("/keys?done=held");
+    expect(where(await postForm("/keys", googleJar, { csrf: await csrfOf(googleJar), name: "intruder" }))).toBe("/access?done=held");
     expect(await count("account_keys")).toBe(0);
-    expect(await (await app("/keys?done=held", googleJar)).text()).toContain("Sign in with an older way to make a key");
     const allow = await postForm("/authorize", googleJar, { csrf: await csrfOf(googleJar), handle: "h".repeat(20), decision: "approve" });
     expect(allow.status).toBe(403);
     expect(await allow.text()).toContain("Nothing was allowed");
@@ -910,10 +917,10 @@ describe("the hold reads the record of the join, not the ways the account has no
 
   it("matching: a held session cannot turn it on, can turn it off, and the owner can turn it on again", async () => {
     const { ownerJar, googleJar } = await both();
-    expect(where(await postForm("/account/matching", googleJar, { csrf: await csrfOf(googleJar), on: "0" }))).toBe("/account?done=matching-off");
-    expect(where(await postForm("/account/matching", googleJar, { csrf: await csrfOf(googleJar), on: "1" }))).toBe("/account?done=matching-held");
+    expect(where(await matchingTo(googleJar, "0"))).toBe("/account?done=matching-off");
+    expect(where(await matchingTo(googleJar, "1"))).toBe("/account?done=matching-held");
     expect(await rows("SELECT email_join_off AS off FROM accounts")).toEqual([{ off: 1 }]);
-    expect(where(await postForm("/account/matching", ownerJar, { csrf: await csrfOf(ownerJar), on: "1" }))).toBe("/account?done=matching-on");
+    expect(where(await matchingTo(ownerJar, "1"))).toBe("/account?done=matching-on");
     expect(await rows("SELECT email_join_off AS off FROM accounts")).toEqual([{ off: null }]);
   });
 });

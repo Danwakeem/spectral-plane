@@ -85,8 +85,12 @@ async function app(path: string, init: RequestInit = {}, jar?: Jar): Promise<Res
   const request = new Request(APP + path, { redirect: "manual", ...init });
   if (jar?.size) request.headers.set("Cookie", [...jar].map(([k, v]) => `${k}=${v}`).join("; "));
   const response = await worker.fetch(request as never, env);
-  // Every answer the app gives, whatever it is, carries the same four headers and nothing cross-origin.
-  for (const [name, value] of Object.entries(SECURITY)) expect(response.headers.get(name), `${path} ${name}`).toBe(value);
+  // Every answer the app gives, whatever it is, carries the same four headers and nothing cross-origin: the server-rendered pages' policy,
+  // or (T-0113) the React shell's or the JSON routes' own, which the screens' tests pin byte for byte (app-react.test.ts).
+  for (const [name, value] of Object.entries(SECURITY)) {
+    if (name === "content-security-policy" && /^\/(?:pages|access|account)$|^\/_api\//.test(path.split("?")[0]!)) continue;
+    expect(response.headers.get(name), `${path} ${name}`).toBe(value);
+  }
   expect([...response.headers.keys()].filter((h) => h.startsWith("access-control-"))).toEqual([]);
   for (const line of response.headers.getSetCookie()) {
     const [pair] = line.split(";");
@@ -113,9 +117,10 @@ async function signIn(jar: Jar, code: string, who: { user: Answer; token?: Answe
 }
 /** The csrf token the signed-in page carries. */
 async function formToken(jar: Jar) {
-  const page = await (await app("/pages", {}, jar)).text();
-  return /name="csrf" value="([0-9a-f]{64})"/.exec(page)![1]!;
+  return ((await (await app("/_api/session", {}, jar)).json()) as { csrf: string }).csrf;
 }
+/** The name the screens show for the signed-in person (`/_api/session`; the shell itself holds none). */
+const nameOn = async (jar: Jar) => ((await (await app("/_api/session", {}, jar)).json()) as { name: string }).name;
 const signOutWith = (jar: Jar, csrf: string | null, origin: string | null = APP, type = "application/x-www-form-urlencoded") =>
   app("/auth/sign-out", {
     method: "POST",
@@ -164,10 +169,11 @@ describe("signing in", () => {
     const pages = await app("/pages", {}, jar);
     expect(pages.status).toBe(200);
     const text = await pages.text();
-    expect(text).toContain("octo-cat");
-    expect(text).toContain("Sign out");
-    expect(text).not.toMatch(/<script/i);
-    // Its form posts to its own origin, which a browser marks `Origin: null` under no-referrer unless the page says otherwise.
+    // The shell holds no name; the screen gets it from the session route and draws it, with Sign out, in the top bar (browser test, app-react).
+    expect(await nameOn(jar)).toBe("octo-cat");
+    expect(text).not.toContain("octo-cat");
+    expect(text).not.toMatch(/<script(?![^>]*\ssrc="\/_app\/assets\/)/i);
+    // Its sign-out form posts to its own origin, which a browser marks `Origin: null` under no-referrer unless the page says otherwise.
     expect(text).toContain('<meta name="referrer" content="same-origin">');
     expect(await (await app("/")).text()).not.toContain('name="referrer"');
     expect(await accounts()).toMatchObject([{ githubId: 4242, login: "octo-cat" }]);
@@ -178,7 +184,7 @@ describe("signing in", () => {
     expect((await app("/pages", {}, jar)).status).toBe(303);
     await signIn(jar, "code-2", person(4242, "octo-cat"));
     expect((await accounts()).map((a: any) => a.id)).toEqual([accountId]);
-    expect(await (await app("/pages", {}, jar)).text()).toContain("octo-cat");
+    expect(await nameOn(jar)).toBe("octo-cat");
   });
 
   it("asked GitHub exactly as documented: the code, the client secret and the callback to the token address; the access token to the user address", async () => {
@@ -215,7 +221,7 @@ describe("signing in", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0].id).not.toBe(rows[1].id);
     // Each session is its own person's.
-    expect(await (await app("/pages", {}, b)).text()).toContain("new-name");
+    expect(await nameOn(b)).toBe("new-name");
   });
 
   it("stores only the SHA-256 of the session, and nothing of the code or the access token", async () => {
@@ -367,9 +373,12 @@ describe("what GitHub answers is untrusted", () => {
       env.DB.prepare("INSERT INTO identities (provider, subject, account_id, display_name, created_at) VALUES ('github', '77', 'hostile', ?, ?)").bind(hostile, new Date().toISOString()),
       env.DB.prepare("INSERT INTO sessions (fingerprint, account_id, created_at, expires_at) VALUES (?, 'hostile', ?, ?)").bind(await sha256Hex(token), new Date().toISOString(), new Date(Date.now() + 1e9).toISOString()),
     ]);
-    const text = await (await app("/pages", {}, new Map([["__Host-session", token]]))).text();
+    // A stranger's name is text: the JSON holds it as a string (React draws it as text, browser test), and the shell never holds it.
+    const mine = new Map([["__Host-session", token]]);
+    expect(await nameOn(mine)).toBe(hostile);
+    const text = await (await app("/pages", {}, mine)).text();
     expect(text).not.toContain("<img");
-    expect(text).toContain("&lt;img src=x onerror=alert(1)&gt;&quot;&#39;&amp;");
+    expect(text).not.toContain("onerror");
   });
 
   it("puts nothing from the address in the home page but a fixed sentence", async () => {
@@ -465,8 +474,8 @@ describe("a stolen, replayed or mixed-up session", () => {
     const b: Jar = new Map();
     await signIn(a, "ka", person(21, "alice"));
     await signIn(b, "kb", person(22, "bob"));
-    expect(await (await app("/pages", {}, a)).text()).toContain("alice");
-    expect(await (await app("/pages", {}, b)).text()).toContain("bob");
+    expect(await nameOn(a)).toBe("alice");
+    expect(await nameOn(b)).toBe("bob");
     // Alice's cookie with Bob's form token does nothing to Bob.
     expect((await signOutWith(a, await formToken(b))).status).toBe(403);
     expect((await signOutWith(a, await formToken(a))).status).toBe(303);
@@ -647,7 +656,7 @@ describe("identities: who an account is", () => {
     await signIn(jar, "o1", person(320, "old-timer"));
     expect((await accounts()).map((a: any) => a.id)).toEqual(["old-account"]);
     expect(await identities()).toMatchObject([{ provider: "github", subject: "320", accountId: "old-account", name: "old-timer", how: "first" }]);
-    expect(await (await app("/pages", {}, jar)).text()).toContain("old-timer");
+    expect(await nameOn(jar)).toBe("old-timer");
     expect((await sessions()).map((r: any) => r.account_id)).toEqual(["old-account"]);
     expect((await env.DB.prepare("SELECT id FROM account_keys WHERE account_id = 'old-account'").all()).results).toHaveLength(1);
     // The next sign-in finds the identity itself.
@@ -669,7 +678,7 @@ describe("identities: who an account is", () => {
     await signIn(a, "d3", person(330, "mine"));
     expect((await accounts()).map((x: any) => x.id)).toEqual([mine.id, theirs.id]);
     expect(await identities()).toMatchObject([{ subject: "330", accountId: mine.id }, { subject: "331", accountId: theirs.id }]);
-    expect(await (await app("/pages", {}, a)).text()).toContain("mine");
+    expect(await nameOn(a)).toBe("mine");
   });
 
   it("never opens an account through its github_id when its identity belongs to another account's pair", async () => {
@@ -805,7 +814,7 @@ describe("the verified address", () => {
     const jar: Jar = new Map();
     const done = await signIn(jar, "l1", withEmails(700, "quiet", [entry("quiet@example.com")]));
     const hash = await hmac("quiet@example.com");
-    const shown = [await done.text(), await (await app("/pages", {}, jar)).text(), ...lines, ...asked.filter((a) => !a.url.startsWith("https://api.github.com") && !a.url.startsWith("https://github.com")).map((a) => a.url)].join("\n");
+    const shown = [await done.text(), await (await app("/pages", {}, jar)).text(), await (await app("/_api/session", {}, jar)).text(), await (await app("/_api/account", {}, jar)).text(), ...lines, ...asked.filter((a) => !a.url.startsWith("https://api.github.com") && !a.url.startsWith("https://github.com")).map((a) => a.url)].join("\n");
     expect(shown).not.toContain("quiet@example.com");
     expect(shown).not.toContain(hash);
     expect(lines.join("\n")).not.toContain("quiet@");

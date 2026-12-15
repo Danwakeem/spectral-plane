@@ -6,7 +6,6 @@ import { listMyWays, readSession, removeWay, signIn as coreSignIn, type AgentGra
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { resetGoogleKeys } from "../src/google";
-import { icon } from "../src/icons";
 import { agentGrants, authorizationServer } from "../src/oauth";
 import { artifactStore } from "../src/store";
 import { env, httpPublish, META, migrate } from "./helpers";
@@ -97,7 +96,8 @@ async function app(path: string, jar: Jar, init: RequestInit = {}, without: stri
   const sent = [...jar].filter(([k]) => !without.includes(k));
   if (sent.length) request.headers.set("Cookie", sent.map(([k, v]) => `${k}=${v}`).join("; "));
   const response = await worker.fetch(request as never, env);
-  expect(response.headers.get("content-security-policy"), path).toBe(SECURITY);
+  // The server-rendered pages' policy; the React shell and the JSON routes carry their own (T-0113), pinned byte for byte in app-react.test.ts.
+  if (!/^\/(?:pages|access|account)$|^\/_api\//.test(path.split("?")[0]!)) expect(response.headers.get("content-security-policy"), path).toBe(SECURITY);
   expect(response.headers.get("cache-control"), path).toBe("no-store");
   for (const line of response.headers.getSetCookie()) {
     const [pair_] = line.split(";");
@@ -113,7 +113,17 @@ const form = (path: string, jar: Jar, fields: Record<string, string>, over: { or
     headers: { "Content-Type": over.type ?? "application/x-www-form-urlencoded", ...(over.origin === null ? {} : { Origin: over.origin ?? APP }) },
     body: new URLSearchParams(fields).toString(),
   });
-const csrfOf = async (jar: Jar) => /name="csrf" value="([0-9a-f]{64})"/.exec(await (await app("/account", jar)).text())![1]!;
+const csrfOf = async (jar: Jar) => ((await (await app("/_api/session", jar)).json()) as { csrf: string }).csrf;
+/** The screens' own routes (T-0113): a JSON body with the form token, as the Account screen sends it. */
+const apiPost = async (path: string, jar: Jar, body: Record<string, unknown>, over: { origin?: string | null; csrf?: string | null } = {}) =>
+  app(path, jar, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(over.origin === null ? {} : { Origin: over.origin ?? APP }) },
+    body: JSON.stringify({ ...(over.csrf === null ? {} : { csrf: over.csrf ?? (await csrfOf(jar)) }), ...body }),
+  });
+/** The Account screen's data. */
+const landingOf = async (jar: Jar, query = "") => (await (await app(`/_api/landing${query}`, jar)).json()) as { notice: { label: string; present: boolean } | null; joined: { label: string; others: string[] } | null; offer: { provider: string; label: string } | null };
+const screen = async (jar: Jar) => (await (await app("/_api/account", jar)).json()) as any;
 const post = async (path: string, jar: Jar, fields: Record<string, string> = {}, over: { origin?: string | null } = {}) =>
   form(path, jar, { csrf: await csrfOf(jar), ...fields }, over);
 
@@ -193,7 +203,18 @@ async function addWay(p: Person, provider: "github" | "google", subject: string,
   const code = vouch(provider, subject, { ...over, nonce: started.nonce });
   return arrive(p, provider, code, started.state);
 }
-const where = (r: Response) => r.headers.get("location");
+/** What the old forms answered as a redirect, read from the screen's own JSON answer: the screen's words are chosen from these. */
+type Said = Response & { said: string | null };
+const said = async (r: Response, words: (body: any) => string | null): Promise<Said> => Object.assign(r, { said: r.status === 200 ? words(await r.clone().json()) : null });
+const where = (r: Response | Said) => ("said" in r ? r.said : r.headers.get("location"));
+const removeWith = (jar: Jar, fields: Record<string, unknown>): Promise<Said> =>
+  apiPost("/_api/account/ways/remove", jar, fields).then((r) =>
+    said(r, (b) => (b.signedOut ? "/?signin=way-removed" : `/account?done=${b.outcome}${typeof fields.provider === "string" && /^(github|google)$/.test(fields.provider) ? `&p=${fields.provider}` : ""}`)),
+  );
+const removeFrom = (jar: Jar, provider: string) => removeWith(jar, { provider });
+const dismissFrom = (jar: Jar, provider: string) => apiPost("/_api/account/notice/dismiss", jar, { provider }).then((r) => said(r, () => "/account?done=dismissed"));
+const matchingTo = (jar: Jar, on: string, over: { origin?: string | null; csrf?: string | null } = {}) =>
+  apiPost("/_api/account/matching", jar, { on }, over).then((r) => said(r, (b) => `/account?done=${b.held ? "matching-held" : b.locked ? "matching-locked" : b.matching ? "matching-on" : "matching-off"}`));
 /** The question page of R-0012 Amendment 2, if this response is one: the form token on it. */
 const questionOf = async (r: Response) => {
   const text = await r.clone().text();
@@ -217,7 +238,6 @@ async function googleHttp(jar: Jar, subject: string, email: string | undefined, 
 }
 const accountOfProvider = async (provider: string, subject: string, _after?: unknown) => (await identities()).find((i: any) => i.provider === provider && i.subject === subject)?.accountId;
 const notAdded = async () => (await identities()).length;
-const OTHER_ACCOUNT = "That Google account already signs in to a different account here.";
 
 describe("adding a way (R-0012 §4 steps 2 to 5)", () => {
   it("sets the state cookie and a second short __Host- cookie, sends the person to the provider, and adds nothing yet", async () => {
@@ -246,10 +266,9 @@ describe("adding a way (R-0012 §4 steps 2 to 5)", () => {
     ]);
     // Both cookies are spent.
     expect([...a.jar.keys()]).toEqual(["__Host-session"]);
-    const page = await (await app("/account?done=added&p=google", a.jar)).text();
-    expect(page).toContain("Google was added");
-    expect(page).toContain("octo-cat");
-    expect(await (await app("/pages", a.jar)).text()).toContain("Signed in as <strong>octo-cat</strong>");
+    // The screen's words for ?done=added are in the React screen (browser test); the data it shows is the way and the name.
+    expect((await screen(a.jar)).ways.map((w: any) => w.provider)).toEqual(["github", "google"]);
+    expect(((await (await app("/_api/session", a.jar)).json()) as { name: string }).name).toBe("octo-cat");
   });
 
   it("end to end: add Google to a GitHub account that has a page and a key, sign out, sign in with Google: the same pages and keys", async () => {
@@ -267,35 +286,35 @@ describe("adding a way (R-0012 §4 steps 2 to 5)", () => {
     const code = vouch("google", "g-203", { nonce: to.searchParams.get("nonce")! });
     const signedIn = await app(callbackPath("google", code, to.searchParams.get("state")!), jar);
     expect(signedIn.status).toBe(200);
-    expect(await (await app("/pages", jar)).text()).toContain("Mine");
-    expect(await (await app("/keys", jar)).text()).toContain("laptop");
+    expect(((await (await app("/_api/pages", jar)).json()) as any).pages.map((x: any) => x.title)).toEqual(["Mine"]);
+    expect(((await (await app("/_api/keys", jar)).json()) as any).keys.map((x: any) => x.name)).toEqual(["laptop"]);
     expect((await readSession({ token: jar.get("__Host-session") }, ctx()) as any).value.accountId).toBe(a.accountId);
   });
 
   it("lists the ways on Account with the name each had, when added and how, and no address or hash anywhere", async () => {
     const a = await person("github", "204", "octo-cat", "someone@gmail.com");
     await addWay(a, "google", "g-204", { name: "Gia <b>Google</b>", email: "someone@gmail.com" });
-    const page = await (await app("/account", a.jar)).text();
-    expect(page).toContain("Called <strong>octo-cat</strong>");
-    expect(page).toContain("Called <strong>Gia &lt;b&gt;Google&lt;/b&gt;</strong>");
-    expect(page).toContain("made this account");
-    expect(page).toContain("added by you");
-    expect(page).toMatch(/Added \d{1,2} [A-Z][a-z]+ 20\d\d/);
-    expect(page).not.toMatch(/<script|style=|someone@gmail/i);
-    for (const row of await identities()) if (row.hash) expect(page).not.toContain(row.hash);
+    const response = await app("/_api/account", a.jar);
+    const raw = await response.text();
+    const data = JSON.parse(raw);
+    // Each way with the name it had (raw: the screen escapes it), when added and how.
+    expect(data.ways.map((w: any) => [w.provider, w.name, w.how])).toEqual([["github", "octo-cat", "first"], ["google", "Gia <b>Google</b>", "link"]]);
+    for (const w of data.ways) expect(w.addedAt).toMatch(/^20\d\d-/);
+    expect(raw).not.toMatch(/someone@gmail/i);
+    for (const row of await identities()) if (row.hash) expect(raw).not.toContain(row.hash);
     // Remove on both, add for neither (both providers are on the account).
-    expect(page.match(/action="\/account\/remove"/g)).toHaveLength(2);
-    expect(page).toContain(icon("unlink"));
-    expect(page).not.toContain("/account/add/");
+    expect(data.ways.map((w: any) => w.removable)).toEqual([true, true]);
+    expect(data.add).toEqual([]);
+    // The shell holds none of it.
+    expect(await (await app("/account", a.jar)).text()).not.toContain("octo-cat");
   });
 
   it("offers Add for each set-up provider not yet on the account, and needs a session", async () => {
     const a = await person("github", "205");
-    const page = await (await app("/account", a.jar)).text();
-    expect(page).toContain('action="/account/add/google"');
-    expect(page).not.toContain("/account/add/github");
+    expect((await screen(a.jar)).add).toEqual([{ provider: "google", label: "Google" }]);
     const out = await app("/account", new Map());
     expect([out.status, where(out)]).toEqual([303, "/"]);
+    expect((await app("/_api/account", new Map())).status).toBe(401);
   });
 
   it("adds a GitHub identity to a Google-first account and gives the account that GitHub number", async () => {
@@ -312,9 +331,6 @@ describe("adding a way (R-0012 §4 steps 2 to 5)", () => {
     expect(await identitiesOf(a.accountId)).toEqual(["github:207", "google:g-207a"]);
     // The same identity again: nothing to add.
     expect(where(await addWay(a, "google", "g-207a"))).toBe("/account?done=already&p=google");
-    // The core says the same without the page.
-    const text = await (await app("/account?done=has&p=google", a.jar)).text();
-    expect(text).toContain("already has a Google way to sign in");
   });
 
   it("sees an account the code before identities made (a GitHub number and no identity row) as the owner of that identity", async () => {
@@ -378,8 +394,7 @@ describe("an empty account is absorbed (A6): the founder's case", () => {
     expect(await identitiesOf(owner.accountId)).toEqual(["github:302", "google:g-302"]);
     expect(await account(owner.accountId)).toMatchObject({ githubId: 302, login: "octo-cat" });
     expect(await account(empty.accountId)).toMatchObject({ githubId: null, absorbedInto: owner.accountId });
-    const page = await (await app("/pages", empty.jar)).text();
-    expect(page).toContain("A page");
+    expect(((await (await app("/_api/pages", empty.jar)).json()) as any).pages.map((x: any) => x.title)).toEqual(["A page"]);
     // The old session no longer works anywhere.
     expect(where(await app("/pages", new Map([["__Host-session", empty.token]])))).toBe("/");
     // Signing in with GitHub now opens the survivor.
@@ -408,7 +423,6 @@ describe("an empty account is absorbed (A6): the founder's case", () => {
         expect(JSON.stringify(await identities()), `${mineName} / ${theirName}`).toBe(before);
         expect(await sessionCount(other.accountId)).toBe(1);
         expect((await app("/pages", other.jar)).status).toBe(200);
-        expect(await (await app("/account?done=refused&p=google", gh.jar)).text()).toContain(OTHER_ACCOUNT);
       }
     }
   });
@@ -785,30 +799,28 @@ describe("what adds nothing (the linking attack)", () => {
 });
 
 describe("removing a way", () => {
-  const home = "/account";
   it("removes one while another remains, ends the account's other sessions and keeps the one that asked", async () => {
     const a = await person("github", "601");
     await addWay(a, "google", "g-601");
     const second = await person("github", "601");
     const third = await person("google", "g-601");
     expect(await sessionCount(a.accountId)).toBe(3);
-    const done = await post("/account/remove", a.jar, { provider: "google" });
+    const done = await removeFrom(a.jar, "google");
     expect(where(done)).toBe("/account?done=removed&p=google");
     expect(await identitiesOf(a.accountId)).toEqual(["github:601"]);
     expect(await sessionCount(a.accountId)).toBe(1);
     expect((await app("/pages", a.jar)).status).toBe(200);
     expect(where(await app("/pages", second.jar))).toBe("/");
     expect(where(await app("/pages", third.jar))).toBe("/");
-    expect(await (await app(home + "?done=removed&p=google", a.jar)).text()).toContain("your other sessions were ended");
   });
 
   it("never removes the last way: refused in the core, and by the store's own statement", async () => {
     const a = await person("github", "602");
-    const r = await post("/account/remove", a.jar, { provider: "github" });
+    const r = await removeFrom(a.jar, "github");
     expect(where(r)).toBe("/account?done=last&p=github");
     expect(await identitiesOf(a.accountId)).toEqual(["github:602"]);
-    // The page offers no Remove for it.
-    expect(await (await app("/account", a.jar)).text()).not.toContain('action="/account/remove"');
+    // The screen offers no Remove for it.
+    expect((await screen(a.jar)).ways.map((w: any) => w.removable)).toEqual([false]);
     // The core, called as an adapter would.
     const core = await removeWay({ token: a.token, csrf: (await readSession({ token: a.token }, ctx()) as any).value.csrf, provider: "github" }, ctx());
     expect(core).toEqual({ ok: true, value: { outcome: "last" } });
@@ -821,10 +833,8 @@ describe("removing a way", () => {
   it("never removes the identity HOUSE_GITHUB_ID names, in the core and in the store, and shows no Remove for it", async () => {
     const house = await person("github", HOUSE, "founder");
     await addWay(house, "google", "g-603");
-    const page = await (await app("/account", house.jar)).text();
-    expect(page.match(/action="\/account\/remove"/g)).toHaveLength(1);
-    expect(page).toContain('value="google"');
-    const r = await post("/account/remove", house.jar, { provider: "github" });
+    expect((await screen(house.jar)).ways.map((w: any) => [w.provider, w.removable])).toEqual([["github", false], ["google", true]]);
+    const r = await removeFrom(house.jar, "github");
     expect(where(r)).toBe("/account?done=house&p=github");
     expect(await identitiesOf(house.accountId)).toEqual([`github:${HOUSE}`, "google:g-603"]);
     const csrf = (await readSession({ token: house.token }, ctx()) as any).value.csrf;
@@ -833,14 +843,14 @@ describe("removing a way", () => {
     expect(await identitiesOf(house.accountId)).toEqual([`github:${HOUSE}`, "google:g-603"]);
     expect(await account(house.accountId)).toMatchObject({ githubId: Number(HOUSE) });
     // The other way is allowed (the house account may drop a Google way).
-    expect(where(await post("/account/remove", house.jar, { provider: "google" }))).toBe("/account?done=removed&p=google");
+    expect(where(await removeFrom(house.jar, "google"))).toBe("/account?done=removed&p=google");
   });
 
   it("clears accounts.github_id with the GitHub way, and a later GitHub sign-in makes a new, empty account (new store query and the old one)", async () => {
     const g = await person("google", "g-604");
     await addWay(g, "github", "604", { name: "octo-cat" });
     expect(await account(g.accountId)).toMatchObject({ githubId: 604, login: "octo-cat" });
-    expect(where(await post("/account/remove", g.jar, { provider: "github" }))).toBe("/account?done=removed&p=github");
+    expect(where(await removeFrom(g.jar, "github"))).toBe("/account?done=removed&p=github");
     expect(await account(g.accountId)).toMatchObject({ githubId: null, login: null });
     // The code before identities finds an account by the number alone: nobody.
     expect(await rows("SELECT id FROM accounts WHERE github_id = 604")).toEqual([]);
@@ -855,17 +865,19 @@ describe("removing a way", () => {
     await addWay(a, "google", "g-605");
     const other = await person("google", "g-606");
     await addWay(other, "github", "606");
-    expect(where(await post("/account/remove", a.jar, { provider: "twitter" }))).toBe("/account?done=none");
-    expect(where(await post("/account/remove", a.jar, { provider: "" }))).toBe("/account?done=none");
+    expect(where(await removeFrom(a.jar, "twitter"))).toBe("/account?done=none");
+    expect(where(await removeFrom(a.jar, ""))).toBe("/account?done=none");
     const csrf = await csrfOf(a.jar);
+    const gone = "/_api/account/ways/remove";
     for (const r of [
-      await form("/account/remove", a.jar, { csrf, provider: "google" }, { origin: null }),
-      await form("/account/remove", a.jar, { csrf, provider: "google" }, { origin: "https://speck.page" }),
-      await form("/account/remove", a.jar, { provider: "google" }),
-      await form("/account/remove", a.jar, { csrf: "1".repeat(64), provider: "google" }),
-      await form("/account/remove", new Map(), { csrf, provider: "google" }),
-      await app("/account/remove?provider=google", a.jar),
-    ]) expect([403, 404]).toContain(r.status);
+      await apiPost(gone, a.jar, { provider: "google" }, { origin: null }),
+      await apiPost(gone, a.jar, { provider: "google" }, { origin: "https://speck.page" }),
+      await apiPost(gone, a.jar, { provider: "google" }, { csrf: null }),
+      await apiPost(gone, a.jar, { provider: "google" }, { csrf: "1".repeat(64) }),
+      await apiPost(gone, new Map(), { provider: "google" }, { csrf }),
+      await app(`${gone}?provider=google`, a.jar),
+      await form("/account/remove", a.jar, { csrf, provider: "google" }), // the old form post: no such route now
+    ]) expect([401, 403, 404]).toContain(r.status);
     expect(await identitiesOf(a.accountId)).toEqual(["github:605", "google:g-605"]);
     expect(await identitiesOf(other.accountId)).toEqual(["github:606", "google:g-606"]);
   });
@@ -876,7 +888,7 @@ describe("removing a way", () => {
     expect(await accountOfProvider("google", "g-607", await googleHttp(new Map(), "g-607", "match@gmail.com", "yes"))).toBe(gh.accountId);
     expect((await identities()).find((i: any) => i.provider === "google")).toMatchObject({ how: "email" });
     expect((await account(gh.accountId)).off).toBeNull();
-    expect(where(await post("/account/remove", gh.jar, { provider: "google" }))).toBe("/account?done=removed&p=google");
+    expect(where(await removeFrom(gh.jar, "google"))).toBe("/account?done=removed&p=google");
     expect((await account(gh.accountId)).off).toBe(1);
     // Signing in with that Google identity again asks nothing (matching is off) and makes its own account.
     const again = await googleHttp(new Map(), "g-607", "match@gmail.com");
@@ -888,7 +900,7 @@ describe("removing a way", () => {
   it("leaves matching on when the way removed was added by the person", async () => {
     const a = await person("github", "608");
     await addWay(a, "google", "g-608");
-    await post("/account/remove", a.jar, { provider: "google" });
+    await removeFrom(a.jar, "google");
     expect((await account(a.accountId)).off).toBeNull();
   });
 });
@@ -909,28 +921,26 @@ describe("the notice (A5) and the switch", () => {
     expect(await identitiesOf(gh.accountId)).toEqual(["github:701", "google:g-701"]);
     expect((await identities()).find((i: any) => i.provider === "google")).toMatchObject({ how: "email" });
     expect(await landed.text()).toContain('href="/pages?joined=1"');
-    const landing = await (await app("/pages?joined=1", jar)).text();
-    expect(landing).toContain("Google now signs in to this account too, with the same pages and keys as your GitHub sign-in. You can remove it on <a href=\"/account\">Account</a>.");
-    // The landing words are not the later notice, and nothing else about the page changed.
-    expect(landing).not.toContain("was added to this account on");
-    expect(landing).toContain("A page");
+    // The landing words (the screen writes them): the way it came in by and the other ways, and not the later notice.
+    const landing = await landingOf(jar, "?joined=1");
+    expect(landing.joined).toEqual({ label: "Google", others: ["GitHub"] });
+    expect(landing.notice).toBeNull();
+    expect(((await (await app("/_api/pages", jar)).json()) as any).pages.map((x: any) => x.title)).toEqual(["A page"]);
     // The next sign-in through the older way (GitHub): the notice, with the date, until dismissed.
     const older = await person("github", "701", "octo-cat", gmail);
-    const text = await (await app("/pages", older.jar)).text();
-    expect(text).toMatch(/Google was added to this account on \d{1,2} [A-Z][a-z]+ because its address matched\./);
-    expect(await (await app("/keys", older.jar)).text()).toContain("was added to this account on");
-    expect(await (await app("/account", older.jar)).text()).toContain("was added to this account on");
-    expect(where(await post("/account/dismiss", older.jar, { provider: "google" }))).toBe("/account?done=dismissed");
-    for (const path of ["/pages", "/keys", "/account"]) expect(await (await app(path, older.jar)).text(), path).not.toContain("was added to this account on");
+    for (const notice of [(await landingOf(older.jar)).notice, (await screen(older.jar)).notice]) expect(notice).toMatchObject({ provider: "google", label: "Google", present: true, at: expect.stringMatching(/^20\d\d-/) });
+    expect(where(await dismissFrom(older.jar, "google"))).toBe("/account?done=dismissed");
+    expect((await landingOf(older.jar)).notice).toBeNull();
+    expect((await screen(older.jar)).notice).toBeNull();
     // The way itself is still listed as added because its address matched.
-    expect(await (await app("/account", older.jar)).text()).toContain("added because its address matched");
+    expect((await screen(older.jar)).ways.find((w: any) => w.provider === "google")).toMatchObject({ how: "email" });
   });
 
   it("shows the landing words only for a way that was added by address, whatever the address says", async () => {
     const a = await person("github", "702");
-    expect(await (await app("/pages?joined=1", a.jar)).text()).not.toContain("You signed in with");
+    expect((await landingOf(a.jar, "?joined=1")).joined).toBeNull();
     await addWay(a, "google", "g-702");
-    expect(await (await app("/pages?joined=1", a.jar)).text()).not.toContain("You signed in with");
+    expect((await landingOf(a.jar, "?joined=1")).joined).toBeNull();
   });
 
   it("dismisses only the session's own account's notice, and only with the form token and Origin", async () => {
@@ -938,9 +948,10 @@ describe("the notice (A5) and the switch", () => {
     const stranger = await person("github", "703");
     const older = await person("github", "701", "octo-cat", gmail);
     const csrf = await csrfOf(older.jar);
-    for (const r of [await form("/account/dismiss", older.jar, { provider: "google" }), await form("/account/dismiss", older.jar, { csrf, provider: "google" }, { origin: null })]) expect(r.status).toBe(403);
-    await post("/account/dismiss", stranger.jar, { provider: "google" });
-    expect(await (await app("/pages", older.jar)).text()).toContain("was added to this account on");
+    for (const r of [await apiPost("/_api/account/notice/dismiss", older.jar, { provider: "google" }, { csrf: null }), await apiPost("/_api/account/notice/dismiss", older.jar, { provider: "google" }, { origin: null })]) expect(r.status).toBe(403);
+    void csrf;
+    await dismissFrom(stranger.jar, "google");
+    expect((await landingOf(older.jar)).notice).toMatchObject({ label: "Google" });
     expect(gh.accountId).toBe(older.accountId);
   });
 
@@ -957,14 +968,13 @@ describe("the notice (A5) and the switch", () => {
     expect(await landed.text()).toContain('href="/pages?offer=github"');
     const mine: Person = { accountId: "", token: jar.get("__Host-session")!, jar };
     expect(await identities()).toHaveLength(2);
-    const landing = await (await app("/pages?offer=github", jar)).text();
-    expect(landing).toContain("Another account here has the same address and signs in with GitHub. If both are you, sign in with GitHub to make them one.");
-    expect(landing).toContain('action="/account/add/github"');
+    // The offer's words and its button (a plain form post to /account/add/github) are the screen's; here, the route says there is one.
+    expect((await landingOf(jar, "?offer=github")).offer).toEqual({ provider: "github", label: "GitHub" });
     // The offer is the same add flow: GitHub is added to the new account; the new, empty account is absorbed into the GitHub one.
     const done = await addWay(mine, "github", "705", { name: "octo-cat", email: gmail });
     expect(where(done)).toBe("/account?done=absorbed&p=github");
     expect(await identitiesOf(gh.accountId)).toEqual(["github:705", "google:g-705"]);
-    expect(await (await app("/pages", jar)).text()).toContain("A page");
+    expect(((await (await app("/_api/pages", jar)).json()) as any).pages.map((x: any) => x.title)).toEqual(["A page"]);
   });
 
   it("does not offer when the matching account is suspended, or no other provider has the address", async () => {
@@ -982,22 +992,23 @@ describe("the notice (A5) and the switch", () => {
 
   it("the switch turns matching off and on, only by a form post with the token and Origin, and only with 1 or 0", async () => {
     const a = await person("github", "707");
-    expect(await (await app("/account", a.jar)).text()).toContain("Add new sign-ins that have my verified address: <strong>On</strong>");
-    expect(where(await post("/account/matching", a.jar, { on: "0" }))).toBe("/account?done=matching-off");
+    expect((await screen(a.jar)).matching).toBe(true);
+    expect(where(await matchingTo(a.jar, "0"))).toBe("/account?done=matching-off");
     expect((await account(a.accountId)).off).toBe(1);
-    expect(await (await app("/account", a.jar)).text()).toContain("<strong>Off</strong>");
-    expect(where(await post("/account/matching", a.jar, { on: "1" }))).toBe("/account?done=matching-on");
+    expect((await screen(a.jar)).matching).toBe(false);
+    expect(where(await matchingTo(a.jar, "1"))).toBe("/account?done=matching-on");
     expect((await account(a.accountId)).off).toBeNull();
     const csrf = await csrfOf(a.jar);
-    await post("/account/matching", a.jar, { on: "0" });
+    await matchingTo(a.jar, "0");
     for (const r of [
-      await form("/account/matching", a.jar, { csrf, on: "1" }, { origin: null }),
-      await form("/account/matching", a.jar, { csrf, on: "1" }, { origin: "https://evil.example" }),
-      await form("/account/matching", a.jar, { on: "1" }),
-      await form("/account/matching", a.jar, { csrf: "2".repeat(64), on: "1" }),
-      await app("/account/matching?on=1", a.jar),
+      await matchingTo(a.jar, "1", { origin: null }),
+      await matchingTo(a.jar, "1", { origin: "https://evil.example" }),
+      await matchingTo(a.jar, "1", { csrf: null }),
+      await matchingTo(a.jar, "1", { csrf: "2".repeat(64) }),
+      await app("/_api/account/matching?on=1", a.jar),
+      await form("/account/matching", a.jar, { csrf, on: "1" }), // the old form post: no such route now
     ]) expect([403, 404]).toContain(r.status);
-    expect(where(await post("/account/matching", a.jar, { on: "yes" }))).toBe("/account?done=none");
+    expect((await matchingTo(a.jar, "yes")).status).toBe(400);
     expect((await account(a.accountId)).off).toBe(1);
   });
 });

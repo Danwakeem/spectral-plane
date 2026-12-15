@@ -1,6 +1,6 @@
-// T-0086: the pages of the app look designed, and stay usable: a card per page in a grid on a wide screen, one column
-// on a phone with nothing scrolling sideways, buttons a thumb can hit, a hostile title kept inside its card, and the
-// actions still working from the card. Chromium against both Workers under local 'npm run dev'; GitHub is a stand-in.
+// T-0086, trimmed by T-0113: the server-rendered pages of the app stay usable on a phone (nothing scrolling sideways, buttons a thumb can hit,
+// the key shown once in a block that fits), and the longest title stays in its card on the React Pages screen. The cards, the grid and the
+// actions on a card are the React screen's own (app-react.test.mjs). Chromium against both Workers under local 'npm run dev'; GitHub is a stand-in.
 import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -77,63 +77,32 @@ async function open(path, viewport, colorScheme = "light") {
 }
 const sideways = (page) => page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
 
-describe("the app's pages are designed", () => {
-  it("shows one card per page, with its status, dates, versions and actions, and the actions work from the card", async () => {
-    const { page, context } = await open("/pages", { width: 1280, height: 900 });
-    const cards = page.locator(".page");
-    expect(await cards.count()).toBe(5);
-    const card = cards.filter({ has: page.getByRole("heading", { name: "Roadmap", exact: true }) });
-    expect(await card.locator(".badge").textContent()).toBe("Shown");
-    for (const word of ["Made", "Updated", "Versions"]) expect(await card.locator(`dt:text-is("${word}")`).count()).toBe(1);
-    expect(await card.getByRole("link", { name: "Open" }).count()).toBe(1);
-    await card.getByRole("button", { name: "Take down" }).click();
-    await page.waitForURL(`${stack.app}/pages?done=down`);
-    expect(await page.locator(".ok").textContent()).toContain("The page was taken down.");
-    expect(await card.locator(".badge").textContent()).toBe("Taken down");
-    expect(await card.getByRole("link", { name: "Open" }).count()).toBe(0);
-    await card.getByRole("button", { name: "Put back" }).click();
-    await page.waitForURL(`${stack.app}/pages?done=up`);
-    expect(await card.locator(".badge").textContent()).toBe("Shown");
+describe("the app's server-rendered pages are designed, and the longest title stays in its card", () => {
+  it("at 390 px wide: the home page has nothing scrolling sideways and every button is at least 40 px tall", async () => {
+    const { page, context } = await open("/", { width: 390, height: 844 });
+    expect(await sideways(page)).toBe(false);
+    const small = await page.locator("button, a.button").evaluateAll((els) => els.filter((el) => el.getBoundingClientRect().height < 40).map((el) => el.textContent));
+    expect(small).toEqual([]);
     await context.close();
   });
 
-  it("lays the cards in a grid on a wide screen, in light and dark", async () => {
-    for (const scheme of ["light", "dark"]) {
-      const { page, context } = await open("/pages", { width: 1280, height: 900 }, scheme);
-      const lefts = await page.locator(".page").evaluateAll((els) => [...new Set(els.map((el) => Math.round(el.getBoundingClientRect().left)))]);
-      expect(lefts.length, scheme).toBeGreaterThanOrEqual(2);
-      expect(await sideways(page), scheme).toBe(false);
-      await context.close();
-    }
-  });
-
-  it("at 390 px wide: one column, nothing scrolls sideways, every button is at least 40 px tall, and a 200-character title with no spaces (the longest a title can be) stays in its card", async () => {
-    for (const path of ["/pages", "/keys", "/"]) {
-      const { page, context } = await open(path, { width: 390, height: 844 });
-      expect(await sideways(page), path).toBe(false);
-      const small = await page.locator("button, a.button").evaluateAll((els) => els.filter((el) => el.getBoundingClientRect().height < 40).map((el) => el.textContent));
-      expect(small, path).toEqual([]);
-      if (path === "/pages") {
-        const lefts = await page.locator(".page").evaluateAll((els) => [...new Set(els.map((el) => Math.round(el.getBoundingClientRect().left)))]);
-        expect(lefts).toHaveLength(1);
-        const inside = await page.locator(".page").evaluateAll((els) =>
-          els.every((card) => {
-            const box = card.getBoundingClientRect();
-            return [...card.querySelectorAll("h2, button, a, .badge")].every((el) => {
-              const r = el.getBoundingClientRect();
-              return r.left >= box.left - 0.5 && r.right <= box.right + 0.5;
-            });
-          }),
-        );
-        expect(inside).toBe(true);
-        expect(await page.getByRole("heading", { name: LONG }).count()).toBe(1);
-      }
-      await context.close();
-    }
+  it("at 390 px wide, in the React Pages screen: nothing scrolls sideways, and a 200-character title with no spaces (the longest a title can be) stays in its card", async () => {
+    const { page, context } = await open("/pages", { width: 390, height: 844 });
+    const title = page.getByRole("heading", { name: LONG });
+    await title.waitFor();
+    expect(await sideways(page)).toBe(false);
+    const inside = await title.evaluate((el) => {
+      const card = el.closest('[data-slot="card"]');
+      const box = card.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      return r.left >= box.left - 0.5 && r.right <= box.right + 0.5;
+    });
+    expect(inside).toBe(true);
+    await context.close();
   });
 
   it("shows the key once in a block that fits a phone, with no sideways scroll", async () => {
-    const { page, context } = await open("/keys", { width: 390, height: 844 });
+    const { page, context } = await open("/access", { width: 390, height: 844 });
     await page.getByLabel("Name").fill("phone key");
     await page.getByRole("button", { name: "Make a key" }).click();
     await page.waitForSelector("pre");

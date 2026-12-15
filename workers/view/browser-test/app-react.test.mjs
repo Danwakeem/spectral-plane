@@ -1,4 +1,4 @@
-// T-0107: the React app's Pages screen at /next/pages, in Chromium against both Workers under local 'npm run dev'. A person signs in (GitHub is a stand-in on another site, as in
+// T-0107: the React app's Pages screen at /pages, in Chromium against both Workers under local 'npm run dev'. A person signs in (GitHub is a stand-in on another site, as in
 // my-pages.test.mjs), sees their pages as cards, opens one, archives (after a confirmation) and restores one, uses the phone menu
 // and the appearance menu; and no screen, menu or dialog breaks the Content-Security-Policy. Waits are on locators and events only.
 import { mkdir } from "node:fs/promises";
@@ -125,11 +125,11 @@ let key, accountId, plain, marked, third;
 describe("the Pages screen", () => {
   it("shows an empty state to a new person, and sends a visitor with no session home", async () => {
     const anon = await context.newPage();
-    await anon.goto(`${stack.app}/next/pages`);
+    await anon.goto(`${stack.app}/pages`);
     expect(anon.url()).toBe(`${stack.app}/`);
     await anon.close();
     await signIn();
-    await page.goto(`${stack.app}/next/pages`);
+    await page.goto(`${stack.app}/pages`);
     await see(page.getByRole("heading", { name: "Pages", exact: true }));
     await see(page.getByText("Everything your agents have published as you."));
     await see(page.getByText("No pages yet"));
@@ -150,7 +150,7 @@ describe("the Pages screen", () => {
     expect(thread.status).toBe(201);
     // Another person's page, and a house page, are not here.
     await stack.publish("<!doctype html><p>house</p>");
-    await page.goto(`${stack.app}/next/pages`);
+    await page.goto(`${stack.app}/pages`);
     await see(page.getByRole("tab", { name: /Published 3/ }));
     await count(page.locator('[data-slot="card"]'), 3);
     // Newest first; the title with markup in it is text and nothing ran.
@@ -285,7 +285,7 @@ describe("the Pages screen", () => {
 
 describe("appearance", () => {
   it("follows the device in System, and keeps Light, Dark and Arcade across a reload", async () => {
-    await page.goto(`${stack.app}/next/pages`);
+    await page.goto(`${stack.app}/pages`);
     const dark = () => page.evaluate(() => document.documentElement.classList.contains("dark"));
     const menu = async () => {
       await page.getByRole("button", { name: "Appearance" }).click();
@@ -360,7 +360,7 @@ describe("appearance", () => {
     const errors = [];
     p.on("pageerror", (e) => errors.push(e.message));
     await signIn(stack, p);
-    await p.goto(`${stack.app}/next/pages`);
+    await p.goto(`${stack.app}/pages`);
     await see(p.getByRole("heading", { name: "Pages", exact: true }));
     await p.getByRole("button", { name: "Appearance" }).click();
     await p.getByRole("menuitemradio", { name: "Dark" }).click();
@@ -379,7 +379,7 @@ describe("a phone", () => {
     const keep = page;
     page = p;
     await signIn(stack, p);
-    await p.goto(`${stack.app}/next/pages`);
+    await p.goto(`${stack.app}/pages`);
     await see(p.getByRole("heading", { name: "Pages", exact: true }));
     expect(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     const burger = p.getByRole("button", { name: "Open menu" });
@@ -393,8 +393,8 @@ describe("a phone", () => {
     await burger.click();
     const sheet = p.getByRole("dialog");
     await see(sheet.getByRole("link", { name: "Pages" }));
-    expect(await sheet.getByRole("link", { name: "Access" }).getAttribute("href")).toBe("/next/access");
-    expect(await sheet.getByRole("link", { name: "Account" }).getAttribute("href")).toBe("/next/account");
+    expect(await sheet.getByRole("link", { name: "Access" }).getAttribute("href")).toBe("/access");
+    expect(await sheet.getByRole("link", { name: "Account" }).getAttribute("href")).toBe("/account");
     await see(sheet.getByText("react-person"));
     await see(sheet.getByRole("button", { name: "Sign out" }));
     await shot("phone-menu");
@@ -405,27 +405,72 @@ describe("a phone", () => {
     await sheet.getByRole("button", { name: "Sign out" }).click();
     await p.waitForURL(`${stack.app}/`);
     // Signed out: the screen no longer opens.
-    await p.goto(`${stack.app}/next/pages`);
+    await p.goto(`${stack.app}/pages`);
     expect(p.url()).toBe(`${stack.app}/`);
     page = keep;
     await phone.close();
   });
 });
 
+describe("the cut-over (T-0113)", () => {
+  it("sends the old addresses to the main ones and keeps the search, and shows the planet as the icon on a screen and on a server page", async () => {
+    await page.goto(`${stack.app}/next/pages?q=plan`);
+    await page.waitForURL(`${stack.app}/pages?q=plan`);
+    await page.goto(`${stack.app}/keys`);
+    await page.waitForURL(`${stack.app}/access`);
+    await page.goto(`${stack.app}/next/account`);
+    await page.waitForURL(`${stack.app}/account`);
+    const linked = (p) => p.locator('link[rel="icon"]').evaluateAll((links) => links.map((l) => l.getAttribute("href")));
+    expect(await linked(page)).toEqual(["/favicon.svg", "/favicon.ico"]);
+    for (const [href, type] of [["/favicon.svg", "image/svg+xml"], ["/favicon.ico", "image/x-icon"]]) {
+      const answer = await page.request.get(`${stack.app}${href}`);
+      expect(answer.status()).toBe(200);
+      expect(answer.headers()["content-type"]).toBe(type);
+      expect(answer.headers()["content-security-policy"]).toBe("default-src 'none'");
+    }
+    // The browser itself loads the SVG for the tab: it decodes as an image, under the page's own policy.
+    expect(await page.evaluate(async () => {
+      const image = new Image();
+      image.src = "/favicon.svg";
+      await image.decode();
+      return image.naturalWidth > 0;
+    })).toBe(true);
+    await noViolations("the icon on the Account screen");
+    // A server-rendered page (a visitor's home) links the same two files.
+    const home = await (await fetch(`${stack.app}/`)).text();
+    expect([...home.matchAll(/<link rel="icon" href="([^"]+)"/g)].map((m) => m[1])).toEqual(["/favicon.svg", "/favicon.ico"]);
+    // And in a browser with no session, that page loads its icon and its sheet under its own policy with no violation.
+    const visitor = await browser.newContext();
+    await visitor.addInitScript(watchPolicy);
+    const home2 = await visitor.newPage();
+    const before = violations.length;
+    watch(home2);
+    await home2.goto(`${stack.app}/`);
+    await home2.getByRole("link", { name: "Continue with GitHub" }).waitFor();
+    await home2.evaluate(async () => {
+      const image = new Image();
+      image.src = "/favicon.svg";
+      await image.decode();
+    });
+    expect([...(await home2.evaluate(() => window.__violations)), ...violations.slice(before)], "the home page").toEqual([]);
+    await visitor.close();
+  });
+});
+
 describe("the top bar and its menus on a laptop", () => {
   it("has Pages and Access, no divider, an avatar menu with Account and Sign out, and signing out works", async () => {
-    await page.goto(`${stack.app}/next/pages`);
+    await page.goto(`${stack.app}/pages`);
     const nav = page.getByRole("navigation", { name: "Main" });
     await attribute(nav.getByRole("link", { name: "Pages" }), "aria-current", "page");
-    expect(await nav.getByRole("link", { name: "Access" }).getAttribute("href")).toBe("/next/access");
+    expect(await nav.getByRole("link", { name: "Access" }).getAttribute("href")).toBe("/access");
     expect(await page.locator("header").evaluate((e) => getComputedStyle(e).borderBottomWidth)).toBe("0px");
     await page.getByRole("button", { name: "Account menu" }).click();
-    expect(await page.getByRole("menuitem", { name: "Account" }).getAttribute("href")).toBe("/next/account");
+    expect(await page.getByRole("menuitem", { name: "Account" }).getAttribute("href")).toBe("/account");
     await shot("avatar-menu");
     await noViolations("avatar menu");
     await page.getByRole("menuitem", { name: "Sign out" }).click();
     await page.waitForURL(`${stack.app}/`);
-    await page.goto(`${stack.app}/next/pages`);
+    await page.goto(`${stack.app}/pages`);
     expect(page.url()).toBe(`${stack.app}/`);
   });
 });

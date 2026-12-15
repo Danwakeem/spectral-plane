@@ -138,6 +138,9 @@ async function mcp(token, name, args) {
 }
 const codeOf = (path) => new URL(path, "http://client").searchParams.get("code");
 
+/** How many agents of that name the person has allowed, as the Access screen's own route lists them. */
+const agentsNamed = async () => ((await (await page.request.get(`${stack.app}/_api/agents`)).json()).agents).filter((a) => a.name === "Browser Test Agent").length;
+
 describe("the Allow page, in a browser", () => {
   it("signed out: the hop, sign-in through GitHub, the Allow page; Allow ends with a token that publishes a page", async () => {
     const auth = authorization();
@@ -168,11 +171,11 @@ describe("the Allow page, in a browser", () => {
     const published = await mcp(token, "publish_artifact", { title: "Made by an allowed agent", html: `<!doctype html>${META}<p>hello</p>` });
     expect(published.status).toBe(200);
     expect(published.text).toContain("viewUrl");
-    // The agent is on /keys, the page is in "Your pages".
-    await page.goto(`${stack.app}/keys`);
-    expect(await page.locator(".key", { hasText: "Browser Test Agent" }).count()).toBe(1);
-    await page.goto(`${stack.app}/pages`);
-    expect(await page.getByText("Made by an allowed agent").count()).toBe(1);
+    // The agent is on Access, the page is in Pages (what those screens list, from their own routes).
+    expect(await agentsNamed()).toBe(1);
+    expect(((await (await page.request.get(`${stack.app}/_api/pages`)).json()).pages).filter((p) => p.title === "Made by an allowed agent")).toHaveLength(1);
+    await page.goto(`${stack.app}/access`);
+    await page.getByText("Browser Test Agent", { exact: true }).first().waitFor();
   });
 
   it("signed in: from another site the hop carries the session, and a second Allow by the same client leaves one row", async () => {
@@ -186,16 +189,14 @@ describe("the Allow page, in a browser", () => {
     await page.getByRole("button", { name: "Allow" }).click();
     await page.waitForURL(`${loopbackBase()}/callback?**`);
     expect(reached.length).toBe(before + 1);
-    await page.goto(`${stack.app}/keys`);
-    expect(await page.locator(".key", { hasText: "Browser Test Agent" }).count()).toBe(1);
+    expect(await agentsNamed()).toBe(1);
     // The new grant's token works.
     const second = await exchange(auth, codeOf(reached.at(-1)));
     expect((await mcp(second, "whoami", {})).status).toBe(200);
   });
 
   it("Deny gives the client the denial, and no grant is made", async () => {
-    await page.goto(`${stack.app}/keys`);
-    const grantsBefore = await page.locator(".key", { hasText: "Browser Test Agent" }).count();
+    const grantsBefore = await agentsNamed();
     const auth = authorization();
     await connect(auth);
     await page.getByRole("button", { name: "Deny" }).click();
@@ -204,8 +205,7 @@ describe("the Allow page, in a browser", () => {
     expect(back.searchParams.get("error")).toBe("access_denied");
     expect(back.searchParams.get("state")).toBe(auth.state);
     expect(back.searchParams.get("code")).toBeNull();
-    await page.goto(`${stack.app}/keys`);
-    expect(await page.locator(".key", { hasText: "Browser Test Agent" }).count()).toBe(grantsBefore);
+    expect(await agentsNamed()).toBe(grantsBefore);
   });
 
   it("an https redirect address works too: the browser lands on it with the code", async () => {

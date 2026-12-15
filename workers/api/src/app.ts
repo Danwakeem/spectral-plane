@@ -8,29 +8,19 @@
 import { AuthorizationError, CimdFetchError, type AuthRequest, type ConsentDescription } from "@cloudflare/workers-oauth-provider";
 import {
   AGENT_NAME_MAX,
-  listMyAgents,
-  listMyKeys,
-  listMyPages,
   makeMyKey,
   mayAllowAgent,
-  putBackMyPage,
   readFormSession,
   PROVIDER_LABELS,
   JOIN_QUESTION_SECONDS,
   answerJoin,
   readSession,
-  revokeMyAgent,
-  revokeMyKey,
   same,
   signInOrAsk,
   signOut,
-  takeDownMyPage,
   SESSION_SECONDS,
   sha256Hex,
-  type MyAgent,
   type JoinQuestion,
-  type MyKey,
-  type MyPage,
   type PersonContext,
   type SignedIn,
   type Session,
@@ -39,15 +29,16 @@ import { logEvent } from "@spectral/core/log";
 import { readBody } from "./context";
 import type { Env } from "./env";
 import { google } from "./google";
-import { GITHUB_MARK, GOOGLE_G, icon, type IconName } from "./icons";
+import { GITHUB_MARK, GOOGLE_G, icon } from "./icons";
 import { agentGrants, authorizationServer } from "./oauth";
 import { providerFor, type SignInProvider } from "./providers";
 import { STYLE } from "./app-style";
-import { account, dismissRequest, pictureRequest, profileNameRequest, profilePictureFromRequest, profilePictureRemoveRequest, finishAddWay, landingNotice, LINK, matchingRequest, noLink, removeRequest, startAdd, wayNotices } from "./account";
+import { pictureRequest, finishAddWay, LINK, noLink, startAdd } from "./account";
 import { artifactStore } from "./store";
 import { keepPicture } from "./profile";
 import { imageFetcher } from "./fetch-image";
 import { handleReact } from "./app-react";
+import { ICON_LINKS } from "./favicon";
 
 export const SESSION = "__Host-session";
 export const STATE = "__Host-oauth-state";
@@ -90,11 +81,11 @@ function respond(body: string, status: number, type: string, extra: Record<strin
 // policy for that page to `same-origin`: its form sends the exact origin, and nothing is ever sent to another site.
 export const SAME_ORIGIN_POSTS = `<meta name="referrer" content="same-origin">`;
 
-/** `wide` and `medium` are the signed-in pages (no card around the whole page); the default is one narrow card. */
-export const html = (title: string, main: string, status = 200, cookies: string[] = [], head = "", layout: "narrow" | "medium" | "wide" = "narrow") =>
+/** `medium` is the page that shows a key (no card around the whole page); the default is one narrow card. */
+export const html = (title: string, main: string, status = 200, cookies: string[] = [], head = "", layout: "narrow" | "medium" = "narrow") =>
   respond(
     `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${head}` +
-      `<title>${esc(title)}</title><link rel="stylesheet" href="/app.css"></head><body>\n<main${layout === "narrow" ? "" : ` class="${layout}"`}>\n${main}\n</main></body></html>\n`,
+      `<title>${esc(title)}</title>${ICON_LINKS}<link rel="stylesheet" href="/app.css"></head><body>\n<main${layout === "narrow" ? "" : ` class="${layout}"`}>\n${main}\n</main></body></html>\n`,
     status,
     "text/html; charset=utf-8",
     {},
@@ -186,166 +177,16 @@ ${message}${await signInButtons(env)}
   );
 }
 
-// What the page says after a take-down or a put-back: only these words, chosen by a fixed key.
-const RESULTS: Record<string, { text: string; error: boolean }> = {
-  down: { text: "The page was taken down. Its link now answers as an unknown link.", error: false },
-  up: { text: "The page was put back. Its link works again.", error: false },
-  stale: { text: "Nothing was changed: the page is not as the list showed it. The list below is current.", error: true },
-  founder: { text: "This page was taken down by the person who runs the service, so only they can put it back.", error: true },
-  refused: { text: "Nothing was changed: that page is not among yours.", error: true },
-};
-
 /** An alert: its icon says what kind it is, its words come from the caller (escaped there or fixed in code). */
 export const alert = (kind: "ok" | "error", inner: string) => `<p class="${kind}">${icon(kind === "ok" ? "circle-check" : "circle-alert")}${inner}</p>`;
 
-export const when = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
-
-function pageRow(page: MyPage, session: Session): string {
-  // The look of a button is chosen here, never from data: Open and Put back are safe (outline), Take down is the
-  // destructive one and so is never the more prominent of the two (DESIGN.md, "Buttons").
-  const form = (action: string, label: string, variant: string, extra: string, glyph: IconName) =>
-    `<form method="post" action="${action}">` +
-    `<input type="hidden" name="csrf" value="${esc(session.csrf)}">` +
-    `<input type="hidden" name="artifactId" value="${esc(page.artifactId)}">${extra}` +
-    `<button type="submit" class="${variant} sm">${icon(glyph)}${label}</button></form>`;
-  let status: string;
-  let actions: string;
-  if (page.shown) {
-    status = `<span class="badge">Shown</span>`;
-    actions =
-      (page.openUrl !== null ? `<a class="button outline sm" href="${esc(page.openUrl)}" rel="noreferrer">${icon("external-link")}Open</a>` : "") +
-      form("/pages/take-down", "Take down", "destructive-outline", "", "eye-off");
-  } else if (page.takenDownByFounder) {
-    status = `<span class="badge destructive">Taken down by the person who runs the service</span>`;
-    actions = "";
-  } else {
-    status = `<span class="badge secondary">Taken down</span>`;
-    actions = page.putBackId !== null ? form("/pages/put-back", "Put back", "outline", `<input type="hidden" name="takedownId" value="${page.putBackId}">`, "undo-2") : "";
-  }
-  const note = page.shown && page.openUrl === null ? `<p class="note">The link to this page was not kept, so it cannot be opened from here.</p>` : "";
-  return `<div class="page card">
-<div class="card-header"><h2>${esc(page.title)}</h2>${status}</div>
-<div class="card-content"><dl class="facts"><dt>Made</dt><dd>${when(page.createdAt)}</dd><dt>Updated</dt><dd>${when(page.updatedAt)}</dd><dt>Versions</dt><dd>${page.versions}</dd></dl>
-${note}</div>
-<div class="card-footer">${actions}</div>
-</div>`;
-}
-
-/** The header of the signed-in pages: the service, the two places to go (the current one marked), who is signed in, and Sign out. */
-export function top(session: Session, current: "pages" | "keys" | "account"): string {
-  const link = (id: "pages" | "keys" | "account", href: string, label: string) => `<a href="${href}"${current === id ? ` aria-current="page"` : ""}>${label}</a>`;
+/** The header of the page that shows a key once: the service, the three screens (at their main addresses), who is signed in, and Sign out. */
+export function top(session: Session): string {
   return `<div class="top">
-<nav><strong class="brand">Spectral Plane</strong> ${link("pages", "/pages", "Your pages")} ${link("keys", "/keys", "Keys")} ${link("account", "/account", "Account")}</nav>
+<nav><strong class="brand">Spectral Plane</strong> <a href="/pages">Pages</a> <a href="/access" aria-current="page">Access</a> <a href="/account">Account</a></nav>
 <div class="who note"><span>Signed in as <strong>${esc(session.displayName ?? session.name)}</strong></span>
 <form method="post" action="/auth/sign-out"><input type="hidden" name="csrf" value="${esc(session.csrf)}"><button type="submit" class="ghost sm">${icon("log-out")}Sign out</button></form></div>
 </div>`;
-}
-
-async function pages(request: Request, session: Session, token: string, env: Env): Promise<Response> {
-  const query = new URL(request.url).searchParams;
-  const done = query.get("done");
-  const result = done !== null && Object.hasOwn(RESULTS, done) ? RESULTS[done]! : null;
-  const listed = await listMyPages({ token, before: query.get("before") ?? undefined }, personContext(env));
-  const rows = listed.ok ? listed.value : { pages: [], next: null };
-  const body = !listed.ok
-    ? alert("error", `That list address is not valid. <a href="/pages">Back to the newest pages</a>`)
-    : rows.pages.length === 0
-      ? `<div class="panel empty">${icon("bot")}<p>Connect an agent to publish your first page.</p>\n<p><a class="button" href="/keys">${icon("key-round")}Make a key</a></p></div>`
-      : `<div class="grid">\n${rows.pages.map((page) => pageRow(page, session)).join("\n")}\n</div>`;
-  const older = rows.next !== null ? `<p class="more"><a class="button outline" href="/pages?before=${esc(rows.next)}">Older</a></p>` : "";
-  return html(
-    "Your pages",
-    `${top(session, "pages")}
-<h1>Your pages</h1>
-${result ? `${alert(result.error ? "error" : "ok", esc(result.text))}\n` : ""}${query.has("joined") || query.has("offer") ? await landingNotice(token, session, env, query) : await wayNotices(token, session, env)}${body}
-${older}`,
-    200,
-    [],
-    SAME_ORIGIN_POSTS,
-    "wide",
-  );
-}
-
-// What /keys says after a make or a revoke: only these words, chosen by a fixed key. Never a key.
-const KEY_RESULTS: Record<string, { text: string; error: boolean }> = {
-  revoked: { text: "The key was revoked. An agent that uses it is refused from now on.", error: false },
-  full: { text: "You already have 5 keys in use. Revoke one first, then make another.", error: true },
-  name: { text: "Nothing was made: a key's name is 1 to 64 letters, digits, spaces or punctuation (no accents or emoji).", error: true },
-  refused: { text: "Nothing was changed: that key is not among yours.", error: true },
-  held: { text: "Nothing was made: a way was added to this account because its address matched less than 7 days ago, and this session did not sign in with a way that was here before it. Sign in with an older way to make a key, or wait.", error: true },
-};
-
-function keyRow(key: MyKey, session: Session): string {
-  const action = key.inUse
-    ? `<div class="actions"><form method="post" action="/keys/revoke"><input type="hidden" name="csrf" value="${esc(session.csrf)}">` +
-      `<input type="hidden" name="keyId" value="${esc(key.keyId)}"><button type="submit" class="destructive sm">${icon("ban")}Revoke</button></form></div>`
-    : "";
-  return `<div class="key">
-<div class="grow"><p class="name"><strong>${esc(key.name)}</strong> <span class="badge${key.inUse ? "" : " secondary"}">${key.inUse ? "In use" : "Revoked"}</span></p>
-<p class="note">Made ${when(key.createdAt)}.</p></div>
-${action}</div>`;
-}
-
-const makeForm = (session: Session) =>
-  `<form method="post" action="/keys" class="make">
-<input type="hidden" name="csrf" value="${esc(session.csrf)}">
-<label>Name <input type="text" name="name" maxlength="64" required placeholder="laptop"></label>
-<button type="submit">${icon("key-round")}Make a key</button>
-</form>`;
-
-// What /keys says after an agent is revoked fixed words, chosen by a fixed key.
-const AGENT_RESULTS: Record<string, { text: string; error: boolean }> = {
-  "agent-revoked": { text: "The agent was revoked. It may keep working for up to about a minute, then it is refused.", error: false },
-  "agent-refused": { text: "Nothing was changed: that agent is not among yours.", error: true },
-  "agent-failed": { text: "Nothing was changed: the agents could not be reached just now. Please try again.", error: true },
-};
-
-function agentRow(agent: MyAgent, session: Session): string {
-  return `<div class="key">
-<div class="grow"><p class="name"><strong>${esc(agent.name)}</strong> <span class="badge outline">Allowed</span></p>
-<p class="note">Allowed ${when(agent.allowedAt)}.</p></div>
-<div class="actions"><form method="post" action="/keys/agents/revoke"><input type="hidden" name="csrf" value="${esc(session.csrf)}">` +
-    `<input type="hidden" name="agentId" value="${esc(agent.agentId)}"><button type="submit" class="destructive sm">${icon("ban")}Revoke</button></form></div></div>`;
-}
-
-/** The section "Agents you allowed": A KV that does not answer costs this section only. */
-async function agentsSection(token: string, session: Session, env: Env, done: string | null): Promise<string> {
-  const result = done !== null && Object.hasOwn(AGENT_RESULTS, done) ? AGENT_RESULTS[done]! : null;
-  const listed = await listMyAgents({ token }, { ...personContext(env), grants: agentGrants(env) });
-  const body = !listed.ok
-    ? alert("error", "The agents you allowed could not be loaded just now. Your keys above are not affected. Please try again in a moment.")
-    : listed.value.agents.length === 0
-      ? `<p class="note">${icon("bot")}You have not allowed an agent yet.</p>`
-      : `<div class="list">\n${listed.value.agents.map((agent) => agentRow(agent, session)).join("\n")}\n</div>`;
-  return `
-<h2>Agents you allowed</h2>
-<p>An agent you allow can publish, read, change and take down your pages, until you revoke it or it goes unused for 30 days. A revoked agent can keep working for up to about a minute.</p>
-${result ? `${alert(result.error ? "error" : "ok", esc(result.text))}\n` : ""}${body}`;
-}
-
-async function keys(request: Request, session: Session, token: string, env: Env): Promise<Response> {
-  const done = new URL(request.url).searchParams.get("done");
-  const result = done !== null && Object.hasOwn(KEY_RESULTS, done) ? KEY_RESULTS[done]! : null;
-  const listed = await listMyKeys({ token }, personContext(env));
-  const mine = listed.ok ? listed.value : { keys: [], inUse: 0, max: 5 };
-  const full = mine.inUse >= mine.max;
-  const agents = await agentsSection(token, session, env, done);
-  const heading = "Keys and agents";
-  return html(
-    heading,
-    `${top(session, "keys")}
-<h1>${heading}</h1>
-<p>A key lets an agent publish pages as you. Make one for each agent, and revoke it when you stop using that agent. You may have ${mine.max} in use at once.</p>
-${result ? `${alert(result.error ? "error" : "ok", esc(result.text))}\n` : ""}${await wayNotices(token, session, env)}${
-      full ? `<p class="note">You have ${mine.max} keys in use, the most allowed. Revoke one to make another.</p>` : `<div class="panel">${makeForm(session)}</div>`
-    }
-<h2>Keys</h2>
-${mine.keys.length === 0 ? `<p class="note">${icon("key-round")}You have not made a key yet.</p>` : `<div class="list">\n${mine.keys.map((key) => keyRow(key, session)).join("\n")}\n</div>`}${agents}`,
-    200,
-    [],
-    SAME_ORIGIN_POSTS,
-    "medium",
-  );
 }
 
 /** The address of this service's MCP endpoint: the app's own origin, where /mcp answers for a personal key. */
@@ -356,7 +197,7 @@ function shownKey(name: string, key: string, session: Session, env: Env): Respon
   const address = mcpAddress(env);
   return html(
     "Your new key",
-    `${top(session, "keys")}
+    `${top(session)}
 <h1>Your new key</h1>
 ${alert("ok", `Key <strong>${esc(name)}</strong> is made. Copy it now: it is shown this once and cannot be shown again. Do not reload this page.`)}
 <pre>${esc(key)}</pre>
@@ -369,8 +210,8 @@ ${alert("ok", `Key <strong>${esc(name)}</strong> is made. Copy it now: it is sho
 <li>URL: <code>${esc(address)}</code></li>
 <li>Sign-in: choose <strong>API key</strong>, sent as <strong>Authorization: Bearer</strong>, and paste the key above.</li>
 </ol>
-<p>Then ask your agent to publish a page. It will appear in <a href="/pages">Your pages</a>.</p>
-<p><a class="button outline" href="/keys">Back to your keys</a></p>`,
+<p>Then ask your agent to publish a page. It will appear in <a href="/pages">Pages</a>.</p>
+<p><a class="button outline" href="/access">Back to Access</a></p>`,
     200,
     [],
     SAME_ORIGIN_POSTS,
@@ -390,22 +231,6 @@ export async function formOf(request: Request, env: Env): Promise<URLSearchParam
   return body === null || body.length > MAX_FORM_BYTES ? null : new URLSearchParams(body);
 }
 
-async function changePage(request: Request, env: Env, putBack: boolean): Promise<Response> {
-  const refused = () => html("Refused", "<h1>Refused</h1>\n<p>That request was not accepted. Nothing was changed.</p>", 403);
-  const form = await formOf(request, env);
-  const token = cookieOf(request, SESSION);
-  if (form === null || token === null) return refused();
-  const input = { token, csrf: form.get("csrf"), artifactId: form.get("artifactId"), takedownId: form.get("takedownId") };
-  const context = personContext(env);
-  const result = putBack ? await putBackMyPage(input, context) : await takeDownMyPage(input, context);
-  if (result.ok) return redirect(`/pages?done=${putBack ? "up" : "down"}`);
-  if (result.error.code === "unauthorized") return refused();
-  if (result.error.code === "not_found") return redirect("/pages?done=refused");
-  if (result.error.code === "taken_down_by_founder") return redirect("/pages?done=founder");
-  if (result.error.code === "conflict") return redirect("/pages?done=stale");
-  return redirect("/pages?done=refused");
-}
-
 export const refusedPage = () => html("Refused", "<h1>Refused</h1>\n<p>That request was not accepted. Nothing was changed.</p>", 403);
 
 async function makeKey(request: Request, env: Env): Promise<Response> {
@@ -417,32 +242,12 @@ async function makeKey(request: Request, env: Env): Promise<Response> {
   const made = await makeMyKey({ token, csrf: form.get("csrf"), name: form.get("name") }, context);
   if (!made.ok) {
     if (made.error.code === "unauthorized") return refusedPage();
-    if (made.error.code === "held") return redirect("/keys?done=held");
-    return redirect(made.error.code === "conflict" ? "/keys?done=full" : "/keys?done=name");
+    if (made.error.code === "held") return redirect("/access?done=held");
+    return redirect(made.error.code === "conflict" ? "/access?done=full" : "/access?done=name");
   }
   if (!session.ok) return refusedPage();
   // The key is in this body and nowhere else: not a redirect, not a cookie, not a log line. The page is no-store.
   return shownKey(String(form.get("name")), made.value.key, session.value, env);
-}
-
-async function revokeKey(request: Request, env: Env): Promise<Response> {
-  const form = await formOf(request, env);
-  const token = cookieOf(request, SESSION);
-  if (form === null || token === null) return refusedPage();
-  const result = await revokeMyKey({ token, csrf: form.get("csrf"), keyId: form.get("keyId") }, personContext(env));
-  if (result.ok) return redirect("/keys?done=revoked");
-  if (result.error.code === "unauthorized") return refusedPage();
-  return redirect("/keys?done=refused");
-}
-
-async function revokeAgent(request: Request, env: Env): Promise<Response> {
-  const form = await formOf(request, env);
-  const token = cookieOf(request, SESSION);
-  if (form === null || token === null) return refusedPage();
-  const result = await revokeMyAgent({ token, csrf: form.get("csrf"), agentId: form.get("agentId") }, { ...personContext(env), grants: agentGrants(env) });
-  if (result.ok) return redirect("/keys?done=agent-revoked");
-  if (result.error.code === "unauthorized") return refusedPage();
-  return redirect(result.error.code === "unavailable" ? "/keys?done=agent-failed" : "/keys?done=agent-refused");
 }
 
 export const notSetUp = () => html("Sign-in is not set up", "<h1>Sign-in is not set up</h1>\n<p>Sign-in is not set up on this service yet.</p>", 503);
@@ -663,7 +468,7 @@ async function authorize(request: Request, env: Env): Promise<Response> {
 ${whoAsks(details)}
 <p>It will publish pages as <strong>${esc(session.name)}</strong>. After you press Allow, access is sent to <strong>${esc(cut(details.redirectHost, 253))}</strong>.</p>
 ${loopback}<p>It can publish pages, and read, change and take down your pages. It can never see your keys, your sign-in or other people's pages.</p>
-<p class="note">You can stop it at any time under "Agents you allowed" on <a href="/keys">Keys</a>. An agent that goes unused for 30 days is stopped.</p>
+<p class="note">You can stop it at any time under "Agents you allowed" on <a href="/access">Access</a>. An agent that goes unused for 30 days is stopped.</p>
 <form method="post" action="/authorize">
 <input type="hidden" name="csrf" value="${esc(session.csrf)}"><input type="hidden" name="handle" value="${esc(consent.handle)}">
 <p class="actions"><button type="submit" name="decision" value="approve">Allow</button> <button type="submit" name="decision" value="deny" class="outline">Deny</button></p>
@@ -725,7 +530,7 @@ async function decide(request: Request, env: Env): Promise<Response> {
     if (!may.value.allowed) {
       return may.value.reason === "limit"
         ? authorizeError(
-            "You already allow 10 agents, the most at once. Revoke one under \"Agents you allowed\" on Keys, then try again. An agent that was allowed a moment ago and never finished connecting can count for up to 10 minutes.",
+            "You already allow 10 agents, the most at once. Revoke one under \"Agents you allowed\" on Access, then try again. An agent that was allowed a moment ago and never finished connecting can count for up to 10 minutes.",
             409,
             cookies,
           )
@@ -763,37 +568,11 @@ export async function handleApp(request: Request, env: Env): Promise<Response> {
     const auth = /^GET \/auth\/([a-z]+)(\/callback)?$/.exec(route);
     const provider = auth ? providerFor(auth[1]!) : undefined;
     if (auth && provider) return auth[2] ? await finishSignIn(request, env, provider) : await startSignIn(request, env, provider);
-    if (route === "GET /pages") {
-      const session = await sessionOf(request, env);
-      return session ? await pages(request, session, cookieOf(request, SESSION)!, env) : redirect("/");
-    }
-    if (route === "GET /keys") {
-      const session = await sessionOf(request, env);
-      return session ? await keys(request, session, cookieOf(request, SESSION)!, env) : redirect("/");
-    }
-    if (route === "GET /account") {
-      const session = await sessionOf(request, env);
-      return session ? await account(request, session, cookieOf(request, SESSION)!, env) : redirect("/");
-    }
     const adding = /^POST \/account\/add\/([a-z]+)$/.exec(route);
     if (adding && providerFor(adding[1]!)) return await startAdd(request, env, providerFor(adding[1]!)!);
-    if (route === "POST /account/remove") return await removeRequest(request, env);
-    if (route === "POST /account/matching") return await matchingRequest(request, env);
-    if (route === "POST /account/dismiss") return await dismissRequest(request, env);
-    // R-0017: the display name.
-    if (route === "POST /account/profile/name") return await profileNameRequest(request, env);
-    // R-0017, T-0102: the picture.
-    const picturing = /^POST \/account\/profile\/picture\/from\/([a-z]+)$/.exec(route);
-    if (picturing) return await profilePictureFromRequest(request, env, picturing[1]!);
-    if (route === "POST /account/profile/picture/remove") return await profilePictureRemoveRequest(request, env);
     const picture = /^GET \/account\/picture\/([0-9a-z]{1,64})$/.exec(route);
     if (picture) return await pictureRequest(request, env, picture[1]!);
     if (route === "POST /keys") return await makeKey(request, env);
-    if (route === "POST /keys/revoke") return await revokeKey(request, env);
-    // R-0011: revoking an allowed agent.
-    if (route === "POST /keys/agents/revoke") return await revokeAgent(request, env);
-    if (route === "POST /pages/take-down") return await changePage(request, env, false);
-    if (route === "POST /pages/put-back") return await changePage(request, env, true);
     if (route === "POST /auth/sign-out") return await signOutRequest(request, env);
     if (route === "POST /auth/join") return await joinAnswer(request, env);
     // R-0011: the Allow page.

@@ -114,7 +114,7 @@ const grantIds = async (accountId: string) => (await agentGrants(env).listGrants
 describe("the shell of Access and Account", () => {
   it("is served to a session under the shell policy, sends no session home, and answers no other method or address", async () => {
     const a = await person();
-    for (const path of ["/next/access", "/next/account", "/next/pages"]) {
+    for (const path of ["/access", "/account", "/pages"]) {
       const out = await app(path, { token: a.token });
       expect(out.status, path).toBe(200);
       expect(out.headers.get("content-security-policy"), path).toMatch(SHELL);
@@ -124,10 +124,10 @@ describe("the shell of Access and Account", () => {
       expect([anon.status, anon.headers.get("location")], path).toEqual([303, "/"]);
       expect((await app(path, { token: a.token, method: "POST", headers: { Origin: APP, "Content-Type": "application/json" }, body: "{}" })).status).toBe(404);
     }
-    for (const path of ["/next/keys", "/next/access/", "/next/account/x"]) expect((await app(path, { token: a.token })).status, path).toBe(404);
-    // The old pages are as they were.
+    for (const path of ["/access/", "/account/x", "/pages/x", "/access/keys"]) expect((await app(path, { token: a.token })).status, path).toBe(404);
+    // The old address of Keys redirects (app-react.test.ts); the shown-once page and the step that adds a way keep the old policy.
     const OLD = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
-    for (const path of ["/keys", "/account", "/pages"]) expect((await app(path, { token: a.token })).headers.get("content-security-policy"), path).toBe(OLD);
+    expect((await app("/keys", { token: a.token })).headers.get("content-security-policy")).toBe(OLD);
   });
 });
 

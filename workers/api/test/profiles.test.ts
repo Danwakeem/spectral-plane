@@ -1,6 +1,7 @@
 // A display name on your account, shown on comments (T-0100, R-0017 task 1): the "Your profile" card, the name rules, who may set
 // the name, `author` on list_comments and `name` on whoami. A person's session is made with the
-// core's own sign-in; the Account page is driven over HTTP as a browser does it.
+// core's own sign-in; the Account screen's name field is driven over `/_api/account/name`, the route the React screen calls (T-0113; the
+// card, the top bar and the escaping of a name are the screen's, drawn as text by React: browser test, profiles).
 import { addComment, setDisplayName, signIn as coreSignIn } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
@@ -11,7 +12,7 @@ const APP = "https://app.speck.page";
 const FOUNDER = "founder-test-key";
 /** `author.key` (T-0102): 32 hex characters, the same person's key on one page. */
 const KEY = expect.stringMatching(/^[0-9a-f]{32}$/);
-const SECURITY = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+const JSON_POLICY = "default-src 'none'; frame-ancestors 'none'";
 
 beforeAll(migrate);
 beforeEach(async () => {
@@ -37,18 +38,23 @@ async function app(path: string, jar: Jar, init: RequestInit = {}): Promise<Resp
   const request = new Request(APP + path, { redirect: "manual", ...init });
   if (jar.size) request.headers.set("Cookie", [...jar].map(([k, v]) => `${k}=${v}`).join("; "));
   const response = await worker.fetch(request as never, env);
-  expect(response.headers.get("content-security-policy"), path).toBe(SECURITY);
+  expect(response.headers.get("content-security-policy"), path).toBe(JSON_POLICY);
   return response;
 }
-const csrfOf = async (jar: Jar) => /name="csrf" value="([0-9a-f]{64})"/.exec(await (await app("/pages", jar)).text())![1]!;
-const saveName = async (jar: Jar, name: string) =>
-  app("/account/profile/name", jar, {
+const csrfOf = async (jar: Jar) => ((await (await app("/_api/session", jar)).json()) as { csrf: string }).csrf;
+/** The name field's Save: `status` is the route's, and `text()` is the core's words when it refused (the screen shows them after "Nothing was saved"). */
+const saveName = async (jar: Jar, name: string) => {
+  const response = await app("/_api/account/name", jar, {
     method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: APP },
-    body: new URLSearchParams({ csrf: await csrfOf(jar), name }).toString(),
+    headers: { "Content-Type": "application/json", Origin: APP },
+    body: JSON.stringify({ csrf: await csrfOf(jar), name }),
   });
+  const body = (await response.json()) as { name?: string | null; error?: { message?: string } };
+  return { status: response.status, name: body.name, text: async () => body.error?.message ?? "" };
+};
+const sessionName = async (jar: Jar) => ((await (await app("/_api/session", jar)).json()) as { name: string }).name;
+const account = async (jar: Jar) => (await (await app("/_api/account", jar)).json()) as { displayName: string | null; signInName: string };
 const stored = async (accountId: string) => (await env.DB.prepare("SELECT display_name AS name, profile_updated_at AS at FROM accounts WHERE id = ?").bind(accountId).first<{ name: string | null; at: string | null }>())!;
-const topBar = (html: string) => /Signed in as <strong>([^<]*)<\/strong>/.exec(html)?.[1];
 
 interface Person { accountId: string; token: string; jar: Jar; key: string }
 let counter = 100;
@@ -77,45 +83,42 @@ const hList = async (id: string, key: string) => (await call(`/v1/artifacts/${id
 const mList = async (id: string, key: string) => (await tool("list_comments", { artifactId: id, include: "all" }, key)).structuredContent;
 
 describe("the Your profile card and saving a name", () => {
-  it("saves a name, shows it in the top bar and on the card, and clearing it returns to the sign-in name", async () => {
+  it("saves a name, which the top bar and the card get, and clearing it returns to the sign-in name", async () => {
     const p = await person("octo-cat");
-    let page = await (await app("/account", p.jar)).text();
-    expect(page).toContain("<h2>Your profile</h2>");
-    // Unset: the field holds the provider's name as a suggestion, and nothing is stored.
-    expect(page).toContain('name="name" value="octo-cat"');
-    expect(topBar(page)).toBe("octo-cat");
+    // Unset: the card's field holds the provider's name as a suggestion, and nothing is stored.
+    expect(await account(p.jar)).toMatchObject({ displayName: null, signInName: "octo-cat" });
+    expect(await sessionName(p.jar)).toBe("octo-cat");
     expect((await stored(p.accountId)).name).toBeNull();
 
     const saved = await saveName(p.jar, "  Dana   Whit  ");
-    expect(saved.status).toBe(303);
-    expect(saved.headers.get("location")).toBe("/account?done=name-saved");
+    expect(saved.status).toBe(200);
+    expect(saved.name).toBe("Dana Whit");
     expect(await stored(p.accountId)).toMatchObject({ name: "Dana Whit" });
     expect((await stored(p.accountId)).at).not.toBeNull();
-    page = await (await app("/account?done=name-saved", p.jar)).text();
-    expect(topBar(page)).toBe("Dana Whit");
-    expect(page).toContain('name="name" value="Dana Whit"');
-    expect(topBar(await (await app("/pages", p.jar)).text())).toBe("Dana Whit");
+    expect(await account(p.jar)).toMatchObject({ displayName: "Dana Whit", signInName: "octo-cat" });
+    expect(await sessionName(p.jar)).toBe("Dana Whit");
 
-    expect((await saveName(p.jar, "   ")).headers.get("location")).toBe("/account?done=name-cleared");
+    const cleared = await saveName(p.jar, "   ");
+    expect([cleared.status, cleared.name]).toEqual([200, null]);
     expect((await stored(p.accountId)).name).toBeNull();
-    page = await (await app("/account", p.jar)).text();
-    expect(topBar(page)).toBe("octo-cat");
-    expect(page).toContain('name="name" value="octo-cat"');
+    expect(await account(p.jar)).toMatchObject({ displayName: null, signInName: "octo-cat" });
+    expect(await sessionName(p.jar)).toBe("octo-cat");
   });
 
-  it("shows a hostile name as text, in the top bar and on the card", async () => {
+  it("holds a hostile name as the text it is, and keeps it out of the shell", async () => {
     const p = await person();
     const hostile = `<script>alert(1)</script> "x" & 'y'`;
-    expect((await saveName(p.jar, hostile)).status).toBe(303);
-    const page = await (await app("/account", p.jar)).text();
-    expect(page).not.toContain("<script>");
-    expect(topBar(page)).toBe("&lt;script&gt;alert(1)&lt;/script&gt; &quot;x&quot; &amp; &#39;y&#39;");
-    expect(page).toContain('value="&lt;script&gt;alert(1)&lt;/script&gt; &quot;x&quot; &amp; &#39;y&#39;"');
+    expect((await saveName(p.jar, hostile)).status).toBe(200);
+    expect(await sessionName(p.jar)).toBe(hostile);
+    expect((await account(p.jar)).displayName).toBe(hostile);
+    const shell = await (await worker.fetch(new Request(`${APP}/account`, { headers: { Cookie: `__Host-session=${p.token}` } }) as never, env)).text();
+    expect(shell).not.toContain("alert(1)");
+    expect(shell).not.toContain("<script>alert");
   });
 
   it("refuses each refused character, a reserved name in any case and spacing, and 51 characters, with words, saving nothing", async () => {
     const p = await person();
-    expect((await saveName(p.jar, "Dana")).status).toBe(303);
+    expect((await saveName(p.jar, "Dana")).status).toBe(200);
     const code = (n: number) => String.fromCodePoint(n);
     const refusedCharacters: Array<[string, string]> = [
       ["tab", "A\tB"], ["newline", "A\nB"], ["NUL", `A${code(0)}B`], ["DEL", `A${code(0x7f)}B`], ["C1", `A${code(0x85)}B`],
@@ -127,7 +130,7 @@ describe("the Your profile card and saving a name", () => {
       const r = await saveName(p.jar, name);
       const text = await r.text();
       expect(r.status, what).toBe(400);
-      expect(text, what).toMatch(/Nothing was saved: the name has a character that is not (allowed|valid)/);
+      expect(text, what).toMatch(/the name has a character that is not (allowed|valid)/);
       expect(text, what).toMatch(/U\+[0-9A-F]{4}, an? /);
       expect((await stored(p.accountId)).name, what).toBe("Dana");
     }
@@ -143,28 +146,26 @@ describe("the Your profile card and saving a name", () => {
     const long = await saveName(p.jar, "a".repeat(51));
     expect(long.status).toBe(400);
     expect(await long.text()).toContain("the name is 51 characters, and the most is 50");
-    expect((await saveName(p.jar, "a".repeat(50))).status).toBe(303);
+    expect((await saveName(p.jar, "a".repeat(50))).status).toBe(200);
     // 50 code points of an emoji is 100 UTF-16 units: counted as characters.
-    expect((await saveName(p.jar, "😀".repeat(50))).status).toBe(303);
+    expect((await saveName(p.jar, "😀".repeat(50))).status).toBe(200);
     expect((await saveName(p.jar, "😀".repeat(51))).status).toBe(400);
-    // The refused page keeps what was typed, escaped, so it can be corrected.
-    const again = await (await saveName(p.jar, "<b>A\tB")).text();
-    expect(again).toContain("value=\"&lt;b&gt;A\tB\"");
+    // What was typed stays in the field after a refusal, so it can be corrected: the field is the screen's (browser test, profiles).
     // Not unique, and a name that merely contains a reserved word is fine.
     const other = await person("someone");
-    expect((await saveName(other.jar, "a".repeat(50))).status).toBe(303);
-    expect((await saveName(other.jar, "Claude Fan")).status).toBe(303);
+    expect((await saveName(other.jar, "a".repeat(50))).status).toBe(200);
+    expect((await saveName(other.jar, "Claude Fan")).status).toBe(200);
   });
 
-  it("checks the session, the form token and the Origin like the page's other forms", async () => {
+  it("checks the session, the form token and the Origin like the screen's other changes", async () => {
     const p = await person();
-    const body = (csrf: string) => new URLSearchParams({ csrf, name: "Dana" }).toString();
-    const type = { "Content-Type": "application/x-www-form-urlencoded" };
+    const body = (csrf: string) => JSON.stringify({ csrf, name: "Dana" });
+    const type = { "Content-Type": "application/json" };
     const csrf = await csrfOf(p.jar);
-    expect((await app("/account/profile/name", p.jar, { method: "POST", headers: { ...type, Origin: APP }, body: body("0".repeat(64)) })).status).toBe(403);
-    expect((await app("/account/profile/name", p.jar, { method: "POST", headers: type, body: body(csrf) })).status).toBe(403);
-    expect((await app("/account/profile/name", p.jar, { method: "POST", headers: { ...type, Origin: "https://evil.example" }, body: body(csrf) })).status).toBe(403);
-    expect((await app("/account/profile/name", new Map(), { method: "POST", headers: { ...type, Origin: APP }, body: body(csrf) })).status).toBe(403);
+    expect((await app("/_api/account/name", p.jar, { method: "POST", headers: { ...type, Origin: APP }, body: body("0".repeat(64)) })).status).toBe(403);
+    expect((await app("/_api/account/name", p.jar, { method: "POST", headers: type, body: body(csrf) })).status).toBe(403);
+    expect((await app("/_api/account/name", p.jar, { method: "POST", headers: { ...type, Origin: "https://evil.example" }, body: body(csrf) })).status).toBe(403);
+    expect((await app("/_api/account/name", new Map(), { method: "POST", headers: { ...type, Origin: APP }, body: body(csrf) })).status).toBe(401);
     expect((await stored(p.accountId)).name).toBeNull();
   });
 });
@@ -175,10 +176,10 @@ describe("only the person sets the name", () => {
     // A key is not a session: the form route needs the cookie, the form token and the Origin, and a bearer key carries none.
     for (const extra of [{ Origin: APP }, {} as Record<string, string>]) {
       const r = await worker.fetch(
-        new Request(`${APP}/account/profile/name`, {
+        new Request(`${APP}/_api/account/name`, {
           method: "POST",
-          headers: { ...headers(p.key), "Content-Type": "application/x-www-form-urlencoded", ...extra },
-          body: new URLSearchParams({ csrf: "0".repeat(64), name: "Hacked" }).toString(),
+          headers: { ...headers(p.key), "Content-Type": "application/json", ...extra },
+          body: JSON.stringify({ csrf: "0".repeat(64), name: "Hacked" }),
         }) as never,
         env,
       );
@@ -225,7 +226,7 @@ describe("author on list_comments, and name on whoami", () => {
     expect(before["from Claude"].author).toEqual({ kind: "agent", name: "Claude", for: null });
     expect(before["from the key"].author).toEqual({ kind: "agent", name: "laptop", for: null });
 
-    expect((await saveName(p.jar, "Dana Whit")).status).toBe(303);
+    expect((await saveName(p.jar, "Dana Whit")).status).toBe(200);
     const http = await hList(id, p.key);
     const mcp = await mList(id, p.key);
     expect(mcp).toEqual(http);
@@ -236,13 +237,13 @@ describe("author on list_comments, and name on whoami", () => {
     // `label`, `via` and `viaName` stay as they were.
     expect(after["from Claude"]).toMatchObject({ label: `user:${p.accountId}`, via: "oauth", viaName: "Claude" });
     // A rename shows on old comments at once, and clearing it takes the name away again.
-    expect((await saveName(p.jar, "Dana W.")).status).toBe(303);
+    expect((await saveName(p.jar, "Dana W.")).status).toBe(200);
     expect(byText(await hList(id, p.key))["from the person"].author).toEqual({ kind: "person", name: "Dana W.", key: KEY });
-    expect((await saveName(p.jar, "")).status).toBe(303);
+    expect((await saveName(p.jar, "")).status).toBe(200);
     expect(byText(await hList(id, p.key))["from the person"].author).toEqual({ kind: "person", name: null, key: KEY });
 
     // Never an address, a provider, a subject or an id other than the caller's own account.
-    expect((await saveName(p.jar, "Dana Whit")).status).toBe(303);
+    expect((await saveName(p.jar, "Dana Whit")).status).toBe(200);
     const text = JSON.stringify(await hList(id, p.key));
     expect(text).not.toMatch(/github|google|email|subject|octo-cat|@/i);
     for (const author of text.matchAll(/"author":\{[^}]*\}/g)) expect(author[0]).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/);
@@ -262,7 +263,7 @@ describe("author on list_comments, and name on whoami", () => {
       mcp: (await tool("whoami", {}, key)).structuredContent,
     });
     expect(await who(p.key)).toEqual({ http: { label: `user:${p.accountId}`, via: "account-key", name: null }, mcp: { label: `user:${p.accountId}`, via: "account-key", name: null } });
-    expect((await saveName(p.jar, "Dana Whit")).status).toBe(303);
+    expect((await saveName(p.jar, "Dana Whit")).status).toBe(200);
     const named = await who(p.key);
     expect(named.http).toEqual({ label: `user:${p.accountId}`, via: "account-key", name: "Dana Whit" });
     expect(named.mcp).toEqual(named.http);

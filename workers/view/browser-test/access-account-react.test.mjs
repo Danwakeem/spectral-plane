@@ -76,7 +76,7 @@ beforeAll(async () => {
   context = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: "light" });
   await context.addInitScript(watchPolicy);
   context.on("response", async (r) => {
-    if (r.url().startsWith(`${stack.app}/_api/`) || r.url().startsWith(`${stack.app}/next/`)) bodies.push(await r.text().catch(() => ""));
+    if (r.url().startsWith(`${stack.app}/_api/`) || r.url().startsWith(`${stack.app}/pages`) || r.url().startsWith(`${stack.app}/access`) || r.url().startsWith(`${stack.app}/account`)) bodies.push(await r.text().catch(() => ""));
   });
   page = await context.newPage();
   watch(page);
@@ -126,16 +126,16 @@ let accountId, key, secondKey;
 describe("Access", () => {
   it("opens from the top bar, says the lists are empty, and sends a visitor with no session home", async () => {
     const anon = await context.newPage();
-    await anon.goto(`${stack.app}/next/access`);
+    await anon.goto(`${stack.app}/access`);
     expect(anon.url()).toBe(`${stack.app}/`);
     await anon.close();
     await signIn();
     [{ id: accountId }] = await stack.query("SELECT id FROM accounts WHERE github_id = ?", who.id);
-    await page.goto(`${stack.app}/next/pages`);
+    await page.goto(`${stack.app}/pages`);
     const nav = page.getByRole("navigation", { name: "Main" });
-    expect(await nav.getByRole("link", { name: "Access" }).getAttribute("href")).toBe("/next/access");
+    expect(await nav.getByRole("link", { name: "Access" }).getAttribute("href")).toBe("/access");
     await nav.getByRole("link", { name: "Access" }).click();
-    await page.waitForURL(`${stack.app}/next/access`);
+    await page.waitForURL(`${stack.app}/access`);
     await see(page.getByRole("heading", { name: "Access", exact: true }));
     await see(page.getByText("You have not made a key yet."));
     await see(page.getByText("You have not allowed an agent yet."));
@@ -154,7 +154,7 @@ describe("Access", () => {
     expect(await keyStatus(key)).toBe(201);
     await noViolations("the shown-once page");
     // Back in the app: the key is listed by name, never by value.
-    await page.goto(`${stack.app}/next/access`);
+    await page.goto(`${stack.app}/access`);
     await see(row("laptop").getByText("In use"));
     expect(await page.textContent("body")).not.toContain(key);
     await shot("access-desktop-light");
@@ -179,13 +179,13 @@ describe("Access", () => {
 
   it("stops offering Make a key at five keys in use, and counts no revoked key", async () => {
     for (const name of ["one", "two", "three", "four", "five"]) {
-      await page.goto(`${stack.app}/next/access`);
+      await page.goto(`${stack.app}/access`);
       await page.getByLabel("Name").fill(name);
       await page.getByRole("button", { name: "Make a key" }).click();
       await see(page.getByRole("heading", { name: "Your new key" }));
       if (name === "one") secondKey = (await page.locator("pre").first().textContent()).trim();
     }
-    await page.goto(`${stack.app}/next/access`);
+    await page.goto(`${stack.app}/access`);
     await see(page.getByText("You have 5 keys in use, the most allowed."));
     await count(page.getByRole("button", { name: "Make a key" }), 0);
     await row("one").getByRole("button", { name: "Revoke" }).click();
@@ -207,7 +207,7 @@ describe("Access", () => {
       })).status;
     const first = await allowed("Claude on my phone");
     const second = await allowed("<b>Other</b> agent");
-    await page.goto(`${stack.app}/next/access`);
+    await page.goto(`${stack.app}/access`);
     await see(row("Claude on my phone").getByText("Allowed", { exact: true }));
     await see(row("<b>Other</b> agent"));
     expect(await page.locator("main b").count()).toBe(0);
@@ -238,11 +238,11 @@ describe("Access", () => {
 
 describe("Account", () => {
   it("opens from the avatar menu and shows the profile, the way to sign in and no Remove for the only one", async () => {
-    await page.goto(`${stack.app}/next/pages`);
+    await page.goto(`${stack.app}/pages`);
     await page.getByRole("button", { name: "Account menu" }).click();
-    expect(await page.getByRole("menuitem", { name: "Account" }).getAttribute("href")).toBe("/next/account");
+    expect(await page.getByRole("menuitem", { name: "Account" }).getAttribute("href")).toBe("/account");
     await page.getByRole("menuitem", { name: "Account" }).click();
-    await page.waitForURL(`${stack.app}/next/account`);
+    await page.waitForURL(`${stack.app}/account`);
     await see(page.getByRole("heading", { name: "Account", exact: true }));
     await see(page.getByText("Your profile"));
     await see(row("GitHub").getByText("Made this account"));
@@ -297,7 +297,7 @@ describe("Account", () => {
     await page.waitForURL(new RegExp(`^http://127\\.0\\.0\\.1:${google.address().port}/o/oauth2/v2/auth`));
     // The way as a finished sign-in would leave it.
     await stack.query("INSERT INTO identities (provider, subject, account_id, display_name, created_at, added_how) VALUES ('google', 'g-1', ?, 'Googler', '2026-12-01T00:00:00.000Z', 'link')", accountId);
-    await page.goto(`${stack.app}/next/account`);
+    await page.goto(`${stack.app}/account`);
     await see(row("Google").getByText("Added by you"));
     await see(page.getByText("Called Googler when you last signed in with it."));
     await shot("account-ways");
@@ -338,18 +338,18 @@ describe("Account", () => {
     const [{ id }] = await stack.query("SELECT id FROM accounts WHERE github_id = ?", who.id);
     await stack.query("INSERT INTO identities (provider, subject, account_id, display_name, created_at, added_how) VALUES ('google', 'g-2', ?, 'Googler', '2026-12-01T00:00:00.000Z', 'link')", id);
     who = mine;
-    await p.goto(`${stack.app}/next/account`);
+    await p.goto(`${stack.app}/account`);
     await row2(p, "GitHub").getByRole("button", { name: "Remove" }).click();
     await p.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
     await p.waitForURL(/\/\?signin=way-removed/);
     // The session is gone: the screen no longer opens.
-    await p.goto(`${stack.app}/next/account`);
+    await p.goto(`${stack.app}/account`);
     expect(p.url()).toBe(`${stack.app}/`);
     await apart.close();
   });
 
   it("signs out from the Account screen with the plain form", async () => {
-    await page.goto(`${stack.app}/next/account`);
+    await page.goto(`${stack.app}/account`);
     await page.getByRole("button", { name: "Sign out" }).last().click();
     await page.waitForURL(`${stack.app}/`);
     await signIn();
@@ -364,12 +364,12 @@ describe("search on Pages", () => {
     await publishAs(token, "Lisbon in four days");
     await publishAs(token, "Garden notes");
     // (Two more pages are there from the key probes above: the totals count them.)
-    await page.goto(`${stack.app}/next/pages`);
+    await page.goto(`${stack.app}/pages`);
         await see(page.getByRole("tab", { name: /Published 5/ }));
     const search = page.getByRole("searchbox", { name: "Search your pages by title" });
     await search.fill("GARDEN");
     await search.press("Enter");
-    await page.waitForURL(`${stack.app}/next/pages?q=GARDEN`);
+    await page.waitForURL(`${stack.app}/pages?q=GARDEN`);
     await see(page.getByRole("tab", { name: /Published 2/ }));
     await count(page.locator('[data-slot="card"] h3'), 2);
     await see(page.getByRole("heading", { name: "Garden notes" }));
@@ -390,7 +390,7 @@ describe("search on Pages", () => {
     await see(page.getByText("No pages match your search"));
     await see(page.getByRole("tab", { name: /Published 0/ }));
     await page.getByRole("link", { name: "Clear search" }).click();
-    await page.waitForURL(`${stack.app}/next/pages`);
+    await page.waitForURL(`${stack.app}/pages`);
     await see(page.getByRole("tab", { name: /Published 5/ }));
     expect(await search.inputValue()).toBe("");
     await page.goBack();
@@ -445,7 +445,7 @@ describe("a phone", () => {
     watch(p);
     p.setDefaultTimeout(8_000);
     await signIn(stack, p);
-    await p.goto(`${stack.app}/next/pages`);
+    await p.goto(`${stack.app}/pages`);
     await see(p.getByRole("heading", { name: "Pages", exact: true }));
     const go = async (name, heading) => {
       await p.getByRole("button", { name: "Open menu" }).click();
@@ -463,15 +463,15 @@ describe("a phone", () => {
     };
     await tall("pages and search");
     await go("Access", "Access");
-    await p.waitForURL(`${stack.app}/next/access`);
+    await p.waitForURL(`${stack.app}/access`);
     await tall("access");
     await shot("access-phone", p);
     await go("Account", "Account");
-    await p.waitForURL(`${stack.app}/next/account`);
+    await p.waitForURL(`${stack.app}/account`);
     await tall("account");
     await shot("account-phone", p);
     await go("Pages", "Pages");
-    await p.waitForURL(`${stack.app}/next/pages`);
+    await p.waitForURL(`${stack.app}/pages`);
     await noViolations("phone", p);
     await phone.close();
   });
@@ -479,7 +479,7 @@ describe("a phone", () => {
 
 describe("both themes and modes", () => {
   it("draw Access and Account in Arcade and in dark with no policy violation", async () => {
-    await page.goto(`${stack.app}/next/access`);
+    await page.goto(`${stack.app}/access`);
     await see(page.getByRole("heading", { name: "Access", exact: true }));
     await page.getByRole("button", { name: "Appearance" }).click();
     await page.getByRole("menuitemradio", { name: "Arcade" }).click();
@@ -487,7 +487,7 @@ describe("both themes and modes", () => {
     await page.emulateMedia({ colorScheme: "dark" });
     await page.getByRole("button", { name: "Appearance" }).click().catch(() => {});
     await page.keyboard.press("Escape");
-    await page.goto(`${stack.app}/next/account`);
+    await page.goto(`${stack.app}/account`);
     await see(page.getByRole("heading", { name: "Account", exact: true }));
     await shot("account-desktop-dark-arcade");
     await noViolations("themes");

@@ -1,4 +1,4 @@
-// T-0110: the picture on a card of /next/pages, in Chromium against both Workers under local 'npm run dev'. The API's `browser` binding is a
+// T-0110: the picture on a card of /pages, in Chromium against both Workers under local 'npm run dev'. The API's `browser` binding is a
 // stand-in (test/fixtures/screenshots-api-entry.mjs): the first call answers a real JPEG, every later one 429, as Browser Run does past its
 // daily allowance. A person signs in, publishes through the API, and sees: the screenshot on the card of the first page, the placeholder on
 // the card of a page whose screenshot was refused, the page's own picture when it named one; and no Content-Security-Policy violation.
@@ -103,7 +103,7 @@ describe("the picture on a card", () => {
     first = await publishAs(key, "Harbour at dawn");
     // The screenshot is taken after the answer: wait for the value that says it is there.
     await expect.poll(() => column("SELECT screenshot_key FROM versions WHERE artifact_id = ?", first.artifactId), { timeout: 20_000 }).toEqual([`screenshots/${first.artifactId}/1.jpg`]);
-    await page.goto(`${stack.app}/next/pages`);
+    await page.goto(`${stack.app}/pages`);
     await see(card("Harbour"));
     await expect.poll(() => decoded("Harbour").then((d) => d.width), { timeout: 8_000 }).toBe(1200);
     const shown = await decoded("Harbour");

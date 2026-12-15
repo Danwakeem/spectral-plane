@@ -1,6 +1,9 @@
 // "My pages" on the app: a signed-in person lists, opens, takes down and puts back their pages (T-0064, R-0010 §6.3).
 // One group of tests per line of the task's threat model. A session is made with the core's own sign-in (GitHub is
 // not involved: sign-in.test.ts covers that); pages are published over HTTP with the keys of the accounts.
+// T-0113: the screen is the React app's, so this file talks to what it calls, `/_api/pages` and its two changes (app-react.test.ts has
+// the adapter's own groups: policy, shape, no cookie, no CORS). Each case that was written against the server-rendered list and its
+// forms keeps its assertion; `takeDown` and `putBack` answer in the old forms' words (`/pages?done=…`) so that the cases read as before.
 import { readSession, sha256Hex, signIn, viewArtifact } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
@@ -57,29 +60,51 @@ async function publish(title: string, key: string) {
   return { artifactId: body.artifactId, link: linkIdOf(body.viewUrl), viewUrl: body.viewUrl };
 }
 
-const SECURITY = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+const JSON_POLICY = "default-src 'none'; frame-ancestors 'none'";
+/** A request to the app's host, straight to the Worker. */
 async function app(path: string, init: RequestInit & { token?: string | null } = {}) {
   const { token, ...rest } = init;
   const request = new Request(APP + path, { redirect: "manual", ...rest });
   if (token) request.headers.set("Cookie", `__Host-session=${token}`);
-  const response = await worker.fetch(request as never, env);
-  expect(response.headers.get("content-security-policy"), path).toBe(SECURITY);
-  expect(response.headers.get("cache-control"), path).toBe("no-store");
-  return response;
+  return await worker.fetch(request as never, env);
 }
-const form = (path: string, p: { token: string | null; csrf?: string | null; origin?: string | null; fields?: Record<string, string>; type?: string }) =>
-  app(path, {
+interface Said { status: number; location: string | null; body: any }
+/** A change over the JSON route. `location` is the old form's redirect for the outcome the route answered (null where the form refused outright). */
+async function change(path: string, p: { token: string | null; csrf?: unknown; origin?: string | null; fields?: Record<string, unknown>; type?: string; raw?: string; ok: "down" | "up" }): Promise<Said> {
+  const response = await app(path, {
     method: "POST",
     token: p.token,
-    headers: { "Content-Type": p.type ?? "application/x-www-form-urlencoded", ...(p.origin === null ? {} : { Origin: p.origin ?? APP }) },
-    body: new URLSearchParams({ ...(p.csrf === null ? {} : { csrf: p.csrf ?? "" }), ...p.fields }).toString(),
+    headers: { "Content-Type": p.type ?? "application/json", ...(p.origin === null ? {} : { Origin: p.origin ?? APP }) },
+    body: p.raw ?? JSON.stringify({ ...(p.csrf === null || p.csrf === undefined ? {} : { csrf: p.csrf }), ...p.fields }),
   });
-const takeDown = (p: { token: string; csrf: string }, artifactId: string, over: Partial<Parameters<typeof form>[1]> = {}) =>
-  form("/pages/take-down", { token: p.token, csrf: p.csrf, fields: { artifactId }, ...over });
-const putBack = (p: { token: string; csrf: string }, artifactId: string, takedownId: string, over: Partial<Parameters<typeof form>[1]> = {}) =>
-  form("/pages/put-back", { token: p.token, csrf: p.csrf, fields: { artifactId, takedownId }, ...over });
-const listing = async (p: { token: string }, query = "") => (await app(`/pages${query}`, { token: p.token })).text();
-const titlesIn = (html: string) => [...html.matchAll(/<h2>(.*?)<\/h2>/g)].map((m) => m[1]);
+  expect(response.headers.get("content-security-policy"), path).toBe(JSON_POLICY);
+  expect(response.headers.get("cache-control"), path).toBe("no-store");
+  const body: any = await response.json();
+  const code = body?.error?.code;
+  const location =
+    response.status === 200
+      ? `/pages?done=${p.ok}`
+      : response.status === 404 || response.status === 400
+        ? "/pages?done=refused"
+        : response.status === 409
+          ? code === "taken_down_by_founder" ? "/pages?done=founder" : "/pages?done=stale"
+          : null;
+  return { status: response.status, location, body };
+}
+type Over = Partial<{ token: string | null; csrf: unknown; origin: string | null; type: string; fields: Record<string, unknown>; raw: string }>;
+const takeDown = (p: { token: string; csrf: string }, artifactId: string | undefined, over: Over = {}) =>
+  change("/_api/pages/take-down", { token: p.token, csrf: p.csrf, fields: { artifactId }, ok: "down", ...over });
+const putBack = (p: { token: string; csrf: string }, artifactId: string, takedownId: string | number, over: Over = {}) =>
+  change("/_api/pages/put-back", { token: p.token, csrf: p.csrf, fields: { artifactId, takedownId }, ok: "up", ...over });
+interface Listed { status: number; pages: any[]; next: string | null; text: string }
+const listing = async (p: { token: string | null }, query = ""): Promise<Listed> => {
+  const r = await app(`/_api/pages${query}`, { token: p.token });
+  const text = await r.text();
+  const body = JSON.parse(text);
+  return { status: r.status, pages: body.pages ?? [], next: body.next ?? null, text };
+};
+const titlesIn = (l: Listed) => l.pages.map((x: any) => x.title);
+const byId = (l: Listed, id: string) => l.pages.find((x: any) => x.id === id);
 const stateOf = async (artifactId: string) =>
   (await env.DB.prepare("SELECT EXISTS (SELECT 1 FROM links WHERE artifact_id = ? AND revoked_at IS NULL) AS live").bind(artifactId).first<{ live: number }>())!.live === 1;
 const latestTakedown = async (artifactId: string) =>
@@ -88,28 +113,28 @@ const latestTakedown = async (artifactId: string) =>
 describe("the list", () => {
   it("shows an empty sentence, then the person's pages newest first with title, dates, versions and state", async () => {
     const a = await person();
-    expect(await listing(a)).toContain("Connect an agent to publish your first page");
+    expect(await listing(a)).toMatchObject({ status: 200, pages: [], next: null });
     const first = await publish("first page", a.key);
     const second = await publish("second page", a.key);
     expect((await post(`/v1/artifacts/${second.artifactId}/versions`, { baseVersion: 1, ...page("second page v2") }, a.key)).status).toBe(201);
-    const html = await listing(a);
-    expect(titlesIn(html)).toEqual(["second page v2", "first page"]);
-    expect(html).toMatch(/>Shown<\/span>[\s\S]*?<dt>Made<\/dt><dd>\d{4}-\d\d-\d\d \d\d:\d\d UTC<\/dd><dt>Updated<\/dt><dd>\d{4}-\d\d-\d\d \d\d:\d\d UTC<\/dd><dt>Versions<\/dt><dd>2<\/dd>/);
-    expect(html).toMatch(/>Shown<\/span>[\s\S]*?<dt>Made<\/dt>[\s\S]*?<dt>Versions<\/dt><dd>1<\/dd>/);
+    const listed = await listing(a);
+    expect(titlesIn(listed)).toEqual(["second page v2", "first page"]);
+    expect(listed.pages[0]).toMatchObject({ state: "published", version: 2, createdAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/), updatedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) });
+    expect(listed.pages[1]).toMatchObject({ state: "published", version: 1 });
     expect(await stateOf(first.artifactId)).toBe(true);
   });
 
-  it("is 50 a page with a plain Older link that continues exactly where the page ended", async () => {
+  it("is 50 a page with a cursor that continues exactly where the page ended", async () => {
     const a = await person();
     const ids: string[] = [];
     for (let i = 0; i < 52; i++) ids.push((await publish(`p${String(i).padStart(2, "0")}`, a.key)).artifactId);
     const one = await listing(a);
     expect(titlesIn(one)).toHaveLength(50);
     expect(titlesIn(one)[0]).toBe("p51");
-    const older = /<a class="button outline" href="(\/pages\?before=[A-Za-z0-9_-]+)">Older<\/a>/.exec(one)![1]!;
-    const two = await listing(a, older.slice("/pages".length));
+    expect(one.next).toMatch(/^[A-Za-z0-9_-]+$/);
+    const two = await listing(a, `?before=${one.next}`);
     expect(titlesIn(two)).toEqual(["p01", "p00"]);
-    expect(two).not.toContain(">Older<");
+    expect(two.next).toBeNull();
   });
 });
 
@@ -134,10 +159,10 @@ describe("a person never lists, takes down or puts back a page that is not their
     const answers = [];
     for (const id of [theirs.artifactId, house.artifactId, e2e.artifactId, crypto.randomUUID(), "not-an-id", ""]) {
       const r = await takeDown(a, id);
-      answers.push([r.status, r.headers.get("location")]);
+      answers.push([r.status, r.body]);
     }
     expect(new Set(answers.map((x) => JSON.stringify(x))).size).toBe(1);
-    expect(answers[0]).toEqual([303, "/pages?done=refused"]);
+    expect(answers[0]).toEqual([404, { error: { code: "not_found" } }]);
     for (const p of [theirs, house, e2e]) {
       expect(await stateOf(p.artifactId)).toBe(true);
       expect(await latestTakedown(p.artifactId)).toBeUndefined();
@@ -149,16 +174,16 @@ describe("a person never lists, takes down or puts back a page that is not their
     const b = await person();
     const mine = await publish("mine", a.key);
     const theirs = await publish("theirs", b.key);
-    expect((await takeDown(b, theirs.artifactId)).headers.get("location")).toBe("/pages?done=down");
-    expect((await takeDown(a, mine.artifactId)).headers.get("location")).toBe("/pages?done=down");
+    expect((await takeDown(b, theirs.artifactId)).location).toBe("/pages?done=down");
+    expect((await takeDown(a, mine.artifactId)).location).toBe("/pages?done=down");
     const theirTakedown = String(await latestTakedown(theirs.artifactId));
     const myTakedown = String(await latestTakedown(mine.artifactId));
-    expect((await putBack(a, theirs.artifactId, theirTakedown)).headers.get("location")).toBe("/pages?done=refused");
+    expect((await putBack(a, theirs.artifactId, theirTakedown)).location).toBe("/pages?done=refused");
     // Mine, but with the number of the other page's take-down: not the latest of mine, so nothing is undone.
-    expect((await putBack(a, mine.artifactId, theirTakedown)).headers.get("location")).toBe("/pages?done=stale");
+    expect((await putBack(a, mine.artifactId, theirTakedown)).location).toBe("/pages?done=stale");
     expect(await stateOf(theirs.artifactId)).toBe(false);
     expect(await stateOf(mine.artifactId)).toBe(false);
-    expect((await putBack(a, mine.artifactId, myTakedown)).headers.get("location")).toBe("/pages?done=up");
+    expect((await putBack(a, mine.artifactId, myTakedown)).location).toBe("/pages?done=up");
     expect(await stateOf(mine.artifactId)).toBe(true);
     expect(await stateOf(theirs.artifactId)).toBe(false);
   });
@@ -173,8 +198,8 @@ describe("a person never lists, takes down or puts back a page that is not their
     expect(created).toBeTruthy();
     expect(titlesIn(await listing(a, `?before=${cursor}`))).toEqual(["a1"]);
     const bad = await listing(a, "?before=%27%20OR%201%3D1--");
+    expect(bad.status).toBe(400);
     expect(titlesIn(bad)).toEqual([]);
-    expect(bad).toContain("not valid");
   });
 
   it("answers the house account's list and actions as the rule says: its pages (no owner, not e2e) and its own, nothing else", async () => {
@@ -191,12 +216,12 @@ describe("a person never lists, takes down or puts back a page that is not their
     })();
     expect(titlesIn(await listing(house)).sort()).toEqual(["founder page", "house account page", "house page"]);
     // They may take down and put back the house's pages; not e2e's, not a person's.
-    expect((await takeDown(house as Person, houseKeyPage.artifactId)).headers.get("location")).toBe("/pages?done=down");
+    expect((await takeDown(house as Person, houseKeyPage.artifactId)).location).toBe("/pages?done=down");
     expect(await stateOf(houseKeyPage.artifactId)).toBe(false);
-    expect((await putBack(house as Person, houseKeyPage.artifactId, String(await latestTakedown(houseKeyPage.artifactId)))).headers.get("location")).toBe("/pages?done=up");
-    expect((await takeDown(house as Person, other.artifactId)).headers.get("location")).toBe("/pages?done=refused");
+    expect((await putBack(house as Person, houseKeyPage.artifactId, String(await latestTakedown(houseKeyPage.artifactId)))).location).toBe("/pages?done=up");
+    expect((await takeDown(house as Person, other.artifactId)).location).toBe("/pages?done=refused");
     const e2e = (await env.DB.prepare("SELECT id FROM artifacts WHERE created_by = 'e2e'").first<{ id: string }>())!.id;
-    expect((await takeDown(house as Person, e2e)).headers.get("location")).toBe("/pages?done=refused");
+    expect((await takeDown(house as Person, e2e)).location).toBe("/pages?done=refused");
     expect(await stateOf(other.artifactId)).toBe(true);
     expect(await stateOf(e2e)).toBe(true);
     expect(await stateOf(founderPage.artifactId)).toBe(true);
@@ -210,8 +235,8 @@ describe("a person never lists, takes down or puts back a page that is not their
     for (const id of [HOUSE_ID + 1, 1, 17538240]) expect(titlesIn(await listing(await session(id)))).toEqual([]);
     const bare = { ...env, HOUSE_GITHUB_ID: undefined } as typeof env;
     const s = await session(HOUSE_ID);
-    const r = await worker.fetch(new Request(`${APP}/pages`, { headers: { Cookie: `__Host-session=${s.token}` } }) as never, bare);
-    expect(titlesIn(await r.text())).toEqual([]);
+    const r = await worker.fetch(new Request(`${APP}/_api/pages`, { headers: { Cookie: `__Host-session=${s.token}` } }) as never, bare);
+    expect(((await r.json()) as { pages: unknown[] }).pages).toEqual([]);
   });
 });
 
@@ -236,23 +261,24 @@ describe("a forged request changes nothing", () => {
     const a = await person();
     const b = await person();
     const mine = await publish("mine", a.key);
-    for (const over of [{ csrf: null }, { csrf: "" }, { csrf: "0".repeat(64) }, { csrf: b.csrf }, { token: null }, { token: "f".repeat(64) }, { type: "text/plain" }, { type: "application/json" }] as const) {
-      expect((await takeDown(a, mine.artifactId, over)).status, JSON.stringify(over)).toBe(403);
+    // A wrong or missing token, and the wrong body type, are refused (403); no session, or one that does not exist, is not signed in (401).
+    for (const [over, status] of [[{ csrf: null }, 403], [{ csrf: "" }, 403], [{ csrf: "0".repeat(64) }, 403], [{ csrf: b.csrf }, 403], [{ token: null }, 401], [{ token: "f".repeat(64) }, 401], [{ type: "text/plain" }, 403], [{ type: "application/x-www-form-urlencoded" }, 403]] as const) {
+      expect((await takeDown(a, mine.artifactId, over)).status, JSON.stringify(over)).toBe(status);
     }
     expect(await stateOf(mine.artifactId)).toBe(true);
     await takeDown(a, mine.artifactId);
     const id = String(await latestTakedown(mine.artifactId));
-    for (const over of [{ csrf: null }, { csrf: b.csrf }, { token: null }, { type: "text/plain" }] as const) {
-      expect((await putBack(a, mine.artifactId, id, over)).status, JSON.stringify(over)).toBe(403);
+    for (const [over, status] of [[{ csrf: null }, 403], [{ csrf: b.csrf }, 403], [{ token: null }, 401], [{ type: "text/plain" }, 403]] as const) {
+      expect((await putBack(a, mine.artifactId, id, over)).status, JSON.stringify(over)).toBe(status);
     }
     expect(await stateOf(mine.artifactId)).toBe(false);
   });
 
-  it("changes nothing on GET: not by the form's address, with the form's fields in the query, nor by any parameter of /pages", async () => {
+  it("changes nothing on GET: not by the change's address, with its fields in the query, nor by any parameter of the list or the screen", async () => {
     const a = await person();
     const mine = await publish("mine", a.key);
     const q = `?csrf=${a.csrf}&artifactId=${mine.artifactId}`;
-    for (const path of [`/pages/take-down${q}`, `/pages/put-back${q}&takedownId=1`, `/pages?done=down&artifactId=${mine.artifactId}`, `/pages${q}`]) {
+    for (const path of [`/_api/pages/take-down${q}`, `/_api/pages/put-back${q}&takedownId=1`, `/pages/take-down${q}`, `/_api/pages?done=down&artifactId=${mine.artifactId}`, `/_api/pages${q}`, `/pages${q}`]) {
       await app(path, { token: a.token });
     }
     expect(await stateOf(mine.artifactId)).toBe(true);
@@ -262,24 +288,25 @@ describe("a forged request changes nothing", () => {
   it("refuses a form that carries the person's key as a bearer instead of a session, and an Authorization header never signs anyone in", async () => {
     const a = await person();
     const mine = await publish("mine", a.key);
-    const r = await app("/pages/take-down", {
+    const r = await app("/_api/pages/take-down", {
       method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: APP, Authorization: `Bearer ${a.key}` },
-      body: new URLSearchParams({ csrf: a.csrf, artifactId: mine.artifactId }).toString(),
+      headers: { "Content-Type": "application/json", Origin: APP, Authorization: `Bearer ${a.key}` },
+      body: JSON.stringify({ csrf: a.csrf, artifactId: mine.artifactId }),
     });
     expect(r.status).toBe(403);
     expect((await app("/pages", { headers: { Authorization: `Bearer ${a.key}` } })).status).toBe(303);
+    expect((await app("/_api/pages", { headers: { Authorization: `Bearer ${a.key}` } })).status).toBe(403);
     expect(await stateOf(mine.artifactId)).toBe(true);
   });
 
   it("refuses a form this app did not write: no page, an oversized body, or a take-down number that is not a number", async () => {
     const a = await person();
     const mine = await publish("mine", a.key);
-    expect((await form("/pages/take-down", { token: a.token, csrf: a.csrf, fields: {} })).headers.get("location")).toBe("/pages?done=refused");
-    expect((await form("/pages/take-down", { token: a.token, csrf: a.csrf, fields: { artifactId: mine.artifactId, pad: "x".repeat(5000) } })).status).toBe(403);
+    expect((await takeDown(a, undefined)).location).toBe("/pages?done=refused");
+    expect((await takeDown(a, mine.artifactId, { fields: { artifactId: mine.artifactId, pad: "x".repeat(5000) } })).status).toBe(403);
     await takeDown(a, mine.artifactId);
     for (const bad of ["", "0", "-1", "1.5", "1e2", "abc", "99999999999999999999"]) {
-      expect((await putBack(a, mine.artifactId, bad)).headers.get("location"), bad).not.toBe("/pages?done=up");
+      expect((await putBack(a, mine.artifactId, bad)).location, bad).not.toBe("/pages?done=up");
     }
     expect(await stateOf(mine.artifactId)).toBe(false);
   });
@@ -292,43 +319,33 @@ describe("take down and put back", () => {
     const viewed = async () => (await worker.fetch(new Request(`https://spectral-api.example.workers.dev/v1/artifacts/lookup`, { method: "POST", headers: headers(a.key, { "Content-Type": "application/json" }), body: JSON.stringify({ link: mine.link }) }) as never, env)).status;
     expect(await viewed()).toBe(200);
     const down = await takeDown(a, mine.artifactId);
-    expect(down.status).toBe(303);
-    expect(down.headers.get("location")).toBe("/pages?done=down");
-    const html = await listing(a, "?done=down");
-    expect(html).toContain("The page was taken down.");
-    expect(html).toContain(">Taken down</span>");
-    expect(html).toContain(">Put back<");
-    expect(html).not.toContain(">Take down<");
-    expect(html).not.toContain(">Open<");
+    expect(down.status).toBe(200);
+    expect(down.location).toBe("/pages?done=down");
+    // The list says Archived, offers the number a restore must carry, and no longer holds the link.
+    const listed = byId(await listing(a), mine.artifactId);
+    expect(listed).toMatchObject({ state: "archived", openUrl: null, putBackId: expect.any(Number) });
     // The viewer's own read: the same one the viewer calls.
     expect((await viewArtifact({ linkId: mine.link }, { store: artifactStore(env) })).ok).toBe(false);
-    const up = await putBack(a, mine.artifactId, /name="takedownId" value="(\d+)"/.exec(html)![1]!);
-    expect(up.headers.get("location")).toBe("/pages?done=up");
+    const up = await putBack(a, mine.artifactId, listed.putBackId);
+    expect(up.location).toBe("/pages?done=up");
     expect((await viewArtifact({ linkId: mine.link }, { store: artifactStore(env) })).ok).toBe(true);
-    const back = await listing(a, "?done=up");
-    expect(back).toContain(">Shown</span>");
-    expect(back).toContain(">Take down<");
+    expect(byId(await listing(a), mine.artifactId)).toMatchObject({ state: "published", openUrl: mine.viewUrl, putBackId: null });
   });
 
   it("does not undo a take-down the founder made, from the list or by a crafted form, and says whose it is", async () => {
     const a = await person();
     const mine = await publish("mine", a.key);
     expect((await post(`/v1/artifacts/${mine.artifactId}/take-down`, {}, FOUNDER)).status).toBe(201);
-    const html = await listing(a);
-    expect(html).toContain("Taken down by the person who runs the service");
-    expect(html).not.toContain(">Put back<");
-    expect(html).not.toContain(">Take down<");
+    // Removed by the person who runs the service: no restore number, no link.
+    expect(byId(await listing(a), mine.artifactId)).toMatchObject({ state: "removed", putBackId: null, openUrl: null });
     const id = String(await latestTakedown(mine.artifactId));
     const r = await putBack(a, mine.artifactId, id);
-    expect(r.headers.get("location")).toBe("/pages?done=founder");
-    expect(await listing(a, "?done=founder")).toContain("only they can put it back");
+    expect(r.location).toBe("/pages?done=founder");
     // Taking it down again does not give the owner a way round: the put-back is refused and the list still says whose it is.
     await takeDown(a, mine.artifactId);
-    expect((await putBack(a, mine.artifactId, String(await latestTakedown(mine.artifactId)))).status).toBe(303);
+    expect((await putBack(a, mine.artifactId, String(await latestTakedown(mine.artifactId)))).status).toBe(409);
     expect(await stateOf(mine.artifactId)).toBe(false);
-    const again = await listing(a);
-    expect(again).toContain("Taken down by the person who runs the service");
-    expect(again).not.toContain(">Put back<");
+    expect(byId(await listing(a), mine.artifactId)).toMatchObject({ state: "removed", putBackId: null });
   });
 
   it("says the founder's take-down is in force even when an owner's row is the latest (older data), and adds no row by taking down again", async () => {
@@ -338,14 +355,14 @@ describe("take down and put back", () => {
     const rowsBefore = (await env.DB.prepare("SELECT COUNT(*) AS n FROM takedowns WHERE artifact_id = ?").bind(mine.artifactId).first<{ n: number }>())!.n;
     // Taking down a page that is down is refused and writes no row.
     const again = await takeDown(a, mine.artifactId);
-    expect(again.headers.get("location")).toBe("/pages?done=stale");
+    expect(again.location).toBe("/pages?done=stale");
     expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM takedowns WHERE artifact_id = ?").bind(mine.artifactId).first<{ n: number }>())!.n).toBe(rowsBefore);
     // An owner's row after the founder's, as older data may hold it.
     const legacy = (await env.DB.prepare("INSERT INTO takedowns (artifact_id, created_at, created_by) VALUES (?, ?, 'agent:legacy') RETURNING id")
       .bind(mine.artifactId, new Date().toISOString())
       .first<{ id: number }>())!.id;
     const r = await putBack(a, mine.artifactId, String(legacy));
-    expect(r.headers.get("location")).toBe("/pages?done=founder");
+    expect(r.location).toBe("/pages?done=founder");
     expect(await stateOf(mine.artifactId)).toBe(false);
   });
 
@@ -356,23 +373,23 @@ describe("take down and put back", () => {
     const old = String(await latestTakedown(mine.artifactId));
     await putBack(a, mine.artifactId, old);
     await takeDown(a, mine.artifactId);
-    expect((await putBack(a, mine.artifactId, old)).headers.get("location")).toBe("/pages?done=stale");
+    expect((await putBack(a, mine.artifactId, old)).location).toBe("/pages?done=stale");
     expect(await stateOf(mine.artifactId)).toBe(false);
   });
 });
 
 describe("the stored link opens a page for anyone who reads it, so it appears only in the owner's own list", () => {
-  it("offers Open, as a plain noreferrer link to the viewer, for a shown page whose link was kept; and says so for an older page", async () => {
+  it("offers the viewer address for a shown page whose link was kept, and none for an older page", async () => {
     const a = await person();
     const fresh = await publish("fresh", a.key);
     const old = await publish("old", a.key);
     await env.DB.prepare("UPDATE links SET link_id = NULL WHERE artifact_id = ?").bind(old.artifactId).run();
-    const html = await listing(a);
-    // The drawing (an icon, icons.ts) is not part of what this checks: the link, its class, its rel and its word are.
-    expect(html.replace(/<svg[\s\S]*?<\/svg>/g, "")).toContain(`<a class="button outline sm" href="${fresh.viewUrl}" rel="noreferrer">Open</a>`);
-    expect(html).not.toContain(old.link);
-    expect(html).toContain("The link to this page was not kept");
-    expect(html.match(/>Open</g)).toHaveLength(1);
+    const listed = await listing(a);
+    // The screen draws Open as a plain noreferrer link to this address and nothing else (browser test, my-pages): here, that the list holds the
+    // address for the page whose link was kept and none for the older one, and nowhere the older page's link.
+    expect(byId(listed, fresh.artifactId).openUrl).toBe(fresh.viewUrl);
+    expect(byId(listed, old.artifactId)).toMatchObject({ state: "published", openUrl: null });
+    expect(listed.text).not.toContain(old.link);
     expect(fresh.viewUrl).toMatch(/^https:\/\/speck\.page\/a\/[0-9a-z]{26}$/);
     // Stored for pages from now on, beside the hash that stays the only thing the viewer looks up.
     const row = await env.DB.prepare("SELECT link_id AS id, link_hash AS hash FROM links WHERE artifact_id = ?").bind(fresh.artifactId).first<any>();
@@ -384,9 +401,11 @@ describe("the stored link opens a page for anyone who reads it, so it appears on
     const b = await person();
     const mine = await publish("mine", a.key);
     const house = await session(HOUSE_ID);
-    for (const who of [b, house]) expect(await listing(who)).not.toContain(mine.link);
-    expect(await listing(a)).toContain(mine.link);
+    for (const who of [b, house]) expect((await listing(who)).text).not.toContain(mine.link);
+    expect((await listing(a)).text).toContain(mine.link);
+    expect(await (await app("/_api/pages")).text()).not.toContain(mine.link);
     expect(await (await app("/pages")).text()).not.toContain(mine.link);
+    expect(await (await app("/pages", { token: a.token })).text()).not.toContain(mine.link);
   });
 
   it("never returns it in /v1, /mcp, a list, a lookup or an error, nor in a redirect, a refusal or a log line", async () => {
@@ -412,9 +431,8 @@ describe("the stored link opens a page for anyone who reads it, so it appears on
     }
     seen.push(JSON.stringify(await rpc("tools/list", {}, a.key)));
     // The app's forms and refusals.
-    await take(await takeDown(a, mine.artifactId));
-    await take(await takeDown(a, mine.artifactId, { origin: "https://evil.example" }));
-    await take(await putBack(a, mine.artifactId, "999"));
+    for (const said of [await takeDown(a, mine.artifactId), await takeDown(a, mine.artifactId, { origin: "https://evil.example" }), await putBack(a, mine.artifactId, "999")]) seen.push(JSON.stringify(said));
+    await take(await app("/_api/pages?before=garbage", { token: a.token }));
     await take(await app("/pages?before=garbage", { token: a.token }));
     await take(await app("/nothing-here", { token: a.token }));
     const joined = seen.join("\n");
@@ -426,7 +444,7 @@ describe("the stored link opens a page for anyone who reads it, so it appears on
 });
 
 describe("what an agent wrote cannot inject markup or forge a link", () => {
-  it("escapes a title everywhere it is shown, and links only to speck.page/a/… (ours) or the app's own paths", async () => {
+  it("answers a title as the text it is, in a JSON answer that is never HTML, links only to speck.page/a/…, and keeps every title out of the shell", async () => {
     const a = await person();
     const evil = [
       `<script>alert(1)</script>`,
@@ -438,24 +456,20 @@ describe("what an agent wrote cannot inject markup or forge a link", () => {
       `<form action="https://evil.example"><button>x</button></form>`,
     ];
     for (const title of evil) await publish(title, a.key);
-    const html = await listing(a);
-    const body = html.slice(html.indexOf("<main"));
-    expect(titlesIn(body)).toHaveLength(evil.length);
-    expect(body).not.toMatch(/<script|<img|<b>|<a href="https:\/\/evil/);
-    // The only tags in the page are ours.
-    // (The icons' own tags are checked by app-design.test.ts: each drawing must be one icons.ts wrote.)
-    const tags = new Set([...body.replace(/<svg[\s\S]*?<\/svg>/g, "").matchAll(/<\/?([a-z0-9]+)/g)].map((m) => m[1]));
-    expect([...tags].sort()).toEqual(["a", "body", "button", "dd", "div", "dl", "dt", "form", "h1", "h2", "html", "input", "main", "nav", "span", "strong"]);
-    const all = [...body.matchAll(/<a [^>]*href="([^"]*)"/g)].map((m) => m[1]!);
-    // The header's three fixed links come first (T-0066; Account, T-0091); every other link is one of the pages' and is checked as before.
-    expect(all.slice(0, 3)).toEqual(["/pages", "/keys", "/account"]);
-    const links = all.slice(3);
-    expect(links).toHaveLength(evil.length);
-    for (const href of links) expect(href).toMatch(/^https:\/\/speck\.page\/a\/[0-9a-z]{26}$/);
-    const actions = [...body.matchAll(/<form [^>]*action="([^"]*)"/g)].map((m) => m[1]);
-    expect(new Set(actions)).toEqual(new Set(["/pages/take-down", "/auth/sign-out"]));
-    // Every attribute value is quoted by us: none holds a quote that came from a title.
-    expect(body).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    const listed = await listing(a);
+    // The titles come back exactly, as strings in JSON (React draws them as text; the browser test, "a title ... shows as text", checks that).
+    expect(titlesIn(listed).sort()).toEqual([...evil].sort());
+    const response = await app("/_api/pages", { token: a.token });
+    expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8");
+    expect(response.headers.get("content-security-policy")).toBe(JSON_POLICY);
+    // The one address a card is given is the viewer's, built by the core; nothing a title holds becomes another.
+    for (const p of listed.pages) expect(p.openUrl).toMatch(/^https:\/\/speck\.page\/a\/[0-9a-z]{26}$/);
+    expect(Object.keys(listed.pages[0]).sort()).toEqual(["createdAt", "id", "openComments", "openUrl", "putBackId", "state", "title", "updatedAt", "version"]);
+    // The shell is the same for everyone and holds no title, no link and no token.
+    const shell = await (await app("/pages", { token: a.token })).text();
+    for (const title of evil) expect(shell).not.toContain(title);
+    for (const p of listed.pages) expect(shell).not.toContain(p.openUrl);
+    expect(shell).not.toContain(a.csrf);
   });
 });
 
@@ -475,7 +489,8 @@ describe("the boundaries that were closed stay closed", () => {
     const r = await app("/pages", { token: a.token });
     expect(r.status).toBe(303);
     expect(r.headers.get("location")).toBe("/");
-    expect((await takeDown(a, mine.artifactId)).status).toBe(403);
+    expect((await listing(a)).status).toBe(401);
+    expect((await takeDown(a, mine.artifactId)).status).toBe(401);
     expect(await stateOf(mine.artifactId)).toBe(true);
     expect(await latestTakedown(mine.artifactId)).toBeUndefined();
     expect((await post(`/v1/accounts/${a.accountId}/restore`, {}, FOUNDER)).status).toBe(200);

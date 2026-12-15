@@ -105,8 +105,18 @@ afterAll(async () => {
 
 const signOut = async () => {
   await page.goto(`${stack.app}/account`);
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: "Account menu" }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
   await page.waitForURL(`${stack.app}/`);
+};
+/** What a screen says it did (T-0113: the screens are React; the words after a redirect come from its own table). */
+const said = (words) => page.getByRole("status").or(page.getByRole("alert")).filter({ hasText: words }).first().waitFor();
+/** The ways the Remove buttons are on: the screen has loaded when the heading is. */
+const loaded = () => page.getByText("Ways to sign in", { exact: true }).waitFor();
+const removeButtons = () => page.getByRole("button", { name: "Remove", exact: true });
+const removeWay = async (provider) => {
+  await page.getByRole("listitem").filter({ hasText: provider }).getByRole("button", { name: "Remove" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
 };
 const signInWith = async (provider) => {
   await page.goto(`${stack.app}/`);
@@ -115,7 +125,7 @@ const signInWith = async (provider) => {
 };
 /** Makes a key in the page and has an agent publish one page with it: the account then holds a page and a key. */
 async function holdSomething(title) {
-  await page.goto(`${stack.app}/keys`);
+  await page.goto(`${stack.app}/access`);
   await page.getByLabel("Name").fill(`key-${title}`);
   await page.getByRole("button", { name: "Make a key" }).click();
   const key = (await page.locator("pre").first().textContent()).trim();
@@ -132,12 +142,12 @@ describe("the Account page in a browser", () => {
   it("adds Google to a GitHub account, then signing in with Google opens the same account: the same page and key", async () => {
     await signInWith("github");
     await holdSomething("first page");
-    await page.getByRole("link", { name: "Account" }).click();
-    await page.waitForURL(`${stack.app}/account`);
-    expect(await page.getByRole("button", { name: /^Remove/ }).count()).toBe(0);
+    await page.goto(`${stack.app}/account`);
+    await loaded();
+    expect(await removeButtons().count()).toBe(0);
     await page.getByRole("button", { name: "Add Google" }).click();
     await page.waitForURL(/\/account\?done=added/);
-    expect(await page.textContent("body")).toContain("Google was added");
+    await said("Google was added");
     expect(await page.getByRole("button", { name: "Add Google" }).count()).toBe(0);
     const rows = await identities();
     expect(rows).toEqual([
@@ -148,9 +158,9 @@ describe("the Account page in a browser", () => {
     expect((await context.cookies()).map((c) => c.name).sort()).toEqual(["__Host-session"]);
     await signOut();
     await signInWith("google");
-    expect(await page.textContent("body")).toContain("first page");
-    await page.goto(`${stack.app}/keys`);
-    expect(await page.textContent("body")).toContain("key-first page");
+    await page.getByText("first page").first().waitFor();
+    await page.goto(`${stack.app}/access`);
+    await page.getByText("key-first page").first().waitFor();
     await signOut();
   });
 
@@ -161,13 +171,14 @@ describe("the Account page in a browser", () => {
     await signOut();
     await signInWith("github");
     await page.goto(`${stack.app}/account`);
+    await loaded();
     // Google 56001 is on this account already, so there is no second Google to add until it is removed.
     expect(await page.getByRole("button", { name: "Add Google" }).count()).toBe(0);
-    await page.getByRole("button", { name: "Remove Google" }).click();
-    await page.waitForURL(/\/account\?done=removed/);
+    await removeWay("Google");
+    await said("The way was removed.");
     await page.getByRole("button", { name: "Add Google" }).click();
     await page.waitForURL(/\/account\?done=absorbed/);
-    expect(await page.textContent("body")).toContain("nothing in it");
+    await said("nothing in it");
     const rows = await identities();
     const github = rows.find((i) => i.provider === "github");
     expect(rows.find((i) => i.subject === "56002")).toMatchObject({ accountId: github.accountId, how: "link" });
@@ -175,7 +186,7 @@ describe("the Account page in a browser", () => {
     expect(await stack.query("SELECT absorbed_into AS dest FROM accounts WHERE id = ?", own.accountId)).toEqual([{ dest: github.accountId }]);
     await signOut();
     await signInWith("google");
-    expect(await page.textContent("body")).toContain("first page");
+    await page.getByText("first page").first().waitFor();
     await signOut();
   });
 
@@ -189,9 +200,10 @@ describe("the Account page in a browser", () => {
     await holdSomething("other page");
     const before = await identities();
     await page.goto(`${stack.app}/account`);
+    await loaded();
     await page.getByRole("button", { name: "Add Google" }).click();
     await page.waitForURL(/\/account\?done=refused/);
-    expect(await page.textContent("body")).toContain("That Google account already signs in to a different account here.");
+    await said("That Google account already signs in to a different account here.");
     expect(await identities()).toEqual(before);
     await signOut();
   });
@@ -200,11 +212,11 @@ describe("the Account page in a browser", () => {
     githubWho = { id: 56100, login: "gh-browser" };
     await signInWith("github");
     await page.goto(`${stack.app}/account`);
-    expect(await page.getByRole("button", { name: /^Remove/ }).count()).toBe(2);
-    await page.getByRole("button", { name: "Remove Google" }).click();
-    await page.waitForURL(/\/account\?done=removed/);
-    expect(await page.textContent("body")).toContain("other sessions were ended");
-    expect(await page.getByRole("button", { name: /^Remove/ }).count()).toBe(0);
+    await loaded();
+    expect(await removeButtons().count()).toBe(2);
+    await removeWay("Google");
+    await said("The way was removed.");
+    expect(await removeButtons().count()).toBe(0);
     expect((await identities()).filter((i) => i.provider === "github" && i.subject === "56100")).toHaveLength(1);
     await signOut();
   });
