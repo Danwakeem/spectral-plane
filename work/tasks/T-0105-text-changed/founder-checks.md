@@ -9,7 +9,7 @@ Your checks in a real chat app, after the executive has merged T-0105 and the de
 3. Hover (or long-press) the label. **Pass:** its text says the part is in the same place but its text is not what the comment was written on.
 4. Press **Show on page**. **Pass:** the page scrolls to the paragraph and lights it up.
 5. Press **Ask the agent** on it. **Pass:** the message quotes the old text between « and » and names this one comment.
-6. Ask the agent to add a new paragraph above that one and revise again. **Pass:** the thread is **not** put on the new paragraph: it says "Not on this version" or follows its old text.
+6. Ask the agent to add a new paragraph above that one, and also to reword the commented paragraph, and revise again. **Pass:** the thread is **not** put on the new paragraph: it says "Not on this version" (or, if the commented paragraph was not reworded, follows its old text). Known wrong answer you may meet, and should record: a list of identical short items (for example many "Done") where the commented item is deleted; the next identical item then gets the comment, labelled.
 
 ## What a failure means
 

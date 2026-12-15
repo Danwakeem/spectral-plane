@@ -978,6 +978,13 @@ const SPOT_CASES = [
   ["the part kept its id and its text was rewritten (the id layer, as before: no label)", page("<h1>Plan</h1>", same.intro, '<p id="x" data-truth="c">Rent is high and wages rise quickly this year.</p>', same.tail), page("<h1>Plan</h1>", same.intro, '<p id="x" data-truth="t">Rent is up.</p>', same.tail), "R", false],
   ["the part rewritten under a section that has an id", page('<section id="costs"><h2>Costs</h2><p data-truth="c">Rent is high and wages rise quickly this year.</p></section>'), page('<section id="costs"><h2>Costs</h2><p data-truth="t">Rent is up.</p></section>'), "R", true],
   ["the part rewritten and also the paragraph before it", page("<h1>Plan</h1>", same.intro, '<p data-truth="c">Rent is high and wages rise quickly this year.</p>', same.tail), page("<h1>Plan</h1>", "<p>First paragraph, rewritten.</p>", mark("<p>Rent is up.</p>"), same.tail), "F", false],
+  ["the last paragraph rewritten where it stands", page("<h1>Plan</h1>", same.intro, '<p data-truth="c">Rent is high and wages rise quickly this year.</p>'), page("<h1>Plan</h1>", same.intro, mark("<p>Rent is up.</p>")), "R", true],
+  ["the last paragraph rewritten, with a short paragraph inserted before it", page("<h1>Plan</h1>", same.intro, '<p data-truth="c">Rent is high and wages rise quickly this year.</p>'), page("<h1>Plan</h1>", same.intro, "<p>A new paragraph about travel.</p>", mark("<p>Rent is up.</p>")), "F", false],
+  ["a long commented paragraph deleted and the short next paragraph slid into its place", page("<h1>Plan</h1>", same.intro, `<p data-truth="c">${LONG}</p>`, same.tail), page("<h1>Plan</h1>", same.intro, same.tail), "O", false],
+  ["a long paragraph shortened in place, with a short paragraph about the same subject inserted above it (founder check 6)", page("<h1>Plan</h1>", same.intro, `<p data-truth="c">${LONG}</p>`, same.tail), page("<h1>Plan</h1>", same.intro, "<p>A new paragraph about the plan for this year.</p>", mark(`<p>${SHORT_LONG}</p>`), same.tail), "F", false],
+  ["a long paragraph shortened in place, with a long paragraph inserted above it that shares many words", page("<h1>Plan</h1>", same.intro, `<p data-truth="c">${LONG}</p>`, same.tail), page("<h1>Plan</h1>", same.intro, `<p>${SHORT_LONG} It matters.</p>`, mark(`<p>${SHORT_LONG}</p>`), same.tail), "F", false],
+  ["KNOWN WRONG: a short item deleted and identical items sliding into its place", page("<ul><li>Intro</li><li data-truth=\"c\">Ship it</li>", "<li>Done</li>".repeat(10), "</ul>"), page("<ul><li>Intro</li>", "<li>Done</li>".repeat(10), "</ul>"), "W", true],
+  ["KNOWN WRONG: the same with one more identical item added at the end", page("<ul><li>Intro</li><li data-truth=\"c\">Ship it</li>", "<li>Done</li>".repeat(10), "</ul>"), page("<ul><li>Intro</li>", "<li>Done</li>".repeat(11), "</ul>"), "W", true],
 ];
 
 for (const mode of ["proxy", "direct"]) {
@@ -1001,11 +1008,10 @@ for (const mode of ["proxy", "direct"]) {
         expect(await row.locator("[data-lost]").count(), name).toBe(bubble ? 0 : 1);
         expect(bubble?.changed ?? false, name).toBe(labelled);
         expect(await row.locator('button:text-is("Show on page")').count(), name).toBe(bubble ? 1 : 0);
+        expect(await row.locator(".snap").textContent(), name).toBe(anchor.snapshot);
         if (labelled) {
           expect(await row.locator("[data-changed]").textContent(), name).toBe("Text changed since");
           expect(await row.locator("[data-changed]").getAttribute("title"), name).toContain("its text is not what the comment was written on");
-          // The recorded text is still the text the comment was written on.
-          expect(await row.locator(".snap").textContent(), name).not.toBe("");
         }
         await shown.page.close();
       }
@@ -1042,6 +1048,36 @@ for (const mode of ["proxy", "direct"]) {
       const log = await shown.log();
       expect(log.messages).toHaveLength(1);
       expect(log.messages[0].content[0].text).toContain("The part it is on: «Rent is high and wages rise quickly this year.»");
+      await shown.page.close();
+    });
+  });
+}
+
+for (const mode of ["proxy", "direct"]) {
+  describe(`T-0105 in the chat app's ${mode} shape: a resolved thread found by its place`, () => {
+    it("keeps the hollow dashed look of a resolved bubble", async () => {
+      const artifactId = await publish(on, "spot resolved", page("<h1>Plan</h1>", same.intro, '<p data-truth="c">Rent is high and wages rise quickly this year.</p>', same.tail));
+      const first = await draw(mode, on, artifactId);
+      await ready(first);
+      const changed = await anchorOf(first, `[${TRUTH}="c"]`);
+      const exact = await anchorOf(first, "p:nth-of-type(1)");
+      await first.page.close();
+      const one = await addPinned(on, artifactId, "make this shorter", changed);
+      const two = await addPinned(on, artifactId, "this one is fine", exact);
+      for (const thread of [one, two]) await mcp(on, "tools/call", { name: "set_comment_resolved", arguments: { artifactId, threadId: thread.threadId, resolved: true } });
+      expect((await api(on, `/v1/artifacts/${artifactId}/versions`, { html: page("<h1>Plan</h1>", same.intro, mark("<p>Rent is up.</p>"), same.tail), baseVersion: 1 })).status).toBe(201);
+      const shown = await draw(mode, on, artifactId);
+      await ready(shown);
+      await shown.view.locator("#show-resolved").check();
+      await bubblesOn(shown);
+      const styles = await shown.pageFrame.locator("html").evaluate(() => {
+        const host = [...document.documentElement.children].find((e) => e.shadowRoot && e.shadowRoot.querySelector("style"));
+        const style = (n) => { const b = host.shadowRoot.querySelector(`[data-n="${n}"]`); const s = getComputedStyle(b); return [b.classList.contains("changed"), s.backgroundColor, s.borderTopStyle, s.color]; };
+        return [style(1), style(2)];
+      });
+      expect(styles[0][0]).toBe(true);
+      expect(styles[0].slice(1)).toEqual(styles[1].slice(1));
+      expect(styles[0][2]).toBe("dashed");
       await shown.page.close();
     });
   });

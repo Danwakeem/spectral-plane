@@ -480,8 +480,8 @@ function frameScript(sources) {
     let shown = [];         // { n, el, fx, fy, node }
     let flash = null;       // { el, node }
     const STYLE = ".b{position:absolute;box-sizing:border-box;min-width:22px;height:22px;margin:0;padding:0 5px;border:2px solid #fff;border-radius:11px;background:#2a7de1;color:#fff;font:700 12px/18px system-ui,sans-serif;text-align:center;transform:translate(-50%,-50%);cursor:pointer;box-shadow:0 1px 4px rgb(0 0 0 / .5)}" +
-      ".b.resolved{background:#fff;color:#1f5fb3;border:2px dashed #2a7de1;box-shadow:0 1px 3px rgb(0 0 0 / .3)}" +
       ".b.changed{background:#737373;border-style:solid}" +
+      ".b.resolved{background:#fff;color:#1f5fb3;border:2px dashed #2a7de1;box-shadow:0 1px 3px rgb(0 0 0 / .3)}" +
       ".b.current{box-shadow:0 0 0 3px rgb(42 125 225 / .55),0 1px 4px rgb(0 0 0 / .5)}.b:focus-visible{outline:2px solid #1f5fb3;outline-offset:2px}" +
       "@keyframes speck-flash{from{opacity:1}to{opacity:0}}" +
       ".flash{position:absolute;box-sizing:border-box;border:3px solid #2a7de1;border-radius:4px;background:rgb(42 125 225 / .2);pointer-events:none;animation:speck-flash 1.6s ease-out forwards}";
@@ -837,8 +837,8 @@ function finderOf(doc) {
     // part deleted with its neighbour slid into its place, and a reordered row. A side can be checked only against
     // what the anchor stored: the prefix, the suffix (when the stored quote is the part's whole text; a quote cut at one of the caps
     // of FITS may have stopped inside it, and then the suffix lies inside the old text), and the stored place when the part began the
-    // page. For a cut quote there is no suffix to check, so the part's new text must also share words with the quote: at least
-    // half of the words of the shorter of the two (a paragraph made shorter keeps most of its words). With no side to check at all the answer is no.
+    // page. For a cut quote there is no suffix to check, so the part's new text must also share words with the quote (see below).
+    // With no side to check at all the answer is no.
     sameSpot(anchor) {
       if (!anchor || typeof anchor !== "object" || typeof anchor.tag !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(anchor.tag)) return null;
       const tag = anchor.tag;
@@ -862,18 +862,28 @@ function finderOf(doc) {
       }
       const length = Array.from(t.quote).length;
       const maybeCut = FITS.some((fit) => fit[0] === length);
-      if (!maybeCut && t.suffix !== "") {
-        if (!page.text.startsWith(t.suffix, span[1])) return null;
+      if (!maybeCut) {
+        // The quote is the part's whole text, so the suffix is what followed it: it must follow the part now, or, if nothing
+        // followed it, the part must still end the page.
+        if (t.suffix !== "" ? !page.text.startsWith(t.suffix, span[1]) : span[1] !== page.text.length) return null;
         checks++;
       }
       if (checks === 0) return null;
       if (maybeCut) {
-        const words = (s) => new Set(s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w !== ""));
+        // The quote may have stopped inside the part, so there is no suffix to check. Instead the new text must be the old one
+        // rewritten: it shares at least 3 (or all, if the quote has fewer) of the distinct words of 4 or more letters (case-folded)
+        // of the quote, at least a quarter of the quote's, and at least half of its own; and no other same-tag sibling under the same
+        // parent shares as many with the quote (the real part is then probably that one, moved by an insertion).
+        const words = (text) => new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => Array.from(w).length >= 4));
         const old = words(t.quote);
-        const now = words(page.text.slice(span[0], span[1]));
-        let shared = 0;
-        for (const w of old) if (now.has(w)) shared++;
-        if (old.size === 0 || now.size === 0 || shared * 2 < Math.min(old.size, now.size)) return null;
+        const shareOf = (from, to) => { let n = 0; for (const w of words(page.text.slice(from, to))) if (old.has(w)) n++; return n; };
+        const shared = shareOf(span[0], span[1]);
+        const now = words(page.text.slice(span[0], span[1])).size;
+        if (old.size === 0 || shared < Math.min(3, old.size) || shared * 4 < old.size || shared * 2 < now) return null;
+        for (let sibling = el.parentElement ? el.parentElement.firstElementChild : null; sibling; sibling = sibling.nextElementSibling) {
+          const other = sibling === el || sibling.localName !== tag ? null : page.spans.get(sibling);
+          if (other && other[0] < other[1] && shareOf(other[0], other[1]) >= shared) return null;
+        }
       }
       return el;
     },

@@ -19,30 +19,33 @@ All in `workers/api/src/page-preview.html`, local to the finder, the thread labe
 2. The path resolves, with `resolveExact`, to exactly one element, with the stored tag; if the path starts at an id, that id is there exactly once (an id that is gone refuses).
 3. No element of the stored tag has the stored `look` (so nothing "moved elsewhere": the existing layers follow that; copies of the old text refuse too).
 4. Neighbours: the 32-code-point-or-less stored prefix ends exactly where the part's text starts, and, when the stored quote is the part's whole text, the stored suffix starts exactly where it ends. If the prefix is empty and the part began the page (`position` 0), it must still begin the page. With no side checked at all: refused.
-5. If the stored quote may have been cut by the anchor-size caps (its length is 300, 100, 40 or 12 code points, the caps of `FITS`), the suffix lies inside the old text and cannot be checked. Then the new text must also share at least half of the words of the shorter of (old quote, new text). Reason: a long paragraph (over 300 characters) is the likely case for "make this shorter", and without a suffix an insertion before it plus a rewrite would otherwise attach to the inserted paragraph.
+5. If the stored quote is the part's whole text (its length is not one of the caps 300, 100, 40, 12), the suffix must follow the part now, or, when the stored suffix is empty (the part ended the page), the part must still end the page (round 1, B1).
+6. If the quote may have been cut (length equals a cap), there is no suffix to check. The new text must then be the old one rewritten (round 1, B2): it shares at least min(3, number of the quote's words) distinct words of 4 or more letters (case-folded) with the quote, at least a quarter of the quote's such words, and at least half of its own such words; and no other same-tag sibling under the same parent shares as many such words with the quote as the candidate does (the real part is then probably that sibling, moved by an insertion).
 
 Why this and not "sibling count unchanged": the anchor does not store sibling counts and its grammar is out of scope. The prefix/suffix are the neighbours' text, already stored, and they test exactly what a sibling count would.
 
-## Each wrong-match case and its answer (tests in `comments.test.mjs`, both host shapes)
-- Founder's case, short paragraph rewritten in place: attaches, label, grey bubble.
-- Founder's case, long (over the cap) paragraph made shorter in place: attaches, label.
-- Long paragraph replaced by unrelated words: Not on this version (word overlap).
-- Paragraph inserted before, commented one unchanged: follows the content (layers 2/3), no label (as before).
-- Paragraph inserted before, commented one also rewritten, short: Not on this version (the suffix does not match the inserted paragraph's followers).
-- Same, long: Not on this version (words), unless the inserted paragraph shares half the words (known, listed under limitations).
-- Commented paragraph deleted, the next slides into its place (also when the next one is rewritten): Not on this version (the suffix, which began with that next paragraph, is not after it).
-- List item rewritten in place: attaches, label. Rewritten and moved down one place: refused (suffix). Table row rewritten and moved: refused.
-- Whole section replaced, same tag, same place, neighbours as they were: attaches, labelled. I think that is acceptable: it is the same place, the label says the text changed, the old text is shown, and the neighbours are as they were. A section replaced by another tag or placed elsewhere is refused.
-- Same place but another tag: refused (the path no longer names that tag).
-- Heading added just before the rewritten part, or the paragraph before it also rewritten: refused (prefix). Strict by design; it errs towards "Not on this version" as today.
-- The part had an id and the id is gone: refused. The part kept its id and its text was rewritten: stays as before through layer 1 (existing behaviour), with no label (see limitations).
-- Rewritten under a section that has an id: attaches, label.
+## Each wrong-match case and its answer (tests in `comments.test.mjs`, both host shapes; these are the true answers)
+Attached and labelled (right):
+- Founder's case, short paragraph rewritten in place; long (over the cap) paragraph made shorter in place; the last paragraph of the page rewritten in place; a list item rewritten in place; a part rewritten under a section that has an id.
+- Whole section replaced, same tag, same place, neighbours as they were: attaches, labelled. Accepted: the same place, the label says the text changed, the old text is shown.
+
+Refused (Not on this version):
+- Paragraph inserted before the rewritten one, short or long, and also when it is the last paragraph of the page (B1) or a long one with a short or a long same-subject paragraph inserted above it (B2, founder check 6).
+- Commented paragraph deleted and the next one slides in, short or long (B2); also when the next one is rewritten.
+- Long paragraph replaced by unrelated words.
+- List item rewritten and moved down one place; table row rewritten and moved.
+- Same place but another tag; the id the part had is gone; a heading added just before; the paragraph before also rewritten (strict by design).
+- The part kept its id and its text was rewritten: not this step; it stays through layer 1 as before, unlabelled.
+
+Known wrong answers (attached, labelled, recorded text shown; tests state them as such):
+- A short list item deleted when identical items ("Done" x10) follow it: the next "Done" slides in and gets the comment. Also when one more "Done" is added at the end.
+- Remaining compound gap: a rewritten long paragraph with a long paragraph inserted above it that shares more than a quarter of the quote's long words and more than the real one: not possible in practice, because the real, rewritten paragraph sits beside it and the sibling rule refuses; it would attach only if the real one was also reworded away from the old words.
 
 ## Proof of each criterion
 1. `comments.test.mjs`, "T-0105 ... gives each revision its stated answer" and "draws the changed bubble differently ..." in `proxy` and `direct`: label text and title, grey class, computed style differs from the exact bubble, Show on page lights the part, Ask the agent sends one message quoting the recorded text and naming the thread.
 2. The same table (`SPOT_CASES`), one revision per row; every existing test passes with the changes listed below.
 3. The existing frame-messages test now expects the item keys `changed, from, fx, fy, n, resolved, steps`, and still checks no note text, label or thread id was received.
-4. Suites, this worktree, final run: `npx tsc --noEmit -p .` ok; workers 36 files, 1,234 tests passed; smoke 158 passed; view 416 passed; browser (`vitest.browser.config.ts`) 24 files, 251 passed, 3 skipped (the screenshot describes); `shellcheck scripts/*` ok; `scripts/deploy-guard` ok (2 configs); `scripts/work-check lint` ok. After merge: the deploy's smoke and the founder's check on the ChatGPT thread are pending.
+4. Suites, this worktree, round 1 fix: `npx tsc --noEmit -p .` ok; workers 36 files, 1,234 passed; smoke 158; view 416; browser 25 files, 269 passed, 3 skipped (screenshot describes); `shellcheck scripts/*`, `scripts/deploy-guard`, `scripts/work-check lint` ok. After merge: the deploy smoke and the founder check on the ChatGPT thread are pending.
 
 ## Existing expectations that changed (spec changes)
 In "the sketch's revisions on rendered pages" (`SKETCH_ANSWERS`):
@@ -50,8 +53,12 @@ In "the sketch's revisions on rendered pages" (`SKETCH_ANSWERS`):
 - "summary" column 4, "one number in the summary edited", page with no ids: was F (not attached though the part is there), now R with the label. The same case with ids is unchanged (layer 1, no label).
 - Every other cell, and every other test, is unchanged. The frame-messages key list gains `changed`. No assertion weakened; a new `[data-changed]` count is asserted in every cell.
 
+## Review round 1 (failed) and what changed
+Round 1 found three cases described as refused that attached to a different paragraph: B1 (the last paragraph rewritten with a paragraph inserted before it: its stored suffix is empty, so nothing was checked after it) and B2 (a long paragraph deleted with a short one sliding in, and founder check 6 on a long paragraph: the word test counted common words and took the shorter text). Fixed in one new commit: rules 5 and 6 above, each with tests in both shapes. Also: a resolved thread found by its place keeps the hollow dashed bubble (`.b.changed` now precedes `.b.resolved` in the CSS; tested); the test asserts that "as recorded" equals the stored snapshot; the two contrived "Done" cases are listed as known wrong answers. Review rounds used: 1 of 2.
+
 ## Limitations
-- A paragraph inserted before a long (cut-quote) commented paragraph that was also rewritten in the same revision attaches to the inserted one, labelled "Text changed since" with the recorded text shown, only if the inserted paragraph shares at least half the words of the shorter text. Cannot be closed without storing more in the anchor.
-- A long paragraph rewritten with few of the same words is refused (Not on this version, as today).
+- The two "Done" cases above, and the compound gap named there.
+- A quote whose length is exactly 12, 40, 100 or 300 but was not cut is treated as cut (no suffix check, only the word test); a short one-word part of exactly 12 letters rewritten to a word sharing nothing is refused.
+- A long paragraph rewritten with few of the same long words is refused (Not on this version, as today).
 - Suggestion, not done: the layer-1 case "the text under a kept id was edited" is the same situation (same place, text changed) but is shown unlabelled and with a blue bubble, as before. Marking it would be a small follow-up.
 - The T0098 screenshot describe (opt-in) now shows its "lost" thread 1 as attached and labelled, as that revision is a rewrite in place.
