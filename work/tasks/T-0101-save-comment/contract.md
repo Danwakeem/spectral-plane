@@ -1,7 +1,7 @@
 ---
 id: T-0101
 title: Your own words in the chat view: an app-only save_comment
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
