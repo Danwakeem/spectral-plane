@@ -42,7 +42,7 @@ export const LOOK_WORDS =
   "If they asked for a style, make theirs and leave this line out. " +
   "When you revise a page, keep the look it has.\n" +
   "Make the page visual. A page cannot load pictures, fonts or scripts from other sites, so never link them. A " +
-  "picture you added with add_preview_image does show in the page: <img src=\"/i/<imageId>\" alt=\"…\" width=\"…\" " +
-  "height=\"…\"> (give width and height). Otherwise use what loads: inline SVG (charts, diagrams, " +
+  "picture you added with add_image does show in the page: <img src=\"/i/<imageId>\" alt=\"…\" width=\"…\" " +
+  "height=\"…\"> (give width and height). Pictures from other sites are blocked: use add_image, inline SVG, or the chart blocks. Otherwise use what loads: inline SVG (charts, diagrams, " +
   "timelines, icons, an illustrated header), CSS shapes and gradients, and small data: images. Where the content has " +
   "numbers, rankings, dates or steps, draw a chart or diagram. Do not leave a page as text cards alone.";

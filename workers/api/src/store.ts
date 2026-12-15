@@ -22,16 +22,19 @@ const suspended = (artifactId: string) =>
   `EXISTS (SELECT 1 FROM artifacts sa JOIN accounts sc ON sc.id = sa.owner WHERE sa.id = ${artifactId} AND sc.suspended_at IS NOT NULL)`;
 
 /**
- * The three limits of one account's write, as SQL conditions over eight parameters that start after `at`:
+ * The limits of one account's write, as SQL conditions over twelve parameters that start after `at`:
  * owner, bytes added, the day's start, the three default limits, whether a page is added, whether a version
- * is. Each is counted in the statement that writes, so two requests at once cannot both pass.
+ * is, and for a picture: whether it is one, its page and the two counts of pictures. Each is counted in the
+ * statement that writes, so two requests at once cannot both pass.
  */
 const guardBinds = (g: WriteGuard) => [
   g.owner, g.addBytes, g.since, g.maxBytes, g.maxPages, g.maxWrites, g.newPage ? 1 : 0, g.newVersion ? 1 : 0,
+  g.picture ? 1 : 0, g.picture?.artifactId ?? "", g.picture?.maxPerPage ?? 0, g.picture?.maxPerDay ?? 0,
 ];
 function guardSql(at: number) {
   const at_ = (n: number) => `?${at + n}`;
   const [owner, add, since, maxBytes, maxPages, maxWrites, newPage, newVersion] = [at_(1), at_(2), at_(3), at_(4), at_(5), at_(6), at_(7), at_(8)];
+  const [picture, pictureOf, maxOnPage, maxInDay] = [at_(9), at_(10), at_(11), at_(12)];
   const own = (column: string, fallback: string) => `COALESCE((SELECT ${column} FROM accounts WHERE id = ${owner}), ${fallback})`;
   const storage =
     `((SELECT COALESCE(SUM(v.bytes), 0) FROM versions v JOIN artifacts x ON x.id = v.artifact_id WHERE x.owner = ${owner})` +
@@ -41,7 +44,12 @@ function guardSql(at: number) {
   const writes =
     `(${newVersion} = 0 OR (SELECT COUNT(*) FROM versions v JOIN artifacts x ON x.id = v.artifact_id` +
     ` WHERE x.owner = ${owner} AND v.created_at >= ${since}) < ${own("limit_per_day", maxWrites)})`;
-  return { storage, pages, writes, all: `${storage} AND ${pages} AND ${writes}` };
+  // Pictures count their rows: on the page, and the account's own since the day began.
+  const pagePictures = `(${picture} = 0 OR (SELECT COUNT(*) FROM images WHERE artifact_id = ${pictureOf}) < ${maxOnPage})`;
+  const dayPictures =
+    `(${picture} = 0 OR (SELECT COUNT(*) FROM images i JOIN artifacts x ON x.id = i.artifact_id` +
+    ` WHERE x.owner = ${owner} AND i.created_at >= ${since}) < ${maxInDay})`;
+  return { storage, pages, writes, pagePictures, dayPictures, all: `${storage} AND ${pages} AND ${writes} AND ${pagePictures} AND ${dayPictures}` };
 }
 
 // These tables are never read through withSession: a lagging copy could show what
@@ -61,13 +69,16 @@ export function artifactStore(env: Env): ArtifactStore {
   async function breach(g: WriteGuard): Promise<LimitName | null> {
     const sql = guardSql(0);
     const row = await env.DB.prepare(
-      `SELECT ${sql.storage} AS storage, ${sql.pages} AS pages, ${sql.writes} AS writes`,
+      `SELECT ${sql.storage} AS storage, ${sql.pages} AS pages, ${sql.writes} AS writes,
+              ${sql.pagePictures} AS pagePictures, ${sql.dayPictures} AS dayPictures`,
     )
       .bind(...guardBinds(g))
-      .first<{ storage: number; pages: number; writes: number }>();
+      .first<{ storage: number; pages: number; writes: number; pagePictures: number; dayPictures: number }>();
     if (row?.storage === 0) return "storage";
     if (row?.pages === 0) return "pages";
     if (row?.writes === 0) return "writes";
+    if (row?.pagePictures === 0) return "pagePictures";
+    if (row?.dayPictures === 0) return "dayPictures";
     return null;
   }
 

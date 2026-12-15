@@ -1,7 +1,7 @@
 ---
 id: T-0085
 title: Pictures are made small when they are added (R-0014 task 3)
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

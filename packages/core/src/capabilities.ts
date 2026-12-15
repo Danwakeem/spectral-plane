@@ -3,16 +3,22 @@ import { newLinkId, sha256Hex, uuidv7 } from "./ids";
 import { shareMetadataRefusal } from "./share-metadata";
 import { LOOK_LINK } from "./look";
 import { SDK_DECODE_ROUNDS, SDK_VERSIONS, sdkRefusal } from "./sdk";
-import type { ArtifactRecord, ArtifactStore, ImageType, LimitName, ListCursor, ListedArtifact, WriteGuard } from "./store";
+import type { ArtifactRecord, ArtifactStore, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, WriteGuard } from "./store";
 
 export const MAX_HTML_BYTES = 1_048_576;
 export const MAX_TITLE_CODE_POINTS = 200;
 export const MAX_LISTED_VERSIONS = 100;
 export const DEFAULT_LIST_LIMIT = 50;
 export const MAX_LIST_LIMIT = 100;
+/** A picture as stored (R-0014 §3). Also what is accepted as sent when nothing makes it smaller. */
 export const MAX_IMAGE_BYTES = 500_000;
-/** The length of MAX_IMAGE_BYTES in padded base64: anything longer is too large. */
-const MAX_IMAGE_BASE64 = 4 * Math.ceil(MAX_IMAGE_BYTES / 3);
+/** A picture as sent, when it is made small before it is stored (R-0014 §3). */
+export const MAX_IMAGE_UPLOAD_BYTES = 3_000_000;
+/** The most pixels a stored picture has along either side. */
+export const MAX_IMAGE_SIDE = 1_600;
+const IMAGE_JPEG_QUALITY = 80;
+/** The length of a size in padded base64: anything longer is too large. */
+const base64Length = (bytes: number) => 4 * Math.ceil(bytes / 3);
 
 export const MAX_STATE_SLOTS = 100;
 export const MAX_STATE_VALUE_BYTES = 2048;
@@ -55,6 +61,8 @@ export interface ReviseContext extends Context {
 }
 export interface PublishContext extends ReviseContext {
   viewBase: URL;
+  /** Present only while pictures are made small (a flag, in the adapter). Without it, a picture is stored as sent. */
+  shrinker?: ImageShrinker;
 }
 
 export interface Published {
@@ -165,7 +173,7 @@ const mayReach = (principal: AgentPrincipal, createdBy: string, owner: string | 
 function writeGuard(
   principal: AgentPrincipal,
   now: Date,
-  add: { bytes: number; newPage: boolean; newVersion: boolean },
+  add: { bytes: number; newPage: boolean; newVersion: boolean; pictureOf?: string },
 ): WriteGuard | null {
   if (principal.account === undefined) return null;
   return {
@@ -177,6 +185,9 @@ function writeGuard(
     maxBytes: ACCOUNT_LIMITS.storageBytes,
     maxPages: ACCOUNT_LIMITS.pages,
     maxWrites: ACCOUNT_LIMITS.writesPerDay,
+    picture: add.pictureOf
+      ? { artifactId: add.pictureOf, maxPerPage: ACCOUNT_LIMITS.picturesPerPage, maxPerDay: ACCOUNT_LIMITS.picturesPerDay }
+      : undefined,
   };
 }
 
@@ -199,6 +210,16 @@ async function limitRefusal(limit: LimitName, store: ArtifactStore, owner: strin
       return fail(
         "limit_reached",
         `this account has reached its limit of ${ACCOUNT_LIMITS.writesPerDay} publishes and updates in a day (UTC), so nothing was saved. Try again tomorrow.`,
+      );
+    case "pagePictures":
+      return fail(
+        "limit_reached",
+        `this page has reached its limit of ${ACCOUNT_LIMITS.picturesPerPage} pictures, so nothing was saved. Add the picture to another page, or use fewer.`,
+      );
+    case "dayPictures":
+      return fail(
+        "limit_reached",
+        `this account has reached its limit of ${ACCOUNT_LIMITS.picturesPerDay} pictures added in a day (UTC), so nothing was saved. Try again tomorrow.`,
       );
   }
 }
@@ -299,7 +320,7 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
 }
 
 /**
- * What one person's account may hold and do (R-0010 S2): the only place these four numbers are written.
+ * What one person's account may hold and do (R-0010 S2, R-0014 §4): the only place these numbers are written.
  * House keys and `e2e` are not limited. An account row may carry lower or higher numbers of its own for
  * storage, pages and writes (`limit_bytes`, `limit_pages`, `limit_per_day`); null there means these.
  */
@@ -311,6 +332,10 @@ export const ACCOUNT_LIMITS = {
   writesPerDay: 200,
   /** Live (not revoked) keys at once. */
   liveKeys: 5,
+  /** Pictures on one page. */
+  picturesPerPage: 30,
+  /** Pictures one account adds in one UTC day. */
+  picturesPerDay: 100,
 } as const;
 export const MAX_ACCOUNT_KEYS = ACCOUNT_LIMITS.liveKeys;
 const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -810,16 +835,26 @@ export async function writeState(input: unknown, ctx: GuestContext): Promise<Res
   }
 }
 
+/** The words of a refusal that tells the agent to do the shrinking itself (nothing here made the picture small). */
+const MAKE_IT_SMALLER = `make it smaller yourself (at most ${MAX_IMAGE_SIDE} pixels a side, JPEG)`;
+
 /**
  * The bytes and type of an image, or why they are refused. The type comes from the
- * bytes only. Base64 is the standard alphabet, padded, without whitespace.
+ * bytes only. Base64 is the standard alphabet, padded, without whitespace. `maxBytes` is
+ * the largest file accepted as sent.
  */
-function imageOf(text: unknown): Result<{ bytes: Uint8Array; contentType: ImageType }> {
+function imageOf(text: unknown, maxBytes: number): Result<{ bytes: Uint8Array; contentType: ImageType }> {
   const notBase64 = () => fail("invalid_request", "imageBase64 must be a PNG or JPEG file as padded base64");
-  const tooBig = () => fail("too_large", `the image must be at most ${MAX_IMAGE_BYTES} bytes`);
+  const tooBig = () =>
+    fail(
+      "too_large",
+      maxBytes === MAX_IMAGE_BYTES
+        ? `the image must be at most ${MAX_IMAGE_BYTES} bytes: ${MAKE_IT_SMALLER}`
+        : `the image must be at most ${maxBytes} bytes as sent`,
+    );
   if (typeof text !== "string" || text === "") return notBase64();
   // Before decoding, so that a huge string costs nothing.
-  if (text.length > MAX_IMAGE_BASE64) return tooBig();
+  if (text.length > base64Length(maxBytes)) return tooBig();
   // The decoder skips whitespace, which would let one file be written many ways.
   if (/\s/.test(text)) return notBase64();
   let bytes: Uint8Array;
@@ -832,41 +867,89 @@ function imageOf(text: unknown): Result<{ bytes: Uint8Array; contentType: ImageT
   } catch {
     return notBase64();
   }
-  if (bytes.byteLength > MAX_IMAGE_BYTES) return tooBig();
+  if (bytes.byteLength > maxBytes) return tooBig();
   const contentType = IMAGE_SIGNATURES.find(([, start]) => start.every((byte, i) => bytes[i] === byte))?.[0];
   return contentType
     ? { ok: true, value: { bytes, contentType } }
     : fail("invalid_request", "the image must be a PNG or JPEG file; the type is read from its bytes");
 }
 
+/** Whether bytes start as a file of this type does: what the shrinker gives back is never taken on its word. */
+const startsAs = (bytes: Uint8Array, type: ImageType) =>
+  IMAGE_SIGNATURES.find(([t]) => t === type)![1].every((byte, i) => bytes[i] === byte);
+
 /**
- * Stores a preview picture for an artifact (R-0005 §7) and returns its address, for
- * the page's og:image. The page itself is not touched. Every call makes a new image.
+ * The picture made small (R-0014 §3), or null when it could not be: the shrinker failed, answered with a file of
+ * another type, or the picture is a PNG that is still too large as a JPEG. At most two calls, so at most two
+ * transformations. A result that is too large is not null: it is refused by the caller.
  */
-export async function addPreviewImage(input: unknown, ctx: PublishContext): Promise<Result<AddedImage>> {
+async function shrunk(
+  shrinker: ImageShrinker,
+  image: { bytes: Uint8Array; contentType: ImageType },
+): Promise<{ bytes: Uint8Array; contentType: ImageType } | null> {
+  const once = async (bytes: Uint8Array, format: ImageType) => {
+    try {
+      const out = await shrinker.shrink(bytes, { format, maxSide: MAX_IMAGE_SIDE, quality: IMAGE_JPEG_QUALITY });
+      return out.byteLength > 0 && startsAs(out, format) ? { bytes: out, contentType: format } : null;
+    } catch {
+      return null;
+    }
+  };
+  const first = await once(image.bytes, image.contentType);
+  // A PNG that is too large as a PNG is tried once more as a JPEG, on white.
+  if (first && first.contentType === "image/png" && first.bytes.byteLength > MAX_IMAGE_BYTES) {
+    return once(first.bytes, "image/jpeg");
+  }
+  return first;
+}
+
+/**
+ * Stores a picture for an artifact (R-0005 §7, R-0014) and returns its address, for the page's <img> and og:image.
+ * The page itself is not touched. Every call makes a new image. With a shrinker the picture may be up to 3,000,000
+ * bytes and is stored small; without one, or when it fails, a file of at most 500,000 bytes is stored as sent and a
+ * larger one is refused. `addPreviewImage` is the same code under its first name.
+ */
+export async function addImage(input: unknown, ctx: PublishContext): Promise<Result<AddedImage>> {
   if (!ctx.principal) return unauthorized();
   const artifactId = field(input, "artifactId");
   if (typeof artifactId !== "string") return fail("invalid_request", "artifactId must be a string");
-  const image = imageOf(field(input, "imageBase64"));
-  if (!image.ok) return image;
+  const sent = imageOf(field(input, "imageBase64"), ctx.shrinker ? MAX_IMAGE_UPLOAD_BYTES : MAX_IMAGE_BYTES);
+  if (!sent.ok) return sent;
   if (!(await actableState(artifactId, ctx))) return noSuchArtifact();
 
-  const guard = writeGuard(ctx.principal, ctx.now, { bytes: image.value.bytes.byteLength, newPage: false, newVersion: false });
-  const over = guard && (await ctx.store.breach(guard));
-  if (over) return limitRefusal(over, ctx.store, guard!.owner);
+  // The limits are looked at before anything is made small, so that a refused request costs no transformation.
+  const early = writeGuard(ctx.principal, ctx.now, { bytes: ctx.shrinker ? 0 : sent.value.bytes.byteLength, newPage: false, newVersion: false, pictureOf: artifactId });
+  const over = early && (await ctx.store.breach(early));
+  if (over) return limitRefusal(over, ctx.store, early!.owner);
 
+  let image = sent.value;
+  if (ctx.shrinker) {
+    const small = await shrunk(ctx.shrinker, sent.value);
+    if (small) {
+      if (small.bytes.byteLength > MAX_IMAGE_BYTES) {
+        return fail("too_large", `the image is still over ${MAX_IMAGE_BYTES} bytes after it was made smaller; send a simpler or smaller picture`);
+      }
+      image = small;
+    } else if (sent.value.bytes.byteLength > MAX_IMAGE_BYTES) {
+      // Nothing made it small: today's rule.
+      return fail("too_large", `the image must be at most ${MAX_IMAGE_BYTES} bytes: ${MAKE_IT_SMALLER}`);
+    }
+  }
+
+  const guard = writeGuard(ctx.principal, ctx.now, { bytes: image.bytes.byteLength, newPage: false, newVersion: false, pictureOf: artifactId });
   const imageId = newLinkId();
   const refused = await ctx.store.addImage({
     idHash: await sha256Hex(imageId),
     artifactId,
-    ...image.value,
-    sha256: await sha256Hex(image.value.bytes),
+    ...image,
+    sha256: await sha256Hex(image.bytes),
     createdAt: ctx.now.toISOString(),
     createdBy: ctx.principal.label,
   }, guard ?? undefined);
   if (refused) return limitRefusal(refused, ctx.store, guard!.owner);
   return { ok: true, value: { imageUrl: new URL(`/i/${imageId}`, ctx.viewBase).href } };
 }
+export { addImage as addPreviewImage };
 
 /**
  * Reads an image by its id. Holding the id is the authorization. Malformed and

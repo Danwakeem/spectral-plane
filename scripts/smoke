@@ -11,6 +11,7 @@
 # (http://127.0.0.1:PORT; links and the CSP must still name https://speck.page)
 # and SMOKE_LOCAL_VERSION (the API version /healthz must report).
 # SMOKE_LOCAL_IMAGE_BYTES (tests only) shrinks the largest-image step.
+# SMOKE_EXPECT_IMAGE_SHRINK=1: the photo step fails, instead of saying "not checked", if nothing made the photo small.
 set -u
 
 # Set while an update step is past its first attempt, so that a failure names it.
@@ -874,6 +875,81 @@ else
     outcome="$outcome, no image address"
   fi
   echo "smoke: image: largest allowed ($largest_bytes bytes), not judged: $outcome"
+
+  # A photo made small (T-0085, R-0014 task 3). A 4,000 x 3,000 pixel JPEG with GPS data, padded with comment
+  # segments to about 2.5 MB, is added over HTTP. With Images answering (flag `spectral-image-shrink` on), the
+  # viewer must serve at most 1,600 pixels a side, at most 500,000 bytes, and no GPS. With the flag off, or Images
+  # not answering, the API refuses it as it always did, and this step says so and passes: the first deploy must
+  # not fail on it. SMOKE_EXPECT_IMAGE_SHRINK=1 makes that refusal a failure, for a run after the flag is turned on.
+  # Its time is printed and not judged (R-0014 task 3: whether 3 MB fits the free CPU limit is the founder's call).
+  photo_fixture=$(dirname "$0")/smoke-fixtures/photo-with-gps-4000x3000.jpg
+  # The latitude's three rationals (47/1, 38/1, 59/1) as the fixture stores them, big- and little-endian: if the
+  # served bytes hold them, the location came with the picture.
+  gps_marks=(0000002f000000010000002600000001 2f000000010000002600000001000000)
+  # hex FILE: the file's bytes as one line of hexadecimal.
+  hex() { od -An -v -tx1 "$1" | tr -d ' \n'; }
+  # jpeg_size FILE: "WIDTH HEIGHT" from the first start-of-frame segment, or fails.
+  jpeg_size() {
+    local pos=2 b
+    while [ "$pos" -lt 200000 ]; do
+      read -r -a b < <(od -An -v -tu1 -j "$pos" -N 9 "$1")
+      [ "${b[0]-}" = 255 ] || return 1
+      case ${b[1]-} in
+        192 | 193 | 194 | 195 | 197 | 198 | 199 | 201 | 202 | 203 | 205 | 206 | 207)
+          [ -n "${b[8]-}" ] || return 1
+          echo "$((b[7] * 256 + b[8])) $((b[5] * 256 + b[6]))"
+          return 0
+          ;;
+      esac
+      pos=$((pos + 2 + b[2] * 256 + b[3]))
+    done
+    return 1
+  }
+  has_gps() {
+    local text mark
+    text=$(hex "$1")
+    for mark in "${gps_marks[@]}"; do [[ $text != *"$mark"* ]] || return 0; done
+    return 1
+  }
+  has_gps "$photo_fixture" || die "image: made small: the fixture holds no GPS data to look for"
+  # Start of image, then 35 comment segments of 65,536 or 65,535 bytes, then the photo without its own start of
+  # image: a valid JPEG that a decoder reads as the photo (a comment is skipped), with 2.5 MB of weight to carry.
+  {
+    printf '\377\330'
+    for ((i = 0; i < 35; i++)); do
+      printf '\377\376'
+      if [ "$i" -eq 0 ]; then printf '\377\376'; else printf '\377\375'; fi
+      dd if=/dev/zero bs=65531 count=1 2>/dev/null
+      [ "$i" -ne 0 ] || printf '\0'
+    done
+    tail -c +3 "$photo_fixture"
+  } >"$tmp/photo" || die "image: made small: cannot build the photo"
+  photo_bytes=$(wc -c <"$tmp/photo" | tr -d ' ')
+  [ "$photo_bytes" -gt 2400000 ] && [ "$photo_bytes" -le 3000000 ] || die "image: made small: the photo is $photo_bytes bytes, not about 2.5 MB"
+  printf '{"imageBase64":"%s"}' "$(base64 <"$tmp/photo" | tr -d '\n')" >"$tmp/photo-request" ||
+    die "image: made small: cannot build the request"
+  request "image: add a photo of $photo_bytes bytes" yes "/v1/artifacts/$mcp_id/images" "${json[@]}" -X POST --data-binary "@$tmp/photo-request"
+  photo_seconds=$elapsed
+  if [ "$status" = 413 ] && jq -e '.error.code == "too_large" and (.error.message | contains("make it smaller yourself"))' "$tmp/body" >/dev/null 2>&1; then
+    [ "${SMOKE_EXPECT_IMAGE_SHRINK-}" != 1 ] || die "image: made small: the photo was refused as too large, so nothing made it small (the flag is off or Images did not answer)"
+    echo "smoke: image: made small: not checked (the photo was refused as before: the flag is off, or Images did not answer)"
+  else
+    want "image: add a photo" 201
+    one "image: add a photo" 'keys == ["imageUrl"] and (.imageUrl | type == "string")'
+    image_path "$(jq -r .imageUrl "$tmp/body")" || die "image: add a photo: the address is not an image on the deployed viewer"
+    view_request "image: view the photo" "$path"
+    want "image: view the photo" 200
+    view_headers "image: view the photo"
+    header_is "image: view the photo" "content-type: image/jpeg"
+    served_bytes=$(wc -c <"$tmp/body" | tr -d ' ')
+    [ "$served_bytes" -le 500000 ] || die "image: made small: the picture served is $served_bytes bytes, over 500,000"
+    read -r served_width served_height < <(jpeg_size "$tmp/body") || die "image: made small: the picture served is not a JPEG whose size can be read"
+    { [ "$served_width" -le 1600 ] && [ "$served_height" -le 1600 ] && [ "$served_width" -gt 0 ] && [ "$served_height" -gt 0 ]; } ||
+      die "image: made small: the picture served is $served_width x $served_height pixels, over 1,600 a side"
+    ! has_gps "$tmp/body" || die "image: made small: the picture served still holds GPS data"
+    echo "smoke: ok: image: made small: $photo_bytes bytes with GPS in, $served_bytes bytes at $served_width x $served_height out, no GPS"
+  fi
+  echo "smoke: image: adding the $photo_bytes-byte photo took $photo_seconds s, not judged"
 fi
 
 # --- slots of state on a page (R-0007 Task S1) ---

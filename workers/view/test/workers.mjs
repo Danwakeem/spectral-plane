@@ -90,6 +90,8 @@ export async function startWorkers({
   migrate = true,
   viewPort = 0,
   artifactOrigin: origin_,
+  // The Images binding, as Miniflare simulates it (sharp). Off unless asked for: the API then has no IMAGES.
+  images = false,
 } = {}) {
   let output = "";
   // Asset settings come from the real config, so a changed one changes the tests.
@@ -117,6 +119,7 @@ export async function startWorkers({
           d1Databases: ["DB"],
           r2Buckets: ["ARTIFACTS"],
           kvNamespaces: ["OAUTH_KV"],
+          ...(images && { images: { binding: "IMAGES" } }),
           bindings: {
             PUBLISH_KEY_HASHES: JSON.stringify({
               e2e: createHash("sha256").update(KEY).digest("hex"),

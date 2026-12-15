@@ -14,7 +14,7 @@ export interface NewArtifact {
 }
 
 /** The three limits one account's writes are counted against (R-0010 S2). */
-export type LimitName = "storage" | "pages" | "writes";
+export type LimitName = "storage" | "pages" | "writes" | "pagePictures" | "dayPictures";
 
 /**
  * What one write of a person's account would add, and the limits it must stay within. The store counts
@@ -34,6 +34,8 @@ export interface WriteGuard {
   maxBytes: number;
   maxPages: number;
   maxWrites: number;
+  /** Set for a picture: the page it is added to, and the two counts of pictures it must stay within (R-0014 §4). */
+  picture?: { artifactId: string; maxPerPage: number; maxPerDay: number };
 }
 
 export interface NewVersion {
@@ -135,6 +137,19 @@ export interface ListCursor {
 }
 
 export type ImageType = "image/png" | "image/jpeg";
+
+/**
+ * What makes a picture small (R-0014 §3), behind a port as the store is, so that the capability holds the rule and
+ * no platform type. One call is one transformation, which may be billed or refused: it rejects whenever the picture
+ * could not be made, whatever the reason, and the caller then applies the rule without it.
+ */
+export interface ImageShrinker {
+  /**
+   * The picture inside `maxSide` x `maxSide` pixels (never enlarged), as `format`. JPEG at `quality`; a picture with
+   * transparency is flattened onto white. No metadata (location included) comes with it.
+   */
+  shrink(bytes: Uint8Array, to: { format: ImageType; maxSide: number; quality: number }): Promise<Uint8Array>;
+}
 
 export interface NewImage {
   /** Only the hash of the image id is stored: the id is what lets anyone read it. */

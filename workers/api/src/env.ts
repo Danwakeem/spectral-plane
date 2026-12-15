@@ -25,6 +25,8 @@ export interface Env {
   GITHUB_API_URL?: string;
   /** The library's KV namespace for grants and tokens (R-0011). Read only while `spectral-oauth-connectors` is on. */
   OAUTH_KV?: KVNamespace;
+  /** Cloudflare Images (Free plan). Used only while `spectral-image-shrink` is on; absent or failing, pictures are stored as sent. */
+  IMAGES?: ImagesBinding;
   /** Which deployed version is running; /healthz reports its id. */
   CF_VERSION_METADATA?: WorkerVersionMetadata;
 }

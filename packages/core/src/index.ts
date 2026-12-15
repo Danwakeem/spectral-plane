@@ -2,6 +2,7 @@
 // No transport types here; HTTP and MCP are adapters.
 export { authenticate, same, type AgentPrincipal, type KeyPath, type TokenLookup } from "./auth";
 export {
+  addImage,
   addPreviewImage,
   createAccount,
   createAccountKey,
@@ -48,6 +49,8 @@ export {
   MAX_LIST_LIMIT,
   MAX_HTML_BYTES,
   MAX_IMAGE_BYTES,
+  MAX_IMAGE_SIDE,
+  MAX_IMAGE_UPLOAD_BYTES,
   MAX_LISTED_VERSIONS,
   MAX_STATE_CHANGES,
   MAX_STATE_KEY_LENGTH,
