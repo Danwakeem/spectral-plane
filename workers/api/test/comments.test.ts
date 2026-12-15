@@ -549,6 +549,9 @@ describe("stored text is text", () => {
     expect(await rows()).toEqual([0, 0, 0]);
     // Newline, tab, emoji and right-to-left text are text.
     expect((await hAdd(page.artifactId, { version: 1, text: "a\nb\tc 😀 שלום مرحبا" }, KEY)).status).toBe(201);
+    // A Windows line end is stored as a newline; a carriage return on its own stays refused (above).
+    expect((await hAdd(page.artifactId, { version: 1, text: "one\r\ntwo" }, KEY)).status).toBe(201);
+    expect((await hList(page.artifactId, KEY)).body.threads.at(-1).comments[0].body).toBe("one\ntwo");
   });
 
   it("limits a note to 4,000 characters and 16 KB, counted in code points and in bytes", async () => {

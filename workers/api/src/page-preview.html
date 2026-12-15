@@ -56,7 +56,7 @@
 // The page it shows is untrusted HTML written by an agent. It goes into a frame that is sandboxed with
 // allow-scripts only, so its origin is opaque: it cannot read this document or the host, has no storage and
 // opens no windows. Only this window's parent (the host) is believed. A message from any other window,
-// the page's frame included, is dropped, and this interface calls nothing but preview_page.
+// the page's frame included, is dropped, and this interface calls nothing but preview_page and the three comment tools.
 const BASE = "__VIEW_BASE__/";
 const $ = (id) => document.getElementById(id);
 const frame = $("frame");

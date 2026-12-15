@@ -103,3 +103,8 @@ At the final head (2026-12-15), run from this worktree:
 - The interface shows comments of all versions; re-finding a part on a later version, bubbles on the page, scroll-to-quote and `scripts/agent-artifact comments` are tasks 2 and 3.
 - The picker needs the frame's script to run; a page that blocks scripts cannot be picked (the "Comment on the whole page" link still works).
 - The anchor's `look` and `twins` fields are valid in the grammar but the interface does not compute them (they are optional); task 2 may add them.
+
+## Fix round 1
+- README (`workers/api/README.md`, Comments): the tool shapes now match the code: `list_comments {artifactId, include?, afterSeq?}`, `add_comment {artifactId, text, version, anchor?}` (new thread) or `{artifactId, threadId, text}` (reply), `set_comment_resolved {artifactId, threadId, resolved}`; the POST route's body and the no-body resolve and reopen routes are stated. `founder-checks.md` and the tool descriptions were checked and already use `text`.
+- The interface's header comment in `page-preview.html` now names the three comment tools besides `preview_page`.
+- A CRLF line end in a note is stored as LF (`noteOf` in the core); a lone carriage return is still refused. One assertion added to the existing characters test.

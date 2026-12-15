@@ -30,9 +30,10 @@ const utf8 = (text: string) => new TextEncoder().encode(text).byteLength;
 export type Checked<T> = { ok: true; value: T } | { ok: false; message: string };
 const bad = (message: string): Checked<never> => ({ ok: false, message });
 
-/** A note as it is stored: the text as sent, or why it is refused. */
-export function noteOf(raw: unknown, what = "text"): Checked<string> {
-  if (typeof raw !== "string") return bad(`${what} must be a string`);
+/** A note as it is stored: the text as sent (a Windows line end, CRLF, becomes LF), or why it is refused. */
+export function noteOf(input: unknown, what = "text"): Checked<string> {
+  if (typeof input !== "string") return bad(`${what} must be a string`);
+  const raw = input.replaceAll("\r\n", "\n");
   if (raw.trim() === "") return bad(`${what} must not be empty`);
   if (hasRefusedCharacter(raw, true)) {
     return bad(
