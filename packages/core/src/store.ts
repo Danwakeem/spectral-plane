@@ -141,6 +141,8 @@ export interface MyListedPage {
   linkId: string | null;
   /** The take-down in force, if any: its number, and whether the founder made it. */
   takedown: { id: number; byFounder: boolean } | null;
+  /** Comment threads nobody has resolved. */
+  openComments: number;
 }
 
 /** Where a list continues: after the page with this `createdAt` and `artifactId`, newest first. */

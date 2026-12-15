@@ -102,7 +102,7 @@ export async function startWorkers({
   let output = "";
   // Asset settings come from the real config, so a changed one changes the tests.
   const { assets, vars: viewVars } = JSON.parse(await readFile(`${ROOT}workers/view/wrangler.jsonc`, "utf8"));
-  const { vars: apiVars, compatibility_flags: apiFlags = [] } = JSON.parse(await readFile(`${ROOT}workers/api/wrangler.jsonc`, "utf8"));
+  const { vars: apiVars, compatibility_flags: apiFlags = [], assets: apiAssets } = JSON.parse(await readFile(`${ROOT}workers/api/wrangler.jsonc`, "utf8"));
   // `production`: the origins the deployed configs name, so that the links and the
   // CSP are the ones prod serves. Otherwise a local one, that no test depends on.
   const viewBase = viewBase_ ?? (production ? apiVars.VIEW_BASE : VIEW_ORIGIN);
@@ -126,6 +126,13 @@ export async function startWorkers({
           r2Buckets: ["ARTIFACTS"],
           kvNamespaces: ["OAUTH_KV"],
           ...(images && { images: { binding: "IMAGES" } }),
+          // The built React app (T-0107), as the real config names it. It is built before the tests (vitest.build-app.ts).
+          assets: {
+            directory: `${ROOT}workers/api/${apiAssets.directory}`,
+            binding: apiAssets.binding,
+            assetConfig: { html_handling: apiAssets.html_handling },
+            routerConfig: { has_user_worker: true, invoke_user_worker_ahead_of_assets: apiAssets.run_worker_first },
+          },
           bindings: {
             PUBLISH_KEY_HASHES: JSON.stringify({
               e2e: createHash("sha256").update(KEY).digest("hex"),

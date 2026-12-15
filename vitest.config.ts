@@ -10,6 +10,7 @@ const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 // Everything is local: workerd with local D1 and R2. No Cloudflare account or credential.
 export default defineConfig({
   test: {
+    globalSetup: [path("vitest.build-app.ts")],
     projects: [
       {
         plugins: [
@@ -44,11 +45,13 @@ export default defineConfig({
       // Runs scripts/smoke against the bundled Worker served by Miniflare.
       // Most of its tests run concurrently, so
       // each may take much longer than alone. Tests that measure time, or have a short stale budget, run alone.
-      { test: { name: "smoke", environment: "node", include: ["workers/*/smoke-test/**/*.test.mjs"], testTimeout: 30_000 } },
+      { test: { name: "smoke", environment: "node", include: ["workers/*/smoke-test/**/*.test.mjs"], testTimeout: 30_000, hookTimeout: 120_000 } },
       // spectral-view and spectral-api together, joined by the real service binding.
       // Its tests start real Workers, some several times over, and CI runs the script suites beside them:
       // one that takes 2 seconds alone passed the default 5 on a busy runner (main, 2026-12-11).
-      { test: { name: "view", environment: "node", include: ["workers/view/test/**/*.test.mjs"], testTimeout: 30_000 } },
+      // Setup hooks start the Workers, since T-0107 with the app's assets: on a busy runner a hook passed
+      // the default 10 seconds (smoke, then state.test.mjs, 2026-12-15), so both projects give hooks 120.
+      { test: { name: "view", environment: "node", include: ["workers/view/test/**/*.test.mjs"], testTimeout: 30_000, hookTimeout: 120_000 } },
     ],
   },
 });

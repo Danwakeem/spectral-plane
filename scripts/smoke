@@ -18,6 +18,7 @@
 # `spectral-chat-preview` is off.
 # SMOKE_EXPECT_COMMENTS=1: the comment steps fail, instead of saying "not checked", if `spectral-comments` is off.
 # SMOKE_EXPECT_PROFILES=1: the profiles step fails, instead of saying "OFF, not checked", if `spectral-profiles` is off.
+# SMOKE_LOCAL_APP_MANIFEST (tests only): where the app's build manifest is, in place of workers/api/app-dist/.vite/manifest.json.
 set -u
 
 # Set while an update step is past its first attempt, so that a failure names it.
@@ -145,6 +146,8 @@ forbidden_headers() {
     grep -qiE '^set-cookie2?[[:space:]]*:' "$2" && return 0
   fi
   [[ $1 != /_sdk/* ]] || return 1
+  # The React app's files carry the immutable cache value the SDK's do; the step that fetches one checks the rest itself.
+  [[ $1 != /_app/assets/* ]] || return 1
   # /s/ answers carry one, so that a page may read them; no other CORS header.
   if [[ $1 == /s/* ]]; then
     ! grep -iE '^access-control-' "$2" | grep -viE '^access-control-allow-origin:[[:space:]]*\*[[:space:]]*$' | grep -q . || return 0
@@ -1754,6 +1757,66 @@ else
   no_location "app oauth: authorize with an unknown client"
   echo "smoke: ok: oauth: authorize with an unknown client: our error page, no redirect, no cookie"
 fi
+
+# --- the React app (T-0107, R-0018 §12.4): no flag; served to everyone, and every answer needs a session ---
+# This script has no session: /next/pages sends it home (303) with the app's header set, and /_api refuses it in JSON.
+unknown_route() { # LABEL
+  want "$1" 404
+  app_headers_are "$1"
+  grep -q 'There is nothing at this address' "$tmp/body" || die "$1: not the unknown-route page"
+  [ -z "$(set_cookie_lines)" ] || die "$1: sets a cookie"
+}
+app_request "app react: shell without a session" /next/pages
+want "app react: shell without a session" 303
+app_headers_are "app react: shell without a session"
+header_is "app react: shell without a session" "location: /"
+[ -z "$(set_cookie_lines)" ] || die "app react: shell without a session: sets a cookie"
+echo "smoke: ok: app react: /next/pages with no session: 303 home, header set, no cookie"
+
+json_headers_are() { # LABEL
+  header_is "$1" "content-security-policy: default-src 'none'; frame-ancestors 'none'"
+  header_is "$1" "cache-control: no-store"
+  header_is "$1" "referrer-policy: no-referrer"
+  header_is "$1" "x-content-type-options: nosniff"
+  header_is "$1" "content-type: application/json; charset=utf-8"
+  [ -z "$(set_cookie_lines)" ] || die "$1: sets a cookie"
+  ! grep -qiE '^access-control-' "$tmp/headers" || die "$1: carries a CORS header"
+}
+for path in /_api/session /_api/pages; do
+  app_request "app react: $path without a session" "$path"
+  want "app react: $path without a session" 401
+  json_headers_are "app react: $path without a session"
+  check "app react: $path without a session: one fixed error and nothing else" '. == {"error": {"code": "unauthorized"}}'
+done
+# A write with no session or no Origin is refused whatever it says; nothing is changed (there is nothing to change).
+app_request "app react: take-down without a session" /_api/pages/take-down -X POST -H "Origin: $app_origin" -H 'Content-Type: application/json' --data '{}'
+want "app react: take-down without a session" 401
+json_headers_are "app react: take-down without a session"
+app_request "app react: take-down from elsewhere" /_api/pages/take-down -X POST -H 'Origin: https://elsewhere.invalid' -H 'Content-Type: application/json' --data '{}'
+want "app react: take-down from elsewhere" 403
+json_headers_are "app react: take-down from elsewhere"
+app_request "app react: a key is no session" /_api/pages -H 'Authorization: Bearer x:y:z'
+want "app react: a key is no session" 403
+json_headers_are "app react: a key is no session"
+echo "smoke: ok: app react: /_api answers a person with no session, a stranger's Origin and a key with fixed JSON refusals"
+
+# The built files: the one the shell loads is read from the build's manifest, as the Worker reads it.
+manifest=${SMOKE_LOCAL_APP_MANIFEST:-$(dirname "$0")/../workers/api/app-dist/.vite/manifest.json}
+entry_file=$(jq -er '.["index.html"].file' "$manifest" 2>/dev/null) || die "app react: no build manifest at $manifest (the app is built before the smoke)"
+[[ $entry_file =~ ^assets/[A-Za-z0-9._-]+\.js$ ]] || die "app react: the build manifest names an unexpected entry file"
+app_request "app react: the app's script" "/_app/$entry_file"
+want "app react: the app's script" 200
+header_is "app react: the app's script" "content-security-policy: default-src 'none'"
+header_is "app react: the app's script" "cache-control: public, max-age=31536000, immutable"
+header_is "app react: the app's script" "cross-origin-resource-policy: same-origin"
+header_is "app react: the app's script" "x-content-type-options: nosniff"
+header_is "app react: the app's script" "referrer-policy: no-referrer"
+[ -z "$(set_cookie_lines)" ] || die "app react: the app's script: sets a cookie"
+! grep -qiE '^access-control-' "$tmp/headers" || die "app react: the app's script: carries a CORS header"
+[ -s "$tmp/body" ] || die "app react: the app's script is empty"
+app_request "app react: an unbuilt file" /_app/assets/not-built-0000.js
+unknown_route "app react: an unbuilt file"
+echo "smoke: ok: app react: the app's script: 200, immutable, same-origin, nosniff, no CORS; an unbuilt name is an unknown route"
 
 # The key still works at /mcp on the app's host, whatever the flag says (keys are unchanged there).
 app_api "app MCP publish with the key" yes /mcp "${mcp[@]}" --data "$mcp_publish"

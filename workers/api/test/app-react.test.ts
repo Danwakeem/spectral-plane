@@ -1,0 +1,317 @@
+// The React app's adapter (T-0107, R-0018 §5): the shell and its policy, the built files, and the session-only JSON
+// routes under /_api/. One group per line of the task's threat model. A session is made with the core's own sign-in; pages are
+// published over HTTP with the keys of the accounts.
+import { readSession, signIn } from "@spectral/core";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import worker from "../src/index";
+import { resetFlags } from "../src/flags";
+import { artifactStore } from "../src/store";
+import { call, env, headers, httpPublish, KEY, linkIdOf, META, migrate } from "./helpers";
+
+const APP = "https://app.speck.page";
+const FOUNDER = "founder-test-key";
+// The policies, written out: a change to them is a change to a boundary and must change these lines too.
+const JSON_POLICY = "default-src 'none'; frame-ancestors 'none'";
+const ASSET_POLICY = "default-src 'none'";
+const shellPolicy = (nonce: string) =>
+  `default-src 'none'; script-src 'self'; style-src 'self' 'nonce-${nonce}'; font-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'`;
+const page = (title: string) => ({ title, html: `<!doctype html>${META}<p>${title}</p>` });
+
+beforeAll(migrate);
+beforeEach(async () => {
+  resetFlags();
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+    const body = JSON.parse(init!.body as string);
+    const flag = body.flag_keys_to_evaluate[0] as string;
+    return Response.json({ flags: { [flag]: { enabled: true } }, errorsWhileComputingFlags: false });
+  });
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM comment_changes"),
+    env.DB.prepare("DELETE FROM comments"),
+    env.DB.prepare("DELETE FROM comment_threads"),
+    env.DB.prepare("DELETE FROM takedowns"),
+    env.DB.prepare("DELETE FROM links"),
+    env.DB.prepare("DELETE FROM versions"),
+    env.DB.prepare("DELETE FROM artifacts"),
+    env.DB.prepare("DELETE FROM sessions"),
+  ]);
+});
+afterEach(() => vi.restoreAllMocks());
+
+const post = (path: string, body: unknown, key: string) =>
+  call(path, { method: "POST", headers: headers(key, { "Content-Type": "application/json" }), body: JSON.stringify(body) });
+
+interface Person { accountId: string; key: string; token: string; csrf: string }
+let nextGithub = 7000;
+async function person(): Promise<Person> {
+  const githubId = nextGithub++;
+  const made = await (await post("/v1/accounts", {}, FOUNDER)).json<{ accountId: string; key: string }>();
+  await env.DB.prepare("UPDATE accounts SET github_id = ?, github_login = 'someone' WHERE id = ?").bind(githubId, made.accountId).run();
+  const ctx = { principal: null, store: artifactStore(env), now: new Date() };
+  const signed = await signIn({ provider: "github", subject: String(githubId), name: "someone" }, ctx);
+  if (!signed.ok) throw new Error("sign-in");
+  const read = await readSession({ token: signed.value.token }, ctx);
+  if (!read.ok) throw new Error("session");
+  return { accountId: made.accountId, key: made.key, token: signed.value.token, csrf: read.value.csrf };
+}
+async function publish(title: string, key: string) {
+  const response = await httpPublish(page(title), key);
+  expect(response.status).toBe(201);
+  const body = await response.json<{ artifactId: string; viewUrl: string }>();
+  return { artifactId: body.artifactId, link: linkIdOf(body.viewUrl), viewUrl: body.viewUrl };
+}
+
+/** A request to the app's host, straight to the Worker. */
+const app = (path: string, init: RequestInit & { token?: string | null } = {}) => {
+  const { token, ...rest } = init;
+  const request = new Request(APP + path, { redirect: "manual", ...rest });
+  if (token) request.headers.set("Cookie", `__Host-session=${token}`);
+  return worker.fetch(request as never, env);
+};
+/** Every JSON answer: the JSON policy, never cached, no cookie set, no CORS header. */
+async function api(path: string, init: RequestInit & { token?: string | null } = {}) {
+  const response = await app(path, init);
+  expect(response.headers.get("content-security-policy"), path).toBe(JSON_POLICY);
+  expect(response.headers.get("cache-control"), path).toBe("no-store");
+  expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+  expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(response.headers.get("content-type")).toBe("application/json; charset=utf-8");
+  expect([...response.headers.keys()].filter((h) => h.startsWith("access-control-") || h === "set-cookie"), path).toEqual([]);
+  return { status: response.status, body: (await response.json()) as any };
+}
+const change = (path: string, p: { token: string | null; csrf?: unknown; origin?: string | null; type?: string; fields?: Record<string, unknown>; extra?: Record<string, string>; raw?: string }) =>
+  api(path, {
+    method: "POST",
+    token: p.token,
+    headers: { "Content-Type": p.type ?? "application/json", ...(p.origin === null ? {} : { Origin: p.origin ?? APP }), ...p.extra },
+    body: p.raw ?? JSON.stringify({ ...(p.csrf === undefined ? {} : { csrf: p.csrf }), ...p.fields }),
+  });
+const archive = (p: Person, artifactId: string, over: Partial<Parameters<typeof change>[1]> = {}) =>
+  change("/_api/pages/take-down", { token: p.token, csrf: p.csrf, fields: { artifactId }, ...over });
+const restore = (p: Person, artifactId: string, takedownId: unknown, over: Partial<Parameters<typeof change>[1]> = {}) =>
+  change("/_api/pages/put-back", { token: p.token, csrf: p.csrf, fields: { artifactId, takedownId }, ...over });
+const live = async (artifactId: string) =>
+  (await env.DB.prepare("SELECT EXISTS (SELECT 1 FROM links WHERE artifact_id = ? AND revoked_at IS NULL) AS live").bind(artifactId).first<{ live: number }>())!.live === 1;
+const takedownRows = async () => (await env.DB.prepare("SELECT COUNT(*) AS n FROM takedowns").first<{ n: number }>())!.n;
+
+describe("the shell and the built files", () => {
+  it("sends no session to the home page, and a session the shell with the policy, a fresh nonce, and nothing inline", async () => {
+    const a = await person();
+    const out = await app("/next/pages");
+    expect(out.status).toBe(303);
+    expect(out.headers.get("location")).toBe("/");
+    expect((await app("/next", { token: a.token })).headers.get("location")).toBe("/next/pages");
+    const one = await app("/next/pages", { token: a.token });
+    const two = await app("/next/pages", { token: a.token });
+    expect(one.status).toBe(200);
+    const text = await one.text();
+    const nonce = /<meta name="style-nonce" content="([0-9a-f]{64})">/.exec(text)![1]!;
+    expect(one.headers.get("content-security-policy")).toBe(shellPolicy(nonce));
+    expect(nonce).not.toBe(/content="([0-9a-f]{64})"/.exec(await two.text())![1]);
+    expect(one.headers.get("content-security-policy")).not.toMatch(/unsafe-|\*|https?:/);
+    expect(one.headers.get("cache-control")).toBe("no-store");
+    expect(one.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(one.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(text).toContain('<meta name="referrer" content="same-origin">');
+    // One module script from our own path, a style sheet from it, and no inline script, style, handler or data.
+    expect([...text.matchAll(/<script\b[^>]*>/g)].map((m) => m[0])).toEqual([expect.stringMatching(/^<script type="module" src="\/_app\/assets\/index-[A-Za-z0-9_-]+\.js">$/)]);
+    expect(text).not.toMatch(/<script[^>]*>[^<]/);
+    expect(text).not.toMatch(/<style|\sstyle=|\son[a-z]+=/i);
+    expect(text).not.toContain(a.csrf);
+    expect(text).not.toContain(a.accountId);
+  });
+  it("serves the files named by the shell under their own path, immutable, and nothing else", async () => {
+    const a = await person();
+    const text = await (await app("/next/pages", { token: a.token })).text();
+    for (const address of [/src="(\/_app\/assets\/[^"]+)"/, /href="(\/_app\/assets\/[^"]+)"/].map((r) => r.exec(text)![1]!)) {
+      const r = await app(address);
+      expect(r.status, address).toBe(200);
+      expect(r.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+      expect(r.headers.get("content-security-policy")).toBe(ASSET_POLICY);
+      expect(r.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+      expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+      expect([...r.headers.keys()].filter((h) => h.startsWith("access-control-") || h === "set-cookie")).toEqual([]);
+      expect((await r.arrayBuffer()).byteLength).toBeGreaterThan(100);
+    }
+    // Not the index file, the manifest, other paths of the directory, a sibling of the folder, or anything off the host.
+    for (const path of ["/_app/index.html", "/_app/.vite/manifest.json", "/_app/assets/", "/_app/assets/nope.js", "/_app/assets/..%2Findex.html", "/_app/assets/a/b.js", "/index.html", "/assets/index.html"]) {
+      expect((await app(path)).status, path).toBe(404);
+    }
+    expect((await app(/src="([^"]+)"/.exec(text)![1]!, { method: "POST", body: "x" })).status).toBe(404);
+    // On any other host these paths are unknown too.
+    const other = await worker.fetch(new Request("https://spectral-api.example.workers.dev/_app/assets/x.js") as never, env);
+    expect(other.status).toBe(404);
+    expect((await call("/_api/session")).status).toBe(404);
+  });
+  it("leaves every server-rendered page its old policy, byte for byte", async () => {
+    const a = await person();
+    const OLD = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+    for (const path of ["/", "/pages", "/keys", "/account", "/app.css", "/nothing-here"]) {
+      expect((await app(path, { token: a.token })).headers.get("content-security-policy"), path).toBe(OLD);
+    }
+  });
+});
+
+describe("GET /_api/session and /_api/pages", () => {
+  it("answers the name, a picture address and the form token, and refuses without a session", async () => {
+    const a = await person();
+    const s = await api("/_api/session", { token: a.token });
+    expect(s).toEqual({ status: 200, body: { name: "someone", picture: null, csrf: a.csrf } });
+    expect(await api("/_api/session")).toEqual({ status: 401, body: { error: { code: "unauthorized" } } });
+    expect(await api("/_api/session", { token: "0".repeat(64) })).toEqual({ status: 401, body: { error: { code: "unauthorized" } } });
+    // Another method is an unknown route, as for any other address of the app.
+    expect((await app("/_api/session", { token: a.token, method: "POST", headers: { Origin: APP, "Content-Type": "application/json" }, body: "{}" })).status).toBe(404);
+    expect((await app("/_api/pages/take-down", { token: a.token })).status).toBe(404);
+  });
+  it("lists the person's own pages only, newest first, with what a card needs, and never a key", async () => {
+    const a = await person();
+    const b = await person();
+    const first = await publish("first <i>page</i>", a.key);
+    const second = await publish("second page", a.key);
+    await publish("not yours", b.key);
+    expect((await post(`/v1/artifacts/${second.artifactId}/versions`, { baseVersion: 1, ...page("second page v2") }, a.key)).status).toBe(201);
+    const t = await api("/_api/pages", { token: a.token });
+    expect(t.status).toBe(200);
+    expect(t.body.pages.map((p: any) => p.title)).toEqual(["second page v2", "first <i>page</i>"]);
+    expect(t.body.next).toBeNull();
+    expect(t.body.pages[0]).toEqual({
+      id: second.artifactId,
+      title: "second page v2",
+      version: 2,
+      createdAt: expect.stringMatching(/^\d{4}-/),
+      updatedAt: expect.stringMatching(/^\d{4}-/),
+      state: "published",
+      openUrl: second.viewUrl,
+      putBackId: null,
+      openComments: 0,
+    });
+    expect(Object.keys(t.body.pages[0]).sort()).toEqual(["createdAt", "id", "openComments", "openUrl", "putBackId", "state", "title", "updatedAt", "version"]);
+    expect(first.artifactId).toBe(t.body.pages[1].id);
+    const text = JSON.stringify(t.body);
+    for (const secret of [a.key, b.key, a.token, a.csrf, "test-publish-key", "e2e-publish-key", FOUNDER]) expect(text).not.toContain(secret);
+    expect(await api("/_api/pages")).toEqual({ status: 401, body: { error: { code: "unauthorized" } } });
+  });
+  it("is 50 a page with a cursor, and refuses one it did not give", async () => {
+    const a = await person();
+    for (let i = 0; i < 52; i++) await publish(`p${String(i).padStart(2, "0")}`, a.key);
+    const one = await api("/_api/pages", { token: a.token });
+    expect(one.body.pages).toHaveLength(50);
+    const two = await api(`/_api/pages?before=${encodeURIComponent(one.body.next)}`, { token: a.token });
+    expect(two.body.pages.map((p: any) => p.title)).toEqual(["p01", "p00"]);
+    expect(two.body.next).toBeNull();
+    expect((await api("/_api/pages?before=nonsense", { token: a.token })).status).toBe(400);
+  });
+  it("counts open comment threads and shows archived and removed states", async () => {
+    const a = await person();
+    const open = await publish("open", a.key);
+    const down = await publish("down", a.key);
+    const removed = await publish("removed", a.key);
+    const add = async (id: string, text: string) => (await (await post(`/v1/artifacts/${id}/comments`, { version: 1, text }, a.key)).json<{ threadId: string }>()).threadId;
+    await add(open.artifactId, "one");
+    const second = await add(open.artifactId, "two");
+    await add(open.artifactId, "three");
+    expect((await post(`/v1/artifacts/${open.artifactId}/comments/${second}/resolve`, {}, a.key)).status).toBeLessThan(300);
+    expect((await post(`/v1/artifacts/${down.artifactId}/take-down`, {}, a.key)).status).toBe(201);
+    expect((await post(`/v1/artifacts/${removed.artifactId}/take-down`, {}, FOUNDER)).status).toBe(201);
+    const byTitle = Object.fromEntries((await api("/_api/pages", { token: a.token })).body.pages.map((p: any) => [p.title, p]));
+    expect(byTitle.open).toMatchObject({ state: "published", openComments: 2 });
+    expect(byTitle.down).toMatchObject({ state: "archived", openUrl: null, putBackId: expect.any(Number) });
+    expect(byTitle.removed).toMatchObject({ state: "removed", openUrl: null, putBackId: null });
+  });
+});
+
+describe("POST /_api/pages/take-down and /_api/pages/put-back", () => {
+  it("archives and restores the person's own page, as take-down and put-back do on the public page", async () => {
+    const a = await person();
+    const mine = await publish("mine", a.key);
+    expect((await app(new URL(mine.viewUrl).pathname)).status).toBeDefined();
+    const down = await archive(a, mine.artifactId);
+    expect(down).toEqual({ status: 200, body: { ok: true } });
+    expect(await live(mine.artifactId)).toBe(false);
+    const listed = (await api("/_api/pages", { token: a.token })).body.pages[0];
+    expect(listed).toMatchObject({ state: "archived", openUrl: null });
+    expect(await restore(a, mine.artifactId, listed.putBackId)).toEqual({ status: 200, body: { ok: true } });
+    expect(await live(mine.artifactId)).toBe(true);
+    // The same take-down the agent's own key makes: one more row each time.
+    expect(await takedownRows()).toBe(1);
+  });
+  it("refuses every request that is not exactly the app's own, and changes nothing", async () => {
+    const a = await person();
+    const mine = await publish("mine", a.key);
+    const refused = async (p: Parameters<typeof change>[1], status = 403, code = "refused") => {
+      expect(await change("/_api/pages/take-down", { fields: { artifactId: mine.artifactId }, ...p })).toEqual({ status, body: { error: { code } } });
+      expect(await live(mine.artifactId)).toBe(true);
+      expect(await takedownRows()).toBe(0);
+    };
+    await refused({ token: null, csrf: a.csrf }, 401, "unauthorized");
+    await refused({ token: a.token, csrf: a.csrf, origin: null });
+    await refused({ token: a.token, csrf: a.csrf, origin: "https://speck.page" });
+    await refused({ token: a.token, csrf: a.csrf, origin: "https://app.speck.page.evil.example" });
+    await refused({ token: a.token, csrf: a.csrf, origin: "null" });
+    await refused({ token: a.token, csrf: a.csrf, type: "application/x-www-form-urlencoded", raw: `csrf=${a.csrf}&artifactId=${mine.artifactId}` });
+    await refused({ token: a.token, csrf: a.csrf, type: "text/plain", raw: JSON.stringify({ csrf: a.csrf, artifactId: mine.artifactId }) });
+    await refused({ token: a.token, csrf: a.csrf, type: "application/json; charset=utf-8" });
+    await refused({ token: a.token, csrf: a.csrf, extra: { "Sec-Fetch-Site": "same-site" } });
+    await refused({ token: a.token, csrf: a.csrf, extra: { "Sec-Fetch-Site": "cross-site" } });
+    await refused({ token: a.token, csrf: a.csrf, extra: { Authorization: `Bearer ${a.key}` } });
+    await refused({ token: a.token, csrf: a.csrf, raw: "{not json" });
+    await refused({ token: a.token, csrf: a.csrf, raw: "[]" });
+    await refused({ token: a.token, csrf: a.csrf, raw: `{"csrf":"${a.csrf}","artifactId":"${mine.artifactId}","artifactId":"x"}` });
+    await refused({ token: a.token, csrf: a.csrf, raw: JSON.stringify({ csrf: a.csrf, artifactId: mine.artifactId, pad: "x".repeat(3000) }) });
+    // A valid session and a missing or wrong token.
+    await refused({ token: a.token }, 403);
+    await refused({ token: a.token, csrf: "" }, 403);
+    await refused({ token: a.token, csrf: "0".repeat(64) }, 403);
+    await refused({ token: a.token, csrf: 7 }, 403);
+    await refused({ token: a.token, csrf: [a.csrf] }, 403);
+    // A session that is gone, with everything else right: signed out.
+    expect(await change("/_api/pages/take-down", { token: "0".repeat(64), csrf: a.csrf, fields: { artifactId: mine.artifactId } })).toEqual({ status: 401, body: { error: { code: "unauthorized" } } });
+  });
+  it("refuses an Authorization header alone, with no session, and the person's key as a bearer", async () => {
+    const a = await person();
+    const mine = await publish("mine", a.key);
+    for (const path of ["/_api/pages", "/_api/session"]) {
+      expect((await api(path, { headers: { Authorization: `Bearer ${a.key}` } })).status).toBe(403);
+      expect((await api(path, { token: a.token, headers: { Authorization: `Bearer ${a.key}` } })).status).toBe(403);
+    }
+    const r = await api("/_api/pages/take-down", { method: "POST", headers: { Authorization: `Bearer ${a.key}`, "Content-Type": "application/json", Origin: APP }, body: JSON.stringify({ artifactId: mine.artifactId, csrf: a.csrf }) });
+    expect(r.status).toBe(403);
+    expect(await live(mine.artifactId)).toBe(true);
+  });
+  it("does not let a session reach another account's page, and does not say whether it exists", async () => {
+    const a = await person();
+    const b = await person();
+    const theirs = await publish("theirs", b.key);
+    expect(await archive(a, theirs.artifactId)).toEqual({ status: 404, body: { error: { code: "not_found" } } });
+    expect(await archive(a, "0".repeat(26))).toEqual({ status: 404, body: { error: { code: "not_found" } } });
+    expect(await live(theirs.artifactId)).toBe(true);
+    expect((await archive(b, theirs.artifactId)).status).toBe(200);
+    const row = (await env.DB.prepare("SELECT id FROM takedowns").first<{ id: number }>())!;
+    expect(await restore(a, theirs.artifactId, row.id)).toEqual({ status: 404, body: { error: { code: "not_found" } } });
+    expect(await live(theirs.artifactId)).toBe(false);
+    expect(JSON.stringify((await api("/_api/pages", { token: a.token })).body)).not.toContain("theirs");
+  });
+  it("does not undo the founder's take-down, and refuses a stale or malformed receipt", async () => {
+    const a = await person();
+    const mine = await publish("mine", a.key);
+    expect((await post(`/v1/artifacts/${mine.artifactId}/take-down`, {}, FOUNDER)).status).toBe(201);
+    const row = (await env.DB.prepare("SELECT id FROM takedowns").first<{ id: number }>())!;
+    expect(await restore(a, mine.artifactId, row.id)).toEqual({ status: 409, body: { error: { code: "taken_down_by_founder" } } });
+    expect(await live(mine.artifactId)).toBe(false);
+    const other = await publish("other", a.key);
+    expect((await archive(a, other.artifactId)).status).toBe(200);
+    const id = (await env.DB.prepare("SELECT id FROM takedowns WHERE artifact_id = ?").bind(other.artifactId).first<{ id: number }>())!.id;
+    expect((await restore(a, other.artifactId, id + 100)).status).toBe(409);
+    for (const bad of ["x", 0, -1, 1.5, null, "1e3"]) expect((await restore(a, other.artifactId, bad)).status, String(bad)).toBeGreaterThanOrEqual(400);
+    expect(await live(other.artifactId)).toBe(false);
+    expect((await restore(a, other.artifactId, id)).status).toBe(200);
+    // A second archive of a page already archived is the core's own answer, not a new row.
+    expect((await archive(a, other.artifactId)).status).toBe(200);
+  });
+  it("answers with fixed words and no text of the request, and sets no cookie", async () => {
+    const a = await person();
+    const r = await archive(a, "<script>alert(1)</script>");
+    expect(r.status).toBe(404);
+    expect(JSON.stringify(r.body)).toBe('{"error":{"code":"not_found"}}');
+  });
+});

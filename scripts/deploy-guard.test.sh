@@ -29,7 +29,7 @@ BS=$(printf '%b' '\0134') # one backslash, for the escape fixtures
 GATE="        if: steps.fresh.outputs.fresh == 'true'"
 ROLLBACK_IF="        if: failure() && steps.deploy_start.outputs.started == 'true'"
 # Raise or lower this with the cases: it fails a run that silently skips some.
-EXPECTED_CHECKS=542
+EXPECTED_CHECKS=552
 MAX_WORKERS=8
 
 passed=0
@@ -232,6 +232,7 @@ fresh | -
 skipped-note | steps.fresh.outputs.fresh != 'true'
 setup-node | $fresh
 install | $fresh
+build | $fresh
 checks | $fresh
 record | $fresh
 migrate | $fresh
@@ -319,12 +320,12 @@ printf '  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n' >
 rejects "second job" "steps must be exactly"
 
 # --- step ids, order and gating (criterion 12) ---
-for id in fresh install checks record migrate deploy_start deploy smoke rollback; do
+for id in fresh install build checks record migrate deploy_start deploy smoke rollback; do
   fixture
   replace "$DEPLOY" "      - id: $id"$'\n' "      - id: not_$id"$'\n'
   rejects "missing id $id" "step '$id' is missing"
 done
-for id in setup-node install checks record migrate deploy_start deploy smoke; do
+for id in setup-node install build checks record migrate deploy_start deploy smoke; do
   fixture
   drop_gate "$id"
   rejects "ungated $id" "step '$id' lacks exactly"
@@ -480,7 +481,8 @@ violate() {
     bucket_name) filter='.r2_buckets[0].bucket_name = "other-bucket"' ;;
   esac
   mkdir -p "$(dirname "$file")"
-  jq "$filter" "$base" >"$file"
+  # A copy of the API config without its assets: only the two real configs may serve them.
+  jq "del(.assets) | $filter" "$base" >"$file"
 }
 message() {
   case $1 in
@@ -524,7 +526,7 @@ for form in "--config $other" "--config=$other" "-c $other" "-c$other" "-c=$othe
   done
 done
 fixture
-cp "$CONFIG" "$other"
+jq 'del(.assets)' "$CONFIG" >"$other"
 dev_script "--config $other"
 passes "a selected config that satisfies the rules"
 fixture
@@ -573,7 +575,7 @@ dev_script "--config"
 rejects "dangling --config" "--config without a path"
 for flag in "--c $other" "--c=$other" "--name other" "--routes a.example" "--cwd workers" "-vc $other" "--env-file x"; do
   fixture
-  cp "$CONFIG" "$other"
+  jq 'del(.assets)' "$CONFIG" >"$other"
   dev_script "$flag"
   rejects "dev flag $flag" "script 'x'"
 done
@@ -584,7 +586,7 @@ rejects "quoted wrangler" "may only run"
 # --- time budget: every step capped, rollback window reserved ---
 # cap ID: the timeout line of one step, with its neighbours.
 cap_of() { grep -A2 "^      - id: $1\$" "$DEPLOY" | grep -m1 'timeout-minutes'; }
-for id in checkout fresh skipped-note setup-node install checks record migrate deploy_start deploy smoke rollback; do
+for id in checkout fresh skipped-note setup-node install build checks record migrate deploy_start deploy smoke rollback; do
   fixture
   block=$(awk -v id="$id" '/^      - /{on = ($0 == "      - id: " id)} on' "$DEPLOY")
   line=$(cap_of "$id")
@@ -594,23 +596,23 @@ done
 fixture
 replace "$DEPLOY" '        timeout-minutes: 2' '        timeout-minutes: ${{ vars.T }}'
 rejects "computed step cap" "step 'checkout' has no timeout-minutes"
-# Steps through smoke are capped at 30 and rollback at 5; margin 2.
-for job in 36 35 20; do
+# Steps through smoke are capped at 33 and rollback at 5; margin 2.
+for job in 39 38 20; do
   fixture
   replace "$DEPLOY" '    timeout-minutes: 40' "    timeout-minutes: $job"
-  rejects "job limit $job" "time budget: steps through smoke plus rollback cap 35 min, plus 2 min margin, exceeds the job's $job min"
+  rejects "job limit $job" "time budget: steps through smoke plus rollback cap 38 min, plus 2 min margin, exceeds the job's $job min"
 done
 fixture
-replace "$DEPLOY" '    timeout-minutes: 40' '    timeout-minutes: 37'
-rejects "job limit 37 differs from the required header" "differ from the required header"
-rejects "job limit 37 is within budget" "differ from the required header" "time budget"
+replace "$DEPLOY" '    timeout-minutes: 40' '    timeout-minutes: 41'
+rejects "job limit 41 differs from the required header" "differ from the required header"
+rejects "job limit 41 is within budget" "differ from the required header" "time budget"
 fixture
 replace "$DEPLOY" $'        timeout-minutes: 5\n        run: npm ci' $'        timeout-minutes: 9\n        run: npm ci'
-rejects "a step cap that breaks the budget" "time budget: steps through smoke plus rollback cap 39 min"
+rejects "a step cap that breaks the budget" "time budget: steps through smoke plus rollback cap 42 min"
 fixture
 replace "$DEPLOY" $'      - id: rollback\n        if: failure() && steps.deploy_start.outputs.started == \'true\'\n        timeout-minutes: 5' \
   $'      - id: rollback\n        if: failure() && steps.deploy_start.outputs.started == \'true\'\n        timeout-minutes: 9'
-rejects "a rollback cap that breaks the budget" "time budget: steps through smoke plus rollback cap 39 min"
+rejects "a rollback cap that breaks the budget" "time budget: steps through smoke plus rollback cap 42 min"
 fixture
 replace "$DEPLOY" '    timeout-minutes: 40'$'\n' ''
 rejects "no job limit" "the job needs one timeout-minutes"
@@ -855,11 +857,19 @@ for filter in '.assets.html_handling = "auto-trailing-slash"' '.assets.html_hand
   jq "$filter" "$ROOT/$VIEW_CONFIG" >"$VIEW_CONFIG"
   rejects "viewer config: $filter" "$VIEW_CONFIG: assets must be exactly"
 done
-for filter in '.assets = {"directory": "src"}' '.site = {"bucket": "src"}' '.env.x.assets = {"directory": "src"}'; do
+for filter in '.assets = {"directory": "src"}' '.site = {"bucket": "src"}' '.env.x.assets = {"directory": "src"}' \
+  '.assets.html_handling = "auto-trailing-slash"' '.assets.run_worker_first = false' '.assets.directory = "."' \
+  '.assets.binding = "FILES"' '.assets.not_found_handling = "single-page-application"' 'del(.assets)'; do
   fixture
   jq "$filter" "$ROOT/$CONFIG" >"$CONFIG"
-  rejects "API config: $filter" "$CONFIG: only $VIEW_CONFIG may serve static assets"
+  rejects "API config: $filter" "$CONFIG: assets must be exactly"
 done
+# The built app is never committed (T-0107).
+fixture
+mkdir -p workers/api/app-dist
+echo x >workers/api/app-dist/index.html
+git add -f workers/api/app-dist/index.html
+rejects "committed app build" "workers/api/app-dist: built output must not be committed"
 
 # --- SDK-only headers appear in no Worker source ---
 for line in 'h.set("Cross-Origin-Resource-Policy", "cross-origin");' 'const h = { "cross-origin-resource-policy": "x" };' \

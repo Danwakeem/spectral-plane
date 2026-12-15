@@ -75,8 +75,16 @@ jobs:
       - name: Install
         run: npm ci --ignore-scripts --no-audit --no-fund
 
+      # The Worker imports the build's manifest, so the app is built before the types are checked.
+      - name: Build the app
+        run: npm run build:app
+
       - name: Types and lint
         run: npm run check
+
+      # FDN-027, outside tests: no effect hooks and no timers in the React code. Inline directives are ignored.
+      - name: React rules (FDN-027)
+        run: npx --no-install eslint --no-inline-config --max-warnings 0 workers/api/app/src
 
       - name: Tests
         run: npm test

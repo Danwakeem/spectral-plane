@@ -12,3 +12,6 @@ node_modules/
 
 # OpenTofu working directory (providers; written by init)
 .terraform/
+
+# T-0107: the React app, built by npm run build:app (CI builds it fresh)
+workers/api/app-dist/

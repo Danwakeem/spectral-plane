@@ -1,0 +1,38 @@
+import "@/lib/appearance";
+import "./app.css";
+import { setNonce } from "get-nonce";
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { createBrowserRouter, redirect } from "react-router";
+import { RouterProvider } from "react-router/dom";
+import * as layout from "./routes/layout";
+import * as pages from "./routes/pages";
+
+// The shell carries a fresh nonce for this one answer. Radix's scroll lock adds a <style> element when a sheet or a modal menu
+// opens; with the nonce the policy admits it, and admits nothing else (R-0018 §5.1).
+setNonce(document.querySelector('meta[name="style-nonce"]')?.getAttribute("content") ?? "");
+
+const router = createBrowserRouter(
+  [
+    {
+      id: "root",
+      path: "/",
+      // One bundle, no lazy chunks: a tab that is open when a deploy is rolled back must never ask for a file that is gone (R-0018 §4.6).
+      loader: layout.loader,
+      Component: layout.Component,
+      ErrorBoundary: layout.ErrorBoundary,
+      HydrateFallback: layout.Loading,
+      children: [
+        { index: true, loader: () => redirect("/pages") },
+        { path: "pages", loader: pages.loader, action: pages.action, Component: pages.Component },
+      ],
+    },
+  ],
+  { basename: "/next" },
+);
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <RouterProvider router={router} />
+  </StrictMode>,
+);

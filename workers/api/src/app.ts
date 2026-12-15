@@ -48,6 +48,7 @@ import { account, dismissRequest, pictureRequest, profileNameRequest, profilePic
 import { artifactStore } from "./store";
 import { keepPicture, withProfiles } from "./profile";
 import { imageFetcher } from "./fetch-image";
+import { handleReact } from "./app-react";
 
 export const SESSION = "__Host-session";
 export const STATE = "__Host-oauth-state";
@@ -756,6 +757,9 @@ export async function handleApp(request: Request, env: Env): Promise<Response> {
   try {
     const { pathname } = new URL(request.url);
     const route = `${request.method} ${pathname}`;
+    // T-0107: the React app. Null: not its address: then this is an unknown route.
+    const react = await handleReact(request, env);
+    if (react) return react;
     if (route === "GET /app.css") return respond(STYLE, 200, "text/css; charset=utf-8");
     if (route === "GET /") return (await sessionOf(request, env)) ? redirect("/pages") : await home(request, env);
     const auth = /^GET \/auth\/([a-z]+)(\/callback)?$/.exec(route);
