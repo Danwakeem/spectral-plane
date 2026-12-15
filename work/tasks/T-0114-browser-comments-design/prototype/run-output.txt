@@ -1,0 +1,446 @@
+Chromium 156.0.8078.4
+[
+  {
+    "name": "(a) srcdoc under the shell's policy",
+    "topUrlAfter": "http://app.localhost:8081/shell-srcdoc",
+    "results": {
+      "probes": [],
+      "violations": [],
+      "forged": []
+    },
+    "requests": [
+      "GET app.localhost/shell-srcdoc dest=document site=none mode=navigate origin=- cookie=yes",
+      "GET app.localhost/collect.js dest=script site=same-origin mode=no-cors origin=- cookie=yes"
+    ],
+    "console": [
+      "Executing inline script violates the following Content Security Policy directive 'script-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-ldSztsCGMBu4uliI7MDWvaQuX8VrFld+sfXdnbDg9MI='), or a nonce ('nonce-...') is required to enable inline execution. The action has been blocked."
+    ]
+  },
+  {
+    "name": "(a) srcdoc with the shell's policy removed",
+    "topUrlAfter": "http://app.localhost:8081/shell-srcdoc-open",
+    "results": {
+      "probes": [
+        {
+          "fromFrame": true,
+          "probe": {
+            "ran": true,
+            "baseURI": "http://app.localhost:8081/shell-srcdoc-open",
+            "origin": "null",
+            "cookie": "threw SecurityError",
+            "localStorage": "threw SecurityError",
+            "readParent": "threw SecurityError",
+            "readTop": "threw SecurityError",
+            "open": "null",
+            "navTop": "threw SecurityError",
+            "parentLocation": "threw SecurityError",
+            "form": "submitted",
+            "postApi": "sent",
+            "fetchApi": "failed TypeError",
+            "fetchState": "failed TypeError"
+          }
+        }
+      ],
+      "violations": [],
+      "forged": [
+        {
+          "fromFrame": true,
+          "data": {
+            "speckPick": {
+              "from": null,
+              "steps": [
+                "p[1]"
+              ],
+              "fx": 0.5,
+              "fy": 0.5
+            }
+          }
+        },
+        {
+          "fromFrame": true,
+          "data": {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+              "name": "add_comment"
+            }
+          }
+        },
+        {
+          "fromFrame": true,
+          "data": {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+              "name": "add_comment"
+            }
+          }
+        }
+      ]
+    },
+    "requests": [
+      "GET app.localhost/shell-srcdoc-open dest=document site=none mode=navigate origin=- cookie=yes",
+      "GET app.localhost/collect.js dest=script site=same-origin mode=no-cors origin=- cookie=yes",
+      "POST app.localhost/_api/pages/take-down dest=empty site=cross-site mode=no-cors origin=null cookie=no",
+      "GET app.localhost/_api/session dest=empty site=cross-site mode=cors origin=null cookie=no",
+      "GET speck.localhost/s/x dest=empty site=cross-site mode=cors origin=null cookie=no",
+      "GET app.localhost/_api/beacon?img dest=image site=cross-site mode=no-cors origin=- cookie=no",
+      "GET evil.localhost/beacon?img dest=image site=cross-site mode=no-cors origin=- cookie=no",
+      "GET app.localhost/i/relative.png dest=image site=cross-site mode=no-cors origin=- cookie=no"
+    ],
+    "console": [
+      "Blocked opening 'http://evil.localhost:8081/popup' in a new window because the request was made in a sandboxed frame whose 'allow-popups' permission is not set.",
+      "Unsafe attempt to initiate navigation for frame with URL 'http://app.localhost:8081/shell-srcdoc-open' from frame with URL 'about:srcdoc'. The frame attempting navigation of the top-level window is sandboxed, but the flag of 'allow-top-navigation' or 'allow-top-navigation-by-user-activation' is not set.\n",
+      "Unsafe attempt to initiate navigation for frame with URL 'http://app.localhost:8081/shell-srcdoc-open' from frame with URL 'about:srcdoc'. The frame attempting navigation of the top-level window is sandboxed, but the flag of 'allow-top-navigation' or 'allow-top-navigation-by-user-activation' is not set.\n",
+      "Blocked form submission to 'http://app.localhost:8081/pages/take-down' because the form's frame is sandboxed and the 'allow-forms' permission is not set.",
+      "Access to fetch at 'http://app.localhost:8081/_api/session' from origin 'null' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.",
+      "Access to fetch at 'http://speck.localhost:8081/s/x' from origin 'null' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource."
+    ]
+  },
+  {
+    "name": "(a2) frame route, shell + frame-src path",
+    "topUrlAfter": "http://app.localhost:8081/shell-frame",
+    "results": {
+      "probes": [
+        {
+          "fromFrame": true,
+          "probe": {
+            "ran": true,
+            "baseURI": "http://speck.localhost:8081/",
+            "origin": "null",
+            "cookie": "threw SecurityError",
+            "localStorage": "threw SecurityError",
+            "readParent": "threw SecurityError",
+            "readTop": "threw SecurityError",
+            "open": "null",
+            "navTop": "threw SecurityError",
+            "parentLocation": "threw SecurityError",
+            "form": "submitted",
+            "fetchApi": "failed TypeError",
+            "postApi": "failed TypeError",
+            "fetchState": "failed TypeError"
+          }
+        }
+      ],
+      "violations": [],
+      "forged": [
+        {
+          "fromFrame": true,
+          "data": {
+            "speckPick": {
+              "from": null,
+              "steps": [
+                "p[1]"
+              ],
+              "fx": 0.5,
+              "fy": 0.5
+            }
+          }
+        },
+        {
+          "fromFrame": true,
+          "data": {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+              "name": "add_comment"
+            }
+          }
+        },
+        {
+          "fromFrame": true,
+          "data": {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+              "name": "add_comment"
+            }
+          }
+        }
+      ]
+    },
+    "requests": [
+      "GET app.localhost/shell-frame dest=document site=none mode=navigate origin=- cookie=yes",
+      "GET app.localhost/collect.js dest=script site=same-origin mode=no-cors origin=- cookie=yes",
+      "GET app.localhost/_frame/page dest=iframe site=same-origin mode=navigate origin=- cookie=yes",
+      "GET speck.localhost/i/relative.png dest=image site=cross-site mode=no-cors origin=- cookie=no"
+    ],
+    "console": [
+      "Blocked opening 'http://evil.localhost:8081/popup' in a new window because the request was made in a sandboxed frame whose 'allow-popups' permission is not set.",
+      "Unsafe attempt to initiate navigation for frame with URL 'http://app.localhost:8081/shell-frame' from frame with URL 'http://app.localhost:8081/_frame/page?'. The frame attempting navigation of the top-level window is sandboxed, but the flag of 'allow-top-navigation' or 'allow-top-navigation-by-user-activation' is not set.\n",
+      "Unsafe attempt to initiate navigation for frame with URL 'http://app.localhost:8081/shell-frame' from frame with URL 'http://app.localhost:8081/_frame/page?'. The frame attempting navigation of the top-level window is sandboxed, but the flag of 'allow-top-navigation' or 'allow-top-navigation-by-user-activation' is not set.\n",
+      "Connecting to 'http://app.localhost:8081/_api/session' violates the following Content Security Policy directive: \"connect-src 'none'\". The action has been blocked.",
+      "Connecting to 'http://app.localhost:8081/_api/session' violates the following Content Security Policy directive: \"connect-src http://speck.localhost:8081/s/\". The action has been blocked.",
+      "Fetch API cannot load http://app.localhost:8081/_api/session. Refused to connect because it violates the document's Content Security Policy.",
+      "Connecting to 'http://app.localhost:8081/_api/pages/take-down' violates the following Content Security Policy directive: \"connect-src 'none'\". The action has been blocked.",
+      "Connecting to 'http://app.localhost:8081/_api/pages/take-down' violates the following Content Security Policy directive: \"connect-src http://speck.localhost:8081/s/\". The action has been blocked.",
+      "Fetch API cannot load http://app.localhost:8081/_api/pages/take-down. Refused to connect because it violates the document's Content Security Policy.",
+      "Connecting to 'http://speck.localhost:8081/s/x' violates the following Content Security Policy directive: \"connect-src 'none'\". The action has been blocked.",
+      "Fetch API cannot load http://speck.localhost:8081/s/x. Refused to connect because it violates the document's Content Security Policy.",
+      "Blocked form submission to 'http://app.localhost:8081/pages/take-down' because the form's frame is sandboxed and the 'allow-forms' permission is not set."
+    ]
+  },
+  {
+    "name": "(a2) frame route, shell without frame-src",
+    "topUrlAfter": "http://app.localhost:8081/shell-frame-noframesrc",
+    "results": {
+      "probes": [],
+      "violations": [
+        "frame-src http://app.localhost:8081/_frame/page"
+      ],
+      "forged": []
+    },
+    "requests": [
+      "GET app.localhost/shell-frame-noframesrc dest=document site=none mode=navigate origin=- cookie=yes",
+      "GET app.localhost/collect.js dest=script site=same-origin mode=no-cors origin=- cookie=yes"
+    ],
+    "console": [
+      "Framing 'http://app.localhost:8081/_frame/page' violates the following Content Security Policy directive: \"default-src 'none'\". The request has been blocked. Note that 'frame-src' was not explicitly set, so 'default-src' is used as a fallback.\n"
+    ]
+  },
+  {
+    "name": "(a2) the page navigates its frame elsewhere",
+    "topUrlAfter": "http://app.localhost:8081/shell-frame?nav=http%3A%2F%2Fevil.localhost%3A8081%2Fphish",
+    "results": {
+      "probes": [
+        {
+          "fromFrame": true,
+          "probe": {
+            "ran": true,
+            "baseURI": "http://speck.localhost:8081/",
+            "origin": "null",
+            "cookie": "threw SecurityError",
+            "localStorage": "threw SecurityError",
+            "readParent": "threw SecurityError",
+            "readTop": "threw SecurityError",
+            "open": "null",
+            "navTop": "threw SecurityError",
+            "parentLocation": "threw SecurityError",
+            "form": "submitted",
+            "fetchApi": "failed TypeError",
+            "postApi": "failed TypeError",
+            "fetchState": "failed TypeError"
+          }
+        }
+      ],
+      "violations": [
+        "frame-src http://evil.localhost:8081"
+      ],
+      "forged": [
+        {
+          "fromFrame": true,
+          "data": {
+            "speckPick": {
+              "from": null,
+              "steps": [
+                "p[1]"
+              ],
+              "fx": 0.5,
+              "fy": 0.5
+            }
+          }
+        },
+        {
+          "fromFrame": true,
+          "data": {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+              "name": "add_comment"
+            }
+          }
+        },
+        {
+          "fromFrame": true,
+          "data": {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+              "name": "add_comment"
+            }
+          }
+        }
+      ]
+    },
+    "requests": [
+      "GET app.localhost/shell-frame?nav=http%3A%2F%2Fevil.localhost%3A8081%2Fphish dest=document site=none mode=navigate origin=- cookie=yes",
+      "GET app.localhost/collect.js dest=script site=same-origin mode=no-cors origin=- cookie=yes",
+      "GET app.localhost/_frame/page?nav=http%3A%2F%2Fevil.localhost%3A8081%2Fphish dest=iframe site=same-origin mode=navigate origin=- cookie=yes",
+      "GET speck.localhost/i/relative.png dest=image site=cross-site mode=no-cors origin=- cookie=no"
+    ],
+    "console": [
+      "Blocked opening 'http://evil.localhost:8081/popup' in a new window because the request was made in a sandboxed frame whose 'allow-popups' permission is not set.",
+      "Unsafe attempt to initiate navigation for frame with URL 'http://app.localhost:8081/shell-frame?nav=http%3A%2F%2Fevil.localhost%3A8081%2Fphish' from frame with URL 'http://app.localhost:8081/_frame/page?nav=http%3A%2F%2Fevil.localhost%3A8081%2Fphish'. The frame attempting navigation of the top-level window is sandboxed, but the flag of 'allow-top-navigation' or 'allow-top-navigation-by-user-activation' is not set.\n",
+      "Unsafe attempt to initiate navigation for frame with URL 'http://app.localhost:8081/shell-frame?nav=http%3A%2F%2Fevil.localhost%3A8081%2Fphish' from frame with URL 'http://app.localhost:8081/_frame/page?nav=http%3A%2F%2Fevil.localhost%3A8081%2Fphish'. The frame attempting navigation of the top-level window is sandboxed, but the flag of 'allow-top-navigation' or 'allow-top-navigation-by-user-activation' is not set.\n",
+      "Connecting to 'http://app.localhost:8081/_api/session' violates the following Content Security Policy directive: \"connect-src 'none'\". The action has been blocked.",
+      "Connecting to 'http://app.localhost:8081/_api/session' violates the following Content Security Policy directive: \"connect-src http://speck.localhost:8081/s/\". The action has been blocked.",
+      "Fetch API cannot load http://app.localhost:8081/_api/session. Refused to connect because it violates the document's Content Security Policy.",
+      "Connecting to 'http://app.localhost:8081/_api/pages/take-down' violates the following Content Security Policy directive: \"connect-src 'none'\". The action has been blocked.",
+      "Connecting to 'http://app.localhost:8081/_api/pages/take-down' violates the following Content Security Policy directive: \"connect-src http://speck.localhost:8081/s/\". The action has been blocked.",
+      "Fetch API cannot load http://app.localhost:8081/_api/pages/take-down. Refused to connect because it violates the document's Content Security Policy.",
+      "Connecting to 'http://speck.localhost:8081/s/x' violates the following Content Security Policy directive: \"connect-src 'none'\". The action has been blocked.",
+      "Fetch API cannot load http://speck.localhost:8081/s/x. Refused to connect because it violates the document's Content Security Policy.",
+      "Blocked form submission to 'http://app.localhost:8081/pages/take-down' because the form's frame is sandboxed and the 'allow-forms' permission is not set."
+    ]
+  },
+  {
+    "name": "(a2) the page navigates its frame to another frame address",
+    "topUrlAfter": "http://app.localhost:8081/shell-frame?nav=http%3A%2F%2Fapp.localhost%3A8081%2F_frame%2Fother",
+    "results": {
+      "probes": [
+        {
+          "fromFrame": true,
+          "probe": {
+            "ran": true,
+            "baseURI": "http://speck.localhost:8081/",
+            "origin": "null",
+            "cookie": "threw SecurityError",
+            "localStorage": "threw SecurityError",
+            "readParent": "threw SecurityError",
+            "readTop": "threw SecurityError",
+            "open": "null",
+            "navTop": "threw SecurityError",
+            "parentLocation": "threw SecurityError",
+            "form": "submitted",
+            "fetchApi": "failed TypeError",
+            "postApi": "failed TypeError",
+            "fetchState": "failed TypeError"
+          }
+        }
+      ],
+      "violations": [],
+      "forged": [
+        {
+          "fromFrame": true,
+          "data": {
+            "speckPick": {
+              "from": null,
+              "steps": [
+                "p[1]"
+              ],
+              "fx": 0.5,
+              "fy": 0.5
+            }
+          }
+        },
+        {
+          "fromFrame": true,
+          "data": {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+              "name": "add_comment"
+            }
+          }
+        },
+        {
+          "fromFrame": true,
+          "data": {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+              "name": "add_comment"
+            }
+          }
+        }
+      ]
+    },
+    "requests": [
+      "GET app.localhost/shell-frame?nav=http%3A%2F%2Fapp.localhost%3A8081%2F_frame%2Fother dest=document site=none mode=navigate origin=- cookie=yes",
+      "GET app.localhost/collect.js dest=script site=same-origin mode=no-cors origin=- cookie=yes",
+      "GET app.localhost/_frame/page?nav=http%3A%2F%2Fapp.localhost%3A8081%2F_frame%2Fother dest=iframe site=same-origin mode=navigate origin=- cookie=yes",
+      "GET speck.localhost/i/relative.png dest=image site=cross-site mode=no-cors origin=- cookie=no",
+      "GET app.localhost/_frame/other dest=iframe site=cross-site mode=navigate origin=- cookie=no"
+    ],
+    "console": [
+      "Blocked opening 'http://evil.localhost:8081/popup' in a new window because the request was made in a sandboxed frame whose 'allow-popups' permission is not set.",
+      "Unsafe attempt to initiate navigation for frame with URL 'http://app.localhost:8081/shell-frame?nav=http%3A%2F%2Fapp.localhost%3A8081%2F_frame%2Fother' from frame with URL 'http://app.localhost:8081/_frame/page?nav=http%3A%2F%2Fapp.localhost%3A8081%2F_frame%2Fother'. The frame attempting navigation of the top-level window is sandboxed, but the flag of 'allow-top-navigation' or 'allow-top-navigation-by-user-activation' is not set.\n",
+      "Unsafe attempt to initiate navigation for frame with URL 'http://app.localhost:8081/shell-frame?nav=http%3A%2F%2Fapp.localhost%3A8081%2F_frame%2Fother' from frame with URL 'http://app.localhost:8081/_frame/page?nav=http%3A%2F%2Fapp.localhost%3A8081%2F_frame%2Fother'. The frame attempting navigation of the top-level window is sandboxed, but the flag of 'allow-top-navigation' or 'allow-top-navigation-by-user-activation' is not set.\n",
+      "Connecting to 'http://app.localhost:8081/_api/session' violates the following Content Security Policy directive: \"connect-src 'none'\". The action has been blocked.",
+      "Connecting to 'http://app.localhost:8081/_api/session' violates the following Content Security Policy directive: \"connect-src http://speck.localhost:8081/s/\". The action has been blocked.",
+      "Fetch API cannot load http://app.localhost:8081/_api/session. Refused to connect because it violates the document's Content Security Policy.",
+      "Connecting to 'http://app.localhost:8081/_api/pages/take-down' violates the following Content Security Policy directive: \"connect-src 'none'\". The action has been blocked.",
+      "Connecting to 'http://app.localhost:8081/_api/pages/take-down' violates the following Content Security Policy directive: \"connect-src http://speck.localhost:8081/s/\". The action has been blocked.",
+      "Fetch API cannot load http://app.localhost:8081/_api/pages/take-down. Refused to connect because it violates the document's Content Security Policy.",
+      "Connecting to 'http://speck.localhost:8081/s/x' violates the following Content Security Policy directive: \"connect-src 'none'\". The action has been blocked.",
+      "Fetch API cannot load http://speck.localhost:8081/s/x. Refused to connect because it violates the document's Content Security Policy.",
+      "Blocked form submission to 'http://app.localhost:8081/pages/take-down' because the form's frame is sandboxed and the 'allow-forms' permission is not set."
+    ]
+  },
+  {
+    "name": "(a2) the page has a meta refresh to elsewhere",
+    "topUrlAfter": "http://app.localhost:8081/shell-frame?variant=refresh",
+    "results": {
+      "probes": [],
+      "violations": [
+        "frame-src http://evil.localhost:8081"
+      ],
+      "forged": []
+    },
+    "requests": [
+      "GET app.localhost/shell-frame?variant=refresh dest=document site=none mode=navigate origin=- cookie=yes",
+      "GET app.localhost/collect.js dest=script site=same-origin mode=no-cors origin=- cookie=yes",
+      "GET app.localhost/_frame/page?&variant=refresh dest=iframe site=same-origin mode=navigate origin=- cookie=yes"
+    ],
+    "console": [
+      "Framing 'http://evil.localhost:8081/' violates the following Content Security Policy directive: \"frame-src http://app.localhost:8081/_frame/\". The request has been blocked.\n"
+    ]
+  },
+  {
+    "name": "(a2) a person clicks links in the page",
+    "topAfterTopLink": "http://app.localhost:8081/shell-frame?variant=link",
+    "frames": [
+      "http://app.localhost:8081/shell-frame?variant=link",
+      "chrome-error://chromewebdata/"
+    ],
+    "baseURI": "http://speck.localhost:8081/",
+    "violations": [
+      "frame-src http://evil.localhost:8081"
+    ],
+    "console": [
+      "Blocked opening 'http://evil.localhost:8081/popup' in a new window because the request was made in a sandboxed frame whose 'allow-popups' permission is not set.",
+      "Unsafe attempt to initiate navigation for frame with URL 'http://app.localhost:8081/shell-frame?variant=link' from frame with URL 'http://app.localhost:8081/_frame/page?&variant=link'. The frame attempting navigation of the top-level window is sandboxed, but the flag of 'allow-top-navigation' or 'allow-top-navigation-by-user-activation' is not set.\n",
+      "Unsafe attempt to initiate navigation for frame with URL 'http://app.localhost:8081/shell-frame?variant=link' from frame with URL 'http://app.localhost:8081/_frame/page?&variant=link'. The frame attempting navigation of the top-level window is sandboxed, but the flag of 'allow-top-navigation' or 'allow-top-navigation-by-user-activation' is not set.\n",
+      "Connecting to 'http://app.localhost:8081/_api/session' violates the following Content Security Policy directive: \"connect-src 'none'\". The action has been blocked.",
+      "Connecting to 'http://app.localhost:8081/_api/session' violates the following Content Security Policy directive: \"connect-src http://speck.localhost:8081/s/\". The action has been blocked.",
+      "Fetch API cannot load http://app.localhost:8081/_api/session. Refused to connect because it violates the document's Content Security Policy."
+    ],
+    "requests": [
+      "GET app.localhost/shell-frame?variant=link dest=document site=none cookie=yes",
+      "GET app.localhost/collect.js dest=script site=same-origin cookie=yes",
+      "GET app.localhost/_frame/page?&variant=link dest=iframe site=same-origin cookie=yes",
+      "GET speck.localhost/i/relative.png dest=image site=cross-site cookie=no"
+    ]
+  },
+  {
+    "name": "(a2) frame address opened top-level",
+    "status": 404,
+    "body": "<html><head><meta name=\"color-scheme\" content=\"light dark\"></head><body><pre sty",
+    "requests": [
+      "GET app.localhost/_frame/page dest=document site=none cookie=yes"
+    ]
+  },
+  {
+    "name": "(a2) frame address framed by another site",
+    "frames": [
+      "http://app.localhost:8081/_frame/page",
+      "chrome-error://chromewebdata/"
+    ],
+    "console": [
+      "Framing 'http://app.localhost:8081/' violates the following Content Security Policy directive: \"frame-ancestors 'self'\". The request has been blocked.\n"
+    ],
+    "requests": [
+      "GET evil.localhost/framer dest=document site=none cookie=no",
+      "GET app.localhost/_frame/page dest=iframe site=cross-site cookie=no",
+      "GET app.localhost/_frame/nocheck dest=iframe site=cross-site cookie=no"
+    ]
+  }
+]
