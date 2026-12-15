@@ -10,10 +10,10 @@ window.hostLog = { toolCalls: [], refused: [], messages: [], other: [], sizes: 0
 // mode "proxy": a web host as the spec describes it (Claude's shape): a sandbox proxy on another origin, and the
 //   interface inside it. mode "direct": OpenCode desktop's shape: the interface in a srcdoc frame with
 //   sandbox="allow-scripts allow-forms" (an opaque origin) and the host's policy as a <meta> put before it.
-window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, appTools, theme, containerDimensions, echo }) => {
+window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, appTools, theme, containerDimensions, echo, windowHeight }) => {
   const proxy = document.createElement("iframe");
   proxy.id = "proxy";
-  proxy.style.cssText = "width:100%;height:760px";
+  proxy.style.cssText = `width:100%;height:${windowHeight || 760}px`;
   proxy.setAttribute("sandbox", mode === "direct" ? "allow-scripts allow-forms" : "allow-scripts allow-same-origin allow-forms");
 
   const bridge = new AppBridge(
