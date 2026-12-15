@@ -618,6 +618,7 @@ describe("scripts/smoke: a photo made small", () => {
   it.concurrent("says it did not check, and passes, with the flag off", async () => {
     const { code, output } = await smokeAgainst({});
     expect(photoStep(output)[0]).toContain("smoke: image: made small: not checked");
+    expect(output).toContain("smoke: image: small photo: not checked");
     expect(output).not.toContain("smoke: ok: image: made small");
     expect(output).toContain("smoke: PASS");
     expect(code).toBe(0);
@@ -626,6 +627,43 @@ describe("scripts/smoke: a photo made small", () => {
   it.concurrent("fails instead, when asked to expect it (a run after the flag is on) and nothing made the photo small", async () => {
     const { code, output } = await smokeAgainst({}, { SMOKE_EXPECT_IMAGE_SHRINK: "1" });
     expect(output).toContain("smoke: FAIL: image: made small: the photo was refused as too large");
+    expect(code).toBe(1);
+  });
+
+  // The photo's add answers 5xx (a CPU limit on the Free plan, say): reported, not judged, unless the flag is expected on.
+  const serverError = () => ({ api: ((seen) => (r, q) => q.url.endsWith("/images") && q.method === "POST" && ++seen === 2 && Object.assign(r, { status: 503, body: "{}" }))(0) });
+  it.concurrent("reports a 5xx to the photo's add as not judged, with the status, and passes", async () => {
+    const { code, output } = await smokeAgainst({ shrink: true, ...serverError() });
+    expect(output).toContain("smoke: image: made small: not judged (adding the");
+    expect(output).toContain("answered status 503)");
+    expect(output).toContain("smoke: image: small photo: not checked");
+    expect(output).toContain("smoke: PASS");
+    expect(code).toBe(0);
+  });
+  it.concurrent("fails on that 5xx when asked to expect the shrinking", async () => {
+    const { code, output } = await smokeAgainst({ shrink: true, ...serverError() }, { SMOKE_EXPECT_IMAGE_SHRINK: "1" });
+    expect(output).toContain("smoke: FAIL: image: made small: adding the photo: status 503");
+    expect(code).toBe(1);
+  });
+
+  // The small JPEG with GPS: the served bytes are changed to still hold it, as Images returning the source unchanged would.
+  const SMALL = path("fixtures/small-photo-with-gps-800x600.jpg");
+  const keepsGps = () => ({ view: ((seen) => async (r, q) => {
+    if (q.url.startsWith("/i/") && r.headers["content-type"] === "image/jpeg" && ++seen === 2) r.body = (await readFile(SMALL)).toString("latin1");
+  })(0) });
+  it.concurrent("says the small photo is clean when the served bytes hold no GPS values", async () => {
+    const { code, output } = await smokeAgainst({ shrink: true }, { SMOKE_EXPECT_IMAGE_SHRINK: "1" });
+    expect(output).toMatch(/smoke: ok: image: small photo: \d+ bytes served, no GPS/);
+    expect(code).toBe(0);
+  });
+  it.concurrent("warns, and passes, when a small JPEG comes back with its GPS values", async () => {
+    const { code, output } = await smokeAgainst({ shrink: true, ...keepsGps() });
+    expect(output).toContain("smoke: image: small photo: WARNING: the picture served STILL HOLDS the GPS values");
+    expect(code).toBe(0);
+  });
+  it.concurrent("fails on that when asked to expect the shrinking", async () => {
+    const { code, output } = await smokeAgainst({ shrink: true, ...keepsGps() }, { SMOKE_EXPECT_IMAGE_SHRINK: "1" });
+    expect(output).toContain("smoke: FAIL: image: small photo: FAILURE: the picture served still holds the GPS values");
     expect(code).toBe(1);
   });
 

@@ -928,11 +928,19 @@ else
   [ "$photo_bytes" -gt 2400000 ] && [ "$photo_bytes" -le 3000000 ] || die "image: made small: the photo is $photo_bytes bytes, not about 2.5 MB"
   printf '{"imageBase64":"%s"}' "$(base64 <"$tmp/photo" | tr -d '\n')" >"$tmp/photo-request" ||
     die "image: made small: cannot build the request"
-  request "image: add a photo of $photo_bytes bytes" yes "/v1/artifacts/$mcp_id/images" "${json[@]}" -X POST --data-binary "@$tmp/photo-request"
+  # Not `request`: a failed connection must not end the run here either (see below).
+  fetch "image: add a photo of $photo_bytes bytes" "$api" "/v1/artifacts/$mcp_id/images" -H "@$tmp/auth" "${json[@]}" -X POST --data-binary "@$tmp/photo-request"
   photo_seconds=$elapsed
-  if [ "$status" = 413 ] && jq -e '.error.code == "too_large" and (.error.message | contains("make it smaller yourself"))' "$tmp/body" >/dev/null 2>&1; then
+  if [ "$status" = none ] || [[ $status == 5?? ]]; then
+    # A 5xx (a CPU-limit failure on the Free plan, say) or no answer must not roll a deploy back: it is reported, not
+    # judged, as the largest-allowed step does. After the flag is on, SMOKE_EXPECT_IMAGE_SHRINK=1 makes it a failure.
+    [ "${SMOKE_EXPECT_IMAGE_SHRINK-}" != 1 ] || die "image: made small: adding the photo: status $status"
+    echo "smoke: image: made small: not judged (adding the $photo_bytes-byte photo answered status $status)"
+    echo "smoke: image: small photo: not checked"
+  elif [ "$status" = 413 ] && jq -e '.error.code == "too_large" and (.error.message | contains("make it smaller yourself"))' "$tmp/body" >/dev/null 2>&1; then
     [ "${SMOKE_EXPECT_IMAGE_SHRINK-}" != 1 ] || die "image: made small: the photo was refused as too large, so nothing made it small (the flag is off or Images did not answer)"
     echo "smoke: image: made small: not checked (the photo was refused as before: the flag is off, or Images did not answer)"
+    echo "smoke: image: small photo: not checked"
   else
     want "image: add a photo" 201
     one "image: add a photo" 'keys == ["imageUrl"] and (.imageUrl | type == "string")'
@@ -948,6 +956,28 @@ else
       die "image: made small: the picture served is $served_width x $served_height pixels, over 1,600 a side"
     ! has_gps "$tmp/body" || die "image: made small: the picture served still holds GPS data"
     echo "smoke: ok: image: made small: $photo_bytes bytes with GPS in, $served_bytes bytes at $served_width x $served_height out, no GPS"
+
+    # A JPEG that is already small (800 x 600, under 500,000 bytes) with GPS data. Images may hand a picture that
+    # needs no resizing back as it came, with its metadata (Cloudflare's docs: "If Images returns the source file
+    # unchanged, all embedded metadata stays intact"), so this is looked at on its own. It is reported, and a failure
+    # only when SMOKE_EXPECT_IMAGE_SHRINK=1.
+    small_fixture=$(dirname "$0")/../workers/api/smoke-test/fixtures/small-photo-with-gps-800x600.jpg
+    has_gps "$small_fixture" || die "image: small photo: the fixture holds no GPS data to look for"
+    printf '{"imageBase64":"%s"}' "$(base64 <"$small_fixture" | tr -d '\n')" >"$tmp/small-request" ||
+      die "image: small photo: cannot build the request"
+    request "image: add a small photo" yes "/v1/artifacts/$mcp_id/images" "${json[@]}" -X POST --data-binary "@$tmp/small-request"
+    if [ "$status" = 201 ] && image_path "$(jq -r '.imageUrl // empty' "$tmp/body")"; then
+      view_request "image: view the small photo" "$path"
+      want "image: view the small photo" 200
+      if has_gps "$tmp/body"; then
+        [ "${SMOKE_EXPECT_IMAGE_SHRINK-}" != 1 ] || die "image: small photo: FAILURE: the picture served still holds the GPS values (Images returned it with its metadata)"
+        echo "smoke: image: small photo: WARNING: the picture served STILL HOLDS the GPS values: a JPEG that needs no resizing keeps its location data"
+      else
+        echo "smoke: ok: image: small photo: $(wc -c <"$tmp/body" | tr -d ' ') bytes served, no GPS"
+      fi
+    else
+      echo "smoke: image: small photo: not checked (adding it answered status $status)"
+    fi
   fi
   echo "smoke: image: adding the $photo_bytes-byte photo took $photo_seconds s, not judged"
 fi

@@ -101,3 +101,10 @@ shellcheck scripts/smoke                   no findings
 ## Change after CI (fixture moved)
 
 CI's `shellcheck scripts/*` failed on the directory `scripts/smoke-fixtures`. The fixture now lives at `workers/api/smoke-test/fixtures/photo-with-gps-4000x3000.jpg`; `scripts/smoke`, `smoke.test.mjs` and the API README name the new path.
+
+## After review
+
+- **What the capability does with a small JPEG when the flag is on:** it is sent to the shrinker like every picture (`addImage` calls `shrunk` whenever a shrinker is present; there is no size or dimension shortcut), so it passes through Images once, as a JPEG at quality 80, and the result is stored. The code does not itself remove metadata. Whether Cloudflare re-encodes a JPEG already within 1,600 px and under 500,000 bytes, or returns it unchanged (which, per its docs, keeps all embedded metadata, GPS included), is not known: the binding has no `metadata` option and I read nothing that says. The README's location-data warning now says so.
+- **Smoke, 5xx:** a 5xx or no answer to the 2.5 MB add is now "not judged" with the status and passes (the largest-allowed step's treatment); with `SMOKE_EXPECT_IMAGE_SHRINK=1` it fails. Tests added.
+- **Smoke, small JPEG with GPS:** new fixture `workers/api/smoke-test/fixtures/small-photo-with-gps-800x600.jpg` (11 KB, same latitude values). With the flag on, after the large photo, it is added and served: "ok ... no GPS", or "WARNING: ... STILL HOLDS the GPS values", a FAILURE only with `SMOKE_EXPECT_IMAGE_SHRINK=1`; flag off or 5xx: "not checked". Tests added for all three outcomes.
+- **Proposal (not done; behaviour unchanged):** if production shows a small JPEG keeps its GPS, always re-encode in the capability: for example ask the shrinker for a width one pixel under the picture's own, or re-encode a JPEG through PNG, or refuse a JPEG whose EXIF holds a GPS tag by scanning its APP1 segment before storing. The choice needs a measurement on production first.
