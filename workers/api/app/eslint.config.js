@@ -45,4 +45,6 @@ export default [
   { ignores: ["**/*.test.*", "**/test/**"] },
   { files: ["**/*.ts"], languageOptions: parser(["typescript"]), rules },
   { files: ["**/*.tsx"], languageOptions: parser(["jsx", "typescript"]), rules },
+  // The comment library (R-0019 §7.1, T-0115) is plain JavaScript outside the app; the timer rule covers it too.
+  { files: ["**/page-comments-lib.js"], languageOptions: parser([]), rules },
 ];

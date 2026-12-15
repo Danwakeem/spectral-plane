@@ -15,7 +15,7 @@
   "scripts": {
     "check": "tsc -p tsconfig.json && tsc -p workers/api/app/tsconfig.json",
     "build:app": "vite build --config workers/api/app/vite.config.ts",
-    "lint:react": "eslint --no-inline-config --max-warnings 0 workers/api/app/src",
+    "lint:react": "eslint --config workers/api/app/eslint.config.js --no-inline-config --max-warnings 0 workers/api/app/src workers/api/src/page-comments-lib.js",
     "test": "vitest run",
     "test:browser": "playwright install chromium --only-shell && vitest run --config vitest.browser.config.ts",
     "dev": "wrangler dev --config workers/api/wrangler.jsonc",
