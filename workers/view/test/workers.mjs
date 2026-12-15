@@ -28,8 +28,8 @@ const options = {
   write: false,
   conditions: ["workerd", "worker", "browser"],
   external: ["cloudflare:*", "node:*", "async_hooks"],
-  // As Wrangler's default rules load them: the page preview's interface is an .html file read as text.
-  loader: { ".html": "text" },
+  // As Wrangler loads them (default rules, and "rules" in the API's config): the page preview's interface is an .html file read as text, and the look stylesheets it carries are .css files read as text.
+  loader: { ".html": "text", ".css": "text" },
 };
 
 /** A Worker config's "alias", applied as Wrangler applies it: from the config's directory. */

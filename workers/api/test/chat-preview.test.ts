@@ -107,6 +107,22 @@ describe("the tools and the interface (criterion 1)", () => {
     expect(text).toContain("<!DOCTYPE html><base href=");
   });
 
+  it("carries the text of each look the viewer serves, which cannot close the <style> or the <script> it goes into (T-0096)", async () => {
+    const { text } = (await rpc("resources/read", { uri: URI })).result.contents[0];
+    const literal = /^const LOOKS = (.*);$/m.exec(text)![1]!;
+    const looks = JSON.parse(literal) as Record<string, string>;
+    expect(Object.keys(looks).sort()).toEqual(["/_sdk/@speck/look@0.1.0/look.css", "/_sdk/@speck/look@0.2.0/look.css"]);
+    for (const css of Object.values(looks)) {
+      expect(css).toContain("@font-face");
+      expect(css).not.toMatch(/<\/style/i);
+      // Fonts are the viewer's, by absolute address.
+      expect(css).toContain('url("https://speck.page/_sdk/@speck/look@');
+      expect(css.replace(/\/\*[\s\S]*?\*\//g, "")).not.toMatch(/url\((?!["']?https:\/\/speck\.page\/)/);
+    }
+    expect(literal).not.toMatch(/</);
+    expect(text).not.toContain("__LOOK_STYLES__");
+  });
+
   it("answers the interface without a flag lookup", async () => {
     await rpc("resources/read", { uri: URI });
     expect(asked).toBe(0);

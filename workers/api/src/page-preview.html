@@ -58,6 +58,9 @@
 // opens no windows. Only this window's parent (the host) is believed. A message from any other window,
 // the page's frame included, is dropped, and this interface calls nothing but preview_page and the three comment tools.
 const BASE = "__VIEW_BASE__/";
+// The text of each look stylesheet the viewer serves, by its path there (T-0096): our own files, put in when the interface is
+// read. A chat app may block the frame's <base> or the request to the viewer, and the page then keeps its look from here.
+const LOOKS = __LOOK_STYLES__;
 const $ = (id) => document.getElementById(id);
 const frame = $("frame");
 let nextId = 1;
@@ -100,10 +103,30 @@ const attr = (s) => String(s).replace(/[&"<>]/g, (c) => "&#" + c.charCodeAt(0) +
 // Ours go at byte 0, ahead of whatever the page's html starts with, and are never inserted after a search
 // of the page for <head>: a page can hide that, and nothing it writes can then come before them. The
 // doctype is ours too, so that the page is drawn in standards mode, as it is on speck.page.
-function compose(html, policy) {
+//
+// After them, and before the page's html, goes the text of each look the page links (T-0096): the stylesheet's own text from
+// LOOKS, never anything of the page's. Which ones is decided by the href of the page's <link rel="stylesheet"> elements,
+// read from the stored page (parsed, never run), against the closed list of our own look paths; the page's html is not changed,
+// and its own rules, which come after, still win.
+function looksOf(doc) {
+  const found = [];
+  for (const link of doc.getElementsByTagName("link")) {
+    if (!/(^|\s)stylesheet(\s|$)/i.test(link.getAttribute("rel") || "")) continue;
+    const href = (link.getAttribute("href") || "").trim();
+    const path = href.startsWith(BASE) ? href.slice(BASE.length - 1) : href;
+    if (Object.hasOwn(LOOKS, path) && !found.includes(path)) found.push(path);
+  }
+  return found;
+}
+function compose(html, policy, doc) {
+  let styles = "";
+  for (const path of looksOf(doc)) {
+    const css = LOOKS[path];
+    if (typeof css === "string" && !/<\/style/i.test(css)) styles += "<style>" + css + "</style>";
+  }
   return '<!DOCTYPE html><base href="' + attr(BASE) + '">' +
     '<meta http-equiv="Content-Security-Policy" content="' + attr(policy) + '">' +
-    '<meta name="referrer" content="no-referrer">' + FRAME_SCRIPT + html;
+    '<meta name="referrer" content="no-referrer">' + FRAME_SCRIPT + styles + html;
 }
 
 function showError(error) {
@@ -146,7 +169,7 @@ async function load() {
   // The stored html, parsed and never run, is what anchors are computed from.
   stored = { doc: new DOMParser().parseFromString(body.html, "text/html"), version: body.version, title: String(body.title) };
   endPick();
-  frame.srcdoc = compose(body.html, body.policy);
+  frame.srcdoc = compose(body.html, body.policy, stored.doc);
   loadComments();
 }
 
