@@ -10,7 +10,7 @@ window.hostLog = { toolCalls: [], refused: [], messages: [], other: [], sizes: 0
 // mode "proxy": a web host as the spec describes it (Claude's shape): a sandbox proxy on another origin, and the
 //   interface inside it. mode "direct": OpenCode desktop's shape: the interface in a srcdoc frame with
 //   sandbox="allow-scripts allow-forms" (an opaque origin) and the host's policy as a <meta> put before it.
-window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, appTools }) => {
+window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, appTools, theme }) => {
   const proxy = document.createElement("iframe");
   proxy.id = "proxy";
   proxy.style.cssText = "width:100%;height:760px";
@@ -20,6 +20,8 @@ window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, app
     null,
     { name: "t-0092-test-host", version: "0.0.0" },
     { serverTools: {}, message: { text: {} }, openLinks: {}, sandbox: { csp } },
+    // T-0097: a chat app says its theme in the host context; with none given the interface follows the system's.
+    theme ? { hostContext: { theme } } : undefined,
   );
   bridge.oncalltool = async (params) => {
     if (!appTools.includes(params.name)) {

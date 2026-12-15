@@ -117,13 +117,13 @@ async function publish(workers, title, html) {
 }
 const stored = async (artifactId, include = "all") => (await (await api(on, `/v1/artifacts/${artifactId}/comments?include=${include}`, undefined, "GET")).json()).threads;
 
-async function draw(mode, workers, artifactId) {
+async function draw(mode, workers, artifactId, { theme, viewport, colorScheme } = {}) {
   const { tools } = await mcp(workers, "tools/list", {});
   const appTools = tools.filter((t) => (t._meta?.ui?.visibility ?? ["model", "app"]).includes("app")).map((t) => t.name);
   const toolResult = await mcp(workers, "tools/call", { name: "show_page", arguments: { artifactId } });
   const { contents } = await mcp(workers, "resources/read", { uri: tools.find((t) => t.name === "show_page")._meta.ui.resourceUri });
   const csp = contents[0]._meta.ui.csp;
-  const page = await browser.newPage();
+  const page = await browser.newPage({ viewport: viewport ?? { width: 1280, height: 900 }, colorScheme: colorScheme ?? "light", deviceScaleFactor: 2 });
   await page.exposeFunction("mcp", (method, params) => mcp(workers, method, params));
   await page.goto(`http://localhost:${hostPort}/`);
   await page.waitForFunction(() => typeof window.startHost === "function");
@@ -135,6 +135,7 @@ async function draw(mode, workers, artifactId) {
     csp,
     toolResult,
     appTools,
+    theme,
   });
   const view = mode === "direct" ? page.frameLocator("#proxy") : page.frameLocator("#proxy").frameLocator("#view");
   return { page, view, pageFrame: view.frameLocator("#frame"), log: () => page.evaluate(() => structuredClone(window.hostLog)) };
@@ -155,6 +156,13 @@ document.querySelector("#costs p").textContent = "The live page says something e
 window.addEventListener("message", (e) => { document.documentElement.setAttribute("data-got", (document.documentElement.getAttribute("data-got") || "") + JSON.stringify(e.data) + "\\n"); });
 document.documentElement.setAttribute("data-ready", "1");
 </script>`;
+
+/** The one message that asks the agent to act on a comment (T-0097), written out in full so that a change of words is a visible one. */
+const askMessage = ({ number, threadId, title, artifactId, version, part, note }) =>
+  `I am asking you to act on comment #${number} (threadId ${threadId}) on my page "${title}" (artifactId ${artifactId}, version ${version}). ` +
+  `It is on: "${part}". The note, cut to 300 characters if longer: "${note}". ` +
+  "Read the thread with list_comments, do what the note asks, then always reply on the thread with add_comment: what you changed and in which version, or why you did not, or your question. " +
+  "Do not resolve or reopen the thread yourself; I will, unless I ask you to. Leave my other comments alone.";
 
 /** The interface is ready: its Comment button works once the page is drawn and comments are on. */
 async function ready(shown) {
@@ -224,9 +232,8 @@ for (const mode of ["proxy", "direct"]) {
       let log = await shown.log();
       expect(log.messages).toHaveLength(1);
       expect(log.messages[0].role).toBe("user");
-      expect(log.messages[0].content).toEqual([
-        { type: "text", text: `I left comment #1 on my page "tell me" (artifactId ${artifactId}, version 1). Please read it with list_comments and act on it.` },
-      ]);
+      const [first] = await stored(artifactId);
+      expect(log.messages[0].content).toEqual([{ type: "text", text: askMessage({ number: 1, threadId: first.threadId, title: "tell me", artifactId, version: 1, part: "Line one line two", note: "Join these lines" }) }]);
       // The page is revised behind the interface's back: the next save is refused, and no message goes.
       expect((await api(on, `/v1/artifacts/${artifactId}/versions`, { html: `${PAGE}<p>v2</p>`, baseVersion: 1 })).status).toBe(201);
       await pick(shown, "#rtl");
@@ -345,6 +352,8 @@ for (const mode of ["proxy", "direct"]) {
         messages.push({ jsonrpc: "2.0", id: 7101, result: {} });
         messages.push({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: { structuredContent: { artifactId: "0194f1a2-0000-7000-8000-000000000000" } } });
         messages.push({ speckPick: { from: null, steps: [] } });
+        // Nothing a page can post is a press of "Ask the agent": it is a button of the interface, and its message comes from the stored thread.
+        messages.push({ speckAsk: { number: 1, threadId: "x" }, ask: "Ask the agent", method: "click", params: { threadId: "x" } });
         for (const target of [() => parent, () => parent.parent, () => top]) for (const m of messages) { try { target().postMessage(m, "*"); } catch (e) {} }
       }, calls);
       await shown.view.locator("#reload").click();
@@ -372,7 +381,10 @@ for (const mode of ["proxy", "direct"]) {
       expect(await shown.view.locator(".thread .note").textContent()).toBe(note);
       expect(await shown.view.locator(".thread img").count()).toBe(0);
       expect(await shown.view.locator("body").evaluate(() => window.__xss)).toBeUndefined();
-      expect(await shown.view.locator(".thread .who").nth(1).textContent()).toMatch(/\(key-secret\)|\(account-key\)|\(legacy-list\)/);
+      // Labelled with the credential's name and kind, as words: never "name (oauth)".
+      const label = await shown.view.locator(".thread .who").first().textContent();
+      expect(label).toMatch(/(Key|Connected app)$/);
+      expect(label).not.toMatch(/[()]|oauth|key-secret|account-key|legacy-list/);
       await shown.view.locator('.thread button:text-is("Reply")').click();
       await shown.view.locator(".reply textarea").fill("A reply from the person");
       await shown.view.locator('.reply button:text-is("Send reply")').click();
@@ -387,6 +399,121 @@ for (const mode of ["proxy", "direct"]) {
       const [thread] = await stored(artifactId);
       expect({ resolved: thread.resolved, notes: thread.comments.length }).toEqual({ resolved: false, notes: 2 });
       await shown.page.close();
+    });
+
+    it("asks the agent about one thread: one press, one message naming it, the note cut on whole code points; none on a resolved thread", async () => {
+      const artifactId = await publish(on, "ask me", PAGE);
+      // A thread written by another client, with quotes and line breaks, and one by this person with a note over 300 characters.
+      const other = await mcp(on, "tools/call", { name: "add_comment", arguments: { artifactId, text: 'line one\n"quoted"  two', version: 1 } });
+      const shown = await draw(mode, on, artifactId);
+      await ready(shown);
+      await pick(shown, "#emoji");
+      const long = "\u{1F600}".repeat(310);
+      await shown.view.locator("#note").fill(long);
+      await shown.view.locator("#tell").uncheck();
+      await shown.view.locator("#save").click();
+      await shown.view.locator("#comment-status").filter({ hasText: "Saved as comment #2." }).waitFor();
+      expect((await shown.log()).messages).toEqual([]);
+      const mine = (await stored(artifactId)).find((t) => t.number === 2);
+      const theirs = other.structuredContent;
+      // One press on the other client's thread: one message, as the person's own, naming that thread.
+      const ask = shown.view.locator('.thread[data-thread="1"] button:text-is("Ask the agent")');
+      await ask.click();
+      await shown.view.locator("#comment-status").filter({ hasText: "Asked the agent to act on comment #1." }).waitFor();
+      let log = await shown.log();
+      expect(log.messages).toHaveLength(1);
+      expect(log.messages[0].role).toBe("user");
+      expect(log.messages[0].content).toEqual([
+        { type: "text", text: askMessage({ number: 1, threadId: theirs.threadId, title: "ask me", artifactId, version: 1, part: "The whole page", note: 'line one "quoted" two' }) },
+      ]);
+      // Two presses in the same moment are still one message (the button is off until the chat has answered).
+      await shown.view.locator('.thread[data-thread="2"] button:text-is("Ask the agent")').evaluate((b) => { b.click(); b.click(); });
+      await shown.view.locator("#comment-status").filter({ hasText: "Asked the agent to act on comment #2." }).waitFor();
+      log = await shown.log();
+      expect(log.messages).toHaveLength(2);
+      const text = log.messages[1].content[0].text;
+      expect(text).toBe(askMessage({ number: 2, threadId: mine.threadId, title: "ask me", artifactId, version: 1, part: Array.from(mine.anchor.snapshot).slice(0, 80).join("") + "…", note: "\u{1F600}".repeat(300) + "…" }));
+      expect(text.isWellFormed()).toBe(true);
+      expect(text).not.toContain("\n");
+      // The messages are the whole of what was sent to the chat, and nothing else was asked of the host or the tools.
+      expect({ refused: log.refused, other: log.other }).toEqual({ refused: [], other: [] });
+      expect(log.toolCalls.filter((n) => n === "add_comment")).toHaveLength(1);
+      // A resolved thread has no such button; reopened, it has it again.
+      await shown.view.locator('.thread[data-thread="1"] button:text-is("Resolve")').click();
+      await shown.view.locator("#open-count").filter({ hasText: "1 open" }).waitFor();
+      await shown.view.locator("#show-resolved").check();
+      await shown.view.locator(".thread.resolved").waitFor();
+      expect(await shown.view.locator('.thread[data-thread="1"] button:text-is("Ask the agent")').count()).toBe(0);
+      expect(await shown.view.locator('.thread[data-thread="2"] button:text-is("Ask the agent")').count()).toBe(1);
+      await shown.view.locator('.thread[data-thread="1"] button:text-is("Reopen")').click();
+      await shown.view.locator('.thread[data-thread="1"] button:text-is("Ask the agent")').waitFor();
+      expect((await shown.log()).messages).toHaveLength(2);
+      await shown.page.close();
+    });
+
+    it("sends the new comment's message with its number, thread, page, part and note, cut when long", async () => {
+      const artifactId = await publish(on, "long note", PAGE);
+      const shown = await draw(mode, on, artifactId);
+      await ready(shown);
+      await pick(shown, "#costs p");
+      await shown.view.locator("#note").fill("a".repeat(400));
+      await shown.view.locator("#save").click();
+      await shown.view.locator("#comment-status").filter({ hasText: "Saved as comment #1." }).waitFor();
+      const [thread] = await stored(artifactId);
+      const { messages } = await shown.log();
+      expect(messages).toHaveLength(1);
+      expect(messages[0].content[0].text).toBe(
+        askMessage({ number: 1, threadId: thread.threadId, title: "long note", artifactId, version: 1, part: "Rent is high and wages rise.", note: "a".repeat(300) + "…" }),
+      );
+      // The stored note is whole: it is the agent's to read with list_comments.
+      expect(thread.comments[0].body).toBe("a".repeat(400));
+      await shown.page.close();
+    });
+
+    it("follows the chat app's theme when it gives one, and the system's when it does not", async () => {
+      const artifactId = await publish(on, "theme", PAGE);
+      const card = (shown) => shown.view.locator("html").evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--card").trim());
+      for (const [theme, colorScheme, expected] of [
+        ["dark", "light", "#171717"],
+        ["light", "dark", "#ffffff"],
+        [undefined, "dark", "#171717"],
+        [undefined, "light", "#ffffff"],
+      ]) {
+        const shown = await draw(mode, on, artifactId, { theme, colorScheme });
+        await ready(shown);
+        expect(await card(shown), `${theme} on a ${colorScheme} system`).toBe(expected);
+        if (theme === "dark") {
+          // A change of theme in the chat app reaches the interface.
+          await shown.page.evaluate(() => window.bridge.setHostContext({ theme: "light" }));
+          await shown.view.locator('html[data-theme="light"]').waitFor({ state: "attached" });
+          expect(await card(shown)).toBe("#ffffff");
+        }
+        await shown.page.close();
+      }
+    });
+
+    it("fits a phone: every control is 40 px tall, nothing scrolls sideways, in light and dark", async () => {
+      const artifactId = await publish(on, "phone", PAGE);
+      for (const n of [1, 2, 3]) await mcp(on, "tools/call", { name: "add_comment", arguments: { artifactId, text: `A note that is long enough to wrap onto several lines on a phone, number ${n}: ${"words ".repeat(20)}`, version: 1 } });
+      for (const colorScheme of ["light", "dark"]) {
+        const shown = await draw(mode, on, artifactId, { viewport: { width: 390, height: 900 }, colorScheme });
+        await ready(shown);
+        await shown.view.locator(".thread").first().waitFor();
+        await pick(shown, "#costs p");
+        await shown.view.locator('.thread button:text-is("Reply")').first().click();
+        const measured = await shown.view.locator("body").evaluate(() => {
+          const visible = (el) => el.getClientRects().length > 0;
+          return {
+            short: [...document.querySelectorAll("button, .check, textarea")].filter(visible).filter((el) => el.getBoundingClientRect().height < 40 - 0.5 && el.tagName !== "TEXTAREA").map((el) => el.textContent.trim()),
+            sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            wide: [...document.querySelectorAll("body *")].filter(visible).filter((el) => el.getBoundingClientRect().right > document.documentElement.clientWidth + 0.5).map((el) => el.tagName + "." + el.className),
+            buttons: document.querySelectorAll("button").length,
+          };
+        });
+        expect(measured.buttons).toBeGreaterThan(8);
+        expect(measured, colorScheme).toMatchObject({ short: [], sideways: 0, wide: [] });
+        await shown.page.close();
+      }
     });
 
     it("hides the comment panel when comments are switched off, and shows the page as before", async () => {
@@ -405,3 +532,37 @@ for (const mode of ["proxy", "direct"]) {
     });
   });
 }
+
+// T-0097: the screenshots of the view (list, form, picker; light and dark; 390 and 1100 wide) for the task folder. Written only when
+// T0097_SHOTS names a folder, so that an ordinary run changes no file.
+describe.runIf(process.env.T0097_SHOTS)("screenshots of the comments view", () => {
+  it("takes them", async () => {
+    const dir = process.env.T0097_SHOTS;
+    const artifactId = await publish(on, "Quarterly plan", PAGE);
+    await mcp(on, "tools/call", { name: "add_comment", arguments: { artifactId, text: "Please make the costs paragraph shorter and add a total.", version: 1, anchor: { tag: "p", snapshot: "Rent is high and wages rise.", path: { from: "costs", steps: ["p[1]"] } } } });
+    const second = await mcp(on, "tools/call", { name: "add_comment", arguments: { artifactId, text: "Is this the right quarter?", version: 1 } });
+    await mcp(on, "tools/call", { name: "add_comment", arguments: { artifactId, threadId: second.structuredContent.threadId, text: "Yes, Q3. I changed the heading in version 2.", version: 1 } });
+    await mcp(on, "tools/call", { name: "set_comment_resolved", arguments: { artifactId, threadId: second.structuredContent.threadId, resolved: true } });
+    for (const colorScheme of ["light", "dark"]) {
+      for (const width of [390, 1100]) {
+        const shown = await draw("proxy", on, artifactId, { viewport: { width, height: 1400 }, colorScheme });
+        await ready(shown);
+        await shown.view.locator(".thread").first().waitFor();
+        await shown.page.evaluate(() => { document.querySelector("#proxy").style.height = "1300px"; });
+        await shown.page.frameLocator("#proxy").locator("#view").evaluate((el) => { el.style.height = "1280px"; }).catch(() => {});
+        const shot = (name) => shown.page.locator("#proxy").screenshot({ path: `${dir}/${name}-${colorScheme}-${width}.png` });
+        await shown.view.locator("#show-resolved").check();
+        await shown.view.locator(".thread.resolved").waitFor();
+        await shot("list");
+        await pick(shown, "#costs p");
+        await shown.view.locator("#note").fill("Please make this shorter");
+        await shot("form");
+        await shown.view.locator("#cancel").click();
+        await shown.view.locator("#comment").click();
+        await shown.view.locator("#hint").waitFor({ state: "visible" });
+        await shot("picker");
+        await shown.page.close();
+      }
+    }
+  });
+});

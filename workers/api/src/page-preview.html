@@ -5,48 +5,168 @@
 <meta name="color-scheme" content="light dark">
 <title>Page preview</title>
 <style>
-  body { font: 14px system-ui, sans-serif; margin: 0; padding: 8px; }
-  #bar { display: flex; gap: 8px; align-items: center; margin: 0 0 6px; flex-wrap: wrap; }
-  #title { font-weight: 600; }
-  #frame { display: block; width: 100%; height: 480px; border: 1px solid #8884; border-radius: 6px; background: #fff; }
+  /* The look of the app (workers/api/DESIGN.md, src/app-style.ts), copied here because this file loads nothing: the tokens below
+     are the app's own, and workers/api/test/comments-look.test.ts fails if they drift from app-style.ts. Light by default, dark
+     when the chat app says "dark" (the MCP Apps host context, data-theme) or, when it says nothing, when the system does. */
+  :root {
+    color-scheme: light dark;
+    --background: #fafafa;
+    --foreground: #0a0a0a;
+    --card: #ffffff;
+    --card-foreground: #0a0a0a;
+    --muted: #f5f5f5;
+    --muted-foreground: #666666;
+    --border: #e5e5e5;
+    --input: #d4d4d4;
+    --field: #8c8c8c;
+    --ring: #737373;
+    --primary: #171717;
+    --primary-foreground: #fafafa;
+    --secondary: #f5f5f5;
+    --secondary-foreground: #171717;
+    --destructive: #dc2626;
+    --destructive-foreground: #ffffff;
+    --destructive-text: #c81e1e;
+    --radius-sm: 0.375rem;
+    --radius-md: 0.5rem;
+    --radius-lg: 0.625rem;
+    --radius-xl: 0.875rem;
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --background: #0a0a0a;
+      --foreground: #fafafa;
+      --card: #171717;
+      --card-foreground: #fafafa;
+      --muted: #262626;
+      --muted-foreground: #a3a3a3;
+      --border: #2e2e2e;
+      --input: #3a3a3a;
+      --field: #6e6e6e;
+      --ring: #a3a3a3;
+      --primary: #e5e5e5;
+      --primary-foreground: #171717;
+      --secondary: #262626;
+      --secondary-foreground: #fafafa;
+      --destructive: #dc2626;
+      --destructive-foreground: #ffffff;
+      --destructive-text: #ff7b7b;
+    }
+  }
+  :root[data-theme="light"] { color-scheme: light; }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --background: #0a0a0a;
+    --foreground: #fafafa;
+    --card: #171717;
+    --card-foreground: #fafafa;
+    --muted: #262626;
+    --muted-foreground: #a3a3a3;
+    --border: #2e2e2e;
+    --input: #3a3a3a;
+    --field: #6e6e6e;
+    --ring: #a3a3a3;
+    --primary: #e5e5e5;
+    --primary-foreground: #171717;
+    --secondary: #262626;
+    --secondary-foreground: #fafafa;
+    --destructive: #dc2626;
+    --destructive-foreground: #ffffff;
+    --destructive-text: #ff7b7b;
+  }
+
+  * { box-sizing: border-box; border-color: var(--border); }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; padding: 0.5rem; background: transparent; color: var(--foreground); font: 400 16px/1.5 var(--font); -webkit-font-smoothing: antialiased; overflow-wrap: anywhere; }
+  p { margin: 0.5rem 0; }
+  a { color: var(--foreground); text-decoration: underline; text-underline-offset: 4px; }
+  :focus { outline: none; }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+
+  /* Buttons: the default is the solid primary one; outline and ghost are classes. Every button is 40px tall at least. */
+  button { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 2.5rem; padding: 0.5rem 1rem; border: 1px solid transparent; border-radius: var(--radius-md); background: var(--primary); color: var(--primary-foreground); font: 500 0.875rem/1.25rem var(--font); cursor: pointer; transition: background-color 0.15s; }
+  button:hover { background: color-mix(in srgb, var(--primary) 88%, transparent); }
+  button.outline { background: var(--card); color: var(--foreground); border-color: var(--input); box-shadow: 0 1px 2px rgb(0 0 0 / 0.05); }
+  button.outline:hover { background: var(--muted); }
+  button.ghost { background: transparent; color: var(--foreground); }
+  button.ghost:hover { background: var(--muted); }
+  button.sm { min-height: 2.25rem; padding: 0.25rem 0.75rem; }
+  @media (max-width: 40rem) { button.sm { min-height: 2.5rem; } }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .icon { width: 1rem; height: 1rem; flex: none; }
+
+  /* The title row. */
+  #bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; margin: 0 0 0.5rem; }
+  #heading { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; min-width: 0; }
+  #title { font-size: 1rem; line-height: 1.375rem; font-weight: 600; letter-spacing: -0.01em; }
+  .badge { display: inline-flex; align-items: center; padding: 0.125rem 0.625rem; border: 1px solid transparent; border-radius: 9999px; background: var(--secondary); color: var(--secondary-foreground); font-size: 0.75rem; line-height: 1rem; font-weight: 600; white-space: nowrap; }
+  .badge.outline { background: transparent; color: var(--foreground); border-color: var(--input); }
+  .badge:empty { display: none; }
+  #frame { display: block; width: 100%; height: 480px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: #fff; }
   #frame[hidden] { display: none; }
-  #status { margin: 6px 0 0; }
-  #status:empty { display: none; }
-  #comments[hidden], #compose[hidden], #hint[hidden] { display: none; }
-  #comments { margin: 8px 0 0; }
-  #comment-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  #compose { margin: 8px 0; padding: 8px; border: 1px solid #8884; border-radius: 6px; }
-  #compose textarea, .reply textarea { display: block; width: 100%; box-sizing: border-box; min-height: 56px; margin: 6px 0; font: inherit; }
-  .as-recorded { color: #777; font-size: 12px; }
-  #snapshot, .snap { margin: 2px 0; padding: 4px 6px; border-left: 3px solid #8886; unicode-bidi: isolate; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .thread { margin: 8px 0; padding: 8px; border: 1px solid #8884; border-radius: 6px; }
-  .thread.resolved { opacity: .7; }
-  .note { margin: 2px 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: isolate; }
-  .who { font-size: 12px; color: #777; }
-  .actions { display: flex; gap: 8px; }
-  #comment-status:empty { display: none; }
+
+  /* Messages: an alert, with its icon, for what the interface says about what just happened. */
+  .alert { position: relative; margin: 0.5rem 0; padding: 0.75rem 1rem; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); color: var(--card-foreground); font-size: 0.875rem; line-height: 1.25rem; }
+  .alert:empty { display: none; }
+  .alert.with-icon { padding-left: 2.5rem; }
+  .alert > .icon { position: absolute; left: 1rem; top: 0.875rem; }
+  .alert.error { border-color: color-mix(in srgb, var(--destructive) 50%, var(--border)); color: var(--destructive-text); }
+
+  /* The comment bar. */
+  #comments { margin: 0.75rem 0 0; }
+  #comment-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
+  .check { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.5rem; font-size: 0.875rem; line-height: 1.25rem; font-weight: 500; cursor: pointer; }
+  .check input { appearance: none; flex: none; display: grid; place-content: center; width: 1.25rem; height: 1.25rem; margin: 0; border: 1px solid var(--field); border-radius: 0.25rem; background: transparent; cursor: pointer; }
+  .check input:checked { background: var(--primary); border-color: var(--primary); }
+  .check input:checked::after { content: ""; width: 0.3125rem; height: 0.625rem; margin-top: -0.125rem; border: solid var(--primary-foreground); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+  .check input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .note, .muted { margin: 0; color: var(--muted-foreground); font-size: 0.875rem; line-height: 1.25rem; }
+  #hint { margin: 0.5rem 0; }
+  #hint a { color: var(--foreground); }
+
+  /* The form and the list: cards. */
+  #compose, .thread { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; margin: 0.75rem 0; padding: 1rem; background: var(--card); color: var(--card-foreground); border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: 0 1px 2px rgb(0 0 0 / 0.05); }
+  #compose p, #compose div, .thread p, .thread div { margin: 0; }
+  .field-label { font-size: 0.875rem; line-height: 1rem; font-weight: 500; }
+  .as-recorded { color: var(--muted-foreground); font-size: 0.75rem; line-height: 1rem; }
+  #snapshot, .snap { padding: 0.5rem 0.75rem; background: var(--muted); border: 1px solid var(--border); border-radius: var(--radius-lg); font-size: 0.875rem; line-height: 1.25rem; unicode-bidi: isolate; white-space: pre-wrap; overflow-wrap: anywhere; }
+  textarea { display: block; width: 100%; min-height: 5rem; padding: 0.5rem 0.75rem; border: 1px solid var(--field); border-radius: var(--radius-md); background: transparent; color: var(--foreground); font: 400 0.875rem/1.25rem var(--font); resize: vertical; }
+  textarea:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+  .thread-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; }
+  .thread.resolved { background: var(--muted); }
+  .comment { display: flex; flex-direction: column; gap: 0.25rem; }
+  .who { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; font-size: 0.875rem; line-height: 1.25rem; font-weight: 500; }
+  .comment .note { margin: 0; color: var(--card-foreground); white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: isolate; }
+  .reply { display: flex; flex-direction: column; gap: 0.5rem; }
 </style>
 </head>
 <body>
-<div id="bar"><span id="title">Loading…</span> <span id="version"></span> <button id="reload" type="button" disabled>Reload</button></div>
+<header id="bar">
+  <div id="heading"><span id="title">Loading…</span><span id="version" class="badge secondary"></span></div>
+  <button id="reload" class="outline sm" type="button" disabled>Reload</button>
+</header>
 <iframe id="frame" title="The page" sandbox="allow-scripts" allow="" referrerpolicy="no-referrer"></iframe>
-<p id="status" role="status"></p>
+<p id="status" class="alert" role="status"></p>
 <section id="comments" hidden aria-label="Comments">
   <div id="comment-bar">
     <button id="comment" type="button" disabled>Comment</button>
-    <span id="open-count"></span>
-    <label><input id="show-resolved" type="checkbox"> Show resolved</label>
+    <span id="open-count" class="badge secondary"></span>
+    <label class="check"><input id="show-resolved" type="checkbox"><span>Show resolved</span></label>
   </div>
-  <p id="hint" hidden>Click the part of the page you mean. <a id="whole" href="#">Comment on the whole page</a></p>
+  <p id="hint" class="note" hidden>Click the part of the page you mean. <a id="whole" href="#">Comment on the whole page</a></p>
   <div id="compose" hidden>
     <div class="as-recorded">Pinned to, <span>as recorded</span> on this version:</div>
     <div id="snapshot"></div>
-    <button id="larger" type="button">Larger part</button>
-    <textarea id="note" aria-label="Your comment" maxlength="4000"></textarea>
-    <label><input id="tell" type="checkbox" checked> Tell the agent</label>
-    <div class="actions"><button id="save" type="button">Save</button> <button id="cancel" type="button">Cancel</button></div>
+    <div class="actions"><button id="larger" class="outline sm" type="button">Larger part</button></div>
+    <label class="field-label" for="note">Your comment</label>
+    <textarea id="note" maxlength="4000"></textarea>
+    <label class="check"><input id="tell" type="checkbox" checked><span>Ask the agent to do this now</span></label>
+    <div class="actions"><button id="save" type="button">Save</button><button id="cancel" class="outline" type="button">Cancel</button></div>
   </div>
-  <p id="comment-status" role="status"></p>
+  <p id="comment-status" class="alert" role="status"></p>
   <div id="threads"></div>
 </section>
 <script>
@@ -90,12 +210,44 @@ window.addEventListener("message", (event) => {
     const body = result.structuredContent;
     if (result.isError) showError(body && body.error);
     else if (body && typeof body.artifactId === "string") { artifactId = body.artifactId; load(); }
+  } else if (msg.method === "ui/notifications/host-context-changed") {
+    applyHost(msg.params);
   } else if (msg.id !== undefined && msg.method === "ui/resource-teardown") {
     send({ jsonrpc: "2.0", id: msg.id, result: {} });
   } else if (msg.id !== undefined && msg.method === "ping") {
     send({ jsonrpc: "2.0", id: msg.id, result: {} });
   }
 });
+
+// The chat app's theme, from the host context it gives at ui/initialize and in host-context-changed: only "light" or "dark" is
+// believed, and it only picks which of our own tokens show (data-theme on the root). Nothing else of the host context is used.
+function applyHost(context) {
+  const theme = context && typeof context === "object" ? context.theme : undefined;
+  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+}
+
+// The few interface icons we draw: Lucide's, the shapes copied unchanged from workers/api/src/icons.ts (a test checks it). They are
+// parsed from these constants, never from text of a person or an agent, and sit beside words.
+const ICONS = {
+  plus: '<path d="M5 12h14" /><path d="M12 5v14" />',
+  bot: '<path d="M12 8V4H8" /><rect width="16" height="12" x="4" y="8" rx="2" /><path d="M2 14h2" /><path d="M20 14h2" /><path d="M15 13v2" /><path d="M9 13v2" />',
+  "circle-check": '<circle cx="12" cy="12" r="10" /><path d="m16 9-5.5 5.5L8 12" />',
+  "circle-alert": '<circle cx="12" cy="12" r="10" /><line x1="12" x2="12" y1="8" y2="12" /><line x1="12" x2="12.01" y1="16" y2="16" />',
+  "undo-2": '<path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11" />',
+};
+function icon(name) {
+  const doc = new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + ICONS[name] + "</svg>", "image/svg+xml");
+  return document.importNode(doc.documentElement, true);
+}
+// A button with its words, and an icon before them where it helps.
+function button(text, kind, iconName) {
+  const el = document.createElement("button");
+  el.type = "button";
+  if (kind) el.className = kind;
+  if (iconName) el.append(icon(iconName));
+  el.append(document.createTextNode(text));
+  return el;
+}
 
 const attr = (s) => String(s).replace(/[&"<>]/g, (c) => "&#" + c.charCodeAt(0) + ";");
 
@@ -301,7 +453,31 @@ let stored = null;      // { doc, version, title }: the stored html, parsed and 
 let threads = [];
 let picking = false;
 let picked = null;      // { el (a part of stored.doc, or null for the whole page), at }
-const say = (text) => { $("comment-status").textContent = text; };
+// What the interface says about what just happened: an alert with its icon; an error is the destructive one.
+const say = (text, failed) => {
+  const box = $("comment-status");
+  box.className = failed ? "alert error with-icon" : "alert with-icon";
+  if (text === "") { box.replaceChildren(); return; }
+  const words = document.createElement("span");
+  words.textContent = text;
+  box.replaceChildren(icon(failed ? "circle-alert" : "circle-check"), words);
+};
+
+// The one message that asks the agent to act on one comment (T-0097). It names the comment by number and thread id, and the page by
+// title, artifactId and version; it quotes the part and the person's note, cut on whole code points with an ellipsis (the part to 80
+// characters, the title to 100, the note to 300), on one line. The agent is told to read the stored thread, so what is quoted here
+// cannot point it at another thread or page. It is sent only by a press on one of our own buttons.
+const cutQuote = (text, max) => {
+  const chars = Array.from(String(text).toWellFormed().replace(/\s+/g, " ").trim());
+  return chars.length > max ? chars.slice(0, max).join("") + "…" : chars.join("");
+};
+function askText(number, threadId, version, part, note) {
+  return "I am asking you to act on comment #" + number + " (threadId " + threadId + ") on my page \"" + cutQuote(stored.title, 100) + "\" (artifactId " + artifactId + ", version " + version + "). " +
+    "It is on: \"" + cutQuote(part, 80) + "\". The note, cut to 300 characters if longer: \"" + cutQuote(note, 300) + "\". " +
+    "Read the thread with list_comments, do what the note asks, then always reply on the thread with add_comment: what you changed and in which version, or why you did not, or your question. " +
+    "Do not resolve or reopen the thread yourself; I will, unless I ask you to. Leave my other comments alone.";
+}
+const tellAgent = (text) => rpc("ui/message", { role: "user", content: [{ type: "text", text }] });
 
 // What the anchor says about a part, cut to fit the 2 KB an anchor may be (an emoji is 4 bytes): the quote, the snapshot and the
 // context shrink together, always on whole code points, until it fits. A part with no text has no text layer.
@@ -399,6 +575,21 @@ function checked(result) {
   return body;
 }
 
+// Who wrote a comment, as the credential says it: the name of the connected app or key, and what kind it is. Not who typed it.
+const KINDS = { oauth: "Connected app", "key-secret": "Key", "account-key": "Key", "legacy-list": "Key", session: "Signed in" };
+function writer(comment) {
+  const who = document.createElement("div");
+  who.className = "who";
+  const kind = Object.hasOwn(KINDS, comment.via) ? KINDS[comment.via] : "Agent";
+  const name = document.createElement("span");
+  name.textContent = typeof comment.viaName === "string" && comment.viaName !== "" ? comment.viaName : kind;
+  const badge = document.createElement("span");
+  badge.className = "badge outline";
+  badge.textContent = kind;
+  who.append(name, badge);
+  return who;
+}
+
 function renderThreads() {
   const shown = threads.filter((t) => $("show-resolved").checked || !t.resolved);
   $("open-count").textContent = threads.filter((t) => !t.resolved).length + " open";
@@ -409,8 +600,21 @@ function renderThreads() {
     box.className = thread.resolved ? "thread resolved" : "thread";
     box.dataset.thread = String(thread.number);
     const head = document.createElement("div");
-    head.className = "who";
-    head.textContent = "#" + thread.number + (thread.resolved ? " (resolved)" : "") + " on version " + thread.version;
+    head.className = "thread-head";
+    const number = document.createElement("span");
+    number.className = "badge outline";
+    number.textContent = "#" + thread.number;
+    head.append(number);
+    if (thread.resolved) {
+      const done = document.createElement("span");
+      done.className = "badge";
+      done.textContent = "Resolved";
+      head.append(done);
+    }
+    const on = document.createElement("span");
+    on.className = "muted";
+    on.textContent = "on version " + thread.version;
+    head.append(on);
     box.append(head);
     const snap = document.createElement("div");
     snap.className = "snap";
@@ -420,40 +624,57 @@ function renderThreads() {
     recorded.textContent = "as recorded";
     box.append(recorded, snap);
     for (const comment of thread.comments) {
-      const who = document.createElement("div");
-      who.className = "who";
-      who.textContent = (comment.viaName || "A signed-in person") + " (" + comment.via + ")";
+      const item = document.createElement("div");
+      item.className = "comment";
       const note = document.createElement("p");
       note.className = "note";
       note.textContent = comment.body;
-      box.append(who, note);
+      item.append(writer(comment), note);
+      box.append(item);
     }
     const actions = document.createElement("div");
     actions.className = "actions";
-    const reply = document.createElement("button");
-    reply.type = "button";
-    reply.textContent = "Reply";
+    const reply = button("Reply", "outline sm");
     reply.addEventListener("click", () => openReply(box, thread, reply));
-    const toggle = document.createElement("button");
-    toggle.type = "button";
-    toggle.textContent = thread.resolved ? "Reopen" : "Resolve";
+    actions.append(reply);
+    // One press, one message; a resolved thread has no such button (reopen it first).
+    if (!thread.resolved) {
+      const ask = button("Ask the agent", "outline sm", "bot");
+      ask.addEventListener("click", () => askAbout(thread, ask));
+      actions.append(ask);
+    }
+    const toggle = thread.resolved ? button("Reopen", "outline sm", "undo-2") : button("Resolve", "ghost sm");
     toggle.addEventListener("click", () => resolveThread(thread, !thread.resolved));
-    actions.append(reply, toggle);
+    actions.append(toggle);
     box.append(actions);
     list.append(box);
   }
 }
 
-function openReply(box, thread, button) {
-  button.disabled = true;
+// "Ask the agent" on a thread: the same message as for a new comment, from the thread as the server stores it (its number, thread id,
+// version, the part's snapshot and the first note). The button is off from the press until the chat answers, so one press is one message.
+async function askAbout(thread, ask) {
+  if (!stored || ask.disabled || !Array.isArray(thread.comments) || thread.comments.length === 0) return;
+  ask.disabled = true;
+  const part = thread.anchor && typeof thread.anchor.snapshot === "string" ? thread.anchor.snapshot : "The whole page";
+  try {
+    await tellAgent(askText(thread.number, thread.threadId, thread.version, part, thread.comments[0].body));
+    say("Asked the agent to act on comment #" + thread.number + ".");
+  } catch (error) {
+    say("The chat did not take the message.", true);
+  } finally {
+    ask.disabled = false;
+  }
+}
+
+function openReply(box, thread, opener) {
+  opener.disabled = true;
   const form = document.createElement("div");
   form.className = "reply";
   const field = document.createElement("textarea");
   field.setAttribute("aria-label", "Your reply");
   field.maxLength = 4000;
-  const send = document.createElement("button");
-  send.type = "button";
-  send.textContent = "Send reply";
+  const send = button("Send reply", "");
   send.addEventListener("click", async () => {
     if (field.value.trim() === "") return;
     send.disabled = true;
@@ -462,11 +683,16 @@ function openReply(box, thread, button) {
       say("Reply saved.");
       await loadComments();
     } catch (error) {
-      say(error.message);
+      say(error.message, true);
       send.disabled = false;
     }
   });
-  form.append(field, send);
+  const cancel = button("Cancel", "outline");
+  cancel.addEventListener("click", () => { form.remove(); opener.disabled = false; });
+  const row = document.createElement("div");
+  row.className = "actions";
+  row.append(send, cancel);
+  form.append(field, row);
   box.append(form);
 }
 
@@ -476,7 +702,7 @@ async function resolveThread(thread, resolved) {
     say(resolved ? "Resolved." : "Reopened.");
     await loadComments();
   } catch (error) {
-    say(error.message);
+    say(error.message, true);
   }
 }
 
@@ -518,18 +744,18 @@ $("save").addEventListener("click", async () => {
   const args = { artifactId, text: $("note").value, version: stored.version };
   if (picked.anchor) args.anchor = picked.anchor;
   const tell = $("tell").checked;
+  const part = picked.anchor ? picked.anchor.snapshot : "The whole page";
   try {
     const added = await writeComment(args);
     endPick();
     say("Saved as comment #" + added.number + ".");
     // The one message to the agent, as the person's own: only when the box is ticked and the comment is saved.
     if (tell) {
-      const line = "I left comment #" + added.number + " on my page \"" + stored.title + "\" (artifactId " + artifactId + ", version " + stored.version + "). Please read it with list_comments and act on it.";
-      try { await rpc("ui/message", { role: "user", content: [{ type: "text", text: line }] }); } catch (error) { say("Saved as comment #" + added.number + ". The chat did not take the message."); }
+      try { await tellAgent(askText(added.number, added.threadId, stored.version, part, args.text)); } catch (error) { say("Saved as comment #" + added.number + ". The chat did not take the message.", true); }
     }
     await loadComments();
   } catch (error) {
-    say(error.message);
+    say(error.message, true);
   } finally {
     $("save").disabled = false;
   }
@@ -543,7 +769,8 @@ new ResizeObserver(() => notify("ui/notifications/size-changed", {
 })).observe(document.body);
 
 (async () => {
-  await rpc("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "speck-page-preview", version: "1.0.0" }, appCapabilities: {} });
+  const started = await rpc("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "speck-page-preview", version: "1.0.0" }, appCapabilities: {} });
+  applyHost(started && started.hostContext);
   notify("ui/notifications/initialized", {});
 })();
 </script>
