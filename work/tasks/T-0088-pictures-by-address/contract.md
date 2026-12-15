@@ -1,7 +1,7 @@
 ---
 id: T-0088
 title: Pictures by address, add_image takes imageUrl (R-0014 task 4)
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
