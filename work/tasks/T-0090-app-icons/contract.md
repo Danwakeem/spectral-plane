@@ -1,7 +1,7 @@
 ---
 id: T-0090
 title: The app's pages use one free icon set and the brands' own sign-in marks
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
