@@ -500,7 +500,7 @@ export interface ArtifactStore {
   }): Promise<"added" | "absorbed" | "refused">;
   /**
    * Removes the account's identity of this provider, in one statement that checks again at write time: another identity
-   * remains, it is not the house identity, and the account exists. Ends every session of the account but `keepFingerprint`.
+   * remains, it is not the house identity, and the account exists. Ends every session of the account but `keepFingerprint` (none kept when null).
    * Removing one that was added by address also switches matching off for good (and locks it off). Clears `accounts.github_id` with a
    * GitHub identity. "last" and "house" and "none" (no such identity) changed nothing.
    */
@@ -508,7 +508,7 @@ export interface ArtifactStore {
     accountId: string;
     provider: string;
     houseIdentity: { provider: string; subject: string } | null;
-    keepFingerprint: string;
+    keepFingerprint: string | null;
   }): Promise<"removed" | "last" | "house" | "none">;
   /**
    * Switches matching by address off (true) or on (false) for the account. An account that is locked (a way added by address

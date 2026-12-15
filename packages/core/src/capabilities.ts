@@ -1561,7 +1561,8 @@ function waysOf(listed: { ways: StoredWay[] }, via: string | null, now: Date) {
   // The ways added by address that bind this session: its own; or, when its way is unknown or gone, every one.
   const binding = viaWay === undefined ? listed.ways.filter(inWindow) : inWindow(viaWay) ? [viaWay] : [];
   const holdUntil = (way: StoredWay): string | null => {
-    const held = binding.filter((j) => way.createdAt < j.createdAt);
+    // Equal times hold too (only the joined way itself is left out), so a tie never releases the hold.
+    const held = binding.filter((j) => j.provider !== way.provider && way.createdAt <= j.createdAt);
     return held.length === 0 ? null : new Date(Math.max(...held.map((j) => Date.parse(j.createdAt))) + HOLD_MS).toISOString();
   };
   const sees = (notice: StoredWay) => notice.how === "email" && viaWay !== undefined && viaWay.createdAt < notice.createdAt;
@@ -1735,13 +1736,20 @@ export async function addWay(input: unknown, ctx: LinkContext): Promise<Result<A
   return { ok: true, value: { outcome: "absorbed", ...(continued ? { session: { accountId: plan.survivor, token: newToken, expires } } : {}) } };
 }
 
-export type RemovedWay = { outcome: "removed" | "last" | "house" | "none" | "held"; /** With "held": when it will be possible from this session. */ holdUntil?: string };
+export type RemovedWay = {
+  outcome: "removed" | "last" | "house" | "none" | "held";
+  /** With "held": when it will be possible from this session. */
+  holdUntil?: string;
+  /** With "removed": this session came in by the way it removed, so it ended too. */
+  signedOut?: true;
+};
 
 /**
  * Removes one way to sign in from the signed-in person's account, if another remains and it is not the house identity.
  * The account's other sessions end; the one that asked stays. Removing a way that was added because its address matched
  * switches that matching off for good; removing GitHub clears the account's GitHub number. A session that came in through a
  * way added by address cannot remove an older way for `JOINED_WAY_HOLD_DAYS` days after that way was added ("held").
+ * A session that removes the way it came in by ends too (`signedOut`): no session outlives the way it came in by (T-0094, B1).
  */
 export async function removeWay(input: unknown, ctx: Pick<PersonContext, "store" | "now" | "houseGithubId">): Promise<Result<RemovedWay>> {
   const session = await readFormSession({ token: field(input, "token"), csrf: field(input, "csrf") }, ctx);
@@ -1753,13 +1761,14 @@ export async function removeWay(input: unknown, ctx: Pick<PersonContext, "store"
   const holdUntil = target === undefined ? null : waysOf(listed, session.value.via, ctx.now).holdUntil(target);
   // The facts the hold rests on (when a way was added, and how) never change once written, so a check made here stands.
   if (holdUntil !== null) return { ok: true, value: { outcome: "held", holdUntil } };
+  const ownWay = session.value.via === provider;
   const outcome = await ctx.store.removeIdentity({
     accountId: session.value.accountId,
     provider,
     houseIdentity: houseOf(ctx.houseGithubId),
-    keepFingerprint: await sha256Hex(field(input, "token") as string),
+    keepFingerprint: ownWay ? null : await sha256Hex(field(input, "token") as string),
   });
-  return { ok: true, value: { outcome } };
+  return { ok: true, value: outcome === "removed" && ownWay ? { outcome, signedOut: true } : { outcome } };
 }
 
 /**

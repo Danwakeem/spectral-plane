@@ -105,7 +105,7 @@ export const redirect = (to: string, cookies: string[] = [], status = 303) => re
 export const cookie = (name: string, value: string, seconds: number, sameSite: "Strict" | "Lax") =>
   `${name}=${value}; Max-Age=${seconds}; Path=/; Secure; HttpOnly; SameSite=${sameSite}`;
 export const sessionCookie = (token: string) => cookie(SESSION, token, SESSION_SECONDS, "Strict");
-const noSession = () => cookie(SESSION, "", 0, "Strict");
+export const noSession = () => cookie(SESSION, "", 0, "Strict");
 export const stateCookie = (state: string) => cookie(STATE, state, STATE_SECONDS, "Lax");
 export const noState = () => cookie(STATE, "", 0, "Lax");
 // Strict: the answer is a form post from our own page, which sends it; no other site's request does.
@@ -140,6 +140,7 @@ export const randomHex = () => Array.from(crypto.getRandomValues(new Uint8Array(
 
 const SIGN_IN_NOTES: Record<string, string> = {
   failed: "Sign-in did not complete. Nothing was changed. Please try again.",
+  "way-removed": "You removed the way you signed in by, so this browser was signed out too. Sign in again with a way you still have.",
   suspended: "This account is suspended, so it cannot sign in.",
   unreachable: "GitHub did not answer. Please try again in a moment.",
   "unreachable-google": "Google did not answer. Please try again in a moment.",
@@ -526,7 +527,7 @@ async function joinAnswer(request: Request, env: Env): Promise<Response> {
     const code = answered.error.code;
     if (code === "invalid_request") return refusedPage();
     const gone = code === "conflict" ? "That account has changed since you were asked, so nothing was joined or made." : "This question has expired, or was already answered, or was not asked in this browser. Nothing was joined or made.";
-    return html("This question is closed", `<h1>This question is closed</h1>\n${alert("error", esc(gone))}\n<p><a class="button" href="/">Sign in again</a></p>`, 400);
+    return html("This question is closed", `<h1>This question is closed</h1>\n${alert("error", esc(gone))}\n<p><a class="button" href="/">Sign in again</a></p>`, 400, [noJoin()]);
   }
   return await signedInPage(request, env, answered.value, [noJoin()]);
 }
@@ -709,12 +710,14 @@ async function decide(request: Request, env: Env): Promise<Response> {
         : authorizeError("This account cannot allow an agent.", 403, cookies);
     }
     const details = await api.describeConsent(approved.request);
+    const clientName = details.clientName.trim().slice(0, AGENT_NAME_MAX);
     const { redirectTo } = await api.completeAuthorization({
       request: approved.request,
       userId: session.value.accountId,
-      metadata: { clientName: details.clientName.trim().slice(0, AGENT_NAME_MAX) },
+      metadata: { clientName },
       scope: approved.request.scope,
-      props: {},
+      // The allowed agent's name travels with the grant (a later task reads it); an agent with no name leaves it empty.
+      props: clientName === "" ? {} : { clientName },
       // A reconnect replaces this account's earlier grants of this client (review correction 6), as the rule decided.
       revokeExistingGrants: true,
     });

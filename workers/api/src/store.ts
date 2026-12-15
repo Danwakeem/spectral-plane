@@ -548,7 +548,7 @@ export function artifactStore(env: Env): ArtifactStore {
              AND EXISTS (SELECT 1 FROM identities WHERE account_id = ?1 AND provider = ?2 AND added_how = 'email') AND ${removable}`,
         ).bind(c.accountId, c.provider, ...house),
         env.DB.prepare(`UPDATE accounts SET github_id = NULL, github_login = NULL WHERE id = ?1 AND ?2 = 'github' AND ${removable}`).bind(c.accountId, c.provider, ...house),
-        env.DB.prepare(`DELETE FROM sessions WHERE account_id = ?1 AND fingerprint <> ?5 AND ${removable}`).bind(c.accountId, c.provider, ...house, c.keepFingerprint),
+        env.DB.prepare(`DELETE FROM sessions WHERE account_id = ?1 AND (?5 IS NULL OR fingerprint <> ?5) AND ${removable}`).bind(c.accountId, c.provider, ...house, c.keepFingerprint),
         env.DB.prepare(`DELETE FROM identities WHERE account_id = ?1 AND provider = ?2 AND ${removable}`).bind(c.accountId, c.provider, ...house),
       ]);
       if (results[3]!.meta.changes === 1) return "removed";

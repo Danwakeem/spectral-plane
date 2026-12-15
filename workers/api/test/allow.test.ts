@@ -6,7 +6,7 @@ import { readSession, signIn } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { resetFlags } from "../src/flags";
-import { agentGrants } from "../src/oauth";
+import { agentGrants, authorizationServer } from "../src/oauth";
 import { artifactStore } from "../src/store";
 import { env as baseEnv, headers, migrate } from "./helpers";
 
@@ -240,9 +240,24 @@ describe("an Allow cannot be forged, replayed or made for another person", () =>
     const page = await allowPage(p, id);
     const form = new URLSearchParams({ csrf: p.csrf, handle: page.handle, decision: "approve", client_id: client("Other"), redirect_uri: "https://evil.example/cb", scope: "x" });
     const done = await app("/authorize", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: APP }, body: form.toString(), cookies: page.cookies });
-    expect(new URL(refreshTarget(await done.text())!).origin).toBe("http://127.0.0.1:8123");
+    const target = new URL(refreshTarget(await done.text())!);
+    expect(target.origin).toBe("http://127.0.0.1:8123");
     const [grant] = await grantsOf(p.accountId);
     expect(grant).toMatchObject({ clientId: id, metadata: { clientName: "Stored" } });
+    // The grant's props carry the allowed agent's name too (nothing reads it yet): seen in the props of the token it issues.
+    const code = target.searchParams.get("code")!;
+    const exchanged = await worker.fetch(
+      new Request(`${APP}/oauth/token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: LOOPBACK, client_id: id, code_verifier: "v".repeat(43), resource: RESOURCE }).toString(),
+      }) as never,
+      baseEnv,
+    );
+    expect(exchanged.status).toBe(200);
+    const { access_token } = (await exchanged.json()) as { access_token: string };
+    const unwrapped = await authorizationServer(baseEnv).getOAuthApi(baseEnv).unwrapToken(access_token);
+    expect(unwrapped?.grant.props).toEqual({ clientName: "Stored" });
   });
 
   it("makes no grant for a suspended account", async () => {

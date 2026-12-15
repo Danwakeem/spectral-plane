@@ -400,6 +400,9 @@ describe("the pending answer grants nothing and belongs to one browser (threat m
     // And later: nothing more.
     const replay = await answerWith(new Map([["__Host-join", copy.get("__Host-join") ?? "0".repeat(64)]]), csrf, "no");
     expect(signedIn(replay)).toBe(false);
+    // The closed page also clears the question's cookie.
+    expect(replay.status).toBe(400);
+    expect(replay.headers.getSetCookie().some((c) => /^__Host-join=;.*Max-Age=0/.test(c))).toBe(true);
     await nothingChanged(after);
   });
 
@@ -527,6 +530,16 @@ const NOTICE = /Google was added to this account on \d{1,2} [A-Z][a-z]+ because 
 const DISMISS = 'action="/account/dismiss"';
 const removeFrom = async (jar: Jar, provider: string) => postForm("/account/remove", jar, { csrf: await csrfOf(jar), provider });
 const where = (r: Response) => r.headers.get("location");
+/** Account -> Add Google by hand, through the stand-in: the form post, then the provider's redirect back (with the one-hop page's own refresh). */
+async function addGoogle(jar: Jar, who: Who, csrf?: string) {
+  const started = await postForm("/account/add/google", jar, { csrf: csrf ?? (await csrfOf(jar)) });
+  const refresh = /http-equiv="refresh" content="0;url=([^"]+)"/.exec(await started.clone().text());
+  if (refresh === null) return started; // refused: no page that sends the browser to the provider
+  const to = new URL(refresh[1]!.replaceAll("&amp;", "&"));
+  const code = `4/0AeanS0${++counter}-aBcDeFgHiJkLmNoPqRs_tUvWxYz`;
+  google.set(code, { claims: goodClaims(who, to.searchParams.get("nonce")!) });
+  return app(`/auth/google/callback?code=${encodeURIComponent(code)}&state=${to.searchParams.get("state")}&_hop=1`, jar);
+}
 
 describe("a joined way cannot quietly take the account from its owner (N1)", () => {
   beforeEach(() => flags.add("sign-in-email-join"));
@@ -590,6 +603,49 @@ describe("a joined way cannot quietly take the account from its owner (N1)", () 
     expect(where(await removeFrom(ownerJar, "google"))).toBe("/account?done=removed&p=google");
     expect((await identities()).map((i: any) => i.provider)).toEqual(["github"]);
     expect(await rows("SELECT email_join_off AS off, email_join_locked AS locked FROM accounts")).toEqual([{ off: 1, locked: 1 }]);
+  });
+
+  it("B1: a session does not survive removing the way it came in by, and the page says so", async () => {
+    const { ownerJar, googleJar } = await both();
+    const second: Jar = new Map(); // a second browser that came in by the joined way (the identity exists now: no question)
+    expect(signedIn(await withGoogle(second, WHO))).toBe(true);
+    const r = await removeFrom(googleJar, "google");
+    expect(where(r)).toBe("/?signin=way-removed");
+    expect(r.headers.getSetCookie().some((c) => /^__Host-session=;.*Max-Age=0/.test(c))).toBe(true);
+    // Neither that browser, the other joined one, nor any other session of Google's is left; the owner's own is.
+    expect((await app("/pages", second)).status).toBe(303);
+    // Removing a way ends the account's other sessions as before, so no session is left at all.
+    expect(await count("sessions")).toBe(0);
+    expect((await app("/pages", ownerJar)).status).toBe(303);
+    expect(await (await app("/?signin=way-removed")).text()).toContain("signed out too");
+    // Signing in by that Google identity again asks nothing and makes its own account: matching is locked.
+    const again = await withGoogle(new Map(), WHO);
+    expect(await questionOf(again)).toBeNull();
+    expect(await accountOf("google", "g-1")).not.toBe(await accountOf("github", "5001"));
+  });
+
+  it("B1: join, remove github (held), remove google, add google, remove github cannot end with the owner's way removed inside the window", async () => {
+    const { ownerJar, googleJar } = await both();
+    expect(where(await removeFrom(googleJar, "github"))).toBe("/account?done=held&p=github");
+    const kept = new Map(googleJar); // the browser keeps its cookie, whatever the response said
+    const csrf = await csrfOf(googleJar);
+    expect(where(await removeFrom(googleJar, "google"))).toBe("/?signin=way-removed");
+    // The session ended with its way: it cannot go on to add the identity back by hand.
+    const added = await addGoogle(kept, WHO, csrf);
+    expect(added.status).not.toBe(200);
+    expect(await identities()).toEqual(expect.arrayContaining([expect.objectContaining({ provider: "github", subject: "5001" })]));
+    const ownerAccount = await accountOf("github", "5001");
+    expect((await identities()).some((i: any) => i.provider === "google" && i.accountId === ownerAccount)).toBe(false);
+    expect((await app("/account", kept)).status).toBe(303);
+    expect((await identities()).map((i: any) => i.provider)).toEqual(["github"]);
+    void ownerJar;
+  });
+
+  it("S1: equal times hold: a way made in the same instant as the joined way is not released from the hold", async () => {
+    const { googleJar } = await both();
+    const at = new Date().toISOString();
+    await env.DB.prepare("UPDATE identities SET created_at = ?").bind(at).run();
+    expect(where(await removeFrom(googleJar, "github"))).toBe("/account?done=held&p=github");
   });
 
   it("treats a session made by the code before this (no recorded way) as of unknown origin: no notice, no dismissal, no removal inside the window", async () => {

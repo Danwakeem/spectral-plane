@@ -34,6 +34,7 @@ import {
   hopPage,
   html,
   nonceOf,
+  noSession,
   noState,
   personContext,
   randomHex,
@@ -285,6 +286,8 @@ export async function removeRequest(request: Request, env: Env): Promise<Respons
   const provider = form.get("provider");
   const removed = await removeWay({ token, csrf: form.get("csrf"), provider }, personContext(env));
   if (!removed.ok) return removed.error.code === "unauthorized" ? refusedPage() : actionFailed("none");
+  // The session came in by the way it removed, so it ended: say so on the page it lands on.
+  if (removed.value.signedOut) return redirect("/?signin=way-removed", [noSession()]);
   return redirect(`/account?done=${removed.value.outcome}${labelOf(provider) !== null ? `&p=${provider}` : ""}`);
 }
 
