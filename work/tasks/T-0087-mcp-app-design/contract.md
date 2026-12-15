@@ -1,7 +1,7 @@
 ---
 id: T-0087
 title: Design, a page you can see, comment on and edit inside the chat (MCP Apps)
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: architect
 reviewer: reviewer

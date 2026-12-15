@@ -1,0 +1,9 @@
+// T-0087 prototype: a scratch Worker for `wrangler dev` (local workerd) only. Never deployed: it has
+// no account, no route and no binding, and run.mjs starts it with --local.
+{
+  "name": "t-0087-prototype",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "rules": [{ "type": "Text", "globs": ["**/*.html"], "fallthrough": false }]
+}
