@@ -2,7 +2,7 @@
 task: T-0107
 reviewer: reviewer
 model: claude-opus-5-5
-reviewed_head: bdeb5d2b030c0e1bceaa3c1bcd7f1154ba1f0ba3
+reviewed_head: a7074b175d7878f028b17e5fa70e9b67c6d3ae82
 verdict: pass-with-notes
 ---
 
@@ -132,3 +132,14 @@ CI on the pull request failed only in `workers/api/smoke-test/smoke.test.mjs`: i
 - `npx vitest run --project smoke -t "fails when the API never serves the deployed version"` (the hook plus one short test): 1 passed, 172 skipped, about 9.4 s on this machine. So the hook alone is close to 10 s here, and a slower CI runner going over it is expected. It does not hang: it finishes well under the new 120 s limit.
 
 Verdict on the delta: **pass.** It is a sound fix for a setup that is legitimately slower, and it does not weaken the test. The overall verdict stays **pass-with-notes**. Suggestion (not blocking): if the hook keeps growing, start the seven sets in parallel with `Promise.all`.
+
+## Round 3 (CI fix, hook timeout in the project config)
+CI failed again on the same class of problem in another file: `workers/view/test/state.test.mjs:25`, its `beforeAll` hit the default 10 s hook timeout (1825 tests passed, nothing else failed). That hook starts four sets of local Workers, which since this task load the app's assets. HEAD a7074b1 moves the fix from one hook to the project config.
+
+- `git diff 7c495c8 HEAD --stat`: only `vitest.config.ts` (+4 −2) and the two task files. `git diff --quiet 7c495c8 HEAD -- workers/`: no difference, so `smoke.test.mjs` is byte-identical to 7c495c8 (the round 2 per-hook timeout is gone).
+- The code change adds `hookTimeout: 120_000` to the `smoke` and `view` projects, with a two-line comment saying why. `testTimeout`, includes, tests and assertions are unchanged, and nothing is skipped.
+- The setting takes effect in both projects. View: I put a 15 s wait at the end of the `beforeAll` in `state.test.mjs` and ran `npx vitest run --project view workers/view/test/state.test.mjs`: 19 passed, 20.4 s. Smoke: a temporary file `workers/api/smoke-test/zz-hook.test.mjs` with a 15 s `beforeAll` and one test, run with `--project smoke`: 1 passed, 15.3 s. Both would fail at the default 10 s. I restored `state.test.mjs` from a copy and deleted the temporary file; `git status` then showed nothing.
+- `npx vitest run --project view`: 14 files, 416 passed, 21.2 s. `npx vitest run --project smoke`: 1 file, 173 passed, 171.9 s.
+- It does not hide a hang. These hooks finish in seconds alone (round 2 measured the smoke hook at about 9 s with one test); they only pass 10 s when CI runs the suites side by side. A real hang still fails, at 120 s, with the same `HookTimeoutError`. A project-level setting also covers the other view files whose hooks start Workers, which a per-hook fix would miss one by one.
+
+Verdict on the delta: **pass.** The overall verdict stays **pass-with-notes**.
