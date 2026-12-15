@@ -33,7 +33,8 @@ beforeAll(async () => {
   workersChat = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => false, () => false, () => true), production: true });
   workersComments = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => false, () => false, () => false, () => true), production: true });
   workersProfiles = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => false, () => false, () => true, () => true, () => true), production: true });
-});
+  // Seven sets of Workers, each with the app's assets: more than the default 10 s on a busy CI runner.
+}, 120_000);
 afterAll(() => Promise.all([workers?.dispose(), workersOn?.dispose(), workersShrink?.dispose(), workersFetch?.dispose(), workersChat?.dispose(), workersComments?.dispose(), workersProfiles?.dispose()]));
 
 /** The far host the smoke fetches from, as the Workers' only network sees it: a small JPEG, or what a test makes of it. */
