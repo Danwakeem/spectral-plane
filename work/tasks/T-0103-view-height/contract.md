@@ -1,7 +1,7 @@
 ---
 id: T-0103
 title: The chat view shrinks when its content does, and the page gets more room
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
