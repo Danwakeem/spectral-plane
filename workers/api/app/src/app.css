@@ -99,6 +99,10 @@
   body { @apply bg-background text-foreground; }
 }
 
+/* The pointer cursor on everything a person can press (founder, 2026-12-15). Outside any layer, so it wins over the cursor-default in the shadcn files. */
+button:not(:disabled), a[href], summary, label[for],
+[role="button"]:not([aria-disabled="true"]), [role="tab"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], [role="switch"], [role="checkbox"] { cursor: pointer; }
+
 .font-pixel { font-family: var(--font-pixel); }
 /* Titles are OpenMono: the page heading, card titles, and the titles of dialogs, sheets and menus. Set here so the shadcn files stay as the CLI wrote them. */
 .font-heading,

@@ -185,8 +185,13 @@ describe("the Pages screen", () => {
     const opened = [];
     const record = (p) => opened.push(p);
     context.on("page", record);
+    // Everything a person can press shows the pointer: the card's link, the menu button, and a menu item.
+    const cursorOf = (locator) => locator.evaluate((el) => getComputedStyle(el).cursor);
+    expect(await cursorOf(card("Back garden plan").getByRole("link"))).toBe("pointer");
+    expect(await cursorOf(card("Back garden plan").getByRole("button", { name: "Actions for Back garden plan" }))).toBe("pointer");
     await card("Back garden plan").getByRole("button", { name: "Actions for Back garden plan" }).click();
     await see(page.getByRole("menuitem", { name: "Archive" }));
+    expect(await cursorOf(page.getByRole("menuitem", { name: "Archive" }))).toBe("pointer");
     await shot("card-menu");
     await page.keyboard.press("Escape");
     await count(page.getByRole("menuitem", { name: "Archive" }), 0);
