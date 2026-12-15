@@ -14,6 +14,8 @@
 # SMOKE_EXPECT_IMAGE_SHRINK=1: the photo step fails, instead of saying "not checked", if nothing made the photo small.
 # SMOKE_EXPECT_IMAGE_FETCH=1: the step that adds a picture by its address fails, instead of saying "not checked" or
 # "not judged", if fetching by address is off or the far side did not give the picture.
+# SMOKE_EXPECT_CHAT_PREVIEW=1: the steps that show a page in the chat fail, instead of saying "not checked", if
+# `spectral-chat-preview` is off.
 set -u
 
 # Set while an update step is past its first attempt, so that a failure names it.
@@ -753,6 +755,107 @@ else
   check "revise: history" '.version == 3 and (.versions | map(.version)) == [3, 2, 1]'
 fi
 
+# --- showing a page in the chat (T-0092, R-0015 §8 task 1) ---
+# Behind the flag spectral-chat-preview, like the other flagged steps: while it is off both tools and the route say
+# "switched off", and what needs them is not checked. Which tools an interface may call, and the interface itself,
+# do not depend on the flag and are always judged. This block runs before the take-down steps below, which check that
+# a taken-down page is not shown, and that a page put back is.
+chat_off='{"error":{"code":"not_found","message":"showing pages in the chat is switched off right now"}}'
+chat_gone='{"error":{"code":"not_found","message":"no such artifact"}}'
+chat_uri=ui://speck/page-preview-1
+# The viewer's policy as the interface puts it in the page's frame: smoke's own copy, less `sandbox` and `frame-ancestors`.
+chat_policy=${security_headers[0]#content-security-policy: sandbox allow-scripts; }
+chat_policy=${chat_policy/"frame-ancestors 'none'; "/}
+printf '%s' "$chat_policy" >"$tmp/want-policy"
+
+request "chat preview: tools" yes /mcp "${mcp[@]}" --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+mcp_body
+want "chat preview: tools" 200
+check "chat preview: tools: show_page names the interface, preview_page is for the interface only, every other tool for the model alone" \
+  ".result.tools | (map(select(.name == \"show_page\")) | length == 1 and .[0]._meta.ui == {resourceUri: \"$chat_uri\", visibility: [\"model\", \"app\"]}) and
+   (map(select(.name == \"preview_page\")) | length == 1 and .[0]._meta.ui == {visibility: [\"app\"]}) and
+   (map(select(.name != \"show_page\" and .name != \"preview_page\")) | length > 1 and all(._meta.ui == {visibility: [\"model\"]}))" "$tmp/mcp"
+request "chat preview: interface" yes /mcp "${mcp[@]}" --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/read\",\"params\":{\"uri\":\"$chat_uri\"}}"
+mcp_body
+want "chat preview: interface" 200
+check "chat preview: interface: text/html;profile=mcp-app, asking for the viewer's origin and nothing else, framing with allow-scripts only" \
+  ".result.contents | length == 1 and .[0].uri == \"$chat_uri\" and .[0].mimeType == \"text/html;profile=mcp-app\" and
+   .[0]._meta == {ui: {csp: {resourceDomains: [\"$view_origin\"], baseUriDomains: [\"$view_origin\"]}, prefersBorder: true}} and
+   (.[0].text | contains(\"sandbox=\\\"allow-scripts\\\"\") and contains(\"const BASE = \\\"$view_origin/\\\";\") and (contains(\"allow-same-origin\") | not))" "$tmp/mcp"
+
+# chat_show: show_page over MCP for this run's page. Sets $off if the flag says it is off.
+chat_show() {
+  request "$1" yes /mcp "${mcp[@]}" --data "$(mcp_call show_page "{\"artifactId\":\"$mcp_id\"}")"
+  mcp_body
+  want "$1" 200
+  off=no
+  ! jq -e --argjson refusal "$chat_off" '.result.isError == true and .result.structuredContent == $refusal' "$tmp/mcp" >/dev/null 2>&1 || off=yes
+}
+revise chat_show "chat preview: show_page"
+if [ "$off" = yes ]; then
+  attempt_note=''
+  [ "${SMOKE_EXPECT_CHAT_PREVIEW-}" != 1 ] || die "chat preview: showing pages in the chat is off, and it is expected on"
+  # Off: both adapters say so, in the same words.
+  request "chat preview: preview_page, off" yes /mcp "${mcp[@]}" --data "$(mcp_call preview_page "{\"artifactId\":\"$mcp_id\"}")"
+  mcp_body
+  want "chat preview: preview_page, off" 200
+  check "chat preview: preview_page, off: switched off" ".result.isError == true and .result.structuredContent == $chat_off" "$tmp/mcp"
+  request "chat preview: route, off" yes "/v1/artifacts/$mcp_id/preview"
+  want "chat preview: route, off" 404
+  check "chat preview: route, off: switched off" ". == $chat_off"
+  chat=off
+  echo "smoke: chat preview: OFF, not checked"
+else
+  chat=on
+  check "chat preview: show_page: the page's id, title, version and that it is live, and no html and no link" \
+    "$mcp_result | . == {artifactId: \"$mcp_id\", title: \"[e2e] smoke mcp\", version: 1, live: true} and (tostring | contains(\"/a/\") | not)" "$tmp/mcp"
+  grep -q "$nonce" "$tmp/mcp" && die "chat preview: show_page: the answer holds the page's html"
+  # chat_preview LABEL ID: preview_page over MCP and over HTTP for page ID: the answers are left in $tmp/mcp and $tmp/body.
+  chat_preview() {
+    request "$1 over MCP" yes /mcp "${mcp[@]}" --data "$(mcp_call preview_page "{\"artifactId\":\"$2\"}")"
+    mcp_body
+    want "$1 over MCP" 200
+  }
+  chat_preview "chat preview: preview_page" "$mcp_id"
+  check "chat preview: preview_page: the page's html, its version, the viewer's policy, and a short text" \
+    "$mcp_result | .artifactId == \"$mcp_id\" and .version == 1 and (keys == [\"artifactId\", \"html\", \"policy\", \"title\", \"version\"]) and (.html | contains(\"$nonce\"))" "$tmp/mcp"
+  jq -j "$mcp_result | .html" "$tmp/mcp" | cmp -s - "$tmp/want-mcp" || die "chat preview: preview_page: html differs from the published bytes"
+  jq -j "$mcp_result | .policy" "$tmp/mcp" | cmp -s - "$tmp/want-policy" || die "chat preview: preview_page: the policy is not the viewer's, less sandbox and frame-ancestors"
+  check "chat preview: preview_page: the text of the answer does not hold the html" '.result.content | length == 1 and (.[0].text | length < 100)' "$tmp/mcp"
+  request "chat preview: route" yes "/v1/artifacts/$mcp_id/preview"
+  want "chat preview: route" 200
+  check "chat preview: route: the same answer as the tool" ".artifactId == \"$mcp_id\" and .version == 1 and (.html | contains(\"$nonce\"))"
+  jq -j .html "$tmp/body" | cmp -s - "$tmp/want-mcp" || die "chat preview: route: html differs from the published bytes"
+  jq -j .policy "$tmp/body" | cmp -s - "$tmp/want-policy" || die "chat preview: route: the policy differs"
+  echo "smoke: ok: chat preview: html and policy are the same over HTTP and MCP"
+  request "chat preview: a page that never was" yes "/v1/artifacts/0194f1a2-0000-7000-8000-000000000000/preview"
+  want "chat preview: a page that never was" 404
+  check "chat preview: a page that never was: no such artifact" ". == $chat_gone"
+  cp "$tmp/body" "$tmp/unknown-preview"
+  request "chat preview: without a key" no "/v1/artifacts/$mcp_id/preview"
+  want "chat preview: without a key" 401
+
+  # The size: a page of 1 MiB, the most there is, previews inside the plan's CPU time (R-0015 §8, §9).
+  big_overhead=$(printf '<!doctype html>%s<p></p>' "$share" | wc -c)
+  { printf '<!doctype html>%s<p>' "$share"; head -c $((1048576 - big_overhead)) /dev/zero | tr '\0' x; printf '</p>'; } >"$tmp/big-html"
+  [ "$(wc -c <"$tmp/big-html")" -eq 1048576 ] || die "chat preview: size: the page is not 1 MiB"
+  jq -n --rawfile html "$tmp/big-html" '{title: "[e2e] smoke big", html: $html}' >"$tmp/big-request" || die "chat preview: size: no JSON"
+  request "chat preview: size: publish" yes /v1/artifacts "${json[@]}" -X POST --data-binary "@$tmp/big-request"
+  want "chat preview: size: publish" 201
+  big_id=$(jq -r .artifactId "$tmp/body")
+  [[ $big_id =~ ^[0-9a-f-]{36}$ ]] || die "chat preview: size: unexpected response body"
+  chat_preview "chat preview: size: preview_page" "$big_id"
+  jq -j "$mcp_result | .html" "$tmp/mcp" | cmp -s - "$tmp/big-html" || die "chat preview: size: preview_page: html differs from the published bytes"
+  echo "smoke: ok: chat preview: size: 1 MiB over MCP in $elapsed s (not judged)"
+  request "chat preview: size: route" yes "/v1/artifacts/$big_id/preview"
+  want "chat preview: size: route" 200
+  jq -j .html "$tmp/body" | cmp -s - "$tmp/big-html" || die "chat preview: size: route: html differs from the published bytes"
+  echo "smoke: ok: chat preview: size: 1 MiB over HTTP in $elapsed s (not judged)"
+  # Not left published.
+  request "chat preview: size: take-down" yes "/v1/artifacts/$big_id/take-down" "${json[@]}" -X POST --data '{}'
+  want "chat preview: size: take-down" 201
+fi
+
 # --- taking a page down and putting it back (R-0005 Task D) ---
 # Never behind a flag, so every step must pass, whatever PostHog does. Only the page
 # this run published over MCP is changed: the revisions above changed the other one.
@@ -776,12 +879,28 @@ view_headers "take-down: view the link"
 header_is "take-down: view the link" "content-type: text/plain; charset=utf-8"
 cmp -s "$tmp/body" "$tmp/unknown-body" || die "take-down: view the link: the answer differs from an unknown link's"
 echo "smoke: ok: take-down: view the link: 404 as an unknown link, header set"
+if [ "$chat" = on ]; then
+  # A taken-down page is not shown in the chat either: the answer of a page that never was.
+  request "take-down: chat preview over HTTP" yes "/v1/artifacts/$mcp_id/preview"
+  want "take-down: chat preview over HTTP" 404
+  cmp -s "$tmp/body" "$tmp/unknown-preview" || die "take-down: chat preview over HTTP: the answer differs from an unknown page's"
+  chat_preview "take-down: chat preview" "$mcp_id"
+  check "take-down: chat preview over MCP: no such artifact" ".result.isError == true and .result.structuredContent == $chat_gone" "$tmp/mcp"
+  chat_show "take-down: chat preview: show_page"
+  check "take-down: chat preview: show_page says the page is not live, still without html" "$mcp_result | . == {artifactId: \"$mcp_id\", title: \"[e2e] smoke mcp\", version: 1, live: false}" "$tmp/mcp"
+  echo "smoke: ok: take-down: chat preview: not shown, as a page that never was, over HTTP and MCP"
+fi
 
 request "put-back" yes "/v1/artifacts/$mcp_id/put-back" "${json[@]}" -X POST --data "{\"takedownId\":$takedown_id}"
 want "put-back" 200
 one "put-back" ".artifactId == \"$mcp_id\" and .takedownId == $takedown_id and keys == [\"artifactId\", \"takedownId\"]"
 view_request "take-down: view after put-back" "$mcp_path"
 judge_artifact "take-down: view after put-back" "$tmp/want-mcp"
+if [ "$chat" = on ]; then
+  chat_preview "take-down: chat preview after put-back" "$mcp_id"
+  jq -j "$mcp_result | .html" "$tmp/mcp" | cmp -s - "$tmp/want-mcp" || die "take-down: chat preview after put-back: html differs from the published bytes"
+  echo "smoke: ok: take-down: chat preview after put-back: shown again, published bytes"
+fi
 
 # --- preview images (R-0005 §7, Task E) ---
 # Added to the page the take-down checks proved to be this run's own (it holds the
