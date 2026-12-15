@@ -208,7 +208,7 @@ describe("signing in with Google", () => {
     flags = new Set(["sign-in-google"]);
     resetFlags();
     home = await (await app("/")).text();
-    expect(home).toContain('<a class="button" href="/auth/google">');
+    expect(home).toContain('<a class="button outline" href="/auth/google">');
     expect(home).toContain("Continue with Google");
     expect(home).toContain('href="/auth/github"');
   });

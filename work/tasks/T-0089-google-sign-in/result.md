@@ -91,3 +91,6 @@ The same steps are in `infra/MANUAL.md`.
 ## Proposals
 - Executive: add `GOOGLE_CLIENT_ID` to `wrangler.jsonc` once the founder has it, and create the two flags with `scripts/agent-flags`.
 - Reviewer or founder: compare the inline "G" with Google's downloaded logo before the flag goes on.
+
+## After merging main
+Merged origin/main (c5cf862, T-0086) with no textual conflicts; `app.ts` merged cleanly and main's `stack.mjs` (55 s `ready()`) is untouched. Per `workers/api/DESIGN.md` ("Which button": the solid default is the one thing the page is for), GitHub stays the solid default and the Google button is `a.button outline` (a second choice), with the inline "G" SVG (no `style=`, `<style>` or script; `app-design.test.ts` passes). The test expectation in `google-sign-in.test.ts` changed to the new class. Screenshots (light, 1280 and 390 wide, 2x, flag on): `screenshots/home-both-buttons-light-desktop.png` and `-phone.png`; both buttons are stacked, equal height, readable. Results: workers 27 files, 847 passed; smoke 114 passed; browser 16 files, 133 passed; tsc, deploy-guard, shellcheck, work-check clean.
