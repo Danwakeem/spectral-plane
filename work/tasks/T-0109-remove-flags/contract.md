@@ -1,7 +1,7 @@
 ---
 id: T-0109
 title: Take feature flags out of the product
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
