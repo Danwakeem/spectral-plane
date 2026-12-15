@@ -1,5 +1,6 @@
 import { same, type AgentPrincipal, type KeyPath } from "./auth";
 import { newLinkId, sha256Hex, uuidv7 } from "./ids";
+import { previewSlotOf } from "./preview-slot";
 import { shareMetadataRefusal } from "./share-metadata";
 import { ownImageId } from "./own-image";
 import { LOOK_LINK } from "./look";
@@ -336,6 +337,7 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
     sha256: await sha256Hex(bytes),
     linkHash: await sha256Hex(linkId),
     linkId,
+    previewSlot: await previewSlotOf(bytes),
   }, guard ?? undefined);
   if (refused) return limitRefusal(refused, ctx.store, guard!.owner);
   return { ok: true, value: { artifactId, version: 1, viewUrl: new URL(`/a/${linkId}`, ctx.viewBase).href } };
@@ -678,6 +680,8 @@ export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promis
     // The file first, so that no row ever points at nothing. A restore shares its source's file.
     const written = source ? null : await ctx.store.putFile(artifactId, base + 1, checked!.value);
     const key = written ?? source!.key;
+    // Decided from the bytes the version will be served from: a restore decides it again from its source's file.
+    const previewSlot = await previewSlotOf(checked ? checked.value : ((await ctx.store.readFile(source!.key)) ?? new Uint8Array()));
     // A definite refusal leaves nothing behind: the file this request wrote is removed again (the store removes
     // none that a row names). If addVersion throws, whether its rows were written is not known, so the file stays.
     const removeOwnFile = async () => {
@@ -697,6 +701,7 @@ export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promis
         title: newTitle,
         createdAt: ctx.now.toISOString(),
         createdBy: ctx.principal.label,
+        previewSlot,
       },
       guard ?? undefined,
     );
@@ -1501,6 +1506,35 @@ export async function viewArtifact(input: unknown, ctx: Pick<Context, "store">):
   const html =
     typeof linkId === "string" && LINK_ID.test(linkId) ? await ctx.store.readLinked(await sha256Hex(linkId)) : null;
   return html ? { ok: true, value: { html } } : fail("not_found", "no such link");
+}
+
+/** What the viewer needs of a live page (T-0112): its bytes, and what it may add for the link preview. */
+export interface ViewedPage {
+  html: Uint8Array;
+  version: number;
+  /** 0 nothing, 1 `og:image`, 2 `og:image` and `twitter:card`. Only the viewer's fixed string is ever added for it. */
+  previewSlot: 0 | 1 | 2;
+  /** Whether the version has a screenshot: the tags are added only if it has. */
+  hasScreenshot: boolean;
+}
+
+/** Reads the page a link points at, as `viewArtifact` does, with what the link preview needs. Same rule, same answer for an unknown link. */
+export async function viewPage(input: unknown, ctx: Pick<Context, "store">): Promise<Result<ViewedPage>> {
+  const linkId = field(input, "linkId");
+  const page =
+    typeof linkId === "string" && LINK_ID.test(linkId) ? await ctx.store.readLinkedPage(await sha256Hex(linkId)) : null;
+  return page ? { ok: true, value: page } : fail("not_found", NO_SUCH_LINK);
+}
+
+/**
+ * The screenshot of the page a link points at, for the link preview's picture (`/a/<linkId>/preview.jpg`). It answers exactly
+ * when `viewPage` does and the page's version has a screenshot; anything else is the unknown-link answer.
+ */
+export async function viewPreview(input: unknown, ctx: Pick<Context, "store">): Promise<Result<{ bytes: Uint8Array }>> {
+  const linkId = field(input, "linkId");
+  const bytes =
+    typeof linkId === "string" && LINK_ID.test(linkId) ? await ctx.store.readLinkedScreenshot(await sha256Hex(linkId)) : null;
+  return bytes ? { ok: true, value: { bytes } } : fail("not_found", NO_SUCH_LINK);
 }
 
 // Accounts and personal keys (R-0010 §6.1, T-0061). Only the key labelled `founder` may use them. Everyone

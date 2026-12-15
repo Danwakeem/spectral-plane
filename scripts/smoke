@@ -533,6 +533,42 @@ if grep -q 'smoke' "$tmp/body"; then die "view unknown link: body carries artifa
 cp "$tmp/body" "$tmp/unknown-body"
 echo "smoke: ok: view unknown link: 404, header set"
 
+# The link preview (T-0112, R-0018 §8, §12.4). Pages of the e2e key get no screenshot, so what is proved here is the path with
+# none: the page above (checked byte for byte) carries nothing added, and the address of its screenshot answers as an unknown
+# link, byte for byte. The tags and the picture themselves are proved by the viewer's tests (workers/view/test/preview.test.mjs).
+view_request "preview: a page with no screenshot" "$http_path/preview.jpg"
+want "preview: a page with no screenshot" 404
+view_headers "preview: a page with no screenshot"
+header_is "preview: a page with no screenshot" "content-type: text/plain; charset=utf-8"
+cmp -s "$tmp/body" "$tmp/unknown-body" || die "preview: a page with no screenshot: the answer differs from an unknown link's"
+view_request "preview: an unknown link" /a/00000000000000000000000000/preview.jpg
+want "preview: an unknown link" 404
+view_headers "preview: an unknown link"
+cmp -s "$tmp/body" "$tmp/unknown-body" || die "preview: an unknown link: the answer differs from an unknown link's"
+echo "smoke: ok: preview: the address of a page's screenshot answers as an unknown link when there is none, header set"
+
+# The planet favicon (T-0112): the viewer's header set, but a browser may keep it. Fixed bytes, nothing added to any page for it.
+# favicon LABEL PATH TYPE: 200, TYPE, the set below and the cache header that replaces "no-store".
+favicon() {
+  view_request "$1" "$2"
+  want "$1" 200
+  view_headers_but_cache "$1"
+  header_is "$1" "content-type: $3"
+  header_is "$1" "cache-control: public, max-age=86400, no-transform"
+}
+view_headers_but_cache() {
+  local line
+  for line in "${security_headers[@]}"; do
+    [[ $line == cache-control:* ]] && continue
+    header_is "$1" "$line"
+  done
+}
+favicon "favicon: svg" /favicon.svg "image/svg+xml"
+head -c 5 "$tmp/body" | grep -q '^<svg ' || die "favicon: svg: the body is not an SVG"
+favicon "favicon: ico" /favicon.ico "image/x-icon"
+[ "$(head -c 6 "$tmp/body" | od -An -tx1 | tr -d ' \n')" = 000001000200 ] || die "favicon: ico: the body is not an icon of two images"
+echo "smoke: ok: favicon: /favicon.svg and /favicon.ico: 200, the planet, header set, cacheable"
+
 # Link-preview bots may fetch artifacts, their preview images and nothing else;
 # written out here so that smoke does not trust the Worker's own text (FDN-028).
 # robots_txt PATH...: the file that allows those paths.
@@ -900,6 +936,12 @@ view_headers "take-down: view the link"
 header_is "take-down: view the link" "content-type: text/plain; charset=utf-8"
 cmp -s "$tmp/body" "$tmp/unknown-body" || die "take-down: view the link: the answer differs from an unknown link's"
 echo "smoke: ok: take-down: view the link: 404 as an unknown link, header set"
+view_request "take-down: view the link's screenshot address" "$mcp_path/preview.jpg"
+want "take-down: view the link's screenshot address" 404
+view_headers "take-down: view the link's screenshot address"
+header_is "take-down: view the link's screenshot address" "content-type: text/plain; charset=utf-8"
+cmp -s "$tmp/body" "$tmp/unknown-body" || die "take-down: view the link's screenshot address: the answer differs from an unknown link's"
+echo "smoke: ok: take-down: the screenshot address: 404 as an unknown link, header set"
 # A taken-down page is not shown in the chat either: the answer of a page that never was.
 request "take-down: chat preview over HTTP" yes "/v1/artifacts/$mcp_id/preview"
 want "take-down: chat preview over HTTP" 404

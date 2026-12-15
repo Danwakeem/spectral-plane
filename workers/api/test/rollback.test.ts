@@ -85,13 +85,15 @@ describe("migration 0002", () => {
       "0016_comment_typed.sql",
       "0017_profile_picture.sql",
       "0018_screenshots.sql",
+      "0019_preview_slot.sql",
     ]);
-    // `title` (0002), and the two nullable columns of 0018 (T-0110): every later column is nullable and has no default.
+    // `title` (0002), the two nullable columns of 0018 (T-0110) and `preview_slot` of 0019 (T-0112): every later column is nullable and has no default.
     expect(after).toEqual([
       ...before,
       { name: "title", notnull: 0, dflt_value: null },
       { name: "screenshot_key", notnull: 0, dflt_value: null },
       { name: "own_image", notnull: 0, dflt_value: null },
+      { name: "preview_slot", notnull: 0, dflt_value: null },
     ]);
   });
 

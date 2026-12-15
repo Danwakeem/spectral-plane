@@ -1,6 +1,6 @@
 # spectral-view
 
-The artifact origin (R-0003 §1). Published HTML is untrusted, so it is served by its own Worker on its own origin, with no storage bindings. It reads through RPC methods on `spectral-api`'s `ViewResolver` entrypoint: `env.API.resolve(linkId)`, a page, `env.API.resolveImage(imageId)`, a [preview image](#images-i), and `readState(linkId)` and `writeState(linkId, body)`, a page's [state](#state-s). They call the core's `viewArtifact`, `viewImage`, `viewState` and `writeState` capabilities (AP-009).
+The artifact origin (R-0003 §1). Published HTML is untrusted, so it is served by its own Worker on its own origin, with no storage bindings. It reads through RPC methods on `spectral-api`'s `ViewResolver` entrypoint: `env.API.resolvePage(linkId)` (a page, with what its link preview needs; `resolve(linkId)`, the bytes alone, is kept for the viewer before it), `env.API.resolvePreview(linkId)` (its screenshot), `env.API.resolveImage(imageId)`, a [preview image](#images-i), and `readState(linkId)` and `writeState(linkId, body)`, a page's [state](#state-s). They call the core's `viewArtifact`, `viewImage`, `viewState` and `writeState` capabilities (AP-009).
 
 ## Routes
 
@@ -8,6 +8,10 @@ The artifact origin (R-0003 §1). Published HTML is untrusted, so it is served b
 | --- | --- |
 | `GET`/`HEAD /a/<linkId>`, known and not revoked | `200`, the published bytes as `text/html; charset=utf-8` |
 | `GET`/`HEAD /a/<linkId>`, unknown, revoked, taken down or malformed | `404 Not found` (one identical answer; taking a page down only revokes its links, so the viewer is unchanged, [R-0005 §6](../../docs/research/R-0005-init003-increment2-design.md)) |
+| `GET`/`HEAD /a/<linkId>`, known, not revoked, whose version has a screenshot and a preview slot of 1 or 2 | `200`, the published bytes with [one fixed string added](#the-link-preview-a-linkidpreviewjpg) right after the first `<head …>` start tag |
+| `GET`/`HEAD /a/<linkId>/preview.jpg`, known and not revoked, whose version has a screenshot | `200`, the screenshot as `image/jpeg` |
+| `GET`/`HEAD /a/<linkId>/preview.jpg`, any other (unknown, revoked, taken down, suspended, malformed, or no screenshot) | `404 Not found`, the same answer as a page |
+| `GET`/`HEAD /favicon.svg`, `/favicon.ico` | `200`, the planet ([below](#the-favicon)); `Cache-Control: public, max-age=86400, no-transform` instead of `no-store` |
 | `GET`/`HEAD /i/<imageId>`, an image of a page with a link that is not revoked | `200`, the added bytes as `image/png` or `image/jpeg` |
 | `GET`/`HEAD /i/<imageId>`, unknown, malformed or of a page that is taken down | `404 Not found`, the same answer as for a page |
 | `GET`/`HEAD /s/<linkId>`, known and not revoked | `200 {"seq","slots":{"<key>":{"value","seq","at","by"}}}` as `application/json`; `by` is `agent` or `guest` |
@@ -32,7 +36,7 @@ Rules for changing this code:
 - `withSecurityHeaders` lives in `src/security-headers.ts` and may import only `src/header-constants.ts`, which imports nothing. Both are ASCII with no backslashes or template literals. `scripts/deploy-guard` enforces this.
 - It is applied once, around the whole handler including its `catch`, in `src/index.ts`.
 - **Headers and link checks are what they are for every request** (R-0003 §3.5). There are no feature flags in the product (T-0109).
-- **Never set a cookie** on any `workers.dev` or `speck.page` host (R-0003 decision 7), and never inject anything into an artifact.
+- **Never set a cookie** on any `workers.dev` or `speck.page` host (R-0003 decision 7), and never inject anything into an artifact except the one fixed link-preview string described [below](#the-link-preview-a-linkidpreviewjpg) (FDN-061).
 - **Log nothing taken from a request or an error.** The path holds the capability, and an error may repeat it. See [Logging](#logging). Workers observability is off in `wrangler.jsonc`.
 - The header values are written out again, independently, in the tests and in `scripts/smoke`. Change all of them together.
 
@@ -41,6 +45,28 @@ Rules for changing this code:
 A publisher's picture, for a page to show or for the preview of its page's link (R-0005 §7; adding one is [in the API](../api/README.md#images)). The viewer serves the stored bytes as they are, with the type the API read from them (since T-0085 the stored bytes are the small picture the API made, or the file as sent when it could not), and only as `image/png` or `image/jpeg`. The whole security header set applies, so a file that is also HTML runs nothing: it is declared an image, `nosniff` forbids guessing otherwise, and the CSP sandboxes the document (`browser-test/images.test.mjs`). **A page may show its pictures (T-0084, FDN-053, R-0014 §2):** the CSP's `img-src` is `data: blob: <ARTIFACT_ORIGIN>/_sdk/ <ARTIFACT_ORIGIN>/i/` (it ended at `/_sdk/`), the `/i/` source built from `ARTIFACT_ORIGIN` as `/_sdk/` and `/s/` are, so `<img src="/i/<imageId>">` loads and a picture from any other site still does not. Nothing else in any route's header set changed. What this opens for a sandboxed page: a cookie-less, key-less `GET` of one `/i/<segment>` on this origin, and learning whether an address it already holds is live. It cannot read the bytes (a canvas drawn from one is tainted), and it cannot load `/i/` as a script, stylesheet, font, frame or by `fetch`. **Rules `/i/` must keep:** the source matches exactly one path segment; `/i/` never redirects (a redirect would walk past the policy's path); only `image/png` and `image/jpeg` are served, with `nosniff`; and every answer stays `no-store`, because a cached picture would outlive a take-down. A picture follows its own page: taking that page down makes the picture a 404, also inside another page that shows it (`browser-test/images.test.mjs`).
 
 **The reader must stay.** A public page holds its picture's address and is served byte for byte, so removing `/i/` or `resolveImage` would break the picture for good (R-0005 §7.6; the rollback floor is in [`workers/api`](../api/README.md#deploy)).
+
+## The link preview (`/a/<linkId>/preview.jpg`)
+
+(T-0112, R-0018 §8, FDN-061; the rule and the decision are in [the API's README](../api/README.md#the-link-preview-t-0112-r-0018-b3).) The one exception to "the stored bytes, as they are":
+
+- **The string.** For a version whose `preview_slot` is 1 or 2 and that has a screenshot, `src/index.ts` runs `addPreviewTags` (core, `preview-tags.ts`) once, with `HTMLRewriter`'s `prepend` on the first `head` element, so the string comes right after the first `<head …>` start tag:
+
+  ```html
+  <meta property="og:image" content="https://speck.page/a/LINKID/preview.jpg?v=7"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">
+  ```
+
+  (the last tag only for slot 2). It is built in code from `ARTIFACT_ORIGIN`, the link id `resolvePage` already matched and the version number, and refused unless they have those shapes. Nothing of the page, the request or storage goes into it. The slot is decided at publish and revise, never here; no parse decides anything at serve time. A page with an `og:image`, `og:image:url`, `og:image:secure_url`, `twitter:image` or `twitter:image:src` of its own (whatever it says), with no `<head>` start tag, with no screenshot, or that the rewriter would change in any other byte, is served byte for byte as stored (`test/preview.test.mjs` removes the string and compares bytes). If the rewrite throws, the stored bytes are served.
+- **The picture.** `/a/<linkId>/preview.jpg` is the page's screenshot (the version the link shows), with the fixed header set and `Content-Type: image/jpeg`; `?v=` is ignored (it only changes the address so that a preview that caches by address shows the new picture). It is under `/a/`, so `robots.txt` already lets the preview bots fetch it and no one else. It answers when the page does and the version has a screenshot; otherwise it is the page's unknown-link answer.
+- **Take-down.** There is no rule here that differs from the page's: `resolvePage` and `resolvePreview` use the same link and owner conditions, so a take-down by the owner or the founder, or a suspended owner, answers `/a/<linkId>`, its `preview.jpg` and its `/i/` pictures with the unknown-link answer, and put-back answers all of them again for the same version.
+
+## The favicon
+
+(T-0112; the founder, 2026-12-15.) `speck.page` is the page's origin, so a browser shows an icon only if the page names one. `GET /favicon.svg` and `GET /favicon.ico` give the planet of `docs/brand/prism-orbit.svg` (planet and rings, no stars or wordmark, as the app's top bar draws it): the SVG, and an ICO of two PNGs (32 and 64 pixels), both held as data in `src/favicon.ts`. **Nothing is added to any page for it**, so a page's own `<link rel="icon">` (a `data:` icon, the only kind its policy allows) still wins; a page that names none gets the browser's default request for `/favicon.ico`.
+
+- **Headers:** the whole fixed set, except that `Cache-Control` is `public, max-age=86400, no-transform` (the bytes never change and hold nothing of anyone's; `no-transform` stays). No cookie, no CORS.
+- **The page's policy: no directive is changed, and none is needed in Chromium and Safari as far as is read.** A browser asks for `/favicon.ico` itself, as the browser and not as the page, and the page's `img-src` is not consulted for that default request; the page's `sandbox` and `default-src 'none'` stay exactly as they are, and no directive was loosened for scripts, frames or connections. **Not verified in a browser here** (headless Chromium does not fetch favicons, so no test can see it). If a browser did apply `img-src` to its own request, the only directive that would allow it is `img-src … <origin>/favicon.ico`, which is no looser for scripts, frames or connections; the page would otherwise show the browser's generic icon, so nothing breaks either way. A page's own `<link rel="icon" href="data:…">` keeps working under today's `img-src data:`.
+- **Only these two paths.** `/favicon`, `/favicon.png`, `/Favicon.ico`, `/favicon.ico/` and the like are `404`; `/a/`, `/i/`, `/s/`, `/_sdk/` and `robots.txt` are untouched. `robots.txt` still disallows `/favicon.ico` for the preview bots and everyone else (a browser does not read it).
 
 ## State (`/s/`)
 
@@ -251,6 +277,7 @@ To try it by hand, run `npm run dev` (API) and `npm run dev:view` (viewer) in tw
 | `browser-test/charts.test.mjs` | one page with every chart block written as the words give it, published over `/mcp`: light and dark, 360 and 1,280 pixels, under the real headers, nothing blocked, no sideways scroll, no overlapping labels; the same page with the 0.1.0 line and with no stylesheet still shows every label and number; screenshots to `$CHARTS_SHOTS` |
 | `browser-test/look.test.mjs` | three pages (article, comparison, form) published over `/mcp` with only the link line, in Chromium under the real headers: light and dark, 360 and 1,280 pixels, fonts load, nothing blocked, no sideways scroll, a page's own rule wins; screenshots to `$LOOK_SHOTS` |
 | `test/robots.test.mjs` | `robots.txt` under the RFC 9309 matching rules: preview bots reach `/a/` and `/i/` only, everyone else nothing |
+| `test/preview.test.mjs` | The link preview: the added string (byte equality), `preview.jpg`, take-down, put-back, suspension, and the favicon |
 | `test/images.test.mjs` | `/i/`: bytes, type and headers; take-down; a rollback to the Workers from before images (`test/fixtures/before-images/`) |
 | `browser-test/images.test.mjs` | a PNG holding HTML runs nothing at `/i/`; a page shows its own picture; a take-down makes it a 404, also in another page, and a put-back restores it; a page still cannot load a picture from another site or read `/i/` bytes through a canvas |
 | `test/security-headers.test.mjs` | the header function ignores extra arguments and reads no other global |

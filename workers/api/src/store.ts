@@ -249,9 +249,9 @@ export function artifactStore(env: Env): ArtifactStore {
            SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE ${guard ? guardSql(6).all : "1"}`,
         ).bind(a.artifactId, a.title, a.version, a.createdAt, a.createdBy, a.owner, ...(guard ? guardBinds(guard) : [])),
         env.DB.prepare(
-          `INSERT INTO versions (artifact_id, version, r2_key, sha256, bytes, created_at, created_by, title)
-           SELECT id, ?2, ?3, ?4, ?5, ?6, ?7, ?8 FROM artifacts WHERE id = ?1`,
-        ).bind(a.artifactId, a.version, key, a.sha256, a.html.byteLength, a.createdAt, a.createdBy, a.title),
+          `INSERT INTO versions (artifact_id, version, r2_key, sha256, bytes, created_at, created_by, title, preview_slot)
+           SELECT id, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 FROM artifacts WHERE id = ?1`,
+        ).bind(a.artifactId, a.version, key, a.sha256, a.html.byteLength, a.createdAt, a.createdBy, a.title, a.previewSlot),
         env.DB.prepare("INSERT INTO links (link_hash, artifact_id, created_at, link_id) SELECT ?1, id, ?3, ?4 FROM artifacts WHERE id = ?2").bind(
           a.linkHash,
           a.artifactId,
@@ -1030,10 +1030,10 @@ export function artifactStore(env: Env): ArtifactStore {
               AND EXISTS (SELECT 1 FROM artifacts WHERE id = ?1 AND current_version = ?2)`,
         ).bind(v.artifactId, v.baseVersion),
         env.DB.prepare(
-          `INSERT INTO versions (artifact_id, version, r2_key, sha256, bytes, created_at, created_by, title)
-           SELECT id, ?2 + 1, ?3, ?4, ?5, ?6, ?7, COALESCE(?8, title)
-             FROM artifacts WHERE id = ?1 AND current_version = ?2 AND ${guard ? guardSql(8).all : "1"}`,
-        ).bind(v.artifactId, v.baseVersion, v.key, v.sha256, v.bytes, v.createdAt, v.createdBy, v.title, ...(guard ? guardBinds(guard) : [])),
+          `INSERT INTO versions (artifact_id, version, r2_key, sha256, bytes, created_at, created_by, title, preview_slot)
+           SELECT id, ?2 + 1, ?3, ?4, ?5, ?6, ?7, COALESCE(?8, title), ?9
+             FROM artifacts WHERE id = ?1 AND current_version = ?2 AND ${guard ? guardSql(9).all : "1"}`,
+        ).bind(v.artifactId, v.baseVersion, v.key, v.sha256, v.bytes, v.createdAt, v.createdBy, v.title, v.previewSlot, ...(guard ? guardBinds(guard) : [])),
         env.DB.prepare(
           `UPDATE artifacts SET current_version = ?2 + 1, title = COALESCE(?3, title)
             WHERE id = ?1 AND current_version = ?2
@@ -1208,6 +1208,39 @@ export function artifactStore(env: Env): ArtifactStore {
       // Rows are written only after their blob, so this is damage, not "no such link".
       if (!object) throw new Error("a linked version has no stored bytes");
       return new Uint8Array(await object.arrayBuffer());
+    },
+
+    async readLinkedPage(linkHash) {
+      const row = await env.DB.prepare(
+        `SELECT v.r2_key, v.version, v.preview_slot AS previewSlot, v.screenshot_key IS NOT NULL AS hasScreenshot
+           FROM links l
+           JOIN artifacts a ON a.id = l.artifact_id
+           JOIN versions v ON v.artifact_id = a.id AND v.version = COALESCE(l.pinned_version, a.current_version)
+          WHERE l.link_hash = ? AND l.revoked_at IS NULL AND NOT ${suspended("a.id")}`,
+      )
+        .bind(linkHash)
+        .first<{ r2_key: string; version: number; previewSlot: number; hasScreenshot: number }>();
+      if (!row) return null;
+      const object = await env.ARTIFACTS.get(row.r2_key);
+      // Rows are written only after their blob, so this is damage, not "no such link".
+      if (!object) throw new Error("a linked version has no stored bytes");
+      const previewSlot = row.previewSlot === 1 || row.previewSlot === 2 ? row.previewSlot : 0;
+      return { html: new Uint8Array(await object.arrayBuffer()), version: row.version, previewSlot, hasScreenshot: row.hasScreenshot === 1 };
+    },
+
+    async readLinkedScreenshot(linkHash) {
+      const row = await env.DB.prepare(
+        `SELECT v.screenshot_key AS key
+           FROM links l
+           JOIN artifacts a ON a.id = l.artifact_id
+           JOIN versions v ON v.artifact_id = a.id AND v.version = COALESCE(l.pinned_version, a.current_version)
+          WHERE l.link_hash = ? AND l.revoked_at IS NULL AND NOT ${suspended("a.id")} AND v.screenshot_key IS NOT NULL`,
+      )
+        .bind(linkHash)
+        .first<{ key: string }>();
+      // A file erased by hand leaves its name behind: that screenshot is gone.
+      const object = row && (await env.ARTIFACTS.get(row.key));
+      return object ? new Uint8Array(await object.arrayBuffer()) : null;
     },
 
     async takeDown({ artifactId, at, by, byFounder }) {

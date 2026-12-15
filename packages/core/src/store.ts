@@ -11,6 +11,8 @@ export interface NewArtifact {
   linkHash: string;
   /** The link's id itself, kept so that the owner's own list can offer Open (R-0010 S9: A). Never returned by an API. */
   linkId: string;
+  /** What the viewer adds to this version (T-0112): 0 nothing, 1 `og:image`, 2 `og:image` and `twitter:card`. */
+  previewSlot: 0 | 1 | 2;
 }
 
 /** The three limits one account's writes are counted against (R-0010 S2). */
@@ -50,6 +52,8 @@ export interface NewVersion {
   title: string | null;
   createdAt: string;
   createdBy: string;
+  /** What the viewer adds to this version (T-0112), as for a new artifact. */
+  previewSlot: 0 | 1 | 2;
 }
 
 export interface StoredVersion {
@@ -368,6 +372,13 @@ export interface ArtifactStore {
   readVersion(artifactId: string, version: number): Promise<{ title: string; html: Uint8Array } | null>;
   /** The bytes an unrevoked link shows: its pinned version, else the current one. */
   readLinked(linkHash: string): Promise<Uint8Array | null>;
+  /**
+   * What the viewer serves for a link that is live (the same rule as `readLinked`): the bytes, the version, what
+   * is added to it and whether it has a screenshot (T-0112). Null for a link that is unknown, revoked or of a suspended account.
+   */
+  readLinkedPage(linkHash: string): Promise<{ html: Uint8Array; version: number; previewSlot: 0 | 1 | 2; hasScreenshot: boolean } | null>;
+  /** The screenshot of the version `readLinkedPage` would serve, under the same rule, or null. */
+  readLinkedScreenshot(linkHash: string): Promise<Uint8Array | null>;
   /**
    * Stores the file, then its row: never a row without a file. Images are never changed. With a guard, only
    * within the account's limits: it then names the limit reached and the file is removed again.

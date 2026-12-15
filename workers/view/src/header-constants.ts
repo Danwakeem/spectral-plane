@@ -39,3 +39,7 @@ export const SECURITY_HEADERS: [string, string][] = [
 // What a /s/ answer adds to the set above, so that a sandboxed page (whose origin is null) may read it.
 // This is the one place the viewer names a CORS header (scripts/deploy-guard).
 export const STATE_ANSWER_HEADERS: [string, string][] = [["Access-Control-Allow-Origin", "*"]];
+
+// What a favicon answer sets in place of "no-store" above: its bytes never change and hold nothing of anyone's, so a browser may keep them.
+// Everything else of the set still applies, no-transform included (T-0112).
+export const FAVICON_HEADERS: [string, string][] = [["Cache-Control", "public, max-age=86400, no-transform"]];
