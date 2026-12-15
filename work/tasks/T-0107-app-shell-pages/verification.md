@@ -2,7 +2,7 @@
 task: T-0107
 reviewer: reviewer
 model: claude-opus-5-5
-reviewed_head: 7c495c8487ec45fe257ba261663f1151b3ae20a3
+reviewed_head: bdeb5d2b030c0e1bceaa3c1bcd7f1154ba1f0ba3
 verdict: pass-with-notes
 ---
 
@@ -122,3 +122,13 @@ There is no `dangerouslySetInnerHTML`, `innerHTML` or `eval` in `workers/api/app
 - The policies are exact.
 - The FDN-027 lint is in CI and fails on the plants.
 - The deploy, its guard and its smoke should pass in production.
+
+## Round 2 (CI fix)
+CI on the pull request failed only in `workers/api/smoke-test/smoke.test.mjs`: its `beforeAll` hit vitest's default 10 s hook timeout. The hook starts seven sets of local Workers one after another, and since this task each set also loads the built app's assets. HEAD bdeb5d2 is one commit on top of the round 1 record (d709876).
+
+- `git diff 7c495c8 HEAD --stat`: only `smoke.test.mjs` (+2 −1), this file and `contract.md` (`status: in-review` → `done`). `git show --stat HEAD`: only `smoke.test.mjs`.
+- The code change passes `120_000` as the `beforeAll` timeout and adds a one-line comment. No test, assertion, Worker option or step changed, and nothing is skipped.
+- `npx vitest run --project smoke`: 1 file, 173 passed, 289 s.
+- `npx vitest run --project smoke -t "fails when the API never serves the deployed version"` (the hook plus one short test): 1 passed, 172 skipped, about 9.4 s on this machine. So the hook alone is close to 10 s here, and a slower CI runner going over it is expected. It does not hang: it finishes well under the new 120 s limit.
+
+Verdict on the delta: **pass.** It is a sound fix for a setup that is legitimately slower, and it does not weaken the test. The overall verdict stays **pass-with-notes**. Suggestion (not blocking): if the hook keeps growing, start the seven sets in parallel with `Promise.all`.
