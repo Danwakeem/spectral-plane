@@ -1,7 +1,7 @@
 ---
 id: T-0115
 title: One comment library for the chat view and the app (R-0019 B1)
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
