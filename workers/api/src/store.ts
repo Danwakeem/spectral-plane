@@ -228,6 +228,26 @@ export function artifactStore(env: Env): ArtifactStore {
       return row && { createdBy: row.createdBy, owner: row.owner, currentVersion: row.currentVersion, live: row.live === 1, takenDownByFounder: row.founderDown === 1 };
     },
 
+    async previewOf(artifactId) {
+      // What the viewer shows (readLinked), asked of one page by its id: the pinned version of a live link, else the current one.
+      const row = await env.DB.prepare(
+        `SELECT a.created_by AS createdBy, a.owner, v.version, COALESCE(v.title, a.title) AS title, v.r2_key AS fileKey,
+                (EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AND NOT ${suspended("a.id")}) AS shown
+           FROM artifacts a
+           JOIN versions v ON v.artifact_id = a.id AND v.version = COALESCE(
+                  (SELECT l.pinned_version FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL), a.current_version)
+          WHERE a.id = ?`,
+      )
+        .bind(artifactId)
+        .first<{ createdBy: string; owner: string | null; version: number; title: string; fileKey: string; shown: number }>();
+      return row && { ...row, shown: row.shown === 1 };
+    },
+
+    async readFile(key) {
+      const object = await env.ARTIFACTS.get(key);
+      return object ? new Uint8Array(await object.arrayBuffer()) : null;
+    },
+
     versionOf,
 
     async findAccountKey(fingerprint) {

@@ -28,6 +28,8 @@ const options = {
   write: false,
   conditions: ["workerd", "worker", "browser"],
   external: ["cloudflare:*", "node:*", "async_hooks"],
+  // As Wrangler's default rules load them: the page preview's interface is an .html file read as text.
+  loader: { ".html": "text" },
 };
 
 /** A Worker config's "alias", applied as Wrangler applies it: from the config's directory. */
@@ -92,6 +94,8 @@ export async function startWorkers({
   migrate = true,
   viewPort = 0,
   artifactOrigin: origin_,
+  /** The origin the API builds links on (its VIEW_BASE), if not `production`'s or the local default: the viewer's own, for a browser. */
+  viewBase: viewBase_,
   // The Images binding, as Miniflare simulates it (sharp). Off unless asked for: the API then has no IMAGES.
   images = false,
 } = {}) {
@@ -101,7 +105,7 @@ export async function startWorkers({
   const { vars: apiVars, compatibility_flags: apiFlags = [] } = JSON.parse(await readFile(`${ROOT}workers/api/wrangler.jsonc`, "utf8"));
   // `production`: the origins the deployed configs name, so that the links and the
   // CSP are the ones prod serves. Otherwise a local one, that no test depends on.
-  const viewBase = production ? apiVars.VIEW_BASE : VIEW_ORIGIN;
+  const viewBase = viewBase_ ?? (production ? apiVars.VIEW_BASE : VIEW_ORIGIN);
   const artifactOrigin = origin_ ?? (production ? viewVars.ARTIFACT_ORIGIN : VIEW_ORIGIN);
   const shared = { modules: true, compatibilityDate: "2026-11-01", outboundService: outbound };
   const instance = new Miniflare(

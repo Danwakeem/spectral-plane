@@ -17,6 +17,8 @@ let workersOn;
 let workersShrink;
 // With `spectral-image-fetch` on, for the step that adds a picture by its address.
 let workersFetch;
+// With `spectral-chat-preview` on, for the steps that show a page in the chat.
+let workersChat;
 
 beforeAll(async () => {
   // The origins the deployed configs name: smoke requires links and the CSP to name them.
@@ -24,8 +26,9 @@ beforeAll(async () => {
   workersOn = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => true), production: true });
   workersShrink = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => true), production: true, images: true });
   workersFetch = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => false, () => true), production: true });
+  workersChat = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => false, () => false, () => true), production: true });
 });
-afterAll(() => Promise.all([workers?.dispose(), workersOn?.dispose(), workersShrink?.dispose(), workersFetch?.dispose()]));
+afterAll(() => Promise.all([workers?.dispose(), workersOn?.dispose(), workersShrink?.dispose(), workersFetch?.dispose(), workersChat?.dispose()]));
 
 /** The far host the smoke fetches from, as the Workers' only network sees it: a small JPEG, or what a test makes of it. */
 const FAR_PICTURE = "https://www.gstatic.com/webp/gallery/1.jpg";
@@ -34,8 +37,8 @@ const farAnswer = (request) =>
     ? new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xdb, ...Array.from({ length: 40 }, (_, i) => i)]), { headers: { "Content-Type": "image/jpeg" } })
     : new Response("no network", { status: 599 });
 
-/** Stands in for PostHog: `revise(distinctId)` decides spectral-revise, `images` spectral-preview-images, `state` spectral-state, `wait` spectral-wait, `oauth` spectral-oauth-connectors, `shrink` spectral-image-shrink (both off unless given). */
-function posthog(seen = [], revise = () => true, images = () => true, state = () => true, wait = () => true, oauth = () => false, shrink = () => false, fetchByAddress = () => false, far = farAnswer) {
+/** Stands in for PostHog: `revise(distinctId)` decides spectral-revise, `images` spectral-preview-images, `state` spectral-state, `wait` spectral-wait, `oauth` spectral-oauth-connectors, `shrink` spectral-image-shrink, `fetchByAddress` spectral-image-fetch, `chat` spectral-chat-preview (all off unless given). */
+function posthog(seen = [], revise = () => true, images = () => true, state = () => true, wait = () => true, oauth = () => false, shrink = () => false, fetchByAddress = () => false, chat = () => false, far = farAnswer) {
   return async (request) => {
     if (!request.url.startsWith("https://us.i.posthog.com/")) return far(request);
     const body = await request.json();
@@ -49,6 +52,7 @@ function posthog(seen = [], revise = () => true, images = () => true, state = ()
         "spectral-oauth-connectors": { enabled: oauth(body.distinct_id) },
         "spectral-image-shrink": { enabled: shrink(body.distinct_id) },
         "spectral-image-fetch": { enabled: fetchByAddress(body.distinct_id) },
+        "spectral-chat-preview": { enabled: chat(body.distinct_id) },
       },
       errorsWhileComputingFlags: false,
     });
@@ -135,8 +139,8 @@ async function proxy(target, mutate, answer = () => undefined) {
 }
 
 /** Runs smoke through proxies that alter API (`api`) and viewer (`view`) responses. */
-async function smokeAgainst({ api = () => {}, view = () => {}, answer, on = false, shrink = false, fetchOn = false }, env = {}) {
-  const target = fetchOn ? workersFetch : shrink ? workersShrink : on ? workersOn : workers;
+async function smokeAgainst({ api = () => {}, view = () => {}, answer, on = false, shrink = false, fetchOn = false, chatOn = false }, env = {}) {
+  const target = chatOn ? workersChat : fetchOn ? workersFetch : shrink ? workersShrink : on ? workersOn : workers;
   const proxies = { api: await proxy(target.urls.api, api, answer), view: await proxy(target.urls.view, view) };
   try {
     return await smoke({ api: proxies.api.url, view: proxies.view.url }, env);
@@ -236,6 +240,13 @@ describe("scripts/smoke", () => {
       "smoke: ok: app oauth off: /mcp with none is refused as before",
       "smoke: ok: app oauth off: /mcp with x:y:z is refused as before",
       "smoke: oauth: OFF, the app answers as before; the sign-in steps are not checked",
+      "smoke: ok: chat preview: tools: show_page names the interface, preview_page is for the interface only, every other tool for the model alone",
+      "smoke: ok: chat preview: interface: text/html;profile=mcp-app, asking for the viewer's origin and nothing else, framing with allow-scripts only",
+      // One slow answer from PostHog is not a flag that is off: it is asked again, as for an update.
+      "smoke: chat preview: show_page: 5 attempts",
+      "smoke: ok: chat preview: preview_page, off: switched off",
+      "smoke: ok: chat preview: route, off: switched off",
+      "smoke: chat preview: OFF, not checked",
       "smoke: ok: app MCP publish with the key",
       "smoke: PASS",
     ]) {
@@ -796,5 +807,98 @@ describe("scripts/smoke: a picture by its address", () => {
     const { code, output } = await smokeAgainst({ fetchOn: true, view: (r, q) => q.url.startsWith("/i/") && r.headers["content-type"] === "image/jpeg" && (r.headers["content-type"] = "text/html") });
     expect(output).toContain("smoke: FAIL: image: by address: view: the type is not image/png or image/jpeg");
     expect(code).toBe(1);
+  });
+});
+
+// Showing a page in the chat (T-0092): the steps against the real Workers with the flag on and off, and against
+// answers that break each of their claims.
+describe("scripts/smoke: a page shown in the chat", () => {
+  const chat = (output) => output.split("\n").filter((line) => line.startsWith("smoke: ") && line.includes("chat preview"));
+
+  it.concurrent("shows the page, over HTTP and MCP, and no longer once it is taken down, with the flag on", async () => {
+    const { code, output } = await smokeAgainst({ chatOn: true }, { SMOKE_EXPECT_CHAT_PREVIEW: "1" });
+    expect(chat(output)).toEqual([
+      "smoke: ok: chat preview: tools: show_page names the interface, preview_page is for the interface only, every other tool for the model alone",
+      "smoke: ok: chat preview: interface: text/html;profile=mcp-app, asking for the viewer's origin and nothing else, framing with allow-scripts only",
+      "smoke: ok: chat preview: show_page: the page's id, title, version and that it is live, and no html and no link",
+      "smoke: ok: chat preview: preview_page: the page's html, its version, the viewer's policy, and a short text",
+      "smoke: ok: chat preview: preview_page: the text of the answer does not hold the html",
+      "smoke: ok: chat preview: route: the same answer as the tool",
+      "smoke: ok: chat preview: html and policy are the same over HTTP and MCP",
+      "smoke: ok: chat preview: a page that never was: no such artifact",
+      expect.stringMatching(/^smoke: ok: chat preview: size: 1 MiB over MCP in [0-9.]+ s \(not judged\)$/),
+      expect.stringMatching(/^smoke: ok: chat preview: size: 1 MiB over HTTP in [0-9.]+ s \(not judged\)$/),
+      "smoke: ok: take-down: chat preview over MCP: no such artifact",
+      "smoke: ok: take-down: chat preview: show_page says the page is not live, still without html",
+      "smoke: ok: take-down: chat preview: not shown, as a page that never was, over HTTP and MCP",
+      "smoke: ok: take-down: chat preview after put-back: shown again, published bytes",
+    ]);
+    expect(output).toContain("smoke: PASS");
+    expect(code).toBe(0);
+  });
+
+  it.concurrent("says it did not check the page, and passes, with the flag off; the tools and the interface are still judged", async () => {
+    const { code, output } = await smokeAgainst({});
+    expect(chat(output)).toEqual([
+      "smoke: ok: chat preview: tools: show_page names the interface, preview_page is for the interface only, every other tool for the model alone",
+      "smoke: ok: chat preview: interface: text/html;profile=mcp-app, asking for the viewer's origin and nothing else, framing with allow-scripts only",
+      // One slow answer from PostHog is not a flag that is off: it is asked again, as for an update.
+      "smoke: chat preview: show_page: 5 attempts",
+      "smoke: ok: chat preview: preview_page, off: switched off",
+      "smoke: ok: chat preview: route, off: switched off",
+      "smoke: chat preview: OFF, not checked",
+    ]);
+    expect(code).toBe(0);
+  });
+
+  it.concurrent("fails with the flag off when it is expected on", async () => {
+    const { code, output } = await smokeAgainst({}, { SMOKE_EXPECT_CHAT_PREVIEW: "1" });
+    expect(output).toContain("smoke: FAIL: chat preview: showing pages in the chat is off, and it is expected on");
+    expect(code).toBe(1);
+  });
+
+  const secondDownAnswer = () => {
+    let gone = 0;
+    // The first 404 of the route is a page that never was; the second is the taken-down page.
+    return (r, q) => q.url.endsWith("/preview") && r.status === 404 && ++gone === 2 && Object.assign(r, { status: 200, body: '{"artifactId":"x","title":"t","version":1,"html":"<p>x</p>","policy":"p"}' });
+  };
+  it.concurrent.each([
+    [
+      "a preview_page that the model may call too",
+      { api: (r, q) => q.url === "/mcp" && r.body.includes('"name":"preview_page"') && (r.body = r.body.replace('"visibility":["app"]', '"visibility":["model","app"]')) },
+      "chat preview: tools: show_page names the interface, preview_page is for the interface only, every other tool for the model alone: unexpected response body",
+    ],
+    [
+      "an existing tool that an interface may call",
+      { api: (r, q) => q.url === "/mcp" && r.body.includes('"name":"whoami"') && (r.body = r.body.replace('"visibility":["model"]', '"visibility":["model","app"]')) },
+      "chat preview: tools: show_page names the interface, preview_page is for the interface only, every other tool for the model alone: unexpected response body",
+    ],
+    [
+      "an interface that asks for a network of its own",
+      { api: (r, q) => q.url === "/mcp" && r.body.includes("page-preview-1") && (r.body = r.body.replace('"resourceDomains"', '"connectDomains":["https://evil.example"],"resourceDomains"')) },
+      "chat preview: interface: text/html;profile=mcp-app, asking for the viewer's origin and nothing else, framing with allow-scripts only: unexpected response body",
+    ],
+    [
+      "a show_page answer that carries more than the page's id",
+      { api: (r, q) => q.url === "/mcp" && r.body.includes('"version":1,"live":true') && (r.body = r.body.replace('"version":1,"live":true', '"version":1,"live":true,"viewUrl":"https://speck.page/a/x"')) },
+      "chat preview: show_page: the page's id, title, version and that it is live, and no html and no link: unexpected response body",
+    ],
+    [
+      "a route that shows other html than the page's",
+      { api: (r, q) => q.url.endsWith("/preview") && r.status === 200 && (r.body = r.body.replace(/"html":"[^"]*"/, '"html":"<p>other</p>"')) },
+      "chat preview: route: the same answer as the tool: unexpected response body",
+    ],
+    [
+      "a taken-down page that is still shown",
+      { api: secondDownAnswer() },
+      "take-down: chat preview over HTTP: status 200, want 404",
+    ],
+    [
+      "a 1 MiB page that is cut short",
+      { api: (r, q) => q.url.endsWith("/preview") && r.body.length > 1_000_000 && (r.body = r.body.replace("xxxxxxxxxx", "xxxxxxxxx")) },
+      "chat preview: size: route: html differs from the published bytes",
+    ],
+  ])("fails on %s", async (_name, mutations, message) => {
+    await expectFailure({ chatOn: true, ...mutations }, message);
   });
 });

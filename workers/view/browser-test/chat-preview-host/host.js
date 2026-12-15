@@ -1,0 +1,56 @@
+// The chat app, for the browser test of T-0092: the official host half of the MCP Apps SDK, AppBridge
+// (@modelcontextprotocol/ext-apps, a dev dependency, tests only), built into a page by chat-preview.test.mjs.
+// It has no MCP client of its own: tool calls from the interface go through window.mcp (a Playwright binding that
+// posts JSON-RPC to the real API Worker), after this host's own check that the tool's visibility includes "app"
+// (spec 2026-01-26: a host MUST refuse the others). Every request the interface makes is written to window.hostLog.
+import { AppBridge, PostMessageTransport } from "@modelcontextprotocol/ext-apps/app-bridge";
+
+window.hostLog = { toolCalls: [], refused: [], messages: [], other: [], sizes: 0, initialized: false };
+
+// mode "proxy": a web host as the spec describes it (Claude's shape): a sandbox proxy on another origin, and the
+//   interface inside it. mode "direct": OpenCode desktop's shape: the interface in a srcdoc frame with
+//   sandbox="allow-scripts allow-forms" (an opaque origin) and the host's policy as a <meta> put before it.
+window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, appTools }) => {
+  const proxy = document.createElement("iframe");
+  proxy.id = "proxy";
+  proxy.style.cssText = "width:100%;height:760px";
+  proxy.setAttribute("sandbox", mode === "direct" ? "allow-scripts allow-forms" : "allow-scripts allow-same-origin allow-forms");
+
+  const bridge = new AppBridge(
+    null,
+    { name: "t-0092-test-host", version: "0.0.0" },
+    { serverTools: {}, message: { text: {} }, openLinks: {}, sandbox: { csp } },
+  );
+  bridge.oncalltool = async (params) => {
+    if (!appTools.includes(params.name)) {
+      window.hostLog.refused.push(params.name);
+      throw new Error(`tool ${params.name} is not visible to apps`);
+    }
+    window.hostLog.toolCalls.push(params.name);
+    return window.mcp("tools/call", params);
+  };
+  bridge.onmessage = async (params) => {
+    window.hostLog.messages.push(params);
+    return {};
+  };
+  // Anything else an interface may ask of a host is recorded: a hostile page must cause none of it.
+  bridge.onopenlink = async (params) => { window.hostLog.other.push(["ui/open-link", params]); return {}; };
+  bridge.onupdatemodelcontext = async (params) => { window.hostLog.other.push(["ui/update-model-context", params]); return {}; };
+  bridge.onrequestdisplaymode = async (params) => { window.hostLog.other.push(["ui/request-display-mode", params]); return { mode: "inline" }; };
+  bridge.onreadresource = async (params) => { window.hostLog.other.push(["resources/read", params]); throw new Error("not offered"); };
+  bridge.onsizechange = () => { window.hostLog.sizes += 1; };
+  bridge.onsandboxready = () => bridge.sendSandboxResourceReady({ html, csp, sandbox: "allow-scripts allow-same-origin allow-forms" });
+  bridge.oninitialized = () => {
+    bridge.sendToolInput({ arguments: {} });
+    bridge.sendToolResult(toolResult);
+    window.hostLog.initialized = true;
+  };
+  document.body.appendChild(proxy);
+  // Listen before the proxy loads, so that its sandbox-proxy-ready is not missed.
+  await bridge.connect(new PostMessageTransport(proxy.contentWindow, proxy.contentWindow));
+  if (mode === "direct") proxy.srcdoc = `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${policy}">` + html;
+  else proxy.src = sandboxUrl;
+  window.bridge = bridge;
+  // What a person does in the chat app when they ask for the page again: the model calls show_page, the host draws the result.
+  window.showAgain = (result) => bridge.sendToolResult(result);
+};

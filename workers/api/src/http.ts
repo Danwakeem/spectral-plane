@@ -23,6 +23,7 @@ import { AMBIGUOUS_RECEIPT, isUnambiguousJson } from "./strict-json";
 import { revise } from "./revise";
 import { addImage } from "./images";
 import { changeState } from "./state";
+import { previewPage } from "./preview";
 
 const STATUS: Record<ErrorCode, number> = {
   invalid_request: 400,
@@ -185,6 +186,10 @@ export async function handleHttp(request: Request, env: Env): Promise<Response> 
     if (stateRead) return respond(await readState({ ...fields, artifactId: stated }, ctx));
     return respond(await changeState({ ...fields, artifactId: stated }, ctx, env));
   }
+
+  // The page's html as the viewer would show it, for whoever may reach the page (the same answer as the MCP tool preview_page).
+  const previewed = /^\/v1\/artifacts\/([^/]+)\/preview$/.exec(pathname)?.[1];
+  if (request.method === "GET" && previewed) return respond(await previewPage({ artifactId: previewed }, request, env));
 
   const [, artifactId, version] = /^\/v1\/artifacts\/([^/]+)(?:\/versions\/([^/]+))?$/.exec(pathname) ?? [];
   if (request.method === "GET" && artifactId) {
