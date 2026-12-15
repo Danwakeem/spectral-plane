@@ -124,7 +124,7 @@ async function publish(workers, key, title, html) {
 const stored = async (workers, artifactId) =>
   (await workers.db.prepare("SELECT body, typed FROM comments WHERE artifact_id = ? ORDER BY rowid").bind(artifactId).all()).results;
 
-async function draw(mode, workers, key, artifactId) {
+async function draw(mode, workers, key, artifactId, { hostRefuses, hostLoses, listFailsAfterLoss } = {}) {
   const { tools } = await mcp(workers, key, "tools/list", {});
   const appTools = tools.filter((t) => (t._meta?.ui?.visibility ?? ["model", "app"]).includes("app")).map((t) => t.name);
   const toolResult = await mcp(workers, key, "tools/call", { name: "show_page", arguments: { artifactId } });
@@ -142,6 +142,9 @@ async function draw(mode, workers, key, artifactId) {
     csp,
     toolResult,
     appTools,
+    hostRefuses,
+    hostLoses,
+    listFailsAfterLoss,
   });
   const view = mode === "direct" ? page.frameLocator("#proxy") : page.frameLocator("#proxy").frameLocator("#view");
   return { page, view, pageFrame: view.frameLocator("#frame"), appTools, log: () => page.evaluate(() => structuredClone(window.hostLog)) };
@@ -245,6 +248,90 @@ for (const mode of ["proxy", "direct"]) {
       const seenByModel = tools.filter((t) => (t._meta?.ui?.visibility ?? ["model", "app"]).includes("model")).map((t) => t.name);
       expect(seenByModel).not.toContain("save_comment");
       expect(seenByModel).toContain("add_comment");
+    });
+
+
+    // T-0116: ChatGPT refuses the view's call to save_comment with an error answer ("MCP Resource not found"), before it reaches us.
+    it("a host that refuses save_comment: Save and Reply each store one comment through add_comment, and the view stops asking", async () => {
+      const artifactId = await publish(on, owner.key, "refused", PAGE);
+      const shown = await draw(mode, on, owner.key, artifactId, { hostRefuses: ["save_comment"] });
+      await ready(shown);
+      await saveNote(shown, "typed in a host that refuses");
+      await shown.view.locator("#comment-status").filter({ hasText: "Saved as comment #1." }).waitFor();
+      await shown.view.locator('.thread:has-text("typed in a host that refuses") button:text-is("Reply")').click();
+      await shown.view.locator(".reply textarea").fill("a reply in that host");
+      await shown.view.locator('.reply button:text-is("Send reply")').click();
+      await shown.view.locator(".thread .note").filter({ hasText: "a reply in that host" }).waitFor();
+      const log = await shown.log();
+      // One refused try for the new comment, then the view remembers: the reply goes straight to add_comment.
+      expect(log.refused).toEqual(["save_comment"]);
+      expect(log.toolCalls.filter((n) => n === "add_comment")).toHaveLength(2);
+      expect(await stored(on, artifactId)).toEqual([
+        { body: "typed in a host that refuses", typed: null },
+        { body: "a reply in that host", typed: null },
+      ]);
+      await shown.page.close();
+    });
+
+    it("a refusal from our server is shown once, in our words and the server's, keeps the text, and is not retried", async () => {
+      const artifactId = await publish(on, owner.key, "too long", PAGE);
+      const shown = await draw(mode, on, owner.key, artifactId);
+      await ready(shown);
+      await shown.view.locator("#comment").click();
+      await shown.pageFrame.locator("#p").click();
+      await shown.view.locator("#compose").waitFor({ state: "visible" });
+      await shown.view.locator("#note").evaluate((el) => el.removeAttribute("maxlength"));
+      const long = "x".repeat(4001);
+      await shown.view.locator("#note").fill(long);
+      await shown.view.locator("#tell").uncheck();
+      await shown.view.locator("#save").click();
+      const status = shown.view.locator("#comment-status");
+      await status.filter({ hasText: "The comment was not saved. You can try again, or ask the agent in the chat to add it." }).waitFor();
+      expect((await status.textContent()).length).toBeGreaterThan(90);
+      expect(await shown.view.locator("#note").inputValue()).toBe(long);
+      const log = await shown.log();
+      expect(log.toolCalls.filter((n) => n === "save_comment")).toHaveLength(1);
+      expect(log.toolCalls).not.toContain("add_comment");
+      expect(await stored(on, artifactId)).toEqual([]);
+      await shown.page.close();
+    });
+
+
+    // T-0116 review B1: the host forwarded save_comment, our server wrote, then the host's own request failed.
+    it("a host that forwards save_comment and then answers with an error: one comment is stored, shown as saved, and save_comment stays in use", async () => {
+      const artifactId = await publish(on, owner.key, "lost answer", PAGE);
+      const shown = await draw(mode, on, owner.key, artifactId, { hostLoses: ["save_comment"] });
+      await ready(shown);
+      await saveNote(shown, "one note");
+      await shown.view.locator("#comment-status").filter({ hasText: "Saved as comment #1." }).waitFor();
+      await shown.view.locator('.thread:has-text("one note") button:text-is("Reply")').click();
+      await shown.view.locator(".reply textarea").fill("one reply");
+      await shown.view.locator('.reply button:text-is("Send reply")').click();
+      await shown.view.locator(".thread .note").filter({ hasText: "one reply" }).waitFor();
+      const log = await shown.log();
+      expect(log.toolCalls).not.toContain("add_comment");
+      expect(log.toolCalls.filter((n) => n === "save_comment")).toHaveLength(2);
+      expect(await stored(on, artifactId)).toEqual([
+        { body: "one note", typed: "view" },
+        { body: "one reply", typed: "view" },
+      ]);
+      await shown.page.close();
+    });
+
+    it("when the check after a lost answer fails too: no retry, the not-saved message shows, the text stays, and Save again stores nothing twice", async () => {
+      const artifactId = await publish(on, owner.key, "unsure", PAGE);
+      const shown = await draw(mode, on, owner.key, artifactId, { hostLoses: ["save_comment"], listFailsAfterLoss: 1 });
+      await ready(shown);
+      await saveNote(shown, "maybe stored");
+      await shown.view.locator("#comment-status").filter({ hasText: "The comment was not saved." }).waitFor();
+      expect(await shown.view.locator("#note").inputValue()).toBe("maybe stored");
+      expect((await shown.log()).toolCalls).not.toContain("add_comment");
+      // It did land, though the view could not tell. Pressing Save again checks first and finds it.
+      await shown.view.locator("#save").click();
+      await shown.view.locator("#comment-status").filter({ hasText: "Saved as comment #1." }).waitFor();
+      expect((await shown.log()).toolCalls).not.toContain("add_comment");
+      expect(await stored(on, artifactId)).toEqual([{ body: "maybe stored", typed: "view" }]);
+      await shown.page.close();
     });
 
   });
