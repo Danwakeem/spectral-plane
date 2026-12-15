@@ -1,7 +1,7 @@
 ---
 id: T-0095
 title: Comments you can leave on a page and the agent can answer, behind spectral-comments
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
