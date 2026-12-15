@@ -378,7 +378,8 @@ describe("the stored link opens a page for anyone who reads it, so it appears on
     const old = await publish("old", a.key);
     await env.DB.prepare("UPDATE links SET link_id = NULL WHERE artifact_id = ?").bind(old.artifactId).run();
     const html = await listing(a);
-    expect(html).toContain(`<a class="button outline sm" href="${fresh.viewUrl}" rel="noreferrer">Open</a>`);
+    // The drawing (an icon, icons.ts) is not part of what this checks: the link, its class, its rel and its word are.
+    expect(html.replace(/<svg[\s\S]*?<\/svg>/g, "")).toContain(`<a class="button outline sm" href="${fresh.viewUrl}" rel="noreferrer">Open</a>`);
     expect(html).not.toContain(old.link);
     expect(html).toContain("The link to this page was not kept");
     expect(html.match(/>Open</g)).toHaveLength(1);
@@ -452,7 +453,8 @@ describe("what an agent wrote cannot inject markup or forge a link", () => {
     expect(titlesIn(body)).toHaveLength(evil.length);
     expect(body).not.toMatch(/<script|<img|<b>|<a href="https:\/\/evil/);
     // The only tags in the page are ours.
-    const tags = new Set([...body.matchAll(/<\/?([a-z0-9]+)/g)].map((m) => m[1]));
+    // (The icons' own tags are checked by app-design.test.ts: each drawing must be one icons.ts wrote.)
+    const tags = new Set([...body.replace(/<svg[\s\S]*?<\/svg>/g, "").matchAll(/<\/?([a-z0-9]+)/g)].map((m) => m[1]));
     expect([...tags].sort()).toEqual(["a", "body", "button", "dd", "div", "dl", "dt", "form", "h1", "h2", "html", "input", "main", "nav", "span", "strong"]);
     const all = [...body.matchAll(/<a [^>]*href="([^"]*)"/g)].map((m) => m[1]!);
     // The header's two fixed links come first (T-0066); every other link is one of the pages' and is checked as before.

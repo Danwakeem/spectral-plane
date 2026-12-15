@@ -1285,14 +1285,14 @@ while :; do
   fetch "app home" "$app" / ${app_host:+-H "Host: $app_host"} "${limit[@]}"
   cookie_allowed=no
   gate_left
-  [ "$status" != 200 ] || ! grep -q 'Sign in with GitHub' "$tmp/body" || break
+  [ "$status" != 200 ] || ! grep -q 'Continue with GitHub' "$tmp/body" || break
   gate_pause
 done
 app_request "app home" /
 want "app home" 200
 app_headers_are "app home"
 [ -z "$(set_cookie_lines)" ] || die "app home: sets a cookie"
-grep -q 'Sign in with GitHub' "$tmp/body" || die "app home: no sign-in link"
+grep -q 'Continue with GitHub' "$tmp/body" || die "app home: no sign-in link"
 echo "smoke: ok: app home: 200, header set, no cookie, a sign-in link"
 
 app_request "app pages without a session" /pages

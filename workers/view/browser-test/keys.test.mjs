@@ -77,7 +77,7 @@ afterAll(async () => {
 
 async function signIn() {
   await page.goto(`${stack.app}/`);
-  await page.getByRole("link", { name: "Sign in with GitHub" }).click();
+  await page.getByRole("link", { name: "Continue with GitHub" }).click();
   if (consent) await page.getByRole("button", { name: "Authorize" }).click();
   await page.waitForURL(`${stack.app}/pages`);
 }

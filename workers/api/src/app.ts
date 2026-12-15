@@ -35,6 +35,7 @@ import { readBody } from "./context";
 import type { Env } from "./env";
 import { isGuestFlagEnabled, isOauthEnabled } from "./flags";
 import { google } from "./google";
+import { GITHUB_MARK, GOOGLE_G, icon, type IconName } from "./icons";
 import { agentGrants, authorizationServer } from "./oauth";
 import { providerFor, type SignInProvider } from "./providers";
 import { STYLE } from "./app-style";
@@ -133,24 +134,22 @@ const SIGN_IN_NOTES: Record<string, string> = {
   "unreachable-google": "Google did not answer. Please try again in a moment.",
 };
 
-// The Google button (R-0012 §6, T-0089): Google's own "G" in its own colors, unaltered, and its wording. It shows only
-// while the flag sign-in-google is on and the provider is set up; the route answers either way. No script, no style.
-const GOOGLE_G =
-  '<svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true" focusable="false"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
+// The Google button (R-0012 §6, T-0089, T-0090): Google's own "G" (icons.ts) and its wording. It shows only while the flag
+// sign-in-google is on and the provider is set up; the route answers either way. No script, no style.
 async function googleButton(env: Env): Promise<string> {
   if (!google.ready(env) || !(await isGuestFlagEnabled(env, "sign-in-google"))) return "";
-  return `<a class="button outline" href="/auth/google">${GOOGLE_G} Continue with Google</a>`;
+  return `<a class="button google" href="/auth/google">${GOOGLE_G}Continue with Google</a>`;
 }
 
 /** The sign-in buttons, one under the other and equally wide (a `.list` stretches them): GitHub's, then Google's if it is on. */
 async function signInButtons(env: Env): Promise<string> {
-  return `<div class="list">\n<a class="button" href="/auth/github">Sign in with GitHub</a>\n${await googleButton(env)}</div>`;
+  return `<div class="list">\n<a class="button" href="/auth/github">${GITHUB_MARK}Continue with GitHub</a>\n${await googleButton(env)}</div>`;
 }
 
 async function home(request: Request, env: Env): Promise<Response> {
   const note = new URL(request.url).searchParams.get("signin");
   // Only these words, from a fixed table: nothing in the address is ever put in the page.
-  const message = note !== null && Object.hasOwn(SIGN_IN_NOTES, note) ? `<p class="error">${esc(SIGN_IN_NOTES[note]!)}</p>\n` : "";
+  const message = note !== null && Object.hasOwn(SIGN_IN_NOTES, note) ? `${alert("error", esc(SIGN_IN_NOTES[note]!))}\n` : "";
   return html(
     "Spectral Plane",
     `<h1>Spectral Plane</h1>
@@ -169,29 +168,32 @@ const RESULTS: Record<string, { text: string; error: boolean }> = {
   refused: { text: "Nothing was changed: that page is not among yours.", error: true },
 };
 
+/** An alert: its icon says what kind it is, its words come from the caller (escaped there or fixed in code). */
+const alert = (kind: "ok" | "error", inner: string) => `<p class="${kind}">${icon(kind === "ok" ? "circle-check" : "circle-alert")}${inner}</p>`;
+
 const when = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 
 function pageRow(page: MyPage, session: Session): string {
   // The look of a button is chosen here, never from data: Open and Put back are safe (outline), Take down is the
   // destructive one and so is never the more prominent of the two (DESIGN.md, "Buttons").
-  const form = (action: string, label: string, variant: string, extra = "") =>
+  const form = (action: string, label: string, variant: string, extra: string, glyph: IconName) =>
     `<form method="post" action="${action}">` +
     `<input type="hidden" name="csrf" value="${esc(session.csrf)}">` +
     `<input type="hidden" name="artifactId" value="${esc(page.artifactId)}">${extra}` +
-    `<button type="submit" class="${variant} sm">${label}</button></form>`;
+    `<button type="submit" class="${variant} sm">${icon(glyph)}${label}</button></form>`;
   let status: string;
   let actions: string;
   if (page.shown) {
     status = `<span class="badge">Shown</span>`;
     actions =
-      (page.openUrl !== null ? `<a class="button outline sm" href="${esc(page.openUrl)}" rel="noreferrer">Open</a>` : "") +
-      form("/pages/take-down", "Take down", "destructive-outline");
+      (page.openUrl !== null ? `<a class="button outline sm" href="${esc(page.openUrl)}" rel="noreferrer">${icon("external-link")}Open</a>` : "") +
+      form("/pages/take-down", "Take down", "destructive-outline", "", "eye-off");
   } else if (page.takenDownByFounder) {
     status = `<span class="badge destructive">Taken down by the person who runs the service</span>`;
     actions = "";
   } else {
     status = `<span class="badge secondary">Taken down</span>`;
-    actions = page.putBackId !== null ? form("/pages/put-back", "Put back", "outline", `<input type="hidden" name="takedownId" value="${page.putBackId}">`) : "";
+    actions = page.putBackId !== null ? form("/pages/put-back", "Put back", "outline", `<input type="hidden" name="takedownId" value="${page.putBackId}">`, "undo-2") : "";
   }
   const note = page.shown && page.openUrl === null ? `<p class="note">The link to this page was not kept, so it cannot be opened from here.</p>` : "";
   return `<div class="page card">
@@ -208,7 +210,7 @@ function top(session: Session, current: "pages" | "keys"): string {
   return `<div class="top">
 <nav><strong class="brand">Spectral Plane</strong> ${link("pages", "/pages", "Your pages")} ${link("keys", "/keys", "Keys")}</nav>
 <div class="who note"><span>Signed in as <strong>${esc(session.name)}</strong></span>
-<form method="post" action="/auth/sign-out"><input type="hidden" name="csrf" value="${esc(session.csrf)}"><button type="submit" class="ghost sm">Sign out</button></form></div>
+<form method="post" action="/auth/sign-out"><input type="hidden" name="csrf" value="${esc(session.csrf)}"><button type="submit" class="ghost sm">${icon("log-out")}Sign out</button></form></div>
 </div>`;
 }
 
@@ -219,16 +221,16 @@ async function pages(request: Request, session: Session, token: string, env: Env
   const listed = await listMyPages({ token, before: query.get("before") ?? undefined }, personContext(env));
   const rows = listed.ok ? listed.value : { pages: [], next: null };
   const body = !listed.ok
-    ? `<p class="error">That list address is not valid. <a href="/pages">Back to the newest pages</a></p>`
+    ? alert("error", `That list address is not valid. <a href="/pages">Back to the newest pages</a>`)
     : rows.pages.length === 0
-      ? `<div class="panel"><p>Connect an agent to publish your first page.</p>\n<p><a class="button" href="/keys">Make a key</a></p></div>`
+      ? `<div class="panel empty">${icon("bot")}<p>Connect an agent to publish your first page.</p>\n<p><a class="button" href="/keys">${icon("key-round")}Make a key</a></p></div>`
       : `<div class="grid">\n${rows.pages.map((page) => pageRow(page, session)).join("\n")}\n</div>`;
   const older = rows.next !== null ? `<p class="more"><a class="button outline" href="/pages?before=${esc(rows.next)}">Older</a></p>` : "";
   return html(
     "Your pages",
     `${top(session, "pages")}
 <h1>Your pages</h1>
-${result ? `<p class="${result.error ? "error" : "ok"}">${esc(result.text)}</p>\n` : ""}${body}
+${result ? `${alert(result.error ? "error" : "ok", esc(result.text))}\n` : ""}${body}
 ${older}`,
     200,
     [],
@@ -248,7 +250,7 @@ const KEY_RESULTS: Record<string, { text: string; error: boolean }> = {
 function keyRow(key: MyKey, session: Session): string {
   const action = key.inUse
     ? `<div class="actions"><form method="post" action="/keys/revoke"><input type="hidden" name="csrf" value="${esc(session.csrf)}">` +
-      `<input type="hidden" name="keyId" value="${esc(key.keyId)}"><button type="submit" class="destructive sm">Revoke</button></form></div>`
+      `<input type="hidden" name="keyId" value="${esc(key.keyId)}"><button type="submit" class="destructive sm">${icon("ban")}Revoke</button></form></div>`
     : "";
   return `<div class="key">
 <div class="grow"><p class="name"><strong>${esc(key.name)}</strong> <span class="badge${key.inUse ? "" : " secondary"}">${key.inUse ? "In use" : "Revoked"}</span></p>
@@ -260,7 +262,7 @@ const makeForm = (session: Session) =>
   `<form method="post" action="/keys" class="make">
 <input type="hidden" name="csrf" value="${esc(session.csrf)}">
 <label>Name <input type="text" name="name" maxlength="64" required placeholder="laptop"></label>
-<button type="submit">Make a key</button>
+<button type="submit">${icon("key-round")}Make a key</button>
 </form>`;
 
 // What /keys says after an agent is revoked (only with the flag on): fixed words, chosen by a fixed key.
@@ -275,7 +277,7 @@ function agentRow(agent: MyAgent, session: Session): string {
 <div class="grow"><p class="name"><strong>${esc(agent.name)}</strong> <span class="badge outline">Allowed</span></p>
 <p class="note">Allowed ${when(agent.allowedAt)}.</p></div>
 <div class="actions"><form method="post" action="/keys/agents/revoke"><input type="hidden" name="csrf" value="${esc(session.csrf)}">` +
-    `<input type="hidden" name="agentId" value="${esc(agent.agentId)}"><button type="submit" class="destructive sm">Revoke</button></form></div></div>`;
+    `<input type="hidden" name="agentId" value="${esc(agent.agentId)}"><button type="submit" class="destructive sm">${icon("ban")}Revoke</button></form></div></div>`;
 }
 
 /** The section "Agents you allowed": only while the flag is on. A KV that does not answer costs this section only. */
@@ -283,14 +285,14 @@ async function agentsSection(token: string, session: Session, env: Env, done: st
   const result = done !== null && Object.hasOwn(AGENT_RESULTS, done) ? AGENT_RESULTS[done]! : null;
   const listed = await listMyAgents({ token }, { ...personContext(env), grants: agentGrants(env) });
   const body = !listed.ok
-    ? `<p class="error">The agents you allowed could not be loaded just now. Your keys above are not affected. Please try again in a moment.</p>`
+    ? alert("error", "The agents you allowed could not be loaded just now. Your keys above are not affected. Please try again in a moment.")
     : listed.value.agents.length === 0
-      ? `<p class="note">You have not allowed an agent yet.</p>`
+      ? `<p class="note">${icon("bot")}You have not allowed an agent yet.</p>`
       : `<div class="list">\n${listed.value.agents.map((agent) => agentRow(agent, session)).join("\n")}\n</div>`;
   return `
 <h2>Agents you allowed</h2>
 <p>An agent you allow can publish, read, change and take down your pages, until you revoke it or it goes unused for 30 days. A revoked agent can keep working for up to about a minute.</p>
-${result ? `<p class="${result.error ? "error" : "ok"}">${esc(result.text)}</p>\n` : ""}${body}`;
+${result ? `${alert(result.error ? "error" : "ok", esc(result.text))}\n` : ""}${body}`;
 }
 
 async function keys(request: Request, session: Session, token: string, env: Env): Promise<Response> {
@@ -307,11 +309,11 @@ async function keys(request: Request, session: Session, token: string, env: Env)
     `${top(session, "keys")}
 <h1>${heading}</h1>
 <p>A key lets an agent publish pages as you. Make one for each agent, and revoke it when you stop using that agent. You may have ${mine.max} in use at once.</p>
-${result ? `<p class="${result.error ? "error" : "ok"}">${esc(result.text)}</p>\n` : ""}${
+${result ? `${alert(result.error ? "error" : "ok", esc(result.text))}\n` : ""}${
       full ? `<p class="note">You have ${mine.max} keys in use, the most allowed. Revoke one to make another.</p>` : `<div class="panel">${makeForm(session)}</div>`
     }
 <h2>Keys</h2>
-${mine.keys.length === 0 ? `<p class="note">You have not made a key yet.</p>` : `<div class="list">\n${mine.keys.map((key) => keyRow(key, session)).join("\n")}\n</div>`}${agents ?? ""}`,
+${mine.keys.length === 0 ? `<p class="note">${icon("key-round")}You have not made a key yet.</p>` : `<div class="list">\n${mine.keys.map((key) => keyRow(key, session)).join("\n")}\n</div>`}${agents ?? ""}`,
     200,
     [],
     SAME_ORIGIN_POSTS,
@@ -329,7 +331,7 @@ function shownKey(name: string, key: string, session: Session, env: Env): Respon
     "Your new key",
     `${top(session, "keys")}
 <h1>Your new key</h1>
-<p class="ok">Key <strong>${esc(name)}</strong> is made. Copy it now: it is shown this once and cannot be shown again. Do not reload this page.</p>
+${alert("ok", `Key <strong>${esc(name)}</strong> is made. Copy it now: it is shown this once and cannot be shown again. Do not reload this page.`)}
 <pre>${esc(key)}</pre>
 <h2>Connect Claude Code</h2>
 <p>Run this once in your terminal:</p>
@@ -506,7 +508,7 @@ const cut = (value: string, max: number) => (value.length > max ? `${value.slice
 
 /** The error page of /authorize: our own words, and nothing from the request but what the library calls wire-safe. */
 const authorizeError = (note: string, status = 400, cookies: string[] = []) =>
-  html("This cannot be allowed", `<h1>This cannot be allowed</h1>\n<p class="error">${esc(note)}</p>\n<p class="note">Nothing was changed. Start again from your agent.</p>`, status, cookies);
+  html("This cannot be allowed", `<h1>This cannot be allowed</h1>\n${alert("error", esc(note))}\n<p class="note">Nothing was changed. Start again from your agent.</p>`, status, cookies);
 
 /**
  * An error of the library's helpers: always our page, never a redirect. Anyone can publish a client document that
@@ -567,7 +569,7 @@ async function authorize(request: Request, env: Env): Promise<Response> {
   }
   const consent = await api.beginConsent(authRequest);
   const loopback = details.redirectIsLoopback
-    ? `<p class="error"><strong>This sends access to a program on your computer.</strong> Continue only if you just started connecting from it.</p>\n`
+    ? `${alert("error", "<strong>This sends access to a program on your computer.</strong> Continue only if you just started connecting from it.")}\n`
     : "";
   const page = html(
     "Allow an agent?",

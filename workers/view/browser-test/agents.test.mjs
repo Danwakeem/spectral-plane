@@ -80,7 +80,7 @@ describe("agents you allowed, in a browser", () => {
 
   it("signs in, and /keys is 'Keys and agents' with an empty section", async () => {
     await page.goto(`${stack.app}/`);
-    await page.getByRole("link", { name: "Sign in with GitHub" }).click();
+    await page.getByRole("link", { name: "Continue with GitHub" }).click();
     await page.waitForURL(`${stack.app}/pages`);
     [{ id: accountId }] = await stack.query("SELECT id FROM accounts WHERE github_id = ?", who.id);
     await page.goto(`${stack.app}/keys`);

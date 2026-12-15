@@ -247,7 +247,7 @@ describe("a KV that does not answer", () => {
     expect(operations.length).toBeGreaterThan(0);
     expect(html).toContain("The agents you allowed could not be loaded just now.");
     expect(html).toContain("<h2>Keys</h2>");
-    expect(html).toContain('<button type="submit">Make a key</button>');
+    expect(html.replace(/<svg[\s\S]*?<\/svg>/g, "")).toContain('<button type="submit">Make a key</button>');
     expect(html).not.toContain("KV is not answering");
   });
 

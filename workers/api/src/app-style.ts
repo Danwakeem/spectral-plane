@@ -89,6 +89,20 @@ code { font: 0.875em var(--mono); background: var(--muted); border-radius: var(-
 .button.sm, button.sm { min-height: 2.25rem; padding: 0.25rem 0.75rem; }
 @media (max-width: 40rem) { .button.sm, button.sm { min-height: 2.5rem; } }
 
+/* Icons (icons.ts): inline SVG that takes the colour of the text beside it. A brand mark keeps its own colours. */
+.icon { width: 1rem; height: 1rem; flex: none; vertical-align: -0.125em; }
+.mark { width: 1.25rem; height: 1.25rem; flex: none; }
+.mark-dark { display: none; }
+@media (prefers-color-scheme: dark) { .mark-light { display: none; } .mark-dark { display: block; } }
+.note > .icon:first-child { margin-right: 0.375rem; }
+/* The Google button, in the colours and spacing of Google's own button: 12px, the G at 20px, 10px, the words, 12px. */
+.button.google { gap: 10px; padding: 0 12px; border-radius: 4px; background: #ffffff; color: #1f1f1f; border-color: #747775; }
+.button.google:hover { background: color-mix(in srgb, #1f1f1f 8%, #ffffff); }
+@media (prefers-color-scheme: dark) {
+  .button.google { background: #131314; color: #e3e3e3; border-color: #8e918f; }
+  .button.google:hover { background: color-mix(in srgb, #e3e3e3 8%, #131314); }
+}
+
 /* Forms. */
 form { margin: 0; }
 label { display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.875rem; font-weight: 500; line-height: 1; }
@@ -99,7 +113,8 @@ input[type=text]:focus-visible { outline: 2px solid var(--ring); outline-offset:
 .make label { flex: 1 1 14rem; }
 
 /* Alerts: class "ok" is the default alert, "error" the destructive one. */
-.ok, .error { margin: 1rem 0; padding: 0.75rem 1rem; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); color: var(--card-foreground); font-size: 0.875rem; line-height: 1.25rem; overflow-wrap: anywhere; }
+.ok, .error { position: relative; margin: 1rem 0; padding: 0.75rem 1rem 0.75rem 2.5rem; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); color: var(--card-foreground); font-size: 0.875rem; line-height: 1.25rem; overflow-wrap: anywhere; }
+.ok > .icon, .error > .icon { position: absolute; left: 1rem; top: 0.875rem; }
 .error { border-color: color-mix(in srgb, var(--destructive) 50%, var(--border)); color: var(--destructive-text); }
 
 /* The signed-in header: a simple top bar. */
@@ -149,4 +164,5 @@ main pre:first-of-type { border-width: 2px; border-color: var(--foreground); fon
 .panel > :first-child { margin-top: 0; }
 .panel > :last-child { margin-bottom: 0; }
 .panel h2 { margin-top: 0; }
+.panel.empty > .icon { display: block; width: 1.5rem; height: 1.5rem; margin-bottom: 0.5rem; color: var(--muted-foreground); }
 `;
