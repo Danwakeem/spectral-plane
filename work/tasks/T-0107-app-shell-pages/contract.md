@@ -1,7 +1,7 @@
 ---
 id: T-0107
 title: The management app in React, first step, the shell and the Pages screen at /next/pages
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
