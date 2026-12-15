@@ -104,7 +104,7 @@
   .badge { display: inline-flex; align-items: center; padding: 0.125rem 0.625rem; border: 1px solid transparent; border-radius: 9999px; background: var(--secondary); color: var(--secondary-foreground); font-size: 0.75rem; line-height: 1rem; font-weight: 600; white-space: nowrap; }
   .badge.outline { background: transparent; color: var(--foreground); border-color: var(--input); }
   .badge:empty { display: none; }
-  #frame { display: block; width: 100%; height: 480px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: #fff; }
+  #frame { display: block; width: 100%; height: 640px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: #fff; }
   #frame[hidden] { display: none; }
 
   /* Messages: an alert, with its icon, for what the interface says about what just happened. */
@@ -1249,10 +1249,20 @@ $("save").addEventListener("click", async () => {
 
 $("reload").addEventListener("click", () => { if (artifactId !== null) load(); });
 
-new ResizeObserver(() => notify("ui/notifications/size-changed", {
-  width: document.documentElement.scrollWidth,
-  height: document.documentElement.scrollHeight,
-})).observe(document.body);
+// T-0103: the height of the interface's own content (the body's border box and its margins), not the document's scroll height, which
+// is never less than the window the chat app gave us and so never shrinks. Sent when it changes, in either direction.
+function contentHeight() {
+  const style = getComputedStyle(document.body);
+  return Math.ceil(document.body.getBoundingClientRect().height + parseFloat(style.marginTop) + parseFloat(style.marginBottom));
+}
+let lastSent = "";
+new ResizeObserver(() => {
+  const size = { width: document.documentElement.scrollWidth, height: contentHeight() };
+  const key = size.width + "x" + size.height;
+  if (key === lastSent) return; // only when the size changed since the last one sent
+  lastSent = key;
+  notify("ui/notifications/size-changed", size);
+}).observe(document.body, { box: "border-box" });
 
 (async () => {
   const started = await rpc("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "speck-page-preview", version: "1.0.0" }, appCapabilities: {} });
