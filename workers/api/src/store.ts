@@ -454,6 +454,17 @@ export function artifactStore(env: Env): ArtifactStore {
       return over;
     },
 
+    async countImageFetch({ owner, at, since, max }) {
+      // Counted in the statement that writes, so that two requests at once cannot both take the last place.
+      const counted = await env.DB.prepare(
+        `INSERT INTO image_fetches (owner, created_at)
+         SELECT ?1, ?2 WHERE (SELECT COUNT(*) FROM image_fetches WHERE owner = ?1 AND created_at >= ?3) < ?4`,
+      )
+        .bind(owner, at, since, max)
+        .run();
+      return counted.meta.changes === 1;
+    },
+
     async readImage(idHash) {
       const row = await env.DB.prepare(
         `SELECT i.r2_key, i.content_type
