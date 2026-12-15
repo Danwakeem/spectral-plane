@@ -89,3 +89,10 @@ scripts/work-check lint                # work-check: 87 task(s) ok
 ## Suggestions (do not block)
 - Record the way a session came in by, so the "next sign-in through an older way" line can be exact rather than shown everywhere.
 - A later task could merge two accounts that both hold something; it is refused here as R-0012 A6 says.
+
+## After merging main (T-0090)
+
+- Merged origin/main (44bcf08). Conflicts: `workers/api/src/app.ts` (`when` kept exported, main's `alert()` helper kept and exported, pages and keys result lines use it plus the way notices) and `workers/api/test/app-design.test.ts` (main's icon check kept, `plus` added; my "page that refreshes to the provider" block kept).
+- Account page now uses Lucide icons from `icons.ts`: `plus` on Add buttons, `unlink` on Remove buttons (both added to the `LUCIDE` map, listed in DESIGN.md). `unlink` is asserted in `account-page.test.ts`, since no page in the app-design test has two ways.
+- Wording: the browser test uses "Continue with GitHub".
+- Screenshots retaken. Checks: tsc clean; workers 1096; smoke 125; browser 139; shellcheck clean; deploy-guard ok; work-check lint ok.

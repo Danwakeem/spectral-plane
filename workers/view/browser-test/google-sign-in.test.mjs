@@ -122,7 +122,7 @@ const signOut = async () => {
 describe("sign in with Google in a browser", () => {
   it("shows the Google button beside GitHub's, and signs a person who has only Google in, with the session in a hardened cookie", async () => {
     await page.goto(`${stack.app}/`);
-    expect(await page.getByRole("link", { name: "Sign in with GitHub" }).count()).toBe(1);
+    expect(await page.getByRole("link", { name: "Continue with GitHub" }).count()).toBe(1);
     await page.getByRole("link", { name: "Continue with Google" }).click();
     await page.waitForURL(`${stack.app}/pages`);
     expect(page.url()).toBe(`${stack.app}/pages`);
@@ -141,7 +141,7 @@ describe("sign in with Google in a browser", () => {
 
   it("puts a Google sign-in with the same verified Gmail address into the GitHub account, with the same pages", async () => {
     await page.goto(`${stack.app}/`);
-    await page.getByRole("link", { name: "Sign in with GitHub" }).click();
+    await page.getByRole("link", { name: "Continue with GitHub" }).click();
     await page.waitForURL(`${stack.app}/pages`);
     expect(await page.textContent("body")).toContain("gh-browser");
     await signOut();

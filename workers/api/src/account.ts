@@ -22,6 +22,7 @@ import {
 import {
   HOP,
   SAME_ORIGIN_POSTS,
+  alert,
   SESSION,
   STATE,
   cookie,
@@ -42,6 +43,7 @@ import {
   top,
 } from "./app";
 import type { Env } from "./env";
+import { icon, type IconName } from "./icons";
 import { isGuestFlagEnabled } from "./flags";
 import { agentGrants } from "./oauth";
 import { providers, type SignInProvider } from "./providers";
@@ -102,13 +104,13 @@ function resultWords(done: string, label: string | null, id: string | null): { t
 const HOW: Record<MyWay["how"], string> = { first: "made this account", link: "added by you", email: "added because its address matched" };
 
 /** The form with the form token, a hidden field or two, and one button. The look of the button is chosen here, never from data. */
-const actionForm = (session: Session, action: string, button: string, variant: string, hidden: Record<string, string> = {}) =>
+const actionForm = (session: Session, action: string, button: string, variant: string, hidden: Record<string, string> = {}, mark?: IconName) =>
   `<form method="post" action="${action}"><input type="hidden" name="csrf" value="${esc(session.csrf)}">` +
   Object.entries(hidden).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join("") +
-  `<button type="submit" class="${variant}">${esc(button)}</button></form>`;
+  `<button type="submit" class="${variant}">${mark ? icon(mark) : ""}${esc(button)}</button></form>`;
 
 function wayRow(way: MyWay, session: Session): string {
-  const remove = way.removable ? `<div class="actions">${actionForm(session, "/account/remove", `Remove ${way.label}`, "destructive-outline sm", { provider: way.provider })}</div>` : "";
+  const remove = way.removable ? `<div class="actions">${actionForm(session, "/account/remove", `Remove ${way.label}`, "destructive-outline sm", { provider: way.provider }, "unlink")}</div>` : "";
   return `<div class="key">
 <div class="grow"><p class="name"><strong>${esc(way.label)}</strong> <span class="badge outline">${esc(HOW[way.how])}</span></p>
 <p class="note">Called <strong>${esc(way.name)}</strong> when you last signed in with it. Added ${esc(dayOf(way.addedAt))}.</p></div>
@@ -165,7 +167,7 @@ export async function landingNotice(token: string, session: Session, env: Env, q
     const provider = (await addable(env, [])).find((p) => p.id === offered);
     if (provider) {
       out += `<div class="ok"><p>Another account here has the same address and signs in with ${esc(label)}. If both are you, sign in with ${esc(label)} to make them one.</p>` +
-        `<p class="actions">${actionForm(session, `/account/add/${provider.id}`, `Add ${label}`, "", {})}</p></div>\n`;
+        `<p class="actions">${actionForm(session, `/account/add/${provider.id}`, `Add ${label}`, "", {}, "plus")}</p></div>\n`;
     }
   }
   return out;
@@ -178,14 +180,14 @@ export async function account(request: Request, session: Session, token: string,
   const listed = await listMyWays({ token }, personContext(env));
   const mine = listed.ok ? listed.value : { ways: [], matching: true };
   const free = await addable(env, mine.ways.map((w) => w.provider));
-  const adds = free.map((p) => actionForm(session, `/account/add/${p.id}`, `Add ${p.label}`, "outline")).join("\n");
+  const adds = free.map((p) => actionForm(session, `/account/add/${p.id}`, `Add ${p.label}`, "outline", {}, "plus")).join("\n");
   const notices = await wayNotices(token, session, env);
   return html(
     "Account",
     `${top(session, "account")}
 <h1>Account</h1>
 <p>The ways you sign in. Each one opens this same account, with the same pages, keys and agents.</p>
-${result ? `<p class="${result.error ? "error" : "ok"}">${esc(result.text)}</p>\n` : ""}${notices}
+${result ? `${alert(result.error ? "error" : "ok", esc(result.text))}\n` : ""}${notices}
 <h2>Ways to sign in</h2>
 <div class="list">\n${mine.ways.map((w) => wayRow(w, session)).join("\n")}\n</div>
 <h2>Add a way</h2>

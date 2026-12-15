@@ -36,13 +36,23 @@ Focus: every link, button and field shows a 2px `--ring` outline with a 2px offs
 
 ## Which button
 
-- **Default** (solid primary): the one thing the page is for: Sign in with GitHub, Make a key, Allow, Continue.
+- **Default** (solid primary): the one thing the page is for: Continue with GitHub, Make a key, Allow, Continue.
 - **Outline**: a safe action that sits next to another, or a second choice: Open, Put back, Deny, Older, Back to your keys.
 - **Ghost**: chrome, such as Sign out.
 - **Destructive-outline** (red text, neutral border): a destructive action that sits beside a safe one: Take down (beside Open).
 - **Destructive** (solid red): a destructive action alone in its row: Revoke (a key or an agent).
 - A destructive action is never the most prominent button beside a safe one. **Secondary** and **link** exist for completeness and are not used yet.
 - A link that acts as a button is `a.button` with the same variant classes.
+
+## Icons and logos (T-0090)
+
+Nothing is drawn by hand. Every `<svg>` the app serves comes from `src/icons.ts`, inline (the policy allows no font and no file), and each entry names its source.
+
+- **Interface icons come from Lucide**, version **1.91.0** (npm `lucide-static`, ISC licence; `external-link` and `log-out` derive from Feather, MIT). The module holds the shapes of each icon, copied unchanged from `icons/<name>.svg` of that package; `icon(name)` wraps them with Lucide's own attributes. The licence notices are in the header of `icons.ts`. Lucide is not a dependency and there is no build step: only the icons used are copied. In use: `external-link` (Open), `eye-off` (Take down), `undo-2` (Put back), `key-round` (Make a key, no keys yet), `ban` (Revoke), `log-out` (Sign out), `circle-check` and `circle-alert` (alerts), `bot` (empty states), `plus` (Add a way), `unlink` (Remove a way).
+- **Colour and size:** an icon takes `currentColor` and is sized by `.icon` (1rem) in `/app.css`; beside text it is `aria-hidden`. A button keeps its words; there is no icon-only button. The icon never changes which variant a button is: Take down stays `destructive-outline`.
+- **Brand marks come from the brand's own files**, on that brand's sign-in button and nowhere else: Google's "G" from the HTML button configurator at developers.google.com/identity/branding-guidelines (standard colours, 20 px, on Google's button colours: white or #131314, stroke #747775 or #8E918F, text #1F1F1F or #E3E3E3, 12 px padding, 10 px after the G); GitHub's Invertocat from brand.github.com/GitHub_Logos.zip (white on the dark button in light mode, black on the light button in dark mode, never stretched or tinted, clear space of at least a sixth of its width).
+- **To add an icon:** take `icons/<name>.svg` from the same Lucide version (or name a newer version for the whole module and re-copy every icon), paste its inner elements into `LUCIDE` in `icons.ts`, use `icon("<name>")`, and add it to the list above. **To add a brand mark:** download the brand's own file from the brand's page, keep shape and colour, use it only on that brand's button, and say in `icons.ts` where it came from. Never draw one, never take one from memory, and never build SVG from a value a person, an agent or a provider sent.
+- `test/app-design.test.ts` checks every `<svg>` on every page is one of the closed set, is `aria-hidden`, and that no `<use>`, `<image>` or `<foreignObject>` appears.
 
 ## Adding a page
 

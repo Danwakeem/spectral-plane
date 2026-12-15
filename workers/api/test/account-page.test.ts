@@ -7,6 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import worker from "../src/index";
 import { resetFlags } from "../src/flags";
 import { resetGoogleKeys } from "../src/google";
+import { icon } from "../src/icons";
 import { agentGrants, authorizationServer } from "../src/oauth";
 import { artifactStore } from "../src/store";
 import { env, httpPublish, META, migrate } from "./helpers";
@@ -270,6 +271,7 @@ describe("adding a way (R-0012 §4 steps 2 to 5)", () => {
     for (const row of await identities()) if (row.hash) expect(page).not.toContain(row.hash);
     // Remove on both, add for neither (both providers are on the account).
     expect(page.match(/action="\/account\/remove"/g)).toHaveLength(2);
+    expect(page).toContain(icon("unlink"));
     expect(page).not.toContain("/account/add/");
   });
 

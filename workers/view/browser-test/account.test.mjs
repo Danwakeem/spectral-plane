@@ -112,7 +112,7 @@ const signOut = async () => {
 };
 const signInWith = async (provider) => {
   await page.goto(`${stack.app}/`);
-  await page.getByRole("link", { name: provider === "github" ? "Sign in with GitHub" : "Continue with Google" }).click();
+  await page.getByRole("link", { name: provider === "github" ? "Continue with GitHub" : "Continue with Google" }).click();
   await page.waitForURL(`${stack.app}/pages`);
 };
 /** Makes a key in the page and has an agent publish one page with it: the account then holds a page and a key. */

@@ -311,7 +311,7 @@ describe("the header and the empty list", () => {
       expect(top).toContain('action="/auth/sign-out"');
       expect(html).toContain('<meta name="referrer" content="same-origin">');
     }
-    expect(await (await app("/pages", { token: a.token })).text()).toContain('<a class="button" href="/keys">Make a key</a>');
+    expect((await (await app("/pages", { token: a.token })).text()).replace(/<svg[\s\S]*?<\/svg>/g, "")).toContain('<a class="button" href="/keys">Make a key</a>');
   });
 
   it("sends a person with no session from /keys to the home page", async () => {
