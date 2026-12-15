@@ -1,7 +1,7 @@
 ---
 id: T-0110
 title: A screenshot of each page on its card in the app
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
