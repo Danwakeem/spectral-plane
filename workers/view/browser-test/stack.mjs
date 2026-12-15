@@ -79,7 +79,7 @@ export async function startStack({ entries = {}, artifactOrigin, github, posthog
   }
 
   async function ready(url, ok) {
-    const deadline = Date.now() + 30_000;
+    const deadline = Date.now() + 55_000;
     while (Date.now() < deadline) {
       try {
         // A dev server whose build failed accepts the request and never answers.

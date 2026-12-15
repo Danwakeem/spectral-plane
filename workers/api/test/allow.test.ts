@@ -133,7 +133,7 @@ describe("the Allow page, signed in", () => {
     expect(page.html).toContain('"Agents you allowed" on <a href="/keys">Keys</a>');
     expect(page.html).toContain(`name="csrf" value="${p.csrf}"`);
     expect(page.html).toMatch(/name="decision" value="approve">Allow<\/button>/);
-    expect(page.html).toMatch(/name="decision" value="deny">Deny<\/button>/);
+    expect(page.html).toMatch(/name="decision" value="deny" class="outline">Deny<\/button>/);
     expect(page.html).not.toMatch(/<script/i);
     // One policy, not two: the library's frame ban is merged into ours; its own cookie ties the handle to this browser.
     expect(page.response.headers.get("x-frame-options")).toBe("DENY");

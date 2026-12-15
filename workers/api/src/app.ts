@@ -36,6 +36,7 @@ import { isOauthEnabled } from "./flags";
 import { agentGrants, authorizationServer } from "./oauth";
 import { looksLikeCode } from "./github";
 import { providerFor, type SignInProvider } from "./providers";
+import { STYLE } from "./app-style";
 import { artifactStore } from "./store";
 
 const SESSION = "__Host-session";
@@ -66,28 +67,6 @@ const SECURITY_HEADERS = {
   "X-Content-Type-Options": "nosniff",
 };
 
-const STYLE = `body { font: 16px/1.5 system-ui, sans-serif; max-width: 34rem; margin: 3rem auto; padding: 0 1rem; color: #1a1a1a; }
-h1 { font-size: 1.5rem; }
-.note { color: #555; font-size: 0.9rem; }
-.ok { background: #eaf6ec; border: 1px solid #b9dfbf; padding: 0.5rem 0.75rem; }
-.page { border-top: 1px solid #ddd; padding: 0.75rem 0; }
-.page h2 { font-size: 1.05rem; margin: 0 0 0.25rem; overflow-wrap: anywhere; }
-.page p { margin: 0.1rem 0; }
-.actions { margin-top: 0.6rem; display: flex; flex-wrap: wrap; align-items: center; gap: 1.5rem; }
-.actions a { padding: 0.5rem 0; }
-.page form, .key form { display: inline; }
-.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; border-bottom: 1px solid #ddd; padding-bottom: 0.75rem; margin-bottom: 1rem; }
-.top nav a { margin-right: 1rem; }
-.top .who { margin: 0; }
-.top form { display: inline; margin-left: 0.75rem; }
-.key { border-top: 1px solid #ddd; padding: 0.6rem 0; }
-.key p { margin: 0.1rem 0; overflow-wrap: anywhere; }
-pre { background: #f4f4f4; border: 1px solid #ddd; padding: 0.6rem 0.75rem; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
-input[type=text] { font: inherit; padding: 0.4rem; width: 14rem; max-width: 100%; }
-.error { background: #fdecea; border: 1px solid #f5c2bd; padding: 0.5rem 0.75rem; }
-.button, button { display: inline-block; font: inherit; padding: 0.5rem 1rem; border: 1px solid #1a1a1a; background: #1a1a1a; color: #fff; text-decoration: none; cursor: pointer; }
-`;
-
 function respond(body: string, status: number, type: string, extra: Record<string, string> = {}, cookies: string[] = []): Response {
   const headers = new Headers({ ...SECURITY_HEADERS, "Content-Type": type, ...extra });
   for (const cookie of cookies) headers.append("Set-Cookie", cookie);
@@ -99,10 +78,11 @@ function respond(body: string, status: number, type: string, extra: Record<strin
 // policy for that page to `same-origin`: its form sends the exact origin, and nothing is ever sent to another site.
 const SAME_ORIGIN_POSTS = `<meta name="referrer" content="same-origin">`;
 
-const html = (title: string, main: string, status = 200, cookies: string[] = [], head = "") =>
+/** `wide` and `medium` are the signed-in pages (no card around the whole page); the default is one narrow card. */
+const html = (title: string, main: string, status = 200, cookies: string[] = [], head = "", layout: "narrow" | "medium" | "wide" = "narrow") =>
   respond(
     `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${head}` +
-      `<title>${esc(title)}</title><link rel="stylesheet" href="/app.css"></head><body>\n<main>\n${main}\n</main></body></html>\n`,
+      `<title>${esc(title)}</title><link rel="stylesheet" href="/app.css"></head><body>\n<main${layout === "narrow" ? "" : ` class="${layout}"`}>\n${main}\n</main></body></html>\n`,
     status,
     "text/html; charset=utf-8",
     {},
@@ -176,37 +156,43 @@ const RESULTS: Record<string, { text: string; error: boolean }> = {
 const when = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 
 function pageRow(page: MyPage, session: Session): string {
-  const form = (action: string, label: string, extra = "") =>
+  // The look of a button is chosen here, never from data: Open and Put back are safe (outline), Take down is the
+  // destructive one and so is never the more prominent of the two (DESIGN.md, "Buttons").
+  const form = (action: string, label: string, variant: string, extra = "") =>
     `<form method="post" action="${action}">` +
     `<input type="hidden" name="csrf" value="${esc(session.csrf)}">` +
     `<input type="hidden" name="artifactId" value="${esc(page.artifactId)}">${extra}` +
-    `<button type="submit">${label}</button></form>`;
+    `<button type="submit" class="${variant} sm">${label}</button></form>`;
   let status: string;
   let actions: string;
   if (page.shown) {
-    status = "Shown";
-    actions = (page.openUrl !== null ? `<a href="${esc(page.openUrl)}" rel="noreferrer">Open</a> ` : "") + form("/pages/take-down", "Take down");
+    status = `<span class="badge">Shown</span>`;
+    actions =
+      (page.openUrl !== null ? `<a class="button outline sm" href="${esc(page.openUrl)}" rel="noreferrer">Open</a>` : "") +
+      form("/pages/take-down", "Take down", "destructive-outline");
   } else if (page.takenDownByFounder) {
-    status = "Taken down by the person who runs the service";
+    status = `<span class="badge destructive">Taken down by the person who runs the service</span>`;
     actions = "";
   } else {
-    status = "Taken down";
-    actions = page.putBackId !== null ? form("/pages/put-back", "Put back", `<input type="hidden" name="takedownId" value="${page.putBackId}">`) : "";
+    status = `<span class="badge secondary">Taken down</span>`;
+    actions = page.putBackId !== null ? form("/pages/put-back", "Put back", "outline", `<input type="hidden" name="takedownId" value="${page.putBackId}">`) : "";
   }
   const note = page.shown && page.openUrl === null ? `<p class="note">The link to this page was not kept, so it cannot be opened from here.</p>` : "";
-  return `<div class="page">
-<h2>${esc(page.title)}</h2>
-<p>${status}. Made ${when(page.createdAt)}, updated ${when(page.updatedAt)}, ${page.versions} ${page.versions === 1 ? "version" : "versions"}.</p>
-${note}<div class="actions">${actions}</div>
+  return `<div class="page card">
+<div class="card-header"><h2>${esc(page.title)}</h2>${status}</div>
+<div class="card-content"><dl class="facts"><dt>Made</dt><dd>${when(page.createdAt)}</dd><dt>Updated</dt><dd>${when(page.updatedAt)}</dd><dt>Versions</dt><dd>${page.versions}</dd></dl>
+${note}</div>
+<div class="card-footer">${actions}</div>
 </div>`;
 }
 
-/** The header of the signed-in pages: where you are, the two places to go, and Sign out within a thumb's reach. */
-function top(session: Session): string {
+/** The header of the signed-in pages: the service, the two places to go (the current one marked), who is signed in, and Sign out. */
+function top(session: Session, current: "pages" | "keys"): string {
+  const link = (id: "pages" | "keys", href: string, label: string) => `<a href="${href}"${current === id ? ` aria-current="page"` : ""}>${label}</a>`;
   return `<div class="top">
-<nav><a href="/pages">Your pages</a> <a href="/keys">Keys</a></nav>
-<div class="who note">Signed in as <strong>${esc(session.name)}</strong>
-<form method="post" action="/auth/sign-out"><input type="hidden" name="csrf" value="${esc(session.csrf)}"><button type="submit">Sign out</button></form></div>
+<nav><strong class="brand">Spectral Plane</strong> ${link("pages", "/pages", "Your pages")} ${link("keys", "/keys", "Keys")}</nav>
+<div class="who note"><span>Signed in as <strong>${esc(session.name)}</strong></span>
+<form method="post" action="/auth/sign-out"><input type="hidden" name="csrf" value="${esc(session.csrf)}"><button type="submit" class="ghost sm">Sign out</button></form></div>
 </div>`;
 }
 
@@ -219,18 +205,19 @@ async function pages(request: Request, session: Session, token: string, env: Env
   const body = !listed.ok
     ? `<p class="error">That list address is not valid. <a href="/pages">Back to the newest pages</a></p>`
     : rows.pages.length === 0
-      ? `<p>Connect an agent to publish your first page.</p>\n<p><a class="button" href="/keys">Make a key</a></p>`
-      : rows.pages.map((page) => pageRow(page, session)).join("\n");
-  const older = rows.next !== null ? `<p><a href="/pages?before=${esc(rows.next)}">Older</a></p>` : "";
+      ? `<div class="panel"><p>Connect an agent to publish your first page.</p>\n<p><a class="button" href="/keys">Make a key</a></p></div>`
+      : `<div class="grid">\n${rows.pages.map((page) => pageRow(page, session)).join("\n")}\n</div>`;
+  const older = rows.next !== null ? `<p class="more"><a class="button outline" href="/pages?before=${esc(rows.next)}">Older</a></p>` : "";
   return html(
     "Your pages",
-    `${top(session)}
+    `${top(session, "pages")}
 <h1>Your pages</h1>
 ${result ? `<p class="${result.error ? "error" : "ok"}">${esc(result.text)}</p>\n` : ""}${body}
 ${older}`,
     200,
     [],
     SAME_ORIGIN_POSTS,
+    "wide",
   );
 }
 
@@ -245,19 +232,19 @@ const KEY_RESULTS: Record<string, { text: string; error: boolean }> = {
 function keyRow(key: MyKey, session: Session): string {
   const action = key.inUse
     ? `<div class="actions"><form method="post" action="/keys/revoke"><input type="hidden" name="csrf" value="${esc(session.csrf)}">` +
-      `<input type="hidden" name="keyId" value="${esc(key.keyId)}"><button type="submit">Revoke</button></form></div>`
+      `<input type="hidden" name="keyId" value="${esc(key.keyId)}"><button type="submit" class="destructive sm">Revoke</button></form></div>`
     : "";
   return `<div class="key">
-<p><strong>${esc(key.name)}</strong></p>
-<p>${key.inUse ? "In use" : "Revoked"}. Made ${when(key.createdAt)}.</p>
+<div class="grow"><p class="name"><strong>${esc(key.name)}</strong> <span class="badge${key.inUse ? "" : " secondary"}">${key.inUse ? "In use" : "Revoked"}</span></p>
+<p class="note">Made ${when(key.createdAt)}.</p></div>
 ${action}</div>`;
 }
 
 const makeForm = (session: Session) =>
-  `<form method="post" action="/keys">
+  `<form method="post" action="/keys" class="make">
 <input type="hidden" name="csrf" value="${esc(session.csrf)}">
-<p><label>Name <input type="text" name="name" maxlength="64" required placeholder="laptop"></label>
-<button type="submit">Make a key</button></p>
+<label>Name <input type="text" name="name" maxlength="64" required placeholder="laptop"></label>
+<button type="submit">Make a key</button>
 </form>`;
 
 // What /keys says after an agent is revoked (only with the flag on): fixed words, chosen by a fixed key.
@@ -269,10 +256,10 @@ const AGENT_RESULTS: Record<string, { text: string; error: boolean }> = {
 
 function agentRow(agent: MyAgent, session: Session): string {
   return `<div class="key">
-<p><strong>${esc(agent.name)}</strong></p>
-<p>Allowed ${when(agent.allowedAt)}.</p>
+<div class="grow"><p class="name"><strong>${esc(agent.name)}</strong> <span class="badge outline">Allowed</span></p>
+<p class="note">Allowed ${when(agent.allowedAt)}.</p></div>
 <div class="actions"><form method="post" action="/keys/agents/revoke"><input type="hidden" name="csrf" value="${esc(session.csrf)}">` +
-    `<input type="hidden" name="agentId" value="${esc(agent.agentId)}"><button type="submit">Revoke</button></form></div></div>`;
+    `<input type="hidden" name="agentId" value="${esc(agent.agentId)}"><button type="submit" class="destructive sm">Revoke</button></form></div></div>`;
 }
 
 /** The section "Agents you allowed": only while the flag is on. A KV that does not answer costs this section only. */
@@ -283,7 +270,7 @@ async function agentsSection(token: string, session: Session, env: Env, done: st
     ? `<p class="error">The agents you allowed could not be loaded just now. Your keys above are not affected. Please try again in a moment.</p>`
     : listed.value.agents.length === 0
       ? `<p class="note">You have not allowed an agent yet.</p>`
-      : listed.value.agents.map((agent) => agentRow(agent, session)).join("\n");
+      : `<div class="list">\n${listed.value.agents.map((agent) => agentRow(agent, session)).join("\n")}\n</div>`;
   return `
 <h2>Agents you allowed</h2>
 <p>An agent you allow can publish, read, change and take down your pages, until you revoke it or it goes unused for 30 days. A revoked agent can keep working for up to about a minute.</p>
@@ -301,17 +288,18 @@ async function keys(request: Request, session: Session, token: string, env: Env)
   const heading = agents === null ? "Your keys" : "Keys and agents";
   return html(
     heading,
-    `${top(session)}
+    `${top(session, "keys")}
 <h1>${heading}</h1>
 <p>A key lets an agent publish pages as you. Make one for each agent, and revoke it when you stop using that agent. You may have ${mine.max} in use at once.</p>
 ${result ? `<p class="${result.error ? "error" : "ok"}">${esc(result.text)}</p>\n` : ""}${
-      full ? `<p class="note">You have ${mine.max} keys in use, the most allowed. Revoke one to make another.</p>` : makeForm(session)
+      full ? `<p class="note">You have ${mine.max} keys in use, the most allowed. Revoke one to make another.</p>` : `<div class="panel">${makeForm(session)}</div>`
     }
 <h2>Keys</h2>
-${mine.keys.length === 0 ? `<p class="note">You have not made a key yet.</p>` : mine.keys.map((key) => keyRow(key, session)).join("\n")}${agents ?? ""}`,
+${mine.keys.length === 0 ? `<p class="note">You have not made a key yet.</p>` : `<div class="list">\n${mine.keys.map((key) => keyRow(key, session)).join("\n")}\n</div>`}${agents ?? ""}`,
     200,
     [],
     SAME_ORIGIN_POSTS,
+    "medium",
   );
 }
 
@@ -323,7 +311,7 @@ function shownKey(name: string, key: string, session: Session, env: Env): Respon
   const address = mcpAddress(env);
   return html(
     "Your new key",
-    `${top(session)}
+    `${top(session, "keys")}
 <h1>Your new key</h1>
 <p class="ok">Key <strong>${esc(name)}</strong> is made. Copy it now: it is shown this once and cannot be shown again. Do not reload this page.</p>
 <pre>${esc(key)}</pre>
@@ -337,10 +325,11 @@ function shownKey(name: string, key: string, session: Session, env: Env): Respon
 <li>Sign-in: choose <strong>API key</strong>, sent as <strong>Authorization: Bearer</strong>, and paste the key above.</li>
 </ol>
 <p>Then ask your agent to publish a page. It will appear in <a href="/pages">Your pages</a>.</p>
-<p><a href="/keys">Back to your keys</a></p>`,
+<p><a class="button outline" href="/keys">Back to your keys</a></p>`,
     200,
     [],
     SAME_ORIGIN_POSTS,
+    "medium",
   );
 }
 
@@ -565,7 +554,7 @@ ${loopback}<p>It can publish pages, and read, change and take down your pages. I
 <p class="note">You can stop it at any time under "Agents you allowed" on <a href="/keys">Keys</a>. An agent that goes unused for 30 days is stopped.</p>
 <form method="post" action="/authorize">
 <input type="hidden" name="csrf" value="${esc(session.csrf)}"><input type="hidden" name="handle" value="${esc(consent.handle)}">
-<p class="actions"><button type="submit" name="decision" value="approve">Allow</button> <button type="submit" name="decision" value="deny">Deny</button></p>
+<p class="actions"><button type="submit" name="decision" value="approve">Allow</button> <button type="submit" name="decision" value="deny" class="outline">Deny</button></p>
 </form>`,
     200,
     consent.headers.getSetCookie(),

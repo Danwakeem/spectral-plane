@@ -129,7 +129,8 @@ describe("making a key", () => {
     for (const path of ["/keys", "/pages", "/keys?done=full"]) expect(await (await app(path, { token: a.token })).text()).not.toContain(key);
     const listed = await keysPage(a);
     expect(listed).toContain("<strong>laptop</strong>");
-    expect(listed).toContain("In use. Made ");
+    expect(listed).toContain(">In use</span>");
+    expect(listed).toContain("Made ");
   });
 
   it("writes the key to no log line, and the make form's answer is the only place it appears", async () => {
@@ -191,7 +192,8 @@ describe("revoking a key", () => {
     const v1 = await call("/v1/artifacts", { method: "POST", headers: headers(key, { "Content-Type": "application/json" }), body: "{}" });
     expect(v1.status).toBe(401);
     const html = await keysPage(a, "?done=revoked");
-    expect(html).toContain("Revoked. Made ");
+    expect(html).toContain(">Revoked</span>");
+    expect(html).toContain("Made ");
     expect(html).not.toContain('action="/keys/revoke"');
     // Revoking again is harmless.
     expect((await revoke(a, id!)).headers.get("location")).toBe("/keys?done=revoked");
@@ -301,8 +303,10 @@ describe("the header and the empty list", () => {
     for (const path of ["/pages", "/keys"]) {
       const html = await (await app(path, { token: a.token })).text();
       const top = html.slice(html.indexOf('<div class="top">'), html.indexOf("</div>\n</div>") + 1);
-      expect(top).toContain('<a href="/pages">Your pages</a>');
-      expect(top).toContain('<a href="/keys">Keys</a>');
+      expect(top).toMatch(/<a href="\/pages"[^>]*>Your pages<\/a>/);
+      expect(top).toMatch(/<a href="\/keys"[^>]*>Keys<\/a>/);
+      // The page you are on is marked (T-0086).
+      expect(top).toContain(`<a href="${path}" aria-current="page">`);
       expect(top).toContain("Signed in as");
       expect(top).toContain('action="/auth/sign-out"');
       expect(html).toContain('<meta name="referrer" content="same-origin">');

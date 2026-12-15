@@ -104,8 +104,8 @@ describe("the list", () => {
     expect((await post(`/v1/artifacts/${second.artifactId}/versions`, { baseVersion: 1, ...page("second page v2") }, a.key)).status).toBe(201);
     const html = await listing(a);
     expect(titlesIn(html)).toEqual(["second page v2", "first page"]);
-    expect(html).toMatch(/Shown\. Made \d{4}-\d\d-\d\d \d\d:\d\d UTC, updated \d{4}-\d\d-\d\d \d\d:\d\d UTC, 2 versions\./);
-    expect(html).toMatch(/Shown\. Made [^<]*, 1 version\./);
+    expect(html).toMatch(/>Shown<\/span>[\s\S]*?<dt>Made<\/dt><dd>\d{4}-\d\d-\d\d \d\d:\d\d UTC<\/dd><dt>Updated<\/dt><dd>\d{4}-\d\d-\d\d \d\d:\d\d UTC<\/dd><dt>Versions<\/dt><dd>2<\/dd>/);
+    expect(html).toMatch(/>Shown<\/span>[\s\S]*?<dt>Made<\/dt>[\s\S]*?<dt>Versions<\/dt><dd>1<\/dd>/);
     expect(await stateOf(first.artifactId)).toBe(true);
   });
 
@@ -116,7 +116,7 @@ describe("the list", () => {
     const one = await listing(a);
     expect(titlesIn(one)).toHaveLength(50);
     expect(titlesIn(one)[0]).toBe("p51");
-    const older = /<a href="(\/pages\?before=[A-Za-z0-9_-]+)">Older<\/a>/.exec(one)![1]!;
+    const older = /<a class="button outline" href="(\/pages\?before=[A-Za-z0-9_-]+)">Older<\/a>/.exec(one)![1]!;
     const two = await listing(a, older.slice("/pages".length));
     expect(titlesIn(two)).toEqual(["p01", "p00"]);
     expect(two).not.toContain(">Older<");
@@ -306,7 +306,7 @@ describe("take down and put back", () => {
     expect(down.headers.get("location")).toBe("/pages?done=down");
     const html = await listing(a, "?done=down");
     expect(html).toContain("The page was taken down.");
-    expect(html).toContain("Taken down.");
+    expect(html).toContain(">Taken down</span>");
     expect(html).toContain(">Put back<");
     expect(html).not.toContain(">Take down<");
     expect(html).not.toContain(">Open<");
@@ -316,7 +316,7 @@ describe("take down and put back", () => {
     expect(up.headers.get("location")).toBe("/pages?done=up");
     expect((await viewArtifact({ linkId: mine.link }, { store: artifactStore(env) })).ok).toBe(true);
     const back = await listing(a, "?done=up");
-    expect(back).toContain("Shown.");
+    expect(back).toContain(">Shown</span>");
     expect(back).toContain(">Take down<");
   });
 
@@ -378,7 +378,7 @@ describe("the stored link opens a page for anyone who reads it, so it appears on
     const old = await publish("old", a.key);
     await env.DB.prepare("UPDATE links SET link_id = NULL WHERE artifact_id = ?").bind(old.artifactId).run();
     const html = await listing(a);
-    expect(html).toContain(`<a href="${fresh.viewUrl}" rel="noreferrer">Open</a>`);
+    expect(html).toContain(`<a class="button outline sm" href="${fresh.viewUrl}" rel="noreferrer">Open</a>`);
     expect(html).not.toContain(old.link);
     expect(html).toContain("The link to this page was not kept");
     expect(html.match(/>Open</g)).toHaveLength(1);
@@ -448,12 +448,12 @@ describe("what an agent wrote cannot inject markup or forge a link", () => {
     ];
     for (const title of evil) await publish(title, a.key);
     const html = await listing(a);
-    const body = html.slice(html.indexOf("<main>"));
+    const body = html.slice(html.indexOf("<main"));
     expect(titlesIn(body)).toHaveLength(evil.length);
     expect(body).not.toMatch(/<script|<img|<b>|<a href="https:\/\/evil/);
     // The only tags in the page are ours.
     const tags = new Set([...body.matchAll(/<\/?([a-z0-9]+)/g)].map((m) => m[1]));
-    expect([...tags].sort()).toEqual(["a", "body", "button", "div", "form", "h1", "h2", "html", "input", "main", "nav", "p", "strong"]);
+    expect([...tags].sort()).toEqual(["a", "body", "button", "dd", "div", "dl", "dt", "form", "h1", "h2", "html", "input", "main", "nav", "span", "strong"]);
     const all = [...body.matchAll(/<a [^>]*href="([^"]*)"/g)].map((m) => m[1]!);
     // The header's two fixed links come first (T-0066); every other link is one of the pages' and is checked as before.
     expect(all.slice(0, 2)).toEqual(["/pages", "/keys"]);

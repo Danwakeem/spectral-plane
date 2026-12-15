@@ -123,7 +123,7 @@ describe("my pages in a browser", () => {
     expect(await row(MARKUP).count()).toBe(1);
     expect(await page.locator("main b, main script").count()).toBe(0);
     expect(await page.evaluate(() => window.pwned)).toBeUndefined();
-    expect(await row(MARKUP).textContent()).toContain("Shown.");
+    expect(await row(MARKUP).textContent()).toContain("Shown");
     expect(await page.getByRole("heading", { name: "browser test" }).count()).toBe(0);
     expect(await page.evaluate(() => document.scripts.length)).toBe(0);
     const open = row(MARKUP).getByRole("link", { name: "Open" });
@@ -141,7 +141,7 @@ describe("my pages in a browser", () => {
     // A same-origin form post answered by a same-site redirect: the Strict cookie goes along.
     await page.waitForURL(`${stack.app}/pages?done=down`);
     expect(await page.textContent("body")).toContain("The page was taken down.");
-    expect(await row(MARKUP).textContent()).toContain("Taken down.");
+    expect(await row(MARKUP).textContent()).toContain("Taken down");
     expect(await row(MARKUP).getByRole("link", { name: "Open" }).count()).toBe(0);
     expect(await linkAnswers(mine.viewUrl)).toBe(404);
     await page.goto(mine.viewUrl);
@@ -151,7 +151,7 @@ describe("my pages in a browser", () => {
     await row(MARKUP).getByRole("button", { name: "Put back" }).click();
     await page.waitForURL(`${stack.app}/pages?done=up`);
     expect(await page.textContent("body")).toContain("The page was put back.");
-    expect(await row(MARKUP).textContent()).toContain("Shown.");
+    expect(await row(MARKUP).textContent()).toContain("Shown");
     expect(await linkAnswers(mine.viewUrl)).toBe(200);
   });
 
