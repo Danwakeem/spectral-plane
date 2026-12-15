@@ -1,7 +1,7 @@
 ---
 id: T-0106
 title: Search your pages by title, for agents (list_artifacts) and over HTTP
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
