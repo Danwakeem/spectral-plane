@@ -1,9 +1,12 @@
 import { useState } from "react";
-import { ArchiveIcon, ArchiveRestoreIcon, ImageOffIcon, MessageSquareIcon, MoreHorizontalIcon } from "lucide-react";
+import { useDraggable } from "@dnd-kit/core";
+import { ArchiveIcon, ArchiveRestoreIcon, FolderIcon, ImageOffIcon, MessageSquareIcon, MoreHorizontalIcon } from "lucide-react";
+import { Link } from "react-router";
+import { DragHandle, Tick } from "@/components/drag-handle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { PageData } from "@/lib/api";
 import { when } from "@/lib/when";
 import { cn } from "@/lib/utils";
@@ -29,16 +32,45 @@ function Placeholder() {
  * One card. A published page's whole card is one link, the title's (a stretched link: its ::after covers the card), so the
  * "…" menu is never inside an <a>. An archived page, or one whose link was not kept, is not a link.
  */
-export function PageCard({ page, busy, onArchive, onRestore }: { page: PageData; busy: boolean; onArchive: (page: PageData) => void; onRestore: (page: PageData) => void }) {
+export function PageCard({
+  page,
+  busy,
+  selected,
+  where,
+  onSelect,
+  onMove,
+  onArchive,
+  onRestore,
+}: {
+  page: PageData;
+  busy: boolean;
+  selected: boolean;
+  /** In a search: the folder the page lives in, as a path, and its address. Null at the top level or outside a search. */
+  where: { label: string; to: string } | null;
+  onSelect: (page: PageData, checked: boolean) => void;
+  onMove: (page: PageData) => void;
+  onArchive: (page: PageData) => void;
+  onRestore: (page: PageData) => void;
+}) {
+  const drag = useDraggable({ id: `page:${page.id}`, data: { label: `the page ${page.title}` } });
   const archived = page.state !== "published";
   const link = page.state === "published" ? page.openUrl : null;
   // The picture is asked for by its address, which carries the version. An answer that is not a picture (none yet) leaves the
   // placeholder showing; it is remembered for this version only, so a later version is asked again.
   const [missing, setMissing] = useState<number | null>(null);
   return (
-    <Card className={cn("page-card relative gap-0 overflow-hidden p-0 focus-within:ring-2 focus-within:ring-ring hover:shadow-md", archived && "opacity-80")}>
+    <Card
+      ref={drag.setNodeRef}
+      {...drag.listeners}
+      data-page-card={page.id}
+      className={cn("page-card relative min-w-0 gap-0 overflow-hidden p-0 focus-within:ring-2 focus-within:ring-ring hover:shadow-md", archived && "opacity-80", drag.isDragging && "opacity-40", selected && "ring-2 ring-primary")}
+    >
       <div className={cn("relative aspect-[1200/630] w-full overflow-hidden border-b bg-muted", archived && "grayscale")}>
         <Placeholder />
+        <div className="absolute inset-x-1 top-1 z-10 flex items-start justify-between">
+          <Tick label={`the page ${page.title}`} checked={selected} onChange={(checked) => onSelect(page, checked)} className="rounded-md bg-background/80" />
+          <DragHandle label={`the page ${page.title}`} attributes={drag.attributes} setRef={drag.setActivatorNodeRef} className="bg-background/80" />
+        </div>
         {missing !== page.version && (
           <img
             src={`/_api/pages/${page.id}/picture?v=${page.version}`}
@@ -77,19 +109,39 @@ export function PageCard({ page, busy, onArchive, onRestore }: { page: PageData;
               </Badge>
             )}
           </div>
+          {where !== null && (
+            <p className="mt-1.5 flex items-center gap-1 text-xs text-muted-foreground">
+              <FolderIcon className="size-3 shrink-0" aria-hidden="true" />
+              <span className="shrink-0">In</span>
+              <Link to={where.to} className="relative z-10 min-w-0 truncate underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">{where.label}</Link>
+            </p>
+          )}
         </div>
-        {page.state === "published" && (
-          <ActionsMenu page={page} label="Archive" icon={<ArchiveIcon />} destructive busy={busy} onChoose={onArchive} />
-        )}
-        {page.state === "archived" && page.putBackId !== null && (
-          <ActionsMenu page={page} label="Restore" icon={<ArchiveRestoreIcon />} busy={busy} onChoose={onRestore} />
-        )}
+        <ActionsMenu
+          page={page}
+          busy={busy}
+          onMove={onMove}
+          action={
+            page.state === "published"
+              ? { label: "Archive", icon: <ArchiveIcon />, destructive: true, run: onArchive }
+              : page.state === "archived" && page.putBackId !== null
+                ? { label: "Restore", icon: <ArchiveRestoreIcon />, destructive: false, run: onRestore }
+                : null
+          }
+        />
       </div>
     </Card>
   );
 }
 
-function ActionsMenu({ page, label, icon, destructive, busy, onChoose }: { page: PageData; label: string; icon: React.ReactNode; destructive?: boolean; busy: boolean; onChoose: (page: PageData) => void }) {
+interface Action {
+  label: string;
+  icon: React.ReactNode;
+  destructive: boolean;
+  run: (page: PageData) => void;
+}
+
+function ActionsMenu({ page, action, busy, onMove }: { page: PageData; action: Action | null; busy: boolean; onMove: (page: PageData) => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -98,10 +150,19 @@ function ActionsMenu({ page, label, icon, destructive, busy, onChoose }: { page:
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-44">
-        <DropdownMenuItem variant={destructive ? "destructive" : "default"} disabled={busy} onSelect={() => onChoose(page)}>
-          {icon}
-          {label}
+        <DropdownMenuItem onSelect={() => onMove(page)}>
+          <FolderIcon />
+          Move to…
         </DropdownMenuItem>
+        {action !== null && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant={action.destructive ? "destructive" : "default"} disabled={busy} onSelect={() => action.run(page)}>
+              {action.icon}
+              {action.label}
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

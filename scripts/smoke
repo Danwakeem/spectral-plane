@@ -1657,6 +1657,25 @@ for path in /_api/keys/revoke /_api/agents/revoke /_api/account/name /_api/accou
 done
 echo "smoke: ok: app react: the keys, agents and account routes refuse a person with no session and a stranger's Origin, in fixed JSON"
 
+# Folders (T-0118): the app's own, so with no session there is nothing to see or change. Every route refuses in fixed JSON, a stranger's Origin is refused, and
+# a key is no session. (Nothing is created: the smoke has no session, and no page or folder of the e2e account is touched.)
+app_request "app react: /_api/folders without a session" /_api/folders
+want "app react: /_api/folders without a session" 401
+json_headers_are "app react: /_api/folders without a session"
+check "app react: /_api/folders without a session: one fixed error and nothing else" '. == {"error": {"code": "unauthorized"}}'
+for path in /_api/folders/make /_api/folders/rename /_api/folders/delete /_api/folders/move; do
+  app_request "app react: $path without a session" "$path" -X POST -H "Origin: $app_origin" -H 'Content-Type: application/json' --data '{}'
+  want "app react: $path without a session" 401
+  json_headers_are "app react: $path without a session"
+  app_request "app react: $path from elsewhere" "$path" -X POST -H 'Origin: https://elsewhere.invalid' -H 'Content-Type: application/json' --data '{}'
+  want "app react: $path from elsewhere" 403
+  json_headers_are "app react: $path from elsewhere"
+done
+app_request "app react: a key is no folder session" /_api/folders -H 'Authorization: Bearer x:y:z'
+want "app react: a key is no folder session" 403
+json_headers_are "app react: a key is no folder session"
+echo "smoke: ok: app react: the folder routes refuse a person with no session, a stranger's Origin and a key, in fixed JSON"
+
 # The built files: the one the shell loads is read from the build's manifest, as the Worker reads it.
 manifest=${SMOKE_LOCAL_APP_MANIFEST:-$(dirname "$0")/../workers/api/app-dist/.vite/manifest.json}
 entry_file=$(jq -er '.["index.html"].file' "$manifest" 2>/dev/null) || die "app react: no build manifest at $manifest (the app is built before the smoke)"

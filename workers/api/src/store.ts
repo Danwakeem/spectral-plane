@@ -3,6 +3,7 @@ import type {
   ArtifactStore,
   CommentOutcome,
   CommentWrite,
+  FolderRow,
   ImageType,
   LimitName,
   ListedArtifact,
@@ -356,8 +357,11 @@ export function artifactStore(env: Env): ArtifactStore {
                 (SELECT l.link_id FROM links l WHERE l.artifact_id = a.id AND l.link_id IS NOT NULL ORDER BY l.created_at LIMIT 1) AS linkId,
                 (SELECT t.id FROM takedowns t WHERE t.artifact_id = a.id AND t.undone_at IS NULL ORDER BY t.id DESC LIMIT 1) AS takedownId,
                 EXISTS (SELECT 1 FROM takedowns f WHERE f.artifact_id = a.id AND f.undone_at IS NULL AND f.created_by = 'founder') AS byFounder,
-                (SELECT COUNT(*) FROM comment_threads ct WHERE ct.artifact_id = a.id AND NOT ${RESOLVED("ct")}) AS openComments
+                (SELECT COUNT(*) FROM comment_threads ct WHERE ct.artifact_id = a.id AND NOT ${RESOLVED("ct")}) AS openComments,
+                pff.id AS folderId
            FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.version = a.current_version
+           LEFT JOIN page_folders pf ON pf.artifact_id = a.id AND pf.owner = ?1
+           LEFT JOIN folders pff ON pff.id = pf.folder_id AND pff.owner = ?1
           WHERE (a.owner = ?1 OR (?2 = 1 AND a.owner IS NULL AND a.created_by <> 'e2e'))
             AND (?3 IS NULL OR a.created_at < ?3 OR (a.created_at = ?3 AND a.id < ?4))
             ${titleHas}
@@ -375,12 +379,114 @@ export function artifactStore(env: Env): ArtifactStore {
           takedownId: number | null;
           byFounder: number;
           openComments: number;
+          folderId: string | null;
         }>();
       return results.map(({ takedownId, byFounder, live, ...row }): MyListedPage => ({
         ...row,
         live: live === 1,
         takedown: takedownId === null ? null : { id: takedownId, byFounder: byFounder === 1 },
       }));
+    },
+
+    async listFolders(owner) {
+      const { results } = await env.DB.prepare(
+        `SELECT f.id, f.name, f.parent_id AS parentId, f.created_at AS createdAt,
+                (SELECT COUNT(*) FROM page_folders p WHERE p.folder_id = f.id AND p.owner = f.owner) AS pages
+           FROM folders f WHERE f.owner = ? ORDER BY f.created_at, f.id`,
+      )
+        .bind(owner)
+        .all<FolderRow>();
+      return results;
+    },
+
+    async createFolder(f) {
+      try {
+        // One statement: the count, the parent's owner and the insert cannot be split by another request. The unique index refuses a name taken in the place.
+        const made = await env.DB.prepare(
+          `INSERT INTO folders (id, owner, name, parent_id, created_at)
+           SELECT ?1, ?2, ?3, ?4, ?5
+            WHERE (SELECT COUNT(*) FROM folders WHERE owner = ?2) < ?6
+              AND (?4 IS NULL OR EXISTS (SELECT 1 FROM folders WHERE id = ?4 AND owner = ?2))`,
+        )
+          .bind(f.id, f.owner, f.name, f.parentId, f.createdAt, f.max)
+          .run();
+        return made.meta.changes === 1;
+      } catch {
+        return false;
+      }
+    },
+
+    async renameFolder(owner, id, name) {
+      try {
+        const done = await env.DB.prepare("UPDATE folders SET name = ? WHERE id = ? AND owner = ?").bind(name, id, owner).run();
+        return done.meta.changes === 1 ? "renamed" : "missing";
+      } catch {
+        return "exists";
+      }
+    },
+
+    async ownedPages(owner, house, ids) {
+      if (ids.length === 0) return [];
+      const { results } = await env.DB.prepare(
+        `SELECT id FROM artifacts
+          WHERE id IN (SELECT value FROM json_each(?3)) AND (owner = ?1 OR (?2 = 1 AND owner IS NULL AND created_by <> 'e2e'))`,
+      )
+        .bind(owner, house ? 1 : 0, JSON.stringify(ids))
+        .all<{ id: string }>();
+      return results.map((row) => row.id);
+    },
+
+    async moveItems({ owner, house, folderIds, pageIds, to }) {
+      const folders = JSON.stringify(folderIds);
+      const pages = JSON.stringify(pageIds);
+      // Every statement checks the owner again. The target is the owner's, or it is the top level.
+      const target = "(?4 IS NULL OR EXISTS (SELECT 1 FROM folders WHERE id = ?4 AND owner = ?1))";
+      // The target is one of the moved folders, or sits inside one: walking up from it (at most 16 steps) meets a moved folder.
+      const cycle = `(?4 IS NOT NULL AND EXISTS (
+        WITH RECURSIVE up(id, n) AS (
+          SELECT ?4, 0 UNION ALL SELECT f.parent_id, up.n + 1 FROM folders f JOIN up ON f.id = up.id WHERE f.parent_id IS NOT NULL AND up.n < 16)
+        SELECT 1 FROM up WHERE up.id IN (SELECT value FROM json_each(?2))))`;
+      try {
+        await env.DB.batch([
+          // First, in the same transaction as the writes, so that two moves at once cannot both land: a cycle makes this statement fail
+          // (json() of a word is an error), and the batch is rolled back whole. D1 runs statements one at a time, so the second move sees the first.
+          env.DB.prepare(`SELECT json(CASE WHEN ${cycle} THEN 'cycle' ELSE '1' END)`).bind(owner, folders, 0, to),
+          env.DB.prepare(`UPDATE folders SET parent_id = ?4 WHERE owner = ?1 AND id IN (SELECT value FROM json_each(?2)) AND ${target} AND NOT ${cycle}`).bind(owner, folders, 0, to),
+          env.DB.prepare(`DELETE FROM page_folders WHERE owner = ?1 AND ?4 IS NULL AND artifact_id IN (SELECT value FROM json_each(?2))`).bind(owner, pages, 0, to),
+          env.DB.prepare(
+            `INSERT OR REPLACE INTO page_folders (artifact_id, folder_id, owner)
+             SELECT id, ?4, ?1 FROM artifacts
+              WHERE ?4 IS NOT NULL AND ${target} AND id IN (SELECT value FROM json_each(?2))
+                AND (owner = ?1 OR (?3 = 1 AND owner IS NULL AND created_by <> 'e2e'))`,
+          ).bind(owner, pages, house ? 1 : 0, to),
+        ]);
+        return "moved";
+      } catch (error) {
+        const said = String(error instanceof Error ? error.message : error);
+        // The cycle statement's own failure, and the unique index's: the two things we know. Anything else is the database's, and is not ours to name.
+        if (/malformed JSON/i.test(said)) return "cycle";
+        if (/UNIQUE constraint/i.test(said)) return "exists";
+        throw error;
+      }
+    },
+
+    async deleteFolder(owner, id) {
+      // Where the contents go: the deleted folder's parent, if that is a folder of the owner that is not the folder itself and does not sit
+      // inside it (data that should not exist, a loop). Otherwise the top level (NULL). No folder is ever made its own parent.
+      const up = `(SELECT q.id FROM folders q WHERE q.id = (SELECT parent_id FROM folders WHERE id = ?1 AND owner = ?2) AND q.owner = ?2 AND q.id <> ?1 AND q.parent_id IS NOT ?1)`;
+      try {
+        // The pages first: `up` reads the folders as they are, and the next statement changes them.
+        const results = await env.DB.batch([
+          env.DB.prepare(`DELETE FROM page_folders WHERE folder_id = ?1 AND owner = ?2 AND ${up} IS NULL`).bind(id, owner),
+          env.DB.prepare(`UPDATE page_folders SET folder_id = ${up} WHERE folder_id = ?1 AND owner = ?2 AND ${up} IS NOT NULL`).bind(id, owner),
+          env.DB.prepare(`UPDATE folders SET parent_id = ${up} WHERE parent_id = ?1 AND owner = ?2`).bind(id, owner),
+          env.DB.prepare("DELETE FROM folders WHERE id = ?1 AND owner = ?2").bind(id, owner),
+        ]);
+        return results[3]!.meta.changes === 1 ? "deleted" : "missing";
+      } catch (error) {
+        if (/UNIQUE constraint/i.test(String(error instanceof Error ? error.message : error))) return "exists";
+        throw error;
+      }
     },
 
     async stateOf(artifactId) {

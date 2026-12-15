@@ -9,7 +9,7 @@ import { IMAGE_FETCH_TIMEOUT_MS, imageAddress, MAX_IMAGE_REDIRECTS } from "./ima
 import { previewPolicy } from "./preview-policy";
 import { anchorOf, MAX_ANCHOR_BYTES, MAX_COMMENT_BYTES, MAX_COMMENT_CHARS, noteOf, utf8Bytes } from "./comment-anchor";
 import { checkProfilePicture, MAX_PROFILE_PICTURE_BYTES, pictureHostAllowed, sizedPictureAddress, type PictureProvider } from "./profile-picture";
-import type { ArtifactRecord, ArtifactStore, CommentGuard, CommentOutcome, ImageFetcher, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, StoredComment, StoredPicture, StoredWay, WriteGuard } from "./store";
+import type { ArtifactRecord, ArtifactStore, CommentGuard, CommentOutcome, FolderRow, ImageFetcher, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, StoredComment, StoredPicture, StoredWay, WriteGuard } from "./store";
 
 export const MAX_HTML_BYTES = 1_048_576;
 export const MAX_TITLE_CODE_POINTS = 200;
@@ -2304,6 +2304,8 @@ export interface MyPage {
   takenDownByFounder: boolean;
   /** Comment threads on the page that nobody has resolved (R-0016). */
   openComments: number;
+  /** The folder the page sits in (T-0118), or null at the top level. */
+  folderId: string | null;
 }
 export interface MyPages {
   pages: MyPage[];
@@ -2524,6 +2526,7 @@ export async function listMyPages(input: unknown, ctx: PersonContext): Promise<R
     putBackId: !row.live && row.takedown && !row.takedown.byFounder ? row.takedown.id : null,
     takenDownByFounder: row.takedown?.byFounder === true,
     openComments: row.openComments,
+    folderId: row.folderId,
   }));
   const last = pages[MY_PAGES_PER_PAGE - 1];
   const next = rows.length > MY_PAGES_PER_PAGE && last ? encodeCursor({ createdAt: last.createdAt, artifactId: last.artifactId }) : null;
@@ -2547,6 +2550,224 @@ export async function putBackMyPage(input: unknown, ctx: PersonContext): Promise
     { artifactId: field(input, "artifactId"), takedownId },
     { principal: person.value.principal, store: ctx.store, now: ctx.now },
   );
+}
+
+// Folders of the Pages screen (T-0118, FDN-065). A person's own, nested, in the app only: no key and no agent sees or changes one. Every
+// capability takes the session's token (and the form token for a change). The account is the session's; every folder and page named is
+// checked against it, and one that is not the account's answers exactly as one that does not exist.
+/** The longest folder name, in code points. */
+export const FOLDER_NAME_MAX = 60;
+/** The deepest a folder may sit: a folder at the top level is at depth 1. */
+export const FOLDER_DEPTH_MAX = 8;
+/** The most folders an account may have. */
+export const FOLDERS_PER_ACCOUNT_MAX = 200;
+/** The most pages and folders one move may name. */
+export const MOVE_ITEMS_MAX = 100;
+
+export interface MyFolder {
+  id: string;
+  /** Written by the person: untrusted text, a screen must draw it as text. */
+  name: string;
+  parentId: string | null;
+  createdAt: string;
+  /** Pages that sit directly in it, taken down or not. */
+  pages: number;
+  /** Folders that sit directly in it. */
+  folders: number;
+}
+
+const FOLDER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const noSuchFolder = () => fail("not_found", "no such folder");
+const noSuchPageOrFolder = () => fail("not_found", "no such page or folder");
+
+/** The name as it is kept, or why not: trimmed, 1 to FOLDER_NAME_MAX code points, no control, format or line characters. */
+function folderName(raw: unknown): Result<string> {
+  if (typeof raw !== "string") return fail("invalid_request", "name must be text");
+  const name = raw.trim();
+  const length = [...name].length;
+  if (length < 1 || length > FOLDER_NAME_MAX) return fail("invalid_request", `a folder name is 1 to ${FOLDER_NAME_MAX} characters`);
+  if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\p{Co}]/u.test(name)) return fail("invalid_request", "a folder name may not hold control or invisible characters");
+  return { ok: true, value: name };
+}
+const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** The account's folders, as a tree to ask questions of. Walks are bounded, so a loop that should never be there could not hang a request. */
+class FolderTree {
+  readonly byId = new Map<string, FolderRow>();
+  constructor(readonly rows: FolderRow[]) {
+    for (const row of rows) this.byId.set(row.id, row);
+  }
+  childrenOf(parentId: string | null): FolderRow[] {
+    return this.rows.filter((row) => row.parentId === parentId);
+  }
+  /** 0 for the top level, 1 for a folder in it, and so on. */
+  depthOf(id: string | null): number {
+    let depth = 0;
+    let at = id;
+    for (let i = 0; at !== null && i <= FOLDERS_PER_ACCOUNT_MAX; i++) {
+      depth++;
+      at = this.byId.get(at)?.parentId ?? null;
+    }
+    return depth;
+  }
+  /** How many levels the folder and everything inside it take: a folder with no folder inside it is 1. */
+  heightOf(id: string, visited: ReadonlySet<string> = new Set()): number {
+    // A folder met twice on the way down is a loop that should not exist: it adds nothing.
+    if (visited.has(id)) return 0;
+    const next = new Set(visited).add(id);
+    return 1 + Math.max(0, ...this.childrenOf(id).map((child) => this.heightOf(child.id, next)));
+  }
+  /** Whether `id` is `ancestor` or sits anywhere inside it. */
+  isWithin(id: string | null, ancestor: string): boolean {
+    let at = id;
+    for (let i = 0; at !== null && i <= FOLDERS_PER_ACCOUNT_MAX; i++) {
+      if (at === ancestor) return true;
+      at = this.byId.get(at)?.parentId ?? null;
+    }
+    return false;
+  }
+}
+
+const myFolder = (tree: FolderTree, row: FolderRow): MyFolder => ({
+  id: row.id,
+  name: row.name,
+  parentId: row.parentId,
+  createdAt: row.createdAt,
+  pages: row.pages,
+  folders: tree.childrenOf(row.id).length,
+});
+const NAME_TAKEN = "a folder with that name is in that place already, so nothing was changed";
+/** Whether `names` holds two that read the same, or one that `taken` has. */
+const clash = (names: string[], taken: string[]) => names.some((name, i) => taken.some((t) => sameName(t, name)) || names.slice(0, i).some((n) => sameName(n, name)));
+
+/** The signed-in person's folders, by name. */
+export async function listMyFolders(input: unknown, ctx: PersonContext): Promise<Result<{ folders: MyFolder[] }>> {
+  const person = await personOf(input, ctx, false);
+  if (!person.ok) return person;
+  const tree = new FolderTree(await ctx.store.listFolders(person.value.session.accountId));
+  const folders = tree.rows.map((row) => myFolder(tree, row)).sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id.localeCompare(b.id));
+  return { ok: true, value: { folders } };
+}
+
+/** Makes a folder at the top level, or inside one of the person's own (`parentId`). */
+export async function makeMyFolder(input: unknown, ctx: PersonContext): Promise<Result<MyFolder>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const name = folderName(field(input, "name"));
+  if (!name.ok) return name;
+  const rawParent = field(input, "parentId");
+  if (rawParent !== undefined && rawParent !== null && (typeof rawParent !== "string" || !FOLDER_ID.test(rawParent))) return noSuchFolder();
+  const parentId = typeof rawParent === "string" ? rawParent : null;
+  const owner = person.value.session.accountId;
+  const tree = new FolderTree(await ctx.store.listFolders(owner));
+  if (parentId !== null && !tree.byId.has(parentId)) return noSuchFolder();
+  if (tree.depthOf(parentId) + 1 > FOLDER_DEPTH_MAX) return fail("limit_reached", `folders go at most ${FOLDER_DEPTH_MAX} levels deep, so nothing was made`);
+  if (tree.rows.length >= FOLDERS_PER_ACCOUNT_MAX) return fail("limit_reached", `an account may have ${FOLDERS_PER_ACCOUNT_MAX} folders, so nothing was made`);
+  if (clash([name.value], tree.childrenOf(parentId).map((f) => f.name))) return fail("conflict", NAME_TAKEN);
+  const id = crypto.randomUUID();
+  const createdAt = ctx.now.toISOString();
+  const made = await ctx.store.createFolder({ id, owner, name: name.value, parentId, createdAt, max: FOLDERS_PER_ACCOUNT_MAX });
+  if (!made) return fail("conflict", "the folders changed while this was made, so nothing was changed. Please try again");
+  return { ok: true, value: { id, name: name.value, parentId, createdAt, pages: 0, folders: 0 } };
+}
+
+/** Renames one of the person's folders. */
+export async function renameMyFolder(input: unknown, ctx: PersonContext): Promise<Result<{ id: string; name: string }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const name = folderName(field(input, "name"));
+  if (!name.ok) return name;
+  const id = field(input, "folderId");
+  if (typeof id !== "string" || !FOLDER_ID.test(id)) return noSuchFolder();
+  const owner = person.value.session.accountId;
+  const tree = new FolderTree(await ctx.store.listFolders(owner));
+  const folder = tree.byId.get(id);
+  if (!folder) return noSuchFolder();
+  if (clash([name.value], tree.childrenOf(folder.parentId).filter((f) => f.id !== id).map((f) => f.name))) return fail("conflict", NAME_TAKEN);
+  const done = await ctx.store.renameFolder(owner, id, name.value);
+  if (done === "missing") return noSuchFolder();
+  return done === "exists" ? fail("conflict", NAME_TAKEN) : { ok: true, value: { id, name: name.value } };
+}
+
+/**
+ * Deletes one of the person's folders. Never a page: the pages and folders in it move up to its parent (the top level if it had none), in the
+ * same transaction. Refused, with nothing changed, if a folder in it has the name of one already in the parent.
+ */
+export async function deleteMyFolder(input: unknown, ctx: PersonContext): Promise<Result<{ id: string; movedUp: { pages: number; folders: number } }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const id = field(input, "folderId");
+  if (typeof id !== "string" || !FOLDER_ID.test(id)) return noSuchFolder();
+  const owner = person.value.session.accountId;
+  const tree = new FolderTree(await ctx.store.listFolders(owner));
+  const folder = tree.byId.get(id);
+  if (!folder) return noSuchFolder();
+  const inside = tree.childrenOf(id);
+  const beside = tree.childrenOf(folder.parentId).filter((f) => f.id !== id);
+  if (clash(inside.map((f) => f.name), beside.map((f) => f.name))) {
+    return fail("conflict", "a folder inside it has the name of a folder next to it, so nothing was deleted. Rename one of them first");
+  }
+  let done: Awaited<ReturnType<typeof ctx.store.deleteFolder>>;
+  try {
+    done = await ctx.store.deleteFolder(owner, id);
+  } catch {
+    return fail("unavailable", "the folders could not be changed just now, so nothing was deleted. Please try again");
+  }
+  if (done === "missing") return noSuchFolder();
+  if (done === "exists") return fail("conflict", "the folders changed while this was deleted, so nothing was changed. Please try again");
+  return { ok: true, value: { id, movedUp: { pages: folder.pages, folders: inside.length } } };
+}
+
+/**
+ * Moves pages and folders, named by id, into one of the person's folders (`to`) or to the top level (`to` null): all of them or none. A page
+ * keeps its link, versions, comments, state, picture and whether it is archived; only where it is shown changes.
+ */
+export async function moveMyItems(input: unknown, ctx: PersonContext): Promise<Result<{ moved: { pages: number; folders: number } }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const lists: string[][] = [];
+  for (const key of ["pageIds", "folderIds"]) {
+    const raw = field(input, key);
+    if (raw === undefined) {
+      lists.push([]);
+      continue;
+    }
+    if (!Array.isArray(raw) || raw.length > MOVE_ITEMS_MAX) return fail("invalid_request", `${key} must be a list of at most ${MOVE_ITEMS_MAX} ids`);
+    // An id of the wrong shape names nothing: the answer is the one for a stranger's id.
+    if (raw.some((id) => typeof id !== "string" || !FOLDER_ID.test(id))) return noSuchPageOrFolder();
+    lists.push([...new Set(raw as string[])]);
+  }
+  const [pageIds, folderIds] = lists as [string[], string[]];
+  if (pageIds.length + folderIds.length < 1 || pageIds.length + folderIds.length > MOVE_ITEMS_MAX) {
+    return fail("invalid_request", `name 1 to ${MOVE_ITEMS_MAX} pages and folders to move`);
+  }
+  const rawTo = field(input, "to");
+  if (rawTo !== null && (typeof rawTo !== "string" || !FOLDER_ID.test(rawTo))) return rawTo === undefined ? fail("invalid_request", "to must be a folder, or null for the top level") : noSuchFolder();
+  const to = rawTo as string | null;
+  const owner = person.value.session.accountId;
+  const tree = new FolderTree(await ctx.store.listFolders(owner));
+  if (to !== null && !tree.byId.has(to)) return noSuchFolder();
+  if (folderIds.some((id) => !tree.byId.has(id))) return noSuchPageOrFolder();
+  const owned = await ctx.store.ownedPages(owner, person.value.principal.house === true, pageIds);
+  if (owned.length !== pageIds.length) return noSuchPageOrFolder();
+  // Never into itself or anything inside it, and never deeper than the limit.
+  if (folderIds.some((id) => tree.isWithin(to, id))) return fail("invalid_request", "a folder cannot be moved into itself or into a folder inside it");
+  const depthTo = tree.depthOf(to);
+  // The top level is always allowed: it can only make things shallower.
+  if (to !== null && folderIds.some((id) => depthTo + tree.heightOf(id) > FOLDER_DEPTH_MAX)) return fail("limit_reached", `folders go at most ${FOLDER_DEPTH_MAX} levels deep, so nothing was moved`);
+  const moving = new Set(folderIds);
+  if (clash(folderIds.map((id) => tree.byId.get(id)!.name), tree.childrenOf(to).filter((f) => !moving.has(f.id)).map((f) => f.name))) {
+    return fail("conflict", NAME_TAKEN);
+  }
+  let done: Awaited<ReturnType<typeof ctx.store.moveItems>>;
+  try {
+    done = await ctx.store.moveItems({ owner, house: person.value.principal.house === true, folderIds, pageIds, to });
+  } catch {
+    return fail("unavailable", "the folders could not be changed just now, so nothing was moved. Please try again");
+  }
+  if (done === "cycle") return fail("invalid_request", "a folder cannot be moved into itself or into a folder inside it");
+  if (done === "exists") return fail("conflict", NAME_TAKEN);
+  return { ok: true, value: { moved: { pages: pageIds.length, folders: folderIds.length } } };
 }
 
 // A person's own keys (R-0010 §3 steps 4 to 8, §6.1, T-0066): the signed-in person makes, lists and revokes the keys
