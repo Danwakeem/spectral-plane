@@ -1,7 +1,7 @@
 ---
 id: T-0092
 title: Show a page in the chat (MCP Apps), behind spectral-chat-preview
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
