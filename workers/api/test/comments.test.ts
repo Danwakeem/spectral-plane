@@ -522,7 +522,7 @@ describe("take-down and suspension", () => {
     const write = (kind: "thread" | "reply" | "resolve", threadId = t.threadId) =>
       store.writeComment({
         artifactId: page.artifactId, kind, threadId: kind === "thread" ? NEVER : threadId, commentId: "0194f1a2-0000-7000-8000-000000000001", version: 1,
-        anchor: null, body: "x", label: `user:${owner.accountId}`, via: "account-key", viaName: "k", bytes: 1, at: new Date().toISOString(),
+        anchor: null, body: "x", label: `user:${owner.accountId}`, via: "account-key", viaName: "k", typed: null, bytes: 1, at: new Date().toISOString(),
         maxThreads: 200, maxComments: 50, guard: null,
       });
     // Suspended: its links answer as links that never existed, and so do its comments.

@@ -100,22 +100,22 @@ async function writeComment(env: Env, w: CommentWrite): Promise<CommentOutcome> 
       ).bind(w.threadId, w.artifactId, w.version, w.anchor, w.at, w.maxThreads, ...limitBinds),
       // The thread's first comment, only if the thread was just made (a fresh random id: nothing else makes it).
       env.DB.prepare(
-        `INSERT INTO comments (id, thread_id, artifact_id, body, label, via, via_name, version, created_at)
-         SELECT ?1, t.id, t.artifact_id, ?3, ?4, ?5, ?6, t.version, ?7 FROM comment_threads t
+        `INSERT INTO comments (id, thread_id, artifact_id, body, label, via, via_name, typed, version, created_at)
+         SELECT ?1, t.id, t.artifact_id, ?3, ?4, ?5, ?6, ?8, t.version, ?7 FROM comment_threads t
           WHERE t.id = ?2 AND NOT EXISTS (SELECT 1 FROM comments WHERE thread_id = t.id)`,
-      ).bind(w.commentId, w.threadId, w.body, w.label, w.via, w.viaName, w.at),
+      ).bind(w.commentId, w.threadId, w.body, w.label, w.via, w.viaName, w.at, w.typed),
     ];
   } else if (w.kind === "reply") {
-    // ?1 comment id, ?2 thread id, ?3 artifact, ?4 body, ?5 label, ?6 via, ?7 via name, ?8 at, ?9 most comments, ?10.. the limits.
+    // ?1 comment id, ?2 thread id, ?3 artifact, ?4 body, ?5 label, ?6 via, ?7 via name, ?8 at, ?9 most comments, ?10 to ?15 the limits, ?16 typed.
     statements = [
       env.DB.prepare(
-        `INSERT INTO comments (id, thread_id, artifact_id, body, label, via, via_name, version, created_at)
-         SELECT ?1, t.id, t.artifact_id, ?4, ?5, ?6, ?7, a.current_version, ?8
+        `INSERT INTO comments (id, thread_id, artifact_id, body, label, via, via_name, typed, version, created_at)
+         SELECT ?1, t.id, t.artifact_id, ?4, ?5, ?6, ?7, ?16, a.current_version, ?8
            FROM comment_threads t JOIN artifacts a ON a.id = t.artifact_id
           WHERE t.id = ?2 AND t.artifact_id = ?3 AND ${SHOWN("a")}
             AND (SELECT COUNT(*) FROM comments WHERE thread_id = t.id) < ?9
             AND ${limits(10)}`,
-      ).bind(w.commentId, w.threadId, w.artifactId, w.body, w.label, w.via, w.viaName, w.at, w.maxComments, ...limitBinds),
+      ).bind(w.commentId, w.threadId, w.artifactId, w.body, w.label, w.via, w.viaName, w.at, w.maxComments, ...limitBinds, w.typed),
     ];
   } else {
     // ?1 thread id, ?2 artifact, ?3 kind, ?4 wanted state (1 resolved), ?5 label, ?6 via, ?7 via name, ?8 at, ?9.. the limits.
@@ -416,7 +416,7 @@ export function artifactStore(env: Env): ArtifactStore {
             ORDER BY t.number`,
         ).bind(artifactId, afterSeq),
         env.DB.prepare(
-          `SELECT c.id AS commentId, c.thread_id AS threadId, c.body, c.label, c.via, c.via_name AS viaName, c.version, c.created_at AS createdAt
+          `SELECT c.id AS commentId, c.thread_id AS threadId, c.body, c.label, c.via, c.via_name AS viaName, c.typed, c.version, c.created_at AS createdAt
              FROM comments c WHERE c.artifact_id = ? ORDER BY c.rowid`,
         ).bind(artifactId),
       ]);

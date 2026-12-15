@@ -65,7 +65,9 @@ describe("the tools and the interface (criterion 1)", () => {
     // The three comment tools (T-0095) are for both; every other tool is for the model alone.
     const comments = ["list_comments", "add_comment", "set_comment_resolved"];
     for (const name of comments) expect(byName.get(name)._meta, name).toEqual({ ui: { visibility: ["model", "app"] } });
-    const others = result.tools.filter((t: any) => t.name !== "show_page" && t.name !== "preview_page" && !comments.includes(t.name));
+    // save_comment (T-0101) is for the interface alone, like preview_page; it is listed here because every flag is on.
+    expect(byName.get("save_comment")._meta).toEqual({ ui: { visibility: ["app"] } });
+    const others = result.tools.filter((t: any) => t.name !== "show_page" && t.name !== "preview_page" && t.name !== "save_comment" && !comments.includes(t.name));
     expect(others).toHaveLength(18);
     for (const t of others) expect(t._meta, t.name).toEqual({ ui: { visibility: ["model"] } });
     // The two are listed whatever the flag says.
@@ -94,14 +96,14 @@ describe("the tools and the interface (criterion 1)", () => {
     expect(content.text).not.toContain("__VIEW_BASE__");
   });
 
-  it("is an interface that frames the page with allow-scripts only, calls only preview_page and the three comment tools, builds nothing from html and sets no timer", async () => {
+  it("is an interface that frames the page with allow-scripts only, calls only preview_page, save_comment and the three comment tools, builds nothing from html and sets no timer", async () => {
     const { text } = (await rpc("resources/read", { uri: URI })).result.contents[0];
     expect(text).toContain('sandbox="allow-scripts"');
     expect(text).not.toContain("allow-same-origin");
     expect(text).not.toMatch(/setTimeout|setInterval|requestAnimationFrame/);
     // The tools it calls (T-0095 added the three comment tools; it was preview_page alone), and the one source of messages it
     // believes for calls (a pick from the page's frame is only a hint, and is checked against the stored html).
-    expect([...text.matchAll(/name: "([a-z_]+)"/g)].map((m) => m[1])).toEqual(["preview_page", "add_comment", "list_comments", "set_comment_resolved"]);
+    expect([...text.matchAll(/name: "([a-z_]+)"/g)].map((m) => m[1])).toEqual(["preview_page", "save_comment", "add_comment", "list_comments", "set_comment_resolved"]);
     expect(text).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|querySelector/);
     expect(text).toContain("event.source !== window.parent");
     expect(text).toContain("<!DOCTYPE html><base href=");
