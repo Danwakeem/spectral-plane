@@ -78,7 +78,7 @@ describe("who wrote it (criterion 2)", () => {
     expect(written.isError).toBe(false);
     const comments = await listed(id, owner.key);
     expect(comments.map((c) => c.author)).toEqual([
-      { kind: "person", name: "Dana Ng", in: "laptop" },
+      { kind: "person", name: "Dana Ng", in: "laptop", key: expect.stringMatching(/^[0-9a-f]{32}$/) },
       { kind: "agent", name: "laptop", for: "Dana Ng" },
     ]);
     // The label's words are the credential's, as ever, and nothing but name and kind is added.
@@ -99,8 +99,8 @@ describe("who wrote it (criterion 2)", () => {
     expect((await tool("save_comment", { artifactId: id, threadId: first.threadId, text: "two" }, owner.key)).isError).toBe(false);
     await env.DB.prepare("UPDATE accounts SET display_name = ? WHERE id = ?").bind("Dana N.", owner.accountId).run();
     expect((await listed(id, owner.key)).map((c) => c.author)).toEqual([
-      { kind: "person", name: "Dana N.", in: "laptop" },
-      { kind: "person", name: "Dana N.", in: "laptop" },
+      { kind: "person", name: "Dana N.", in: "laptop", key: expect.stringMatching(/^[0-9a-f]{32}$/) },
+      { kind: "person", name: "Dana N.", in: "laptop", key: expect.stringMatching(/^[0-9a-f]{32}$/) },
     ]);
   });
 

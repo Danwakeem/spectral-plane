@@ -48,7 +48,7 @@ async function person(): Promise<Person> {
   return { accountId: signed.value.accountId, token: signed.value.token, csrf: read.value.csrf };
 }
 
-const SECURITY = "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+const SECURITY = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 async function app(path: string, init: RequestInit & { token?: string | null } = {}) {
   const { token, ...rest } = init;
   const request = new Request(APP + path, { redirect: "manual", ...rest });

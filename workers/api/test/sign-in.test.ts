@@ -11,7 +11,7 @@ const CALLBACK = `${APP}/auth/github/callback`;
 const FOUNDER = "founder-test-key";
 const CLIENT_ID = "Ov23livGiGF5NZepztQF";
 const SECURITY = {
-  "content-security-policy": "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  "content-security-policy": "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   "cache-control": "no-store",
   "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff",

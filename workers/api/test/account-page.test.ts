@@ -18,7 +18,7 @@ const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const KEYS_URL = "https://www.googleapis.com/oauth2/v3/certs";
 const REDIRECT = "http://127.0.0.1:8123/callback";
 const HOUSE = "1753824";
-const SECURITY = "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+const SECURITY = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 beforeAll(migrate);
 

@@ -829,6 +829,7 @@ else
   check "chat preview: route: the same answer as the tool" ".artifactId == \"$mcp_id\" and .version == 1 and (.html | contains(\"$nonce\"))"
   jq -j .html "$tmp/body" | cmp -s - "$tmp/want-mcp" || die "chat preview: route: html differs from the published bytes"
   jq -j .policy "$tmp/body" | cmp -s - "$tmp/want-policy" || die "chat preview: route: the policy differs"
+  check "chat preview: route: never carries people, so a key's holder is never given a picture (T-0102)" 'has("people") | not'
   echo "smoke: ok: chat preview: html and policy are the same over HTTP and MCP"
   request "chat preview: a page that never was" yes "/v1/artifacts/0194f1a2-0000-7000-8000-000000000000/preview"
   want "chat preview: a page that never was" 404
@@ -1510,7 +1511,7 @@ fi
 
 # --- the app (R-0010 §6.3, T-0063): no key is sent, and nothing is signed in ---
 app_headers=(
-  "content-security-policy: default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+  "content-security-policy: default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
   "cache-control: no-store"
   "referrer-policy: no-referrer"
   "x-content-type-options: nosniff"
@@ -1601,6 +1602,25 @@ app_headers_are "app add a way without a session"
 [ -z "$(set_cookie_lines)" ] || die "app add a way without a session: sets a cookie"
 grep -q 'Refused' "$tmp/body" || die "app add a way without a session: not refused"
 echo "smoke: ok: app account without a session: redirected home; adding a way refused, header set, no cookie"
+
+# T-0102: a person's picture is served only to its owner's session, on the app and nowhere else. With no session the route answers as one
+# that does not exist (and sets no cookie), and the two forms that set and remove a picture, posted with no session and no Origin,
+# are refused. The app's policy allows its own images (`img-src 'self'`, in the header set above) and nothing more.
+app_request "app picture without a session" /account/picture/00000000000000000000000000
+want "app picture without a session" 404
+app_headers_are "app picture without a session"
+[ -z "$(set_cookie_lines)" ] || die "app picture without a session: sets a cookie"
+grep -q 'There is nothing at this address' "$tmp/body" || die "app picture without a session: not the answer of an unknown route"
+app_request "app use a picture without a session" /account/profile/picture/from/github -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data 'csrf=0'
+want "app use a picture without a session" 403
+app_headers_are "app use a picture without a session"
+[ -z "$(set_cookie_lines)" ] || die "app use a picture without a session: sets a cookie"
+grep -q 'Refused' "$tmp/body" || die "app use a picture without a session: not refused"
+app_request "app remove a picture without a session" /account/profile/picture/remove -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data 'csrf=0'
+want "app remove a picture without a session" 403
+app_headers_are "app remove a picture without a session"
+grep -q 'Refused' "$tmp/body" || die "app remove a picture without a session: not refused"
+echo "smoke: ok: app picture without a session: the answer of an unknown route; setting and removing one refused, header set, no cookie"
 
 app_request "app sign-in" /auth/github
 if [ "$status" = 503 ] && grep -q 'Sign-in is not set up' "$tmp/body"; then

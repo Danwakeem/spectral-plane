@@ -16,7 +16,7 @@ const FLAG = "spectral-oauth-connectors";
 const FOUNDER = "founder-test-key";
 const LOOPBACK = "http://127.0.0.1:8123/callback";
 const HTTPS_BACK = "https://client.example/callback";
-const SECURITY = "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+const SECURITY = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 let oauthOn: boolean;
 let documents: Map<string, unknown>;

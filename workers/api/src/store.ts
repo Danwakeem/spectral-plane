@@ -3,6 +3,7 @@ import type {
   ArtifactStore,
   CommentOutcome,
   CommentWrite,
+  ImageType,
   LimitName,
   ListedArtifact,
   MyListedPage,
@@ -602,7 +603,7 @@ export function artifactStore(env: Env): ArtifactStore {
       const row = await env.DB.prepare(
         `SELECT a.id AS accountId,
                 (SELECT display_name FROM identities WHERE account_id = a.id ORDER BY created_at, provider, subject LIMIT 1) AS name,
-                a.display_name AS displayName,
+                a.display_name AS displayName, a.picture_key AS pictureKey, a.picture_type AS pictureType, a.picture_bytes AS pictureBytes, a.picture_from AS pictureFrom,
                 EXISTS (SELECT 1 FROM identities WHERE account_id = a.id AND provider = ?3 AND subject = ?4) AS house,
                 v.provider AS via, v.created_at AS viaAt, a.email_joined_at AS joinedAt
            FROM sessions s JOIN accounts a ON a.id = s.account_id
@@ -611,8 +612,25 @@ export function artifactStore(env: Env): ArtifactStore {
             AND EXISTS (SELECT 1 FROM identities WHERE account_id = a.id)`,
       )
         .bind(fingerprint, at, houseIdentity?.provider ?? null, houseIdentity?.subject ?? null)
-        .first<{ accountId: string; name: string; displayName: string | null; house: number; via: string | null; viaAt: string | null; joinedAt: string | null }>();
-      return row ? { accountId: row.accountId, name: row.name, displayName: row.displayName, house: row.house === 1, via: row.via, viaAt: row.viaAt, joinedAt: row.joinedAt } : null;
+        .first<{
+          accountId: string;
+          name: string;
+          displayName: string | null;
+          pictureKey: string | null;
+          pictureType: string | null;
+          pictureBytes: number | null;
+          pictureFrom: string | null;
+          house: number;
+          via: string | null;
+          viaAt: string | null;
+          joinedAt: string | null;
+        }>();
+      if (!row) return null;
+      // The id is the last part of the R2 key; a row that does not say what it holds shows no picture.
+      const id = row.pictureKey?.split("/")[2];
+      const type: ImageType | null = row.pictureType === "image/png" || row.pictureType === "image/jpeg" ? row.pictureType : null;
+      const picture = id !== undefined && type !== null && row.pictureFrom !== null ? { id, type, from: row.pictureFrom, bytes: row.pictureBytes ?? 0 } : null;
+      return { accountId: row.accountId, name: row.name, displayName: row.displayName, picture, house: row.house === 1, via: row.via, viaAt: row.viaAt, joinedAt: row.joinedAt };
     },
 
     async displayNames(accountIds) {
@@ -632,11 +650,74 @@ export function artifactStore(env: Env): ArtifactStore {
       await env.DB.prepare("UPDATE accounts SET display_name = ?2, profile_updated_at = ?3 WHERE id = ?1").bind(accountId, name, at).run();
     },
 
+    async identityPictureUrl(accountId, provider) {
+      const row = await env.DB.prepare("SELECT picture_url AS url FROM identities WHERE account_id = ?1 AND provider = ?2 ORDER BY created_at LIMIT 1").bind(accountId, provider).first<{ url: string | null }>();
+      return row?.url ?? null;
+    },
+
+    async setIdentityPicture(provider, subject, address) {
+      await env.DB.prepare("UPDATE identities SET picture_url = ?3 WHERE provider = ?1 AND subject = ?2").bind(provider, subject, address).run();
+    },
+
+    async replacePicture(accountId, picture, at) {
+      const key = `profiles/${accountId}/${picture.id}`;
+      // The file first, so that no row ever points at nothing; if the row cannot be written the new file is removed again.
+      await env.ARTIFACTS.put(key, picture.bytes, { httpMetadata: { contentType: picture.type } });
+      let before: { key: string | null } | null;
+      try {
+        before = await env.DB.prepare("SELECT picture_key AS key FROM accounts WHERE id = ?1").bind(accountId).first<{ key: string | null }>();
+        await env.DB.prepare(
+          "UPDATE accounts SET picture_key = ?2, picture_type = ?3, picture_bytes = ?4, picture_from = ?5, profile_updated_at = ?6 WHERE id = ?1",
+        ).bind(accountId, key, picture.type, picture.bytes.byteLength, picture.from, at).run();
+      } catch (error) {
+        await env.ARTIFACTS.delete(key);
+        throw error;
+      }
+      // An old address never shows a new face: the object it named is deleted once the row stops naming it.
+      if (before?.key && before.key !== key) await env.ARTIFACTS.delete(before.key);
+    },
+
+    async clearPicture(accountId, at) {
+      const before = await env.DB.prepare("SELECT picture_key AS key FROM accounts WHERE id = ?1").bind(accountId).first<{ key: string | null }>();
+      if (!before?.key) return;
+      await env.DB.prepare(
+        "UPDATE accounts SET picture_key = NULL, picture_type = NULL, picture_bytes = NULL, picture_from = NULL, profile_updated_at = ?2 WHERE id = ?1",
+      ).bind(accountId, at).run();
+      await env.ARTIFACTS.delete(before.key);
+    },
+
+    async readPicture(accountId, id) {
+      const row = await env.DB.prepare("SELECT picture_key AS key, picture_type AS type FROM accounts WHERE id = ?1").bind(accountId).first<{ key: string | null; type: string | null }>();
+      // Only the account's current picture, by the key its own row names: the id given is compared, never used to build a key.
+      if (!row?.key || row.key !== `profiles/${accountId}/${id}` || (row.type !== "image/png" && row.type !== "image/jpeg")) return null;
+      const object = await env.ARTIFACTS.get(row.key);
+      return object ? { bytes: new Uint8Array(await object.arrayBuffer()), type: row.type } : null;
+    },
+
+    async smallPictures(accountIds, maxBytes) {
+      const found = new Map<string, { bytes: Uint8Array; type: "image/png" | "image/jpeg" }>();
+      for (let i = 0; i < accountIds.length; i += 50) {
+        const chunk = accountIds.slice(i, i + 50);
+        const { results } = await env.DB.prepare(
+          `SELECT id, picture_key AS key, picture_type AS type FROM accounts WHERE id IN (${chunk.map(() => "?").join(",")}) AND picture_key IS NOT NULL AND picture_bytes <= ?${chunk.length + 1}`,
+        )
+          .bind(...chunk, maxBytes)
+          .all<{ id: string; key: string; type: string }>();
+        for (const row of results) {
+          if (row.type !== "image/png" && row.type !== "image/jpeg") continue;
+          const object = await env.ARTIFACTS.get(row.key);
+          // Read again by length: a stored object larger than the row says is never sent.
+          if (object && object.size <= maxBytes) found.set(row.id, { bytes: new Uint8Array(await object.arrayBuffer()), type: row.type });
+        }
+      }
+      return found;
+    },
+
     async listWays(accountId, houseIdentity) {
       const [ways, account] = await env.DB.batch([
         env.DB.prepare(
           `SELECT provider, display_name AS name, created_at AS createdAt, added_how AS how, notice_dismissed AS dismissed,
-                  (provider = ?2 AND subject = ?3) AS house
+                  (provider = ?2 AND subject = ?3) AS house, (picture_url IS NOT NULL) AS hasPicture
              FROM identities WHERE account_id = ?1 ORDER BY created_at, provider, subject LIMIT 20`,
         ).bind(accountId, houseIdentity?.provider ?? null, houseIdentity?.subject ?? null),
         env.DB.prepare(
@@ -644,11 +725,11 @@ export function artifactStore(env: Env): ArtifactStore {
                   email_joined_provider AS joinedProvider, COALESCE(email_joined_dismissed, 0) AS joinedDismissed FROM accounts WHERE id = ?`,
         ).bind(accountId),
       ]);
-      const rows = ways!.results as Array<{ provider: string; name: string; createdAt: string; how: string; dismissed: number; house: number | null }>;
+      const rows = ways!.results as Array<{ provider: string; name: string; createdAt: string; how: string; dismissed: number; house: number | null; hasPicture: number }>;
       const facts = (account!.results as Array<{ off: number; locked: number; joinedAt: string | null; joinedProvider: string | null; joinedDismissed: number }>)[0];
       const off = facts?.off ?? 0;
       return {
-        ways: rows.map((r) => ({ provider: r.provider, name: r.name, createdAt: r.createdAt, how: r.how, noticeDismissed: r.dismissed === 1, house: r.house === 1 })),
+        ways: rows.map((r) => ({ provider: r.provider, name: r.name, createdAt: r.createdAt, how: r.how, noticeDismissed: r.dismissed === 1, house: r.house === 1, hasPicture: r.hasPicture === 1 })),
         emailJoinOff: off !== 0,
         emailJoinLocked: (facts?.locked ?? 0) !== 0,
         joined: facts?.joinedAt && facts.joinedProvider ? { provider: facts.joinedProvider, at: facts.joinedAt, dismissed: facts.joinedDismissed !== 0 } : null,

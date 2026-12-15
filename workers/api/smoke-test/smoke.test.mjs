@@ -243,6 +243,7 @@ describe("scripts/smoke", () => {
       "smoke: ok: app take-down without a session: refused, header set, no cookie",
       "smoke: ok: app keys without a session: redirected home; making a key refused, header set, no cookie",
       "smoke: ok: app account without a session: redirected home; adding a way refused, header set, no cookie",
+      "smoke: ok: app picture without a session: the answer of an unknown route; setting and removing one refused, header set, no cookie",
       "smoke: ok: app sign-in: GitHub with our client id, callback and the user:email scope, a state in a __Host- cookie, no session",
       "smoke: ok: app sign-in with Google: Google with our client id, our callback, the three scopes, a state in a __Host- cookie, no session",
       "smoke: ok: app oauth off: /mcp with none is refused as before",
@@ -311,6 +312,11 @@ describe("scripts/smoke", () => {
     ["an app /account that shows without a session", (r, q) => onApp(q) && q.url === "/account" && Object.assign(r, { status: 200 }), "app account without a session: status 200"],
     ["an app add-a-way that starts without a session", (r, q) => onApp(q) && q.url === "/account/add/github" && Object.assign(r, { status: 200, body: "<h1>One moment</h1>" }), "app add a way without a session: status 200"],
     ["an app add-a-way refusal that sets a cookie", (r, q) => onApp(q) && q.url === "/account/add/github" && (r.headers["set-cookie"] = "__Host-link-bind=x; Path=/"), "app add a way without a session: sets a cookie"],
+    ["an app picture that shows without a session", (r, q) => onApp(q) && q.url.startsWith("/account/picture/") && Object.assign(r, { status: 200, headers: { ...r.headers, "content-type": "image/png" }, body: "x" }), "app picture without a session: status 200"],
+    ["an app picture refusal that sets a cookie", (r, q) => onApp(q) && q.url.startsWith("/account/picture/") && (r.headers["set-cookie"] = "__Host-session=x; Path=/"), "app picture without a session: sets a cookie"],
+    ["an app picture that is no unknown route", (r, q) => onApp(q) && q.url.startsWith("/account/picture/") && (r.body = "<h1>Not yours</h1>"), "app picture without a session: not the answer of an unknown route"],
+    ["an app picture taken without a session", (r, q) => onApp(q) && q.url === "/account/profile/picture/from/github" && Object.assign(r, { status: 303, headers: { ...r.headers, location: "/account?done=picture-saved" } }), "app use a picture without a session: status 303"],
+    ["an app picture removed without a session", (r, q) => onApp(q) && q.url === "/account/profile/picture/remove" && Object.assign(r, { status: 200, body: "<h1>Done</h1>" }), "app remove a picture without a session: status 200"],
     ["an app key refusal that sets a cookie", (r, q) => onApp(q) && q.url === "/keys" && q.method === "POST" && (r.headers["set-cookie"] = "__Host-session=x; Path=/"), "app make a key without a session: sets a cookie"],
     ["a sign-in for another client id", (r, q) => onApp(q) && q.url === "/auth/github" && (r.headers.location = r.headers.location.replace("Ov23livGiGF5NZepztQF", "Ov23other")), "app sign-in: the address GitHub is sent to is not ours"],
     ["a sign-in with another scope", (r, q) => onApp(q) && q.url === "/auth/github" && (r.headers.location = r.headers.location.replace("scope=user%3Aemail", "scope=repo")), "app sign-in: the address GitHub is sent to is not ours"],
@@ -837,6 +843,7 @@ describe("scripts/smoke: a page shown in the chat", () => {
       "smoke: ok: chat preview: preview_page: the page's html, its version, the viewer's policy, and a short text",
       "smoke: ok: chat preview: preview_page: the text of the answer does not hold the html",
       "smoke: ok: chat preview: route: the same answer as the tool",
+      "smoke: ok: chat preview: route: never carries people, so a key's holder is never given a picture (T-0102)",
       "smoke: ok: chat preview: html and policy are the same over HTTP and MCP",
       "smoke: ok: chat preview: a page that never was: no such artifact",
       expect.stringMatching(/^smoke: ok: chat preview: size: 1 MiB over MCP in [0-9.]+ s \(not judged\)$/),
@@ -900,6 +907,11 @@ describe("scripts/smoke: a page shown in the chat", () => {
       "a route that shows other html than the page's",
       { api: (r, q) => q.url.endsWith("/preview") && r.status === 200 && (r.body = r.body.replace(/"html":"[^"]*"/, '"html":"<p>other</p>"')) },
       "chat preview: route: the same answer as the tool: unexpected response body",
+    ],
+    [
+      "a route that carries people, and so a picture, to a key",
+      { api: (r, q) => q.url.endsWith("/preview") && r.status === 200 && (r.body = r.body.replace(/\}$/, ',"people":[{"key":"k","name":null,"picture":"data:image/png;base64,AAAA"}]}')) },
+      "chat preview: route: never carries people, so a key's holder is never given a picture (T-0102): unexpected response body",
     ],
     [
       "a taken-down page that is still shown",
@@ -1026,6 +1038,10 @@ describe("scripts/smoke: profiles", () => {
   it.concurrent("passes with chat preview, comments and profiles all on, as e2e sees production (preview_page's answer stays as it was for a house key)", async () => {
     const { code, output } = await smokeAgainst({ profilesOn: true }, { SMOKE_EXPECT_CHAT_PREVIEW: "1", SMOKE_EXPECT_COMMENTS: "1", SMOKE_EXPECT_PROFILES: "1" });
     expect(output).toContain("smoke: ok: chat preview: preview_page: the page's html, its version, the viewer's policy, and a short text");
+    // T-0102: under the same flag set, e2e (a house key, no account) gets no `people` over MCP (the exact key list above passed) and none over HTTP,
+    // and the picture steps, which sign nobody in, pass too.
+    expect(output).toContain("smoke: ok: chat preview: route: never carries people, so a key's holder is never given a picture (T-0102)");
+    expect(output).toContain("smoke: ok: app picture without a session: the answer of an unknown route; setting and removing one refused, header set, no cookie");
     expect(output).toContain("smoke: PASS");
     expect(code).toBe(0);
   });

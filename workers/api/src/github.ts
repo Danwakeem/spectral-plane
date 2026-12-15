@@ -141,7 +141,13 @@ async function githubPerson(env: Env, got: { code: string }): Promise<SignInPers
   if (typeof githubId !== "number" || typeof login !== "string") return "refused";
   if (!Number.isSafeInteger(githubId) || githubId < 1) return "refused";
   const address = await verifiedPrimaryAddress(addresses.emails, token);
-  return { subject: String(githubId), name: login, ...(address === undefined ? {} : { email: { address, hosted: false } }) };
+  const avatar = own(person.body, "avatar_url");
+  return {
+    subject: String(githubId),
+    name: login,
+    ...(address === undefined ? {} : { email: { address, hosted: false } }),
+    ...(typeof avatar === "string" ? { picture: avatar } : {}),
+  };
 }
 
 /** A code from GitHub's redirect: a short run of ordinary characters, or not a code at all. */

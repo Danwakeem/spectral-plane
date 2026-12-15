@@ -44,9 +44,10 @@ import { GITHUB_MARK, GOOGLE_G, icon, type IconName } from "./icons";
 import { agentGrants, authorizationServer } from "./oauth";
 import { providerFor, type SignInProvider } from "./providers";
 import { STYLE } from "./app-style";
-import { account, dismissRequest, profileNameRequest, finishAddWay, landingNotice, LINK, matchingRequest, noLink, removeRequest, startAdd, wayNotices } from "./account";
+import { account, dismissRequest, pictureRequest, profileNameRequest, profilePictureFromRequest, profilePictureRemoveRequest, finishAddWay, landingNotice, LINK, matchingRequest, noLink, removeRequest, startAdd, wayNotices } from "./account";
 import { artifactStore } from "./store";
-import { withProfiles } from "./profile";
+import { keepPicture, withProfiles } from "./profile";
+import { imageFetcher } from "./fetch-image";
 
 export const SESSION = "__Host-session";
 export const STATE = "__Host-oauth-state";
@@ -72,7 +73,7 @@ const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;"
 export const esc = (value: string): string => value.replace(/[&<>"']/g, (c) => ESCAPES[c]!);
 
 const SECURITY_HEADERS = {
-  "Content-Security-Policy": "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  "Content-Security-Policy": "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   "Cache-Control": "no-store",
   "Referrer-Policy": "no-referrer",
   "X-Content-Type-Options": "nosniff",
@@ -99,6 +100,19 @@ export const html = (title: string, main: string, status = 200, cookies: string[
     {},
     cookies,
   );
+
+/** A stored picture, answered to its owner only: its own type (read from the bytes), `nosniff`, and no shared cache. */
+export const picture = (bytes: Uint8Array, type: string): Response =>
+  new Response(bytes, {
+    headers: {
+      ...SECURITY_HEADERS,
+      "Content-Type": type,
+      "Content-Length": String(bytes.byteLength),
+      // The address changes with every new picture, so a browser may keep this one; a shared cache never may.
+      "Cache-Control": "private, max-age=86400",
+      Vary: "Cookie",
+    },
+  });
 
 export const redirect = (to: string, cookies: string[] = [], status = 303) => respond("", status, "text/plain; charset=utf-8", { Location: to }, cookies);
 
@@ -366,7 +380,7 @@ ${alert("ok", `Key <strong>${esc(name)}</strong> is made. Copy it now: it is sho
 }
 
 export function personContext(env: Env): PersonContext {
-  return { store: artifactStore(env), now: new Date(), viewBase: new URL(env.VIEW_BASE), houseGithubId: env.HOUSE_GITHUB_ID };
+  return { store: artifactStore(env), now: new Date(), viewBase: new URL(env.VIEW_BASE), houseGithubId: env.HOUSE_GITHUB_ID, fetcher: imageFetcher() };
 }
 
 /** A form post of this app: the exact origin, a form body, a size bound. Null if any is wrong. */
@@ -463,13 +477,17 @@ async function finishSignIn(request: Request, env: Env, provider: SignInProvider
   if (person === "refused") return to("failed");
   // The joining rule's flag is read only when there is an address to join by (adapter-level, as every flag: AP-009).
   const emailJoin = person.email !== undefined && (await isGuestFlagEnabled(env, "sign-in-email-join"));
+  // The picture address is the app's to keep, not a field of the sign-in: the core's sign-in never sees it.
+  const { picture, ...who } = person;
   const step = await signInOrAsk(
-    { provider: provider.id, ...person },
+    { provider: provider.id, ...who },
     { ...context(env), emailMatchKey: env.EMAIL_MATCH_KEY, emailJoin, houseGithubId: env.HOUSE_GITHUB_ID },
   );
   if (!step.ok) return to(step.error.code === "unauthorized" ? "suspended" : "failed");
   // R-0012 Amendment 2: the identity matches one account, so nothing is joined or made until the person answers. No session.
   if ("question" in step.value) return joinQuestionPage(step.value.question, [noState(), joinCookie(step.value.question.token)]);
+  // The identity exists now (it signed in): its picture address is kept for a later "Use the picture" (R-0017, T-0102).
+  await keepPicture(env, provider.id, { subject: who.subject, ...(picture === undefined ? {} : { picture }) });
   return await signedInPage(request, env, step.value.signedIn);
 }
 
@@ -762,6 +780,12 @@ export async function handleApp(request: Request, env: Env): Promise<Response> {
     if (route === "POST /account/dismiss") return await dismissRequest(request, env);
     // R-0017: the display name, only while the flag is on for this person; off, this is an unknown route (decided in the handler, which knows who asked).
     if (route === "POST /account/profile/name") return await profileNameRequest(request, env);
+    // R-0017, T-0102: the picture, the same way. Each decides in its handler whether the flag is on for the person who asked.
+    const picturing = /^POST \/account\/profile\/picture\/from\/([a-z]+)$/.exec(route);
+    if (picturing) return await profilePictureFromRequest(request, env, picturing[1]!);
+    if (route === "POST /account/profile/picture/remove") return await profilePictureRemoveRequest(request, env);
+    const picture = /^GET \/account\/picture\/([0-9a-z]{1,64})$/.exec(route);
+    if (picture) return await pictureRequest(request, env, picture[1]!);
     if (route === "POST /keys") return await makeKey(request, env);
     if (route === "POST /keys/revoke") return await revokeKey(request, env);
     // R-0011: revoking an allowed agent exists only while the flag is on; off, this is an unknown route.

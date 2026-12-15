@@ -29,12 +29,18 @@ export async function showPage(input: unknown, request: Request, env: Env): Prom
 /** The preview's answer, and whether the interface's Save may call `save_comment` (R-0017 §4): the interface learns it here, never guesses. */
 export type PreviewAnswer = Preview & { saveComment?: true };
 
-export async function previewPage(input: unknown, request: Request, env: Env): Promise<Result<PreviewAnswer>> {
+/**
+ * `people` is true only for the chat view's own tool (`preview_page`, visibility app): with profiles on, the answer then carries the
+ * names and pictures of the page's comment authors (R-0017 §3.5). The HTTP route never asks for them: a key's holder, an agent,
+ * is never given a picture. Like `saveComment`, it is asked of a caller with an account only: a house key (such as e2e, which the
+ * post-deploy smoke checks against an exact list of fields) has no person to show, and its answer stays as it was.
+ */
+export async function previewPage(input: unknown, request: Request, env: Env, people = false): Promise<Result<PreviewAnswer>> {
   const ctx = await context(request, env);
   if (await off(env, ctx)) return switchedOff();
-  const result = await previewArtifact(input, ctx);
-  // Said only to a caller with an account (the rule the core uses to store `typed`: a house key such as e2e has no person to vouch for, and
-  // its answer stays as it was), and only while the flag that lists the tool (mcp.ts) is on for that caller. Otherwise Save stays on add_comment.
-  if (!result.ok || ctx.principal === null || ctx.principal.account === undefined) return result;
-  return (await profilesOn(env, ctx.principal)) ? { ok: true, value: { ...result.value, saveComment: true } } : result;
+  if (ctx.principal === null || ctx.principal.account === undefined) return previewArtifact(input, ctx);
+  const profiles = await profilesOn(env, ctx.principal);
+  const result = await previewArtifact(input, profiles && people ? { ...ctx, profiles: true, people: true, authorKeySecret: env.EMAIL_MATCH_KEY ?? "" } : ctx);
+  // Said only to a caller with an account (the rule the core uses to store `typed`), and only while the flag that lists the tool (mcp.ts) is on.
+  return result.ok && profiles ? { ok: true, value: { ...result.value, saveComment: true } } : result;
 }

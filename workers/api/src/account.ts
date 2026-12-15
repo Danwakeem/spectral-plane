@@ -6,6 +6,10 @@
 // No script, no inline style. Nothing here is logged: not the code, the state, the binding, the session or the token.
 import {
   PROVIDER_LABELS,
+  initialsOf,
+  readPicture,
+  removePicture,
+  setPictureFromProvider,
   addWay,
   checkAddWay,
   checkOffer,
@@ -39,6 +43,7 @@ import {
   noState,
   notFound,
   personContext,
+  picture,
   randomHex,
   redirect,
   refusedPage,
@@ -50,7 +55,7 @@ import {
 import type { Env } from "./env";
 import { icon, type IconName } from "./icons";
 import { isGuestFlagEnabled } from "./flags";
-import { profilesOn } from "./profile";
+import { keepPicture, profilesOn } from "./profile";
 import { agentGrants } from "./oauth";
 import { providers, type SignInProvider } from "./providers";
 
@@ -110,6 +115,10 @@ function resultWords(done: string, label: string | null, id: string | null): { t
       return { text: "The notice was dismissed.", error: false };
     case "name-saved":
       return { text: "Your name was saved. Comments and the top of each page now use it.", error: false };
+    case "picture-saved":
+      return { text: "Your picture was saved. It shows here and beside your comments in the chat view.", error: false };
+    case "picture-removed":
+      return { text: "Your picture was removed, and its file deleted. Your initials show instead.", error: false };
     case "name-cleared":
       return { text: "Your name was removed. The app shows the name you signed in with again, and comments say \"You\".", error: false };
     default:
@@ -193,16 +202,41 @@ export async function landingNotice(token: string, session: Session, env: Env, q
   return out;
 }
 
+/** The six colours of an initials mark, chosen here by a hash of the account id, never from data (R-0017 §2.5). */
+const markClass = (accountId: string) => `c${Array.from(accountId).reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 6, 0)}`;
+
+/** The picture, or the initials mark. The picture is our own route and nothing of a provider's; the letters are escaped text. */
+function avatar(session: Session, shown: string): string {
+  if (session.picture !== null) return `<img class="avatar" src="/account/picture/${esc(session.picture.id)}" alt="Your picture" width="48" height="48">`;
+  const letters = initialsOf(shown);
+  return `<span class="avatar ${markClass(session.accountId)}" aria-hidden="true">${esc(letters === "" ? "?" : letters)}</span>`;
+}
+
 /**
- * The card "Your profile" (R-0017 §2.3, T-0100): the display name, and only while profiles are on for this person. With none
- * chosen the field holds the name they signed in with, as a suggestion that Save turns into a choice. Every value is escaped.
+ * The card "Your profile" (R-0017 §2.3, T-0100, T-0102): the picture or the initials mark, the display name, and only while profiles
+ * are on for this person. With no name chosen the field holds the name they signed in with, as a suggestion that Save turns into a
+ * choice. A button "Use the picture from …" for each way the provider gave a picture for; "Remove picture" while there is one.
+ * Every value is escaped.
  */
-function profileCard(session: Session, shown: string, error: string | null): string {
+function profileCard(session: Session, shown: string, error: string | null, ways: readonly MyWay[]): string {
   const set = session.displayName !== null;
   const note = set
     ? "This is what comments and the top of each page call you. Agents that read your comments see it as text. Empty the field and Save to remove it."
     : `You have not chosen a name. Until you do, the top of each page shows the name you signed in with, and comments say "You". The field holds that name as a suggestion: Save to use it, or type another.`;
+  const sources = ways.filter((w) => w.hasPicture);
+  const buttons =
+    sources.map((w) => actionForm(session, `/account/profile/picture/from/${w.provider}`, `Use the picture from ${w.label}`, "outline sm", {})).join("\n") +
+    (session.picture !== null ? `\n${actionForm(session, "/account/profile/picture/remove", "Remove picture", "destructive-outline sm", {})}` : "");
+  const pictureNote =
+    session.picture !== null
+      ? `Your picture came from ${esc(session.picture.from === "google" ? "Google" : "GitHub")}. Only you see it here and beside your comments in the chat view. It is never on a published page, and agents never get it.`
+      : sources.length > 0
+        ? "Press a button to use the picture that sign-in gave us. It is copied once, kept by us, shown only to you here and beside your comments in the chat view, and never on a published page. Agents never get it."
+        : "Sign in again with GitHub or Google to be offered its picture. Until then your initials show.";
   return `<h2>Your profile</h2>
+<div class="profile-picture">${avatar(session, session.displayName ?? session.name)}
+<div class="actions">${buttons}</div></div>
+<p class="note">${pictureNote}</p>
 <form method="post" action="/account/profile/name" class="make">
 <input type="hidden" name="csrf" value="${esc(session.csrf)}">
 ${error !== null ? `${alert("error", esc(error))}\n` : ""}<label>Display name <input type="text" name="name" value="${esc(shown)}" autocomplete="nickname"></label>
@@ -220,7 +254,7 @@ export async function account(request: Request, session: Session, token: string,
   const free = await addable(env, mine.ways.map((w) => w.provider));
   const adds = free.map((p) => actionForm(session, `/account/add/${p.id}`, `Add ${p.label}`, "outline", {}, "plus")).join("\n");
   const notices = await wayNotices(token, session, env);
-  const profile = (await profilesOn(env, { label: `user:${session.accountId}` })) ? `${profileCard(session, refused?.submitted ?? session.displayName ?? session.name, refused?.error ?? null)}\n` : "";
+  const profile = (await profilesOn(env, { label: `user:${session.accountId}` })) ? `${profileCard(session, refused?.submitted ?? session.displayName ?? session.name, refused?.error ?? null, mine.ways)}\n` : "";
   return html(
     "Account",
     `${top(session, "account")}
@@ -263,6 +297,60 @@ export async function profileNameRequest(request: Request, env: Env): Promise<Re
     return account(request, session, token, env, { error: `Nothing was saved: ${set.error.message}`, submitted });
   }
   return redirect(`/account?done=${set.value.name === null ? "name-cleared" : "name-saved"}`);
+}
+
+const sentence = (words: string) => {
+  const text = words.charAt(0).toUpperCase() + words.slice(1);
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+};
+
+/**
+ * "Use the picture from <provider>" (R-0017 §2.4, T-0102): the same checks as the name form (the session cookie, the form token, the
+ * exact Origin), and unknown while profiles are off for this person. The fetch, its host list and its limits are the core's. A picture
+ * that is refused shows the Account page again with the core's words, and nothing is stored.
+ */
+export async function profilePictureFromRequest(request: Request, env: Env, providerId: string): Promise<Response> {
+  const token = cookieOf(request, SESSION);
+  if (token === null) return refusedPage();
+  const session = await sessionOf(request, env);
+  if (session === null) return refusedPage();
+  if (!(await profilesOn(env, { label: `user:${session.accountId}` }))) return notFound();
+  const form = await formOf(request, env);
+  if (form === null) return refusedPage();
+  const saved = await setPictureFromProvider({ token, csrf: form.get("csrf"), provider: providerId }, personContext(env));
+  if (!saved.ok) {
+    if (saved.error.code === "unauthorized") return refusedPage();
+    return account(request, session, token, env, { error: sentence(saved.error.message), submitted: session.displayName ?? session.name });
+  }
+  return redirect("/account?done=picture-saved");
+}
+
+/** "Remove picture": forgets it and deletes its stored file. Same checks as above. */
+export async function profilePictureRemoveRequest(request: Request, env: Env): Promise<Response> {
+  const token = cookieOf(request, SESSION);
+  if (token === null) return refusedPage();
+  const session = await sessionOf(request, env);
+  if (session === null) return refusedPage();
+  if (!(await profilesOn(env, { label: `user:${session.accountId}` }))) return notFound();
+  const form = await formOf(request, env);
+  if (form === null) return refusedPage();
+  const removed = await removePicture({ token, csrf: form.get("csrf") }, personContext(env));
+  if (!removed.ok) return refusedPage();
+  return redirect("/account?done=picture-removed");
+}
+
+/**
+ * The signed-in person's own picture, for the Account page's `<img>`. Only the owner's session gets it: another session, no session,
+ * a wrong id and profiles off all get the answer of a route that does not exist. The type is the stored one (read from the bytes
+ * when it was stored), `nosniff` is on, and no shared cache keeps it.
+ */
+export async function pictureRequest(request: Request, env: Env, pictureId: string): Promise<Response> {
+  const token = cookieOf(request, SESSION);
+  const session = token === null ? null : await sessionOf(request, env);
+  if (token === null || session === null || session.picture === null || !(await profilesOn(env, { label: `user:${session.accountId}` }))) return notFound();
+  const found = await readPicture({ token, pictureId }, personContext(env));
+  if (!found.ok) return notFound();
+  return picture(found.value.bytes, found.value.contentType);
 }
 
 /** Step 2 of R-0012 §4: the form post that sets the state cookie and the binding cookie and sends the person to the provider. */
@@ -320,6 +408,8 @@ export async function finishAddWay(request: Request, env: Env, provider: SignInP
   );
   if (!added.ok) return added.error.code === "unavailable" ? to("/account?done=add-unavailable") : failed();
   const value = added.value;
+  // The way is on the account (or was): its picture address is kept for a later "Use the picture" (R-0017, T-0102).
+  if (value.outcome !== "refused") await keepPicture(env, provider.id, { subject: person.subject, ...(person.picture === undefined ? {} : { picture: person.picture }) });
   const p = `&p=${provider.id}`;
   if (value.outcome === "refused") return to(`/account?done=${value.reason === "other_account" ? "refused" : "has"}${p}`);
   // The person's own account was the empty one: it is absorbed and its sessions ended; they continue in the other.

@@ -30,7 +30,7 @@ export async function readComments(input: unknown, request: Request, env: Env): 
   const ctx = await context(request, env);
   if (await off(env, ctx)) return switchedOff();
   // With profiles on, each comment says who wrote it (R-0017 §5): the same for HTTP and MCP, since both come here.
-  return listComments(input, ctx.principal !== null && (await profilesOn(env, ctx.principal)) ? { ...ctx, profiles: true } : ctx);
+  return listComments(input, ctx.principal !== null && (await profilesOn(env, ctx.principal)) ? { ...ctx, profiles: true, authorKeySecret: env.EMAIL_MATCH_KEY ?? "" } : ctx);
 }
 
 export async function leaveComment(input: unknown, request: Request, env: Env): Promise<Result<CommentAdded>> {

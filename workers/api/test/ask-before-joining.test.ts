@@ -115,7 +115,7 @@ async function app(path: string, jar?: Jar, init: RequestInit = {}): Promise<Res
   if (jar?.size) request.headers.set("Cookie", [...jar].map(([k, v]) => `${k}=${v}`).join("; "));
   const response = await worker.fetch(request as never, env);
   // Every answer of the app carries the fixed header set: the question and its answer change none of it.
-  expect(response.headers.get("content-security-policy"), path).toBe("default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+  expect(response.headers.get("content-security-policy"), path).toBe("default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
   expect(response.headers.get("cache-control"), path).toBe("no-store");
   for (const line of response.headers.getSetCookie()) {
     const [pair] = line.split(";");

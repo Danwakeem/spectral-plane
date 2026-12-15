@@ -475,6 +475,8 @@ export interface ArtifactStore {
     name: string;
     /** The account's display name (R-0017), null if it has none. */
     displayName: string | null;
+    /** The account's stored picture (R-0017, T-0102), null if it has none. `id` is the last part of its R2 key. */
+    picture: StoredPicture | null;
     house: boolean;
     /**
      * The provider of the way this session came in by, only while that very identity (provider and subject, recorded on the
@@ -490,6 +492,21 @@ export interface ArtifactStore {
   displayNames(accountIds: string[]): Promise<Map<string, string | null>>;
   /** Sets the account's display name (null clears it) and the time the profile changed. The core has checked the name and the session. */
   setDisplayName(accountId: string, name: string | null, at: string): Promise<void>;
+  /** The address the provider gave at the last sign-in of this account's identity of that provider, or null (R-0017 §2.1, T-0102). Never shown. */
+  identityPictureUrl(accountId: string, provider: string): Promise<string | null>;
+  /** Keeps (or, with null, forgets) the picture address of the identity (provider, subject). An identity that does not exist is left alone. */
+  setIdentityPicture(provider: string, subject: string, address: string | null): Promise<void>;
+  /**
+   * Stores the picture's bytes in R2 under `profiles/<accountId>/<id>`, then points the account at them, then deletes the object
+   * it pointed at before. A failure before the pointer moves leaves the account as it was (and removes the new object).
+   */
+  replacePicture(accountId: string, picture: { id: string; type: ImageType; from: string; bytes: Uint8Array }, at: string): Promise<void>;
+  /** Forgets the account's picture and deletes its R2 object. Without one it does nothing. */
+  clearPicture(accountId: string, at: string): Promise<void>;
+  /** The bytes of the account's own picture if `id` is its current one, else null. */
+  readPicture(accountId: string, id: string): Promise<{ bytes: Uint8Array; type: ImageType } | null>;
+  /** The pictures of these accounts that are at most `maxBytes`, for the chat view's `people`. An account with none, or a larger one, is left out. */
+  smallPictures(accountIds: string[], maxBytes: number): Promise<Map<string, { bytes: Uint8Array; type: ImageType }>>;
   /** Deletes the session. Deleting one that is gone is fine. */
   deleteSession(fingerprint: string): Promise<void>;
 
@@ -679,6 +696,18 @@ export interface StoredWay {
   noticeDismissed: boolean;
   /** This is the house identity. */
   house: boolean;
+  /** The provider gave a picture address at the last sign-in of this way (never returned: only whether there is one). */
+  hasPicture: boolean;
+}
+
+/** An account's stored profile picture (R-0017, T-0102). */
+export interface StoredPicture {
+  /** The random last part of its R2 key, and of its address on the app. */
+  id: string;
+  type: ImageType;
+  /** `github` or `google`. */
+  from: string;
+  bytes: number;
 }
 
 /** What the rules of linking ask about an account. */

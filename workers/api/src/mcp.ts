@@ -522,7 +522,7 @@ function registerPagePreview(mcp: McpServer, request: Request, env: Env): void {
       _meta: { ui: { visibility: ["app"] } },
     },
     async (input) => {
-      const result = await previewPage(input, request, env);
+      const result = await previewPage(input, request, env, true);
       if (!result.ok) return toolResult(result);
       // The html is in structuredContent only, so that it is written out once.
       return {
