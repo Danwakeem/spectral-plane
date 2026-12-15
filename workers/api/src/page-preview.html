@@ -141,6 +141,7 @@
   .comment { display: flex; flex-direction: column; gap: 0.25rem; }
   .who { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; font-size: 0.875rem; line-height: 1.25rem; font-weight: 500; }
   .avatar { display: inline-flex; align-items: center; justify-content: center; width: 1.5rem; height: 1.5rem; flex: none; border-radius: 9999px; background: color-mix(in srgb, var(--hue) 28%, var(--card)); color: var(--foreground); font-size: 0.6875rem; line-height: 1; font-weight: 600; }
+  img.avatar { object-fit: cover; background: var(--muted); }
   .avatar.c0 { --hue: #2563eb; } .avatar.c1 { --hue: #16a34a; } .avatar.c2 { --hue: #d97706; } .avatar.c3 { --hue: #db2777; } .avatar.c4 { --hue: #7c3aed; } .avatar.c5 { --hue: #0d9488; }
   .comment .note { margin: 0; color: var(--card-foreground); white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: isolate; }
   .reply { display: flex; flex-direction: column; gap: 0.5rem; }
@@ -328,6 +329,8 @@ async function load() {
   // The stored html, parsed and never run, is what anchors are computed from.
   const doc = new DOMParser().parseFromString(body.html, "text/html");
   stored = { doc, finder: finderOf(doc), version: body.version, title: String(body.title) };
+  setPeople(body.people);
+  if (threads.length > 0) renderThreads();
   current = null;
   endPick();
   frame.srcdoc = compose(body.html, body.policy, stored.doc);
@@ -622,6 +625,7 @@ const FRAME_SCRIPT = frameScript([usableId, uniqueId, pathOf, resolvePath, resol
 // ---- the state of the comment panel
 let stored = null;      // { doc, version, title }: the stored html, parsed and never run
 let threads = [];
+let people = new Map(); // author key -> { picture }: from preview_page's `people`, only for people who wrote a comment on this page
 let picking = false;
 let picked = null;      // { el (a part of stored.doc, or null for the whole page), at }
 let places = new Map(); // thread number -> its part in stored.doc, or null (not on this version); only pinned threads are here
@@ -959,7 +963,7 @@ function writer(comment) {
     // A person: an initials mark (letters as text, its colour class chosen here from six) and their name, or "You".
     const shown = typeof author.name === "string" && author.name !== "" ? author.name : "You";
     name.textContent = shown;
-    who.append(initialsMark(shown), name);
+    who.append(pictureOrMark(author.key, shown), name);
     // Typed in a chat app's view: the app vouches for it, and its name (the connected app's or key's own claim) is text in a badge.
     if (typeof author.in === "string" && author.in !== "") {
       const via = document.createElement("span");
@@ -977,6 +981,30 @@ function writer(comment) {
   badge.textContent = kind;
   who.append(badge);
   return who;
+}
+// What preview_page says of the people who wrote on this page: a key (the same as `author.key`) and a picture as a `data:` address.
+// Only a small PNG or JPEG in base64 is believed; anything else is no picture and the initials show.
+const PICTURE = /^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+\/]{1,22000}={0,2}$/;
+function setPeople(list) {
+  people = new Map();
+  if (!Array.isArray(list)) return;
+  for (const person of list.slice(0, 20)) {
+    if (person && typeof person.key === "string" && typeof person.picture === "string" && PICTURE.test(person.picture)) people.set(person.key, person.picture);
+  }
+}
+// The picture if there is one, drawn from the `data:` address; if it cannot be drawn (this chat app's policy blocks it, or the bytes
+// are not an image) the `error` event puts the initials mark in its place. An event, never a timer.
+function pictureOrMark(key, shown) {
+  const address = typeof key === "string" ? people.get(key) : undefined;
+  if (address === undefined) return initialsMark(shown);
+  const img = document.createElement("img");
+  img.className = "avatar";
+  img.alt = "";
+  img.width = 24;
+  img.height = 24;
+  img.addEventListener("error", () => img.replaceWith(initialsMark(shown)), { once: true });
+  img.src = address;
+  return img;
 }
 function initialsMark(name) {
   const words = name.split(/\s+/).filter((w) => w !== "");

@@ -6,7 +6,8 @@ import { SDK_DECODE_ROUNDS, SDK_VERSIONS, sdkRefusal } from "./sdk";
 import { IMAGE_FETCH_TIMEOUT_MS, imageAddress, MAX_IMAGE_REDIRECTS } from "./image-address";
 import { previewPolicy } from "./preview-policy";
 import { anchorOf, MAX_ANCHOR_BYTES, MAX_COMMENT_BYTES, MAX_COMMENT_CHARS, noteOf, utf8Bytes } from "./comment-anchor";
-import type { ArtifactRecord, ArtifactStore, CommentGuard, CommentOutcome, ImageFetcher, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, StoredComment, StoredWay, WriteGuard } from "./store";
+import { checkProfilePicture, MAX_PROFILE_PICTURE_BYTES, pictureHostAllowed, sizedPictureAddress, type PictureProvider } from "./profile-picture";
+import type { ArtifactRecord, ArtifactStore, CommentGuard, CommentOutcome, ImageFetcher, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, StoredComment, StoredPicture, StoredWay, WriteGuard } from "./store";
 
 export const MAX_HTML_BYTES = 1_048_576;
 export const MAX_TITLE_CODE_POINTS = 200;
@@ -62,6 +63,10 @@ export interface Context {
   store: ArtifactStore;
   /** Present only while profiles are on (a flag, in the adapter; R-0017): then `whoami` and `listComments` say who. Without it, as before. */
   profiles?: boolean;
+  /** Worker secret the opaque author keys are made under (R-0017 §5.2); any text, empty if the Worker has none. Read only with `profiles`. */
+  authorKeySecret?: string;
+  /** Set only by the adapter of the chat view's own tool: `preview` then adds `people`. Never set for a key's call (agents never get a picture). */
+  people?: boolean;
 }
 export interface ReviseContext extends Context {
   now: Date;
@@ -530,7 +535,17 @@ export interface Preview {
   html: string;
   /** The viewer's policy for the page, less `sandbox` and `frame-ancestors`: for a <meta> in the page's frame. */
   policy: string;
+  /** Only for the chat view's own tool, with profiles on (R-0017 §3.5): who wrote the page's comments, for the view to draw. */
+  people?: PreviewPerson[];
 }
+/** One person who wrote a comment on the page. `key` matches `author.key` of `list_comments`; `picture` is a `data:` address of at most 16 KB of image, or null. */
+export interface PreviewPerson {
+  key: string;
+  name: string | null;
+  picture: string | null;
+}
+/** The most people one preview carries; the others show an initials mark. */
+export const MAX_PREVIEW_PEOPLE = 20;
 
 /**
  * The page's html for the preview in the chat (R-0015 §5, §7; T-0092), to whoever may reach the page (`mayReach`:
@@ -548,7 +563,43 @@ export async function previewArtifact(input: unknown, ctx: PublishContext): Prom
   if (!bytes) return noSuchArtifact();
   // ignoreBOM keeps a leading byte order mark; the default would drop it.
   const html = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  return { ok: true, value: { artifactId, title: state.title, version: state.version, html, policy: previewPolicy(ctx.viewBase.origin) } };
+  const preview: Preview = { artifactId, title: state.title, version: state.version, html, policy: previewPolicy(ctx.viewBase.origin) };
+  if (ctx.profiles && ctx.people) {
+    // Left out when nobody wrote a comment on the page, so that the answer is then exactly what it was before.
+    const people = await previewPeople(artifactId, ctx);
+    if (people.length > 0) preview.people = people;
+  }
+  return { ok: true, value: preview };
+}
+
+/** The standard base64 text of bytes. Native in workerd and Node, but not yet in the ES2024 types. */
+const base64Of = (bytes: Uint8Array): string => (bytes as unknown as { toBase64(): string }).toBase64();
+
+/** The distinct people who wrote the page's comments (at most 20, first to write first), with the name and picture each has now. */
+async function previewPeople(artifactId: string, ctx: Context): Promise<PreviewPerson[]> {
+  const read = await ctx.store.readComments(artifactId, null);
+  if (!read) return [];
+  const accounts = new Set<string>();
+  for (const thread of read.threads) {
+    for (const comment of thread.comments) {
+      const account = personAccountOf(comment);
+      if (account !== undefined && accounts.size < MAX_PREVIEW_PEOPLE) accounts.add(account);
+    }
+  }
+  if (accounts.size === 0) return [];
+  const ids = [...accounts];
+  const [names, pictures] = await Promise.all([ctx.store.displayNames(ids), ctx.store.smallPictures(ids, MAX_PROFILE_PICTURE_BYTES)]);
+  return Promise.all(
+    ids.map(async (id): Promise<PreviewPerson> => {
+      const picture = pictures.get(id);
+      return {
+        key: await authorKeyOf(artifactId, id, ctx.authorKeySecret ?? ""),
+        name: names.get(id) ?? null,
+        // Built from the stored type and the stored bytes only: nothing here comes from the provider or a header.
+        picture: picture ? `data:${picture.type};base64,${base64Of(picture.bytes)}` : null,
+      };
+    }),
+  );
 }
 
 /**
@@ -950,7 +1001,7 @@ export interface CommentView {
  * display name of the account it acts for (null if unset); a house key acts for no one, so it has no `for`. Never an address,
  * a provider, or an account id.
  */
-export type CommentAuthor = { kind: "person"; name: string | null; in?: string } | { kind: "agent"; name: string; for?: string | null };
+export type CommentAuthor = { kind: "person"; name: string | null; in?: string; key?: string } | { kind: "agent"; name: string; for?: string | null };
 export interface CommentThreadView {
   threadId: string;
   /** #1, #2 … on this page. */
@@ -1026,7 +1077,26 @@ const idOfComment = (raw: unknown): raw is string => typeof raw === "string" && 
 
 const USER_LABEL = /^user:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 
-function toCommentView(c: StoredComment, names?: ReadonlyMap<string, string | null>): CommentView {
+/**
+ * The account of a comment a person wrote, or undefined. The one place that says which comments are a person's: a signed-in session of
+ * ours, or a comment their chat app's view stored with `typed: "view"` (only ever stored for a caller with an account; T-0101).
+ * An agent's `add_comment` (typed null) is not a person's, so it gets no key and no picture.
+ */
+const personAccountOf = (c: StoredComment): string | undefined =>
+  c.via === "session" || c.typed === "view" ? USER_LABEL.exec(c.label)?.[1] : undefined;
+
+/**
+ * The opaque key that stands for an author on one page (R-0017 §5.2): an HMAC of the account id and the page's id, in hex, 32
+ * characters. The same person has a different key on every page, and the key does not reveal the account id. The view matches
+ * `list_comments`'s `author.key` to `preview_page`'s `people[].key`.
+ */
+async function authorKeyOf(artifactId: string, accountId: string, secret: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(`author-key:${secret}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signed = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${artifactId}:${accountId}`)));
+  return Array.from(signed.subarray(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function toCommentView(c: StoredComment, names?: ReadonlyMap<string, string | null>, keys?: ReadonlyMap<string, string>): CommentView {
   const view: CommentView = {
     commentId: c.commentId,
     body: c.body,
@@ -1039,9 +1109,11 @@ function toCommentView(c: StoredComment, names?: ReadonlyMap<string, string | nu
   if (!names) return view;
   const account = USER_LABEL.exec(c.label)?.[1];
   const name = account === undefined ? null : (names.get(account) ?? null);
-  if (c.via === "session") return { ...view, author: { kind: "person", name } };
+  const key = account === undefined ? undefined : keys?.get(account);
+  const person = key === undefined ? { kind: "person" as const, name } : { kind: "person" as const, name, key };
+  if (c.via === "session") return { ...view, author: person };
   // Typed in the chat interface (R-0017 §4): only a person's credential is stored so, and the label names where.
-  if (c.typed === "view" && account !== undefined) return { ...view, author: { kind: "person", name, in: c.viaName ?? "an app" } };
+  if (c.typed === "view" && account !== undefined) return { ...view, author: { ...person, in: c.viaName ?? "an app" } };
   const agent = c.viaName ?? "An agent";
   return { ...view, author: account === undefined ? { kind: "agent", name: agent } : { kind: "agent", name: agent, for: name } };
 }
@@ -1067,6 +1139,16 @@ export async function listComments(input: unknown, ctx: Context): Promise<Result
   const names = ctx.profiles
     ? await ctx.store.displayNames([...new Set(read.threads.flatMap((t) => t.comments.map((c) => USER_LABEL.exec(c.label)?.[1]).filter((id): id is string => id !== undefined)))])
     : undefined;
+  // The key of each person author on this page, so the view can match them to `preview_page`'s `people`.
+  const keys = new Map<string, string>();
+  if (names) {
+    for (const t of read.threads) {
+      for (const c of t.comments) {
+        const account = personAccountOf(c);
+        if (account !== undefined && !keys.has(account)) keys.set(account, await authorKeyOf(artifactId, account, ctx.authorKeySecret ?? ""));
+      }
+    }
+  }
   return {
     ok: true,
     value: {
@@ -1081,7 +1163,7 @@ export async function listComments(input: unknown, ctx: Context): Promise<Result
           version: t.version,
           anchor: t.anchor === null ? null : (JSON.parse(t.anchor) as Record<string, unknown>),
           resolved: t.resolved,
-          comments: t.comments.map((c) => toCommentView(c, names)),
+          comments: t.comments.map((c) => toCommentView(c, names, keys)),
         })),
     },
   };
@@ -1543,6 +1625,8 @@ export interface Session {
   name: string;
   /** What the person chose to be called (R-0017), or null if they have not. Untrusted text: a page must escape it. The adapter shows it only while profiles are on. */
   displayName: string | null;
+  /** The stored picture (R-0017 §3), or null. The adapter shows it only while profiles are on. */
+  picture: StoredPicture | null;
   /** Whether the account holds the house identity (the Worker secret HOUSE_GITHUB_ID). False unless the caller names one. */
   house: boolean;
   /** What a form on a page must carry to act as this session; the same for as long as the session lasts. */
@@ -1854,6 +1938,8 @@ export interface MyWay {
   how: "first" | "link" | "email";
   /** Whether Remove would be accepted now: another way remains, this is not the house identity, and this session is not held. */
   removable: boolean;
+  /** The provider gave a picture address when this way last signed in, so "Use the picture from …" can be offered (R-0017 §2.3). Never the address. */
+  hasPicture: boolean;
   /**
    * When Remove becomes possible from this session, if only the hold stands in the way: the account recorded a join by address
    * less than `JOINED_WAY_HOLD_DAYS` ago and this session did not come in by a way older than it (T-0094).
@@ -1911,6 +1997,7 @@ export async function listMyWays(input: unknown, ctx: Pick<PersonContext, "store
       addedAt: w.createdAt,
       how: w.how === "email" || w.how === "link" ? w.how : "first",
       removable: many && !w.house && holdUntil === null,
+      hasPicture: w.hasPicture,
       holdUntil: many && !w.house ? holdUntil : null,
       notice: noticeShown && record !== null && w.how === "email" && w.provider === record.provider,
     };
@@ -2176,6 +2263,8 @@ export interface MyPages {
   next: string | null;
 }
 export interface PersonContext extends Pick<ReviseContext, "store" | "now"> {
+  /** Takes a picture from the provider's own host (`setPictureFromProvider`). Without one that capability answers "unavailable". */
+  fetcher?: ImageFetcher;
   viewBase: URL;
   /** The Worker secret HOUSE_GITHUB_ID, as written; anything that is not a whole number names no account. */
   houseGithubId: string | undefined;
@@ -2277,6 +2366,83 @@ export async function setDisplayName(input: unknown, ctx: PersonContext): Promis
   if (!name.ok) return name;
   await ctx.store.setDisplayName(person.value.session.accountId, name.value, ctx.now.toISOString());
   return { ok: true, value: { name: name.value } };
+}
+
+// A person's picture from the provider they signed in with (R-0017 §3, T-0102). Session-only like `setDisplayName`: it needs the
+// session's token (and for a change its form token), which no key and no allowed agent carries. The fetch is a server-side request
+// and goes only to the closed list of the provider's own hosts. Behind the flag `spectral-profiles` in the adapters.
+
+const PICTURE_PROVIDERS: readonly PictureProvider[] = ["github", "google"];
+/** The deadline of the fetch of a picture, and the redirects it may follow (each is checked against the list). */
+const PICTURE_FETCH_MS = 8_000;
+const PICTURE_REDIRECTS = 2;
+
+/**
+ * Keeps the address of the picture the provider gave at this sign-in, on that identity, or forgets it when the provider gave none
+ * or an address off the list. Called by an adapter that has just had the provider vouch for (`provider`, `subject`): never from a
+ * route a key or a page can reach. The address is never shown or returned; it is fetched only when the person presses "Use the picture".
+ */
+export async function keepProviderPicture(input: unknown, ctx: Pick<PersonContext, "store">): Promise<Result<{ kept: boolean }>> {
+  const provider = field(input, "provider");
+  const subject = field(input, "subject");
+  if (typeof provider !== "string" || !(PICTURE_PROVIDERS as readonly string[]).includes(provider) || typeof subject !== "string") return fail("invalid_request", "not a way to sign in");
+  const address = sizedPictureAddress(provider as PictureProvider, field(input, "address"));
+  await ctx.store.setIdentityPicture(provider, subject, address?.href ?? null);
+  return { ok: true, value: { kept: address !== null } };
+}
+
+/** The words of a picture fetch that did not give one. Nothing of the far server's answer comes with them. */
+const PICTURE_UNAVAILABLE = (label: string) => `${label} did not give the picture just now, so nothing was changed. Please try again in a moment.`;
+
+/**
+ * Takes the picture the provider gave for the way `provider`, stores it and makes it the person's picture. At most 16 KB and 256 px
+ * a side, PNG or JPEG decided from the bytes; anything else is refused with words and nothing changes. The address came from the
+ * provider at sign-in and is checked again here, and every redirect is too.
+ */
+export async function setPictureFromProvider(input: unknown, ctx: PersonContext): Promise<Result<{ hasPicture: true }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const provider = field(input, "provider");
+  if (typeof provider !== "string" || !(PICTURE_PROVIDERS as readonly string[]).includes(provider)) return fail("invalid_request", "provider must be github or google");
+  const label = labelOf(provider);
+  const kept = await ctx.store.identityPictureUrl(person.value.session.accountId, provider);
+  // Checked again: a row written by anything else is no more trusted than the provider's own answer.
+  const address = kept === null ? null : sizedPictureAddress(provider as PictureProvider, kept);
+  if (address === null) return fail("not_found", `${label} has not given a picture for this account. Sign in with ${label} again, then try again.`);
+  if (!ctx.fetcher) return fail("unavailable", PICTURE_UNAVAILABLE(label));
+  const got = await ctx.fetcher.fetch(address, {
+    maxBytes: MAX_PROFILE_PICTURE_BYTES,
+    maxRedirects: PICTURE_REDIRECTS,
+    timeoutMs: PICTURE_FETCH_MS,
+    // Only the provider's own hosts, at every hop; the size is asked of the first address only.
+    allowed: (next) => pictureHostAllowed(provider as PictureProvider, next),
+  });
+  if (!got.ok) {
+    if (got.reason === "too_large") return fail("too_large", `the picture ${label} gave is over ${MAX_PROFILE_PICTURE_BYTES / 1024} KB, the most we keep, so nothing was changed`);
+    return fail("unavailable", PICTURE_UNAVAILABLE(label));
+  }
+  const checked = checkProfilePicture(got.bytes);
+  if (!checked.ok) return fail(checked.reason === "too_large" ? "too_large" : "invalid_request", `${checked.words.replace(/, so it was not used$/, "")}, so nothing was changed`);
+  await ctx.store.replacePicture(person.value.session.accountId, { id: newLinkId(), type: checked.type, from: provider, bytes: got.bytes }, ctx.now.toISOString());
+  return { ok: true, value: { hasPicture: true } };
+}
+
+/** Removes the person's picture and deletes its stored file. Without one it changes nothing and says so the same way. */
+export async function removePicture(input: unknown, ctx: PersonContext): Promise<Result<{ hasPicture: false }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  await ctx.store.clearPicture(person.value.session.accountId, ctx.now.toISOString());
+  return { ok: true, value: { hasPicture: false } };
+}
+
+/** The bytes of the signed-in person's own picture, if `pictureId` is its current id; every other id, and every other session, is "not found". */
+export async function readPicture(input: unknown, ctx: PersonContext): Promise<Result<{ bytes: Uint8Array; contentType: ImageType }>> {
+  const person = await personOf(input, ctx, false);
+  if (!person.ok) return person;
+  const id = field(input, "pictureId");
+  if (typeof id !== "string" || !LINK_ID.test(id)) return fail("not_found", "no such picture");
+  const found = await ctx.store.readPicture(person.value.session.accountId, id);
+  return found ? { ok: true, value: { bytes: found.bytes, contentType: found.type } } : fail("not_found", "no such picture");
 }
 
 /** The signed-in person's pages, newest first, 50 a page. Whose pages is decided here, from the session alone. */

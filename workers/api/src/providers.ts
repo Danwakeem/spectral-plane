@@ -13,6 +13,8 @@ export interface SignInPerson {
   name: string;
   /** The verified address, if the provider has one to give; `hosted`: the provider runs that mailbox and says so now. */
   email?: { address: string; hosted: boolean };
+  /** The address of the person's picture at the provider, as the provider gave it. Untrusted: the core keeps it only if it is on the provider's own host. Never shown. */
+  picture?: string;
 }
 
 export interface SignInProvider {

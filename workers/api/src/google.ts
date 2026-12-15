@@ -213,9 +213,11 @@ async function googlePerson(env: Env, got: { code: string; nonce: string }): Pro
   const email = own(claims, "email");
   // Only a verified address is ever handed on, and it is "hosted" only for Gmail. `email_verified` must be the boolean true.
   const address = own(claims, "email_verified") === true && typeof email === "string" ? email : undefined;
+  const picture = own(claims, "picture");
   return {
     subject: sub,
     name: typeof name === "string" && name.trim() !== "" ? name : "Google account",
     ...(address === undefined ? {} : { email: { address, hosted: isGmail(address) } }),
+    ...(typeof picture === "string" ? { picture } : {}),
   };
 }

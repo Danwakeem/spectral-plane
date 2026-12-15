@@ -10,7 +10,9 @@ import { call, env, headers, httpPublish, META, migrate, rpc, tool } from "./hel
 
 const APP = "https://app.speck.page";
 const FOUNDER = "founder-test-key";
-const SECURITY = "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+/** `author.key` (T-0102): 32 hex characters, the same person's key on one page. */
+const KEY = expect.stringMatching(/^[0-9a-f]{32}$/);
+const SECURITY = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 let on: boolean;
 beforeAll(migrate);
@@ -232,7 +234,7 @@ describe("author on list_comments, and name on whoami", () => {
     const byText = (listed: any) => Object.fromEntries(listed.threads.flatMap((t: any) => t.comments).map((c: any) => [c.body, c]));
     const before = byText(await hList(id, p.key));
     // No name chosen yet: a person is `name: null` (the view says "You"), an agent is "for" no one.
-    expect(before["from the person"].author).toEqual({ kind: "person", name: null });
+    expect(before["from the person"].author).toEqual({ kind: "person", name: null, key: KEY });
     expect(before["from Claude"].author).toEqual({ kind: "agent", name: "Claude", for: null });
     expect(before["from the key"].author).toEqual({ kind: "agent", name: "laptop", for: null });
 
@@ -241,16 +243,16 @@ describe("author on list_comments, and name on whoami", () => {
     const mcp = await mList(id, p.key);
     expect(mcp).toEqual(http);
     const after = byText(http);
-    expect(after["from the person"].author).toEqual({ kind: "person", name: "Dana Whit" });
+    expect(after["from the person"].author).toEqual({ kind: "person", name: "Dana Whit", key: KEY });
     expect(after["from Claude"].author).toEqual({ kind: "agent", name: "Claude", for: "Dana Whit" });
     expect(after["from the key"].author).toEqual({ kind: "agent", name: "laptop", for: "Dana Whit" });
     // `label`, `via` and `viaName` stay as they were.
     expect(after["from Claude"]).toMatchObject({ label: `user:${p.accountId}`, via: "oauth", viaName: "Claude" });
     // A rename shows on old comments at once, and clearing it takes the name away again.
     expect((await saveName(p.jar, "Dana W.")).status).toBe(303);
-    expect(byText(await hList(id, p.key))["from the person"].author).toEqual({ kind: "person", name: "Dana W." });
+    expect(byText(await hList(id, p.key))["from the person"].author).toEqual({ kind: "person", name: "Dana W.", key: KEY });
     expect((await saveName(p.jar, "")).status).toBe(303);
-    expect(byText(await hList(id, p.key))["from the person"].author).toEqual({ kind: "person", name: null });
+    expect(byText(await hList(id, p.key))["from the person"].author).toEqual({ kind: "person", name: null, key: KEY });
 
     // Never an address, a provider, a subject or an id other than the caller's own account.
     expect((await saveName(p.jar, "Dana Whit")).status).toBe(303);

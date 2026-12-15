@@ -67,7 +67,7 @@ async function publish(title: string, key: string) {
   return { artifactId: body.artifactId, link: linkIdOf(body.viewUrl), viewUrl: body.viewUrl };
 }
 
-const SECURITY = "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+const SECURITY = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 async function app(path: string, init: RequestInit & { token?: string | null } = {}) {
   const { token, ...rest } = init;
   const request = new Request(APP + path, { redirect: "manual", ...rest });

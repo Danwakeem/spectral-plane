@@ -93,7 +93,7 @@ describe("sign in with GitHub in a browser", () => {
   it("shows the home page with the header set and no cookie, and sends /pages back to it", async () => {
     const response = await page.goto(`${stack.app}/`);
     expect(response.status()).toBe(200);
-    expect(response.headers()["content-security-policy"]).toBe("default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+    expect(response.headers()["content-security-policy"]).toBe("default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
     expect(await page.getByRole("link", { name: "Continue with GitHub" }).count()).toBe(1);
     expect(await context.cookies()).toEqual([]);
     await page.goto(`${stack.app}/pages`);

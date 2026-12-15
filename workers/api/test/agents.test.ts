@@ -77,7 +77,7 @@ async function allow(accountId: string, clientId: string, clientName: string | n
 }
 const grantsOf = (accountId: string) => agentGrants(baseEnv).listGrants(accountId);
 
-const SECURITY = "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+const SECURITY = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 async function app(path: string, init: RequestInit & { token?: string | null } = {}, e = baseEnv) {
   const { token, ...rest } = init;
   const request = new Request(APP + path, { redirect: "manual", ...rest });

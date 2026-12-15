@@ -157,6 +157,12 @@ p.actions { margin: 1.25rem 0 0; }
 .badge.outline { background: transparent; color: var(--foreground); border-color: var(--input); }
 .badge.destructive { background: var(--destructive); color: var(--destructive-foreground); }
 
+/* Your profile (R-0017): the picture, or an initials mark in one of six colours chosen in code. */
+.profile-picture { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1rem; margin: 0.75rem 0; }
+.avatar { display: inline-flex; align-items: center; justify-content: center; width: 3rem; height: 3rem; flex: none; border-radius: 9999px; object-fit: cover; background: color-mix(in srgb, var(--hue, var(--muted-foreground)) 28%, var(--card)); color: var(--foreground); font-size: 1rem; line-height: 1; font-weight: 600; }
+img.avatar { background: var(--muted); }
+.avatar.c0 { --hue: #2563eb; } .avatar.c1 { --hue: #16a34a; } .avatar.c2 { --hue: #d97706; } .avatar.c3 { --hue: #db2777; } .avatar.c4 { --hue: #7c3aed; } .avatar.c5 { --hue: #0d9488; }
+
 /* The key shown once, and commands to copy. */
 pre { margin: 0.75rem 0; padding: 0.875rem 1rem; background: var(--muted); color: var(--foreground); border: 1px solid var(--border); border-radius: var(--radius-lg); font: 0.8125rem/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
 main pre:first-of-type { border-width: 2px; border-color: var(--foreground); font-size: 0.9375rem; }
