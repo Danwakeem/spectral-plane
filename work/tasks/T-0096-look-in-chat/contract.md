@@ -1,7 +1,7 @@
 ---
 id: T-0096
 title: A page shown in the chat keeps the default look where the chat app blocks our stylesheet
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
