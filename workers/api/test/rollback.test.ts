@@ -78,6 +78,7 @@ describe("migration 0002", () => {
       "0009_link_id.sql",
       "0010_identities.sql",
       "0011_image_fetches.sql",
+      "0012_account_page.sql",
     ]);
     expect(after).toEqual([...before, { name: "title", notnull: 0, dflt_value: null }]);
   });

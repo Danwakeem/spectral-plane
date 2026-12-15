@@ -457,9 +457,9 @@ describe("what an agent wrote cannot inject markup or forge a link", () => {
     const tags = new Set([...body.replace(/<svg[\s\S]*?<\/svg>/g, "").matchAll(/<\/?([a-z0-9]+)/g)].map((m) => m[1]));
     expect([...tags].sort()).toEqual(["a", "body", "button", "dd", "div", "dl", "dt", "form", "h1", "h2", "html", "input", "main", "nav", "span", "strong"]);
     const all = [...body.matchAll(/<a [^>]*href="([^"]*)"/g)].map((m) => m[1]!);
-    // The header's two fixed links come first (T-0066); every other link is one of the pages' and is checked as before.
-    expect(all.slice(0, 2)).toEqual(["/pages", "/keys"]);
-    const links = all.slice(2);
+    // The header's three fixed links come first (T-0066; Account, T-0091); every other link is one of the pages' and is checked as before.
+    expect(all.slice(0, 3)).toEqual(["/pages", "/keys", "/account"]);
+    const links = all.slice(3);
     expect(links).toHaveLength(evil.length);
     for (const href of links) expect(href).toMatch(/^https:\/\/speck\.page\/a\/[0-9a-z]{26}$/);
     const actions = [...body.matchAll(/<form [^>]*action="([^"]*)"/g)].map((m) => m[1]);

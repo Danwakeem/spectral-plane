@@ -1,6 +1,6 @@
 # Design guideline of app.speck.page
 
-The pages of `app.ts` (home, sign-in, Your pages, Keys and agents, the key shown once, the Allow page, the hop and message pages) share one look: the visual language of shadcn/ui's default neutral theme, written as plain CSS in `src/app-style.ts` and served at `/app.css` (T-0086). This is the app's guideline; the default look for published pages (`@speck/look`, R-0013) is a different, frozen thing and is not used here.
+The pages of `app.ts` (home, sign-in, Your pages, Keys and agents, Account, the key shown once, the Allow page, the hop and message pages) share one look: the visual language of shadcn/ui's default neutral theme, written as plain CSS in `src/app-style.ts` and served at `/app.css` (T-0086). This is the app's guideline; the default look for published pages (`@speck/look`, R-0013) is a different, frozen thing and is not used here.
 
 ## Rules that do not bend
 
@@ -25,7 +25,7 @@ Focus: every link, button and field shows a 2px `--ring` outline with a 2px offs
 
 | Component | Markup |
 | --- | --- |
-| Top bar | `.top` with `nav` (brand, two links, the current one `aria-current="page"`), `.who` (signed in as, Sign out as `ghost sm`) |
+| Top bar | `.top` with `nav` (brand, three links: Your pages, Keys, Account, the current one `aria-current="page"`), `.who` (signed in as, Sign out as `ghost sm`) |
 | Card | `.card` (also `.page`, `.key`), with `.card-header`, `.card-content`, `.card-footer`; `.facts` is a `dl` of label and value |
 | Badge | `<span class="badge">` (default), `secondary`, `outline`, `destructive` |
 | Alert | `<p class="ok">` default alert, `<p class="error">` destructive alert |
@@ -48,7 +48,7 @@ Focus: every link, button and field shows a 2px `--ring` outline with a 2px offs
 
 Nothing is drawn by hand. Every `<svg>` the app serves comes from `src/icons.ts`, inline (the policy allows no font and no file), and each entry names its source.
 
-- **Interface icons come from Lucide**, version **1.91.0** (npm `lucide-static`, ISC licence; `external-link` and `log-out` derive from Feather, MIT). The module holds the shapes of each icon, copied unchanged from `icons/<name>.svg` of that package; `icon(name)` wraps them with Lucide's own attributes. The licence notices are in the header of `icons.ts`. Lucide is not a dependency and there is no build step: only the icons used are copied. In use: `external-link` (Open), `eye-off` (Take down), `undo-2` (Put back), `key-round` (Make a key, no keys yet), `ban` (Revoke), `log-out` (Sign out), `circle-check` and `circle-alert` (alerts), `bot` (empty states).
+- **Interface icons come from Lucide**, version **1.91.0** (npm `lucide-static`, ISC licence; `external-link` and `log-out` derive from Feather, MIT). The module holds the shapes of each icon, copied unchanged from `icons/<name>.svg` of that package; `icon(name)` wraps them with Lucide's own attributes. The licence notices are in the header of `icons.ts`. Lucide is not a dependency and there is no build step: only the icons used are copied. In use: `external-link` (Open), `eye-off` (Take down), `undo-2` (Put back), `key-round` (Make a key, no keys yet), `ban` (Revoke), `log-out` (Sign out), `circle-check` and `circle-alert` (alerts), `bot` (empty states), `plus` (Add a way), `unlink` (Remove a way).
 - **Colour and size:** an icon takes `currentColor` and is sized by `.icon` (1rem) in `/app.css`; beside text it is `aria-hidden`. A button keeps its words; there is no icon-only button. The icon never changes which variant a button is: Take down stays `destructive-outline`.
 - **Brand marks come from the brand's own files**, on that brand's sign-in button and nowhere else: Google's "G" from the HTML button configurator at developers.google.com/identity/branding-guidelines (standard colours, 20 px, on Google's button colours: white or #131314, stroke #747775 or #8E918F, text #1F1F1F or #E3E3E3, 12 px padding, 10 px after the G); GitHub's Invertocat from brand.github.com/GitHub_Logos.zip (white on the dark button in light mode, black on the light button in dark mode, never stretched or tinted, clear space of at least a sixth of its width).
 - **To add an icon:** take `icons/<name>.svg` from the same Lucide version (or name a newer version for the whole module and re-copy every icon), paste its inner elements into `LUCIDE` in `icons.ts`, use `icon("<name>")`, and add it to the list above. **To add a brand mark:** download the brand's own file from the brand's page, keep shape and colour, use it only on that brand's button, and say in `icons.ts` where it came from. Never draw one, never take one from memory, and never build SVG from a value a person, an agent or a provider sent.

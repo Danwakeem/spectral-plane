@@ -1325,6 +1325,21 @@ app_headers_are "app make a key without a session"
 grep -q 'Refused' "$tmp/body" || die "app make a key without a session: not refused"
 echo "smoke: ok: app keys without a session: redirected home; making a key refused, header set, no cookie"
 
+# T-0091: the Account page needs a session, and the form that starts adding a way, posted with no session and no Origin, is
+# refused and sets no cookie (the binding cookie is set only for a signed-in person with the form token; a wrong Origin or
+# token needs a session and is tested in workerd and in a browser).
+app_request "app account without a session" /account
+want "app account without a session" 303
+app_headers_are "app account without a session"
+header_is "app account without a session" "location: /"
+[ -z "$(set_cookie_lines)" ] || die "app account without a session: sets a cookie"
+app_request "app add a way without a session" /account/add/github -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data 'csrf=0'
+want "app add a way without a session" 403
+app_headers_are "app add a way without a session"
+[ -z "$(set_cookie_lines)" ] || die "app add a way without a session: sets a cookie"
+grep -q 'Refused' "$tmp/body" || die "app add a way without a session: not refused"
+echo "smoke: ok: app account without a session: redirected home; adding a way refused, header set, no cookie"
+
 app_request "app sign-in" /auth/github
 if [ "$status" = 503 ] && grep -q 'Sign-in is not set up' "$tmp/body"; then
   # The founder has not stored the client secret yet: reported, not failed.
