@@ -29,5 +29,6 @@
   "browser": { "binding": "BROWSER" },
   "assets": { "directory": "app-dist", "binding": "ASSETS", "html_handling": "none", "run_worker_first": true },
   "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "0ddbd6a0328c41e991045bad17a77343" }],
-  "triggers": { "crons": ["17 3 * * *", "*/10 * * * *"] }
+  "triggers": { "crons": ["17 3 * * *", "*/10 * * * *"] },
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } }
 }
