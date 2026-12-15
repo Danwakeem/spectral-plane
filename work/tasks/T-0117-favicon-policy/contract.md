@@ -1,7 +1,7 @@
 ---
 id: T-0117
 title: The planet icon does not show on a published page
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
