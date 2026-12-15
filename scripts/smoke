@@ -16,6 +16,7 @@
 # "not judged", if fetching by address is off or the far side did not give the picture.
 # SMOKE_EXPECT_CHAT_PREVIEW=1: the steps that show a page in the chat fail, instead of saying "not checked", if
 # `spectral-chat-preview` is off.
+# SMOKE_EXPECT_COMMENTS=1: the comment steps fail, instead of saying "not checked", if `spectral-comments` is off.
 set -u
 
 # Set while an update step is past its first attempt, so that a failure names it.
@@ -774,7 +775,7 @@ want "chat preview: tools" 200
 check "chat preview: tools: show_page names the interface, preview_page is for the interface only, every other tool for the model alone" \
   ".result.tools | (map(select(.name == \"show_page\")) | length == 1 and .[0]._meta.ui == {resourceUri: \"$chat_uri\", visibility: [\"model\", \"app\"]}) and
    (map(select(.name == \"preview_page\")) | length == 1 and .[0]._meta.ui == {visibility: [\"app\"]}) and
-   (map(select(.name != \"show_page\" and .name != \"preview_page\")) | length > 1 and all(._meta.ui == {visibility: [\"model\"]}))" "$tmp/mcp"
+   (map(select(.name != \"show_page\" and .name != \"preview_page\" and (.name | IN(\"list_comments\", \"add_comment\", \"set_comment_resolved\") | not))) | length > 1 and all(._meta.ui == {visibility: [\"model\"]}))" "$tmp/mcp"
 request "chat preview: interface" yes /mcp "${mcp[@]}" --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/read\",\"params\":{\"uri\":\"$chat_uri\"}}"
 mcp_body
 want "chat preview: interface" 200
@@ -856,6 +857,95 @@ else
   want "chat preview: size: take-down" 201
 fi
 
+# --- comments on a page (T-0095, R-0016 §13 task 1) ---
+# Behind the flag spectral-comments: while it is off the three tools and the routes say "switched off", and what needs
+# them is not checked. Which tools an interface may call does not depend on the flag and is always judged. Runs on this
+# run's own page before the take-down steps below, which check that a page that is down takes no comment.
+comments_off='{"error":{"code":"not_found","message":"comments are switched off right now"}}'
+comments_nowrite='{"error":{"code":"not_found","message":"no such artifact, or it is not live, so its comments cannot be changed"}}'
+comment_note='smoke note: <b>text</b> & "quotes" and 😀'
+comment_anchor='{"tag":"p","id":"smoke","snapshot":"<p id=\"smoke\"> smoke"}'
+
+request "comments: tools" yes /mcp "${mcp[@]}" --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+mcp_body
+want "comments: tools" 200
+check "comments: tools: list_comments, add_comment and set_comment_resolved are for the model and the interface" \
+  '.result.tools | (map(select(.name | IN("list_comments", "add_comment", "set_comment_resolved"))) | length == 3 and all(._meta.ui == {visibility: ["model", "app"]}))' "$tmp/mcp"
+
+# comments_list: list_comments over MCP for this run's page. Sets $off if the flag says it is off.
+comments_list() {
+  request "$1" yes /mcp "${mcp[@]}" --data "$(mcp_call list_comments "{\"artifactId\":\"$mcp_id\",\"include\":\"all\"}")"
+  mcp_body
+  want "$1" 200
+  off=no
+  ! jq -e --argjson refusal "$comments_off" '.result.isError == true and .result.structuredContent == $refusal' "$tmp/mcp" >/dev/null 2>&1 || off=yes
+}
+revise comments_list "comments: list_comments"
+if [ "$off" = yes ]; then
+  attempt_note=''
+  [ "${SMOKE_EXPECT_COMMENTS-}" != 1 ] || die "comments: comments are off, and they are expected on"
+  request "comments: route, off" yes "/v1/artifacts/$mcp_id/comments"
+  want "comments: route, off" 404
+  check "comments: route, off: switched off" ". == $comments_off"
+  request "comments: add, off" yes "/v1/artifacts/$mcp_id/comments" "${json[@]}" -X POST --data "{\"version\":1,\"text\":\"x\"}"
+  want "comments: add, off" 404
+  check "comments: add, off: switched off" ". == $comments_off"
+  comments=off
+  echo "smoke: comments: OFF, not checked"
+else
+  comments=on
+  check "comments: list_comments: this page has none yet" ".result.structuredContent | .artifactId == \"$mcp_id\" and .version == 1 and .seq == 0 and .threads == []" "$tmp/mcp"
+  # A new thread over HTTP, on a part of the page.
+  request "comments: add" yes "/v1/artifacts/$mcp_id/comments" "${json[@]}" -X POST \
+    --data "$(jq -n --arg text "$comment_note" --argjson anchor "$comment_anchor" '{version: 1, text: $text, anchor: $anchor}')"
+  want "comments: add" 201
+  check "comments: add: thread 1, the first change" ".artifactId == \"$mcp_id\" and .number == 1 and .seq == 1 and (.threadId | test(\"\\\\A[0-9a-f-]{36}\\\\z\")) and (.commentId | test(\"\\\\A[0-9a-f-]{36}\\\\z\"))"
+  comment_thread=$(jq -r .threadId "$tmp/body")
+  # A reply over MCP.
+  request "comments: reply" yes /mcp "${mcp[@]}" --data "$(mcp_call add_comment "{\"artifactId\":\"$mcp_id\",\"threadId\":\"$comment_thread\",\"text\":\"a reply\"}")"
+  mcp_body
+  want "comments: reply" 200
+  check "comments: reply: the same thread, the second change" ".result.isError == false and (.result.structuredContent | .threadId == \"$comment_thread\" and .number == 1 and .seq == 2)" "$tmp/mcp"
+  # Both adapters list the same thing: the note byte for byte, labelled by the credential, the anchor as recorded.
+  request "comments: list" yes "/v1/artifacts/$mcp_id/comments?include=all"
+  want "comments: list" 200
+  jq -S . "$tmp/body" >"$tmp/comments-http"
+  request "comments: list over MCP" yes /mcp "${mcp[@]}" --data "$(mcp_call list_comments "{\"artifactId\":\"$mcp_id\",\"include\":\"all\"}")"
+  mcp_body
+  jq -S "$mcp_result" "$tmp/mcp" >"$tmp/comments-mcp"
+  cmp -s "$tmp/comments-http" "$tmp/comments-mcp" || die "comments: list: HTTP and MCP differ"
+  check "comments: list: the note byte for byte, labelled e2e, the anchor as recorded" \
+    ".threads | length == 1 and .[0].resolved == false and .[0].anchor == $comment_anchor and (.[0].comments | map(.body)) == [$(jq -n --arg t "$comment_note" '$t'), \"a reply\"] and all(.[0].comments[]; .label == \"e2e\" and (.via == \"legacy-list\" or .via == \"key-secret\") and .version == 1)" "$tmp/comments-http"
+  echo "smoke: ok: comments: the same listing over HTTP and MCP"
+  # Resolve, twice (nothing changes the second time), and it is hidden from the open list; reopen.
+  request "comments: resolve" yes "/v1/artifacts/$mcp_id/comments/$comment_thread/resolve" "${json[@]}" -X POST --data '{}'
+  want "comments: resolve" 200
+  check "comments: resolve: resolved, the third change" ".threadId == \"$comment_thread\" and .resolved == true and .seq == 3"
+  request "comments: resolve again" yes "/v1/artifacts/$mcp_id/comments/$comment_thread/resolve" "${json[@]}" -X POST --data '{}'
+  want "comments: resolve again" 200
+  check "comments: resolve again: nothing changed" ".resolved == true and .seq == 3"
+  request "comments: open list" yes "/v1/artifacts/$mcp_id/comments"
+  want "comments: open list" 200
+  check "comments: open list: the resolved thread is hidden" ".threads == [] and .seq == 3"
+  request "comments: reopen" yes /mcp "${mcp[@]}" --data "$(mcp_call set_comment_resolved "{\"artifactId\":\"$mcp_id\",\"threadId\":\"$comment_thread\",\"resolved\":false}")"
+  mcp_body
+  check "comments: reopen: open again, the fourth change" ".result.isError == false and (.result.structuredContent | .resolved == false and .seq == 4)" "$tmp/mcp"
+  # What is refused, and nothing stored.
+  request "comments: stale version" yes "/v1/artifacts/$mcp_id/comments" "${json[@]}" -X POST --data '{"version":2,"text":"x"}'
+  want "comments: stale version" 409
+  request "comments: bad anchor" yes "/v1/artifacts/$mcp_id/comments" "${json[@]}" -X POST --data '{"version":1,"text":"x","anchor":{"tag":"p > a","id":"x","snapshot":"s"}}'
+  want "comments: bad anchor" 400
+  request "comments: bad note" yes "/v1/artifacts/$mcp_id/comments" "${json[@]}" -X POST --data '{"version":1,"text":"a‮b"}'
+  want "comments: bad note" 400
+  request "comments: a page that never was" yes "/v1/artifacts/0194f1a2-0000-7000-8000-000000000000/comments"
+  want "comments: a page that never was" 404
+  check "comments: a page that never was: no such artifact" '. == {"error":{"code":"not_found","message":"no such artifact"}}'
+  request "comments: without a key" no "/v1/artifacts/$mcp_id/comments"
+  want "comments: without a key" 401
+  request "comments: still two comments, one thread" yes "/v1/artifacts/$mcp_id/comments?include=all"
+  check "comments: refusals stored nothing" ".seq == 4 and (.threads | length) == 1 and (.threads[0].comments | length) == 2"
+fi
+
 # --- taking a page down and putting it back (R-0005 Task D) ---
 # Never behind a flag, so every step must pass, whatever PostHog does. Only the page
 # this run published over MCP is changed: the revisions above changed the other one.
@@ -891,11 +981,29 @@ if [ "$chat" = on ]; then
   echo "smoke: ok: take-down: chat preview: not shown, as a page that never was, over HTTP and MCP"
 fi
 
+if [ "$comments" = on ]; then
+  # A page that is down takes no comment, as a page that never was; what was written is kept and can still be read by key.
+  request "take-down: comment on a page that is down" yes "/v1/artifacts/$mcp_id/comments" "${json[@]}" -X POST --data '{"version":1,"text":"while down"}'
+  want "take-down: comment on a page that is down" 404
+  check "take-down: comment on a page that is down: refused" ". == $comments_nowrite"
+  request "take-down: resolve on a page that is down" yes "/v1/artifacts/$mcp_id/comments/$comment_thread/resolve" "${json[@]}" -X POST --data '{}'
+  want "take-down: resolve on a page that is down" 404
+  check "take-down: resolve on a page that is down: refused" ". == $comments_nowrite"
+  request "take-down: comments kept" yes "/v1/artifacts/$mcp_id/comments?include=all"
+  want "take-down: comments kept" 200
+  check "take-down: comments kept: still readable by key, nothing added" ".seq == 4 and (.threads[0].comments | length) == 2"
+fi
+
 request "put-back" yes "/v1/artifacts/$mcp_id/put-back" "${json[@]}" -X POST --data "{\"takedownId\":$takedown_id}"
 want "put-back" 200
 one "put-back" ".artifactId == \"$mcp_id\" and .takedownId == $takedown_id and keys == [\"artifactId\", \"takedownId\"]"
 view_request "take-down: view after put-back" "$mcp_path"
 judge_artifact "take-down: view after put-back" "$tmp/want-mcp"
+if [ "$comments" = on ]; then
+  request "take-down: comment after put-back" yes "/v1/artifacts/$mcp_id/comments" "${json[@]}" -X POST --data "{\"threadId\":\"$comment_thread\",\"text\":\"back\"}"
+  want "take-down: comment after put-back" 201
+  check "take-down: comment after put-back: written again, the fifth change" ".threadId == \"$comment_thread\" and .seq == 5"
+fi
 if [ "$chat" = on ]; then
   chat_preview "take-down: chat preview after put-back" "$mcp_id"
   jq -j "$mcp_result | .html" "$tmp/mcp" | cmp -s - "$tmp/want-mcp" || die "take-down: chat preview after put-back: html differs from the published bytes"

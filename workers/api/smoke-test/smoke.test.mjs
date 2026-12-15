@@ -19,6 +19,8 @@ let workersShrink;
 let workersFetch;
 // With `spectral-chat-preview` on, for the steps that show a page in the chat.
 let workersChat;
+// With `spectral-comments` on, for the comment steps.
+let workersComments;
 
 beforeAll(async () => {
   // The origins the deployed configs name: smoke requires links and the CSP to name them.
@@ -27,8 +29,9 @@ beforeAll(async () => {
   workersShrink = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => true), production: true, images: true });
   workersFetch = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => false, () => true), production: true });
   workersChat = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => false, () => false, () => true), production: true });
+  workersComments = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => false, () => false, () => false, () => true), production: true });
 });
-afterAll(() => Promise.all([workers?.dispose(), workersOn?.dispose(), workersShrink?.dispose(), workersFetch?.dispose(), workersChat?.dispose()]));
+afterAll(() => Promise.all([workers?.dispose(), workersOn?.dispose(), workersShrink?.dispose(), workersFetch?.dispose(), workersChat?.dispose(), workersComments?.dispose()]));
 
 /** The far host the smoke fetches from, as the Workers' only network sees it: a small JPEG, or what a test makes of it. */
 const FAR_PICTURE = "https://www.gstatic.com/webp/gallery/1.jpg";
@@ -37,8 +40,8 @@ const farAnswer = (request) =>
     ? new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xdb, ...Array.from({ length: 40 }, (_, i) => i)]), { headers: { "Content-Type": "image/jpeg" } })
     : new Response("no network", { status: 599 });
 
-/** Stands in for PostHog: `revise(distinctId)` decides spectral-revise, `images` spectral-preview-images, `state` spectral-state, `wait` spectral-wait, `oauth` spectral-oauth-connectors, `shrink` spectral-image-shrink, `fetchByAddress` spectral-image-fetch, `chat` spectral-chat-preview (all off unless given). */
-function posthog(seen = [], revise = () => true, images = () => true, state = () => true, wait = () => true, oauth = () => false, shrink = () => false, fetchByAddress = () => false, chat = () => false, far = farAnswer) {
+/** Stands in for PostHog: `revise(distinctId)` decides spectral-revise, `images` spectral-preview-images, `state` spectral-state, `wait` spectral-wait, `oauth` spectral-oauth-connectors, `shrink` spectral-image-shrink, `fetchByAddress` spectral-image-fetch, `chat` spectral-chat-preview, `comments` spectral-comments (all off unless given). */
+function posthog(seen = [], revise = () => true, images = () => true, state = () => true, wait = () => true, oauth = () => false, shrink = () => false, fetchByAddress = () => false, chat = () => false, comments = () => false, far = farAnswer) {
   return async (request) => {
     if (!request.url.startsWith("https://us.i.posthog.com/")) return far(request);
     const body = await request.json();
@@ -53,6 +56,7 @@ function posthog(seen = [], revise = () => true, images = () => true, state = ()
         "spectral-image-shrink": { enabled: shrink(body.distinct_id) },
         "spectral-image-fetch": { enabled: fetchByAddress(body.distinct_id) },
         "spectral-chat-preview": { enabled: chat(body.distinct_id) },
+        "spectral-comments": { enabled: comments(body.distinct_id) },
       },
       errorsWhileComputingFlags: false,
     });
@@ -139,8 +143,8 @@ async function proxy(target, mutate, answer = () => undefined) {
 }
 
 /** Runs smoke through proxies that alter API (`api`) and viewer (`view`) responses. */
-async function smokeAgainst({ api = () => {}, view = () => {}, answer, on = false, shrink = false, fetchOn = false, chatOn = false }, env = {}) {
-  const target = chatOn ? workersChat : fetchOn ? workersFetch : shrink ? workersShrink : on ? workersOn : workers;
+async function smokeAgainst({ api = () => {}, view = () => {}, answer, on = false, shrink = false, fetchOn = false, chatOn = false, commentsOn = false }, env = {}) {
+  const target = commentsOn ? workersComments : chatOn ? workersChat : fetchOn ? workersFetch : shrink ? workersShrink : on ? workersOn : workers;
   const proxies = { api: await proxy(target.urls.api, api, answer), view: await proxy(target.urls.view, view) };
   try {
     return await smoke({ api: proxies.api.url, view: proxies.view.url }, env);
@@ -247,6 +251,11 @@ describe("scripts/smoke", () => {
       "smoke: ok: chat preview: preview_page, off: switched off",
       "smoke: ok: chat preview: route, off: switched off",
       "smoke: chat preview: OFF, not checked",
+      "smoke: ok: comments: tools: list_comments, add_comment and set_comment_resolved are for the model and the interface",
+      "smoke: comments: list_comments: 5 attempts",
+      "smoke: ok: comments: route, off: switched off",
+      "smoke: ok: comments: add, off: switched off",
+      "smoke: comments: OFF, not checked",
       "smoke: ok: app MCP publish with the key",
       "smoke: PASS",
     ]) {
@@ -900,5 +909,94 @@ describe("scripts/smoke: a page shown in the chat", () => {
     ],
   ])("fails on %s", async (_name, mutations, message) => {
     await expectFailure({ chatOn: true, ...mutations }, message);
+  });
+});
+
+// Comments on a page (T-0095): the steps against the real Workers with the flag on and off, and against answers that
+// break each of their claims. The tools' visibility is judged whatever the flag says.
+describe("scripts/smoke: comments on a page", () => {
+  const comments = (output) => output.split("\n").filter((line) => line.startsWith("smoke: ") && /comment|resolve on a page/.test(line));
+
+  it.concurrent("adds, replies, lists, resolves and reopens over HTTP and MCP, and writes nothing while the page is down, with the flag on", async () => {
+    const { code, output } = await smokeAgainst({ commentsOn: true }, { SMOKE_EXPECT_COMMENTS: "1" });
+    expect(comments(output)).toEqual([
+      "smoke: ok: comments: tools: list_comments, add_comment and set_comment_resolved are for the model and the interface",
+      "smoke: ok: comments: list_comments: this page has none yet",
+      "smoke: ok: comments: add: thread 1, the first change",
+      "smoke: ok: comments: reply: the same thread, the second change",
+      "smoke: ok: comments: list: the note byte for byte, labelled e2e, the anchor as recorded",
+      "smoke: ok: comments: the same listing over HTTP and MCP",
+      "smoke: ok: comments: resolve: resolved, the third change",
+      "smoke: ok: comments: resolve again: nothing changed",
+      "smoke: ok: comments: open list: the resolved thread is hidden",
+      "smoke: ok: comments: reopen: open again, the fourth change",
+      "smoke: ok: comments: a page that never was: no such artifact",
+      "smoke: ok: comments: refusals stored nothing",
+      "smoke: ok: take-down: comment on a page that is down: refused",
+      "smoke: ok: take-down: resolve on a page that is down: refused",
+      "smoke: ok: take-down: comments kept: still readable by key, nothing added",
+      "smoke: ok: take-down: comment after put-back: written again, the fifth change",
+    ]);
+    expect(output).toContain("smoke: PASS");
+    expect(code).toBe(0);
+  });
+
+  it.concurrent("says it did not check the comments, and passes, with the flag off", async () => {
+    const { code, output } = await smokeAgainst({});
+    expect(comments(output)).toEqual([
+      "smoke: ok: comments: tools: list_comments, add_comment and set_comment_resolved are for the model and the interface",
+      "smoke: comments: list_comments: 5 attempts",
+      "smoke: ok: comments: route, off: switched off",
+      "smoke: ok: comments: add, off: switched off",
+      "smoke: comments: OFF, not checked",
+    ]);
+    expect(code).toBe(0);
+  });
+
+  it.concurrent("fails with the flag off when it is expected on", async () => {
+    const { code, output } = await smokeAgainst({}, { SMOKE_EXPECT_COMMENTS: "1" });
+    expect(output).toContain("smoke: FAIL: comments: comments are off, and they are expected on");
+    expect(code).toBe(1);
+  });
+
+  it.concurrent.each([
+    [
+      "a comment tool that only the model may call",
+      {
+        api: (r, q) => {
+          if (q.url !== "/mcp" || !r.body.includes('"name":"add_comment"')) return;
+          const [before, after] = r.body.split('"name":"add_comment"');
+          r.body = before + '"name":"add_comment"' + after.replace('"visibility":["model","app"]', '"visibility":["model"]');
+        },
+      },
+      "comments: tools: list_comments, add_comment and set_comment_resolved are for the model and the interface: unexpected response body",
+    ],
+    [
+      "an existing tool that an interface may call",
+      { api: (r, q) => q.url === "/mcp" && r.body.includes('"name":"whoami"') && (r.body = r.body.replace('"visibility":["model"]', '"visibility":["model","app"]')) },
+      "chat preview: tools: show_page names the interface, preview_page is for the interface only, every other tool for the model alone: unexpected response body",
+    ],
+    [
+      "a listing that changes the note",
+      { api: (r, q) => /\/comments\?include=all$/.test(q.url) && r.status === 200 && (r.body = r.body.replace("smoke note", "smoke  note")) },
+      "comments: list: HTTP and MCP differ",
+    ],
+    [
+      "a second resolve that is a new change",
+      { api: (() => { let n = 0; return (r, q) => q.url.endsWith("/resolve") && r.status === 200 && ++n === 2 && (r.body = r.body.replace('"seq":3', '"seq":4')); })() },
+      "comments: resolve again: nothing changed: unexpected response body",
+    ],
+    [
+      "a stale version that is accepted",
+      { answer: (q, body) => q.method === "POST" && q.url.endsWith("/comments") && body.includes('"version":2') ? { status: 201, headers: { "content-type": "application/json" }, body: "{}" } : undefined },
+      "comments: stale version: status 201, want 409",
+    ],
+    [
+      "a page that is down that takes a comment",
+      { answer: (q, body) => q.method === "POST" && q.url.endsWith("/comments") && body.includes("while down") ? { status: 201, headers: { "content-type": "application/json" }, body: "{}" } : undefined },
+      "take-down: comment on a page that is down: status 201, want 404",
+    ],
+  ])("fails on %s", async (_name, mutations, message) => {
+    await expectFailure({ commentsOn: true, ...mutations }, message);
   });
 });

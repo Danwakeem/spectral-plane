@@ -150,7 +150,11 @@ export async function tokenLookup(request: Request, env: Env): Promise<TokenLook
       try {
         // The library's own check, for this resource only: expiry, audience, and the grant's props.
         const grant = await authorizationServer(env).validateToken(addresses(env).resource, token, env);
-        return grant ? { accountId: grant.userId, clientId: grant.clientId } : null;
+        // The name the grant's props carried when it was made (T-0095), the client's own claim: `authenticate` cleans it. A
+        // grant without one is called by the host of its client. The grants are never listed here.
+        const props: unknown = grant?.props;
+        const name = typeof props === "object" && props !== null ? (props as { clientName?: unknown }).clientName : undefined;
+        return grant ? { accountId: grant.userId, clientId: grant.clientId, ...(name !== undefined && { name }) } : null;
       } catch {
         // KV not answering, or a value the library cannot read: refused, like an unknown key.
         return null;

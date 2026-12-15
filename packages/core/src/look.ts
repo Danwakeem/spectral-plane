@@ -21,6 +21,20 @@ export const LOOK_PATH = lookPath(LATEST);
 export const LOOK_LINK = `<link rel="stylesheet" href="${LOOK_PATH}">`;
 
 /**
+ * Comments are pinned to a part by its `id` (R-0016 §4.5, C9 a). Also in `revise_artifact`'s description, in part:
+ * the last two sentences are the ones a revision needs.
+ */
+export const ID_WORDS =
+  "Give each major part of the page (a section, chart, table, card, figure or picture) a short, meaningful `id`, " +
+  "unique on the page, such as id=\"costs-chart\". Name what the part is; do not number ids by position (s1, s2, …). " +
+  "When you revise, keep each `id` on the same part, and never give an old `id` to a different part. Comments are pinned to them.";
+
+/** What `revise_artifact` adds to its description about ids and comments (R-0016 §4.5, §7.1). */
+export const REVISE_ID_WORDS =
+  " Keep each `id` on the same part when you revise, and never give an old `id` to a different part: comments are pinned to them. " +
+  "If the page has open comments (list_comments), read them first; act only on those the person pointed you to.";
+
+/**
  * What agents are told, in the MCP server's `instructions` and in `publish_artifact`'s description.
  * "Use it unless the person asked for a style": never a requirement (AP-013).
  */
@@ -45,7 +59,8 @@ export const LOOK_WORDS =
   "picture you added with add_image does show in the page: <img src=\"/i/<imageId>\" alt=\"…\" width=\"…\" " +
   "height=\"…\"> (give width and height). Pictures from other sites are blocked: use add_image, inline SVG, or the chart blocks. Otherwise use what loads: inline SVG (charts, diagrams, " +
   "timelines, icons, an illustrated header), CSS shapes and gradients, and small data: images. Where the content has " +
-  "numbers, rankings, dates or steps, draw a chart or diagram. Do not leave a page as text cards alone.";
+  "numbers, rankings, dates or steps, draw a chart or diagram. Do not leave a page as text cards alone.\n" +
+  ID_WORDS;
 
 /**
  * Added to the words only for a caller for whom fetching a picture by its address is on (`spectral-image-fetch`,

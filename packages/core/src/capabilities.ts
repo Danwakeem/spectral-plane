@@ -5,7 +5,8 @@ import { LOOK_LINK } from "./look";
 import { SDK_DECODE_ROUNDS, SDK_VERSIONS, sdkRefusal } from "./sdk";
 import { IMAGE_FETCH_TIMEOUT_MS, imageAddress, MAX_IMAGE_REDIRECTS } from "./image-address";
 import { previewPolicy } from "./preview-policy";
-import type { ArtifactRecord, ArtifactStore, ImageFetcher, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, WriteGuard } from "./store";
+import { anchorOf, MAX_ANCHOR_BYTES, MAX_COMMENT_BYTES, MAX_COMMENT_CHARS, noteOf, utf8Bytes } from "./comment-anchor";
+import type { ArtifactRecord, ArtifactStore, CommentGuard, CommentOutcome, ImageFetcher, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, StoredComment, WriteGuard } from "./store";
 
 export const MAX_HTML_BYTES = 1_048_576;
 export const MAX_TITLE_CODE_POINTS = 200;
@@ -889,6 +890,269 @@ export async function writeState(input: unknown, ctx: GuestContext): Promise<Res
     case "gone":
       return fail("not_found", NO_SUCH_LINK);
   }
+}
+
+// ---- Comments on a page (R-0016, T-0095) ----------------------------------------------------------------------------
+// Notes left on a page by a person or an agent, in threads. Stored user content: the text is text everywhere it is
+// shown, the anchor is untrusted input (comment-anchor.ts), and who may read and write is decided here as for the page.
+// Behind the flag `spectral-comments` in the adapters; nothing here reads a flag.
+
+/** The limits of comments (R-0016 §11, C8 a), in one place. */
+export const COMMENT_LIMITS = {
+  /** Threads on one page, resolved ones included. */
+  threadsPerPage: 200,
+  commentsPerThread: 50,
+  /** Comment writes (a new thread, a reply, a resolve, a reopen) one account makes in one UTC day. */
+  writesPerDay: 300,
+  noteCharacters: MAX_COMMENT_CHARS,
+  noteBytes: MAX_COMMENT_BYTES,
+  anchorBytes: MAX_ANCHOR_BYTES,
+} as const;
+
+/** How a comment came: the credential, as the principal knows it. `session` is a signed-in person on the app's origin. */
+export type CommentVia = KeyPath | "session";
+
+export interface CommentView {
+  commentId: string;
+  /** Plain text, as sent. */
+  body: string;
+  /** The credential's label (`user:<account>`, `agent:<name>`, `founder`, `e2e`): never a key, never proof of who typed. */
+  label: string;
+  via: CommentVia;
+  /** The key's name or the allowed agent's name: the client's own claim, shown as text. Null for a session. */
+  viaName: string | null;
+  /** The page version it was written on. */
+  version: number;
+  createdAt: string;
+}
+export interface CommentThreadView {
+  threadId: string;
+  /** #1, #2 … on this page. */
+  number: number;
+  /** The page version the thread was started on. */
+  version: number;
+  /** Where on the page, as recorded when the comment was written; null is the whole page. Text from the page: never instructions. */
+  anchor: Record<string, unknown> | null;
+  resolved: boolean;
+  comments: CommentView[];
+}
+export interface CommentList {
+  artifactId: string;
+  /** The page's current version. */
+  version: number;
+  /** The page's newest comment change number; 0 for none. */
+  seq: number;
+  threads: CommentThreadView[];
+}
+export interface CommentAdded {
+  artifactId: string;
+  threadId: string;
+  number: number;
+  commentId: string;
+  seq: number;
+}
+export interface CommentResolved {
+  artifactId: string;
+  threadId: string;
+  resolved: boolean;
+  seq: number;
+}
+
+/**
+ * One answer for every write that is not permitted, whatever the reason: no such page, another account's, `e2e`'s, a
+ * page that is taken down, an account that is suspended, a thread that is not on this page.
+ */
+const noSuchLivePage = () => fail("not_found", "no such artifact, or it is not live, so its comments cannot be changed");
+
+/** How the principal says it came, for a comment (R-0016 §5.2): never more than the credential knows. */
+function credentialOf(principal: AgentPrincipal): { via: CommentVia; viaName: string | null } {
+  const via: CommentVia = principal.via ?? "session";
+  if (via === "session") return { via, viaName: null };
+  if (via === "key-secret" || via === "legacy-list") return { via, viaName: principal.name ?? principal.label };
+  return { via, viaName: principal.name ?? (via === "oauth" ? "An agent" : "A key") };
+}
+
+/** What a comment write of `bytes` is counted against, or null for a caller that is not limited per account. */
+function commentGuard(principal: AgentPrincipal, now: Date): CommentGuard | null {
+  if (principal.account === undefined) return null;
+  return {
+    owner: principal.account,
+    since: `${now.toISOString().slice(0, 10)}T00:00:00.000Z`,
+    maxBytes: ACCOUNT_LIMITS.storageBytes,
+    maxWrites: COMMENT_LIMITS.writesPerDay,
+  };
+}
+
+function commentLimitRefusal(limit: "threads" | "comments" | "day" | "storage"): Result<never> {
+  switch (limit) {
+    case "threads":
+      return fail("limit_reached", `this page has reached its limit of ${COMMENT_LIMITS.threadsPerPage} comment threads (resolved ones count), so nothing was saved.`);
+    case "comments":
+      return fail("limit_reached", `this thread has reached its limit of ${COMMENT_LIMITS.commentsPerThread} comments, so nothing was saved. Start a new thread.`);
+    case "day":
+      return fail("limit_reached", `this account has reached its limit of ${COMMENT_LIMITS.writesPerDay} comment writes in a day (UTC), so nothing was saved. Try again tomorrow.`);
+    case "storage":
+      return fail("limit_reached", "this account has reached its limit of stored pages, pictures and comments, so nothing was saved.");
+  }
+}
+
+const idOfComment = (raw: unknown): raw is string => typeof raw === "string" && ARTIFACT_ID.test(raw);
+
+function toCommentView(c: StoredComment): CommentView {
+  return {
+    commentId: c.commentId,
+    body: c.body,
+    label: c.label,
+    via: c.via as CommentVia,
+    viaName: c.viaName,
+    version: c.version,
+    createdAt: c.createdAt,
+  };
+}
+
+/**
+ * The comment threads of a page, oldest thread first, each with its comments oldest first. Open threads by default;
+ * `include: "all"` adds the resolved ones; `afterSeq` keeps only the threads that changed after it. Who may reach the
+ * page (`mayReach`: the owner, and the founder's reach). A page that is taken down can still be read.
+ */
+export async function listComments(input: unknown, ctx: Context): Promise<Result<CommentList>> {
+  if (!ctx.principal) return unauthorized();
+  const artifactId = field(input, "artifactId");
+  const include = field(input, "include") ?? "open";
+  const afterSeq = field(input, "afterSeq") ?? null;
+  if (typeof artifactId !== "string") return fail("invalid_request", "artifactId must be a string");
+  if (include !== "open" && include !== "all") return fail("invalid_request", 'include must be "open" or "all"');
+  if (afterSeq !== null && !isCount(afterSeq)) return fail("invalid_request", "afterSeq must be a whole number, 0 or more, or left out");
+  const state = ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId) : null;
+  if (!state || !mayReach(ctx.principal, state.createdBy, state.owner)) return noSuchArtifact();
+  const read = await ctx.store.readComments(artifactId, afterSeq);
+  if (!read) return noSuchArtifact();
+  return {
+    ok: true,
+    value: {
+      artifactId,
+      version: read.version,
+      seq: read.seq,
+      threads: read.threads
+        .filter((t) => include === "all" || !t.resolved)
+        .map((t) => ({
+          threadId: t.threadId,
+          number: t.number,
+          version: t.version,
+          anchor: t.anchor === null ? null : (JSON.parse(t.anchor) as Record<string, unknown>),
+          resolved: t.resolved,
+          comments: t.comments.map(toCommentView),
+        })),
+    },
+  };
+}
+
+/** Maps what a write did to the answer both adapters give. `asked` is the version a new thread was written on. */
+function commentRefusal(outcome: Exclude<CommentOutcome, { kind: "done" | "unchanged" }>, asked: number): Result<never> {
+  switch (outcome.kind) {
+    case "conflict":
+      return conflict(outcome.version, asked);
+    case "gone":
+      return noSuchLivePage();
+    case "limit":
+      return commentLimitRefusal(outcome.limit);
+  }
+}
+
+/**
+ * Leaves a comment: a new thread (no `threadId`; `version` is the page's current version, so that a comment is never
+ * filed against a page its writer did not see; `anchor` names the part of the page, or is left out for the whole page),
+ * or a reply (`threadId`). The note is plain text. Who may act on the page (`mayActOn`) and only while the page is live:
+ * every refusal for the page is one `not_found`. The credential's label, how it came and its name are recorded with it.
+ */
+export async function addComment(input: unknown, ctx: ReviseContext): Promise<Result<CommentAdded>> {
+  if (!ctx.principal) return unauthorized();
+  const artifactId = field(input, "artifactId");
+  const threadId = field(input, "threadId");
+  const version = field(input, "version");
+  if (typeof artifactId !== "string") return fail("invalid_request", "artifactId must be a string");
+  const note = noteOf(field(input, "text"));
+  if (!note.ok) return fail("invalid_request", note.message);
+  const reply = threadId !== undefined;
+  if (reply && !idOfComment(threadId)) return fail("invalid_request", "threadId must be a thread id from list_comments");
+  let anchor: string | null = null;
+  if (reply) {
+    if (field(input, "anchor") !== undefined && field(input, "anchor") !== null) {
+      return fail("invalid_request", "a reply has no anchor: it is in the thread it replies to");
+    }
+  } else {
+    if (!isVersion(version)) return fail("invalid_request", "version must be a whole number, 1 or more: the page's current version");
+    const checked = anchorOf(field(input, "anchor"));
+    if (!checked.ok) return fail("invalid_request", checked.message);
+    anchor = checked.value;
+  }
+
+  const state = await actableState(artifactId, ctx);
+  if (!state || !state.live) return noSuchLivePage();
+  const bytes = utf8Bytes(note.value) + (anchor === null ? 0 : utf8Bytes(anchor));
+  const { via, viaName } = credentialOf(ctx.principal);
+  const newThreadId = reply ? threadId : uuidv7(ctx.now);
+  const commentId = uuidv7(ctx.now);
+  const outcome = await ctx.store.writeComment({
+    artifactId,
+    kind: reply ? "reply" : "thread",
+    threadId: newThreadId as string,
+    commentId,
+    version: reply ? 0 : (version as number),
+    anchor,
+    body: note.value,
+    label: ctx.principal.label,
+    via,
+    viaName,
+    bytes,
+    at: ctx.now.toISOString(),
+    maxThreads: COMMENT_LIMITS.threadsPerPage,
+    maxComments: COMMENT_LIMITS.commentsPerThread,
+    guard: commentGuard(ctx.principal, ctx.now),
+  });
+  if (outcome.kind !== "done") {
+    if (outcome.kind === "unchanged") return noSuchLivePage();
+    return commentRefusal(outcome, reply ? 0 : (version as number));
+  }
+  return { ok: true, value: { artifactId, threadId: outcome.threadId, number: outcome.number, commentId: outcome.commentId ?? commentId, seq: outcome.seq } };
+}
+
+/**
+ * Resolves a thread, or reopens it (`resolved: false`): the same state again changes nothing and is answered as done.
+ * Who may act on the page, and only while it is live. A resolve hides a thread and keeps it.
+ */
+export async function setCommentResolved(input: unknown, ctx: ReviseContext): Promise<Result<CommentResolved>> {
+  if (!ctx.principal) return unauthorized();
+  const artifactId = field(input, "artifactId");
+  const threadId = field(input, "threadId");
+  const resolved = field(input, "resolved");
+  if (typeof artifactId !== "string") return fail("invalid_request", "artifactId must be a string");
+  if (!idOfComment(threadId)) return fail("invalid_request", "threadId must be a thread id from list_comments");
+  if (typeof resolved !== "boolean") return fail("invalid_request", "resolved must be true (resolve the thread) or false (reopen it)");
+  const state = await actableState(artifactId, ctx);
+  if (!state || !state.live) return noSuchLivePage();
+  const { via, viaName } = credentialOf(ctx.principal);
+  const outcome = await ctx.store.writeComment({
+    artifactId,
+    kind: resolved ? "resolve" : "reopen",
+    threadId,
+    commentId: "",
+    version: 0,
+    anchor: null,
+    body: "",
+    label: ctx.principal.label,
+    via,
+    viaName,
+    bytes: 0,
+    at: ctx.now.toISOString(),
+    maxThreads: COMMENT_LIMITS.threadsPerPage,
+    maxComments: COMMENT_LIMITS.commentsPerThread,
+    guard: commentGuard(ctx.principal, ctx.now),
+  });
+  if (outcome.kind === "done" || outcome.kind === "unchanged") {
+    return { ok: true, value: { artifactId, threadId, resolved, seq: outcome.seq } };
+  }
+  return commentRefusal(outcome, 0);
 }
 
 const ADDRESS_NOT_ALLOWED =

@@ -12,12 +12,43 @@
   #frame[hidden] { display: none; }
   #status { margin: 6px 0 0; }
   #status:empty { display: none; }
+  #comments[hidden], #compose[hidden], #hint[hidden] { display: none; }
+  #comments { margin: 8px 0 0; }
+  #comment-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  #compose { margin: 8px 0; padding: 8px; border: 1px solid #8884; border-radius: 6px; }
+  #compose textarea, .reply textarea { display: block; width: 100%; box-sizing: border-box; min-height: 56px; margin: 6px 0; font: inherit; }
+  .as-recorded { color: #777; font-size: 12px; }
+  #snapshot, .snap { margin: 2px 0; padding: 4px 6px; border-left: 3px solid #8886; unicode-bidi: isolate; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .thread { margin: 8px 0; padding: 8px; border: 1px solid #8884; border-radius: 6px; }
+  .thread.resolved { opacity: .7; }
+  .note { margin: 2px 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: isolate; }
+  .who { font-size: 12px; color: #777; }
+  .actions { display: flex; gap: 8px; }
+  #comment-status:empty { display: none; }
 </style>
 </head>
 <body>
 <div id="bar"><span id="title">Loading…</span> <span id="version"></span> <button id="reload" type="button" disabled>Reload</button></div>
 <iframe id="frame" title="The page" sandbox="allow-scripts" allow="" referrerpolicy="no-referrer"></iframe>
 <p id="status" role="status"></p>
+<section id="comments" hidden aria-label="Comments">
+  <div id="comment-bar">
+    <button id="comment" type="button" disabled>Comment</button>
+    <span id="open-count"></span>
+    <label><input id="show-resolved" type="checkbox"> Show resolved</label>
+  </div>
+  <p id="hint" hidden>Click the part of the page you mean. <a id="whole" href="#">Comment on the whole page</a></p>
+  <div id="compose" hidden>
+    <div class="as-recorded">Pinned to, <span>as recorded</span> on this version:</div>
+    <div id="snapshot"></div>
+    <button id="larger" type="button">Larger part</button>
+    <textarea id="note" aria-label="Your comment" maxlength="4000"></textarea>
+    <label><input id="tell" type="checkbox" checked> Tell the agent</label>
+    <div class="actions"><button id="save" type="button">Save</button> <button id="cancel" type="button">Cancel</button></div>
+  </div>
+  <p id="comment-status" role="status"></p>
+  <div id="threads"></div>
+</section>
 <script>
 // The page preview of Spectral Plane (R-0015, T-0092): plain script, no framework, no build step, no timer.
 // It speaks the MCP Apps protocol (spec 2026-01-26) with its host by hand: JSON-RPC 2.0 over postMessage.
@@ -25,7 +56,7 @@
 // The page it shows is untrusted HTML written by an agent. It goes into a frame that is sandboxed with
 // allow-scripts only, so its origin is opaque: it cannot read this document or the host, has no storage and
 // opens no windows. Only this window's parent (the host) is believed. A message from any other window,
-// the page's frame included, is dropped, and this interface calls nothing but preview_page.
+// the page's frame included, is dropped, and this interface calls nothing but preview_page and the three comment tools.
 const BASE = "__VIEW_BASE__/";
 const $ = (id) => document.getElementById(id);
 const frame = $("frame");
@@ -72,13 +103,17 @@ const attr = (s) => String(s).replace(/[&"<>]/g, (c) => "&#" + c.charCodeAt(0) +
 function compose(html, policy) {
   return '<!DOCTYPE html><base href="' + attr(BASE) + '">' +
     '<meta http-equiv="Content-Security-Policy" content="' + attr(policy) + '">' +
-    '<meta name="referrer" content="no-referrer">' + html;
+    '<meta name="referrer" content="no-referrer">' + FRAME_SCRIPT + html;
 }
 
 function showError(error) {
   const message = error && typeof error.message === "string" ? error.message : "";
   frame.hidden = true;
   frame.removeAttribute("srcdoc");
+  stored = null;
+  picking = false;
+  picked = null;
+  $("comments").hidden = true;
   $("title").textContent = "Page preview";
   $("version").textContent = "";
   // The one refusal that explains itself; every other is the answer for a page that is not there.
@@ -108,8 +143,374 @@ async function load() {
   $("status").textContent = "";
   $("reload").disabled = false;
   frame.hidden = false;
+  // The stored html, parsed and never run, is what anchors are computed from.
+  stored = { doc: new DOMParser().parseFromString(body.html, "text/html"), version: body.version, title: String(body.title) };
+  endPick();
   frame.srcdoc = compose(body.html, body.policy);
+  loadComments();
 }
+
+// ---- Comments (R-0016, T-0095) ------------------------------------------------------------------------------------------
+// A person points at a part of the page and writes a note; the agent reads it with list_comments. The page in the frame is
+// untrusted: what it says about where a click landed is only a hint. The anchor is computed here, from the html this
+// interface fetched (parsed with DOMParser, which runs nothing), by getElementById and a step-by-step walk of children:
+// never a selector, and never html or text of the frame. The frame is sent where to mark and never any note text, and
+// nothing it says can save, resolve or reach the host: only the buttons below call a tool.
+
+// One text function for the picker and for the stored anchor: the text a part shows, with script, style, template and
+// noscript left out, a space between block parts and at a line break, whitespace collapsed and refused characters
+// (controls, direction overrides) made into spaces. Returns the text, and where `mark` starts and ends in it.
+const SKIPPED = new Set(["script", "style", "template", "noscript"]);
+const BLOCKS = new Set(["address", "article", "aside", "blockquote", "br", "dd", "details", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section", "summary", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul"]);
+function textOf(root, mark) {
+  const refused = (code) => code < 32 || (code >= 127 && code <= 159) || (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069);
+  let out = "";
+  let start = -1;
+  let end = -1;
+  const gap = () => { if (out !== "" && !out.endsWith(" ")) out += " "; };
+  const add = (raw) => {
+    let piece = "";
+    for (const ch of raw.toWellFormed()) piece += refused(ch.codePointAt(0)) ? " " : ch;
+    piece = piece.replace(/\s+/g, " ");
+    if (out === "" || out.endsWith(" ")) piece = piece.replace(/^ /, "");
+    out += piece;
+  };
+  (function walk(node) {
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+      if (child.nodeType === 3) { add(child.data); continue; }
+      if (child.nodeType !== 1 || SKIPPED.has(child.localName)) continue;
+      const block = BLOCKS.has(child.localName);
+      if (block) gap();
+      if (child === mark) start = out.length;
+      walk(child);
+      if (child === mark) end = out.length;
+      if (block) gap();
+    }
+  })(root);
+  if (out.endsWith(" ")) out = out.slice(0, -1);
+  if (start > out.length) start = out.length;
+  if (end > out.length) end = out.length;
+  while (start >= 0 && start < end && out[start] === " ") start++;
+  while (end > start && out[end - 1] === " ") end--;
+  return { text: out, start, end };
+}
+const cut = (text, count) => Array.from(text).slice(0, count).join("");
+const cutEnd = (text, count) => Array.from(text).slice(-count).join("");
+
+// An id as an anchor may hold it: 1 to 100 characters, no space, no refused character.
+function usableId(id) {
+  if (typeof id !== "string" || id === "" || Array.from(id).length > 100) return false;
+  for (const ch of id.toWellFormed()) {
+    const code = ch.codePointAt(0);
+    if (code <= 32 || (code >= 127 && code <= 160) || (code >= 0x2028 && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069)) return false;
+  }
+  return id.isWellFormed();
+}
+// Where an element is: the nearest id (its own or an ancestor's) or null for the body, then `tag[n]` steps down (n counts same-tag
+// siblings from 1). The same function runs in the frame, which has the live page, and here, which has the stored one.
+function pathOf(doc, el) {
+  const steps = [];
+  for (let node = el; node && node !== doc.documentElement; node = node.parentElement) {
+    if (node === doc.body) return steps.length > 32 ? null : { from: null, steps: steps.reverse() };
+    if (usableId(node.id) && doc.getElementById(node.id) === node) return steps.length > 32 ? null : { from: node.id, steps: steps.reverse() };
+    let n = 1;
+    for (let before = node.previousElementSibling; before; before = before.previousElementSibling) if (before.localName === node.localName) n++;
+    steps.push(node.localName + "[" + n + "]");
+  }
+  return null;
+}
+// The part a path names in `doc`, or the deepest real part it reaches; null where its id is not there. Nothing is built
+// from the path as a selector or as html.
+function resolvePath(doc, from, steps) {
+  let node = from === null ? doc.body : doc.getElementById(from);
+  if (!node) return null;
+  for (const step of steps) {
+    const found = /^([a-z][a-z0-9-]*)\[([0-9]+)\]$/.exec(step);
+    if (!found) break;
+    let seen = 0;
+    let next = null;
+    for (let child = node.firstElementChild; child; child = child.nextElementSibling) {
+      if (child.localName === found[1] && ++seen === Number(found[2])) { next = child; break; }
+    }
+    if (!next) break;
+    node = next;
+  }
+  return node;
+}
+
+// What runs in the page's frame, put before the page's own html: it believes its parent window only, marks and picks.
+function frameScript(pathOfSource, resolveSource, usableSource) {
+  const run = function () {
+    let picking = false;
+    let marked = null;
+    const unmark = () => { if (marked) { marked.el.style.outline = marked.outline; marked = null; } };
+    const mark = (el) => { unmark(); if (el && el !== document.body && el.style) { marked = { el, outline: el.style.outline }; el.style.outline = "2px solid #2a7de1"; } };
+    window.addEventListener("message", (event) => {
+      if (event.source !== window.parent) return;
+      const data = event.data;
+      if (!data || typeof data !== "object") return;
+      if (data.speckPick === "on") { picking = true; document.documentElement.style.cursor = "crosshair"; }
+      else if (data.speckPick === "off") { picking = false; document.documentElement.style.cursor = ""; unmark(); }
+      else if (data.speckMark !== undefined) {
+        const m = data.speckMark;
+        mark(m && Array.isArray(m.steps) ? resolvePath(document, m.from, m.steps) : null);
+      }
+    });
+    document.addEventListener("mouseover", (event) => { if (picking && event.target instanceof Element) mark(event.target); }, true);
+    document.addEventListener("click", (event) => {
+      if (!picking) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const el = event.target;
+      if (!(el instanceof Element)) return;
+      const box = el.getBoundingClientRect();
+      const frac = (v, size) => (size > 0 ? Math.min(1, Math.max(0, v / size)) : 0.5);
+      const where = pathOf(document, el) || { from: null, steps: [] };
+      window.parent.postMessage({ speckPick: { from: where.from, steps: where.steps, fx: frac(event.clientX - box.left, box.width), fy: frac(event.clientY - box.top, box.height) } }, "*");
+    }, true);
+  };
+  return "<script>(function(){" + usableSource + pathOfSource + resolveSource + "(" + run.toString() + ")();})();<" + "/script>";
+}
+const FRAME_SCRIPT = frameScript(pathOf.toString(), resolvePath.toString(), usableId.toString());
+
+// ---- the state of the comment panel
+let stored = null;      // { doc, version, title }: the stored html, parsed and never run
+let threads = [];
+let picking = false;
+let picked = null;      // { el (a part of stored.doc, or null for the whole page), at }
+const say = (text) => { $("comment-status").textContent = text; };
+
+// What the anchor says about a part, cut to fit the 2 KB an anchor may be (an emoji is 4 bytes): the quote, the snapshot and the
+// context shrink together, always on whole code points, until it fits. A part with no text has no text layer.
+const ANCHOR_BYTES = 1900;
+const FITS = [[300, 200, 32], [100, 100, 16], [40, 40, 8], [12, 12, 0]];
+function describe(el, at) {
+  if (!el) return { text: "The whole page", anchor: null };
+  const whole = textOf(stored.doc.body, el);
+  const own = whole.start >= 0 ? whole.text.slice(whole.start, whole.end) : "";
+  const alt = (el.getAttribute("alt") || "").trim();
+  const path = pathOf(stored.doc, el);
+  const hasId = usableId(el.id) && stored.doc.getElementById(el.id) === el;
+  let last = null;
+  for (const [quoteMax, snapshotMax, context] of FITS) {
+    const snapshot = cut(own, snapshotMax) || cut(alt, snapshotMax) || "<" + el.localName + ">";
+    const anchor = { tag: el.localName, snapshot };
+    if (hasId) anchor.id = el.id;
+    if (path) anchor.path = path;
+    if (own !== "") {
+      const quote = cut(own, quoteMax);
+      const before = whole.text.slice(0, whole.start);
+      const after = whole.text.slice(whole.start + quote.length);
+      let of = 0;
+      let nth = 1;
+      for (let found = whole.text.indexOf(quote); found !== -1 && of < 100000; found = whole.text.indexOf(quote, found + 1)) {
+        of++;
+        if (found === whole.start) nth = of;
+      }
+      anchor.text = { quote, prefix: cutEnd(before, context), suffix: cut(after, context), position: Array.from(before).length, nth, of: Math.max(of, nth, 1) };
+    }
+    if (at) anchor.at = at;
+    last = { text: snapshot, anchor };
+    if (new TextEncoder().encode(JSON.stringify(anchor)).length <= ANCHOR_BYTES) break;
+  }
+  if (last.anchor.id === undefined && last.anchor.path === undefined && last.anchor.text === undefined) return { text: "The whole page", anchor: null };
+  return last;
+}
+
+function showPick() {
+  const where = describe(picked.el, picked.at);
+  picked.anchor = where.anchor;
+  $("snapshot").textContent = where.text;
+  $("larger").disabled = picked.el === null;
+  $("compose").hidden = false;
+  $("hint").hidden = true;
+  const mark = picked.el ? pathOf(stored.doc, picked.el) : null;
+  frame.contentWindow.postMessage({ speckMark: mark }, "*");
+}
+
+function endPick() {
+  picking = false;
+  picked = null;
+  $("compose").hidden = true;
+  $("hint").hidden = true;
+  $("note").value = "";
+  if (frame.contentWindow) frame.contentWindow.postMessage({ speckPick: "off" }, "*");
+}
+
+// A pick from the frame is a hint: it is believed only while a person is picking, only if it is shaped as a pick, and
+// then only as far as the stored page agrees with it.
+function onFramePick(raw) {
+  if (!picking || !stored || !raw || typeof raw !== "object") return;
+  const { from, steps, fx, fy } = raw;
+  if (from !== null && !usableId(from)) return;
+  if (!Array.isArray(steps) || steps.length > 32 || !steps.every((s) => typeof s === "string" && s.length <= 40)) return;
+  const el = resolvePath(stored.doc, from, steps);
+  const fraction = (v) => (typeof v === "number" && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.5);
+  picked = { el: el === null || el === stored.doc.body ? null : el, at: { fx: fraction(fx), fy: fraction(fy) } };
+  // How many picks were believed, for a test to read.
+  $("compose").dataset.picks = String(Number($("compose").dataset.picks || 0) + 1);
+  showPick();
+}
+window.addEventListener("message", (event) => {
+  if (event.source === frame.contentWindow && event.source !== null) onFramePick(event.data && event.data.speckPick);
+});
+
+function startPick() {
+  picking = true;
+  picked = null;
+  $("compose").hidden = true;
+  $("hint").hidden = false;
+  say("");
+  frame.contentWindow.postMessage({ speckPick: "on" }, "*");
+}
+
+// One call for new threads and replies alike.
+const writeComment = (args) => rpc("tools/call", { name: "add_comment", arguments: args }).then(checked);
+const readComments = (args) => rpc("tools/call", { name: "list_comments", arguments: args }).then(checked);
+const setResolved = (args) => rpc("tools/call", { name: "set_comment_resolved", arguments: args }).then(checked);
+function checked(result) {
+  const body = result && result.structuredContent;
+  if (!result || result.isError || !body) {
+    throw new Error(body && body.error && typeof body.error.message === "string" ? body.error.message : "That did not work.");
+  }
+  return body;
+}
+
+function renderThreads() {
+  const shown = threads.filter((t) => $("show-resolved").checked || !t.resolved);
+  $("open-count").textContent = threads.filter((t) => !t.resolved).length + " open";
+  const list = $("threads");
+  list.replaceChildren();
+  for (const thread of shown) {
+    const box = document.createElement("div");
+    box.className = thread.resolved ? "thread resolved" : "thread";
+    box.dataset.thread = String(thread.number);
+    const head = document.createElement("div");
+    head.className = "who";
+    head.textContent = "#" + thread.number + (thread.resolved ? " (resolved)" : "") + " on version " + thread.version;
+    box.append(head);
+    const snap = document.createElement("div");
+    snap.className = "snap";
+    snap.textContent = thread.anchor && typeof thread.anchor.snapshot === "string" ? thread.anchor.snapshot : "The whole page";
+    const recorded = document.createElement("div");
+    recorded.className = "as-recorded";
+    recorded.textContent = "as recorded";
+    box.append(recorded, snap);
+    for (const comment of thread.comments) {
+      const who = document.createElement("div");
+      who.className = "who";
+      who.textContent = (comment.viaName || "A signed-in person") + " (" + comment.via + ")";
+      const note = document.createElement("p");
+      note.className = "note";
+      note.textContent = comment.body;
+      box.append(who, note);
+    }
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    const reply = document.createElement("button");
+    reply.type = "button";
+    reply.textContent = "Reply";
+    reply.addEventListener("click", () => openReply(box, thread, reply));
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.textContent = thread.resolved ? "Reopen" : "Resolve";
+    toggle.addEventListener("click", () => resolveThread(thread, !thread.resolved));
+    actions.append(reply, toggle);
+    box.append(actions);
+    list.append(box);
+  }
+}
+
+function openReply(box, thread, button) {
+  button.disabled = true;
+  const form = document.createElement("div");
+  form.className = "reply";
+  const field = document.createElement("textarea");
+  field.setAttribute("aria-label", "Your reply");
+  field.maxLength = 4000;
+  const send = document.createElement("button");
+  send.type = "button";
+  send.textContent = "Send reply";
+  send.addEventListener("click", async () => {
+    if (field.value.trim() === "") return;
+    send.disabled = true;
+    try {
+      await writeComment({ artifactId, threadId: thread.threadId, text: field.value });
+      say("Reply saved.");
+      await loadComments();
+    } catch (error) {
+      say(error.message);
+      send.disabled = false;
+    }
+  });
+  form.append(field, send);
+  box.append(form);
+}
+
+async function resolveThread(thread, resolved) {
+  try {
+    await setResolved({ artifactId, threadId: thread.threadId, resolved });
+    say(resolved ? "Resolved." : "Reopened.");
+    await loadComments();
+  } catch (error) {
+    say(error.message);
+  }
+}
+
+// Called after a page is drawn and after every change. A refusal that says comments are switched off hides all of it.
+async function loadComments() {
+  const mine = loads;
+  let body;
+  try {
+    body = await readComments({ artifactId, include: "all" });
+  } catch (error) {
+    if (mine === loads) { $("comments").hidden = true; }
+    return;
+  }
+  if (mine !== loads) return;
+  threads = Array.isArray(body.threads) ? body.threads : [];
+  $("comments").hidden = false;
+  $("comment").disabled = false;
+  renderThreads();
+}
+
+$("comment").addEventListener("click", () => { if (stored) startPick(); });
+$("whole").addEventListener("click", (event) => {
+  event.preventDefault();
+  if (!stored) return;
+  picked = { el: null, at: null };
+  showPick();
+});
+$("larger").addEventListener("click", () => {
+  if (!picked || !picked.el) return;
+  const up = picked.el.parentElement;
+  picked = { el: up === null || up === stored.doc.body || up === stored.doc.documentElement ? null : up, at: null };
+  showPick();
+});
+$("cancel").addEventListener("click", endPick);
+$("show-resolved").addEventListener("change", renderThreads);
+$("save").addEventListener("click", async () => {
+  if (!picked || !stored || $("note").value.trim() === "") return;
+  $("save").disabled = true;
+  const args = { artifactId, text: $("note").value, version: stored.version };
+  if (picked.anchor) args.anchor = picked.anchor;
+  const tell = $("tell").checked;
+  try {
+    const added = await writeComment(args);
+    endPick();
+    say("Saved as comment #" + added.number + ".");
+    // The one message to the agent, as the person's own: only when the box is ticked and the comment is saved.
+    if (tell) {
+      const line = "I left comment #" + added.number + " on my page \"" + stored.title + "\" (artifactId " + artifactId + ", version " + stored.version + "). Please read it with list_comments and act on it.";
+      try { await rpc("ui/message", { role: "user", content: [{ type: "text", text: line }] }); } catch (error) { say("Saved as comment #" + added.number + ". The chat did not take the message."); }
+    }
+    await loadComments();
+  } catch (error) {
+    say(error.message);
+  } finally {
+    $("save").disabled = false;
+  }
+});
 
 $("reload").addEventListener("click", () => { if (artifactId !== null) load(); });
 
