@@ -72,3 +72,6 @@ Not built. I did not fetch OpenAI's documentation (only Cloudflare's was searche
 - Before turning the flag on, decide whether to accept the inference about private addresses or ask Cloudflare (a support question or a docs request) for a written statement.
 - Let the nightly clean-up delete `image_fetches` rows older than a few days if the table ever matters.
 - Proposed (not made): `LOOK_WORDS` is static and cannot know the flag; the conditional sentence is added in `mcp.ts` by `LOOK_WORDS_FETCH`.
+
+## After merging main
+Merged origin/main (T-0086, c5cf862) with no conflicts; tsc, workers (995), smoke (114), browser (132), deploy-guard, shellcheck and work-check lint pass.
