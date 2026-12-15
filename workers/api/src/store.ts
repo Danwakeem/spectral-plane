@@ -1,10 +1,14 @@
 import type {
   ArtifactRecord,
   ArtifactStore,
+  CommentOutcome,
+  CommentWrite,
   LimitName,
   ListedArtifact,
   MyListedPage,
   StoredChange,
+  StoredComment,
+  StoredCommentThread,
   StoredSlot,
   StoredVersion,
   Takedown,
@@ -20,6 +24,10 @@ import type { Env } from "./env";
  */
 const suspended = (artifactId: string) =>
   `EXISTS (SELECT 1 FROM artifacts sa JOIN accounts sc ON sc.id = sa.owner WHERE sa.id = ${artifactId} AND sc.suspended_at IS NOT NULL)`;
+
+/** What the comments of the account's pages take, in bytes (R-0016 §11): counted with its pages and pictures. `owner` is an SQL expression. */
+const commentBytes = (owner: string) =>
+  `(SELECT COALESCE(SUM(cc.bytes), 0) FROM comment_changes cc JOIN artifacts x ON x.id = cc.artifact_id WHERE x.owner = ${owner})`;
 
 /**
  * The limits of one account's write, as SQL conditions over twelve parameters that start after `at`:
@@ -39,6 +47,7 @@ function guardSql(at: number) {
   const storage =
     `((SELECT COALESCE(SUM(v.bytes), 0) FROM versions v JOIN artifacts x ON x.id = v.artifact_id WHERE x.owner = ${owner})` +
     ` + (SELECT COALESCE(SUM(i.bytes), 0) FROM images i JOIN artifacts x ON x.id = i.artifact_id WHERE x.owner = ${owner})` +
+    ` + ${commentBytes(owner)}` +
     ` + ${add} <= ${own("limit_bytes", maxBytes)})`;
   const pages = `(${newPage} = 0 OR (SELECT COUNT(*) FROM artifacts WHERE owner = ${owner}) < ${own("limit_pages", maxPages)})`;
   const writes =
@@ -50,6 +59,137 @@ function guardSql(at: number) {
     `(${picture} = 0 OR (SELECT COUNT(*) FROM images i JOIN artifacts x ON x.id = i.artifact_id` +
     ` WHERE x.owner = ${owner} AND i.created_at >= ${since}) < ${maxInDay})`;
   return { storage, pages, writes, pagePictures, dayPictures, all: `${storage} AND ${pages} AND ${writes} AND ${pagePictures} AND ${dayPictures}` };
+}
+
+/** Whether a thread (`t`, an SQL alias) is resolved: its latest resolve or reopen is a resolve. */
+const RESOLVED = (t: string) =>
+  `(CASE COALESCE((SELECT cr.kind FROM comment_changes cr WHERE cr.thread_id = ${t}.id AND cr.kind IN ('resolve', 'reopen') ORDER BY cr.seq DESC LIMIT 1), 'reopen') WHEN 'resolve' THEN 1 ELSE 0 END)`;
+
+/** The page is shown: a link that is not revoked, and an account that is not suspended. `a` is the artifacts alias. */
+const SHOWN = (a: string) =>
+  `(EXISTS (SELECT 1 FROM links lk WHERE lk.artifact_id = ${a}.id AND lk.revoked_at IS NULL) AND NOT ${suspended(`${a}.id`)})`;
+
+/**
+ * The account's limits for one comment write, as an SQL condition over `?o` (owner), `?s` (since), `?m` (default
+ * storage limit), `?w` (writes a day), `?b` (bytes added) and `?g` (1 if the caller is limited). Counted in the
+ * statement that writes, so two requests at once cannot both pass.
+ */
+const commentLimitsSql = (o: string, s: string, m: string, w: string, b: string, g: string) =>
+  `(${g} = 0 OR (` +
+  `(SELECT COUNT(*) FROM comment_changes cw JOIN artifacts xw ON xw.id = cw.artifact_id WHERE xw.owner = ${o} AND cw.created_at >= ${s}) < ${w}` +
+  ` AND (SELECT COALESCE(SUM(v.bytes), 0) FROM versions v JOIN artifacts x ON x.id = v.artifact_id WHERE x.owner = ${o})` +
+  ` + (SELECT COALESCE(SUM(i.bytes), 0) FROM images i JOIN artifacts x ON x.id = i.artifact_id WHERE x.owner = ${o})` +
+  ` + ${commentBytes(o)} + ${b} <= COALESCE((SELECT limit_bytes FROM accounts WHERE id = ${o}), ${m})))`;
+
+async function writeComment(env: Env, w: CommentWrite): Promise<CommentOutcome> {
+  const g = w.guard;
+  // 3 to 8 of every statement: owner, since, default storage limit, writes a day, bytes added, limited.
+  const limits = (first: number) => commentLimitsSql(`?${first}`, `?${first + 1}`, `?${first + 2}`, `?${first + 3}`, `?${first + 4}`, `?${first + 5}`);
+  const limitBinds = [g?.owner ?? "", g?.since ?? "", g?.maxBytes ?? 0, g?.maxWrites ?? 0, w.bytes, g ? 1 : 0];
+  let statements: D1PreparedStatement[];
+  if (w.kind === "thread") {
+    // ?1 thread id, ?2 artifact, ?3 version, ?4 anchor, ?5 at, ?6 most threads, ?7.. the limits.
+    statements = [
+      env.DB.prepare(
+        `INSERT INTO comment_threads (id, artifact_id, number, version, anchor, created_at)
+         SELECT ?1, a.id, COALESCE((SELECT MAX(t.number) FROM comment_threads t WHERE t.artifact_id = a.id), 0) + 1, ?3, ?4, ?5
+           FROM artifacts a
+          WHERE a.id = ?2 AND a.current_version = ?3 AND ${SHOWN("a")}
+            AND (SELECT COUNT(*) FROM comment_threads t WHERE t.artifact_id = a.id) < ?6
+            AND ${limits(7)}`,
+      ).bind(w.threadId, w.artifactId, w.version, w.anchor, w.at, w.maxThreads, ...limitBinds),
+      // The thread's first comment, only if the thread was just made (a fresh random id: nothing else makes it).
+      env.DB.prepare(
+        `INSERT INTO comments (id, thread_id, artifact_id, body, label, via, via_name, version, created_at)
+         SELECT ?1, t.id, t.artifact_id, ?3, ?4, ?5, ?6, t.version, ?7 FROM comment_threads t
+          WHERE t.id = ?2 AND NOT EXISTS (SELECT 1 FROM comments WHERE thread_id = t.id)`,
+      ).bind(w.commentId, w.threadId, w.body, w.label, w.via, w.viaName, w.at),
+    ];
+  } else if (w.kind === "reply") {
+    // ?1 comment id, ?2 thread id, ?3 artifact, ?4 body, ?5 label, ?6 via, ?7 via name, ?8 at, ?9 most comments, ?10.. the limits.
+    statements = [
+      env.DB.prepare(
+        `INSERT INTO comments (id, thread_id, artifact_id, body, label, via, via_name, version, created_at)
+         SELECT ?1, t.id, t.artifact_id, ?4, ?5, ?6, ?7, a.current_version, ?8
+           FROM comment_threads t JOIN artifacts a ON a.id = t.artifact_id
+          WHERE t.id = ?2 AND t.artifact_id = ?3 AND ${SHOWN("a")}
+            AND (SELECT COUNT(*) FROM comments WHERE thread_id = t.id) < ?9
+            AND ${limits(10)}`,
+      ).bind(w.commentId, w.threadId, w.artifactId, w.body, w.label, w.via, w.viaName, w.at, w.maxComments, ...limitBinds),
+    ];
+  } else {
+    // ?1 thread id, ?2 artifact, ?3 kind, ?4 wanted state (1 resolved), ?5 label, ?6 via, ?7 via name, ?8 at, ?9.. the limits.
+    statements = [
+      env.DB.prepare(
+        `INSERT INTO comment_changes (artifact_id, seq, thread_id, kind, comment_id, label, via, via_name, bytes, created_at)
+         SELECT t.artifact_id, COALESCE((SELECT MAX(n.seq) FROM comment_changes n WHERE n.artifact_id = t.artifact_id), 0) + 1,
+                t.id, ?3, NULL, ?5, ?6, ?7, 0, ?8
+           FROM comment_threads t JOIN artifacts a ON a.id = t.artifact_id
+          WHERE t.id = ?1 AND t.artifact_id = ?2 AND ${SHOWN("a")} AND ${RESOLVED("t")} <> ?4
+            AND ${limits(9)}
+         RETURNING seq`,
+      ).bind(w.threadId, w.artifactId, w.kind, w.kind === "resolve" ? 1 : 0, w.label, w.via, w.viaName, w.at, ...limitBinds),
+    ];
+  }
+  if (w.kind === "thread" || w.kind === "reply") {
+    // The change row of a new comment, only if the comment exists and has none yet: the change number and the bytes
+    // that count toward the account's storage.
+    statements.push(
+      env.DB.prepare(
+        `INSERT INTO comment_changes (artifact_id, seq, thread_id, kind, comment_id, label, via, via_name, bytes, created_at)
+         SELECT c.artifact_id, COALESCE((SELECT MAX(n.seq) FROM comment_changes n WHERE n.artifact_id = c.artifact_id), 0) + 1,
+                c.thread_id, 'comment', c.id, c.label, c.via, c.via_name, ?2, c.created_at
+           FROM comments c WHERE c.id = ?1 AND NOT EXISTS (SELECT 1 FROM comment_changes WHERE comment_id = c.id)
+         RETURNING seq`,
+      ).bind(w.commentId, w.bytes),
+      env.DB.prepare("SELECT number FROM comment_threads WHERE id = ?").bind(w.threadId),
+    );
+  }
+  const results = await env.DB.batch<{ seq?: number; number?: number }>(statements);
+  if (w.kind === "resolve" || w.kind === "reopen") {
+    const seq = results[0]!.results[0]?.seq;
+    if (seq !== undefined) return { kind: "done", threadId: w.threadId, number: 0, commentId: null, seq };
+  } else {
+    // The change row, then the thread's number: both only if the comment was written.
+    const seq = results.at(-2)!.results[0]?.seq;
+    const number = results.at(-1)!.results[0]?.number;
+    if (seq !== undefined && number !== undefined) return { kind: "done", threadId: w.threadId, number, commentId: w.commentId, seq };
+  }
+
+  // Nothing was written. Why is read now, only for the answer: it changes nothing.
+  const [page, thread, threads, comments, day, storage, resolved] = await env.DB.batch<Record<string, string | number | null>>([
+    env.DB.prepare(`SELECT a.current_version AS version, ${SHOWN("a")} AS shown FROM artifacts a WHERE a.id = ?`).bind(w.artifactId),
+    env.DB.prepare("SELECT id FROM comment_threads WHERE id = ? AND artifact_id = ?").bind(w.threadId, w.artifactId),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM comment_threads WHERE artifact_id = ?").bind(w.artifactId),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM comments WHERE thread_id = ?").bind(w.threadId),
+    env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM comment_changes cw JOIN artifacts xw ON xw.id = cw.artifact_id WHERE xw.owner = ?1 AND cw.created_at >= ?2",
+    ).bind(g?.owner ?? "", g?.since ?? ""),
+    env.DB.prepare(`SELECT ${commentLimitsSql("?1", "?2", "?3", "?4", "?5", "?6")} AS ok`).bind(
+      g?.owner ?? "", "9999", g?.maxBytes ?? 0, 1_000_000, w.bytes, g ? 1 : 0,
+    ),
+    env.DB.prepare(`SELECT ${RESOLVED("t")} AS resolved FROM comment_threads t WHERE t.id = ?`).bind(w.threadId),
+  ]);
+  const found = page!.results[0];
+  if (!found || found.shown !== 1) return { kind: "gone" };
+  if (w.kind === "thread") {
+    if (found.version !== w.version) return { kind: "conflict", version: found.version as number };
+  } else if (!thread!.results[0]) {
+    return { kind: "gone" };
+  }
+  if (w.kind === "resolve" || w.kind === "reopen") {
+    const now = resolved!.results[0]?.resolved === 1;
+    if (now === (w.kind === "resolve")) {
+      const newest = await env.DB.prepare("SELECT COALESCE(MAX(seq), 0) AS seq FROM comment_changes WHERE artifact_id = ?").bind(w.artifactId).first<{ seq: number }>();
+      return { kind: "unchanged", seq: newest!.seq };
+    }
+  }
+  if (w.kind === "thread" && (threads!.results[0]!.n as number) >= w.maxThreads) return { kind: "limit", limit: "threads" };
+  if (w.kind === "reply" && (comments!.results[0]!.n as number) >= w.maxComments) return { kind: "limit", limit: "comments" };
+  if (g && (day!.results[0]!.n as number) >= g.maxWrites) return { kind: "limit", limit: "day" };
+  if (g && storage!.results[0]!.ok === 0) return { kind: "limit", limit: "storage" };
+  // Every condition now holds and the write still found nothing: a competing write, or a page taken down between the two.
+  return { kind: "gone" };
 }
 
 // These tables are never read through withSession: a lagging copy could show what
@@ -263,14 +403,55 @@ export function artifactStore(env: Env): ArtifactStore {
 
     versionOf,
 
+    async readComments(artifactId, afterSeq) {
+      // One transaction, so the version, the change number and the threads agree.
+      const [page, newest, threads, comments] = await env.DB.batch<Record<string, string | number | null>>([
+        env.DB.prepare("SELECT current_version AS version FROM artifacts WHERE id = ?").bind(artifactId),
+        env.DB.prepare("SELECT COALESCE(MAX(seq), 0) AS seq FROM comment_changes WHERE artifact_id = ?").bind(artifactId),
+        env.DB.prepare(
+          `SELECT t.id AS threadId, t.number, t.version, t.anchor, t.created_at AS createdAt, ${RESOLVED("t")} AS resolved
+             FROM comment_threads t
+            WHERE t.artifact_id = ?1
+              AND (?2 IS NULL OR EXISTS (SELECT 1 FROM comment_changes c WHERE c.thread_id = t.id AND c.seq > ?2))
+            ORDER BY t.number`,
+        ).bind(artifactId, afterSeq),
+        env.DB.prepare(
+          `SELECT c.id AS commentId, c.thread_id AS threadId, c.body, c.label, c.via, c.via_name AS viaName, c.version, c.created_at AS createdAt
+             FROM comments c WHERE c.artifact_id = ? ORDER BY c.rowid`,
+        ).bind(artifactId),
+      ]);
+      const row = page!.results[0];
+      if (!row) return null;
+      const byThread = new Map<string, StoredComment[]>();
+      for (const c of comments!.results as unknown as Array<StoredComment & { threadId: string }>) {
+        const { threadId, ...comment } = c;
+        const list = byThread.get(threadId) ?? [];
+        list.push(comment);
+        byThread.set(threadId, list);
+      }
+      return {
+        version: row.version as number,
+        seq: newest!.results[0]!.seq as number,
+        threads: (threads!.results as unknown as Array<Omit<StoredCommentThread, "comments" | "resolved"> & { resolved: number }>).map((t) => ({
+          ...t,
+          resolved: t.resolved === 1,
+          comments: byThread.get(t.threadId) ?? [],
+        })),
+      };
+    },
+
+    async writeComment(w) {
+      return writeComment(env, w);
+    },
+
     async findAccountKey(fingerprint) {
       // A suspended account's keys are not found: refused on the next request, and found again once restored.
       return env.DB.prepare(
-        `SELECT k.id AS keyId, k.account_id AS accountId FROM account_keys k JOIN accounts c ON c.id = k.account_id
+        `SELECT k.id AS keyId, k.account_id AS accountId, k.name FROM account_keys k JOIN accounts c ON c.id = k.account_id
           WHERE k.fingerprint = ? AND k.revoked_at IS NULL AND c.suspended_at IS NULL`,
       )
         .bind(fingerprint)
-        .first<{ keyId: string; accountId: string }>();
+        .first<{ keyId: string; accountId: string; name: string }>();
     },
 
     async accountIsActive(accountId) {

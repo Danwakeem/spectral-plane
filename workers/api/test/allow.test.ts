@@ -258,6 +258,25 @@ describe("an Allow cannot be forged, replayed or made for another person", () =>
     const { access_token } = (await exchanged.json()) as { access_token: string };
     const unwrapped = await authorizationServer(baseEnv).getOAuthApi(baseEnv).unwrapToken(access_token);
     expect(unwrapped?.grant.props).toEqual({ clientName: "Stored" });
+    // T-0095 reads that name: a comment this agent leaves is labelled "via Stored" (the grant's props, through the real Allow).
+    const call = async (name: string, args: object) => {
+      const r = await worker.fetch(
+        new Request(`${APP}/mcp`, {
+          method: "POST",
+          headers: headers(access_token, { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }),
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+        }) as never,
+        baseEnv,
+      );
+      const text = await r.text();
+      const result = JSON.parse(text.startsWith("{") ? text : /^data: ([^\r\n]*)/m.exec(text)![1]!).result;
+      expect(result.isError, text).toBe(false);
+      return result.structuredContent ?? JSON.parse(result.content[0].text);
+    };
+    const made = await call("publish_artifact", { title: "t", html: "<!doctype html><html><head><title>t</title><meta name=\"description\" content=\"d\"><meta property=\"og:title\" content=\"t\"><meta property=\"og:description\" content=\"d\"></head><body><p>hi</p></body></html>" });
+    await call("add_comment", { artifactId: made.artifactId, version: 1, text: "from the allowed agent" });
+    const listed = await call("list_comments", { artifactId: made.artifactId });
+    expect(listed.threads[0].comments[0]).toMatchObject({ via: "oauth", viaName: "Stored" });
   });
 
   it("makes no grant for a suspended account", async () => {

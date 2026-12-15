@@ -18,6 +18,12 @@ export interface AgentPrincipal {
    * the house's pages, the ones with no owner that `e2e` did not make (R-0010 S7, T-0064).
    */
   house?: boolean;
+  /**
+   * A name for the credential, set by `authenticate` when it is known: a person's key's own name, or an allowed
+   * agent's name (the client's own claim, cut and cleaned here) or, for a grant without one, the host of its client.
+   * Text from outside: shown as text, never trusted, never a permission. Comments carry it as `via_name` (R-0016 §5.2).
+   */
+  name?: string;
 }
 
 /**
@@ -25,8 +31,11 @@ export interface AgentPrincipal {
  * The decision is made here, in `authenticate`: the adapter finds the grant and reads the account, nothing more.
  */
 export interface TokenLookup {
-  /** The account and client a valid, unexpired access token for this resource belongs to, or null. */
-  findGrant(token: string): Promise<{ accountId: string; clientId: string } | null>;
+  /**
+   * The account and client a valid, unexpired access token for this resource belongs to, or null. `name` is what the
+   * grant's `props` carried when it was made (the client's own claim, unchecked), if anything: never looked up per request.
+   */
+  findGrant(token: string): Promise<{ accountId: string; clientId: string; name?: unknown } | null>;
   /** The rule keys use: false for an account that is suspended or does not exist. */
   accountIsActive(accountId: string): Promise<boolean>;
 }
@@ -44,6 +53,31 @@ const FINGERPRINT_FORM = /^sha256:([0-9a-f]{64})$/;
 // A fingerprint pasted without its prefix must not become a working key, in whatever letter case a
 // tool printed it. Today's keys are 64 hex characters and stay valid through the old list only.
 const BARE_FINGERPRINT = /^[0-9a-fA-F]{64}$/;
+
+/** The longest name a credential gets. */
+export const CREDENTIAL_NAME_MAX = 100;
+// Control characters (C0, C1, DEL), bidi controls, and the separators that move the line.
+const NAME_REFUSED = new RegExp(`[\\p{Cc}${String.fromCharCode(0x202A)}-${String.fromCharCode(0x202E)}${String.fromCharCode(0x2066)}-${String.fromCharCode(0x2069)}${String.fromCharCode(0x2028)}${String.fromCharCode(0x2029)}]`, "gu");
+
+/** A stranger's name for a credential as text we can show: well formed, no control or bidi characters, 1 to 100 characters. */
+function cleanName(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const text = raw.toWellFormed().replace(NAME_REFUSED, " ").replace(/\s+/g, " ").trim();
+  return text === "" ? null : [...text].slice(0, CREDENTIAL_NAME_MAX).join("");
+}
+
+/**
+ * What an OAuth grant is called: the name its `props` carried when it was made, else the host of its client's id (a
+ * metadata document's address, so the client does not choose it freely), else nothing. The grant's own `metadata` is
+ * not in the token check, and the grants are never listed per request (T-0093 verification, correction 3).
+ */
+function grantName(name: unknown, clientId: string): string | null {
+  const given = cleanName(name);
+  if (given !== null) return given;
+  if (!URL.canParse(clientId)) return null;
+  const { protocol, host } = new URL(clientId);
+  return protocol === "https:" ? cleanName(host) : null;
+}
 
 function labelOf(name: string): string | null {
   const match = KEY_NAME.exec(name);
@@ -89,14 +123,15 @@ export async function authenticate(
   key: string | null,
   env: object,
   /** Looks a person's key up by fingerprint; asked last, once, and never cached. */
-  findAccountKey?: (fingerprint: string) => Promise<{ accountId: string } | null>,
+  findAccountKey?: (fingerprint: string) => Promise<{ accountId: string; name?: string } | null>,
   tokens?: TokenLookup,
 ): Promise<AgentPrincipal | null> {
   if (!key) return null;
   if (tokens && key.includes(":")) {
     const grant = await tokens.findGrant(key);
     if (!grant || !ACCOUNT_ID.test(grant.accountId) || !(await tokens.accountIsActive(grant.accountId))) return null;
-    return { label: `user:${grant.accountId}`, via: "oauth", account: grant.accountId };
+    const name = grantName(grant.name, grant.clientId);
+    return { label: `user:${grant.accountId}`, via: "oauth", account: grant.accountId, ...(name !== null && { name }) };
   }
   const hash = await sha256Hex(key);
   const bindings = env as Record<string, unknown>;
@@ -122,7 +157,9 @@ export async function authenticate(
 
   // A person's key, last: a revoked key is not found, so it is refused on the next request.
   const account = await findAccountKey?.(hash);
-  return account ? { label: `user:${account.accountId}`, via: "account-key", account: account.accountId } : null;
+  if (!account) return null;
+  const name = cleanName(account.name);
+  return { label: `user:${account.accountId}`, via: "account-key", account: account.accountId, ...(name !== null && { name }) };
 }
 
 function legacyList(keyHashes: unknown): Array<[string, unknown]> | null {

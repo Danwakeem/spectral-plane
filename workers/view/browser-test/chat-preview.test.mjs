@@ -256,7 +256,8 @@ for (const mode of ["proxy", "direct"]) {
       expect(font.length).toBeGreaterThan(5);
       expect(shown.sent().some((url) => url === `${viewOrigin}/_sdk/@speck/look@0.2.0/look.css`)).toBe(true);
       const log = await shown.log();
-      expect(log.toolCalls).toEqual(["preview_page"]);
+      // T-0095: the interface also asks list_comments once a page is drawn (comments are off in this file's flag stand-in, so it is refused and the panel hides).
+      expect(log.toolCalls).toEqual(["preview_page", "list_comments"]);
       expect({ refused: log.refused, messages: log.messages, other: log.other }).toEqual({ refused: [], messages: [], other: [] });
       expect(log.sizes).toBeGreaterThan(0);
       // The tool result the model got holds none of it.
@@ -310,7 +311,7 @@ for (const mode of ["proxy", "direct"]) {
         // The host: it saw the interface's own call, and nothing a page sent, to the interface, its parent or the top.
         const log = await shown.log();
         expect({ calls: log.toolCalls, refused: log.refused, messages: log.messages, other: log.other }).toEqual({
-          calls: ["preview_page"],
+          calls: ["preview_page", "list_comments"],
           refused: [],
           messages: [],
           other: [],
@@ -363,7 +364,7 @@ for (const mode of ["proxy", "direct"]) {
       const log = await shown.log();
       expect(log.refused).toEqual(["revise_artifact", "take_down_artifact", "create_account_key", "publish_artifact"]);
       // The first call is the interface's own; the last is the one this test made as the breached interface; nothing else got through.
-      expect(log.toolCalls).toEqual(["preview_page", "preview_page"]);
+      expect(log.toolCalls).toEqual(["preview_page", "list_comments", "preview_page"]);
       const after = await (await api(on, `/v1/artifacts/${artifactId}`, undefined, "GET")).json();
       expect({ version: after.version, live: after.link.revokedAt === null }).toEqual({ version: 1, live: true });
       await shown.page.close();

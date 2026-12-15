@@ -2,6 +2,7 @@
 // No transport types here; HTTP and MCP are adapters.
 export { authenticate, same, type AgentPrincipal, type KeyPath, type TokenLookup } from "./auth";
 export {
+  addComment,
   addImage,
   addPreviewImage,
   createAccount,
@@ -41,15 +42,18 @@ export {
   MY_PAGES_PER_PAGE,
   SESSION_SECONDS,
   ACCOUNT_LIMITS,
+  COMMENT_LIMITS,
   MAX_ACCOUNT_KEYS,
   getArtifact,
   listArtifacts,
+  listComments,
   publishArtifact,
   previewArtifact,
   putBackArtifact,
   readArtifact,
   readState,
   reviseArtifact,
+  setCommentResolved,
   setState,
   showArtifact,
   takeDownArtifact,
@@ -75,9 +79,10 @@ export {
   MAX_TITLE_CODE_POINTS,
 } from "./capabilities";
 export type * from "./capabilities";
+export { MAX_ANCHOR_BYTES, MAX_COMMENT_BYTES, MAX_COMMENT_CHARS } from "./comment-anchor";
 export { SDK_VERSIONS } from "./sdk";
 export { imageAddress, IMAGE_FETCH_TIMEOUT_MS, MAX_IMAGE_ADDRESS_LENGTH, MAX_IMAGE_REDIRECTS } from "./image-address";
-export { LOOK_LINK, LOOK_PATH, LOOK_VERSIONS, LOOK_WORDS, LOOK_WORDS_FETCH } from "./look";
+export { ID_WORDS, LOOK_LINK, LOOK_PATH, LOOK_VERSIONS, LOOK_WORDS, LOOK_WORDS_FETCH, REVISE_ID_WORDS } from "./look";
 export { SHARE_METADATA_EXAMPLE } from "./share-metadata";
 export { STATE_PAGE_EXAMPLE } from "./state-example";
 export { sha256Hex, newLinkId, uuidv7 } from "./ids";
