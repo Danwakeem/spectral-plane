@@ -2,7 +2,7 @@
 task: T-0087
 reviewer: reviewer
 model: claude-opus-5-5
-reviewed_head: e6434c99f3e60742fc5a031b480d77376f8620ef
+reviewed_head: 3e46ffd20420ee0e222c93905175296195c7aa5f
 verdict: pass-with-notes
 ---
 
@@ -91,6 +91,23 @@ None for the design document as a verdict. The two findings below would block th
 - Cite the v2.5.0 release from its release page rather than a third-party commit.
 - The 1 MiB smoke step on production should reuse or clean up its page, so the smoke does not grow storage.
 
+## Re-check at 3e46ffd (the executive's deploy-guard fix)
+
+This section covers `git diff e6434c9..HEAD`. The design findings above apply unchanged.
+
+- **What the commit changes:** it deletes `prototype/wrangler.jsonc`. `run.mjs` now writes the same settings, as plain JSON, to `$TMPDIR/spectral-plane/T-0087/prototype-worker.json` and passes that file with `--config` to `wrangler dev --local`. The commit also touches `contract.md` (status) and `verification.md`; no other file changes.
+- **The fix is honest, not a way round the guard.** `scripts/deploy-guard` exists to check configs that are committed and deployable. The deploy workflow deploys only `workers/api/wrangler.jsonc` and `workers/view/wrangler.jsonc`, each by `--config`.
+  - The refusal "only workers/view may serve static assets" was not caused by assets. The prototype config has no `assets` key, so the message is a false positive: most likely `jq` could not parse the JSONC comments (the source shows `jq ... || fail`; I did not run that `jq` call on the old file).
+  - The config is now written at run time, outside the repository, with no account, route or binding, and wrangler is started with `--local`. Nothing that could be deployed is committed.
+  - `run.mjs` is still scanned by the guard's script checks.
+  - `scripts/deploy-guard` gives exit 0: "deploy-guard: ok (2 wrangler config(s))".
+- **Prototype runs:** four runs under load (load average 12.8) gave 51, 51, 51 and 50 passing checks.
+  - The one failure was `[direct] clicking a part of the page selects it in the view`.
+  - The cause is in the runner and does not depend on this commit. `run.mjs:174-175` clicks `#intro`, then reads `#picked` at once, with no wait. The pick arrives by an asynchronous `postMessage` from the page's frame to the view, so under load the read can see the earlier forged pick.
+  - In the same failing run, the next check passed: the `ui/message` quoted "Tomatoes go in the sunny bed in May.". So the selection worked; the check only read it too early.
+  - This undermines nothing in R-0015.
+  - The fix, for the build's browser test: `await view.locator("#picked").filter({ hasText: "Tomatoes" }).waitFor()` before the check.
+
 ## Corrections the build contracts must carry
 
 1. **Task 1, composition:** the interface builds the frame document as `<!DOCTYPE html><base href="…"><meta http-equiv="Content-Security-Policy" content="…">` (and `<meta name="referrer" content="no-referrer">`) prepended at byte 0, before the page's HTML, never inserted after a regex match. Acceptance adds hostile pages with `<!--<head>-->`, a `<script>` before `<head>`, `<header>` without `<head>`, and a `<base>` of their own. Each must leave the `/a/` image blocked and `document.baseURI` equal to ours.
@@ -101,3 +118,4 @@ None for the design document as a verdict. The two findings below would block th
    - the only defences that do not depend on the host are the page's opaque origin (`"null"`) and the narrow app visibility above;
    - P3 (b), a preview with no scripts, is the fallback if a founder check shows a breach.
 5. The founder checks for Claude and ChatGPT gain one step: publish a made-up page whose script posts `tools/call` and `ui/message` to `parent`, `parent.parent` and `top`. Pass means that no permission prompt appears and nothing appears in the chat or the page's version history.
+6. Task 1's browser test waits for the pick to arrive (a locator `waitFor`) before checking the selection. It must not read `#picked` straight after the click (the race in `run.mjs:175`).
