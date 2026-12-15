@@ -5,12 +5,12 @@
 // (spec 2026-01-26: a host MUST refuse the others). Every request the interface makes is written to window.hostLog.
 import { AppBridge, PostMessageTransport } from "@modelcontextprotocol/ext-apps/app-bridge";
 
-window.hostLog = { toolCalls: [], refused: [], messages: [], other: [], sizes: 0, initialized: false };
+window.hostLog = { toolCalls: [], refused: [], messages: [], other: [], sizes: 0, sizeList: [], initialized: false };
 
 // mode "proxy": a web host as the spec describes it (Claude's shape): a sandbox proxy on another origin, and the
 //   interface inside it. mode "direct": OpenCode desktop's shape: the interface in a srcdoc frame with
 //   sandbox="allow-scripts allow-forms" (an opaque origin) and the host's policy as a <meta> put before it.
-window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, appTools, theme }) => {
+window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, appTools, theme, containerDimensions }) => {
   const proxy = document.createElement("iframe");
   proxy.id = "proxy";
   proxy.style.cssText = "width:100%;height:760px";
@@ -21,7 +21,7 @@ window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, app
     { name: "t-0092-test-host", version: "0.0.0" },
     { serverTools: {}, message: { text: {} }, openLinks: {}, sandbox: { csp } },
     // T-0097: a chat app says its theme in the host context; with none given the interface follows the system's.
-    theme ? { hostContext: { theme } } : undefined,
+    theme || containerDimensions ? { hostContext: { ...(theme ? { theme } : {}), ...(containerDimensions ? { containerDimensions } : {}) } } : undefined,
   );
   bridge.oncalltool = async (params) => {
     if (!appTools.includes(params.name)) {
@@ -40,7 +40,7 @@ window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, app
   bridge.onupdatemodelcontext = async (params) => { window.hostLog.other.push(["ui/update-model-context", params]); return {}; };
   bridge.onrequestdisplaymode = async (params) => { window.hostLog.other.push(["ui/request-display-mode", params]); return { mode: "inline" }; };
   bridge.onreadresource = async (params) => { window.hostLog.other.push(["resources/read", params]); throw new Error("not offered"); };
-  bridge.onsizechange = () => { window.hostLog.sizes += 1; };
+  bridge.onsizechange = (params) => { window.hostLog.sizes += 1; window.hostLog.sizeList.push(params); };
   bridge.onsandboxready = () => bridge.sendSandboxResourceReady({ html, csp, sandbox: "allow-scripts allow-same-origin allow-forms" });
   bridge.oninitialized = () => {
     bridge.sendToolInput({ arguments: {} });

@@ -104,7 +104,7 @@
   .badge { display: inline-flex; align-items: center; padding: 0.125rem 0.625rem; border: 1px solid transparent; border-radius: 9999px; background: var(--secondary); color: var(--secondary-foreground); font-size: 0.75rem; line-height: 1rem; font-weight: 600; white-space: nowrap; }
   .badge.outline { background: transparent; color: var(--foreground); border-color: var(--input); }
   .badge:empty { display: none; }
-  #frame { display: block; width: 100%; height: 480px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: #fff; }
+  #frame { display: block; width: 100%; height: var(--frame-height, 640px); border: 1px solid var(--border); border-radius: var(--radius-lg); background: #fff; }
   #frame[hidden] { display: none; }
 
   /* Messages: an alert, with its icon, for what the interface says about what just happened. */
@@ -230,7 +230,23 @@ window.addEventListener("message", (event) => {
 function applyHost(context) {
   const theme = context && typeof context === "object" ? context.theme : undefined;
   if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+  // T-0103: the room the chat app says it has (containerDimensions: a fixed height, or a maximum height) sets the page frame's height.
+  // It reads only that field, and never our own reported height, so the two cannot chase each other.
+  const room = context && typeof context === "object" ? hostRoom(context.containerDimensions) : null;
+  if (room !== null) document.documentElement.style.setProperty("--frame-height", frameHeight(room) + "px");
+  else if (context && typeof context === "object" && "containerDimensions" in context) document.documentElement.style.removeProperty("--frame-height");
 }
+// The height the host states, fixed or at most; a number it gave, or null.
+function hostRoom(dimensions) {
+  if (!dimensions || typeof dimensions !== "object") return null;
+  const value = typeof dimensions.height === "number" ? dimensions.height : dimensions.maxHeight;
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+// The frame gets what is left of the host's room after the title row and the comment bar (CHROME_ROOM), and never less than
+// MIN_FRAME. With no stated room the stylesheet's default (640px) stands.
+const CHROME_ROOM = 160;
+const MIN_FRAME = 320;
+function frameHeight(room) { return Math.max(MIN_FRAME, Math.floor(room - CHROME_ROOM)); }
 
 // The few interface icons we draw: Lucide's, the shapes copied unchanged from workers/api/src/icons.ts (a test checks it). They are
 // parsed from these constants, never from text of a person or an agent, and sit beside words.
@@ -1249,10 +1265,13 @@ $("save").addEventListener("click", async () => {
 
 $("reload").addEventListener("click", () => { if (artifactId !== null) load(); });
 
-new ResizeObserver(() => notify("ui/notifications/size-changed", {
-  width: document.documentElement.scrollWidth,
-  height: document.documentElement.scrollHeight,
-})).observe(document.body);
+// T-0103: the height of the interface's own content (the body's border box and its margins), not the document's scroll height, which
+// is never less than the window the chat app gave us and so never shrinks. Sent when it changes, in either direction.
+new ResizeObserver(() => {
+  const style = getComputedStyle(document.body);
+  const height = Math.ceil(document.body.getBoundingClientRect().height + parseFloat(style.marginTop) + parseFloat(style.marginBottom));
+  notify("ui/notifications/size-changed", { width: document.documentElement.scrollWidth, height });
+}).observe(document.body, { box: "border-box" });
 
 (async () => {
   const started = await rpc("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "speck-page-preview", version: "1.0.0" }, appCapabilities: {} });
