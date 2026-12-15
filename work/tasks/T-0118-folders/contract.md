@@ -1,7 +1,7 @@
 ---
 id: T-0118
 title: Folders on the Pages screen, with drag and drop and bulk move
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
