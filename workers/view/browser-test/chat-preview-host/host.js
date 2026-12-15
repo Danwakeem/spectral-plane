@@ -10,7 +10,7 @@ window.hostLog = { toolCalls: [], refused: [], messages: [], other: [], sizes: 0
 // mode "proxy": a web host as the spec describes it (Claude's shape): a sandbox proxy on another origin, and the
 //   interface inside it. mode "direct": OpenCode desktop's shape: the interface in a srcdoc frame with
 //   sandbox="allow-scripts allow-forms" (an opaque origin) and the host's policy as a <meta> put before it.
-window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, appTools, theme, containerDimensions }) => {
+window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, appTools, theme, containerDimensions, echo }) => {
   const proxy = document.createElement("iframe");
   proxy.id = "proxy";
   proxy.style.cssText = "width:100%;height:760px";
@@ -40,7 +40,16 @@ window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, app
   bridge.onupdatemodelcontext = async (params) => { window.hostLog.other.push(["ui/update-model-context", params]); return {}; };
   bridge.onrequestdisplaymode = async (params) => { window.hostLog.other.push(["ui/request-display-mode", params]); return { mode: "inline" }; };
   bridge.onreadresource = async (params) => { window.hostLog.other.push(["resources/read", params]); throw new Error("not offered"); };
-  bridge.onsizechange = (params) => { window.hostLog.sizes += 1; window.hostLog.sizeList.push(params); };
+  bridge.onsizechange = (params) => {
+    window.hostLog.sizes += 1;
+    window.hostLog.sizeList.push(params);
+    // T-0103: an echoing host sets its window to the height the view reported and states that height back as its container's size,
+    // as containerDimensions.height (echo "height") or containerDimensions.maxHeight (echo "maxHeight").
+    if (echo && typeof params.height === "number") {
+      proxy.style.height = params.height + "px";
+      bridge.sendHostContextChange({ containerDimensions: { [echo]: params.height } });
+    }
+  };
   bridge.onsandboxready = () => bridge.sendSandboxResourceReady({ html, csp, sandbox: "allow-scripts allow-same-origin allow-forms" });
   bridge.oninitialized = () => {
     bridge.sendToolInput({ arguments: {} });

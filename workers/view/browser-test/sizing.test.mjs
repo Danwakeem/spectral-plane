@@ -110,7 +110,7 @@ async function publish(workers, title, html) {
 }
 const stored = async (artifactId, include = "all") => (await (await api(on, `/v1/artifacts/${artifactId}/comments?include=${include}`, undefined, "GET")).json()).threads;
 
-async function draw(mode, workers, artifactId, { theme, viewport, colorScheme, containerDimensions } = {}) {
+async function draw(mode, workers, artifactId, { theme, viewport, colorScheme, containerDimensions, echo } = {}) {
   const { tools } = await mcp(workers, "tools/list", {});
   const appTools = tools.filter((t) => (t._meta?.ui?.visibility ?? ["model", "app"]).includes("app")).map((t) => t.name);
   const toolResult = await mcp(workers, "tools/call", { name: "show_page", arguments: { artifactId } });
@@ -130,6 +130,7 @@ async function draw(mode, workers, artifactId, { theme, viewport, colorScheme, c
     appTools,
     theme,
     containerDimensions,
+    echo,
   });
   const view = mode === "direct" ? page.frameLocator("#proxy") : page.frameLocator("#proxy").frameLocator("#view");
   return { page, view, pageFrame: view.frameLocator("#frame"), log: () => page.evaluate(() => structuredClone(window.hostLog)) };
@@ -192,12 +193,13 @@ for (const mode of ["proxy", "direct"]) {
       await shown.page.close();
     });
 
-    it("takes the host's stated room for the page frame within bounds, and a taller default without it", async () => {
+    it("takes the host's stated room for the page frame, never above 640, never below 320, and 640 without it", async () => {
       const artifactId = await publish(on, "frame", PAGE);
+      // [stated, expected frame]; null: the frame is what is left of the room after the view's own measured chrome.
       const cases = [
         [undefined, 640],
-        [{ height: 900 }, 740],
-        [{ maxHeight: 700 }, 540],
+        [{ height: 900 }, 640],
+        [{ maxHeight: 700 }, null],
         [{ maxHeight: 400 }, 320],
         [{ maxHeight: 0 }, 640],
         [{ maxHeight: "tall" }, 640],
@@ -206,11 +208,47 @@ for (const mode of ["proxy", "direct"]) {
         const shown = await draw(mode, on, artifactId, { viewport: { width: 390, height: 900 }, containerDimensions });
         await ready(shown);
         await shown.page.waitForFunction(() => window.hostLog.initialized);
-        expect(await frameHeight(shown), JSON.stringify(containerDimensions)).toBe(expected);
+        if (expected === null) {
+          // 700 less the chrome (about 200) is between the bounds, so the whole view is exactly as tall as the stated room.
+          const h = await settled(shown);
+          expect(Math.abs(h - containerDimensions.maxHeight), JSON.stringify(containerDimensions)).toBeLessThanOrEqual(1);
+          const frame = await frameHeight(shown);
+          expect(frame).toBeGreaterThan(320);
+          expect(frame).toBeLessThan(640);
+        } else expect(await frameHeight(shown), JSON.stringify(containerDimensions)).toBe(expected);
         if (containerDimensions === undefined || containerDimensions.height) await shown.page.screenshot({ path: here(`../../../work/tasks/T-0103-view-height/frame-${containerDimensions ? "host-900" : "default"}-${mode}.png`) });
         await shown.page.close();
       }
     });
+
+    for (const echo of ["height", "maxHeight"]) {
+      for (const threads of [0, 1]) {
+        it(`settles when the host echoes the reported height back as ${echo}, with ${threads} open thread(s)`, async () => {
+          const artifactId = await publish(on, `echo-${echo}-${threads}`, PAGE);
+          if (threads) await comment(artifactId, 1);
+          const shown = await draw(mode, on, artifactId, { viewport: { width: 390, height: 900 }, echo });
+          await ready(shown);
+          if (threads) await shown.view.locator(".thread").waitFor();
+          await settled(shown);
+          // Nudge the loop once more with a change of content, so that the host echoes at least twice after the load.
+          await shown.view.locator("#reload").click();
+          await shown.view.locator("#reload:not([disabled])").waitFor();
+          await settled(shown);
+          const reported = await sizes(shown);
+          const count = reported.length;
+          // Quiet: a frame that is stable and a host that has nothing new to echo. Draw one more frame's worth of layout, then compare.
+          await shown.page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          expect((await sizes(shown)).length).toBe(count);
+          const distinct = reported.filter((h, i) => i === 0 || h !== reported[i - 1]);
+          // Bounded rounds: after the load the reports are few and stop changing, and the last two are equal or the sequence ended.
+          expect(distinct.length, JSON.stringify(reported)).toBeLessThanOrEqual(4);
+          const frame = await frameHeight(shown);
+          expect(frame).toBeLessThanOrEqual(640);
+          expect(frame).toBeGreaterThanOrEqual(320);
+          await shown.page.close();
+        });
+      }
+    }
 
     it("sends a bounded number of notifications after one change, and a change of the host's room does not set up a loop", async () => {
       const artifactId = await publish(on, "storm", PAGE);
@@ -229,10 +267,10 @@ for (const mode of ["proxy", "direct"]) {
       expect((await sizes(shown)).length - count).toBeLessThanOrEqual(3);
       // The host says it has more room: the frame follows once, the view reports once or twice, and then it is quiet.
       count = (await sizes(shown)).length;
-      await shown.page.evaluate(() => window.bridge.sendHostContextChange({ containerDimensions: { maxHeight: 900 } }));
-      await shown.view.locator("#frame").evaluate((el) => new Promise((resolve) => { const done = () => (el.getBoundingClientRect().height === 740 ? resolve() : requestAnimationFrame(done)); done(); }));
+      await shown.page.evaluate(() => window.bridge.sendHostContextChange({ containerDimensions: { maxHeight: 2000 } }));
+      await shown.view.locator("#frame").evaluate((el) => new Promise((resolve) => { const done = () => (el.getBoundingClientRect().height === 640 ? resolve() : requestAnimationFrame(done)); done(); }));
       await settled(shown);
-      expect(await frameHeight(shown)).toBe(740);
+      expect(await frameHeight(shown)).toBe(640);
       // A request that round-trips through the host and back: whatever the page was going to say has been said.
       await shown.view.locator("#reload").click();
       await shown.view.locator("#reload:not([disabled])").waitFor();

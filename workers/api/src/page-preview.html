@@ -230,11 +230,12 @@ window.addEventListener("message", (event) => {
 function applyHost(context) {
   const theme = context && typeof context === "object" ? context.theme : undefined;
   if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
-  // T-0103: the room the chat app says it has (containerDimensions: a fixed height, or a maximum height) sets the page frame's height.
-  // It reads only that field, and never our own reported height, so the two cannot chase each other.
-  const room = context && typeof context === "object" ? hostRoom(context.containerDimensions) : null;
-  if (room !== null) document.documentElement.style.setProperty("--frame-height", frameHeight(room) + "px");
-  else if (context && typeof context === "object" && "containerDimensions" in context) document.documentElement.style.removeProperty("--frame-height");
+  // T-0103: the room the chat app says it has (containerDimensions: a fixed height, or a maximum height) can only make the page frame
+  // smaller than its default; see fitFrame.
+  if (context && typeof context === "object" && "containerDimensions" in context) {
+    hostRoomPx = hostRoom(context.containerDimensions);
+    fitFrame();
+  }
 }
 // The height the host states, fixed or at most; a number it gave, or null.
 function hostRoom(dimensions) {
@@ -242,11 +243,24 @@ function hostRoom(dimensions) {
   const value = typeof dimensions.height === "number" ? dimensions.height : dimensions.maxHeight;
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
 }
-// The frame gets what is left of the host's room after the title row and the comment bar (CHROME_ROOM), and never less than
-// MIN_FRAME. With no stated room the stylesheet's default (640px) stands.
-const CHROME_ROOM = 160;
+// The page frame is DEFAULT_FRAME (640px) and never taller. A stated room can only make it smaller: the room less the chrome, which is
+// the measured height of everything in the view other than the frame (the view's content height less the frame's own), and never
+// less than MIN_FRAME. The chrome does not depend on the frame, so for a fixed room the frame has one value; and a host that sets its
+// window to the height we report and states that back (room = chrome + frame) gets the frame it already has.
+const DEFAULT_FRAME = 640;
 const MIN_FRAME = 320;
-function frameHeight(room) { return Math.max(MIN_FRAME, Math.floor(room - CHROME_ROOM)); }
+let hostRoomPx = null;
+function contentHeight() {
+  const style = getComputedStyle(document.body);
+  return Math.ceil(document.body.getBoundingClientRect().height + parseFloat(style.marginTop) + parseFloat(style.marginBottom));
+}
+function fitFrame() {
+  const root = document.documentElement.style;
+  if (hostRoomPx === null) { root.removeProperty("--frame-height"); return; }
+  const chrome = contentHeight() - $("frame").getBoundingClientRect().height;
+  const frame = Math.min(DEFAULT_FRAME, Math.max(MIN_FRAME, Math.floor(hostRoomPx - chrome)));
+  if (root.getPropertyValue("--frame-height") !== frame + "px") root.setProperty("--frame-height", frame + "px");
+}
 
 // The few interface icons we draw: Lucide's, the shapes copied unchanged from workers/api/src/icons.ts (a test checks it). They are
 // parsed from these constants, never from text of a person or an agent, and sit beside words.
@@ -1267,10 +1281,14 @@ $("reload").addEventListener("click", () => { if (artifactId !== null) load(); }
 
 // T-0103: the height of the interface's own content (the body's border box and its margins), not the document's scroll height, which
 // is never less than the window the chat app gave us and so never shrinks. Sent when it changes, in either direction.
+let lastSent = "";
 new ResizeObserver(() => {
-  const style = getComputedStyle(document.body);
-  const height = Math.ceil(document.body.getBoundingClientRect().height + parseFloat(style.marginTop) + parseFloat(style.marginBottom));
-  notify("ui/notifications/size-changed", { width: document.documentElement.scrollWidth, height });
+  fitFrame();
+  const size = { width: document.documentElement.scrollWidth, height: contentHeight() };
+  const key = size.width + "x" + size.height;
+  if (key === lastSent) return; // only when the size changed since the last one sent
+  lastSent = key;
+  notify("ui/notifications/size-changed", size);
 }).observe(document.body, { box: "border-box" });
 
 (async () => {
