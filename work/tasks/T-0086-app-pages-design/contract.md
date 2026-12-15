@@ -1,7 +1,7 @@
 ---
 id: T-0086
 title: The pages of app.speck.page look designed, each page of yours is a card
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
