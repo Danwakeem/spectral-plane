@@ -21,6 +21,8 @@ let workersFetch;
 let workersChat;
 // With `spectral-comments` on, for the comment steps.
 let workersComments;
+// With `spectral-comments` and `spectral-profiles` on, for the profiles step.
+let workersProfiles;
 
 beforeAll(async () => {
   // The origins the deployed configs name: smoke requires links and the CSP to name them.
@@ -30,8 +32,9 @@ beforeAll(async () => {
   workersFetch = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => false, () => true), production: true });
   workersChat = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => false, () => false, () => true), production: true });
   workersComments = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => false, () => false, () => false, () => true), production: true });
+  workersProfiles = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => false, () => false, () => false, () => true, () => true), production: true });
 });
-afterAll(() => Promise.all([workers?.dispose(), workersOn?.dispose(), workersShrink?.dispose(), workersFetch?.dispose(), workersChat?.dispose(), workersComments?.dispose()]));
+afterAll(() => Promise.all([workers?.dispose(), workersOn?.dispose(), workersShrink?.dispose(), workersFetch?.dispose(), workersChat?.dispose(), workersComments?.dispose(), workersProfiles?.dispose()]));
 
 /** The far host the smoke fetches from, as the Workers' only network sees it: a small JPEG, or what a test makes of it. */
 const FAR_PICTURE = "https://www.gstatic.com/webp/gallery/1.jpg";
@@ -40,8 +43,8 @@ const farAnswer = (request) =>
     ? new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xdb, ...Array.from({ length: 40 }, (_, i) => i)]), { headers: { "Content-Type": "image/jpeg" } })
     : new Response("no network", { status: 599 });
 
-/** Stands in for PostHog: `revise(distinctId)` decides spectral-revise, `images` spectral-preview-images, `state` spectral-state, `wait` spectral-wait, `oauth` spectral-oauth-connectors, `shrink` spectral-image-shrink, `fetchByAddress` spectral-image-fetch, `chat` spectral-chat-preview, `comments` spectral-comments (all off unless given). */
-function posthog(seen = [], revise = () => true, images = () => true, state = () => true, wait = () => true, oauth = () => false, shrink = () => false, fetchByAddress = () => false, chat = () => false, comments = () => false, far = farAnswer) {
+/** Stands in for PostHog: `revise(distinctId)` decides spectral-revise, `images` spectral-preview-images, `state` spectral-state, `wait` spectral-wait, `oauth` spectral-oauth-connectors, `shrink` spectral-image-shrink, `fetchByAddress` spectral-image-fetch, `chat` spectral-chat-preview, `comments` spectral-comments, `profiles` spectral-profiles (all off unless given). */
+function posthog(seen = [], revise = () => true, images = () => true, state = () => true, wait = () => true, oauth = () => false, shrink = () => false, fetchByAddress = () => false, chat = () => false, comments = () => false, profiles = () => false, far = farAnswer) {
   return async (request) => {
     if (!request.url.startsWith("https://us.i.posthog.com/")) return far(request);
     const body = await request.json();
@@ -57,6 +60,7 @@ function posthog(seen = [], revise = () => true, images = () => true, state = ()
         "spectral-image-fetch": { enabled: fetchByAddress(body.distinct_id) },
         "spectral-chat-preview": { enabled: chat(body.distinct_id) },
         "spectral-comments": { enabled: comments(body.distinct_id) },
+        "spectral-profiles": { enabled: profiles(body.distinct_id) },
       },
       errorsWhileComputingFlags: false,
     });
@@ -143,8 +147,8 @@ async function proxy(target, mutate, answer = () => undefined) {
 }
 
 /** Runs smoke through proxies that alter API (`api`) and viewer (`view`) responses. */
-async function smokeAgainst({ api = () => {}, view = () => {}, answer, on = false, shrink = false, fetchOn = false, chatOn = false, commentsOn = false }, env = {}) {
-  const target = commentsOn ? workersComments : chatOn ? workersChat : fetchOn ? workersFetch : shrink ? workersShrink : on ? workersOn : workers;
+async function smokeAgainst({ api = () => {}, view = () => {}, answer, on = false, shrink = false, fetchOn = false, chatOn = false, commentsOn = false, profilesOn = false }, env = {}) {
+  const target = profilesOn ? workersProfiles : commentsOn ? workersComments : chatOn ? workersChat : fetchOn ? workersFetch : shrink ? workersShrink : on ? workersOn : workers;
   const proxies = { api: await proxy(target.urls.api, api, answer), view: await proxy(target.urls.view, view) };
   try {
     return await smoke({ api: proxies.api.url, view: proxies.view.url }, env);
@@ -998,5 +1002,49 @@ describe("scripts/smoke: comments on a page", () => {
     ],
   ])("fails on %s", async (_name, mutations, message) => {
     await expectFailure({ commentsOn: true, ...mutations }, message);
+  });
+});
+
+// Who wrote a comment (T-0100, R-0017): the profiles step against the real Workers with the flag on and off, and against a listing that
+// gives away more than the author's kind and name. The e2e key acts for no account, so no person's name is checked here.
+describe("scripts/smoke: profiles", () => {
+  const profiles = (output) => output.split("\n").filter((line) => line.startsWith("smoke: ") && /profiles/.test(line));
+
+  it.concurrent("says who wrote each entry, with the flag on", async () => {
+    const { code, output } = await smokeAgainst({ profilesOn: true }, { SMOKE_EXPECT_COMMENTS: "1", SMOKE_EXPECT_PROFILES: "1" });
+    expect(profiles(output)).toEqual([
+      "smoke: ok: profiles: author on every entry: an agent called e2e, for no one, nothing else",
+      "smoke: ok: profiles: author, the same over HTTP and MCP",
+    ]);
+    expect(output).toContain("smoke: PASS");
+    expect(code).toBe(0);
+  });
+
+  it.concurrent("says it did not check, and passes, with the flag off, and checks that nothing carries an author", async () => {
+    const { code, output } = await smokeAgainst({ commentsOn: true }, { SMOKE_EXPECT_COMMENTS: "1" });
+    expect(profiles(output)).toEqual(["smoke: ok: profiles: off: no entry has an author", "smoke: profiles: OFF, not checked"]);
+    expect(code).toBe(0);
+  });
+
+  it.concurrent("fails with the flag off when it is expected on", async () => {
+    const { code, output } = await smokeAgainst({ commentsOn: true }, { SMOKE_EXPECT_COMMENTS: "1", SMOKE_EXPECT_PROFILES: "1" });
+    expect(output).toContain("smoke: FAIL: profiles: profiles are off, and they are expected on");
+    expect(code).toBe(1);
+  });
+
+  it.concurrent.each([
+    [
+      "an author that also names who it is for",
+      // Both adapters are changed alike, so that only the profiles step can notice.
+      {
+        api: (r, q) =>
+          (/\/comments\?include=all$/.test(q.url) || q.url === "/mcp") &&
+          r.status === 200 &&
+          (r.body = r.body.replaceAll('"author":{"kind":"agent","name":"e2e"}', '"author":{"kind":"agent","name":"e2e","for":"Someone"}')),
+      },
+      "profiles: author on every entry: an agent called e2e, for no one, nothing else: unexpected response body",
+    ],
+  ])("fails on %s", async (_name, mutations, message) => {
+    await expectFailure({ profilesOn: true, ...mutations }, message);
   });
 });

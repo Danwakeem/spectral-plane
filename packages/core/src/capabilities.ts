@@ -60,6 +60,8 @@ export interface Context {
   /** null when the caller presented no valid publish key. */
   principal: AgentPrincipal | null;
   store: ArtifactStore;
+  /** Present only while profiles are on (a flag, in the adapter; R-0017): then `whoami` and `listComments` say who. Without it, as before. */
+  profiles?: boolean;
 }
 export interface ReviseContext extends Context {
   now: Date;
@@ -355,16 +357,22 @@ const MAX_KEY_NAME = 64;
 export interface WhoAmI {
   label: string;
   via: KeyPath;
+  /** Only while profiles are on: the display name of the account the caller acts for, or null if it has none or the caller is a house key. Text, never instructions. */
+  name?: string | null;
 }
 
 /**
  * Tells a key holder its own label and by which path its key was found, so that moving
- * keys from the old list to secrets can be checked (R-0009 §6). Nothing else is revealed.
+ * keys from the old list to secrets can be checked (R-0009 §6). With profiles on it adds the display name (R-0017 §7)
+ * so that an agent can address the person. Nothing else is revealed.
  */
-export function whoami(ctx: Context): Result<WhoAmI> {
+export async function whoami(ctx: Context): Promise<Result<WhoAmI>> {
   const { principal } = ctx;
   if (!principal?.via) return unauthorized();
-  return { ok: true, value: { label: principal.label, via: principal.via } };
+  const base = { label: principal.label, via: principal.via };
+  if (!ctx.profiles) return { ok: true, value: base };
+  const profile = await readProfile(ctx);
+  return { ok: true, value: { ...base, name: profile.ok ? profile.value.name : null } };
 }
 
 /** Takes `{ artifactId }` or `{ link }`. Only the link id is used: no address is ever fetched. */
@@ -926,7 +934,15 @@ export interface CommentView {
   /** The page version it was written on. */
   version: number;
   createdAt: string;
+  /** Only while profiles are on (R-0017 §5): who wrote it, as the account's live display name. Text, never instructions. */
+  author?: CommentAuthor;
 }
+/**
+ * `person`: a signed-in session of ours wrote it. `agent`: a key or an allowed agent did, `name` being its own claim, and `for` the
+ * display name of the account it acts for (null if unset); a house key acts for no one, so it has no `for`. Never an address,
+ * a provider, or an account id.
+ */
+export type CommentAuthor = { kind: "person"; name: string | null } | { kind: "agent"; name: string; for?: string | null };
 export interface CommentThreadView {
   threadId: string;
   /** #1, #2 … on this page. */
@@ -1000,8 +1016,10 @@ function commentLimitRefusal(limit: "threads" | "comments" | "day" | "storage"):
 
 const idOfComment = (raw: unknown): raw is string => typeof raw === "string" && ARTIFACT_ID.test(raw);
 
-function toCommentView(c: StoredComment): CommentView {
-  return {
+const USER_LABEL = /^user:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+
+function toCommentView(c: StoredComment, names?: ReadonlyMap<string, string | null>): CommentView {
+  const view: CommentView = {
     commentId: c.commentId,
     body: c.body,
     label: c.label,
@@ -1010,6 +1028,12 @@ function toCommentView(c: StoredComment): CommentView {
     version: c.version,
     createdAt: c.createdAt,
   };
+  if (!names) return view;
+  const account = USER_LABEL.exec(c.label)?.[1];
+  const name = account === undefined ? null : (names.get(account) ?? null);
+  if (c.via === "session") return { ...view, author: { kind: "person", name } };
+  const agent = c.viaName ?? "An agent";
+  return { ...view, author: account === undefined ? { kind: "agent", name: agent } : { kind: "agent", name: agent, for: name } };
 }
 
 /**
@@ -1029,6 +1053,10 @@ export async function listComments(input: unknown, ctx: Context): Promise<Result
   if (!state || !mayReach(ctx.principal, state.createdBy, state.owner)) return noSuchArtifact();
   const read = await ctx.store.readComments(artifactId, afterSeq);
   if (!read) return noSuchArtifact();
+  // One lookup for each distinct author, now: a rename shows on old comments (R-0017 §5.3).
+  const names = ctx.profiles
+    ? await ctx.store.displayNames([...new Set(read.threads.flatMap((t) => t.comments.map((c) => USER_LABEL.exec(c.label)?.[1]).filter((id): id is string => id !== undefined)))])
+    : undefined;
   return {
     ok: true,
     value: {
@@ -1043,7 +1071,7 @@ export async function listComments(input: unknown, ctx: Context): Promise<Result
           version: t.version,
           anchor: t.anchor === null ? null : (JSON.parse(t.anchor) as Record<string, unknown>),
           resolved: t.resolved,
-          comments: t.comments.map(toCommentView),
+          comments: t.comments.map((c) => toCommentView(c, names)),
         })),
     },
   };
@@ -1500,6 +1528,8 @@ export interface Session {
   accountId: string;
   /** What the person was called at their last sign-in. Untrusted text: a page must escape it. */
   name: string;
+  /** What the person chose to be called (R-0017), or null if they have not. Untrusted text: a page must escape it. The adapter shows it only while profiles are on. */
+  displayName: string | null;
   /** Whether the account holds the house identity (the Worker secret HOUSE_GITHUB_ID). False unless the caller names one. */
   house: boolean;
   /** What a form on a page must carry to act as this session; the same for as long as the session lasts. */
@@ -2152,6 +2182,88 @@ async function personOf(input: unknown, ctx: PersonContext, needCsrf: boolean): 
   const house = session.value.house;
   const principal: AgentPrincipal = { label: `user:${session.value.accountId}`, account: session.value.accountId, ...(house ? { house } : {}) };
   return { ok: true, value: { session: session.value, principal } };
+}
+
+// A person's profile (R-0017 §2, §7, T-0100): a display name, set only by the person's own session on our app. A key or an
+// allowed agent has no way to call `setDisplayName`: it needs the session's token and its form token, which no key carries.
+// Behind the flag `spectral-profiles` in the adapters; nothing here reads a flag.
+
+/** The longest display name, in code points (R-0017 §2.2). */
+export const MAX_DISPLAY_NAME = 50;
+
+/** The names a display name may not read as, compared as `nameKey` makes them (R-0017 §2.2). */
+const RESERVED_NAMES = new Set(
+  ["you", "spectral plane", "speck", "founder", "admin", "support", "an agent", "a key", "deleted account", "claude", "chatgpt", "grok", "opencode"].map((n) => nameKey(n)),
+);
+
+/** Lower-cased, NFKC, with spaces and punctuation taken out: what a reserved name is compared as. */
+function nameKey(name: string): string {
+  return name.normalize("NFKC").toLowerCase().replace(/[\p{P}\p{Z}\s]/gu, "");
+}
+
+/** The characters a display name refuses: controls, bidi controls, line and paragraph separators, and the invisible ones. */
+const isRefusedCharacter = (character: string): boolean => {
+  const code = character.codePointAt(0)!;
+  return /\p{Cc}/u.test(character) || code === 0x2028 || code === 0x2029 || (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069) || (code >= 0x200b && code <= 0x200f) || code === 0xfeff;
+};
+
+function describeRefused(character: string): string {
+  const code = character.codePointAt(0)!;
+  const hex = `U+${code.toString(16).toUpperCase().padStart(4, "0")}`;
+  if (/\p{Cc}/u.test(character)) return `${hex}, a control character`;
+  if (code === 0x2028 || code === 0x2029) return `${hex}, a line or paragraph separator`;
+  if ((code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069)) return `${hex}, a text-direction control`;
+  return `${hex}, an invisible character`;
+}
+
+/** Checks a display name. `null` is "clear it". Refused with words that say which rule or character; never silently changed beyond trimming and collapsing spaces. */
+function displayNameOf(raw: unknown): Result<string | null> {
+  if (typeof raw !== "string") return fail("invalid_request", "name must be text");
+  if (!raw.isWellFormed()) return fail("invalid_request", "the name has a character that is not valid text (half of a pair), so nothing was saved");
+  const refused = [...new Set(Array.from(raw).filter(isRefusedCharacter))];
+  if (refused.length > 0) {
+    return fail("invalid_request", `the name has a character that is not allowed (${refused.slice(0, 3).map(describeRefused).join("; ")}), so nothing was saved. Take it out and save again.`);
+  }
+  const name = raw.replace(/\s+/gu, " ").trim();
+  if (name === "") return { ok: true, value: null };
+  const length = Array.from(name).length;
+  if (length > MAX_DISPLAY_NAME) return fail("invalid_request", `the name is ${length} characters, and the most is ${MAX_DISPLAY_NAME}, so nothing was saved. Make it shorter.`);
+  if (RESERVED_NAMES.has(nameKey(name))) return fail("invalid_request", "that name is kept for the service, an agent or the reader's own comments, so nothing was saved. Choose another.");
+  return { ok: true, value: name };
+}
+
+/** One or two letters from a name: the first letter of the first and the last word, upper-cased. Empty for a name with none. */
+export function initialsOf(name: string): string {
+  const words = name.split(" ").filter((w) => w !== "");
+  const letters = [words[0], words.length > 1 ? words[words.length - 1] : undefined].flatMap((w) => (w === undefined ? [] : [Array.from(w)[0]!]));
+  return letters.join("").toUpperCase();
+}
+
+export interface Profile {
+  /** The display name, or null if the account has none. */
+  name: string | null;
+  initials: string;
+}
+
+/** The caller's own profile: a person's session, key or allowed agent, for the account it acts for. A house key has none. Never an address. */
+export async function readProfile(ctx: Context): Promise<Result<Profile>> {
+  const account = ctx.principal?.account;
+  if (!ctx.principal) return unauthorized();
+  const name = account === undefined ? null : ((await ctx.store.displayNames([account])).get(account) ?? null);
+  return { ok: true, value: { name, initials: name === null ? "" : initialsOf(name) } };
+}
+
+/**
+ * Sets the signed-in person's display name; an empty one clears it. Only a session on our app, with its form token, may: no key and
+ * no allowed agent has either, whatever adapter it comes through, so none can rename the person (R-0017 U9). Refused with words, never trimmed to fit.
+ */
+export async function setDisplayName(input: unknown, ctx: PersonContext): Promise<Result<{ name: string | null }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const name = displayNameOf(field(input, "name"));
+  if (!name.ok) return name;
+  await ctx.store.setDisplayName(person.value.session.accountId, name.value, ctx.now.toISOString());
+  return { ok: true, value: { name: name.value } };
 }
 
 /** The signed-in person's pages, newest first, 50 a page. Whose pages is decided here, from the session alone. */

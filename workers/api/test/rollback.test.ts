@@ -81,6 +81,7 @@ describe("migration 0002", () => {
       "0012_account_page.sql",
       "0013_comments.sql",
       "0014_ask_before_joining.sql",
+      "0015_profile_name.sql",
     ]);
     expect(after).toEqual([...before, { name: "title", notnull: 0, dflt_value: null }]);
   });
