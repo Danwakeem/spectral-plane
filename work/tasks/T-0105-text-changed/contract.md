@@ -1,7 +1,7 @@
 ---
 id: T-0105
 title: A comment stays on its part when only the part's text changed
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
