@@ -1,7 +1,7 @@
 ---
 id: T-0116
 title: Saving a comment in ChatGPT fails with "MCP Resource not found"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
