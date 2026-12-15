@@ -13,16 +13,19 @@ const path = (p) => fileURLToPath(new URL(p, import.meta.url));
 let workers;
 // The same Workers with OAuth for connectors switched on, for the steps that run only then.
 let workersOn;
+// With the Images binding (simulated by Miniflare with sharp) and `spectral-image-shrink` on, for the photo step.
+let workersShrink;
 
 beforeAll(async () => {
   // The origins the deployed configs name: smoke requires links and the CSP to name them.
   workers = await startWorkers({ outbound: posthog(), production: true });
   workersOn = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => true), production: true });
+  workersShrink = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => true), production: true, images: true });
 });
-afterAll(() => Promise.all([workers?.dispose(), workersOn?.dispose()]));
+afterAll(() => Promise.all([workers?.dispose(), workersOn?.dispose(), workersShrink?.dispose()]));
 
-/** Stands in for PostHog: `revise(distinctId)` decides spectral-revise, `images` spectral-preview-images, `state` spectral-state, `wait` spectral-wait, `oauth` spectral-oauth-connectors (off unless given). */
-function posthog(seen = [], revise = () => true, images = () => true, state = () => true, wait = () => true, oauth = () => false) {
+/** Stands in for PostHog: `revise(distinctId)` decides spectral-revise, `images` spectral-preview-images, `state` spectral-state, `wait` spectral-wait, `oauth` spectral-oauth-connectors, `shrink` spectral-image-shrink (both off unless given). */
+function posthog(seen = [], revise = () => true, images = () => true, state = () => true, wait = () => true, oauth = () => false, shrink = () => false) {
   return async (request) => {
     const body = await request.json();
     seen.push({ url: request.url, headers: [...request.headers.keys()].sort(), body });
@@ -33,6 +36,7 @@ function posthog(seen = [], revise = () => true, images = () => true, state = ()
         "spectral-state": { enabled: state(body.distinct_id) },
         "spectral-wait": { enabled: wait(body.distinct_id) },
         "spectral-oauth-connectors": { enabled: oauth(body.distinct_id) },
+        "spectral-image-shrink": { enabled: shrink(body.distinct_id) },
       },
       errorsWhileComputingFlags: false,
     });
@@ -77,7 +81,7 @@ function smoke(urls, env = {}) {
  * A request `answer` gives a reply to never reaches the Worker.
  */
 async function proxy(target, mutate, answer = () => undefined) {
-  const drop = ["host", "connection", "content-length", "transfer-encoding", "keep-alive"];
+  const drop = ["host", "connection", "content-length", "transfer-encoding", "keep-alive", "expect"];
   const keep = (entries) => Object.fromEntries(entries.filter(([name]) => !drop.includes(name)));
   const server = createServer(async (request, response) => {
     const chunks = [];
@@ -119,8 +123,8 @@ async function proxy(target, mutate, answer = () => undefined) {
 }
 
 /** Runs smoke through proxies that alter API (`api`) and viewer (`view`) responses. */
-async function smokeAgainst({ api = () => {}, view = () => {}, answer, on = false }, env = {}) {
-  const target = on ? workersOn : workers;
+async function smokeAgainst({ api = () => {}, view = () => {}, answer, on = false, shrink = false }, env = {}) {
+  const target = shrink ? workersShrink : on ? workersOn : workers;
   const proxies = { api: await proxy(target.urls.api, api, answer), view: await proxy(target.urls.view, view) };
   try {
     return await smoke({ api: proxies.api.url, view: proxies.view.url }, env);
@@ -594,5 +598,97 @@ describe("feature flags in workerd with real outbound fetch", () => {
       expect((await response.json()).error.message).toBe("updating pages is switched off right now");
       expect(Date.now() - started).toBeLessThan(2000);
     });
+  });
+});
+
+// Pictures made small (T-0085): the photo step, against the real Worker with the Images binding simulated, and
+// against responses that break each of its claims.
+describe("scripts/smoke: a photo made small", () => {
+  const FIXTURE = path("fixtures/photo-with-gps-4000x3000.jpg");
+  const photoStep = (output) => output.split("\n").filter((line) => line.startsWith("smoke: ") && /image: (made small|adding)/.test(line));
+
+  it.concurrent("passes when the picture comes back small and without GPS, and prints how long it took", async () => {
+    const { code, output } = await smokeAgainst({ shrink: true }, { SMOKE_EXPECT_IMAGE_SHRINK: "1" });
+    expect(output).toMatch(/smoke: ok: image: made small: 25\d{5} bytes with GPS in, \d+ bytes at 1600 x 1200 out, no GPS/);
+    expect(output).toMatch(/smoke: image: adding the 25\d{5}-byte photo took \d+\.\d+ s, not judged/);
+    expect(output).toContain("smoke: PASS");
+    expect(code).toBe(0);
+  });
+
+  it.concurrent("says it did not check, and passes, with the flag off", async () => {
+    const { code, output } = await smokeAgainst({});
+    expect(photoStep(output)[0]).toContain("smoke: image: made small: not checked");
+    expect(output).toContain("smoke: image: small photo: not checked");
+    expect(output).not.toContain("smoke: ok: image: made small");
+    expect(output).toContain("smoke: PASS");
+    expect(code).toBe(0);
+  });
+
+  it.concurrent("fails instead, when asked to expect it (a run after the flag is on) and nothing made the photo small", async () => {
+    const { code, output } = await smokeAgainst({}, { SMOKE_EXPECT_IMAGE_SHRINK: "1" });
+    expect(output).toContain("smoke: FAIL: image: made small: the photo was refused as too large");
+    expect(code).toBe(1);
+  });
+
+  // The photo's add answers 5xx (a CPU limit on the Free plan, say): reported, not judged, unless the flag is expected on.
+  const serverError = () => ({ api: ((seen) => (r, q) => q.url.endsWith("/images") && q.method === "POST" && ++seen === 2 && Object.assign(r, { status: 503, body: "{}" }))(0) });
+  it.concurrent("reports a 5xx to the photo's add as not judged, with the status, and passes", async () => {
+    const { code, output } = await smokeAgainst({ shrink: true, ...serverError() });
+    expect(output).toContain("smoke: image: made small: not judged (adding the");
+    expect(output).toContain("answered status 503)");
+    expect(output).toContain("smoke: image: small photo: not checked");
+    expect(output).toContain("smoke: PASS");
+    expect(code).toBe(0);
+  });
+  it.concurrent("fails on that 5xx when asked to expect the shrinking", async () => {
+    const { code, output } = await smokeAgainst({ shrink: true, ...serverError() }, { SMOKE_EXPECT_IMAGE_SHRINK: "1" });
+    expect(output).toContain("smoke: FAIL: image: made small: adding the photo: status 503");
+    expect(code).toBe(1);
+  });
+
+  // The small JPEG with GPS: the served bytes are changed to still hold it, as Images returning the source unchanged would.
+  const SMALL = path("fixtures/small-photo-with-gps-800x600.jpg");
+  const keepsGps = () => ({ view: ((seen) => async (r, q) => {
+    if (q.url.startsWith("/i/") && r.headers["content-type"] === "image/jpeg" && ++seen === 2) r.body = (await readFile(SMALL)).toString("latin1");
+  })(0) });
+  it.concurrent("says the small photo is clean when the served bytes hold no GPS values", async () => {
+    const { code, output } = await smokeAgainst({ shrink: true }, { SMOKE_EXPECT_IMAGE_SHRINK: "1" });
+    expect(output).toMatch(/smoke: ok: image: small photo: \d+ bytes served, no GPS/);
+    expect(code).toBe(0);
+  });
+  it.concurrent("warns, and passes, when a small JPEG comes back with its GPS values", async () => {
+    const { code, output } = await smokeAgainst({ shrink: true, ...keepsGps() });
+    expect(output).toContain("smoke: image: small photo: WARNING: the picture served STILL HOLDS the GPS values");
+    expect(code).toBe(0);
+  });
+  it.concurrent("fails on that when asked to expect the shrinking", async () => {
+    const { code, output } = await smokeAgainst({ shrink: true, ...keepsGps() }, { SMOKE_EXPECT_IMAGE_SHRINK: "1" });
+    expect(output).toContain("smoke: FAIL: image: small photo: FAILURE: the picture served still holds the GPS values");
+    expect(code).toBe(1);
+  });
+
+  // The Worker is real; one answer is changed, as a broken shrinker or viewer would give it. The viewer's picture
+  // answers are those of /i/, the one for the photo is the last (the step before it served the small fake PNGs).
+  const lastPicture = (change) => (r, q) => q.url.startsWith("/i/") && r.headers["content-type"] === "image/jpeg" && change(r);
+  const fixtureExif = async () => {
+    // The fixture's own EXIF segment, which holds the GPS data: its marker, length and body.
+    const fixture = await readFile(FIXTURE);
+    const at = fixture.indexOf(Buffer.from("Exif")) - 4;
+    return fixture.subarray(at, at + 2 + fixture.readUInt16BE(at + 2));
+  };
+  it.concurrent.each([
+    ["the photo as added, which is large", { view: lastPicture(async (r) => (r.body = (await readFile(FIXTURE)).toString("latin1"))) }, /smoke: FAIL: image: made small: the picture served is 4000 x 3000 pixels, over 1,600 a side/],
+    ["a picture over 500,000 bytes", { view: lastPicture((r) => (r.body += "\0".repeat(500_001))) }, /smoke: FAIL: image: made small: the picture served is \d+ bytes, over 500,000/],
+    ["a picture served as a PNG", { view: (r, q) => q.url.startsWith("/i/") && r.headers["content-type"] === "image/jpeg" && (r.headers["content-type"] = "image/png") }, /smoke: FAIL: image: view the photo: header content-type is missing or differs/],
+    ["a small picture that still holds the GPS data", { view: lastPicture(async (r) => {
+      const served = Buffer.from(r.body, "latin1");
+      r.body = Buffer.concat([served.subarray(0, 2), await fixtureExif(), served.subarray(2)]).toString("latin1");
+    }) }, /smoke: FAIL: image: made small: the picture served still holds GPS data/],
+    ["an answer to the photo that is neither a picture's address nor the refusal", { api: ((seen) => (r, q) => q.url.endsWith("/images") && q.method === "POST" && ++seen === 2 && Object.assign(r, { status: 200 }))(0) }, /smoke: FAIL: image: add a photo: status 200, want 201/],
+  ])("fails on %s", async (_name, changes, expected) => {
+    const { code, output } = await smokeAgainst({ shrink: true, ...changes });
+    expect(output).toMatch(expected);
+    expect(output).not.toContain("smoke: PASS");
+    expect(code).toBe(1);
   });
 });

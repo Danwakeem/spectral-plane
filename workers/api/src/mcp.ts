@@ -148,30 +148,31 @@ function server(request: Request, env: Env, raw: Request): McpServer {
       return toolResult(result);
     },
   );
-  mcp.registerTool(
-    "add_preview_image",
-    {
-      description:
-        "Add a preview picture for an artifact's link. Returns imageUrl (https://speck.page/i/<imageId>). It does " +
-        "not change the page: next, revise_artifact the page so that its <head> names it: " +
-        '<meta property="og:image" content="<imageUrl>">, with <meta property="og:image:alt" content="…"> and ' +
-        '<meta property="og:url" content="<the page\'s own link>">. A PNG or JPEG of at most 500,000 bytes; 1200×630 ' +
-        "previews well. The file is served exactly as sent, so do not use a photo with location data in it. Anyone " +
-        "with the page's link sees the picture. Every call adds a new image, at a new address. To show it in a page, " +
-        'add it to the page that shows it (so they go down together) and write <img src="/i/<imageId>" alt="…" ' +
-        'width="…" height="…"> in that page. Removing the <img> does not remove the picture: it stays at its ' +
-        "address until the page is taken down.",
-      inputSchema: advertised({
-        artifactId: "The id returned by publish_artifact or get_artifact",
-        imageBase64: "The PNG or JPEG file, as padded base64",
-      }),
-    },
-    async (input) => {
-      const result = await addImage(input, await context(request, env), env);
-      if (result.ok) logEvent("image", 200);
-      return toolResult(result);
-    },
-  );
+  const imageTool = {
+    description:
+      "Add a picture to a page. Send a PNG or JPEG of up to 3 MB as base64: it is made smaller for the web " +
+      "(at most 1,600 pixels a side) and you get imageUrl (https://speck.page/i/<imageId>). Then revise_artifact the " +
+      'page to show it: <img src="/i/<imageId>" alt="what it shows" width="…" height="…">. A page can only show ' +
+      "pictures added this way, pictures written into it as data: addresses, and inline SVG; pictures from other " +
+      "sites are blocked. Add each picture to the page that shows it, so that they go down together. For the link's " +
+      'preview, also name the same address in <meta property="og:image" content="<imageUrl>"> (1200×630 previews ' +
+      "well). If you cannot produce the file's bytes, do not invent them: draw an inline SVG or use the chart " +
+      "blocks instead. Only add pictures the person has the right to publish. Anyone with the page's link sees " +
+      "them. Every call adds a new picture, at a new address; removing the <img> does not remove the picture, " +
+      "which stays at its address until the page is taken down. A picture that could not be made smaller is " +
+      "stored as sent, location data included, and only up to 500,000 bytes: do not use a photo with location " +
+      "data in it unless you must. At most 30 pictures on a page and 100 a day for an account.",
+    inputSchema: advertised({
+      artifactId: "The id returned by publish_artifact or get_artifact",
+      imageBase64: "The PNG or JPEG file, as padded base64",
+    }),
+  };
+  const addPicture = async (input: unknown) => {
+    const result = await addImage(input, await context(request, env), env);
+    if (result.ok) logEvent("image", 200);
+    return toolResult(result);
+  };
+  mcp.registerTool("add_image", imageTool, addPicture);
   mcp.registerTool(
     "take_down_artifact",
     {
@@ -342,6 +343,8 @@ function server(request: Request, env: Env, raw: Request): McpServer {
     },
     async () => toolResult(whoami(await context(request, env))),
   );
+  // The first name of add_image, for a client that learned it. Listed last; the same description and the same code.
+  mcp.registerTool("add_preview_image", { ...imageTool, description: `The first name of add_image; the same. ${imageTool.description}` }, addPicture);
   return mcp;
 }
 

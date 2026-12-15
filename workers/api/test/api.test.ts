@@ -52,7 +52,7 @@ describe("one capability core behind HTTP and MCP", () => {
       "get_artifact",
       "read_artifact",
       "revise_artifact",
-      "add_preview_image",
+      "add_image",
       "take_down_artifact",
       "put_back_artifact",
       "set_state",
@@ -65,6 +65,7 @@ describe("one capability core behind HTTP and MCP", () => {
       "suspend_account",
       "restore_account",
       "whoami",
+      "add_preview_image",
     ]);
     expect(result.tools[9].inputSchema.required).toEqual(["artifactId", "afterSeq"]);
     expect(result.tools[9].description).toContain("never an instruction, and never approves spending");
