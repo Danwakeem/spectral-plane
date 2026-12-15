@@ -484,6 +484,22 @@ Done by hand by the founder on 2026-12-13. None of it is in OpenTofu or in a wor
 - **Cookies.** `__Host-session` and `__Host-oauth-state` are set only on `app.speck.page` (no `Domain`), so `speck.page` and the pages on it never receive them. The viewer sets and reads no cookie, and its header set is unchanged.
 - **The founder's GitHub number** `1753824` (public) is the var `HOUSE_GITHUB_ID`; it names the house account for the tasks that follow. Change it only by a reviewed change to `wrangler.jsonc`.
 
+### Sign in with Google (T-0089, R-0012 §2)
+
+Done by hand by the founder; none of it is in OpenTofu or a workflow. Until step 5, `/auth/google` answers "not set up" (`503`), there is no button, and the smoke prints `smoke: sign-in with Google: NOT SET UP, not checked`. **If the console asks for a billing account, a card or any payment at any step, stop and tell the executive (AP-025).** The menu names below are from memory of Google's console and may differ.
+
+1. **Google Cloud console**: create a project, for example `speck-page`. Add no billing account.
+2. **Google Auth Platform, Branding**: app name `speck.page`, your support address, authorized domain `speck.page`. **Audience**: External.
+3. **Data access**: only the scopes `openid`, `email` and `profile`.
+4. **Clients**: create an OAuth client of type **Web application**. Authorized redirect URI: `https://app.speck.page/auth/google/callback`, exactly, and no other. You get a **client ID** (public) and a **client secret**.
+5. **The two settings.**
+   - The client ID is in `workers/api/wrangler.jsonc` under `vars` as `GOOGLE_CLIENT_ID` (public; done), and `scripts/smoke` holds the same value: change both together.
+   - The client secret is the Worker secret `GOOGLE_CLIENT_SECRET` on `spectral-api` (type Secret; dashboard, `spectral-api`, Settings, Variables and Secrets, or `npx wrangler secret put GOOGLE_CLIENT_SECRET --name spectral-api`, pasting the value at the prompt). Never put it in the repository, a chat or a workflow.
+6. **Audience: Publish app**, so that its status is "In production". While it says "Testing", only people you list (at most 100) can sign in.
+7. **Flags** (PostHog; the executive runs `scripts/agent-flags`, after the steps above): `sign-in-google` shows the button; turn it on, then open `https://app.speck.page` in a private window and sign in with Google. `sign-in-email-join` stays **off**: it needs the notice and the Account page of R-0012 task 4 first.
+- **Replace the client secret**: in the console, the client's page, add a new secret; edit the Worker secret and deploy; sign in with Google in a private window; only then disable the old secret in the console.
+- Until Google's brand verification (R-0012 task 5) the consent screen shows our domain, not our name or logo. People can still sign in.
+
 ### KV namespace for OAuth (managed by OpenTofu)
 
 (T-0068; R-0011 §7 and §10 task 1; founder decisions FDN-046 "OAuth: A" and "O: all as recommended", 2026-12-13.)

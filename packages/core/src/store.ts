@@ -387,6 +387,13 @@ export interface ArtifactStore {
    * Sessions past their end are deleted on the way. Nothing but the pair finds an account.
    */
   signIn(person: {
+    /**
+     * An existing account the core has decided this identity joins (R-0012 A2 rule 3), if it is new. The store makes the
+     * placement only if the account still has that address, no identity of this provider, matching on, and is not the
+     * house account; otherwise the identity makes its own account. A suspended account is joined and then refused.
+     */
+    joinAccountId: string | null;
+    houseIdentity: { provider: string; subject: string } | null;
     accountId: string;
     provider: string;
     subject: string;
@@ -397,6 +404,17 @@ export interface ArtifactStore {
     at: string;
     expiresAt: string;
   }): Promise<{ accountId: string } | "suspended">;
+  /**
+   * For the joining rule: null if (`provider`, `subject`) already is an identity; else one entry for each account that
+   * has an identity with this `emailHash` (at most 3), saying whether one of those identities is `hosted`, whether the
+   * account already has an identity of `provider`, whether it holds `houseIdentity`, and whether it switched matching off.
+   */
+  joinCandidates(ask: {
+    provider: string;
+    subject: string;
+    emailHash: string;
+    houseIdentity: { provider: string; subject: string } | null;
+  }): Promise<Array<{ accountId: string; hosted: boolean; hasProvider: boolean; house: boolean; joinOff: boolean }> | null>;
   /**
    * The signed-in person: null if there is no such session, it has ended, its account is suspended or it holds
    * no identity. `house` says whether the account holds the identity `houseIdentity` names, if one is given.

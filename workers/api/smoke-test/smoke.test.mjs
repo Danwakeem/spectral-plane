@@ -231,6 +231,7 @@ describe("scripts/smoke", () => {
       "smoke: ok: app take-down without a session: refused, header set, no cookie",
       "smoke: ok: app keys without a session: redirected home; making a key refused, header set, no cookie",
       "smoke: ok: app sign-in: GitHub with our client id, callback and the user:email scope, a state in a __Host- cookie, no session",
+      "smoke: ok: app sign-in with Google: Google with our client id, our callback, the three scopes, a state in a __Host- cookie, no session",
       "smoke: ok: app oauth off: /mcp with none is refused as before",
       "smoke: ok: app oauth off: /mcp with x:y:z is refused as before",
       "smoke: oauth: OFF, the app answers as before; the sign-in steps are not checked",
@@ -288,6 +289,13 @@ describe("scripts/smoke", () => {
     ["a sign-in without the email scope", (r, q) => onApp(q) && q.url === "/auth/github" && (r.headers.location = r.headers.location.replace("&scope=user%3Aemail", "")), "app sign-in: the address GitHub is sent to is not ours"],
     ["a sign-in with an extra scope", (r, q) => onApp(q) && q.url === "/auth/github" && (r.headers.location = r.headers.location.replace("scope=user%3Aemail", "scope=user%3Aemail%20repo")), "app sign-in: the address GitHub is sent to is not ours"],
     ["a sign-in with another callback", (r, q) => onApp(q) && q.url === "/auth/github" && (r.headers.location = r.headers.location.replace("app.speck.page", "evil.example")), "app sign-in: the address GitHub is sent to is not ours"],
+    ["a Google sign-in for a client id that is not Google's shape", (r, q) => onApp(q) && q.url === "/auth/google" && (r.headers.location = r.headers.location.replace(/client_id=[^&]+/, "client_id=evil")), "app sign-in with Google: the address Google is sent to is not ours"],
+    ["a Google sign-in for another Google client id", (r, q) => onApp(q) && q.url === "/auth/google" && (r.headers.location = r.headers.location.replace(/client_id=[^&]+/, "client_id=123456-abc.apps.googleusercontent.com")), "app sign-in with Google: the address Google is sent to is not ours"],
+    ["a Google sign-in with another scope", (r, q) => onApp(q) && q.url === "/auth/google" && (r.headers.location = r.headers.location.replace("openid+email+profile", "openid+email+profile+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive")), "app sign-in with Google: the address Google is sent to is not ours"],
+    ["a Google sign-in with another callback", (r, q) => onApp(q) && q.url === "/auth/google" && (r.headers.location = r.headers.location.replace("app.speck.page", "evil.example")), "app sign-in with Google: the address Google is sent to is not ours"],
+    ["a Google sign-in that goes elsewhere", (r, q) => onApp(q) && q.url === "/auth/google" && (r.headers.location = r.headers.location.replace("accounts.google.com", "evil.example")), "app sign-in with Google: the address Google is sent to is not ours"],
+    ["a Google sign-in without a nonce", (r, q) => onApp(q) && q.url === "/auth/google" && (r.headers.location = r.headers.location.replace(/&nonce=[0-9a-f]+/, "")), "app sign-in with Google: the address Google is sent to is not ours"],
+    ["a Google sign-in whose state cookie is weaker", (r, q) => onApp(q) && q.url === "/auth/google" && (r.headers["set-cookie"] = String(r.headers["set-cookie"]).replace("; HttpOnly", "")), "app sign-in with Google: the one cookie is not the __Host- state cookie"],
     ["a sign-in that sets a session", (r, q) => onApp(q) && q.url === "/auth/github" && (r.headers["set-cookie"] = "__Host-session=" + "a".repeat(64) + "; Path=/"), "app sign-in: the one cookie is not the __Host- state cookie"],
     ["a sign-in whose state cookie is weaker", (r, q) => onApp(q) && q.url === "/auth/github" && (r.headers["set-cookie"] = String(r.headers["set-cookie"]).replace("; HttpOnly", "")), "app sign-in: the one cookie is not the __Host- state cookie"],
     ["a keyed lookup from a web page answered", (r, q) => q.headers.origin && (Object.assign(r, { status: 200 })), "HTTP lookup from a web page: status 200"],
@@ -521,6 +529,23 @@ describe("scripts/smoke with sign-in not set up", () => {
         expect(code).toBe(0);
       },
       { signIn: false },
+    );
+  });
+});
+
+describe("scripts/smoke with Google not set up", () => {
+  it.concurrent("says so, checks the rest of the app, and passes, when Google has no client id or secret", async () => {
+    await withWorker(
+      posthog(),
+      async (urls) => {
+        const { code, output } = await smoke(urls);
+        expect(output).toContain("smoke: sign-in with Google: NOT SET UP, not checked");
+        expect(output).not.toContain("smoke: ok: app sign-in with Google");
+        expect(output).toContain("smoke: ok: app sign-in: GitHub with our client id");
+        expect(output).toContain("smoke: PASS");
+        expect(code).toBe(0);
+      },
+      { google: false },
     );
   });
 });

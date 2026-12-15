@@ -33,6 +33,7 @@ export const github: SignInProvider = {
     location.searchParams.set("state", ask.state);
     return location;
   },
+  isCode: (value): value is string => looksLikeCode(value),
   person: githubPerson,
 };
 

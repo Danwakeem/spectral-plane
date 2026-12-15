@@ -1160,7 +1160,7 @@ export const restoreAccount = (input: unknown, ctx: ReviseContext) => setSuspend
 export const SESSION_SECONDS = 30 * 86_400;
 const SESSION_TOKEN = /^[0-9a-f]{64}$/;
 /** The ways to sign in the core knows. Another provider is one more entry here and one more module in the adapter. */
-const PROVIDERS = ["github"] as const;
+const PROVIDERS = ["github", "google"] as const;
 export type SignInProviderId = (typeof PROVIDERS)[number];
 /** A provider's own unchanging identifier for a person, as text: 1 to 255 printable ASCII characters. */
 const SUBJECT = /^[!-~]{1,255}$/;
@@ -1207,6 +1207,10 @@ async function emailHash(address: string, key: string): Promise<string> {
 export interface SignInContext extends ReviseContext {
   /** The Worker secret EMAIL_MATCH_KEY. Unset or empty: no hash is stored (and an earlier one is cleared). */
   emailMatchKey?: string | undefined;
+  /** Whether the flag `sign-in-email-join` is on (the adapter reads flags; the core never does). Absent: off. */
+  emailJoin?: boolean | undefined;
+  /** GitHub's number for the house account (HOUSE_GITHUB_ID): its account is never joined by address. */
+  houseGithubId?: string | undefined;
 }
 
 /**
@@ -1239,9 +1243,24 @@ export async function signIn(input: unknown, ctx: SignInContext): Promise<Result
       ? { hash: await emailHash(address, ctx.emailMatchKey), hosted }
       : null;
 
+  // R-0012 A2, rules 2 to 4. An identity that exists is signed in to its own account and never moved (rule 1, in the
+  // store). A new one is placed in an existing account only when every condition holds; otherwise it makes its own.
+  let joinAccountId: string | null = null;
+  const houseId = ctx.houseGithubId;
+  const house = houseId !== undefined && /^[1-9][0-9]{0,15}$/.test(houseId) ? { provider: "github", subject: houseId } : null;
+  if (match !== null && ctx.emailJoin === true) {
+    const found = await ctx.store.joinCandidates({ provider, subject, emailHash: match.hash, houseIdentity: house });
+    // Exactly one account has that address; it is not the house account; it has not switched matching off; it has no
+    // identity of this provider yet; and the provider runs the mailbox (the new identity's or the matching one's).
+    const only = found !== null && found.length === 1 ? found[0]! : null;
+    if (only && (match.hosted || only.hosted) && !only.hasProvider && !only.house && !only.joinOff) joinAccountId = only.accountId;
+  }
+
   const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
   const expires = new Date(ctx.now.getTime() + SESSION_SECONDS * 1000).toISOString();
   const outcome = await ctx.store.signIn({
+    joinAccountId,
+    houseIdentity: house,
     accountId: crypto.randomUUID(),
     provider,
     subject,

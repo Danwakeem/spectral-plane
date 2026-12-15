@@ -86,6 +86,8 @@ export async function startWorkers({
   production = false,
   /** False: the Worker has no GitHub client secret, so sign-in answers "not set up". */
   signIn = true,
+  /** False: the Worker has no Google client id or secret, so /auth/google answers "not set up". */
+  google = signIn,
   persist,
   migrate = true,
   viewPort = 0,
@@ -132,6 +134,7 @@ export async function startWorkers({
             GITHUB_CLIENT_ID: apiVars.GITHUB_CLIENT_ID,
             HOUSE_GITHUB_ID: apiVars.HOUSE_GITHUB_ID,
             ...(signIn && { GITHUB_CLIENT_SECRET: "smoke-test-client-secret" }),
+            ...(google && { GOOGLE_CLIENT_ID: apiVars.GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET: "smoke-test-google-secret" }),
             POSTHOG_PROJECT_TOKEN: "phc_test",
             CF_VERSION_METADATA: { id: VERSION, tag: "", timestamp: "2026-01-01T00:00:00.000Z" },
           },
