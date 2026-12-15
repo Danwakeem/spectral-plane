@@ -151,6 +151,23 @@ export interface ImageShrinker {
   shrink(bytes: Uint8Array, to: { format: ImageType; maxSide: number; quality: number }): Promise<Uint8Array>;
 }
 
+/** Why a picture could not be fetched by its address. Nothing of the far server's answer comes with it. */
+export type ImageFetchFailure = "refused" | "unreachable" | "too_large" | "too_slow";
+
+/**
+ * Fetches the bytes at an address, behind a port as the shrinker is (T-0088). The adapter holds no rule about which
+ * addresses are allowed: it asks `allowed` about the first address and about every redirect's target, resolved,
+ * before it follows it, and stops at the first refusal (`refused`). It sends a GET with nothing of the caller,
+ * reads at most `maxBytes` and follows at most `maxRedirects`, within `timeoutMs` for the whole fetch. It never
+ * rejects: every failure is one of the reasons. The bytes are not checked: they may be anything.
+ */
+export interface ImageFetcher {
+  fetch(
+    address: URL,
+    to: { maxBytes: number; maxRedirects: number; timeoutMs: number; allowed: (address: string) => URL | null },
+  ): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; reason: ImageFetchFailure }>;
+}
+
 export interface NewImage {
   /** Only the hash of the image id is stored: the id is what lets anyone read it. */
   idHash: string;
@@ -298,6 +315,12 @@ export interface ArtifactStore {
    * within the account's limits: it then names the limit reached and the file is removed again.
    */
   addImage(image: NewImage, guard?: WriteGuard): Promise<LimitName | null>;
+  /**
+   * Counts one fetch by address for account `owner`, if fewer than `max` were counted at or after `since`
+   * (the day's start): in the statement that writes, so two requests at once cannot both pass. False: not counted.
+   * A count is never taken back, whether or not the picture was stored. The address is not kept.
+   */
+  countImageFetch(count: { owner: string; at: string; since: string; max: number }): Promise<boolean>;
   /** The image's bytes and type, only while its artifact has a link that is not revoked. */
   readImage(idHash: string): Promise<{ contentType: string; bytes: Uint8Array } | null>;
   /**

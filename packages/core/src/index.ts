@@ -60,7 +60,8 @@ export {
 } from "./capabilities";
 export type * from "./capabilities";
 export { SDK_VERSIONS } from "./sdk";
-export { LOOK_LINK, LOOK_PATH, LOOK_VERSIONS, LOOK_WORDS } from "./look";
+export { imageAddress, IMAGE_FETCH_TIMEOUT_MS, MAX_IMAGE_ADDRESS_LENGTH, MAX_IMAGE_REDIRECTS } from "./image-address";
+export { LOOK_LINK, LOOK_PATH, LOOK_VERSIONS, LOOK_WORDS, LOOK_WORDS_FETCH } from "./look";
 export { SHARE_METADATA_EXAMPLE } from "./share-metadata";
 export { STATE_PAGE_EXAMPLE } from "./state-example";
 export { sha256Hex, newLinkId, uuidv7 } from "./ids";

@@ -68,6 +68,15 @@ Added to `spectral-api` as the Worker binding `IMAGES` (`"images": {"binding": "
 - **The deploy token** `spectral-prod-deploy` has no Images permission, and Cloudflare's pages do not say that the binding needs one (read: images/transform-images/bindings, which names no permission; the claim that none is needed is inferred). If the first deploy with the binding fails on a permission or on Images not being enabled, the smoke's rollback restores the previous version; the founder then enables Images (Free plan) or adds the permission the error names to the token in the dashboard, and records it here.
 - **Watch:** the smoke prints `smoke: image: made small: …` and how long a 2.5 MB upload took, not judged. After the flag is on, `SMOKE_EXPECT_IMAGE_SHRINK=1 scripts/smoke` fails if nothing made the photo small.
 
+### Pictures by address (T-0088, R-0014 §5)
+
+The API Worker fetches a picture from an address an agent gives (`add_image` with `imageUrl`). It creates no resource and needs no new binding or permission; the Worker already runs with `global_fetch_strictly_public` (kept by `scripts/deploy-guard`), and the one new table, `image_fetches`, comes with migration `0011` applied by `deploy.yml`.
+
+- **Behind a flag, off by default:** `spectral-image-fetch` (PostHog, managed with `bash scripts/agent-flags`). While it is off, `imageUrl` is refused with words that say fetching by address is not available, and base64 upload is unaffected. The executive turns it on, and only after reading the result of T-0088 on what Cloudflare does and does not say about a public name that resolves to a private address (it is inferred, not documented, that such a request goes nowhere).
+- **Limits that cost nothing:** 100 fetches a day for one account, at most 3,000,000 bytes read, 10 seconds, two redirects. The fetch uses the Worker's ordinary subrequests, within the Free plan's allowance.
+- **Turn it off:** set `spectral-image-fetch` to 0% (`bash scripts/agent-flags`). Nothing is fetched from the next flag lookup; the cache keeps an "on" answer for up to 30 seconds. Pictures already stored keep showing.
+- **Watch:** the smoke prints `smoke: image: by address: …`. After the flag is on, `SMOKE_EXPECT_IMAGE_FETCH=1 scripts/smoke` fails if the flag is off or the far side gives no picture.
+
 #### Erasing a page for good (founder only, by hand; R-0005 §6.4)
 
 Taking a page down hides it and can be undone; it deletes nothing. For content that must never come back:

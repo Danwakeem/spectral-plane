@@ -29,7 +29,7 @@ BS=$(printf '%b' '\0134') # one backslash, for the escape fixtures
 GATE="        if: steps.fresh.outputs.fresh == 'true'"
 ROLLBACK_IF="        if: failure() && steps.deploy_start.outputs.started == 'true'"
 # Raise or lower this with the cases: it fails a run that silently skips some.
-EXPECTED_CHECKS=540
+EXPECTED_CHECKS=542
 MAX_WORKERS=8
 
 passed=0
@@ -940,6 +940,15 @@ fixture
 mkdir -p experiments
 printf '%s\n%s\n' '{"name": "spectral-x"}' '{"name": "spectral-y"}' >experiments/wrangler.json
 rejects "another config with a second document" "experiments/wrangler.json: $ONE_OBJECT"
+
+# The API Worker keeps the flag that makes its fetch public (T-0088).
+STRICT_MISSING="$CONFIG: compatibility_flags must include \"global_fetch_strictly_public\""
+fixture
+jq '.compatibility_flags = []' "$ROOT/$CONFIG" >"$CONFIG"
+rejects "the API config without global_fetch_strictly_public" "$STRICT_MISSING"
+fixture
+jq 'del(.compatibility_flags)' "$ROOT/$CONFIG" >"$CONFIG"
+rejects "the API config with no compatibility flags" "$STRICT_MISSING"
 
 # The guard and the smoke each write the origin out; they must say the same.
 guard_origin=$(sed -n 's/^PRODUCTION_ORIGIN=//p' "$HERE/deploy-guard")

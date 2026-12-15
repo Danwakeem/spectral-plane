@@ -85,7 +85,7 @@ const WRITES = /200 publishes and updates in a day/;
 
 describe("the limits of S2", () => {
   it("are written in one place, as the task states them", () => {
-    expect(ACCOUNT_LIMITS).toEqual({ storageBytes: 100_000_000, pages: 200, writesPerDay: 200, liveKeys: 5, picturesPerPage: 30, picturesPerDay: 100 });
+    expect(ACCOUNT_LIMITS).toEqual({ storageBytes: 100_000_000, pages: 200, writesPerDay: 200, liveKeys: 5, picturesPerPage: 30, picturesPerDay: 100, fetchesPerDay: 100 });
   });
 
   it("refuse a publish at the page limit, with a message naming it, over HTTP and MCP, and store nothing", async () => {

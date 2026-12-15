@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>Page preview</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 0; padding: 8px; }
+  #frame { width: 100%; height: 360px; border: 1px solid #8884; border-radius: 6px; background: #fff; }
+  #bar, #note-row { display: flex; gap: 6px; align-items: center; margin: 6px 0; flex-wrap: wrap; }
+  #picked { font-style: italic; }
+  textarea { width: 100%; min-height: 3em; }
+</style>
+</head>
+<body>
+<div id="bar"><strong id="title">Loading…</strong> <span id="version"></span> <button id="reload" type="button">Reload</button></div>
+<iframe id="frame" title="The page" sandbox="allow-scripts"></iframe>
+<p id="status" role="status"></p>
+<p>Selected: <span id="picked">click a part of the page</span></p>
+<textarea id="note" placeholder="Your comment or the new text"></textarea>
+<div id="note-row">
+  <button id="send" type="button" disabled>Send comment to the chat</button>
+  <button id="edit" type="button" disabled>Replace the selected text and save</button>
+</div>
+<script>
+// T-0087 prototype interface (R-0015 section 9). Plain script, no framework, no build step.
+// A hand-written MCP Apps bridge: JSON-RPC 2.0 over postMessage with the host (spec 2026-01-26).
+// Rule 1: only window.parent (the host) speaks the protocol. Rule 2: the page's frame may send one
+// kind of message, a pick, which is shown as text and never acted on without the person's click.
+const $ = (id) => document.getElementById(id);
+const frame = $("frame");
+let nextId = 1;
+const pending = new Map();
+let current = null; // { artifactId, version, base, html, title }
+let picked = null;
+
+function send(message) { window.parent.postMessage(message, "*"); }
+function rpc(method, params) {
+  const id = nextId++;
+  send({ jsonrpc: "2.0", id, method, params });
+  return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+}
+function notify(method, params) { send({ jsonrpc: "2.0", method, params }); }
+async function callTool(name, args) {
+  const result = await rpc("tools/call", { name, arguments: args });
+  return { isError: Boolean(result.isError), body: result.structuredContent ?? JSON.parse(result.content?.[0]?.text ?? "{}") };
+}
+
+window.addEventListener("message", (event) => {
+  if (event.source === frame.contentWindow) {
+    // Data from the page. Untrusted: its own script can send this too (R-0015 section 6.1).
+    const pick = event.data && event.data.speckPick;
+    if (pick && typeof pick.text === "string") {
+      picked = pick.text.slice(0, 300);
+      $("picked").textContent = picked;
+      $("send").disabled = $("edit").disabled = false;
+    }
+    return;
+  }
+  if (event.source !== window.parent) return; // anything else, including the page writing to parent.parent's children
+  const msg = event.data;
+  if (!msg || msg.jsonrpc !== "2.0") return;
+  if (msg.id !== undefined && pending.has(msg.id) && !msg.method) {
+    const { resolve, reject } = pending.get(msg.id);
+    pending.delete(msg.id);
+    msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result);
+    return;
+  }
+  if (msg.method === "ui/notifications/tool-result") {
+    const body = msg.params.structuredContent;
+    if (body && body.artifactId) load(String(body.artifactId));
+  } else if (msg.method === "ui/resource-teardown" && msg.id !== undefined) {
+    send({ jsonrpc: "2.0", id: msg.id, result: {} });
+  }
+});
+
+// The page goes into a nested frame with sandbox="allow-scripts" only: an opaque origin, so it
+// cannot read this document, and the host ignores what it posts (it is not the view's window).
+// <base> makes the page's own /_sdk/ and /i/ addresses resolve against the viewer's origin.
+// The picker is three lines the page's script could imitate; that is accepted (section 6.1).
+const PICKER =
+  "<script>addEventListener('click',function(e){var t=e.target&&e.target.textContent||'';" +
+  "parent.postMessage({speckPick:{text:t.trim().slice(0,300)}},'*')},true)<\/script>";
+// First the <base> (allowed by the host's base-uri), then the viewer's own policy as a <meta>: from
+// there on the page is held to both policies, and base-uri 'none' stops a <base> of its own.
+const attr = (s) => String(s).replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`);
+function compose(html, base, policy) {
+  const head = `<base href="${attr(base)}"><meta http-equiv="Content-Security-Policy" content="${attr(policy)}">` + PICKER;
+  const at = html.search(/<head[^>]*>/i);
+  if (at < 0) return head + html;
+  const end = html.indexOf(">", at) + 1;
+  return html.slice(0, end) + head + html.slice(end);
+}
+
+async function load(artifactId) {
+  $("status").textContent = "Loading the page…";
+  const { isError, body } = await callTool("page_html", { artifactId });
+  if (isError) {
+    frame.removeAttribute("srcdoc");
+    frame.src = "about:blank";
+    $("status").textContent = body.error ? body.error.message : "The page could not be loaded.";
+    current = null;
+    return;
+  }
+  current = { ...body, title: (body.html.match(/<title>([^<]*)<\/title>/i) || [])[1] || "Untitled" };
+  $("title").textContent = current.title;
+  $("version").textContent = `version ${current.version}`;
+  frame.srcdoc = compose(current.html, current.base, current.policy);
+  $("status").textContent = "";
+}
+
+$("reload").addEventListener("click", () => current ? load(current.artifactId) : null);
+
+// Comment: goes to the chat for the agent to act on. The host may ask the person first.
+$("send").addEventListener("click", async () => {
+  if (!current || !picked) return;
+  const text = `Comment on my page "${current.title}" (artifactId ${current.artifactId}, version ${current.version}), ` +
+    `on the part that reads: "${picked}". My comment: ${$("note").value}`;
+  const result = await rpc("ui/message", { role: "user", content: [{ type: "text", text }] });
+  $("status").textContent = result && result.isError ? "The chat did not take the comment." : "Sent to the chat.";
+});
+
+// Edit in place: change the source html (never the live DOM, which the page's script may have
+// changed), then save with the version read. A concurrent save is a conflict, shown to the person.
+$("edit").addEventListener("click", async () => {
+  if (!current || !picked) return;
+  const doc = new DOMParser().parseFromString(current.html, "text/html");
+  const target = [...doc.body.querySelectorAll("*")].find((el) => el.children.length === 0 && el.textContent.trim() === picked);
+  if (!target) { $("status").textContent = "That text is not in the saved page; ask the agent instead."; return; }
+  target.textContent = $("note").value;
+  const html = "<!DOCTYPE html>\n" + doc.documentElement.outerHTML;
+  const { isError, body } = await callTool("revise_page", { artifactId: current.artifactId, baseVersion: current.version, html });
+  if (isError) { $("status").textContent = `Not saved: ${body.error.message}. Reload and try again.`; return; }
+  await load(current.artifactId);
+  $("status").textContent = `Saved as version ${body.version}.`;
+});
+
+new ResizeObserver(() => notify("ui/notifications/size-changed", { width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight }))
+  .observe(document.body);
+
+(async () => {
+  await rpc("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "speck-page-preview", version: "0.0.0" }, appCapabilities: {} });
+  notify("ui/notifications/initialized", {});
+})();
+</script>
+</body>
+</html>

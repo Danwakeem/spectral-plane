@@ -12,6 +12,8 @@
 # and SMOKE_LOCAL_VERSION (the API version /healthz must report).
 # SMOKE_LOCAL_IMAGE_BYTES (tests only) shrinks the largest-image step.
 # SMOKE_EXPECT_IMAGE_SHRINK=1: the photo step fails, instead of saying "not checked", if nothing made the photo small.
+# SMOKE_EXPECT_IMAGE_FETCH=1: the step that adds a picture by its address fails, instead of saying "not checked" or
+# "not judged", if fetching by address is off or the far side did not give the picture.
 set -u
 
 # Set while an update step is past its first attempt, so that a failure names it.
@@ -981,6 +983,50 @@ else
     fi
   fi
   echo "smoke: image: adding the $photo_bytes-byte photo took $photo_seconds s, not judged"
+
+  # --- a picture by its address (T-0088, R-0014 task 4) ---
+  # Behind its own flag. The picture is a sample file of Google's WebP gallery on www.gstatic.com: a host we do not own,
+  # public, served for years to anyone with any client and no sign-in, a small JPEG. If it moves or the far side is slow,
+  # that is not our failure: a failure to fetch it is reported, not judged, unless SMOKE_EXPECT_IMAGE_FETCH=1 (set it after
+  # the flag is on). What is always judged is that the refusals hold, once the flag is on. The address is not printed.
+  by_address_url=https://www.gstatic.com/webp/gallery/1.jpg
+  jq -n --arg url "$by_address_url" '{imageUrl: $url}' >"$tmp/by-address-request" || die "image: by address: cannot build the request"
+  # not_judged WHY: the step did not show the picture; fails only when the flag is expected on.
+  not_judged() {
+    [ "${SMOKE_EXPECT_IMAGE_FETCH-}" != 1 ] || die "image: by address: $1"
+    echo "smoke: image: by address: not judged ($1)"
+  }
+  fetch "image: by address: add" "$api" "/v1/artifacts/$mcp_id/images" -H "@$tmp/auth" "${json[@]}" -X POST --data-binary "@$tmp/by-address-request"
+  by_address_on=yes
+  if [ "$status" = 400 ] && jq -e '.error.message | contains("not available")' "$tmp/body" >/dev/null 2>&1; then
+    by_address_on=no
+    [ "${SMOKE_EXPECT_IMAGE_FETCH-}" != 1 ] || die "image: by address: fetching by address is off, and it is expected on"
+    echo "smoke: image: by address: not checked (fetching by address is off)"
+  elif [ "$status" = 201 ]; then
+    one "image: by address: add" 'keys == ["imageUrl"] and (.imageUrl | type == "string")'
+    image_path "$(jq -r .imageUrl "$tmp/body")" || die "image: by address: the address is not an image on the deployed viewer"
+    view_request "image: by address: view" "$path"
+    want "image: by address: view" 200
+    view_headers "image: by address: view"
+    { header_matches 'content-type: image/jpeg' || header_matches 'content-type: image/png'; } || die "image: by address: view: the type is not image/png or image/jpeg"
+    [ "$(wc -c <"$tmp/body" | tr -d ' ')" -gt 0 ] || die "image: by address: view: no bytes"
+    echo "smoke: ok: image: by address: fetched from a host we do not own, stored, and served with the header set"
+  elif [ "$status" = none ] || [[ $status == 5?? ]]; then
+    not_judged "adding it answered status $status"
+  else
+    not_judged "adding it answered status $status: the far side did not give a picture"
+  fi
+  if [ "$by_address_on" = yes ]; then
+    # With the flag on, these are always refused before anything is fetched: an IP number, and http.
+    for refused_address in https://127.0.0.1/a.png https://2130706433/a.png https://169.254.169.254/latest/meta-data/ "${by_address_url/https:/http:}"; do
+      jq -n --arg url "$refused_address" '{imageUrl: $url}' >"$tmp/refused-request" || die "image: by address: cannot build the request"
+      request "image: by address: refused" yes "/v1/artifacts/$mcp_id/images" "${json[@]}" -X POST --data-binary "@$tmp/refused-request"
+      want "image: by address: refused" 400
+      jq -e '.error.code == "invalid_request" and (.error.message | contains("imageUrl is not an address"))' "$tmp/body" >/dev/null 2>&1 ||
+        die "image: by address: refused: not the refusal of an address that may not be fetched"
+    done
+    echo "smoke: ok: image: by address: an IP number and http are refused"
+  fi
 fi
 
 # --- slots of state on a page (R-0007 Task S1) ---

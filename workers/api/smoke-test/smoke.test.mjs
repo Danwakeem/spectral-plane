@@ -15,18 +15,29 @@ let workers;
 let workersOn;
 // With the Images binding (simulated by Miniflare with sharp) and `spectral-image-shrink` on, for the photo step.
 let workersShrink;
+// With `spectral-image-fetch` on, for the step that adds a picture by its address.
+let workersFetch;
 
 beforeAll(async () => {
   // The origins the deployed configs name: smoke requires links and the CSP to name them.
   workers = await startWorkers({ outbound: posthog(), production: true });
   workersOn = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => true), production: true });
   workersShrink = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => true), production: true, images: true });
+  workersFetch = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => false, () => true), production: true });
 });
-afterAll(() => Promise.all([workers?.dispose(), workersOn?.dispose(), workersShrink?.dispose()]));
+afterAll(() => Promise.all([workers?.dispose(), workersOn?.dispose(), workersShrink?.dispose(), workersFetch?.dispose()]));
+
+/** The far host the smoke fetches from, as the Workers' only network sees it: a small JPEG, or what a test makes of it. */
+const FAR_PICTURE = "https://www.gstatic.com/webp/gallery/1.jpg";
+const farAnswer = (request) =>
+  request.url === FAR_PICTURE
+    ? new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xdb, ...Array.from({ length: 40 }, (_, i) => i)]), { headers: { "Content-Type": "image/jpeg" } })
+    : new Response("no network", { status: 599 });
 
 /** Stands in for PostHog: `revise(distinctId)` decides spectral-revise, `images` spectral-preview-images, `state` spectral-state, `wait` spectral-wait, `oauth` spectral-oauth-connectors, `shrink` spectral-image-shrink (both off unless given). */
-function posthog(seen = [], revise = () => true, images = () => true, state = () => true, wait = () => true, oauth = () => false, shrink = () => false) {
+function posthog(seen = [], revise = () => true, images = () => true, state = () => true, wait = () => true, oauth = () => false, shrink = () => false, fetchByAddress = () => false, far = farAnswer) {
   return async (request) => {
+    if (!request.url.startsWith("https://us.i.posthog.com/")) return far(request);
     const body = await request.json();
     seen.push({ url: request.url, headers: [...request.headers.keys()].sort(), body });
     return Response.json({
@@ -37,6 +48,7 @@ function posthog(seen = [], revise = () => true, images = () => true, state = ()
         "spectral-wait": { enabled: wait(body.distinct_id) },
         "spectral-oauth-connectors": { enabled: oauth(body.distinct_id) },
         "spectral-image-shrink": { enabled: shrink(body.distinct_id) },
+        "spectral-image-fetch": { enabled: fetchByAddress(body.distinct_id) },
       },
       errorsWhileComputingFlags: false,
     });
@@ -123,8 +135,8 @@ async function proxy(target, mutate, answer = () => undefined) {
 }
 
 /** Runs smoke through proxies that alter API (`api`) and viewer (`view`) responses. */
-async function smokeAgainst({ api = () => {}, view = () => {}, answer, on = false, shrink = false }, env = {}) {
-  const target = shrink ? workersShrink : on ? workersOn : workers;
+async function smokeAgainst({ api = () => {}, view = () => {}, answer, on = false, shrink = false, fetchOn = false }, env = {}) {
+  const target = fetchOn ? workersFetch : shrink ? workersShrink : on ? workersOn : workers;
   const proxies = { api: await proxy(target.urls.api, api, answer), view: await proxy(target.urls.view, view) };
   try {
     return await smoke({ api: proxies.api.url, view: proxies.view.url }, env);
@@ -714,6 +726,71 @@ describe("scripts/smoke: a photo made small", () => {
     const { code, output } = await smokeAgainst({ shrink: true, ...changes });
     expect(output).toMatch(expected);
     expect(output).not.toContain("smoke: PASS");
+    expect(code).toBe(1);
+  });
+});
+
+// Pictures by address (T-0088): the step against the real Worker with the flag on and a stand-in far host, and against
+// answers that break each of its claims. The far host is the one the smoke names; the Workers have no other network.
+describe("scripts/smoke: a picture by its address", () => {
+  const step = (output) => output.split("\n").filter((line) => line.startsWith("smoke: ") && line.includes("image: by address"));
+
+  it.concurrent("fetches it, shows it, and sees an IP number and http refused, with the flag on", async () => {
+    const { code, output } = await smokeAgainst({ fetchOn: true }, { SMOKE_EXPECT_IMAGE_FETCH: "1" });
+    expect(step(output)).toEqual([
+      "smoke: ok: image: by address: add",
+      "smoke: ok: image: by address: fetched from a host we do not own, stored, and served with the header set",
+      "smoke: ok: image: by address: an IP number and http are refused",
+    ]);
+    expect(output).toContain("smoke: PASS");
+    expect(code).toBe(0);
+    expect(output).not.toContain("gstatic");
+  });
+
+  it.concurrent("says it did not check, and passes, with the flag off", async () => {
+    const { code, output } = await smokeAgainst({});
+    expect(step(output)).toEqual(["smoke: image: by address: not checked (fetching by address is off)"]);
+    expect(code).toBe(0);
+  });
+
+  it.concurrent("fails with the flag off when it is expected on", async () => {
+    const { code, output } = await smokeAgainst({}, { SMOKE_EXPECT_IMAGE_FETCH: "1" });
+    expect(output).toContain("smoke: FAIL: image: by address: fetching by address is off, and it is expected on");
+    expect(code).toBe(1);
+  });
+
+  // The far side gives no picture (it moved, or is slow): reported, not judged, and the refusals are still checked.
+  const farDown = { answer: (_request, body) => (body.includes("gstatic") && body.includes("https:") ? { status: 502, headers: { "content-type": "application/json" }, body: "{}" } : undefined) };
+  it.concurrent("reports a 5xx as not judged, with the status, and passes; strictly it fails", async () => {
+    const lenient = await smokeAgainst({ fetchOn: true, ...farDown });
+    expect(step(lenient.output)).toContain("smoke: image: by address: not judged (adding it answered status 502)");
+    expect(lenient.code).toBe(0);
+    const strict = await smokeAgainst({ fetchOn: true, ...farDown }, { SMOKE_EXPECT_IMAGE_FETCH: "1" });
+    expect(strict.output).toContain("smoke: FAIL: image: by address: adding it answered status 502");
+    expect(strict.code).toBe(1);
+  });
+
+  it.concurrent("fails when an IP-number address is not refused", async () => {
+    const { code, output } = await smokeAgainst({
+      fetchOn: true,
+      answer: (_request, body) => (body.includes("127.0.0.1") ? { status: 201, headers: { "content-type": "application/json" }, body: '{"imageUrl":"x"}' } : undefined),
+    });
+    expect(output).toContain("smoke: FAIL: image: by address: refused: status 201, want 400");
+    expect(code).toBe(1);
+  });
+
+  it.concurrent("fails when the refusal is not the refusal of an address", async () => {
+    const { code, output } = await smokeAgainst({
+      fetchOn: true,
+      answer: (_request, body) => (body.includes("169.254.169.254") ? { status: 400, headers: { "content-type": "application/json" }, body: '{"error":{"code":"invalid_request","message":"could not be fetched"}}' } : undefined),
+    });
+    expect(output).toContain("smoke: FAIL: image: by address: refused: not the refusal of an address that may not be fetched");
+    expect(code).toBe(1);
+  });
+
+  it.concurrent("fails when the picture is served as another type", async () => {
+    const { code, output } = await smokeAgainst({ fetchOn: true, view: (r, q) => q.url.startsWith("/i/") && r.headers["content-type"] === "image/jpeg" && (r.headers["content-type"] = "text/html") });
+    expect(output).toContain("smoke: FAIL: image: by address: view: the type is not image/png or image/jpeg");
     expect(code).toBe(1);
   });
 });
