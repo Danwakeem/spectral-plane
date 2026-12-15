@@ -776,7 +776,7 @@ want "chat preview: tools" 200
 check "chat preview: tools: show_page names the interface, preview_page is for the interface only, every other tool for the model alone" \
   ".result.tools | (map(select(.name == \"show_page\")) | length == 1 and .[0]._meta.ui == {resourceUri: \"$chat_uri\", visibility: [\"model\", \"app\"]}) and
    (map(select(.name == \"preview_page\")) | length == 1 and .[0]._meta.ui == {visibility: [\"app\"]}) and
-   (map(select(.name != \"show_page\" and .name != \"preview_page\" and (.name | IN(\"list_comments\", \"add_comment\", \"set_comment_resolved\") | not))) | length > 1 and all(._meta.ui == {visibility: [\"model\"]}))" "$tmp/mcp"
+   (map(select(.name != \"show_page\" and .name != \"preview_page\" and (.name | IN(\"list_comments\", \"add_comment\", \"set_comment_resolved\", \"save_comment\") | not))) | length > 1 and all(._meta.ui == {visibility: [\"model\"]}))" "$tmp/mcp"
 request "chat preview: interface" yes /mcp "${mcp[@]}" --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/read\",\"params\":{\"uri\":\"$chat_uri\"}}"
 mcp_body
 want "chat preview: interface" 200
@@ -926,9 +926,30 @@ else
     check "profiles: author on every entry: an agent called e2e, for no one, nothing else" \
       '.threads[0].comments | all(.author == {kind: "agent", name: "e2e"})' "$tmp/comments-http"
     echo "smoke: ok: profiles: author, the same over HTTP and MCP"
+    # --- your own words in the chat view (T-0101, R-0017 §4): save_comment, which is listed with profiles on ---
+    # For the interface alone, so a chat app keeps it from the model; no HTTP route answers to it; and a call that is refused answers
+    # as add_comment does and stores nothing. A successful call is not made here: the e2e key is a house key, which gets no person label,
+    # and the page's comment counts below stay as they are. What makes a comment "typed" is proved in workers/api/test/save-comment.test.ts.
+    request "profiles: save_comment: tools" yes /mcp "${mcp[@]}" --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+    mcp_body
+    want "profiles: save_comment: tools" 200
+    check "profiles: save_comment: listed once, for the interface alone" \
+      '.result.tools | (map(select(.name == "save_comment")) | length == 1 and .[0]._meta.ui == {visibility: ["app"]}) and (map(select(.name == "add_comment")) | .[0]._meta.ui == {visibility: ["model", "app"]})' "$tmp/mcp"
+    request "profiles: save_comment: no HTTP route" yes "/v1/artifacts/$mcp_id/save_comment" "${json[@]}" -X POST --data '{"version":1,"text":"x"}'
+    want "profiles: save_comment: no HTTP route" 404
+    check "profiles: save_comment: no HTTP route: no such route" '. == {"error":{"code":"not_found","message":"no such route"}}'
+    request "profiles: save_comment: refused" yes /mcp "${mcp[@]}" --data "$(mcp_call save_comment "{\"artifactId\":\"$mcp_id\",\"version\":1,\"text\":\"\"}")"
+    mcp_body
+    want "profiles: save_comment: refused" 200
+    check "profiles: save_comment: an empty note is refused, as add_comment refuses it" '.result.isError == true and .result.structuredContent.error.code == "invalid_request"' "$tmp/mcp"
   else
     [ "${SMOKE_EXPECT_PROFILES-}" != 1 ] || die "profiles: profiles are off, and they are expected on"
     check "profiles: off: no entry has an author" '.threads[0].comments | all(has("author") | not)' "$tmp/comments-http"
+    # Off, the tool does not exist: it is not listed.
+    request "profiles: save_comment: tools" yes /mcp "${mcp[@]}" --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+    mcp_body
+    want "profiles: save_comment: tools" 200
+    check "profiles: off: the app-only Save tool is not listed" '.result.tools | map(select(.name == "save_comment")) | length == 0' "$tmp/mcp"
     echo "smoke: profiles: OFF, not checked"
   fi
   # Resolve, twice (nothing changes the second time), and it is hidden from the open list; reopen.

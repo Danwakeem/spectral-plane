@@ -602,6 +602,8 @@ export interface StoredComment {
   label: string;
   via: string;
   viaName: string | null;
+  /** `view` if the chat interface's Save wrote it (a person's credential, R-0017 §4); null for every other write. */
+  typed: string | null;
   /** The page version when it was written. */
   version: number;
   createdAt: string;
@@ -644,6 +646,8 @@ export interface CommentWrite {
   label: string;
   via: string;
   viaName: string | null;
+  /** `view` for a note the chat interface's Save wrote; null for every other write. */
+  typed: "view" | null;
   /** What the write adds to the account's storage. */
   bytes: number;
   at: string;

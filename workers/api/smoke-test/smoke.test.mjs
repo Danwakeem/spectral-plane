@@ -1015,6 +1015,9 @@ describe("scripts/smoke: profiles", () => {
     expect(profiles(output)).toEqual([
       "smoke: ok: profiles: author on every entry: an agent called e2e, for no one, nothing else",
       "smoke: ok: profiles: author, the same over HTTP and MCP",
+      "smoke: ok: profiles: save_comment: listed once, for the interface alone",
+      "smoke: ok: profiles: save_comment: no HTTP route: no such route",
+      "smoke: ok: profiles: save_comment: an empty note is refused, as add_comment refuses it",
     ]);
     expect(output).toContain("smoke: PASS");
     expect(code).toBe(0);
@@ -1022,7 +1025,11 @@ describe("scripts/smoke: profiles", () => {
 
   it.concurrent("says it did not check, and passes, with the flag off, and checks that nothing carries an author", async () => {
     const { code, output } = await smokeAgainst({ commentsOn: true }, { SMOKE_EXPECT_COMMENTS: "1" });
-    expect(profiles(output)).toEqual(["smoke: ok: profiles: off: no entry has an author", "smoke: profiles: OFF, not checked"]);
+    expect(profiles(output)).toEqual([
+      "smoke: ok: profiles: off: no entry has an author",
+      "smoke: ok: profiles: off: the app-only Save tool is not listed",
+      "smoke: profiles: OFF, not checked",
+    ]);
     expect(code).toBe(0);
   });
 
@@ -1043,6 +1050,21 @@ describe("scripts/smoke: profiles", () => {
           (r.body = r.body.replaceAll('"author":{"kind":"agent","name":"e2e"}', '"author":{"kind":"agent","name":"e2e","for":"Someone"}')),
       },
       "profiles: author on every entry: an agent called e2e, for no one, nothing else: unexpected response body",
+    ],
+    [
+      "save_comment offered to the model as well as the interface",
+      { api: (r, q) => q.url === "/mcp" && r.status === 200 && r.body.includes('"name":"save_comment"') && (r.body = r.body.replace(/("name":"save_comment".*?"visibility":)\["app"\]/, '$1["model","app"]')) },
+      "profiles: save_comment: listed once, for the interface alone: unexpected response body",
+    ],
+    [
+      "an HTTP route that saves a comment as typed",
+      { answer: (q) => q.method === "POST" && q.url.endsWith("/save_comment") ? { status: 201, headers: { "content-type": "application/json" }, body: "{}" } : undefined },
+      "profiles: save_comment: no HTTP route: status 201, want 404",
+    ],
+    [
+      "save_comment accepting an empty note",
+      { answer: (q, body) => q.method === "POST" && q.url === "/mcp" && body.includes('"save_comment"') && body.includes('"tools/call"') ? { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, result: { isError: false, structuredContent: {} } }) } : undefined },
+      "profiles: save_comment: an empty note is refused, as add_comment refuses it: unexpected response body",
     ],
   ])("fails on %s", async (_name, mutations, message) => {
     await expectFailure({ profilesOn: true, ...mutations }, message);

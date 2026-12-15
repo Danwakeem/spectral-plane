@@ -188,6 +188,7 @@ const LOOKS = __LOOK_STYLES__;
 const $ = (id) => document.getElementById(id);
 const frame = $("frame");
 let nextId = 1;
+let saveComment = false; // whether Save and Reply call save_comment: what preview_page said, never a guess (R-0017 §4)
 const pending = new Map();
 let artifactId = null;
 // The newest load wins: an answer to an older call is dropped.
@@ -320,6 +321,7 @@ async function load() {
   }
   $("title").textContent = String(body.title);
   $("version").textContent = "version " + body.version;
+  saveComment = body.saveComment === true;
   $("status").textContent = "";
   $("reload").disabled = false;
   frame.hidden = false;
@@ -927,8 +929,10 @@ function startPick() {
   frame.contentWindow.postMessage({ speckPick: "on" }, "*");
 }
 
-// One call for new threads and replies alike.
-const writeComment = (args) => rpc("tools/call", { name: "add_comment", arguments: args }).then(checked);
+// One call for new threads and replies alike. What the person typed and pressed Save on goes by save_comment, which a host keeps
+// from the model, when preview_page said it is there; otherwise by add_comment, as before.
+const writeComment = (args) =>
+  (saveComment ? rpc("tools/call", { name: "save_comment", arguments: args }) : rpc("tools/call", { name: "add_comment", arguments: args })).then(checked);
 const readComments = (args) => rpc("tools/call", { name: "list_comments", arguments: args }).then(checked);
 const setResolved = (args) => rpc("tools/call", { name: "set_comment_resolved", arguments: args }).then(checked);
 function checked(result) {
@@ -956,6 +960,14 @@ function writer(comment) {
     const shown = typeof author.name === "string" && author.name !== "" ? author.name : "You";
     name.textContent = shown;
     who.append(initialsMark(shown), name);
+    // Typed in a chat app's view: the app vouches for it, and its name (the connected app's or key's own claim) is text in a badge.
+    if (typeof author.in === "string" && author.in !== "") {
+      const via = document.createElement("span");
+      via.className = "badge outline";
+      via.textContent = "in " + author.in;
+      who.append(via);
+      return who;
+    }
   } else {
     name.textContent = typeof comment.viaName === "string" && comment.viaName !== "" ? comment.viaName : kind;
     who.append(name);

@@ -66,6 +66,13 @@ export interface Context {
 export interface ReviseContext extends Context {
   now: Date;
 }
+/**
+ * What `addComment` is given. `typed` is set only by an adapter that knows, from the tool's own name, that the call came from
+ * the chat interface's Save (MCP's `save_comment`, R-0017 §4): never from the caller's input, so no argument can set it.
+ */
+export interface CommentContext extends ReviseContext {
+  typed?: "view";
+}
 export interface PublishContext extends ReviseContext {
   viewBase: URL;
   /** Present only while pictures are made small (a flag, in the adapter). Without it, a picture is stored as sent. */
@@ -938,11 +945,12 @@ export interface CommentView {
   author?: CommentAuthor;
 }
 /**
- * `person`: a signed-in session of ours wrote it. `agent`: a key or an allowed agent did, `name` being its own claim, and `for` the
+ * `person`: a signed-in session of ours wrote it, or (with `in`, the connected app's or key's own name) the chat interface of a person's
+ * credential says its Save typed it: a label the chat app vouches for, never permission to act. `agent`: a key or an allowed agent did, `name` being its own claim, and `for` the
  * display name of the account it acts for (null if unset); a house key acts for no one, so it has no `for`. Never an address,
  * a provider, or an account id.
  */
-export type CommentAuthor = { kind: "person"; name: string | null } | { kind: "agent"; name: string; for?: string | null };
+export type CommentAuthor = { kind: "person"; name: string | null; in?: string } | { kind: "agent"; name: string; for?: string | null };
 export interface CommentThreadView {
   threadId: string;
   /** #1, #2 … on this page. */
@@ -1032,6 +1040,8 @@ function toCommentView(c: StoredComment, names?: ReadonlyMap<string, string | nu
   const account = USER_LABEL.exec(c.label)?.[1];
   const name = account === undefined ? null : (names.get(account) ?? null);
   if (c.via === "session") return { ...view, author: { kind: "person", name } };
+  // Typed in the chat interface (R-0017 §4): only a person's credential is stored so, and the label names where.
+  if (c.typed === "view" && account !== undefined) return { ...view, author: { kind: "person", name, in: c.viaName ?? "an app" } };
   const agent = c.viaName ?? "An agent";
   return { ...view, author: account === undefined ? { kind: "agent", name: agent } : { kind: "agent", name: agent, for: name } };
 }
@@ -1095,7 +1105,7 @@ function commentRefusal(outcome: Exclude<CommentOutcome, { kind: "done" | "uncha
  * or a reply (`threadId`). The note is plain text. Who may act on the page (`mayActOn`) and only while the page is live:
  * every refusal for the page is one `not_found`. The credential's label, how it came and its name are recorded with it.
  */
-export async function addComment(input: unknown, ctx: ReviseContext): Promise<Result<CommentAdded>> {
+export async function addComment(input: unknown, ctx: CommentContext): Promise<Result<CommentAdded>> {
   if (!ctx.principal) return unauthorized();
   const artifactId = field(input, "artifactId");
   const threadId = field(input, "threadId");
@@ -1134,6 +1144,8 @@ export async function addComment(input: unknown, ctx: ReviseContext): Promise<Re
     label: ctx.principal.label,
     via,
     viaName,
+    // Only a person's credential has a person to vouch for (a house key and `e2e` have no account); a bare `typed` is never read from input.
+    typed: ctx.typed === "view" && ctx.principal.account !== undefined ? "view" : null,
     bytes,
     at: ctx.now.toISOString(),
     maxThreads: COMMENT_LIMITS.threadsPerPage,
@@ -1173,6 +1185,7 @@ export async function setCommentResolved(input: unknown, ctx: ReviseContext): Pr
     label: ctx.principal.label,
     via,
     viaName,
+    typed: null,
     bytes: 0,
     at: ctx.now.toISOString(),
     maxThreads: COMMENT_LIMITS.threadsPerPage,

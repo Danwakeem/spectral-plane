@@ -5,6 +5,7 @@ import { previewArtifact, showArtifact, type Preview, type PublishContext, type 
 import { context } from "./context";
 import type { Env } from "./env";
 import { isFlagEnabled } from "./flags";
+import { profilesOn } from "./profile";
 
 /** The interface of show_page. A new address whenever the interface changes, in case a chat app keeps resources. */
 export const PAGE_PREVIEW_URI = "ui://speck/page-preview-1";
@@ -25,7 +26,14 @@ export async function showPage(input: unknown, request: Request, env: Env): Prom
   return (await off(env, ctx)) ? switchedOff() : showArtifact(input, ctx);
 }
 
-export async function previewPage(input: unknown, request: Request, env: Env): Promise<Result<Preview>> {
+/** The preview's answer, and whether the interface's Save may call `save_comment` (R-0017 §4): the interface learns it here, never guesses. */
+export type PreviewAnswer = Preview & { saveComment?: true };
+
+export async function previewPage(input: unknown, request: Request, env: Env): Promise<Result<PreviewAnswer>> {
   const ctx = await context(request, env);
-  return (await off(env, ctx)) ? switchedOff() : previewArtifact(input, ctx);
+  if (await off(env, ctx)) return switchedOff();
+  const result = await previewArtifact(input, ctx);
+  // The same flag that lists the tool (mcp.ts), asked for the same caller: where the tool is not listed, Save stays on add_comment.
+  // Said only when true: with the flag off the answer is as it was before.
+  return result.ok && ctx.principal !== null && (await profilesOn(env, ctx.principal)) ? { ok: true, value: { ...result.value, saveComment: true } } : result;
 }
