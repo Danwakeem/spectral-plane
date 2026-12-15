@@ -3,7 +3,6 @@
 // where it should not have been, and that nothing was stored. Serving a picture is tested through the viewer.
 import { imageAddress, sha256Hex } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { resetFlags } from "../src/flags";
 import { imageFetcher } from "../src/fetch-image";
 import { call, env, headers, httpPublish, KEY, META, migrate, rpc, tool } from "./helpers";
 
@@ -14,7 +13,6 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...A
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xdb, ...Array.from({ length: 60 }, (_, i) => i)]);
 const HTML = new TextEncoder().encode("<!doctype html><script>alert(1)</script>");
 
-let fetchFlag: boolean | "down";
 /** Every request that left the Worker for a far server, as [address, init]. */
 let far: [string, RequestInit][];
 /** How a far address answers; the default is a PNG. */
@@ -27,17 +25,10 @@ let base: number[];
 beforeEach(async () => {
   await env.DB.prepare("DELETE FROM image_fetches").run();
   base = await stored();
-  resetFlags();
-  fetchFlag = true;
   far = [];
   answers = {};
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const address = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    if (address.startsWith("https://us.i.posthog.com/")) {
-      const key = JSON.parse(init!.body as string).flag_keys_to_evaluate[0];
-      if (key === "spectral-image-fetch" && fetchFlag === "down") throw new TypeError("PostHog is unreachable");
-      return Response.json({ flags: { [key]: { enabled: key === "spectral-image-fetch" ? fetchFlag : key === "spectral-preview-images" } }, errorsWhileComputingFlags: false });
-    }
     far.push([address, init ?? {}]);
     return (answers[address] ?? png)(init ?? {});
   });
@@ -76,7 +67,7 @@ const GOOD = "https://pictures.example.com/photo.png";
 describe.each([
   ["HTTP", http],
   ["MCP", mcp],
-] as const)("adding a picture by its address over %s, the flag on", (_name, add) => {
+] as const)("adding a picture by its address over %s", (_name, add) => {
   it("stores a PNG by the same rules as base64, and the far server gets a plain GET with nothing of ours", async () => {
     const artifactId = await publish();
     const [ok, body] = await add(artifactId, { imageUrl: GOOD });
@@ -238,11 +229,11 @@ describe.each([
     expect(await stored()).toEqual(base);
   });
 
-  it("stores a picture of exactly 3,000,000 bytes only by the rules of base64: over 500,000 it is refused, with the flag off", async () => {
+  it("stores a picture of exactly 3,000,000 bytes only by the rules of base64: over 500,000 it is refused, with shrinking off", async () => {
     const artifactId = await publish();
     answers[GOOD] = () => new Response(new Uint8Array(600_000).map((_, i) => (i < 8 ? PNG[i]! : 7)));
     const [ok, body] = await add(artifactId, { imageUrl: GOOD });
-    // The shrink flag is off here, so today's 500,000-byte rule applies, as to base64 bytes.
+    // Shrinking is off, so today's 500,000-byte rule applies, as to base64 bytes.
     expect([ok, body.error.code]).toEqual([false, "too_large"]);
     expect(body.error.message).toContain("500000");
     expect(await stored()).toEqual(base);
@@ -321,57 +312,17 @@ describe("a name of ours from the configuration is never fetched from", () => {
   });
 });
 
-describe("with the flag off or not answering", () => {
-  it.each([[false], ["down" as const]])("refuses imageUrl in words that say it is not available, flag %s, and base64 still works", async (value) => {
-    fetchFlag = value;
-    const artifactId = await publish();
-    for (const add of [http, mcp]) {
-      const [ok, body] = await add(artifactId, { imageUrl: GOOD });
-      expect([ok, body.error.code]).toEqual([false, "invalid_request"]);
-      expect(body.error.message).toContain("not available");
-      expect(body.error.message).toContain("imageBase64");
-    }
-    expect(far).toEqual([]);
-    expect(await fetchCount()).toBe(0);
-    expect((await http(artifactId, { imageBase64: btoa(String.fromCharCode(...PNG)) }))[0]).toBe(true);
-    expect((await mcp(artifactId, { imageBase64: btoa(String.fromCharCode(...PNG)) }))[0]).toBe(true);
-  });
-
-  it("is not asked for a call that names no address", async () => {
-    const asked: string[] = [];
-    const posthog = vi.mocked(globalThis.fetch).getMockImplementation()!;
-    vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
-      if (typeof input === "string" && input.includes("posthog")) asked.push(JSON.parse(init!.body as string).flag_keys_to_evaluate[0]);
-      return posthog(input, init);
-    });
-    const artifactId = await publish();
-    await http(artifactId, { imageBase64: btoa(String.fromCharCode(...PNG)) });
-    expect(asked).not.toContain("spectral-image-fetch");
-  });
-});
-
 describe("the words an agent reads", () => {
   const listing = async (key: string | null = KEY) => (await rpc("tools/list", {}, key)).result.tools.find((t: any) => t.name === "add_image");
   const init = async (key: string | null = KEY) => (await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } }, key)).result.instructions as string;
 
-  it("offer imageUrl, the rights sentence and the sign-in sentence only where the flag is on", async () => {
+  it("offer imageUrl, the rights sentence and the sign-in sentence", async () => {
     const on = await listing();
     expect(Object.keys(on.inputSchema.properties)).toEqual(["artifactId", "imageBase64", "imageUrl"]);
     expect(on.inputSchema.required).toEqual(["artifactId"]);
     expect(on.description).toContain("Only add pictures the person has the right to publish");
     expect(on.description).toContain("without signing in");
     expect(await init()).toContain("add_image with imageUrl");
-    resetFlags();
-    fetchFlag = false;
-    const off = await listing();
-    expect(Object.keys(off.inputSchema.properties)).toEqual(["artifactId", "imageBase64"]);
-    expect(off.inputSchema.required).toEqual(["artifactId", "imageBase64"]);
-    expect(off.description).not.toContain("without signing in");
-    expect(await init()).not.toContain("add_image with imageUrl");
-    // Not for a caller with no key: the flag is for a caller.
-    resetFlags();
-    fetchFlag = true;
-    expect(await init(null)).not.toContain("add_image with imageUrl");
   });
 });
 

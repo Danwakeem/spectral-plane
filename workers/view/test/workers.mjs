@@ -75,7 +75,7 @@ async function bundle(worker, entry = `workers/${worker}/src/index.ts`) {
 }
 
 /**
- * `outbound` receives every outbound request (PostHog's, from the API);
+ * `outbound` receives every outbound request from the API;
  * `apiScript` replaces spectral-api for fault injection; `entries` bundles another
  * entry file for a Worker. `persist` keeps D1 and R2 in that directory, so that a
  * later instance (with `migrate: false`) finds them. `viewPort` fixes the viewer's
@@ -146,7 +146,6 @@ export async function startWorkers({
             HOUSE_GITHUB_ID: apiVars.HOUSE_GITHUB_ID,
             ...(signIn && { GITHUB_CLIENT_SECRET: "smoke-test-client-secret" }),
             ...(google && { GOOGLE_CLIENT_ID: apiVars.GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET: "smoke-test-google-secret" }),
-            POSTHOG_PROJECT_TOKEN: "phc_test",
             CF_VERSION_METADATA: { id: VERSION, tag: "", timestamp: "2026-01-01T00:00:00.000Z" },
           },
         },

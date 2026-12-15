@@ -1,31 +1,17 @@
-// Adding a preview image (R-0005 §7.3, T-0040): what is accepted, who may add, the
-// flag, and both adapters. Serving is tested through the viewer
+// Adding a preview image (R-0005 §7.3, T-0040): what is accepted, who may add,
+// and both adapters. Serving is tested through the viewer
 // (workers/view/test/images.test.mjs).
 import { sha256Hex } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { resetFlags } from "../src/flags";
+import { IMAGE_SHRINK } from "../src/images";
 import { call, E2E_KEY, env, headers, httpPublish, KEY, META, migrate, OTHER_KEY, tool } from "./helpers";
 
 beforeAll(migrate);
-/** What PostHog answers for the flag; "down" is unreachable. */
-let flag: boolean | "down";
-/** What PostHog answers for `spectral-image-shrink`, which is off unless a test turns it on. */
-let shrinkFlag: boolean;
-let asked: unknown[];
-beforeEach(() => {
-  resetFlags();
-  flag = true;
-  shrinkFlag = false;
-  asked = [];
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
-    const body = JSON.parse(init!.body as string);
-    asked.push(body.flag_keys_to_evaluate);
-    if (flag === "down") throw new TypeError("PostHog is unreachable");
-    const key = body.flag_keys_to_evaluate[0];
-    return Response.json({ flags: { [key]: { enabled: key === "spectral-image-shrink" ? shrinkFlag : flag } }, errorsWhileComputingFlags: false });
-  });
+// Shrinking is off (src/images.ts) unless a test turns it on.
+afterEach(() => {
+  IMAGE_SHRINK.on = false;
+  vi.restoreAllMocks();
 });
-afterEach(() => vi.restoreAllMocks());
 
 const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const ascii = (text: string) => [...text].map((c) => c.charCodeAt(0));
@@ -136,26 +122,13 @@ describe.each([
     expect((await add(mine, base64(PNG), OTHER_KEY))[0]).toBe(true);
   });
 
-  it("refuses without a key, and does not ask for the flag", async () => {
+  it("refuses without a key", async () => {
     const artifactId = await publish();
     const before = await stored();
     for (const key of [null, "wrong"]) {
       const [ok, body] = await add(artifactId, base64(PNG), key);
       expect([ok, body.error.code]).toEqual([false, "unauthorized"]);
     }
-    expect(asked).toEqual([]);
-    expect(await stored()).toEqual(before);
-  });
-
-  it.each([[false], ["down"]] as const)("is switched off when the flag answers %s, and stores nothing", async (answer) => {
-    const artifactId = await publish();
-    const before = await stored();
-    flag = answer;
-    expect(await add(artifactId, base64(PNG))).toEqual([
-      false,
-      { error: { code: "not_found", message: "adding preview images is switched off right now" } },
-    ]);
-    expect(asked).toEqual([["spectral-preview-images"]]);
     expect(await stored()).toEqual(before);
   });
 });
@@ -241,7 +214,7 @@ describe.each([
   }],
 ] as const)("a picture made small, over %s", (_name, add) => {
   beforeEach(() => {
-    shrinkFlag = true;
+    IMAGE_SHRINK.on = true;
   });
 
   it("stores a large JPEG as the small JPEG Images gave, asked for 1,600 pixels, never enlarged, quality 80", async () => {
@@ -367,7 +340,7 @@ describe.each([
   });
 });
 
-describe("with the flag off, Images is never asked", () => {
+describe("with shrinking off, Images is never asked", () => {
   it("stores a 400,000-byte PNG as sent, refuses a 2 MB one with words that say to make it smaller, and asks nothing", async () => {
     await images(() => jpeg(1000));
     const artifactId = await publish();
@@ -380,25 +353,8 @@ describe("with the flag off, Images is never asked", () => {
     expect(calls).toEqual([]);
   });
 
-  it("asks PostHog for the shrink flag only for a caller with a key, and fails closed when PostHog is down", async () => {
-    await images(() => jpeg(1000));
-    shrinkFlag = true;
-    const artifactId = await publish();
-    asked = [];
-    await http(artifactId, base64(png(400_000)), null);
-    expect(asked).toEqual([]);
-    await http(artifactId, base64(png(400_000)));
-    expect(asked).toEqual([["spectral-preview-images"], ["spectral-image-shrink"]]);
-    expect(calls).toHaveLength(1);
-    // PostHog down: both flags fail closed. The picture flag is off, so nothing is stored at all.
-    resetFlags();
-    flag = "down";
-    expect((await http(artifactId, base64(png(400_000))))[0]).toBe(false);
-    expect(calls).toHaveLength(1);
-  });
-
-  it("works with no Images binding at all, the flag on", async () => {
-    shrinkFlag = true;
+  it("works with no Images binding at all, shrinking on", async () => {
+    IMAGE_SHRINK.on = true;
     env.IMAGES = undefined;
     const artifactId = await publish();
     expect((await http(artifactId, base64(png(400_000))))[0]).toBe(true);
@@ -442,8 +398,8 @@ describe("pictures on a page and in a day (R-0014 §4)", () => {
     expect(await add(pages[0]!, account.key)).toHaveProperty("imageUrl");
   });
 
-  it("applies with the flag on as with it off, before Images is asked", async () => {
-    shrinkFlag = true;
+  it("applies with shrinking on as with it off, before Images is asked", async () => {
+    IMAGE_SHRINK.on = true;
     await images(() => png(100));
     const account = await makeAccount();
     const page = await publish(account.key);

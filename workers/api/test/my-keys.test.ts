@@ -4,7 +4,6 @@
 import { readSession, signIn } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { resetFlags } from "../src/flags";
 import { artifactStore } from "../src/store";
 import { call, env, headers, META, migrate } from "./helpers";
 
@@ -13,15 +12,6 @@ const FOUNDER = "founder-test-key";
 
 beforeAll(migrate);
 beforeEach(async () => {
-  resetFlags();
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
-    const body = JSON.parse(init!.body as string);
-    return Response.json({
-      // Every flag but OAuth for connectors: with that on, a refused key at the app's /mcp is a 401 (oauth.test.ts).
-      flags: Object.fromEntries(body.flag_keys_to_evaluate.map((k: string) => [k, { enabled: k !== "spectral-oauth-connectors" }])),
-      errorsWhileComputingFlags: false,
-    });
-  });
   await env.DB.batch([
     env.DB.prepare("DELETE FROM takedowns"),
     env.DB.prepare("DELETE FROM links"),
@@ -188,7 +178,8 @@ describe("revoking a key", () => {
     expect((await publishVia(`${APP}/mcp`, key, "before")).message.result.isError).toBe(false);
     const [id] = await keyIds(a);
     expect((await revoke(a, id!)).headers.get("location")).toBe("/keys?done=revoked");
-    expect((await publishVia(`${APP}/mcp`, key, "after")).message.result.isError).toBe(true);
+    // Refused at the app's /mcp, where OAuth for connectors is on: the 401 that says where to sign in (oauth.test.ts).
+    expect((await publishVia(`${APP}/mcp`, key, "after")).status).toBe(401);
     const v1 = await call("/v1/artifacts", { method: "POST", headers: headers(key, { "Content-Type": "application/json" }), body: "{}" });
     expect(v1.status).toBe(401);
     const html = await keysPage(a, "?done=revoked");
@@ -278,8 +269,7 @@ describe("a forged form makes nothing and revokes nothing", () => {
       }) as never,
       env,
     );
-    const text = await viaCookie.text();
-    expect(JSON.parse(text.startsWith("{") ? text : /^data: ([^\r\n]*)/m.exec(text)![1]!).result.isError).toBe(true);
+    expect(viaCookie.status).toBe(401);
     expect((await call("/v1/artifacts", { headers: { Cookie: `__Host-session=${a.token}` } })).status).toBe(401);
   });
 });
@@ -292,7 +282,7 @@ describe("a suspended account", () => {
     const response = await make(a, "late");
     expect(response.status).toBe(403);
     expect(await keyIds(a)).toHaveLength(1);
-    expect((await publishVia(`${APP}/mcp`, key, "x")).message.result.isError).toBe(true);
+    expect((await publishVia(`${APP}/mcp`, key, "x")).status).toBe(401);
     expect((await app("/keys", { token: a.token })).status).toBe(303);
   });
 });

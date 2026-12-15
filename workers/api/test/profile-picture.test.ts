@@ -1,10 +1,9 @@
 // Your picture from GitHub or Google (T-0102, R-0017 task 3): the address kept at sign-in, "Use the picture from …" and "Remove picture"
 // on the Account page, the fetch and its limits, the app's one picture route, and `people` in the chat view's tool. No test fetches a
-// real provider: the Worker's `fetch` is replaced, and records every address it is asked for. The flag is on except where a test says so.
+// real provider: the Worker's `fetch` is replaced, and records every address it is asked for.
 import { addComment, keepProviderPicture, removePicture, readPicture, setPictureFromProvider, signIn as coreSignIn } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { resetFlags } from "../src/flags";
 import { artifactStore } from "../src/store";
 import { call, env, E2E_KEY, headers, httpPublish, META, migrate, rpc, tool } from "./helpers";
 
@@ -30,13 +29,9 @@ const GIF = new Uint8Array([...text("GIF89a"), 1, 0, 1, 0, 0, 0, 0, 0x3b]);
 interface Asked { url: string; init: RequestInit | undefined }
 let asked: Asked[];
 let answers: Map<string, () => Response>;
-let on: boolean;
-const FLAGS: Record<string, boolean> = {};
 
 beforeAll(migrate);
 beforeEach(async () => {
-  on = true;
-  resetFlags();
   asked = [];
   answers = new Map();
   await env.DB.batch([
@@ -53,10 +48,6 @@ beforeEach(async () => {
   ]);
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-    if (/posthog/i.test(url)) {
-      const flag = JSON.parse((init as RequestInit).body as string).flag_keys_to_evaluate[0] as string;
-      return Response.json({ flags: { [flag]: { enabled: flag === "spectral-profiles" ? on : (FLAGS[flag] ?? true) } }, errorsWhileComputingFlags: false });
-    }
     asked.push({ url, init });
     const answer = answers.get(url);
     return answer ? answer() : new Response("no network in tests", { status: 599 });
@@ -65,14 +56,10 @@ beforeEach(async () => {
 afterEach(() => vi.restoreAllMocks());
 
 const provide = (url: string, bytes: Uint8Array, type = "image/png") => answers.set(url, () => new Response(bytes, { headers: { "Content-Type": type } }));
-/** The addresses asked of any host but the flag service. */
+/** The addresses asked of any host. */
 const askedUrls = () => asked.map((a) => a.url);
 
 const ctx = () => ({ principal: null, store: artifactStore(env), now: new Date(), viewBase: new URL(env.VIEW_BASE), houseGithubId: env.HOUSE_GITHUB_ID });
-function flag(value: boolean) {
-  on = value;
-  resetFlags();
-}
 
 type Jar = Map<string, string>;
 async function app(path: string, jar: Jar, init: RequestInit = {}): Promise<Response> {
@@ -297,7 +284,7 @@ describe("what is refused", () => {
 });
 
 describe("who may set, remove and read a picture", () => {
-  it("answers the picture route to its owner's session only: another session, none, a wrong id and the flag off get the unknown-route answer", async () => {
+  it("answers the picture route to its owner's session only: another session, none and a wrong id get the unknown-route answer", async () => {
     const p = await withAddress("one");
     const q = await person("two");
     provide("https://avatars.githubusercontent.com/u/4242?v=4&s=96", png(96, 96));
@@ -318,8 +305,6 @@ describe("who may set, remove and read a picture", () => {
     const keyed = await app(`/account/picture/${id}`, new Map(), { headers: { Authorization: `Bearer ${p.key}` } });
     expect(keyed.status).toBe(404);
     expect((await app(`/account/picture/${id}`, p.jar)).status).toBe(200);
-    flag(false);
-    expect((await app(`/account/picture/${id}`, p.jar)).status).toBe(404);
   });
 
   it("is not reachable by a key or a grant through HTTP or MCP, and the core refuses anything but a session", async () => {
@@ -352,19 +337,6 @@ describe("who may set, remove and read a picture", () => {
     expect((await readPicture({ token: p.key, pictureId: "0".repeat(26) }, person)).ok).toBe(false);
     expect(asked).toEqual([]);
     expect(await row(p.accountId)).toMatchObject({ key: null });
-  });
-
-  it("with the flag off the card, the buttons and the routes are not there, and nothing is fetched", async () => {
-    const p = await withAddress();
-    flag(false);
-    const page = await (await app("/account", p.jar)).text();
-    expect(page).not.toContain("Your profile");
-    expect(page).not.toContain("picture");
-    for (const path of ["/account/profile/picture/from/github", "/account/profile/picture/remove"]) {
-      const r = await post(p.jar, path);
-      expect(r.status).toBe(404);
-    }
-    expect(asked).toEqual([]);
   });
 
   it("refuses a form from another origin, or without its token", async () => {
@@ -458,7 +430,7 @@ describe("the chat view's people", () => {
     expect(Object.keys(plain).sort()).toEqual(["artifactId", "html", "policy", "title", "version"]);
   });
 
-  it("gives a person with no picture a null one, a picture over 16 KB a null one, and is as it was with no comment or the flag off", async () => {
+  it("gives a person with no picture a null one, a picture over 16 KB a null one, and is as it was with no comment", async () => {
     const p = await person("plain");
     const id = await pageWith(p, "hello");
     expect(await people(id, p.key)).toEqual([{ key: expect.stringMatching(/^[0-9a-f]{32}$/), name: null, picture: null }]);
@@ -470,10 +442,6 @@ describe("the chat view's people", () => {
     const none = await httpPublish({ title: "quiet", html: `<!doctype html>${META}<p>hi</p>` }, p.key);
     const quiet = (await none.json<{ artifactId: string }>()).artifactId;
     expect((await tool("preview_page", { artifactId: quiet }, p.key)).structuredContent).not.toHaveProperty("people");
-    flag(false);
-    expect((await tool("preview_page", { artifactId: id }, p.key)).structuredContent).not.toHaveProperty("people");
-    const listed = (await tool("list_comments", { artifactId: id, include: "all" }, p.key)).structuredContent;
-    expect(JSON.stringify(listed)).not.toContain('"author"');
   });
 
   it("carries at most 20 people", async () => {

@@ -5,7 +5,6 @@
 import { sha256Hex, signIn as coreSignIn } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { resetFlags } from "../src/flags";
 import { resetGoogleKeys } from "../src/google";
 import { artifactStore } from "../src/store";
 import { env, migrate } from "./helpers";
@@ -42,8 +41,6 @@ let keyRequests: number;
 let tokenRequests: Array<{ body: URLSearchParams; redirect?: string }>;
 let google: Map<string, { claims?: Record<string, unknown>; sign?: (c: Record<string, unknown>) => Promise<string>; status?: number; body?: unknown }>;
 let github: Map<string, { id: number; login: string; email?: string }>;
-let flags: Set<string>;
-let posthogCalls: number;
 
 beforeAll(async () => {
   published = await makePair("published-key");
@@ -51,28 +48,17 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  resetFlags();
   resetGoogleKeys();
   keysAnswer = { cache: "public, max-age=0" };
   keyRequests = 0;
   tokenRequests = [];
   google = new Map();
   github = new Map();
-  flags = new Set(["sign-in-google"]);
-  posthogCalls = 0;
   env.GOOGLE_CLIENT_ID = CLIENT_ID;
   env.GOOGLE_CLIENT_SECRET = "test-google-secret";
   await env.DB.batch([env.DB.prepare("DELETE FROM sessions"), env.DB.prepare("DELETE FROM pending_joins"), env.DB.prepare("DELETE FROM join_declined"), env.DB.prepare("DELETE FROM account_keys"), env.DB.prepare("DELETE FROM identities"), env.DB.prepare("DELETE FROM accounts")]);
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-    if (url.startsWith("https://us.i.posthog.com/flags")) {
-      posthogCalls++;
-      const body = JSON.parse(init!.body as string);
-      return Response.json({
-        flags: Object.fromEntries(body.flag_keys_to_evaluate.map((k: string) => [k, { enabled: flags.has(k) }])),
-        errorsWhileComputingFlags: false,
-      });
-    }
     if (url === TOKEN_URL) {
       const body = init?.body as URLSearchParams;
       tokenRequests.push({ body, redirect: init?.redirect });
@@ -217,7 +203,6 @@ const age = (provider: string, days: number) =>
 const cookieNames = (r: Response) => r.headers.getSetCookie().map((c) => c.split("=")[0]);
 
 describe("the question (R-0012 Amendment 2)", () => {
-  beforeEach(() => flags.add("sign-in-email-join"));
 
   it("is asked instead of joining: nothing is joined or made, no session exists, and the page names only the providers", async () => {
     const ownerJar = await owner();
@@ -361,21 +346,7 @@ describe("the question (R-0012 Amendment 2)", () => {
     expect(await count("pending_joins")).toBe(0);
   });
 
-  it("with the flag off asks nothing, joins nothing, and the sign-in answers as before (the same cookies, a plain account)", async () => {
-    flags.delete("sign-in-email-join");
-    resetFlags();
-    await owner();
-    const r = await withGoogle(new Map(), WHO);
-    expect(signedIn(r)).toBe(true);
-    expect(await questionOf(r)).toBeNull();
-    expect(cookieNames(r)).toEqual(["__Host-oauth-state", "__Host-session"]);
-    expect(await count("pending_joins")).toBe(0);
-    expect(await accountCount()).toBe(2);
-    expect(await identities()).toMatchObject([{ provider: "github", how: "first" }, { provider: "google", how: "first" }]);
-    expect(await count("join_declined")).toBe(0);
-  });
-
-  it("core `signIn` never joins and never asks, with the flag on or off", async () => {
+  it("core `signIn` never joins and never asks", async () => {
     await owner();
     const ctx = { principal: null, store: artifactStore(env), now: new Date(), emailMatchKey: env.EMAIL_MATCH_KEY, emailJoin: true, houseGithubId: env.HOUSE_GITHUB_ID };
     const done = await coreSignIn({ provider: "google", subject: "c-1", name: "Gia", email: { address: "some.one@gmail.com", hosted: true } }, ctx);
@@ -385,7 +356,6 @@ describe("the question (R-0012 Amendment 2)", () => {
 });
 
 describe("the pending answer grants nothing and belongs to one browser (threat model 2)", () => {
-  beforeEach(() => flags.add("sign-in-email-join"));
 
   const nothingChanged = async (before: Awaited<ReturnType<typeof snapshot>>) => expect(await snapshot()).toEqual(before);
 
@@ -485,12 +455,9 @@ describe("the pending answer grants nothing and belongs to one browser (threat m
       ["the account is now the house account", async () => void (await env.DB.prepare("UPDATE identities SET subject = ? WHERE provider = 'github'").bind(env.HOUSE_GITHUB_ID).run())],
       ["the address no longer matches", async () => void (await env.DB.prepare("UPDATE identities SET email_hash = 'zz' WHERE provider = 'github'").run())],
       ["the identity now exists elsewhere", async () => void (await env.DB.batch([env.DB.prepare("INSERT INTO accounts (id, created_at) VALUES ('stranger', 'x')"), env.DB.prepare("INSERT INTO identities (provider, subject, account_id, display_name, created_at) VALUES ('google', 'g-1', 'stranger', 'x', 'x')")]))],
-      ["the flag was turned off", async () => { flags.delete("sign-in-email-join"); resetFlags(); }],
     ];
     for (const [name, change] of changes) {
       await env.DB.batch([env.DB.prepare("DELETE FROM sessions"), env.DB.prepare("DELETE FROM pending_joins"), env.DB.prepare("DELETE FROM join_declined"), env.DB.prepare("DELETE FROM identities"), env.DB.prepare("DELETE FROM accounts")]);
-      flags.add("sign-in-email-join");
-      resetFlags();
       await owner();
       const { jar, csrf } = await asked();
       await change();
@@ -542,7 +509,6 @@ async function addGoogle(jar: Jar, who: Who, csrf?: string) {
 }
 
 describe("a joined way cannot quietly take the account from its owner (N1)", () => {
-  beforeEach(() => flags.add("sign-in-email-join"));
   /** The owner's GitHub browser and the browser that came in through Google, joined by address. GitHub is a day older. */
   async function both() {
     const ownerJar = await owner();
@@ -683,7 +649,6 @@ describe("a joined way cannot quietly take the account from its owner (N1)", () 
 });
 
 describe("matching stays off for good once a way added by address was removed (N2)", () => {
-  beforeEach(() => flags.add("sign-in-email-join"));
 
   it("shows the switch off, says it cannot be turned on again, offers no button, and refuses the post that tries", async () => {
     const ownerJar = await owner();
@@ -713,7 +678,6 @@ describe("matching stays off for good once a way added by address was removed (N
 });
 
 describe("the small fixes carried from T-0091's review", () => {
-  beforeEach(() => flags.add("sign-in-email-join"));
 
   it("N3: Remove works when HOUSE_GITHUB_ID is not set", async () => {
     delete env.HOUSE_GITHUB_ID;
@@ -751,7 +715,6 @@ describe("the small fixes carried from T-0091's review", () => {
 
 // --- The hold reads the account's durable record of the join (T-0094, after review round 2) -------------------------------------
 describe("the hold reads the record of the join, not the ways the account has now", () => {
-  beforeEach(() => flags.add("sign-in-email-join"));
   const reset = () =>
     env.DB.batch([env.DB.prepare("DELETE FROM sessions"), env.DB.prepare("DELETE FROM pending_joins"), env.DB.prepare("DELETE FROM join_declined"), env.DB.prepare("DELETE FROM identities"), env.DB.prepare("DELETE FROM accounts")]);
   /** The owner's GitHub browser and the browser that came in through Google, joined by address. GitHub is a day older. */
@@ -772,7 +735,7 @@ describe("the hold reads the record of the join, not the ways the account has no
   const githubStays = async () => expect((await identities()).some((i: any) => i.provider === "github" && i.subject === "5001")).toBe(true);
   const fingerprintOf = async (jar: Jar) => sha256Hex(jar.get("__Host-session")!);
 
-  it("writes the record in the join, keeps it when the joined way is removed, and writes nothing when no join happened", async () => {
+  it("writes the record in the join, keeps it when the joined way is removed", async () => {
     const ownerJar = await owner();
     expect(await rows("SELECT email_joined_at AS at, email_joined_provider AS p FROM accounts")).toEqual([{ at: null, p: null }]);
     await joinedBrowser();
@@ -784,13 +747,6 @@ describe("the hold reads the record of the join, not the ways the account has no
     expect(where(await removeFrom(ownerJar, "google"))).toBe("/account?done=removed&p=google");
     expect(await rows("SELECT email_joined_at AS at, email_joined_provider AS p FROM accounts")).toEqual([{ at: record.at, p: "google" }]);
     expect(google).toBeDefined();
-    // With the flag off no join can happen, so no record is ever written.
-    await reset();
-    flags.delete("sign-in-email-join");
-    resetFlags();
-    await owner();
-    expect(signedIn(await withGoogle(new Map(), WHO))).toBe(true);
-    expect(await rows("SELECT COUNT(*) AS n FROM accounts WHERE email_joined_at IS NOT NULL")).toEqual([{ n: 0 }]);
   });
 
   it("B2: an add that is in flight when its session ends writes nothing (several add callbacks sent with the removal, at every position)", async () => {
@@ -937,8 +893,6 @@ describe("the hold reads the record of the join, not the ways the account has no
   });
 
   it("S5: a held session cannot make a key or allow an agent; the owner's can", async () => {
-    flags.add("spectral-oauth-connectors");
-    resetFlags();
     const { ownerJar, googleJar } = await both();
     expect(where(await postForm("/keys", googleJar, { csrf: await csrfOf(googleJar), name: "intruder" }))).toBe("/keys?done=held");
     expect(await count("account_keys")).toBe(0);

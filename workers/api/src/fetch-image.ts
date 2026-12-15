@@ -5,7 +5,7 @@
 //  - `redirect: "manual"` returns a 3xx answer as it is (workers/runtime-apis/request), so each target is checked
 //    before it is requested. Headers are forwarded to a redirect's target only in "follow" mode, never here.
 //  - `AbortSignal.timeout()` needs an active request context (changelog 2026-08-19): it is created in the call.
-//    It covers the body as well (the flag provider in ./flags.ts relies on the same).
+//    It covers the body as well.
 //  - `global_fetch_strictly_public` routes the fetch as from the public internet; it does not say that a name
 //    resolving to a private address is refused. See the result of T-0088.
 import type { ImageFetcher, ImageFetchFailure } from "@spectral/core";

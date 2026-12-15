@@ -18,11 +18,9 @@ export default defineConfig({
             wrangler: { configPath: path("workers/api/wrangler.jsonc") },
             remoteBindings: false,
             miniflare: {
-              // No test reaches the network: PostHog is stubbed per test, and anything else fails.
+              // No test reaches the network: anything not stubbed per test fails.
               outboundService: () => new Response("no network in tests", { status: 599 }),
               bindings: {
-                // Replaces the real project token from wrangler vars.
-                POSTHOG_PROJECT_TOKEN: "phc_test",
                 // Test-only: the real one is a Worker secret. GitHub itself is stubbed per test (sign-in.test.ts).
                 GITHUB_CLIENT_SECRET: "test-client-secret",
                 // Test-only: the real one is a Worker secret (R-0012).

@@ -1,17 +1,15 @@
 // Comments on a page (T-0095, R-0016 task 1): list_comments, add_comment, set_comment_resolved and the routes under
-// /v1/artifacts/{id}/comments, behind the flag spectral-comments. The flag is on except where a test says otherwise.
+// /v1/artifacts/{id}/comments.
 // One group per line of the task's acceptance list and of its threat model. Where an expectation is about who may do
 // what, the same call is made over HTTP and over MCP and both must answer alike.
 import { addComment, authenticate, COMMENT_ASK_WORDS, listComments, setCommentResolved, type AgentPrincipal } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { resetFlags } from "../src/flags";
 import { authorizationServer } from "../src/oauth";
 import { artifactStore } from "../src/store";
 import { call, E2E_KEY, env, headers, httpPublish, KEY, linkIdOf, META, migrate, OTHER_KEY, rpc, tool } from "./helpers";
 
 const FOUNDER = "founder-test-key";
-const OFF = "comments are switched off right now";
 const GONE_WRITE = { error: { code: "not_found", message: "no such artifact, or it is not live, so its comments cannot be changed" } };
 const GONE_READ = { error: { code: "not_found", message: "no such artifact" } };
 // Written as code units: a lone surrogate cannot be in a source file.
@@ -19,31 +17,12 @@ const LONE_HIGH = String.fromCharCode(0xd800);
 const LONE_LOW = String.fromCharCode(0xdc00);
 const NEVER = "0194f1a2-0000-7000-8000-000000000000";
 
-let flags: Record<string, boolean | "down">;
-let asked: string[];
 beforeAll(migrate);
 beforeEach(async () => {
   // Every test counts its own rows.
   await env.DB.batch([env.DB.prepare("DELETE FROM comment_changes"), env.DB.prepare("DELETE FROM comments"), env.DB.prepare("DELETE FROM comment_threads")]);
-  resetFlags();
-  asked = [];
-  flags = {};
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
-    const flag = JSON.parse((init as RequestInit).body as string).flag_keys_to_evaluate[0] as string;
-    asked.push(flag);
-    // Every flag is on but the ones a test sets, and but spectral-profiles (profiles.test.ts has that one).
-    const answer = flags[flag] ?? flag !== "spectral-profiles";
-    if (answer === "down") throw new Error("no network");
-    return Response.json({ flags: { [flag]: { enabled: answer } }, errorsWhileComputingFlags: false });
-  });
 });
 afterEach(() => vi.restoreAllMocks());
-
-/** Sets a flag for what follows: the provider keeps an answer for 30 seconds, so it is dropped. */
-function setFlag(name: string, value: boolean | "down") {
-  flags[name] = value;
-  resetFlags();
-}
 
 const post = (path: string, body: unknown, key: string | null) =>
   call(path, { method: "POST", headers: headers(key, { "Content-Type": "application/json" }), body: JSON.stringify(body) });
@@ -251,15 +230,12 @@ describe("the tools are listed to the model and the interface, and every other t
       expect(byName.get(name)._meta, name).toEqual({ ui: { visibility: ["model", "app"] } });
     }
     const app = result.tools.filter((t: any) => (t._meta?.ui?.visibility ?? ["model", "app"]).includes("app")).map((t: any) => t.name);
-    expect(app.sort()).toEqual(["add_comment", "list_comments", "preview_page", "set_comment_resolved", "show_page"]);
+    expect(app.sort()).toEqual(["add_comment", "list_comments", "preview_page", "save_comment", "set_comment_resolved", "show_page"]);
     // A text-only client sends no interface extension, which is every request of this suite: it is offered the same three, in full.
     for (const name of ["list_comments", "add_comment", "set_comment_resolved"]) {
       expect(byName.get(name).description.length).toBeGreaterThan(100);
       expect(byName.get(name).inputSchema.properties.artifactId).toBeDefined();
     }
-    // Listed whatever the flag says.
-    setFlag("spectral-comments", false);
-    expect((await rpc("tools/list", {})).result.tools.map((t: any) => t.name)).toEqual(result.tools.map((t: any) => t.name));
   });
 
   it("says in the tool words that a comment is data, the part's text is the page's, and the page changes only for comments the person pointed to", async () => {
@@ -391,7 +367,7 @@ describe("who may read and write is decided in the core, as for the page", () =>
     expect((await hList(e2e.artifactId, FOUNDER)).body).toEqual(GONE_READ);
   });
 
-  it("is refused with no key or a wrong key, and from a web page, without asking PostHog", async () => {
+  it("is refused with no key or a wrong key, and from a web page", async () => {
     const page = await publish("keyless");
     for (const key of [null, "not-a-key"]) {
       expect((await hList(page.artifactId, key)).status).toBe(401);
@@ -403,7 +379,6 @@ describe("who may read and write is decided in the core, as for the page", () =>
     // A request made by a web page carries no authority, whatever key the network added.
     const r = await call(`/v1/artifacts/${page.artifactId}/comments`, { headers: headers(KEY, { Origin: "https://evil.example" }) });
     expect(r.status).toBe(401);
-    expect(asked).toEqual([]);
   });
 
   it("refuses a bad version, an unknown thread and bad fields as invalid_request or not_found, and a stale version as conflict", async () => {
@@ -435,38 +410,8 @@ describe("who may read and write is decided in the core, as for the page", () =>
   });
 });
 
-describe("the flag", () => {
-  it("answers not_found with the stated words, over HTTP and MCP, for every comment route and tool, and stores nothing", async () => {
-    const page = await publish("flag");
-    const t = await thread(page.artifactId, "before it was off");
-    const before = await rows();
-    setFlag("spectral-comments", false);
-    const off = { error: { code: "not_found", message: OFF } };
-    for (const [h, m] of [
-      [await hList(page.artifactId, KEY), await mList({ artifactId: page.artifactId }, KEY)],
-      [await hAdd(page.artifactId, { version: 1, text: "x" }, KEY), await mAdd({ artifactId: page.artifactId, version: 1, text: "x" }, KEY)],
-      [await hResolve(page.artifactId, t.threadId, true, KEY), await mResolve({ artifactId: page.artifactId, threadId: t.threadId, resolved: true }, KEY)],
-    ] as Array<[Said, Said]>) {
-      expect([h.status, h.body]).toEqual([404, off]);
-      alike(h, m);
-    }
-    // Even a page that is not the caller's: the answer does not depend on the page.
-    expect((await hList(NEVER, KEY)).body).toEqual(off);
-    expect(await rows()).toEqual(before);
-  });
-
-  it("is off when PostHog does not answer, and is asked once the caller is known, after the key", async () => {
-    const page = await publish("down");
-    setFlag("spectral-comments", "down");
-    expect((await hList(page.artifactId, KEY)).body).toEqual({ error: { code: "not_found", message: OFF } });
-    asked.length = 0;
-    resetFlags();
-    expect((await hList(page.artifactId, null)).status).toBe(401);
-    expect(asked).toEqual([]);
-  });
-
-  it("leaves every existing route and tool answering as before while it is off", async () => {
-    setFlag("spectral-comments", false);
+describe("the other routes", () => {
+  it("leaves every existing route and tool answering as before", async () => {
     const page = await publish("existing");
     expect((await call(`/v1/artifacts/${page.artifactId}`, { headers: headers(KEY) })).status).toBe(200);
     expect((await tool("get_artifact", { artifactId: page.artifactId })).isError).toBe(false);

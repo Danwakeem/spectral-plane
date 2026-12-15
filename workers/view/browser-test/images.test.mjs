@@ -23,7 +23,6 @@ beforeAll(async () => {
   workers = await startWorkers({
     viewPort: port,
     artifactOrigin: view,
-    outbound: () => Response.json({ flags: { "spectral-preview-images": { enabled: true } }, errorsWhileComputingFlags: false }),
   });
   // The control: the same bytes as a page of their own, without the viewer's headers.
   const served = new Map();

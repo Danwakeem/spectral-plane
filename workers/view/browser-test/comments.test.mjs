@@ -20,8 +20,7 @@ const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const LOOK = '<link rel="stylesheet" href="/_sdk/@speck/look@0.2.0/look.css">';
 
 let browser;
-let on; // chat preview, comments and revise on
-let noComments; // chat preview on, comments off
+let on;
 let viewOrigin;
 let hostJs;
 let hostPort;
@@ -48,11 +47,6 @@ const serve = (port, host, handler) =>
     const server = createServer(handler);
     server.listen(port, host, () => resolve(server));
   });
-const posthog = (enabled) => async (request) => {
-  const body = await request.json();
-  const flag = body.flag_keys_to_evaluate[0];
-  return Response.json({ flags: { [flag]: { enabled: enabled.includes(flag) } }, errorsWhileComputingFlags: false });
-};
 
 beforeAll(async () => {
   const viewPort = await freePort();
@@ -61,9 +55,7 @@ beforeAll(async () => {
     viewPort,
     artifactOrigin: viewOrigin,
     viewBase: viewOrigin,
-    outbound: posthog(["spectral-chat-preview", "spectral-comments", "spectral-revise"]),
   });
-  noComments = await startWorkers({ outbound: posthog(["spectral-chat-preview"]) });
   hostJs = (
     await build({ entryPoints: [here("chat-preview-host/host.js")], bundle: true, write: false, format: "esm", logLevel: "silent" })
   ).outputFiles[0].text;
@@ -89,7 +81,6 @@ afterAll(async () => {
   await browser?.close();
   for (const server of servers) server.close();
   await on?.dispose();
-  await noComments?.dispose();
 });
 
 const api = (workers, path, body, method = "POST") =>
@@ -893,20 +884,6 @@ for (const mode of ["proxy", "direct"]) {
       await again.page.close();
     });
 
-    it("hides the comment panel when comments are switched off, and shows the page as before", async () => {
-      const artifactId = await publish(noComments, "no comments", PAGE);
-      const shown = await draw(mode, noComments, artifactId);
-      await shown.pageFrame.locator("html[data-ready]").waitFor({ state: "attached" });
-      await shown.view.locator("#reload:not([disabled])").waitFor();
-      await shown.view.locator("#comments").waitFor({ state: "hidden" });
-      // The interface asked once, was told it is off, and has no picker: a click in the page does nothing.
-      await shown.pageFrame.locator("#costs p").click();
-      expect(await shown.view.locator("#compose").isHidden()).toBe(true);
-      const log = await shown.log();
-      expect(log.toolCalls).toEqual(["preview_page", "list_comments"]);
-      expect(log.messages).toEqual([]);
-      await shown.page.close();
-    });
   });
 }
 

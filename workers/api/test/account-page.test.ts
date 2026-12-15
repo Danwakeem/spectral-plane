@@ -5,7 +5,6 @@
 import { listMyWays, readSession, removeWay, signIn as coreSignIn, type AgentGrants } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { resetFlags } from "../src/flags";
 import { resetGoogleKeys } from "../src/google";
 import { icon } from "../src/icons";
 import { agentGrants, authorizationServer } from "../src/oauth";
@@ -36,7 +35,6 @@ async function jwt(claims: Record<string, unknown>) {
 }
 
 // --- the stand-ins -----------------------------------------------------------------------------------------------
-let flags: Set<string>;
 let googleCodes: Map<string, Record<string, unknown>>;
 let githubCodes: Map<string, { id: number; login: string; email?: string }>;
 let tokenRequests: string[];
@@ -54,9 +52,7 @@ const wipe = () =>
     env.DB.prepare("DELETE FROM accounts"),
   ]);
 beforeEach(async () => {
-  resetFlags();
   resetGoogleKeys();
-  flags = new Set(["sign-in-google"]);
   googleCodes = new Map();
   githubCodes = new Map();
   tokenRequests = [];
@@ -65,10 +61,6 @@ beforeEach(async () => {
   await wipe();
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-    if (url.startsWith("https://us.i.posthog.com/flags")) {
-      const body = JSON.parse(init!.body as string);
-      return Response.json({ flags: Object.fromEntries(body.flag_keys_to_evaluate.map((k: string) => [k, { enabled: flags.has(k) }])), errorsWhileComputingFlags: false });
-    }
     if (url === TOKEN_URL) {
       const code = (init?.body as URLSearchParams).get("code") ?? "";
       tokenRequests.push(code);
@@ -125,7 +117,7 @@ const csrfOf = async (jar: Jar) => /name="csrf" value="([0-9a-f]{64})"/.exec(awa
 const post = async (path: string, jar: Jar, fields: Record<string, string> = {}, over: { origin?: string | null } = {}) =>
   form(path, jar, { csrf: await csrfOf(jar), ...fields }, over);
 
-const ctx = () => ({ principal: null, store: artifactStore(env), now: new Date(), emailMatchKey: "test-email-match-key", emailJoin: flags.has("sign-in-email-join"), houseGithubId: env.HOUSE_GITHUB_ID });
+const ctx = () => ({ principal: null, store: artifactStore(env), now: new Date(), emailMatchKey: "test-email-match-key", emailJoin: true, houseGithubId: env.HOUSE_GITHUB_ID });
 interface Person { accountId: string; token: string; jar: Jar }
 let counter = 0;
 /** An account and a signed-in session, made by the core's own sign-in (the HTTP sign-in flows are covered elsewhere). */
@@ -297,13 +289,10 @@ describe("adding a way (R-0012 §4 steps 2 to 5)", () => {
     expect(page).not.toContain("/account/add/");
   });
 
-  it("offers Add for each set-up provider not yet on the account, Google only while its flag is on, and needs a session", async () => {
+  it("offers Add for each set-up provider not yet on the account, and needs a session", async () => {
     const a = await person("github", "205");
-    expect(await (await app("/account", a.jar)).text()).toContain('action="/account/add/google"');
-    flags = new Set();
-    resetFlags();
     const page = await (await app("/account", a.jar)).text();
-    expect(page).not.toContain("/account/add/google");
+    expect(page).toContain('action="/account/add/google"');
     expect(page).not.toContain("/account/add/github");
     const out = await app("/account", new Map());
     expect([out.status, where(out)]).toEqual([303, "/"]);
@@ -882,8 +871,6 @@ describe("removing a way", () => {
   });
 
   it("switches matching off for good when the way removed was added because its address matched, and it does not join again", async () => {
-    flags.add("sign-in-email-join");
-    resetFlags();
     const gh = await person("github", "607", "octo-cat", "match@gmail.com");
     // The person is asked, and says yes (T-0094: the silent join of T-0091 is now this question).
     expect(await accountOfProvider("google", "g-607", await googleHttp(new Map(), "g-607", "match@gmail.com", "yes"))).toBe(gh.accountId);
@@ -909,8 +896,6 @@ describe("removing a way", () => {
 describe("the notice (A5) and the switch", () => {
   const gmail = "match@gmail.com";
   async function joined() {
-    flags.add("sign-in-email-join");
-    resetFlags();
     const gh = await person("github", "701", "octo-cat", gmail);
     await addPage(gh.accountId);
     // Sign in with Google through the whole flow: the callback asks, and the person says yes.
@@ -959,22 +944,7 @@ describe("the notice (A5) and the switch", () => {
     expect(gh.accountId).toBe(older.accountId);
   });
 
-  it("with sign-in-email-join off, nothing joins and no notice or offer appears", async () => {
-    const gh = await person("github", "704", "octo-cat", gmail);
-    const jar: Jar = new Map();
-    const start = await app("/auth/google", jar);
-    const to = new URL(start.headers.get("location")!);
-    const code = vouch("google", "g-704", { nonce: to.searchParams.get("nonce")!, email: gmail });
-    const landed = await app(callbackPath("google", code, to.searchParams.get("state")!), jar);
-    expect(await landed.text()).toContain('href="/pages"');
-    expect(await identitiesOf(gh.accountId)).toEqual(["github:704"]);
-    const text = await (await app("/pages", jar)).text();
-    expect(text).not.toContain("same address");
-  });
-
   it("offers, after rule 4, to make the two accounts one, and the offer leads through the add flow: the empty new account is absorbed", async () => {
-    flags.add("sign-in-email-join");
-    resetFlags();
     const gh = await person("github", "705", "octo-cat", gmail);
     await addPage(gh.accountId);
     // The owner switched matching off, so a Google sign-in with the same address makes its own account (rule 4).
@@ -998,8 +968,6 @@ describe("the notice (A5) and the switch", () => {
   });
 
   it("does not offer when the matching account is suspended, or no other provider has the address", async () => {
-    flags.add("sign-in-email-join");
-    resetFlags();
     const gh = await person("github", "706", "octo-cat", gmail);
     await env.DB.prepare("UPDATE accounts SET email_join_off = 1, suspended_at = 'x' WHERE id = ?").bind(gh.accountId).run();
     const jar: Jar = new Map();

@@ -78,9 +78,7 @@ describe("log-guard", () => {
   });
 
   it("logs a revision as its status alone, over both adapters, and refusals not at all", async () => {
-    const workers = await startWorkers({
-      outbound: () => Response.json({ flags: { "spectral-revise": { enabled: true } }, errorsWhileComputingFlags: false }),
-    });
+    const workers = await startWorkers();
     try {
       const linkId = await workers.publish(`${META}<p>x</p>`);
       const artifactId = await workers.db.prepare("SELECT id FROM artifacts").first("id");
@@ -109,63 +107,6 @@ describe("log-guard", () => {
     }
   });
 
-  it("says why a flag lookup got no complete answer, with the flag and a reason only", async () => {
-    // The real provider and the real guard in workerd; PostHog is a stand-in per case.
-    const workers = await startWorkers({
-      apiScript: await bundleSource(`
-        import "./packages/core/src/log-guard.ts";
-        import { WorkerEntrypoint } from "cloudflare:workers";
-        import { PostHogFlagsProvider } from "./workers/api/src/flags.ts";
-        export class ViewResolver extends WorkerEntrypoint {}
-        const secret = "secretvalue";
-        const answer = (flags, extra = {}) => () => Response.json({ flags, errorsWhileComputingFlags: false, ...extra });
-        const on = { "spectral-revise": { enabled: true }, "spectral-other": { enabled: true } };
-        const cases = [
-          answer(on),
-          answer({ "spectral-revise": { enabled: false } }),
-          "expired",
-          () => { throw new TypeError(secret); },
-          () => new Response(secret, { status: 500 }),
-          answer(on, { quotaLimited: [secret] }),
-          answer(on, { errorsWhileComputingFlags: true }),
-          () => new Response("{" + secret),
-          () => Response.json(null),
-          answer({ "spectral-revise": { enabled: secret } }),
-          answer({ [secret]: { enabled: true } }),
-        ];
-        export default { async fetch() {
-          const deadline = AbortSignal.timeout.bind(AbortSignal);
-          const values = [];
-          for (const posthog of cases) {
-            const expired = posthog === "expired";
-            AbortSignal.timeout = expired ? () => AbortSignal.abort() : deadline;
-            globalThis.fetch = async (url, init) => {
-              if (init.signal.aborted) throw init.signal.reason;
-              return posthog();
-            };
-            const provider = new PostHogFlagsProvider("phc_" + secret);
-            const context = { targetingKey: "agent:" + secret };
-            values.push((await provider.resolveBooleanEvaluation("spectral-revise", false, context)).value);
-          }
-          // A name that is not one of the code's flags is not printed.
-          globalThis.fetch = async () => new Response("down", { status: 500 });
-          await new PostHogFlagsProvider("phc_x").resolveBooleanEvaluation(secret, false, { targetingKey: "e2e" });
-          return Response.json(values);
-        } };`),
-    });
-    try {
-      expect(await (await fetch(workers.urls.api)).json()).toEqual([true, ...Array(10).fill(false)]);
-      await settle();
-      const line = (reason) => `log {"event":"flag","flag":"spectral-revise","reason":"${reason}"}`;
-      // None for the two complete answers.
-      expect(lines(workers.output())).toEqual(
-        ["timeout", "network", "status", "quota", "errors", "malformed", "malformed", "malformed", "missing"].map(line),
-      );
-    } finally {
-      await workers.dispose();
-    }
-  });
-
   it("prints a record of closed-set values only, checked at write time", async () => {
     const workers = await startWorkers({
       apiScript: await bundleSource(`
@@ -184,17 +125,8 @@ describe("log-guard", () => {
             { ...ok, status: 200.5 }, { ...ok, errorClass: s }, { ...ok, event: { toString: () => s } },
             { status: 500 }, { event: "error" }, { ...ok, flag: "spectral-revise" }, { ...ok, reason: "timeout" },
           ]) writeRecord(bad);
-          const flagged = { event: "flag", flag: "spectral-revise", reason: "timeout" };
-          for (const bad of [
-            { ...flagged, flag: s }, { ...flagged, reason: s }, { ...flagged, status: 200 },
-            { ...flagged, errorClass: "api_request" }, { ...flagged, distinctId: s }, { ...flagged, [Symbol(s)]: s },
-            { ...flagged, reason: { toString: () => "timeout" } }, { event: "flag", flag: "spectral-revise" },
-            { event: "flag", reason: "timeout" },
-          ]) writeRecord(bad);
-          let asked = 0;
-          writeRecord({ ...flagged, get reason() { return asked++ ? s : "quota"; } });
-          writeRecord({ ...flagged, flag: "spectral-preview-images", toJSON: undefined });
-          writeRecord(flagged);
+          // The one line this guard used to print besides these, a record of the flag lookups, is gone: it is printed no more.
+          writeRecord({ event: "flag", flag: "spectral-revise", reason: "timeout" });
           logEvent(s, 500);
           logEvent("error", 500, s);
           console.log(ok);
@@ -210,8 +142,6 @@ describe("log-guard", () => {
       expect(await (await fetch(workers.urls.api)).text()).toBe("done");
       await settle();
       expect(lines(workers.output())).toEqual([
-        'log {"event":"flag","flag":"spectral-revise","reason":"quota"}',
-        'log {"event":"flag","flag":"spectral-revise","reason":"timeout"}',
         'log {"event":"publish","status":201}',
         'error {"event":"error","status":500,"errorClass":"view_request"}',
         'log {"event":"publish","status":200}',

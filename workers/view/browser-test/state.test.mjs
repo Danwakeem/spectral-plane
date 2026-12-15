@@ -1,6 +1,6 @@
 // A published page reads and changes its own state in Chromium (R-0007 Task S2, T-0047): its script
 // calls /s/<its link id> on the viewer; the viewer's CSP names the origin Chromium really loads.
-// Both Workers in local workerd, with the state flag on for everyone.
+// Both Workers in local workerd.
 import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { STATE_PAGE_EXAMPLE } from "../../../packages/core/src/state-example.ts";
@@ -35,7 +35,6 @@ let browsers = [];
 let artifactId;
 let url;
 
-const flagsOn = () => Response.json({ flags: { "spectral-state": { enabled: true } }, errorsWhileComputingFlags: false });
 const agent = async (path, body) => {
   const response = await fetch(workers.urls.api + path, {
     method: "POST",
@@ -56,7 +55,7 @@ async function published() {
 beforeAll(async () => {
   const port = await freePort();
   view = `http://127.0.0.1:${port}`;
-  workers = await startWorkers({ viewPort: port, artifactOrigin: view, outbound: flagsOn });
+  workers = await startWorkers({ viewPort: port, artifactOrigin: view });
   ({ artifactId, url } = await published());
   // Two browsers, so that "a second browser" is a separate process with nothing in common.
   browsers = [await chromium.launch(), await chromium.launch()];

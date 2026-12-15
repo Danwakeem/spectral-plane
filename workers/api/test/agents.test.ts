@@ -2,9 +2,8 @@
 // library's own helpers, as the Allow page will; a person is made with the core's own sign-in. One group of tests per
 // line of the task's threat model.
 import { listMyAgents, mayAllowAgent, readSession, revokeMyAgent, signIn, type AgentGrants } from "@spectral/core";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { resetFlags } from "../src/flags";
 import { agentGrants, authorizationServer } from "../src/oauth";
 import { artifactStore } from "../src/store";
 import { env as baseEnv, headers, migrate } from "./helpers";
@@ -12,22 +11,9 @@ import { env as baseEnv, headers, migrate } from "./helpers";
 const APP = "https://app.speck.page";
 const RESOURCE = `${APP}/mcp`;
 const REDIRECT = "http://127.0.0.1:8123/callback";
-const FLAG = "spectral-oauth-connectors";
 const FOUNDER = "founder-test-key";
 
-let oauthOn: boolean;
 beforeAll(migrate);
-beforeEach(() => {
-  resetFlags();
-  oauthOn = true;
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
-    const body = JSON.parse(init!.body as string);
-    return Response.json({
-      flags: Object.fromEntries(body.flag_keys_to_evaluate.map((k: string) => [k, { enabled: k === FLAG ? oauthOn : true }])),
-      errorsWhileComputingFlags: false,
-    });
-  });
-});
 afterEach(() => vi.restoreAllMocks());
 
 /** The real bindings, or the same with a KV namespace that counts what is done to it (and may fail). */
@@ -203,32 +189,8 @@ describe("a client's name is text from a stranger", () => {
   });
 });
 
-describe("flag off means off", () => {
-  it("keeps /keys as it was: same title and heading, no agents section, and no KV operation", async () => {
-    oauthOn = false;
-    const a = await person();
-    const { env, operations } = withKv();
-    const page = await keysPage(a, "?done=agent-revoked", env);
-    expect(page).toContain("<title>Your keys</title>");
-    expect(page).toContain("<h1>Your keys</h1>");
-    expect(page).not.toContain("Agents you allowed");
-    expect(page).not.toContain("The agent was revoked");
-    expect(page).toContain("<h2>Keys</h2>");
-    expect(operations).toEqual([]);
-  });
-
-  it("makes the revoke route an unknown route, as a path that never existed, and no KV operation happens", async () => {
-    oauthOn = false;
-    const a = await person();
-    const { env, operations } = withKv();
-    const real = await revokeForm(a, "A".repeat(16), {}, env);
-    const never = await app("/keys/agents/never", { method: "POST", token: a.token }, env);
-    expect(real.status).toBe(404);
-    expect(await real.text()).toBe(await never.text());
-    expect(operations).toEqual([]);
-  });
-
-  it("with the flag on, the title and heading are 'Keys and agents'", async () => {
+describe("the keys page", () => {
+  it("the title and heading are 'Keys and agents'", async () => {
     const a = await person();
     const page = await keysPage(a);
     expect(page).toContain("<title>Keys and agents</title>");

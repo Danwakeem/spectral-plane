@@ -1,5 +1,5 @@
 // Both Workers under local 'npm run dev', wired by the real service binding.
-// Local only: no credential, no Cloudflare or PostHog call.
+// Local only: no credential, no Cloudflare call.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
@@ -39,9 +39,8 @@ async function migrate(state) {
  * `github`: the address of a stand-in for GitHub (T-0063). The app is then reached as `app`, at `localhost` on the
  * API's port: a different site from the 127.0.0.1 stand-in, as GitHub is from the app.
  * `google`: the address of a stand-in for Google (T-0089): its authorization, token and key addresses, and a client id and secret.
- * `posthogToken`: a (made-up) PostHog project token, for an entry script that answers the flags itself.
  */
-export async function startStack({ entries = {}, artifactOrigin, github, google, posthogToken = "" } = {}) {
+export async function startStack({ entries = {}, artifactOrigin, github, google } = {}) {
   const script = (entry) => (entry ? [fileURLToPath(new URL(entry, import.meta.url))] : []);
   const dir = await mkdtemp(`${tmpdir()}/view-browser.`);
   await mkdir(`${dir}/home`);
@@ -107,7 +106,6 @@ export async function startStack({ entries = {}, artifactOrigin, github, google,
         "agent:browser": createHash("sha256").update(KEY).digest("hex"),
         ...(github ? { founder: createHash("sha256").update(FOUNDER_KEY).digest("hex") } : {}),
       })}`,
-      "--var", `POSTHOG_PROJECT_TOKEN:${posthogToken}`,
       "--var", `VIEW_BASE:${view}`,
       ...(github
         ? [

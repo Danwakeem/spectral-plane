@@ -12,6 +12,8 @@ import {
   putBackArtifact,
   readArtifact,
   readState,
+  reviseArtifact,
+  setState,
   REVISE_ID_WORDS,
   SHARE_METADATA_EXAMPLE,
   STATE_PAGE_EXAMPLE,
@@ -21,14 +23,12 @@ import {
 import { logEvent } from "@spectral/core/log";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { context, MAX_BODY_BYTES, principalOf, readBody } from "./context";
+import { context, MAX_BODY_BYTES, readBody } from "./context";
 import { AMBIGUOUS_RECEIPT, isUnambiguousJson } from "./strict-json";
 import type { Env } from "./env";
-import { revise } from "./revise";
-import { addImage, imageFetchEnabled } from "./images";
-import { changeState } from "./state";
+import { addImage } from "./images";
 import { registerWait } from "./wait";
-import { profilesOn, whoamiAnswer } from "./profile";
+import { whoamiAnswer } from "./profile";
 import { MODEL_ONLY, PAGE_PREVIEW_URI, previewPage, showPage } from "./preview";
 import {
   ADD_COMMENT_DESCRIPTION,
@@ -70,12 +70,12 @@ function toolResult<T extends object>(result: Result<T>) {
   };
 }
 
-function server(request: Request, env: Env, raw: Request, fetchByAddress: boolean, saveComments: boolean): McpServer {
+function server(request: Request, env: Env, raw: Request): McpServer {
   // Listed so that a client which offers tasks only to servers that name the extension will offer them here.
   const mcp = new McpServer(
     { name: "spectral-api", version: "0.1.0" },
     // The instructions reach the agent when it connects, before it writes a page (R-0013 section 3).
-    { capabilities: { extensions: { "io.modelcontextprotocol/tasks": {} } }, instructions: LOOK_WORDS + (fetchByAddress ? LOOK_WORDS_FETCH : "") },
+    { capabilities: { extensions: { "io.modelcontextprotocol/tasks": {} } }, instructions: LOOK_WORDS + LOOK_WORDS_FETCH },
   );
   // Read once: a batch may hold several put-backs, and a body can be read only once.
   let rawText: Promise<string | null> | undefined;
@@ -167,7 +167,7 @@ function server(request: Request, env: Env, raw: Request, fetchByAddress: boolea
       ),
     },
     async (input) => {
-      const result = await revise(input, await context(request, env), env);
+      const result = await reviseArtifact(input, await context(request, env));
       if (result.ok) logEvent("revise", 200);
       return toolResult(result);
     },
@@ -187,20 +187,16 @@ function server(request: Request, env: Env, raw: Request, fetchByAddress: boolea
       "which stays at its address until the page is taken down. A picture that could not be made smaller is " +
       "stored as sent, location data included, and only up to 500,000 bytes: do not use a photo with location " +
       "data in it unless you must. At most 30 pictures on a page and 100 a day for an account." +
-      // Only where fetching by address is on: the words do not promise what is off.
-      (fetchByAddress
-        ? " If you cannot write the bytes, give imageUrl instead of imageBase64 (exactly one): the address of a " +
-          "PNG or JPEG that anyone can open without signing in (https, a host name, no port, no login). The service " +
-          "fetches it and treats it as if you had sent the file. At most 100 fetches a day for an account."
-        : ""),
+      " If you cannot write the bytes, give imageUrl instead of imageBase64 (exactly one): the address of a " +
+      "PNG or JPEG that anyone can open without signing in (https, a host name, no port, no login). The service " +
+      "fetches it and treats it as if you had sent the file. At most 100 fetches a day for an account.",
     inputSchema: advertised(
       {
         artifactId: "The id returned by publish_artifact or get_artifact",
         imageBase64: "The PNG or JPEG file, as padded base64",
-        ...(fetchByAddress ? { imageUrl: "Instead of imageBase64: the https address of a PNG or JPEG anyone can open without signing in" } : {}),
+        imageUrl: "Instead of imageBase64: the https address of a PNG or JPEG anyone can open without signing in",
       },
-      ["artifactId", ...(fetchByAddress ? [] : ["imageBase64"])],
-      // With the flag off the schema does not name imageUrl, and a call that does gets the core's "not available".
+      ["artifactId"],
       true,
     ),
   };
@@ -282,7 +278,7 @@ function server(request: Request, env: Env, raw: Request, fetchByAddress: boolea
         },
       ),
     },
-    async (input) => toolResult(await changeState(input, await context(request, env), env)),
+    async (input) => toolResult(await setState(input, await context(request, env))),
   );
   mcp.registerTool(
     "read_state",
@@ -407,7 +403,7 @@ function server(request: Request, env: Env, raw: Request, fetchByAddress: boolea
   // The first name of add_image, for a client that learned it. Listed last; the same description and the same code.
   mcp.registerTool("add_preview_image", { ...imageTool, description: `The first name of add_image; the same. ${imageTool.description}` }, addPicture);
   registerPagePreview(mcp, request, env);
-  registerComments(mcp, request, env, saveComments);
+  registerComments(mcp, request, env);
   return mcp;
 }
 
@@ -416,7 +412,7 @@ function server(request: Request, env: Env, raw: Request, fetchByAddress: boolea
  * in the interface and an agent's reply are the same call. They reach comment rows on pages the caller may act on and
  * nothing else; every other tool stays for the model alone.
  */
-function registerComments(mcp: McpServer, request: Request, env: Env, saveComments: boolean): void {
+function registerComments(mcp: McpServer, request: Request, env: Env): void {
   const BOTH = { ui: { visibility: ["model", "app"] } };
   mcp.registerTool(
     "list_comments",
@@ -453,28 +449,25 @@ function registerComments(mcp: McpServer, request: Request, env: Env, saveCommen
     async (input) => toolResult(await leaveComment(input, request, env)),
   );
   // The chat interface's Save (R-0017 §4, T-0101): for the app alone, so a host keeps it from the model's tool list and refuses the
-  // model's call. Only the tool's name makes a comment "typed": no argument can. It exists only while `spectral-profiles` is on
-  // for the caller; otherwise it is not listed and a call to it is for a tool that does not exist. No HTTP route answers to it.
-  if (saveComments) {
-    mcp.registerTool(
-      "save_comment",
-      {
-        _meta: { ui: { visibility: ["app"] } },
-        description: SAVE_COMMENT_DESCRIPTION,
-        inputSchema: advertised(
-          {
-            artifactId: "The id returned by publish_artifact or get_artifact",
-            text: "The note: plain text, at most 4,000 characters",
-            version: { type: "integer", description: "For a new thread: the page's current version" },
-            threadId: "To reply: the threadId list_comments gave. Left out, this starts a new thread",
-            anchor: { description: "For a new thread: the part of the page it is about, or left out for the whole page" },
-          },
-          ["artifactId", "text"],
-        ),
-      },
-      async (input) => toolResult(await saveComment(input, request, env)),
-    );
-  }
+  // model's call. Only the tool's name makes a comment "typed": no argument can. No HTTP route answers to it.
+  mcp.registerTool(
+    "save_comment",
+    {
+      _meta: { ui: { visibility: ["app"] } },
+      description: SAVE_COMMENT_DESCRIPTION,
+      inputSchema: advertised(
+        {
+          artifactId: "The id returned by publish_artifact or get_artifact",
+          text: "The note: plain text, at most 4,000 characters",
+          version: { type: "integer", description: "For a new thread: the page's current version" },
+          threadId: "To reply: the threadId list_comments gave. Left out, this starts a new thread",
+          anchor: { description: "For a new thread: the part of the page it is about, or left out for the whole page" },
+        },
+        ["artifactId", "text"],
+      ),
+    },
+    async (input) => toolResult(await saveComment(input, request, env)),
+  );
   mcp.registerTool(
     "set_comment_resolved",
     {
@@ -554,44 +547,12 @@ function registerPagePreview(mcp: McpServer, request: Request, env: Env): void {
   );
 }
 
-/**
- * What a call is, judged from the first 32 KiB of a copy of its body (a call whose method cannot be seen there is none of these):
- * `words` for an initialize or a tools/list, which carry the words and the list of tools; `saves` for a tools/call that names
- * save_comment, which exists only while its flag is on, so a call to it needs the same answer as the list.
- */
-async function looksAt(request: Request): Promise<{ words: boolean; saves: boolean }> {
-  const reader = request.method === "POST" ? request.clone().body?.getReader() : undefined;
-  if (!reader) return { words: false, saves: false };
-  const decoder = new TextDecoder();
-  let head = "";
-  try {
-    while (head.length < 32_768) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      head += decoder.decode(value, { stream: true });
-    }
-  } finally {
-    await reader.cancel();
-  }
-  return {
-    words: /"method"\s*:\s*"(?:initialize|tools\/list)"/.test(head),
-    saves: /"method"\s*:\s*"tools\/call"/.test(head) && /"name"\s*:\s*"save_comment"/.test(head),
-  };
-}
-
 export async function handleMcp(request: Request, env: Env): Promise<Response> {
-  // Whether the words may offer a picture by its address: the flag, for this caller. Asked only when the words are
-  // sent (initialize and tools/list), so that no other call costs a flag lookup or a second key lookup.
-  const looked = env.POSTHOG_PROJECT_TOKEN ? await looksAt(request) : { words: false, saves: false };
-  const principal = looked.words || looked.saves ? await principalOf(request, env) : null;
-  const fetchByAddress = looked.words && principal !== null && (await imageFetchEnabled(env, principal));
-  // save_comment is listed, and callable, only while `spectral-profiles` is on for this caller (failing closed).
-  const saveComments = principal !== null && (await profilesOn(env, principal));
   // A copy for put_back_artifact alone, which must see the text the SDK parsed (see there).
   // Nothing reads it unless that tool is called, so no other request is parsed twice.
   const raw = request.clone();
   // The SDK handler sends no Access-Control-Allow-* header, as the API requires (R-0003 §1.1).
-  return createMcpHandler(() => server(request, env, raw, fetchByAddress, saveComments), {
+  return createMcpHandler(() => server(request, env, raw), {
     // The SDK default (4 MiB) would refuse valid html that HTTP accepts.
     maxRequestBodySize: MAX_BODY_BYTES,
   }).fetch(request);

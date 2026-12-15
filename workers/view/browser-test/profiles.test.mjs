@@ -3,8 +3,7 @@
 // the interface in an opaque srcdoc frame, like OpenCode's). Set up as comments.test.mjs sets it up.
 //
 // What is proved here: a person's comment shows an initials mark and their name, or "You" with their name unset; an agent's shows the
-// bot icon and "Claude, for Dan" (or the agent's own name alone); a hostile name is text, never markup; and with profiles off the
-// header is as it was, from the same server. Every wait is on a locator, never a delay (FDN-027).
+// bot icon and "Claude, for Dan" (or the agent's own name alone); a hostile name is text, never markup. Every wait is on a locator, never a delay (FDN-027).
 import { build } from "esbuild";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
@@ -18,8 +17,7 @@ const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const LOOK = '<link rel="stylesheet" href="/_sdk/@speck/look@0.2.0/look.css">';
 
 let browser;
-let on; // chat preview, comments and profiles on
-let off; // chat preview and comments on, profiles off
+let on;
 let viewOrigin;
 let hostJs;
 let hostPort;
@@ -46,11 +44,6 @@ const serve = (port, host, handler) =>
     const server = createServer(handler);
     server.listen(port, host, () => resolve(server));
   });
-const posthog = (enabled) => async (request) => {
-  const body = await request.json();
-  const flag = body.flag_keys_to_evaluate[0];
-  return Response.json({ flags: { [flag]: { enabled: enabled.includes(flag) } }, errorsWhileComputingFlags: false });
-};
 
 beforeAll(async () => {
   const viewPort = await freePort();
@@ -59,9 +52,7 @@ beforeAll(async () => {
     viewPort,
     artifactOrigin: viewOrigin,
     viewBase: viewOrigin,
-    outbound: posthog(["spectral-chat-preview", "spectral-comments", "spectral-profiles"]),
   });
-  off = await startWorkers({ outbound: posthog(["spectral-chat-preview", "spectral-comments"]) });
   hostJs = (
     await build({ entryPoints: [here("chat-preview-host/host.js")], bundle: true, write: false, format: "esm", logLevel: "silent" })
   ).outputFiles[0].text;
@@ -87,7 +78,6 @@ afterAll(async () => {
   await browser?.close();
   for (const server of servers) server.close();
   await on?.dispose();
-  await off?.dispose();
 });
 
 const api = (workers, path, body, method = "POST") =>
@@ -219,16 +209,5 @@ for (const mode of ["proxy", "direct"]) {
       await shown.page.close();
     });
 
-    it("with profiles off, the header is as it was: the credential's name and kind, no mark and no icon", async () => {
-      const artifactId = await publish(off, "as before", PAGE);
-      await mcp(off, "tools/call", { name: "add_comment", arguments: { artifactId, text: "plain", version: 1 } });
-      const shown = await draw(mode, off, artifactId);
-      await ready(shown);
-      await shown.view.locator(".thread .note").filter({ hasText: "plain" }).waitFor();
-      const [head] = await heads(shown);
-      expect(head).toMatchObject({ bot: 0, mark: null, children: ["SPAN", "SPAN"] });
-      expect(head.text).toMatch(/^e2e(Key|Connected app)$/);
-      await shown.page.close();
-    });
   });
 }

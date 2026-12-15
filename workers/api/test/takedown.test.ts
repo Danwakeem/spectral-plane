@@ -1,6 +1,4 @@
-// Taking a page down and putting it back (R-0005 §6, Task D). There is no flag, so
-// nothing here switches anything on: PostHog is unreachable in every test, and a
-// test that asks it anything fails.
+// Taking a page down and putting it back (R-0005 §6, Task D).
 import {
   putBackArtifact,
   reviseArtifact,
@@ -9,26 +7,11 @@ import {
   type ArtifactStore,
   type ReviseContext,
 } from "@spectral/core";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { resetFlags } from "../src/flags";
+import { beforeAll, describe, expect, it } from "vitest";
 import { artifactStore } from "../src/store";
 import { call, E2E_KEY, env, headers, httpPublish, KEY, linkIdOf, META, migrate, OTHER_KEY, tool } from "./helpers";
 
 beforeAll(migrate);
-let asked: number;
-beforeEach(() => {
-  resetFlags();
-  asked = 0;
-  vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
-    asked++;
-    throw new TypeError("PostHog is unreachable");
-  });
-});
-afterEach(() => {
-  // Neither capability reads a flag, so PostHog was never asked.
-  expect(asked).toBe(0);
-  vi.restoreAllMocks();
-});
 
 const FOUNDER = "founder-test-key";
 const page = (text: string) => `<!doctype html>${META}<p>${text}</p>`;

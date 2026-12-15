@@ -107,7 +107,7 @@ describe("authenticate with KEY_… secrets", () => {
     "KEY_E2E ",
     "KEY_E2E\n",
     "PUBLISH_KEY_HASHES",
-    "POSTHOG_PROJECT_TOKEN",
+    "GITHUB_CLIENT_ID",
     "__proto__",
     "constructor",
   ])("ignores a secret named %j", async (name) => {
@@ -117,7 +117,7 @@ describe("authenticate with KEY_… secrets", () => {
 
   it("never lets a binding that is not a KEY_… secret act as a key, even one whose value looks like a key", async () => {
     const bindings = {
-      POSTHOG_PROJECT_TOKEN: K1,
+      GITHUB_CLIENT_ID: K1,
       PUBLISH_KEY_HASHES: K1,
       VIEW_BASE: await fingerprint(K1),
       OTHER: K1,

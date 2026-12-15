@@ -9,7 +9,7 @@ export const MAX_BODY_BYTES = 6 * 1_048_576 + 65_536;
 
 /**
  * The caller named by the bearer publish key, or by an OAuth access token where one is accepted (R-0011: /mcp on the
- * app's host, flag on), or null.
+ * app's host), or null.
  * A request made by a web page is a request with no key (R-0003 §1.5): the network may add a
  * key to anything a session's browser sends, and a page cannot set or remove these two headers.
  * curl, Node and MCP clients send neither.
@@ -17,7 +17,7 @@ export const MAX_BODY_BYTES = 6 * 1_048_576 + 65_536;
 export async function principalOf(request: Request, env: Env) {
   if (request.headers.has("origin") || request.headers.has("sec-fetch-site")) return null;
   const key = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1] ?? null;
-  // No key has a colon, so only a value with one asks where tokens are accepted (and what the flag says).
+  // No key has a colon, so only a value with one asks where tokens are accepted.
   const tokens = key?.includes(":") ? await tokenLookup(request, env) : undefined;
   return authenticate(key, env, (fingerprint) => artifactStore(env).findAccountKey(fingerprint), tokens);
 }

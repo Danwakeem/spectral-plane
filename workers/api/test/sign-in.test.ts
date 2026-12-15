@@ -601,7 +601,7 @@ describe("when sign-in is not set up", () => {
 });
 
 describe("what is sent away", () => {
-  it("sends nothing to PostHog or anywhere but GitHub's three addresses, whatever the request (the log itself is checked in the browser test)", async () => {
+  it("sends nothing anywhere but GitHub's three addresses, whatever the request (the log itself is checked in the browser test)", async () => {
     const jar: Jar = new Map();
     await signIn(jar, "log-code-1", person(61, "logger"));
     await signOutWith(jar, await formToken(jar));
@@ -799,7 +799,7 @@ describe("the verified address", () => {
     }
   });
 
-  it("puts no address and no hash in any log line, any page or PostHog", async () => {
+  it("puts no address and no hash in any log line, any page", async () => {
     const lines: string[] = [];
     for (const method of ["log", "info", "warn", "error", "debug"] as const) vi.spyOn(console, method).mockImplementation((...args) => void lines.push(args.join(" ")));
     const jar: Jar = new Map();

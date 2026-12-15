@@ -1,20 +1,9 @@
 // Searching your pages by title (T-0106): a filter on the same list, never a wider one.
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { resetFlags } from "../src/flags";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { call, headers, httpPublish, KEY, META, migrate, tool } from "./helpers";
 
 const FOUNDER = "founder-test-key";
 beforeAll(migrate);
-beforeEach(() => {
-  resetFlags();
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
-    const body = JSON.parse(init!.body as string);
-    return Response.json({
-      flags: Object.fromEntries(body.flag_keys_to_evaluate.map((k: string) => [k, { enabled: true }])),
-      errorsWhileComputingFlags: false,
-    });
-  });
-});
 afterEach(() => vi.restoreAllMocks());
 
 async function publish(title: string, key = KEY): Promise<string> {

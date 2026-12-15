@@ -4,7 +4,6 @@
 import { readSession, sha256Hex, signIn, viewArtifact } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { resetFlags } from "../src/flags";
 import { artifactStore } from "../src/store";
 import { call, E2E_KEY, env, headers, httpPublish, KEY, linkIdOf, META, migrate, tool, rpc } from "./helpers";
 
@@ -15,15 +14,6 @@ const page = (title: string) => ({ title, html: `<!doctype html>${META}<p>${titl
 
 beforeAll(migrate);
 beforeEach(async () => {
-  resetFlags();
-  // Every flag is on, so that the core's rules are what refuses.
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
-    const body = JSON.parse(init!.body as string);
-    return Response.json({
-      flags: Object.fromEntries(body.flag_keys_to_evaluate.map((k: string) => [k, { enabled: true }])),
-      errorsWhileComputingFlags: false,
-    });
-  });
   await env.DB.batch([
     env.DB.prepare("DELETE FROM takedowns"),
     env.DB.prepare("DELETE FROM links"),

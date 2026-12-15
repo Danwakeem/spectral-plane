@@ -366,7 +366,7 @@ describe("criterion 3(f): state requests (R-0007 §5)", () => {
 
   it("a write is a plain request: sent without a preliminary one, and answered", async () => {
     const seen = await probe(viewUrl, "state-write");
-    // No flag in this stack, so the viewer says it is switched off; what matters is that it arrived and was readable.
+    // The page has no such slot, so the viewer says 404; what matters is that it arrived and was readable.
     expect(seen.title).toMatch(/^ran 404 application\/json /);
     expect(seen.state.map((h) => h.method)).toEqual(["POST"]);
     expect(seen.state[0].headers["content-type"]).toBe("text/plain;charset=UTF-8");

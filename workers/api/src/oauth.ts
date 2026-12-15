@@ -1,6 +1,5 @@
 // OAuth for connectors, the resource side (R-0011, T-0070): the authorization server's own endpoints, the protected
-// resource metadata, and the challenge on /mcp. Everything here is behind the flag `spectral-oauth-connectors`, and
-// answers on the app's host only. An adapter, like http.ts and mcp.ts (AP-009): who a token stands for is decided by
+// resource metadata, and the challenge on /mcp. Everything here answers on the app's host only. An adapter, like http.ts and mcp.ts (AP-009): who a token stands for is decided by
 // `authenticate` in packages/core; this file finds the grant and reads the account, nothing more.
 //
 // The library is used through its documented API only: `OAuthAuthorizationServer`, its `fetch` and `validateToken`.
@@ -9,7 +8,6 @@ import { OAuthAuthorizationServer } from "@cloudflare/workers-oauth-provider";
 import { type AgentGrants, type TokenLookup } from "@spectral/core";
 import type { Env } from "./env";
 import { isAppHost } from "./host";
-import { isOauthEnabled } from "./flags";
 import { artifactStore } from "./store";
 
 export const AUTHORIZATION_SERVER_METADATA = "/.well-known/oauth-authorization-server";
@@ -101,7 +99,7 @@ const MAX_GRANT_PAGES = 10;
 
 /**
  * What the core's list of allowed agents and the Allow rule read and write (T-0071): the library's `listUserGrants`
- * and `revokeGrant`, nothing else. Used only while the flag is on. The library is reached inside each call, so a
+ * and `revokeGrant`, nothing else. The library is reached inside each call, so a
  * missing or failing KV is an error the core turns into a `Result`, never a throw at the caller.
  */
 export function agentGrants(env: Env): AgentGrants {
@@ -139,12 +137,11 @@ function onOwnOrigin(request: Request, env: Env, body?: string): Request {
 
 /**
  * How a token is found for `authenticate`, or nothing where a token is not accepted: only at /mcp on the app's host,
- * and only while the flag is on (R-0011 §3, review correction 2). At /v1, on the workers.dev host and with the flag
- * off a value with a colon is an unknown key, and nothing is read from KV. Asked only for a value that has a colon.
+ * (R-0011 §3, review correction 2). At /v1 and on the workers.dev host a value with a colon is an unknown key, and
+ * nothing is read from KV. Asked only for a value that has a colon.
  */
 export async function tokenLookup(request: Request, env: Env): Promise<TokenLookup | undefined> {
   if (!isAppHost(request, env) || new URL(request.url).pathname !== "/mcp") return undefined;
-  if (!(await isOauthEnabled(env))) return undefined;
   return {
     async findGrant(token) {
       try {
@@ -165,11 +162,11 @@ export async function tokenLookup(request: Request, env: Env): Promise<TokenLook
 }
 
 /**
- * The `401` that tells a connector where to start signing in: for /mcp on the app's host, once the flag is on, when
+ * The `401` that tells a connector where to start signing in: for /mcp on the app's host, when
  * `principalOf` found no caller (no credential, or one that is refused). Null: carry on as before.
  */
 export async function challengeIfNeeded(env: Env, found: boolean): Promise<Response | null> {
-  if (found || !(await isOauthEnabled(env))) return null;
+  if (found) return null;
   return Response.json(
     { error: { code: "unauthorized", message: "a publish key, or an allowed agent, is needed" } },
     {
@@ -187,7 +184,7 @@ const oauthError = (description: string, status = 400) =>
     { status, headers: noStore },
   );
 
-/** The paths answered here while the flag is on (the app answers them as unknown routes otherwise). */
+/** The paths answered here, on the app's host. */
 export const isOauthPath = (pathname: string) =>
   pathname === AUTHORIZATION_SERVER_METADATA || pathname === PROTECTED_RESOURCE_METADATA || pathname === TOKEN_ENDPOINT;
 
@@ -207,7 +204,7 @@ async function boundedText(request: Request, limit: number): Promise<string | nu
 /**
  * The authorization-server metadata and `/oauth/token` are the library's; the protected-resource metadata is ours,
  * because the authorization-server class does not serve it (review correction 1). Called on the app's host, for a
- * path in `isOauthPath`, with the flag on.
+ * path in `isOauthPath`.
  */
 export async function handleOAuth(request: Request, env: Env, context: ExecutionContext | undefined): Promise<Response> {
   // The library's authorization server does not use the context (read in 1.4.2); a test may call fetch without one.

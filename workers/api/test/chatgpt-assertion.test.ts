@@ -5,14 +5,12 @@
 import { readSession, signIn } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { resetFlags } from "../src/flags";
 import { agentGrants } from "../src/oauth";
 import { artifactStore } from "../src/store";
 import { env as baseEnv, headers, META, migrate } from "./helpers";
 
 const APP = "https://app.speck.page";
 const RESOURCE = `${APP}/mcp`;
-const FLAG = "spectral-oauth-connectors";
 const CHATGPT = "https://chatgpt.com/oauth/client.json";
 const JWKS = "https://chatgpt.com/oauth/jwks.json";
 const REDIRECT = "https://chatgpt.com/connector_platform_oauth_redirect";
@@ -36,7 +34,6 @@ async function sign(pair: Pair, claims: Record<string, unknown>) {
 
 let chatgptKeys: Pair;
 let strangerKeys: Pair;
-let oauthOn: boolean;
 let documents: Map<string, unknown>;
 beforeAll(async () => {
   await migrate();
@@ -44,20 +41,11 @@ beforeAll(async () => {
   strangerKeys = await makePair("stranger-1");
 });
 beforeEach(() => {
-  resetFlags();
-  oauthOn = true;
   documents = new Map();
   documents.set(CHATGPT, clientDocument(CHATGPT, JWKS));
   documents.set(JWKS, { keys: [chatgptKeys.jwk] });
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-    if (url.startsWith("https://us.i.posthog.com/flags")) {
-      const body = JSON.parse(init!.body as string);
-      return Response.json({
-        flags: Object.fromEntries(body.flag_keys_to_evaluate.map((k: string) => [k, { enabled: k === FLAG ? oauthOn : true }])),
-        errorsWhileComputingFlags: false,
-      });
-    }
     if (documents.has(url)) return Response.json(documents.get(url));
     return new Response("no network in tests", { status: 599 });
   });
@@ -282,11 +270,6 @@ describe("what is refused", () => {
     }
   });
 
-  it("with the flag off is an unknown route, as before", async () => {
-    oauthOn = false;
-    const r = await tokenRequest(withAssertion(await sign(chatgptKeys, claims()), { grant_type: "authorization_code", code: "x" }));
-    expect(r.status).toBe(404);
-  });
 });
 
 describe("the public client flow is unchanged", () => {

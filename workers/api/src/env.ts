@@ -8,8 +8,6 @@ export interface Env {
   PUBLISH_KEY_HASHES?: string;
   /** Artifact origin, the viewer's `ARTIFACT_ORIGIN` (`deploy-guard` holds the two equal). */
   VIEW_BASE: string;
-  /** PostHog's public project token (public by design). Unset: every flag is off. */
-  POSTHOG_PROJECT_TOKEN?: string;
   /** The app's origin, https://app.speck.page: the host the sign-in pages answer on. Unset: there are none. */
   APP_ORIGIN?: string;
   /** The OAuth App's client id (public by design). */
@@ -31,9 +29,9 @@ export interface Env {
   /** For tests only: stand-ins for https://github.com and https://api.github.com. Never set in production. */
   GITHUB_WEB_URL?: string;
   GITHUB_API_URL?: string;
-  /** The library's KV namespace for grants and tokens (R-0011). Read only while `spectral-oauth-connectors` is on. */
+  /** The library's KV namespace for grants and tokens (R-0011). */
   OAUTH_KV?: KVNamespace;
-  /** Cloudflare Images (Free plan). Used only while `spectral-image-shrink` is on; absent or failing, pictures are stored as sent. */
+  /** Cloudflare Images (Free plan). Used only while `IMAGE_SHRINK` (src/images.ts) is on, which it is not; absent or failing, pictures are stored as sent. */
   IMAGES?: ImagesBinding;
   /** The built React app (Static Assets, workers/api/app-dist). Reached only through app-react.ts; absent in a test that builds none. */
   ASSETS?: Fetcher;

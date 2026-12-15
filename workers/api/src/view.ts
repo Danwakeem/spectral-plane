@@ -4,7 +4,6 @@ import { NO_SUCH_LINK, viewArtifact, viewImage, viewState, writeState, type Capa
 import { logEvent } from "@spectral/core/log";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import type { Env } from "./env";
-import { isFlagEnabled } from "./flags";
 import { artifactStore } from "./store";
 
 /** What the viewer is told of a page's state: the value, or why not. `null` is "no such link". */
@@ -46,9 +45,7 @@ export class ViewResolver extends WorkerEntrypoint<Env> {
   }
 
   /**
-   * A guest's change to a slot of the page behind a link id: `body` is the request body as sent. The
-   * flag is asked only after the link is known to be live, with the id `guest`, so that one switch
-   * covers every guest. It fails closed. Never log the arguments.
+   * A guest's change to a slot of the page behind a link id: `body` is the request body as sent. Never log the arguments.
    */
   async writeState(linkId: string, body: Uint8Array): Promise<StateAnswer<unknown>> {
     try {
@@ -57,7 +54,6 @@ export class ViewResolver extends WorkerEntrypoint<Env> {
         {
           store: artifactStore(this.env),
           now: new Date(),
-          writesEnabled: () => isFlagEnabled(this.env, "spectral-state", null),
         },
       );
       return stateAnswer(result);

@@ -3,8 +3,7 @@
 import type { Env } from "../src/env";
 import { artifactStore } from "../src/store";
 import { ACCOUNT_LIMITS, reviseArtifact, viewArtifact, viewImage, viewState, writeState } from "@spectral/core";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { resetFlags } from "../src/flags";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { call, E2E_KEY, env, headers, httpPublish, KEY, linkIdOf, META, migrate, OTHER_KEY, tool } from "./helpers";
 
 const FOUNDER = "founder-test-key";
@@ -15,17 +14,6 @@ const page = (title: string) => ({ title, html: html(title) });
 const PAGE_BYTES = new TextEncoder().encode(html("x")).byteLength;
 
 beforeAll(migrate);
-beforeEach(() => {
-  resetFlags();
-  // Every flag is on, so that the core's rules are what refuses.
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
-    const body = JSON.parse(init!.body as string);
-    return Response.json({
-      flags: Object.fromEntries(body.flag_keys_to_evaluate.map((k: string) => [k, { enabled: true }])),
-      errorsWhileComputingFlags: false,
-    });
-  });
-});
 afterEach(() => vi.restoreAllMocks());
 
 const post = (path: string, body: unknown, key: string | null, extra: Record<string, string> = {}) =>
@@ -254,7 +242,7 @@ describe("suspension", () => {
       page: await viewArtifact({ linkId: link }, { store: store() }),
       image: await viewImage({ imageId: image }, { store: store() }),
       state: await viewState({ linkId: link }, { store: store() }),
-      write: await writeState({ linkId: link, body: guest }, { store: store(), now: new Date(), writesEnabled: async () => true }),
+      write: await writeState({ linkId: link, body: guest }, { store: store(), now: new Date() }),
     };
   }
   async function personWithPage() {

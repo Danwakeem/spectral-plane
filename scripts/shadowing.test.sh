@@ -87,7 +87,7 @@ found=$(shadows "$HERE")
 if [ -z "$found" ]; then ok; else bad "functions that shadow commands:"$'\n'"$found"; fi
 # the scan reaches extensionless scripts, suites, and this file
 files=$(bash_files "$HERE")
-for file in agent-flags deploy-guard deploy-rollback.test.sh shadowing.test.sh work-check; do
+for file in agent-publish deploy-guard deploy-rollback.test.sh shadowing.test.sh work-check; do
   if [[ $'\n'"$files"$'\n' == *$'\n'"$HERE/$file"$'\n'* ]]; then ok; else bad "not scanned: $file"; fi
 done
 

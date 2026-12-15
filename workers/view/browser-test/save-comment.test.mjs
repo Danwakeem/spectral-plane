@@ -2,10 +2,9 @@
 // official host half of the MCP Apps SDK (AppBridge, tests only), in both shapes (a sandbox proxy on another origin, like Claude's;
 // the interface in an opaque srcdoc frame, like OpenCode's). Set up as comments.test.mjs sets it up.
 //
-// What is proved here: with profiles on, Save and Reply send save_comment (and only then; the view learns it from preview_page), and the
+// What is proved here: Save and Reply send save_comment (and only then; the view learns it from preview_page), and the
 // header shows the person's initials, name and a badge "in <the connection's name>"; a page that posts what it likes to its parent, the
-// parent's parent and the top never causes save_comment or any other write; and with profiles off, Save sends add_comment and the
-// header is as it was. Every wait is on a locator, never a delay (FDN-027). The connection here is an account key called "laptop",
+// parent's parent and the top never causes save_comment or any other write. Every wait is on a locator, never a delay (FDN-027). The connection here is an account key called "laptop",
 // the only person's credential a test can make without a sign-in (a connected app's name is the same field).
 import { build } from "esbuild";
 import { createServer } from "node:http";
@@ -20,8 +19,7 @@ const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const LOOK = '<link rel="stylesheet" href="/_sdk/@speck/look@0.2.0/look.css">';
 
 let browser;
-let on; // chat preview, comments and profiles on
-let off; // chat preview and comments on, profiles off
+let on;
 let viewOrigin;
 let hostJs;
 let hostPort;
@@ -48,11 +46,6 @@ const serve = (port, host, handler) =>
     const server = createServer(handler);
     server.listen(port, host, () => resolve(server));
   });
-const posthog = (enabled) => async (request) => {
-  const body = await request.json();
-  const flag = body.flag_keys_to_evaluate[0];
-  return Response.json({ flags: { [flag]: { enabled: enabled.includes(flag) } }, errorsWhileComputingFlags: false });
-};
 
 beforeAll(async () => {
   const viewPort = await freePort();
@@ -61,9 +54,7 @@ beforeAll(async () => {
     viewPort,
     artifactOrigin: viewOrigin,
     viewBase: viewOrigin,
-    outbound: posthog(["spectral-chat-preview", "spectral-comments", "spectral-profiles"]),
   });
-  off = await startWorkers({ outbound: posthog(["spectral-chat-preview", "spectral-comments"]) });
   hostJs = (
     await build({ entryPoints: [here("chat-preview-host/host.js")], bundle: true, write: false, format: "esm", logLevel: "silent" })
   ).outputFiles[0].text;
@@ -89,12 +80,10 @@ afterAll(async () => {
   await browser?.close();
   for (const server of servers) server.close();
   await on?.dispose();
-  await off?.dispose();
 });
 
 
 let owner; // { accountId, key } on `on`
-let ownerOff; // the same on `off`
 async function makeAccount(workers, displayName) {
   const response = await fetch(`${workers.urls.api}/v1/accounts`, {
     method: "POST",
@@ -108,7 +97,6 @@ async function makeAccount(workers, displayName) {
 }
 beforeAll(async () => {
   owner = await makeAccount(on, "Dana Whit");
-  ownerOff = await makeAccount(off, "Dana Whit");
 });
 
 async function mcp(workers, key, method, params) {
@@ -259,22 +247,5 @@ for (const mode of ["proxy", "direct"]) {
       expect(seenByModel).toContain("add_comment");
     });
 
-    it("with profiles off, Save sends add_comment and the header is as it was: the credential's name and kind, no mark, no badge naming where", async () => {
-      const artifactId = await publish(off, ownerOff.key, "as before", PAGE);
-      const shown = await draw(mode, off, ownerOff.key, artifactId);
-      expect(shown.appTools).not.toContain("save_comment");
-      await ready(shown);
-      await saveNote(shown, "plain");
-      await shown.view.locator("#comment-status").filter({ hasText: "Saved as comment #1." }).waitFor();
-      await shown.view.locator(".thread .note").filter({ hasText: "plain" }).waitFor();
-      const log = await shown.log();
-      expect(log.toolCalls).toEqual(["preview_page", "list_comments", "add_comment", "list_comments"]);
-      expect(await stored(off, artifactId)).toEqual([{ body: "plain", typed: null }]);
-      const [head] = await heads(shown);
-      expect(head).toMatchObject({ bot: 0, mark: null });
-      expect(head.badges).toEqual(["Key"]);
-      expect(head.text).toBe("laptopKey");
-      await shown.page.close();
-    });
   });
 }

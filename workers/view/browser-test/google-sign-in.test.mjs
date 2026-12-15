@@ -1,6 +1,6 @@
 // T-0089: a person signs in with Google in Chromium, against both Workers under local 'npm run dev'. Google and GitHub
 // are stand-ins on another site from the app (127.0.0.1 and localhost). Google signs its ID tokens with a key made here
-// and publishes it. The flags sign-in-google and sign-in-email-join are on (fixtures/google-api-entry.mjs). The journey:
+// and publishes it. The journey:
 // a person who has only Google; a person who signs in with GitHub (verified Gmail address) and then with Google, and
 // is asked whether it is them and, on Yes, lands in the same account with the same pages (No: a separate one).
 import { generateKeyPairSync, sign } from "node:crypto";
@@ -99,8 +99,6 @@ beforeAll(async () => {
   stack = await startStack({
     github: `http://127.0.0.1:${github.address().port}`,
     google: `http://127.0.0.1:${google.address().port}`,
-    entries: { api: "../test/fixtures/google-api-entry.mjs" },
-    posthogToken: "phc_browser_test",
   });
   browser = await chromium.launch();
   context = await browser.newContext();

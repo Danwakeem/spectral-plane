@@ -11,30 +11,15 @@ import { KEY, META, startWorkers, VERSION } from "../../view/test/workers.mjs";
 
 const path = (p) => fileURLToPath(new URL(p, import.meta.url));
 let workers;
-// The same Workers with OAuth for connectors switched on, for the steps that run only then.
-let workersOn;
-// With the Images binding (simulated by Miniflare with sharp) and `spectral-image-shrink` on, for the photo step.
+// With the Images binding (simulated by Miniflare with sharp) and IMAGE_SHRINK turned on, for the photo step.
 let workersShrink;
-// With `spectral-image-fetch` on, for the step that adds a picture by its address.
-let workersFetch;
-// With `spectral-chat-preview` on, for the steps that show a page in the chat.
-let workersChat;
-// With `spectral-comments` on, for the comment steps.
-let workersComments;
-// With `spectral-chat-preview`, `spectral-comments` and `spectral-profiles` all on, as e2e sees production, for the profiles step.
-let workersProfiles;
 
 beforeAll(async () => {
   // The origins the deployed configs name: smoke requires links and the CSP to name them.
-  workers = await startWorkers({ outbound: posthog(), production: true });
-  workersOn = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => true), production: true });
-  workersShrink = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => true), production: true, images: true });
-  workersFetch = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => false, () => true), production: true });
-  workersChat = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => false, () => false, () => true), production: true });
-  workersComments = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => false, () => false, () => false, () => true), production: true });
-  workersProfiles = await startWorkers({ outbound: posthog([], () => true, () => true, () => true, () => true, () => false, () => false, () => false, () => true, () => true, () => true), production: true });
+  workers = await startWorkers({ outbound: farAnswer, production: true });
+  workersShrink = await startWorkers({ outbound: farAnswer, production: true, images: true, entries: { api: "workers/view/test/fixtures/shrink-api-entry.mjs" } });
 });
-afterAll(() => Promise.all([workers?.dispose(), workersOn?.dispose(), workersShrink?.dispose(), workersFetch?.dispose(), workersChat?.dispose(), workersComments?.dispose(), workersProfiles?.dispose()]));
+afterAll(() => Promise.all([workers?.dispose(), workersShrink?.dispose()]));
 
 /** The far host the smoke fetches from, as the Workers' only network sees it: a small JPEG, or what a test makes of it. */
 const FAR_PICTURE = "https://www.gstatic.com/webp/gallery/1.jpg";
@@ -42,30 +27,6 @@ const farAnswer = (request) =>
   request.url === FAR_PICTURE
     ? new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xdb, ...Array.from({ length: 40 }, (_, i) => i)]), { headers: { "Content-Type": "image/jpeg" } })
     : new Response("no network", { status: 599 });
-
-/** Stands in for PostHog: `revise(distinctId)` decides spectral-revise, `images` spectral-preview-images, `state` spectral-state, `wait` spectral-wait, `oauth` spectral-oauth-connectors, `shrink` spectral-image-shrink, `fetchByAddress` spectral-image-fetch, `chat` spectral-chat-preview, `comments` spectral-comments, `profiles` spectral-profiles (all off unless given). */
-function posthog(seen = [], revise = () => true, images = () => true, state = () => true, wait = () => true, oauth = () => false, shrink = () => false, fetchByAddress = () => false, chat = () => false, comments = () => false, profiles = () => false, far = farAnswer) {
-  return async (request) => {
-    if (!request.url.startsWith("https://us.i.posthog.com/")) return far(request);
-    const body = await request.json();
-    seen.push({ url: request.url, headers: [...request.headers.keys()].sort(), body });
-    return Response.json({
-      flags: {
-        "spectral-revise": { enabled: revise(body.distinct_id) },
-        "spectral-preview-images": { enabled: images(body.distinct_id) },
-        "spectral-state": { enabled: state(body.distinct_id) },
-        "spectral-wait": { enabled: wait(body.distinct_id) },
-        "spectral-oauth-connectors": { enabled: oauth(body.distinct_id) },
-        "spectral-image-shrink": { enabled: shrink(body.distinct_id) },
-        "spectral-image-fetch": { enabled: fetchByAddress(body.distinct_id) },
-        "spectral-chat-preview": { enabled: chat(body.distinct_id) },
-        "spectral-comments": { enabled: comments(body.distinct_id) },
-        "spectral-profiles": { enabled: profiles(body.distinct_id) },
-      },
-      errorsWhileComputingFlags: false,
-    });
-  };
-}
 
 async function withWorker(outbound, run, options = {}) {
   const instance = await startWorkers({ outbound, production: true, ...options });
@@ -147,8 +108,8 @@ async function proxy(target, mutate, answer = () => undefined) {
 }
 
 /** Runs smoke through proxies that alter API (`api`) and viewer (`view`) responses. */
-async function smokeAgainst({ api = () => {}, view = () => {}, answer, on = false, shrink = false, fetchOn = false, chatOn = false, commentsOn = false, profilesOn = false }, env = {}) {
-  const target = profilesOn ? workersProfiles : commentsOn ? workersComments : chatOn ? workersChat : fetchOn ? workersFetch : shrink ? workersShrink : on ? workersOn : workers;
+async function smokeAgainst({ api = () => {}, view = () => {}, answer, shrink = false }, env = {}) {
+  const target = shrink ? workersShrink : workers;
   const proxies = { api: await proxy(target.urls.api, api, answer), view: await proxy(target.urls.view, view) };
   try {
     return await smoke({ api: proxies.api.url, view: proxies.view.url }, env);
@@ -249,46 +210,26 @@ describe("scripts/smoke", () => {
       "smoke: ok: app picture without a session: the answer of an unknown route; setting and removing one refused, header set, no cookie",
       "smoke: ok: app sign-in: GitHub with our client id, callback and the user:email scope, a state in a __Host- cookie, no session",
       "smoke: ok: app sign-in with Google: Google with our client id, our callback, the three scopes, a state in a __Host- cookie, no session",
-      "smoke: ok: app oauth off: /mcp with none is refused as before",
-      "smoke: ok: app oauth off: /mcp with x:y:z is refused as before",
-      "smoke: oauth: OFF, the app answers as before; the sign-in steps are not checked",
       "smoke: ok: chat preview: tools: show_page names the interface, preview_page is for the interface only, every other tool for the model alone",
       "smoke: ok: chat preview: interface: text/html;profile=mcp-app, asking for the viewer's origin and nothing else, framing with allow-scripts only",
-      // One slow answer from PostHog is not a flag that is off: it is asked again, as for an update.
-      "smoke: chat preview: show_page: 5 attempts",
-      "smoke: ok: chat preview: preview_page, off: switched off",
-      "smoke: ok: chat preview: route, off: switched off",
-      "smoke: chat preview: OFF, not checked",
       "smoke: ok: comments: tools: list_comments, add_comment and set_comment_resolved are for the model and the interface",
-      "smoke: comments: list_comments: 5 attempts",
-      "smoke: ok: comments: route, off: switched off",
-      "smoke: ok: comments: add, off: switched off",
-      "smoke: comments: OFF, not checked",
-      "smoke: ok: app MCP publish with the key",
-      "smoke: PASS",
-    ]) {
-      expect(output.split("\n")).toContain(line);
-    }
-    expect(code).toBe(0);
-    expect(output).not.toContain("smoke: ok: oauth:");
-    for (const secret of NO_SECRETS) expect(output).not.toMatch(secret);
-  });
-
-  it.concurrent("runs the OAuth steps when the app's metadata shows them on, and prints no key", async () => {
-    const { code, output } = await smoke(workersOn.urls);
-    for (const line of [
       "smoke: ok: oauth: /mcp with no credential or a value that is no key: 401 with the metadata address",
       "smoke: ok: oauth: resource metadata names /mcp and our issuer first",
       "smoke: ok: oauth: server metadata: S256, client metadata documents, no registration endpoint",
       "smoke: ok: oauth: token endpoint: an OAuth error and nothing else",
       "smoke: ok: oauth: authorize with an unknown client: our error page, no redirect, no cookie",
+      "smoke: ok: chat preview: show_page: the page's id, title, version and that it is live, and no html and no link",
+      "smoke: ok: comments: list_comments: this page has none yet",
+      "smoke: ok: profiles: author on every entry: an agent called e2e, for no one, nothing else",
+      "smoke: ok: profiles: save_comment: listed once, for the interface alone",
+      "smoke: image: made small: not checked (the photo was refused as before: IMAGE_SHRINK is off, or Images did not answer)",
       "smoke: ok: app MCP publish with the key",
       "smoke: PASS",
     ]) {
       expect(output.split("\n")).toContain(line);
     }
-    expect(output).not.toContain("smoke: oauth: OFF");
     expect(code).toBe(0);
+    expect(output).not.toMatch(/OFF/);
     for (const secret of NO_SECRETS) expect(output).not.toMatch(secret);
   });
 
@@ -366,20 +307,8 @@ describe("scripts/smoke", () => {
     await expectFailure({ api: mutate }, message);
   });
 
-  // OAuth for connectors (T-0070): what the app must answer with the flag off, then with it on.
+  // OAuth for connectors (T-0070): what the app must answer, one wrong answer at a time.
   const atApp = (q, url, method = "GET") => onApp(q) && q.url === url && q.method === method;
-  it.concurrent.each([
-    ["an authorize page that exists", (r, q) => atApp(q, "/authorize") && Object.assign(r, { status: 200 }), "app oauth off: /authorize: status 200, want 404"],
-    ["a token endpoint that exists", (r, q) => atApp(q, "/oauth/token", "POST") && Object.assign(r, { status: 400 }), "app oauth off: token endpoint: status 400, want 404"],
-    ["a resource metadata page that exists", (r, q) => atApp(q, "/.well-known/oauth-protected-resource/mcp") && Object.assign(r, { status: 200 }), "app oauth off: /.well-known/oauth-protected-resource/mcp: status 200, want 404"],
-    ["a challenge on /mcp", (r, q) => atApp(q, "/mcp", "POST") && !authorized(q) && Object.assign(r, { status: 401 }), "app oauth off: /mcp with none: status 401, want 200"],
-    ["a value with colons that is let in", (r, q) => atApp(q, "/mcp", "POST") && q.headers.authorization === "Bearer x:y:z" && (r.body = r.body.replace('"isError":true', '"isError":false')), "app oauth off: /mcp with x:y:z is refused as before: unexpected response body"],
-    ["a key that is refused at /mcp on the app", (r, q) => atApp(q, "/mcp", "POST") && authorized(q) && !q.headers.authorization.includes(":") && Object.assign(r, { status: 401 }), "app MCP publish with the key: status 401, want 200"],
-    ["a metadata page that fails", (r, q) => atApp(q, "/.well-known/oauth-authorization-server") && Object.assign(r, { status: 500 }), "app oauth metadata: status 500, want 200 (on) or 404 (off)"],
-  ])("fails with OAuth off and %s, without leaking secrets", async (_name, mutate, message) => {
-    await expectFailure({ api: mutate }, message);
-  });
-
   const challengeHeader = `Bearer resource_metadata="${APP_ORIGIN}/.well-known/oauth-protected-resource/mcp"`;
   it.concurrent.each([
     ["no challenge", (r, q) => atApp(q, "/mcp", "POST") && !authorized(q) && delete r.headers["www-authenticate"], "app oauth: /mcp with none: header www-authenticate is missing or differs"],
@@ -392,12 +321,13 @@ describe("scripts/smoke", () => {
     ["no client metadata documents", (r, q) => atApp(q, "/.well-known/oauth-authorization-server") && (r.body = r.body.replace('"client_id_metadata_document_supported":true', '"client_id_metadata_document_supported":false')), "oauth: server metadata: S256, client metadata documents, no registration endpoint: unexpected response body"],
     ["a token endpoint that says more than an error", (r, q) => atApp(q, "/oauth/token", "POST") && (r.body = r.body.replace("{", '{"detail":"x",')), "oauth: token endpoint: an OAuth error and nothing else: unexpected response body"],
     ["a token endpoint that issues", (r, q) => atApp(q, "/oauth/token", "POST") && Object.assign(r, { status: 200 }), "app oauth: token endpoint: status 200, want an OAuth error"],
-    ["a cookie on the metadata", (r, q) => atApp(q, "/.well-known/oauth-authorization-server") && (r.headers["set-cookie"] = "a=1"), "app oauth metadata: response carries a forbidden header"],
+    ["a cookie on the metadata", (r, q) => atApp(q, "/.well-known/oauth-authorization-server") && (r.headers["set-cookie"] = "a=1"), "app oauth: server metadata: response carries a forbidden header"],
     ["an authorize that redirects to the client", (r, q) => onApp(q) && q.url.startsWith("/authorize?") && Object.assign(r, { status: 302, headers: { ...r.headers, location: "https://smoke.invalid/cb?error=access_denied" } }), "app oauth: authorize with an unknown client: status 302, want 400"],
     ["an authorize that sets a cookie", (r, q) => onApp(q) && q.url.startsWith("/authorize?") && (r.headers["set-cookie"] = "__Host-authorize=a; Path=/"), "app oauth: authorize with an unknown client: response carries a forbidden header"],
     ["a key that is refused at /mcp on the app", (r, q) => atApp(q, "/mcp", "POST") && authorized(q) && !q.headers.authorization.includes(":") && Object.assign(r, { status: 401 }), "app MCP publish with the key: status 401, want 200"],
-  ])("fails with OAuth on and %s, without leaking secrets", async (_name, mutate, message) => {
-    await expectFailure({ api: mutate, on: true }, message);
+    ["a metadata page that fails", (r, q) => atApp(q, "/.well-known/oauth-authorization-server") && Object.assign(r, { status: 500 }), "app oauth: server metadata: status 500, want 200"],
+  ])("fails with OAuth and %s, without leaking secrets", async (_name, mutate, message) => {
+    await expectFailure({ api: mutate }, message);
   });
 
   it.concurrent.each([
@@ -550,28 +480,10 @@ describe("scripts/smoke when deployed", () => {
   });
 });
 
-// A feature that is switched off is reported, not failed: a stale run must not
-// look like a checked one.
-describe("scripts/smoke with a feature switched off", () => {
-  it.concurrent("says what it did not check, and passes, when updating, images and state are off", async () => {
-    await withWorker(posthog([], () => false, () => false, () => false), async (urls) => {
-      const { code, output } = await smoke(urls);
-      expect(output).toContain("smoke: revise: OFF, not checked");
-      expect(output).toContain("smoke: image: OFF, not checked");
-      expect(output).toContain("smoke: state: OFF, not checked");
-      expect(output).not.toContain("smoke: ok: revise:");
-      expect(output).not.toContain("smoke: ok: image:");
-      expect(output).not.toContain("smoke: ok: state:");
-      expect(output).toContain("smoke: PASS");
-      expect(code).toBe(0);
-    });
-  });
-});
-
 describe("scripts/smoke with sign-in not set up", () => {
   it.concurrent("says so, checks the rest of the app, and passes, when the client secret is missing", async () => {
     await withWorker(
-      posthog(),
+      farAnswer,
       async (urls) => {
         const { code, output } = await smoke(urls);
         expect(output).toContain("smoke: sign-in: NOT SET UP, not checked");
@@ -588,7 +500,7 @@ describe("scripts/smoke with sign-in not set up", () => {
 describe("scripts/smoke with Google not set up", () => {
   it.concurrent("says so, checks the rest of the app, and passes, when Google has no client id or secret", async () => {
     await withWorker(
-      posthog(),
+      farAnswer,
       async (urls) => {
         const { code, output } = await smoke(urls);
         expect(output).toContain("smoke: sign-in with Google: NOT SET UP, not checked");
@@ -602,95 +514,7 @@ describe("scripts/smoke with Google not set up", () => {
   });
 });
 
-describe("scripts/smoke with waiting switched off", () => {
-  it.concurrent("says what it did not check, and passes, when only waiting is off", async () => {
-    await withWorker(posthog([], () => true, () => true, () => true, () => false), async (urls) => {
-      const { code, output } = await smoke(urls);
-      expect(output).toContain("smoke: wait: OFF, not checked");
-      expect(output).not.toContain("smoke: ok: wait:");
-      expect(output).toContain("smoke: ok: state: after put-back");
-      expect(output).toContain("smoke: PASS");
-      expect(code).toBe(0);
-    });
-  });
-});
-
-describe("scripts/smoke with guest writes switched off", () => {
-  it.concurrent("fails at the guest change: guest writes are on in production, so off is a failure", async () => {
-    // Agent state is on, as for e2e today; the flag asked for a guest is off.
-    await withWorker(posthog([], () => true, () => true, (id) => id !== "guest"), async (urls) => {
-      const { code, output } = await smoke(urls);
-      expect(output).toContain("smoke: ok: state: guest reads");
-      expect(output).toMatch(/smoke: FAIL: state: guest change: status 404, want 200 \(attempt 5\)/);
-      expect(output).not.toContain("guest writes OFF");
-      expect(output).not.toContain("smoke: PASS");
-      expect(code).toBe(1);
-    });
-  });
-});
-
-describe("feature flags in workerd with real outbound fetch", () => {
-  /** Publishes a page, then gives the way to update it: the request a flag decides. */
-  async function page(url, extra = {}) {
-    const headers = { authorization: `Bearer ${KEY}`, "content-type": "application/json", ...extra };
-    const published = await fetch(`${url}/v1/artifacts`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ title: "t", html: `${META}<p>x</p>` }),
-    });
-    const { artifactId } = await published.json();
-    return (query = "") =>
-      fetch(`${url}/v1/artifacts/${artifactId}/versions${query}`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ baseVersion: 1, html: `${META}<p>y</p>` }),
-      });
-  }
-
-  it.concurrent("sends PostHog no header or field taken from the caller", async () => {
-    const seen = [];
-    await withWorker(posthog(seen), async ({ api: url }) => {
-      const update = await page(url, {
-        cookie: "session=private",
-        "user-agent": "private-agent/1",
-        "x-forwarded-for": "203.0.113.9",
-        referer: "https://speck.page/a/abcdefghijklmnopqrstuvwxyz",
-      });
-      expect((await update("?link=private")).status).toBe(201);
-      await update();
-    });
-    // One request, not repeated for the cached call, and no event capture.
-    expect(seen).toHaveLength(1);
-    expect(seen[0].url).toBe("https://us.i.posthog.com/flags?v=2");
-    for (const name of ["authorization", "cookie", "user-agent", "x-forwarded-for", "referer", "cf-connecting-ip"]) {
-      expect(seen[0].headers).not.toContain(name);
-    }
-    expect(seen[0].body).toEqual({
-      api_key: "phc_test",
-      distinct_id: "e2e",
-      person_properties: { distinct_id: "e2e" },
-      flag_keys_to_evaluate: ["spectral-revise"],
-      geoip_disable: true,
-    });
-  });
-
-  it("gives up on a slow PostHog and answers with the flag off", async () => {
-    const slow = async () => {
-      await new Promise((resolve) => setTimeout(resolve, 3000));
-      return Response.json({ flags: { "spectral-revise": { enabled: true } }, errorsWhileComputingFlags: false });
-    };
-    await withWorker(slow, async ({ api: url }) => {
-      const update = await page(url);
-      const started = Date.now();
-      const response = await update();
-      expect(response.status).toBe(404);
-      expect((await response.json()).error.message).toBe("updating pages is switched off right now");
-      expect(Date.now() - started).toBeLessThan(2000);
-    });
-  });
-});
-
-// Pictures made small (T-0085): the photo step, against the real Worker with the Images binding simulated, and
+// Pictures made small (T-0085): the photo step, against the real Worker with the Images binding simulated and IMAGE_SHRINK on, and
 // against responses that break each of its claims.
 describe("scripts/smoke: a photo made small", () => {
   const FIXTURE = path("fixtures/photo-with-gps-4000x3000.jpg");
@@ -704,7 +528,7 @@ describe("scripts/smoke: a photo made small", () => {
     expect(code).toBe(0);
   });
 
-  it.concurrent("says it did not check, and passes, with the flag off", async () => {
+  it.concurrent("says it did not check, and passes, with shrinking off, as in the product", async () => {
     const { code, output } = await smokeAgainst({});
     expect(photoStep(output)[0]).toContain("smoke: image: made small: not checked");
     expect(output).toContain("smoke: image: small photo: not checked");
@@ -713,13 +537,13 @@ describe("scripts/smoke: a photo made small", () => {
     expect(code).toBe(0);
   });
 
-  it.concurrent("fails instead, when asked to expect it (a run after the flag is on) and nothing made the photo small", async () => {
+  it.concurrent("fails instead, when asked to expect it (a run after shrinking is turned on) and nothing made the photo small", async () => {
     const { code, output } = await smokeAgainst({}, { SMOKE_EXPECT_IMAGE_SHRINK: "1" });
     expect(output).toContain("smoke: FAIL: image: made small: the photo was refused as too large");
     expect(code).toBe(1);
   });
 
-  // The photo's add answers 5xx (a CPU limit on the Free plan, say): reported, not judged, unless the flag is expected on.
+  // The photo's add answers 5xx (a CPU limit on the Free plan, say): reported, not judged, unless the shrinking is expected.
   const serverError = () => ({ api: ((seen) => (r, q) => q.url.endsWith("/images") && q.method === "POST" && ++seen === 2 && Object.assign(r, { status: 503, body: "{}" }))(0) });
   it.concurrent("reports a 5xx to the photo's add as not judged, with the status, and passes", async () => {
     const { code, output } = await smokeAgainst({ shrink: true, ...serverError() });
@@ -782,13 +606,13 @@ describe("scripts/smoke: a photo made small", () => {
   });
 });
 
-// Pictures by address (T-0088): the step against the real Worker with the flag on and a stand-in far host, and against
+// Pictures by address (T-0088): the step against the real Worker with a stand-in far host, and against
 // answers that break each of its claims. The far host is the one the smoke names; the Workers have no other network.
 describe("scripts/smoke: a picture by its address", () => {
   const step = (output) => output.split("\n").filter((line) => line.startsWith("smoke: ") && line.includes("image: by address"));
 
-  it.concurrent("fetches it, shows it, and sees an IP number and http refused, with the flag on", async () => {
-    const { code, output } = await smokeAgainst({ fetchOn: true }, { SMOKE_EXPECT_IMAGE_FETCH: "1" });
+  it.concurrent("fetches it, shows it, and sees an IP number and http refused", async () => {
+    const { code, output } = await smokeAgainst({});
     expect(step(output)).toEqual([
       "smoke: ok: image: by address: add",
       "smoke: ok: image: by address: fetched from a host we do not own, stored, and served with the header set",
@@ -799,32 +623,16 @@ describe("scripts/smoke: a picture by its address", () => {
     expect(output).not.toContain("gstatic");
   });
 
-  it.concurrent("says it did not check, and passes, with the flag off", async () => {
-    const { code, output } = await smokeAgainst({});
-    expect(step(output)).toEqual(["smoke: image: by address: not checked (fetching by address is off)"]);
-    expect(code).toBe(0);
-  });
-
-  it.concurrent("fails with the flag off when it is expected on", async () => {
-    const { code, output } = await smokeAgainst({}, { SMOKE_EXPECT_IMAGE_FETCH: "1" });
-    expect(output).toContain("smoke: FAIL: image: by address: fetching by address is off, and it is expected on");
-    expect(code).toBe(1);
-  });
-
   // The far side gives no picture (it moved, or is slow): reported, not judged, and the refusals are still checked.
   const farDown = { answer: (_request, body) => (body.includes("gstatic") && body.includes("https:") ? { status: 502, headers: { "content-type": "application/json" }, body: "{}" } : undefined) };
-  it.concurrent("reports a 5xx as not judged, with the status, and passes; strictly it fails", async () => {
-    const lenient = await smokeAgainst({ fetchOn: true, ...farDown });
-    expect(step(lenient.output)).toContain("smoke: image: by address: not judged (adding it answered status 502)");
-    expect(lenient.code).toBe(0);
-    const strict = await smokeAgainst({ fetchOn: true, ...farDown }, { SMOKE_EXPECT_IMAGE_FETCH: "1" });
-    expect(strict.output).toContain("smoke: FAIL: image: by address: adding it answered status 502");
-    expect(strict.code).toBe(1);
+  it.concurrent("reports a 5xx as not judged, with the status, and passes", async () => {
+    const { code, output } = await smokeAgainst({ ...farDown });
+    expect(step(output)).toContain("smoke: image: by address: not judged (adding it answered status 502)");
+    expect(code).toBe(0);
   });
 
   it.concurrent("fails when an IP-number address is not refused", async () => {
     const { code, output } = await smokeAgainst({
-      fetchOn: true,
       answer: (_request, body) => (body.includes("127.0.0.1") ? { status: 201, headers: { "content-type": "application/json" }, body: '{"imageUrl":"x"}' } : undefined),
     });
     expect(output).toContain("smoke: FAIL: image: by address: refused: status 201, want 400");
@@ -833,7 +641,6 @@ describe("scripts/smoke: a picture by its address", () => {
 
   it.concurrent("fails when the refusal is not the refusal of an address", async () => {
     const { code, output } = await smokeAgainst({
-      fetchOn: true,
       answer: (_request, body) => (body.includes("169.254.169.254") ? { status: 400, headers: { "content-type": "application/json" }, body: '{"error":{"code":"invalid_request","message":"could not be fetched"}}' } : undefined),
     });
     expect(output).toContain("smoke: FAIL: image: by address: refused: not the refusal of an address that may not be fetched");
@@ -841,19 +648,19 @@ describe("scripts/smoke: a picture by its address", () => {
   });
 
   it.concurrent("fails when the picture is served as another type", async () => {
-    const { code, output } = await smokeAgainst({ fetchOn: true, view: (r, q) => q.url.startsWith("/i/") && r.headers["content-type"] === "image/jpeg" && (r.headers["content-type"] = "text/html") });
+    const { code, output } = await smokeAgainst({ view: (r, q) => q.url.startsWith("/i/") && r.headers["content-type"] === "image/jpeg" && (r.headers["content-type"] = "text/html") });
     expect(output).toContain("smoke: FAIL: image: by address: view: the type is not image/png or image/jpeg");
     expect(code).toBe(1);
   });
 });
 
-// Showing a page in the chat (T-0092): the steps against the real Workers with the flag on and off, and against
+// Showing a page in the chat (T-0092): the steps against the real Workers, and against
 // answers that break each of their claims.
 describe("scripts/smoke: a page shown in the chat", () => {
   const chat = (output) => output.split("\n").filter((line) => line.startsWith("smoke: ") && line.includes("chat preview"));
 
-  it.concurrent("shows the page, over HTTP and MCP, and no longer once it is taken down, with the flag on", async () => {
-    const { code, output } = await smokeAgainst({ chatOn: true }, { SMOKE_EXPECT_CHAT_PREVIEW: "1" });
+  it.concurrent("shows the page, over HTTP and MCP, and no longer once it is taken down", async () => {
+    const { code, output } = await smokeAgainst({});
     expect(chat(output)).toEqual([
       "smoke: ok: chat preview: tools: show_page names the interface, preview_page is for the interface only, every other tool for the model alone",
       "smoke: ok: chat preview: interface: text/html;profile=mcp-app, asking for the viewer's origin and nothing else, framing with allow-scripts only",
@@ -873,26 +680,6 @@ describe("scripts/smoke: a page shown in the chat", () => {
     ]);
     expect(output).toContain("smoke: PASS");
     expect(code).toBe(0);
-  });
-
-  it.concurrent("says it did not check the page, and passes, with the flag off; the tools and the interface are still judged", async () => {
-    const { code, output } = await smokeAgainst({});
-    expect(chat(output)).toEqual([
-      "smoke: ok: chat preview: tools: show_page names the interface, preview_page is for the interface only, every other tool for the model alone",
-      "smoke: ok: chat preview: interface: text/html;profile=mcp-app, asking for the viewer's origin and nothing else, framing with allow-scripts only",
-      // One slow answer from PostHog is not a flag that is off: it is asked again, as for an update.
-      "smoke: chat preview: show_page: 5 attempts",
-      "smoke: ok: chat preview: preview_page, off: switched off",
-      "smoke: ok: chat preview: route, off: switched off",
-      "smoke: chat preview: OFF, not checked",
-    ]);
-    expect(code).toBe(0);
-  });
-
-  it.concurrent("fails with the flag off when it is expected on", async () => {
-    const { code, output } = await smokeAgainst({}, { SMOKE_EXPECT_CHAT_PREVIEW: "1" });
-    expect(output).toContain("smoke: FAIL: chat preview: showing pages in the chat is off, and it is expected on");
-    expect(code).toBe(1);
   });
 
   const secondDownAnswer = () => {
@@ -942,17 +729,17 @@ describe("scripts/smoke: a page shown in the chat", () => {
       "chat preview: size: route: html differs from the published bytes",
     ],
   ])("fails on %s", async (_name, mutations, message) => {
-    await expectFailure({ chatOn: true, ...mutations }, message);
+    await expectFailure({ ...mutations }, message);
   });
 });
 
-// Comments on a page (T-0095): the steps against the real Workers with the flag on and off, and against answers that
-// break each of their claims. The tools' visibility is judged whatever the flag says.
+// Comments on a page (T-0095): the steps against the real Workers, and against answers that
+// break each of their claims.
 describe("scripts/smoke: comments on a page", () => {
   const comments = (output) => output.split("\n").filter((line) => line.startsWith("smoke: ") && /comment|resolve on a page/.test(line));
 
-  it.concurrent("adds, replies, lists, resolves and reopens over HTTP and MCP, and writes nothing while the page is down, with the flag on", async () => {
-    const { code, output } = await smokeAgainst({ commentsOn: true }, { SMOKE_EXPECT_COMMENTS: "1" });
+  it.concurrent("adds, replies, lists, resolves and reopens over HTTP and MCP, and writes nothing while the page is down", async () => {
+    const { code, output } = await smokeAgainst({});
     expect(comments(output)).toEqual([
       "smoke: ok: comments: tools: list_comments, add_comment and set_comment_resolved are for the model and the interface",
       "smoke: ok: comments: list_comments: this page has none yet",
@@ -960,6 +747,9 @@ describe("scripts/smoke: comments on a page", () => {
       "smoke: ok: comments: reply: the same thread, the second change",
       "smoke: ok: comments: list: the note byte for byte, labelled e2e, the anchor as recorded",
       "smoke: ok: comments: the same listing over HTTP and MCP",
+      "smoke: ok: profiles: save_comment: listed once, for the interface alone",
+      "smoke: ok: profiles: save_comment: no HTTP route: no such route",
+      "smoke: ok: profiles: save_comment: an empty note is refused, as add_comment refuses it",
       "smoke: ok: comments: resolve: resolved, the third change",
       "smoke: ok: comments: resolve again: nothing changed",
       "smoke: ok: comments: open list: the resolved thread is hidden",
@@ -973,24 +763,6 @@ describe("scripts/smoke: comments on a page", () => {
     ]);
     expect(output).toContain("smoke: PASS");
     expect(code).toBe(0);
-  });
-
-  it.concurrent("says it did not check the comments, and passes, with the flag off", async () => {
-    const { code, output } = await smokeAgainst({});
-    expect(comments(output)).toEqual([
-      "smoke: ok: comments: tools: list_comments, add_comment and set_comment_resolved are for the model and the interface",
-      "smoke: comments: list_comments: 5 attempts",
-      "smoke: ok: comments: route, off: switched off",
-      "smoke: ok: comments: add, off: switched off",
-      "smoke: comments: OFF, not checked",
-    ]);
-    expect(code).toBe(0);
-  });
-
-  it.concurrent("fails with the flag off when it is expected on", async () => {
-    const { code, output } = await smokeAgainst({}, { SMOKE_EXPECT_COMMENTS: "1" });
-    expect(output).toContain("smoke: FAIL: comments: comments are off, and they are expected on");
-    expect(code).toBe(1);
   });
 
   it.concurrent.each([
@@ -1031,17 +803,17 @@ describe("scripts/smoke: comments on a page", () => {
       "take-down: comment on a page that is down: status 201, want 404",
     ],
   ])("fails on %s", async (_name, mutations, message) => {
-    await expectFailure({ commentsOn: true, ...mutations }, message);
+    await expectFailure({ ...mutations }, message);
   });
 });
 
-// Who wrote a comment (T-0100, R-0017): the profiles step against the real Workers with the flag on and off, and against a listing that
+// Who wrote a comment (T-0100, R-0017): the profiles step against the real Workers, and against a listing that
 // gives away more than the author's kind and name. The e2e key acts for no account, so no person's name is checked here.
 describe("scripts/smoke: profiles", () => {
   const profiles = (output) => output.split("\n").filter((line) => line.startsWith("smoke: ") && /profiles/.test(line));
 
-  it.concurrent("says who wrote each entry, with the flag on", async () => {
-    const { code, output } = await smokeAgainst({ profilesOn: true }, { SMOKE_EXPECT_COMMENTS: "1", SMOKE_EXPECT_PROFILES: "1" });
+  it.concurrent("says who wrote each entry", async () => {
+    const { code, output } = await smokeAgainst({});
     expect(profiles(output)).toEqual([
       "smoke: ok: profiles: author on every entry: an agent called e2e, for no one, nothing else",
       "smoke: ok: profiles: author, the same over HTTP and MCP",
@@ -1053,31 +825,15 @@ describe("scripts/smoke: profiles", () => {
     expect(code).toBe(0);
   });
 
-  it.concurrent("passes with chat preview, comments and profiles all on, as e2e sees production (preview_page's answer stays as it was for a house key)", async () => {
-    const { code, output } = await smokeAgainst({ profilesOn: true }, { SMOKE_EXPECT_CHAT_PREVIEW: "1", SMOKE_EXPECT_COMMENTS: "1", SMOKE_EXPECT_PROFILES: "1" });
+  it.concurrent("shows a house key no people and no picture (preview_page's answer stays as it was for a house key)", async () => {
+    const { code, output } = await smokeAgainst({});
     expect(output).toContain("smoke: ok: chat preview: preview_page: the page's html, its version, the viewer's policy, and a short text");
-    // T-0102: under the same flag set, e2e (a house key, no account) gets no `people` over MCP (the exact key list above passed) and none over HTTP,
+    // T-0102: e2e (a house key, no account) gets no `people` over MCP (the exact key list above passed) and none over HTTP,
     // and the picture steps, which sign nobody in, pass too.
     expect(output).toContain("smoke: ok: chat preview: route: never carries people, so a key's holder is never given a picture (T-0102)");
     expect(output).toContain("smoke: ok: app picture without a session: the answer of an unknown route; setting and removing one refused, header set, no cookie");
     expect(output).toContain("smoke: PASS");
     expect(code).toBe(0);
-  });
-
-  it.concurrent("says it did not check, and passes, with the flag off, and checks that nothing carries an author", async () => {
-    const { code, output } = await smokeAgainst({ commentsOn: true }, { SMOKE_EXPECT_COMMENTS: "1" });
-    expect(profiles(output)).toEqual([
-      "smoke: ok: profiles: off: no entry has an author",
-      "smoke: ok: profiles: off: the app-only Save tool is not listed",
-      "smoke: profiles: OFF, not checked",
-    ]);
-    expect(code).toBe(0);
-  });
-
-  it.concurrent("fails with the flag off when it is expected on", async () => {
-    const { code, output } = await smokeAgainst({ commentsOn: true }, { SMOKE_EXPECT_COMMENTS: "1", SMOKE_EXPECT_PROFILES: "1" });
-    expect(output).toContain("smoke: FAIL: profiles: profiles are off, and they are expected on");
-    expect(code).toBe(1);
   });
 
   it.concurrent.each([
@@ -1108,6 +864,6 @@ describe("scripts/smoke: profiles", () => {
       "profiles: save_comment: an empty note is refused, as add_comment refuses it: unexpected response body",
     ],
   ])("fails on %s", async (_name, mutations, message) => {
-    await expectFailure({ profilesOn: true, ...mutations }, message);
+    await expectFailure({ ...mutations }, message);
   });
 });

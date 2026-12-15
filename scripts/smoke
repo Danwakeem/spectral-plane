@@ -12,19 +12,12 @@
 # and SMOKE_LOCAL_VERSION (the API version /healthz must report).
 # SMOKE_LOCAL_IMAGE_BYTES (tests only) shrinks the largest-image step.
 # SMOKE_EXPECT_IMAGE_SHRINK=1: the photo step fails, instead of saying "not checked", if nothing made the photo small.
-# SMOKE_EXPECT_IMAGE_FETCH=1: the step that adds a picture by its address fails, instead of saying "not checked" or
-# "not judged", if fetching by address is off or the far side did not give the picture.
-# SMOKE_EXPECT_CHAT_PREVIEW=1: the steps that show a page in the chat fail, instead of saying "not checked", if
-# `spectral-chat-preview` is off.
-# SMOKE_EXPECT_COMMENTS=1: the comment steps fail, instead of saying "not checked", if `spectral-comments` is off.
-# SMOKE_EXPECT_PROFILES=1: the profiles step fails, instead of saying "OFF, not checked", if `spectral-profiles` is off.
+# Making a photo small is off in the product (IMAGE_SHRINK in workers/api/src/images.ts), so production runs without it.
 # SMOKE_LOCAL_APP_MANIFEST (tests only): where the app's build manifest is, in place of workers/api/app-dist/.vite/manifest.json.
 set -u
 
-# Set while an update step is past its first attempt, so that a failure names it.
-attempt_note=''
 die() {
-  echo "smoke: FAIL: $*$attempt_note"
+  echo "smoke: FAIL: $*"
   exit 1
 }
 
@@ -199,7 +192,6 @@ want() {
 check() {
   jq -e "$2" "${3:-$tmp/body}" >/dev/null 2>&1 || die "$1: unexpected response body"
   echo "smoke: ok: $1"
-  attempt_note=''
 }
 
 # --- readiness gates ---
@@ -668,72 +660,20 @@ if grep -qiE '^access-control-' "$tmp/headers" || sdk_only_header "$tmp/headers"
 look_step 0.2.0 "look 0.2.0"
 
 # --- updating a page at the same link (R-0005 Task B) ---
-# Only the page this run published is changed. A step answered exactly "switched
-# off" wrote nothing, so it is sent again: one slow answer from PostHog is not a
-# flag that is off. Every other answer is judged at once. The one thing passed
-# over is a first update still off after that, so that PostHog being down cannot
-# undo a deploy. Once that update has worked, every later step must.
-attempts=5
+# Only the page this run published is changed.
 revised_html="<!doctype html><html><head><meta charset=utf-8>$share</head><body><p>smoke revised é</p></body></html>"
 printf '%s' "$revised_html" >"$tmp/want-revised"
 update="{\"baseVersion\":1,\"html\":\"$revised_html\"}"
 # saved VERSION: this artifact's VERSION is saved, newest and shown.
 saved() { echo ".artifactId == \"$id\" and .version == $1 and .currentVersion == $1 and .live == true"; }
 
-# "Switched off" is defined here, once, and the same answer decides both whether
-# a step is sent again and whether the first update was left unchecked. It is the
-# reply the Worker gives (workers/api/README.md), and nothing near it.
-refusal='{"error":{"code":"not_found","message":"updating pages is switched off right now"}}'
-# is_only FILE VALUE: FILE is the JSON VALUE and nothing else: one document,
-# written compactly, each member once. Comparing parsed values alone would let a
-# repeated member hide what came before it.
-is_only() {
-  jq -cj . "$1" 2>/dev/null | cmp -s - "$1" &&
-    jq -es --argjson want "$2" 'length == 1 and .[0] == $want' "$1" >/dev/null 2>&1
-}
-# off_over_http: the response in hand is 404, JSON, not to be stored, and its
-# body is the refusal.
-off_over_http() {
-  [ "$status" = 404 ] && header_matches 'content-type: application/json' &&
-    header_matches 'cache-control: no-store' && is_only "$tmp/body" "$refusal"
-}
-# off_over_mcp: the response in hand is 200 and one server-sent message, which is
-# the JSON-RPC reply to this request (mcp_call's id) carrying the refusal as a
-# tool error.
-off_over_mcp() {
-  [ "$status" = 200 ] && header_matches 'content-type: text/event-stream' || return 1
-  sed -n '2s/^data: //p' "$tmp/body" | tr -d '\n' >"$tmp/payload"
-  { printf 'event: message\ndata: ' && cat "$tmp/payload" && printf '\n\n'; } | cmp -s - "$tmp/body" || return 1
-  is_only "$tmp/payload" "$(jq -cn --argjson refusal "$refusal" '{jsonrpc: "2.0", id: 1, result:
-    {content: [{type: "text", text: ($refusal | tojson)}], structuredContent: $refusal, isError: true}}')"
-}
-
-# over_http LABEL BODY, over_mcp LABEL ARGUMENTS: one revision. Sets $off.
+# over_http LABEL BODY, over_mcp LABEL ARGUMENTS: one revision.
 over_http() {
   request "$1" yes "/v1/artifacts/$id/versions" "${json[@]}" -X POST --data "$2"
-  off=no
-  ! off_over_http || off=yes
 }
 over_mcp() {
   request "$1" yes /mcp "${mcp[@]}" --data "$(mcp_call revise_artifact "$2")"
-  off=no
-  ! off_over_mcp || off=yes
   mcp_body
-}
-# revise SEND LABEL BODY: sends one flagged step (an update here, adding an image
-# below) with over_http, over_mcp or add_image. Until its check passes, a failure
-# after the first attempt names the attempt.
-revise() {
-  local attempt=1
-  attempt_note=''
-  "$@"
-  while [ "$off" = yes ] && [ "$attempt" -lt "$attempts" ]; do
-    sleep "$(in_seconds "$retry_ms")"
-    attempt=$((attempt + 1))
-    attempt_note=" (attempt $attempt)"
-    "$@"
-  done
-  [ "$attempt" -eq 1 ] || echo "smoke: $2: $attempt attempts"
 }
 # one LABEL FILTER [FILE]: check, of a file that must hold exactly one document.
 one() {
@@ -741,40 +681,32 @@ one() {
   check "$@"
 }
 
-revise over_http "revise: update" "$update"
-if [ "$off" = yes ]; then
-  attempt_note=''
-  echo "smoke: revise: OFF, not checked"
-else
-  want "revise: update" 201
-  one "revise: update" "$(saved 2)"
-  view_request "revise: view the same link" "$http_path"
-  judge_artifact "revise: view the same link" "$tmp/want-revised"
+over_http "revise: update" "$update"
+want "revise: update" 201
+one "revise: update" "$(saved 2)"
+view_request "revise: view the same link" "$http_path"
+judge_artifact "revise: view the same link" "$tmp/want-revised"
 
-  revise over_http "revise: conflict" "{\"baseVersion\":1,\"html\":\"$mcp_html\"}"
-  want "revise: conflict" 409
-  one "revise: conflict" '.error.code == "conflict"'
-  revise over_http "revise: repeat" "$update"
-  want "revise: repeat" 201
-  one "revise: repeat" "$(saved 2)"
+over_http "revise: conflict" "{\"baseVersion\":1,\"html\":\"$mcp_html\"}"
+want "revise: conflict" 409
+one "revise: conflict" '.error.code == "conflict"'
+over_http "revise: repeat" "$update"
+want "revise: repeat" 201
+one "revise: repeat" "$(saved 2)"
 
-  revise over_mcp "revise: restore" "{\"artifactId\":\"$id\",\"baseVersion\":2,\"fromVersion\":1}"
-  want "revise: restore" 200
-  one "revise: restore" "select(.jsonrpc == \"2.0\" and .id == 1) | $mcp_result | $(saved 3)" "$tmp/mcp"
-  view_request "revise: view after restore" "$http_path"
-  judge_artifact "revise: view after restore" "$tmp/want-http"
-  # Three versions: the conflict and the repeat added none.
-  request "revise: history" yes "/v1/artifacts/$id"
-  want "revise: history" 200
-  check "revise: history" '.version == 3 and (.versions | map(.version)) == [3, 2, 1]'
-fi
+over_mcp "revise: restore" "{\"artifactId\":\"$id\",\"baseVersion\":2,\"fromVersion\":1}"
+want "revise: restore" 200
+one "revise: restore" "select(.jsonrpc == \"2.0\" and .id == 1) | $mcp_result | $(saved 3)" "$tmp/mcp"
+view_request "revise: view after restore" "$http_path"
+judge_artifact "revise: view after restore" "$tmp/want-http"
+# Three versions: the conflict and the repeat added none.
+request "revise: history" yes "/v1/artifacts/$id"
+want "revise: history" 200
+check "revise: history" '.version == 3 and (.versions | map(.version)) == [3, 2, 1]'
 
 # --- showing a page in the chat (T-0092, R-0015 §8 task 1) ---
-# Behind the flag spectral-chat-preview, like the other flagged steps: while it is off both tools and the route say
-# "switched off", and what needs them is not checked. Which tools an interface may call, and the interface itself,
-# do not depend on the flag and are always judged. This block runs before the take-down steps below, which check that
-# a taken-down page is not shown, and that a page put back is.
-chat_off='{"error":{"code":"not_found","message":"showing pages in the chat is switched off right now"}}'
+# This block runs before the take-down steps below, which check that a taken-down page is not shown, and that a page
+# put back is.
 chat_gone='{"error":{"code":"not_found","message":"no such artifact"}}'
 chat_uri=ui://speck/page-preview-1
 # The viewer's policy as the interface puts it in the page's frame: smoke's own copy, less `sandbox` and `frame-ancestors`.
@@ -797,85 +729,64 @@ check "chat preview: interface: text/html;profile=mcp-app, asking for the viewer
    .[0]._meta == {ui: {csp: {resourceDomains: [\"$view_origin\"], baseUriDomains: [\"$view_origin\"]}, prefersBorder: true}} and
    (.[0].text | contains(\"sandbox=\\\"allow-scripts\\\"\") and contains(\"const BASE = \\\"$view_origin/\\\";\") and (contains(\"allow-same-origin\") | not))" "$tmp/mcp"
 
-# chat_show: show_page over MCP for this run's page. Sets $off if the flag says it is off.
+# chat_show: show_page over MCP for this run's page.
 chat_show() {
   request "$1" yes /mcp "${mcp[@]}" --data "$(mcp_call show_page "{\"artifactId\":\"$mcp_id\"}")"
   mcp_body
   want "$1" 200
-  off=no
-  ! jq -e --argjson refusal "$chat_off" '.result.isError == true and .result.structuredContent == $refusal' "$tmp/mcp" >/dev/null 2>&1 || off=yes
 }
-revise chat_show "chat preview: show_page"
-if [ "$off" = yes ]; then
-  attempt_note=''
-  [ "${SMOKE_EXPECT_CHAT_PREVIEW-}" != 1 ] || die "chat preview: showing pages in the chat is off, and it is expected on"
-  # Off: both adapters say so, in the same words.
-  request "chat preview: preview_page, off" yes /mcp "${mcp[@]}" --data "$(mcp_call preview_page "{\"artifactId\":\"$mcp_id\"}")"
+chat_show "chat preview: show_page"
+check "chat preview: show_page: the page's id, title, version and that it is live, and no html and no link" \
+  "$mcp_result | . == {artifactId: \"$mcp_id\", title: \"[e2e] smoke mcp\", version: 1, live: true} and (tostring | contains(\"/a/\") | not)" "$tmp/mcp"
+grep -q "$nonce" "$tmp/mcp" && die "chat preview: show_page: the answer holds the page's html"
+# chat_preview LABEL ID: preview_page over MCP and over HTTP for page ID: the answers are left in $tmp/mcp and $tmp/body.
+chat_preview() {
+  request "$1 over MCP" yes /mcp "${mcp[@]}" --data "$(mcp_call preview_page "{\"artifactId\":\"$2\"}")"
   mcp_body
-  want "chat preview: preview_page, off" 200
-  check "chat preview: preview_page, off: switched off" ".result.isError == true and .result.structuredContent == $chat_off" "$tmp/mcp"
-  request "chat preview: route, off" yes "/v1/artifacts/$mcp_id/preview"
-  want "chat preview: route, off" 404
-  check "chat preview: route, off: switched off" ". == $chat_off"
-  chat=off
-  echo "smoke: chat preview: OFF, not checked"
-else
-  chat=on
-  check "chat preview: show_page: the page's id, title, version and that it is live, and no html and no link" \
-    "$mcp_result | . == {artifactId: \"$mcp_id\", title: \"[e2e] smoke mcp\", version: 1, live: true} and (tostring | contains(\"/a/\") | not)" "$tmp/mcp"
-  grep -q "$nonce" "$tmp/mcp" && die "chat preview: show_page: the answer holds the page's html"
-  # chat_preview LABEL ID: preview_page over MCP and over HTTP for page ID: the answers are left in $tmp/mcp and $tmp/body.
-  chat_preview() {
-    request "$1 over MCP" yes /mcp "${mcp[@]}" --data "$(mcp_call preview_page "{\"artifactId\":\"$2\"}")"
-    mcp_body
-    want "$1 over MCP" 200
-  }
-  chat_preview "chat preview: preview_page" "$mcp_id"
-  check "chat preview: preview_page: the page's html, its version, the viewer's policy, and a short text" \
-    "$mcp_result | .artifactId == \"$mcp_id\" and .version == 1 and (keys == [\"artifactId\", \"html\", \"policy\", \"title\", \"version\"]) and (.html | contains(\"$nonce\"))" "$tmp/mcp"
-  jq -j "$mcp_result | .html" "$tmp/mcp" | cmp -s - "$tmp/want-mcp" || die "chat preview: preview_page: html differs from the published bytes"
-  jq -j "$mcp_result | .policy" "$tmp/mcp" | cmp -s - "$tmp/want-policy" || die "chat preview: preview_page: the policy is not the viewer's, less sandbox and frame-ancestors"
-  check "chat preview: preview_page: the text of the answer does not hold the html" '.result.content | length == 1 and (.[0].text | length < 100)' "$tmp/mcp"
-  request "chat preview: route" yes "/v1/artifacts/$mcp_id/preview"
-  want "chat preview: route" 200
-  check "chat preview: route: the same answer as the tool" ".artifactId == \"$mcp_id\" and .version == 1 and (.html | contains(\"$nonce\"))"
-  jq -j .html "$tmp/body" | cmp -s - "$tmp/want-mcp" || die "chat preview: route: html differs from the published bytes"
-  jq -j .policy "$tmp/body" | cmp -s - "$tmp/want-policy" || die "chat preview: route: the policy differs"
-  check "chat preview: route: never carries people, so a key's holder is never given a picture (T-0102)" 'has("people") | not'
-  echo "smoke: ok: chat preview: html and policy are the same over HTTP and MCP"
-  request "chat preview: a page that never was" yes "/v1/artifacts/0194f1a2-0000-7000-8000-000000000000/preview"
-  want "chat preview: a page that never was" 404
-  check "chat preview: a page that never was: no such artifact" ". == $chat_gone"
-  cp "$tmp/body" "$tmp/unknown-preview"
-  request "chat preview: without a key" no "/v1/artifacts/$mcp_id/preview"
-  want "chat preview: without a key" 401
+  want "$1 over MCP" 200
+}
+chat_preview "chat preview: preview_page" "$mcp_id"
+check "chat preview: preview_page: the page's html, its version, the viewer's policy, and a short text" \
+  "$mcp_result | .artifactId == \"$mcp_id\" and .version == 1 and (keys == [\"artifactId\", \"html\", \"policy\", \"title\", \"version\"]) and (.html | contains(\"$nonce\"))" "$tmp/mcp"
+jq -j "$mcp_result | .html" "$tmp/mcp" | cmp -s - "$tmp/want-mcp" || die "chat preview: preview_page: html differs from the published bytes"
+jq -j "$mcp_result | .policy" "$tmp/mcp" | cmp -s - "$tmp/want-policy" || die "chat preview: preview_page: the policy is not the viewer's, less sandbox and frame-ancestors"
+check "chat preview: preview_page: the text of the answer does not hold the html" '.result.content | length == 1 and (.[0].text | length < 100)' "$tmp/mcp"
+request "chat preview: route" yes "/v1/artifacts/$mcp_id/preview"
+want "chat preview: route" 200
+check "chat preview: route: the same answer as the tool" ".artifactId == \"$mcp_id\" and .version == 1 and (.html | contains(\"$nonce\"))"
+jq -j .html "$tmp/body" | cmp -s - "$tmp/want-mcp" || die "chat preview: route: html differs from the published bytes"
+jq -j .policy "$tmp/body" | cmp -s - "$tmp/want-policy" || die "chat preview: route: the policy differs"
+check "chat preview: route: never carries people, so a key's holder is never given a picture (T-0102)" 'has("people") | not'
+echo "smoke: ok: chat preview: html and policy are the same over HTTP and MCP"
+request "chat preview: a page that never was" yes "/v1/artifacts/0194f1a2-0000-7000-8000-000000000000/preview"
+want "chat preview: a page that never was" 404
+check "chat preview: a page that never was: no such artifact" ". == $chat_gone"
+cp "$tmp/body" "$tmp/unknown-preview"
+request "chat preview: without a key" no "/v1/artifacts/$mcp_id/preview"
+want "chat preview: without a key" 401
 
-  # The size: a page of 1 MiB, the most there is, previews inside the plan's CPU time (R-0015 §8, §9).
-  big_overhead=$(printf '<!doctype html>%s<p></p>' "$share" | wc -c)
-  { printf '<!doctype html>%s<p>' "$share"; head -c $((1048576 - big_overhead)) /dev/zero | tr '\0' x; printf '</p>'; } >"$tmp/big-html"
-  [ "$(wc -c <"$tmp/big-html")" -eq 1048576 ] || die "chat preview: size: the page is not 1 MiB"
-  jq -n --rawfile html "$tmp/big-html" '{title: "[e2e] smoke big", html: $html}' >"$tmp/big-request" || die "chat preview: size: no JSON"
-  request "chat preview: size: publish" yes /v1/artifacts "${json[@]}" -X POST --data-binary "@$tmp/big-request"
-  want "chat preview: size: publish" 201
-  big_id=$(jq -r .artifactId "$tmp/body")
-  [[ $big_id =~ ^[0-9a-f-]{36}$ ]] || die "chat preview: size: unexpected response body"
-  chat_preview "chat preview: size: preview_page" "$big_id"
-  jq -j "$mcp_result | .html" "$tmp/mcp" | cmp -s - "$tmp/big-html" || die "chat preview: size: preview_page: html differs from the published bytes"
-  echo "smoke: ok: chat preview: size: 1 MiB over MCP in $elapsed s (not judged)"
-  request "chat preview: size: route" yes "/v1/artifacts/$big_id/preview"
-  want "chat preview: size: route" 200
-  jq -j .html "$tmp/body" | cmp -s - "$tmp/big-html" || die "chat preview: size: route: html differs from the published bytes"
-  echo "smoke: ok: chat preview: size: 1 MiB over HTTP in $elapsed s (not judged)"
-  # Not left published.
-  request "chat preview: size: take-down" yes "/v1/artifacts/$big_id/take-down" "${json[@]}" -X POST --data '{}'
-  want "chat preview: size: take-down" 201
-fi
+# The size: a page of 1 MiB, the most there is, previews inside the plan's CPU time (R-0015 §8, §9).
+big_overhead=$(printf '<!doctype html>%s<p></p>' "$share" | wc -c)
+{ printf '<!doctype html>%s<p>' "$share"; head -c $((1048576 - big_overhead)) /dev/zero | tr '\0' x; printf '</p>'; } >"$tmp/big-html"
+[ "$(wc -c <"$tmp/big-html")" -eq 1048576 ] || die "chat preview: size: the page is not 1 MiB"
+jq -n --rawfile html "$tmp/big-html" '{title: "[e2e] smoke big", html: $html}' >"$tmp/big-request" || die "chat preview: size: no JSON"
+request "chat preview: size: publish" yes /v1/artifacts "${json[@]}" -X POST --data-binary "@$tmp/big-request"
+want "chat preview: size: publish" 201
+big_id=$(jq -r .artifactId "$tmp/body")
+[[ $big_id =~ ^[0-9a-f-]{36}$ ]] || die "chat preview: size: unexpected response body"
+chat_preview "chat preview: size: preview_page" "$big_id"
+jq -j "$mcp_result | .html" "$tmp/mcp" | cmp -s - "$tmp/big-html" || die "chat preview: size: preview_page: html differs from the published bytes"
+echo "smoke: ok: chat preview: size: 1 MiB over MCP in $elapsed s (not judged)"
+request "chat preview: size: route" yes "/v1/artifacts/$big_id/preview"
+want "chat preview: size: route" 200
+jq -j .html "$tmp/body" | cmp -s - "$tmp/big-html" || die "chat preview: size: route: html differs from the published bytes"
+echo "smoke: ok: chat preview: size: 1 MiB over HTTP in $elapsed s (not judged)"
+# Not left published.
+request "chat preview: size: take-down" yes "/v1/artifacts/$big_id/take-down" "${json[@]}" -X POST --data '{}'
+want "chat preview: size: take-down" 201
 
 # --- comments on a page (T-0095, R-0016 §13 task 1) ---
-# Behind the flag spectral-comments: while it is off the three tools and the routes say "switched off", and what needs
-# them is not checked. Which tools an interface may call does not depend on the flag and is always judged. Runs on this
-# run's own page before the take-down steps below, which check that a page that is down takes no comment.
-comments_off='{"error":{"code":"not_found","message":"comments are switched off right now"}}'
+# Runs on this run's own page before the take-down steps below, which check that a page that is down takes no comment.
 comments_nowrite='{"error":{"code":"not_found","message":"no such artifact, or it is not live, so its comments cannot be changed"}}'
 comment_note='smoke note: <b>text</b> & "quotes" and 😀'
 comment_anchor='{"tag":"p","id":"smoke","snapshot":"<p id=\"smoke\"> smoke"}'
@@ -886,116 +797,88 @@ want "comments: tools" 200
 check "comments: tools: list_comments, add_comment and set_comment_resolved are for the model and the interface" \
   '.result.tools | (map(select(.name | IN("list_comments", "add_comment", "set_comment_resolved"))) | length == 3 and all(._meta.ui == {visibility: ["model", "app"]}))' "$tmp/mcp"
 
-# comments_list: list_comments over MCP for this run's page. Sets $off if the flag says it is off.
+# comments_list: list_comments over MCP for this run's page.
 comments_list() {
   request "$1" yes /mcp "${mcp[@]}" --data "$(mcp_call list_comments "{\"artifactId\":\"$mcp_id\",\"include\":\"all\"}")"
   mcp_body
   want "$1" 200
-  off=no
-  ! jq -e --argjson refusal "$comments_off" '.result.isError == true and .result.structuredContent == $refusal' "$tmp/mcp" >/dev/null 2>&1 || off=yes
 }
-revise comments_list "comments: list_comments"
-if [ "$off" = yes ]; then
-  attempt_note=''
-  [ "${SMOKE_EXPECT_COMMENTS-}" != 1 ] || die "comments: comments are off, and they are expected on"
-  request "comments: route, off" yes "/v1/artifacts/$mcp_id/comments"
-  want "comments: route, off" 404
-  check "comments: route, off: switched off" ". == $comments_off"
-  request "comments: add, off" yes "/v1/artifacts/$mcp_id/comments" "${json[@]}" -X POST --data "{\"version\":1,\"text\":\"x\"}"
-  want "comments: add, off" 404
-  check "comments: add, off: switched off" ". == $comments_off"
-  comments=off
-  echo "smoke: comments: OFF, not checked"
-else
-  comments=on
-  check "comments: list_comments: this page has none yet" ".result.structuredContent | .artifactId == \"$mcp_id\" and .version == 1 and .seq == 0 and .threads == []" "$tmp/mcp"
-  # A new thread over HTTP, on a part of the page.
-  request "comments: add" yes "/v1/artifacts/$mcp_id/comments" "${json[@]}" -X POST \
-    --data "$(jq -n --arg text "$comment_note" --argjson anchor "$comment_anchor" '{version: 1, text: $text, anchor: $anchor}')"
-  want "comments: add" 201
-  check "comments: add: thread 1, the first change" ".artifactId == \"$mcp_id\" and .number == 1 and .seq == 1 and (.threadId | test(\"\\\\A[0-9a-f-]{36}\\\\z\")) and (.commentId | test(\"\\\\A[0-9a-f-]{36}\\\\z\"))"
-  comment_thread=$(jq -r .threadId "$tmp/body")
-  # A reply over MCP.
-  request "comments: reply" yes /mcp "${mcp[@]}" --data "$(mcp_call add_comment "{\"artifactId\":\"$mcp_id\",\"threadId\":\"$comment_thread\",\"text\":\"a reply\"}")"
-  mcp_body
-  want "comments: reply" 200
-  check "comments: reply: the same thread, the second change" ".result.isError == false and (.result.structuredContent | .threadId == \"$comment_thread\" and .number == 1 and .seq == 2)" "$tmp/mcp"
-  # Both adapters list the same thing: the note byte for byte, labelled by the credential, the anchor as recorded.
-  request "comments: list" yes "/v1/artifacts/$mcp_id/comments?include=all"
-  want "comments: list" 200
-  jq -S . "$tmp/body" >"$tmp/comments-http"
-  request "comments: list over MCP" yes /mcp "${mcp[@]}" --data "$(mcp_call list_comments "{\"artifactId\":\"$mcp_id\",\"include\":\"all\"}")"
-  mcp_body
-  jq -S "$mcp_result" "$tmp/mcp" >"$tmp/comments-mcp"
-  cmp -s "$tmp/comments-http" "$tmp/comments-mcp" || die "comments: list: HTTP and MCP differ"
-  check "comments: list: the note byte for byte, labelled e2e, the anchor as recorded" \
-    ".threads | length == 1 and .[0].resolved == false and .[0].anchor == $comment_anchor and (.[0].comments | map(.body)) == [$(jq -n --arg t "$comment_note" '$t'), \"a reply\"] and all(.[0].comments[]; .label == \"e2e\" and (.via == \"legacy-list\" or .via == \"key-secret\") and .version == 1)" "$tmp/comments-http"
-  echo "smoke: ok: comments: the same listing over HTTP and MCP"
-  # --- who wrote a comment (T-0100, R-0017 §5) ---
-  # Behind the flag spectral-profiles, which is asked for the caller: with it on, every entry of the listing carries `author`, and for the e2e key
-  # (a house key, acting for no account) that is exactly {kind: "agent", name: "e2e"}: no `for`, no id, no address. Off, no comment has
-  # one. Whether it is on is read from the listing itself; the e2e key has no account, so a person's name cannot be checked here.
-  if jq -e '.threads[0].comments | all(has("author"))' "$tmp/comments-http" >/dev/null 2>&1; then
-    check "profiles: author on every entry: an agent called e2e, for no one, nothing else" \
-      '.threads[0].comments | all(.author == {kind: "agent", name: "e2e"})' "$tmp/comments-http"
-    echo "smoke: ok: profiles: author, the same over HTTP and MCP"
-    # --- your own words in the chat view (T-0101, R-0017 §4): save_comment, which is listed with profiles on ---
-    # For the interface alone, so a chat app keeps it from the model; no HTTP route answers to it; and a call that is refused answers
-    # as add_comment does and stores nothing. A successful call is not made here: the e2e key is a house key, which gets no person label,
-    # and the page's comment counts below stay as they are. What makes a comment "typed" is proved in workers/api/test/save-comment.test.ts.
-    request "profiles: save_comment: tools" yes /mcp "${mcp[@]}" --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
-    mcp_body
-    want "profiles: save_comment: tools" 200
-    check "profiles: save_comment: listed once, for the interface alone" \
-      '.result.tools | (map(select(.name == "save_comment")) | length == 1 and .[0]._meta.ui == {visibility: ["app"]}) and (map(select(.name == "add_comment")) | .[0]._meta.ui == {visibility: ["model", "app"]})' "$tmp/mcp"
-    request "profiles: save_comment: no HTTP route" yes "/v1/artifacts/$mcp_id/save_comment" "${json[@]}" -X POST --data '{"version":1,"text":"x"}'
-    want "profiles: save_comment: no HTTP route" 404
-    check "profiles: save_comment: no HTTP route: no such route" '. == {"error":{"code":"not_found","message":"no such route"}}'
-    request "profiles: save_comment: refused" yes /mcp "${mcp[@]}" --data "$(mcp_call save_comment "{\"artifactId\":\"$mcp_id\",\"version\":1,\"text\":\"\"}")"
-    mcp_body
-    want "profiles: save_comment: refused" 200
-    check "profiles: save_comment: an empty note is refused, as add_comment refuses it" '.result.isError == true and .result.structuredContent.error.code == "invalid_request"' "$tmp/mcp"
-  else
-    [ "${SMOKE_EXPECT_PROFILES-}" != 1 ] || die "profiles: profiles are off, and they are expected on"
-    check "profiles: off: no entry has an author" '.threads[0].comments | all(has("author") | not)' "$tmp/comments-http"
-    # Off, the tool does not exist: it is not listed.
-    request "profiles: save_comment: tools" yes /mcp "${mcp[@]}" --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
-    mcp_body
-    want "profiles: save_comment: tools" 200
-    check "profiles: off: the app-only Save tool is not listed" '.result.tools | map(select(.name == "save_comment")) | length == 0' "$tmp/mcp"
-    echo "smoke: profiles: OFF, not checked"
-  fi
-  # Resolve, twice (nothing changes the second time), and it is hidden from the open list; reopen.
-  request "comments: resolve" yes "/v1/artifacts/$mcp_id/comments/$comment_thread/resolve" "${json[@]}" -X POST --data '{}'
-  want "comments: resolve" 200
-  check "comments: resolve: resolved, the third change" ".threadId == \"$comment_thread\" and .resolved == true and .seq == 3"
-  request "comments: resolve again" yes "/v1/artifacts/$mcp_id/comments/$comment_thread/resolve" "${json[@]}" -X POST --data '{}'
-  want "comments: resolve again" 200
-  check "comments: resolve again: nothing changed" ".resolved == true and .seq == 3"
-  request "comments: open list" yes "/v1/artifacts/$mcp_id/comments"
-  want "comments: open list" 200
-  check "comments: open list: the resolved thread is hidden" ".threads == [] and .seq == 3"
-  request "comments: reopen" yes /mcp "${mcp[@]}" --data "$(mcp_call set_comment_resolved "{\"artifactId\":\"$mcp_id\",\"threadId\":\"$comment_thread\",\"resolved\":false}")"
-  mcp_body
-  check "comments: reopen: open again, the fourth change" ".result.isError == false and (.result.structuredContent | .resolved == false and .seq == 4)" "$tmp/mcp"
-  # What is refused, and nothing stored.
-  request "comments: stale version" yes "/v1/artifacts/$mcp_id/comments" "${json[@]}" -X POST --data '{"version":2,"text":"x"}'
-  want "comments: stale version" 409
-  request "comments: bad anchor" yes "/v1/artifacts/$mcp_id/comments" "${json[@]}" -X POST --data '{"version":1,"text":"x","anchor":{"tag":"p > a","id":"x","snapshot":"s"}}'
-  want "comments: bad anchor" 400
-  request "comments: bad note" yes "/v1/artifacts/$mcp_id/comments" "${json[@]}" -X POST --data '{"version":1,"text":"a‮b"}'
-  want "comments: bad note" 400
-  request "comments: a page that never was" yes "/v1/artifacts/0194f1a2-0000-7000-8000-000000000000/comments"
-  want "comments: a page that never was" 404
-  check "comments: a page that never was: no such artifact" '. == {"error":{"code":"not_found","message":"no such artifact"}}'
-  request "comments: without a key" no "/v1/artifacts/$mcp_id/comments"
-  want "comments: without a key" 401
-  request "comments: still two comments, one thread" yes "/v1/artifacts/$mcp_id/comments?include=all"
-  check "comments: refusals stored nothing" ".seq == 4 and (.threads | length) == 1 and (.threads[0].comments | length) == 2"
-fi
+comments_list "comments: list_comments"
+check "comments: list_comments: this page has none yet" ".result.structuredContent | .artifactId == \"$mcp_id\" and .version == 1 and .seq == 0 and .threads == []" "$tmp/mcp"
+# A new thread over HTTP, on a part of the page.
+request "comments: add" yes "/v1/artifacts/$mcp_id/comments" "${json[@]}" -X POST \
+  --data "$(jq -n --arg text "$comment_note" --argjson anchor "$comment_anchor" '{version: 1, text: $text, anchor: $anchor}')"
+want "comments: add" 201
+check "comments: add: thread 1, the first change" ".artifactId == \"$mcp_id\" and .number == 1 and .seq == 1 and (.threadId | test(\"\\\\A[0-9a-f-]{36}\\\\z\")) and (.commentId | test(\"\\\\A[0-9a-f-]{36}\\\\z\"))"
+comment_thread=$(jq -r .threadId "$tmp/body")
+# A reply over MCP.
+request "comments: reply" yes /mcp "${mcp[@]}" --data "$(mcp_call add_comment "{\"artifactId\":\"$mcp_id\",\"threadId\":\"$comment_thread\",\"text\":\"a reply\"}")"
+mcp_body
+want "comments: reply" 200
+check "comments: reply: the same thread, the second change" ".result.isError == false and (.result.structuredContent | .threadId == \"$comment_thread\" and .number == 1 and .seq == 2)" "$tmp/mcp"
+# Both adapters list the same thing: the note byte for byte, labelled by the credential, the anchor as recorded.
+request "comments: list" yes "/v1/artifacts/$mcp_id/comments?include=all"
+want "comments: list" 200
+jq -S . "$tmp/body" >"$tmp/comments-http"
+request "comments: list over MCP" yes /mcp "${mcp[@]}" --data "$(mcp_call list_comments "{\"artifactId\":\"$mcp_id\",\"include\":\"all\"}")"
+mcp_body
+jq -S "$mcp_result" "$tmp/mcp" >"$tmp/comments-mcp"
+cmp -s "$tmp/comments-http" "$tmp/comments-mcp" || die "comments: list: HTTP and MCP differ"
+check "comments: list: the note byte for byte, labelled e2e, the anchor as recorded" \
+  ".threads | length == 1 and .[0].resolved == false and .[0].anchor == $comment_anchor and (.[0].comments | map(.body)) == [$(jq -n --arg t "$comment_note" '$t'), \"a reply\"] and all(.[0].comments[]; .label == \"e2e\" and (.via == \"legacy-list\" or .via == \"key-secret\") and .version == 1)" "$tmp/comments-http"
+echo "smoke: ok: comments: the same listing over HTTP and MCP"
+# --- who wrote a comment (T-0100, R-0017 §5) ---
+# Every entry of the listing carries `author`, and for the e2e key (a house key, acting for no account) that is exactly
+# {kind: "agent", name: "e2e"}: no `for`, no id, no address. The e2e key has no account, so a person's name cannot be checked here.
+check "profiles: author on every entry: an agent called e2e, for no one, nothing else" \
+  '.threads[0].comments | all(.author == {kind: "agent", name: "e2e"})' "$tmp/comments-http"
+echo "smoke: ok: profiles: author, the same over HTTP and MCP"
+# --- your own words in the chat view (T-0101, R-0017 §4): save_comment ---
+# For the interface alone, so a chat app keeps it from the model; no HTTP route answers to it; and a call that is refused answers
+# as add_comment does and stores nothing. A successful call is not made here: the e2e key is a house key, which gets no person label,
+# and the page's comment counts below stay as they are. What makes a comment "typed" is proved in workers/api/test/save-comment.test.ts.
+request "profiles: save_comment: tools" yes /mcp "${mcp[@]}" --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+mcp_body
+want "profiles: save_comment: tools" 200
+check "profiles: save_comment: listed once, for the interface alone" \
+  '.result.tools | (map(select(.name == "save_comment")) | length == 1 and .[0]._meta.ui == {visibility: ["app"]}) and (map(select(.name == "add_comment")) | .[0]._meta.ui == {visibility: ["model", "app"]})' "$tmp/mcp"
+request "profiles: save_comment: no HTTP route" yes "/v1/artifacts/$mcp_id/save_comment" "${json[@]}" -X POST --data '{"version":1,"text":"x"}'
+want "profiles: save_comment: no HTTP route" 404
+check "profiles: save_comment: no HTTP route: no such route" '. == {"error":{"code":"not_found","message":"no such route"}}'
+request "profiles: save_comment: refused" yes /mcp "${mcp[@]}" --data "$(mcp_call save_comment "{\"artifactId\":\"$mcp_id\",\"version\":1,\"text\":\"\"}")"
+mcp_body
+want "profiles: save_comment: refused" 200
+check "profiles: save_comment: an empty note is refused, as add_comment refuses it" '.result.isError == true and .result.structuredContent.error.code == "invalid_request"' "$tmp/mcp"
+# Resolve, twice (nothing changes the second time), and it is hidden from the open list; reopen.
+request "comments: resolve" yes "/v1/artifacts/$mcp_id/comments/$comment_thread/resolve" "${json[@]}" -X POST --data '{}'
+want "comments: resolve" 200
+check "comments: resolve: resolved, the third change" ".threadId == \"$comment_thread\" and .resolved == true and .seq == 3"
+request "comments: resolve again" yes "/v1/artifacts/$mcp_id/comments/$comment_thread/resolve" "${json[@]}" -X POST --data '{}'
+want "comments: resolve again" 200
+check "comments: resolve again: nothing changed" ".resolved == true and .seq == 3"
+request "comments: open list" yes "/v1/artifacts/$mcp_id/comments"
+want "comments: open list" 200
+check "comments: open list: the resolved thread is hidden" ".threads == [] and .seq == 3"
+request "comments: reopen" yes /mcp "${mcp[@]}" --data "$(mcp_call set_comment_resolved "{\"artifactId\":\"$mcp_id\",\"threadId\":\"$comment_thread\",\"resolved\":false}")"
+mcp_body
+check "comments: reopen: open again, the fourth change" ".result.isError == false and (.result.structuredContent | .resolved == false and .seq == 4)" "$tmp/mcp"
+# What is refused, and nothing stored.
+request "comments: stale version" yes "/v1/artifacts/$mcp_id/comments" "${json[@]}" -X POST --data '{"version":2,"text":"x"}'
+want "comments: stale version" 409
+request "comments: bad anchor" yes "/v1/artifacts/$mcp_id/comments" "${json[@]}" -X POST --data '{"version":1,"text":"x","anchor":{"tag":"p > a","id":"x","snapshot":"s"}}'
+want "comments: bad anchor" 400
+request "comments: bad note" yes "/v1/artifacts/$mcp_id/comments" "${json[@]}" -X POST --data '{"version":1,"text":"a‮b"}'
+want "comments: bad note" 400
+request "comments: a page that never was" yes "/v1/artifacts/0194f1a2-0000-7000-8000-000000000000/comments"
+want "comments: a page that never was" 404
+check "comments: a page that never was: no such artifact" '. == {"error":{"code":"not_found","message":"no such artifact"}}'
+request "comments: without a key" no "/v1/artifacts/$mcp_id/comments"
+want "comments: without a key" 401
+request "comments: still two comments, one thread" yes "/v1/artifacts/$mcp_id/comments?include=all"
+check "comments: refusals stored nothing" ".seq == 4 and (.threads | length) == 1 and (.threads[0].comments | length) == 2"
 
 # --- taking a page down and putting it back (R-0005 Task D) ---
-# Never behind a flag, so every step must pass, whatever PostHog does. Only the page
+# Every step must pass. Only the page
 # this run published over MCP is changed: the revisions above changed the other one.
 # Nothing is changed until the ID is confirmed to be this run's own page: its html holds the
 # nonce this run wrote into it. A publish answer that named another page (an earlier run's
@@ -1017,52 +900,42 @@ view_headers "take-down: view the link"
 header_is "take-down: view the link" "content-type: text/plain; charset=utf-8"
 cmp -s "$tmp/body" "$tmp/unknown-body" || die "take-down: view the link: the answer differs from an unknown link's"
 echo "smoke: ok: take-down: view the link: 404 as an unknown link, header set"
-if [ "$chat" = on ]; then
-  # A taken-down page is not shown in the chat either: the answer of a page that never was.
-  request "take-down: chat preview over HTTP" yes "/v1/artifacts/$mcp_id/preview"
-  want "take-down: chat preview over HTTP" 404
-  cmp -s "$tmp/body" "$tmp/unknown-preview" || die "take-down: chat preview over HTTP: the answer differs from an unknown page's"
-  chat_preview "take-down: chat preview" "$mcp_id"
-  check "take-down: chat preview over MCP: no such artifact" ".result.isError == true and .result.structuredContent == $chat_gone" "$tmp/mcp"
-  chat_show "take-down: chat preview: show_page"
-  check "take-down: chat preview: show_page says the page is not live, still without html" "$mcp_result | . == {artifactId: \"$mcp_id\", title: \"[e2e] smoke mcp\", version: 1, live: false}" "$tmp/mcp"
-  echo "smoke: ok: take-down: chat preview: not shown, as a page that never was, over HTTP and MCP"
-fi
+# A taken-down page is not shown in the chat either: the answer of a page that never was.
+request "take-down: chat preview over HTTP" yes "/v1/artifacts/$mcp_id/preview"
+want "take-down: chat preview over HTTP" 404
+cmp -s "$tmp/body" "$tmp/unknown-preview" || die "take-down: chat preview over HTTP: the answer differs from an unknown page's"
+chat_preview "take-down: chat preview" "$mcp_id"
+check "take-down: chat preview over MCP: no such artifact" ".result.isError == true and .result.structuredContent == $chat_gone" "$tmp/mcp"
+chat_show "take-down: chat preview: show_page"
+check "take-down: chat preview: show_page says the page is not live, still without html" "$mcp_result | . == {artifactId: \"$mcp_id\", title: \"[e2e] smoke mcp\", version: 1, live: false}" "$tmp/mcp"
+echo "smoke: ok: take-down: chat preview: not shown, as a page that never was, over HTTP and MCP"
 
-if [ "$comments" = on ]; then
-  # A page that is down takes no comment, as a page that never was; what was written is kept and can still be read by key.
-  request "take-down: comment on a page that is down" yes "/v1/artifacts/$mcp_id/comments" "${json[@]}" -X POST --data '{"version":1,"text":"while down"}'
-  want "take-down: comment on a page that is down" 404
-  check "take-down: comment on a page that is down: refused" ". == $comments_nowrite"
-  request "take-down: resolve on a page that is down" yes "/v1/artifacts/$mcp_id/comments/$comment_thread/resolve" "${json[@]}" -X POST --data '{}'
-  want "take-down: resolve on a page that is down" 404
-  check "take-down: resolve on a page that is down: refused" ". == $comments_nowrite"
-  request "take-down: comments kept" yes "/v1/artifacts/$mcp_id/comments?include=all"
-  want "take-down: comments kept" 200
-  check "take-down: comments kept: still readable by key, nothing added" ".seq == 4 and (.threads[0].comments | length) == 2"
-fi
+# A page that is down takes no comment, as a page that never was; what was written is kept and can still be read by key.
+request "take-down: comment on a page that is down" yes "/v1/artifacts/$mcp_id/comments" "${json[@]}" -X POST --data '{"version":1,"text":"while down"}'
+want "take-down: comment on a page that is down" 404
+check "take-down: comment on a page that is down: refused" ". == $comments_nowrite"
+request "take-down: resolve on a page that is down" yes "/v1/artifacts/$mcp_id/comments/$comment_thread/resolve" "${json[@]}" -X POST --data '{}'
+want "take-down: resolve on a page that is down" 404
+check "take-down: resolve on a page that is down: refused" ". == $comments_nowrite"
+request "take-down: comments kept" yes "/v1/artifacts/$mcp_id/comments?include=all"
+want "take-down: comments kept" 200
+check "take-down: comments kept: still readable by key, nothing added" ".seq == 4 and (.threads[0].comments | length) == 2"
 
 request "put-back" yes "/v1/artifacts/$mcp_id/put-back" "${json[@]}" -X POST --data "{\"takedownId\":$takedown_id}"
 want "put-back" 200
 one "put-back" ".artifactId == \"$mcp_id\" and .takedownId == $takedown_id and keys == [\"artifactId\", \"takedownId\"]"
 view_request "take-down: view after put-back" "$mcp_path"
 judge_artifact "take-down: view after put-back" "$tmp/want-mcp"
-if [ "$comments" = on ]; then
-  request "take-down: comment after put-back" yes "/v1/artifacts/$mcp_id/comments" "${json[@]}" -X POST --data "{\"threadId\":\"$comment_thread\",\"text\":\"back\"}"
-  want "take-down: comment after put-back" 201
-  check "take-down: comment after put-back: written again, the fifth change" ".threadId == \"$comment_thread\" and .seq == 5"
-fi
-if [ "$chat" = on ]; then
-  chat_preview "take-down: chat preview after put-back" "$mcp_id"
-  jq -j "$mcp_result | .html" "$tmp/mcp" | cmp -s - "$tmp/want-mcp" || die "take-down: chat preview after put-back: html differs from the published bytes"
-  echo "smoke: ok: take-down: chat preview after put-back: shown again, published bytes"
-fi
+request "take-down: comment after put-back" yes "/v1/artifacts/$mcp_id/comments" "${json[@]}" -X POST --data "{\"threadId\":\"$comment_thread\",\"text\":\"back\"}"
+want "take-down: comment after put-back" 201
+check "take-down: comment after put-back: written again, the fifth change" ".threadId == \"$comment_thread\" and .seq == 5"
+chat_preview "take-down: chat preview after put-back" "$mcp_id"
+jq -j "$mcp_result | .html" "$tmp/mcp" | cmp -s - "$tmp/want-mcp" || die "take-down: chat preview after put-back: html differs from the published bytes"
+echo "smoke: ok: take-down: chat preview after put-back: shown again, published bytes"
 
 # --- preview images (R-0005 §7, Task E) ---
 # Added to the page the take-down checks proved to be this run's own (it holds the
-# nonce), and read back from the viewer. Adding is behind a flag, reading is not.
-# The one answer passed over is "switched off" to adding, as for updates.
-image_refusal='{"error":{"code":"not_found","message":"adding preview images is switched off right now"}}'
+# nonce), and read back from the viewer.
 # The PNG signature and one byte: 9 bytes, so that their base64 can be put before
 # the base64 of the ASCII that follows (the nonce, or the filler).
 png_head=iVBORw0KGgpz
@@ -1070,12 +943,9 @@ printf '\211PNG\r\n\032\ns%s' "$nonce" >"$tmp/image"
 jq -n --arg head "$png_head" --arg rest "$nonce" '{imageBase64: ($head + ($rest | @base64))}' >"$tmp/image-request" ||
   die "image: cannot build the request"
 
-# add_image LABEL REQUEST_FILE: one attempt. Sets $off.
+# add_image LABEL REQUEST_FILE: adds the picture over HTTP.
 add_image() {
-  local refusal=$image_refusal
   request "$1" yes "/v1/artifacts/$mcp_id/images" "${json[@]}" -X POST --data-binary "@$2"
-  off=no
-  ! off_over_http || off=yes
 }
 # image_path URL: sets $path, if URL is an image address on the deployed viewer.
 image_path() {
@@ -1090,233 +960,207 @@ judge_image() {
   cmp -s "$tmp/body" "$2" || die "$1: body differs from the bytes added"
 }
 
-revise add_image "image: add" "$tmp/image-request"
-if [ "$off" = yes ]; then
-  attempt_note=''
-  echo "smoke: image: OFF, not checked"
+add_image "image: add" "$tmp/image-request"
+want "image: add" 201
+one "image: add" 'keys == ["imageUrl"] and (.imageUrl | type == "string")'
+image_path "$(jq -r .imageUrl "$tmp/body")" || die "image: add: the address is not an image on the deployed viewer"
+image=$path
+view_request "image: view" "$image"
+judge_image "image: view" "$tmp/image"
+echo "smoke: ok: image: view: 200, the bytes added, image/png, header set"
+view_request "image: view HEAD" "$image" --head
+want "image: view HEAD" 200
+view_headers "image: view HEAD"
+header_is "image: view HEAD" "content-type: image/png"
+echo "smoke: ok: image: view HEAD: 200, image/png, header set"
+
+# The picture in a page (T-0084, R-0014 task 2): revise this page to show the picture,
+# then the page's own policy must name the /i/ source (the header set above has it, and
+# the line below says it again) and the picture must still answer.
+shown_html="<!doctype html><html><head><meta charset=utf-8>$share</head><body><p>smoke picture $nonce</p><img src=\"$image\" alt=\"smoke\" width=\"1\" height=\"1\"></body></html>"
+printf '%s' "$shown_html" >"$tmp/want-shown"
+jq -n --arg html "$shown_html" '{baseVersion: 1, html: $html}' >"$tmp/shown-request" || die "image: cannot build the page that shows it"
+shown_update() {
+  request "$1" yes "/v1/artifacts/$mcp_id/versions" "${json[@]}" -X POST --data-binary "@$tmp/shown-request"
+}
+shown_update "image: show it in the page"
+want "image: show it in the page" 201
+view_request "image: the page that shows it" "$mcp_path"
+judge_artifact "image: the page that shows it" "$tmp/want-shown"
+grep -qiF "img-src data: blob: $sdk $view_origin/i/;" "$tmp/headers" || die "image: the page that shows it: the policy does not name the /i/ source"
+view_request "image: view from the page" "$image"
+judge_image "image: view from the page" "$tmp/image"
+echo "smoke: ok: image: a page that shows its picture: the policy names $view_origin/i/ and the picture answers"
+
+# The largest image allowed, over MCP, where the CPU limit is tightest (R-0005
+# §12 Q3). Its outcome is printed and not judged: a failure here is the founder's
+# decision, not a reason to roll back.
+jq -jn --argjson n "$((largest_bytes - 9))" '"a" * $n' >"$tmp/fill" || die "image: cannot build the largest image"
+{ printf '\211PNG\r\n\032\ns' && cat "$tmp/fill"; } >"$tmp/largest"
+jq -n --arg id "$mcp_id" --arg head "$png_head" --rawfile fill "$tmp/fill" \
+  '{jsonrpc: "2.0", id: 1, method: "tools/call", params: {name: "add_preview_image",
+    arguments: {artifactId: $id, imageBase64: ($head + ($fill | @base64))}}}' >"$tmp/largest-request" ||
+  die "image: cannot build the largest request"
+fetch "image: add largest" "$api" /mcp -H "@$tmp/auth" "${mcp[@]}" --data-binary "@$tmp/largest-request"
+outcome="add: status $status after $elapsed s"
+mcp_body
+if image_path "$(jq -r "$mcp_result | .imageUrl" "$tmp/mcp" 2>/dev/null)"; then
+  view_request "image: view largest" "$path"
+  outcome="$outcome; read: status $status"
+  if cmp -s "$tmp/body" "$tmp/largest"; then outcome="$outcome, the bytes added"; else outcome="$outcome, other bytes"; fi
 else
-  want "image: add" 201
-  one "image: add" 'keys == ["imageUrl"] and (.imageUrl | type == "string")'
-  image_path "$(jq -r .imageUrl "$tmp/body")" || die "image: add: the address is not an image on the deployed viewer"
-  image=$path
-  view_request "image: view" "$image"
-  judge_image "image: view" "$tmp/image"
-  echo "smoke: ok: image: view: 200, the bytes added, image/png, header set"
-  view_request "image: view HEAD" "$image" --head
-  want "image: view HEAD" 200
-  view_headers "image: view HEAD"
-  header_is "image: view HEAD" "content-type: image/png"
-  echo "smoke: ok: image: view HEAD: 200, image/png, header set"
+  outcome="$outcome, no image address"
+fi
+echo "smoke: image: largest allowed ($largest_bytes bytes), not judged: $outcome"
 
-  # The picture in a page (T-0084, R-0014 task 2): revise this page to show the picture,
-  # then the page's own policy must name the /i/ source (the header set above has it, and
-  # the line below says it again) and the picture must still answer. Needs updating on.
-  shown_html="<!doctype html><html><head><meta charset=utf-8>$share</head><body><p>smoke picture $nonce</p><img src=\"$image\" alt=\"smoke\" width=\"1\" height=\"1\"></body></html>"
-  printf '%s' "$shown_html" >"$tmp/want-shown"
-  jq -n --arg html "$shown_html" '{baseVersion: 1, html: $html}' >"$tmp/shown-request" || die "image: cannot build the page that shows it"
-  shown_update() {
-    request "$1" yes "/v1/artifacts/$mcp_id/versions" "${json[@]}" -X POST --data-binary "@$tmp/shown-request"
-    off=no
-    ! off_over_http || off=yes
-  }
-  revise shown_update "image: show it in the page"
-  if [ "$off" = yes ]; then
-    attempt_note=''
-    echo "smoke: image: show it in the page: updating is OFF, not checked"
-  else
-    want "image: show it in the page" 201
-    view_request "image: the page that shows it" "$mcp_path"
-    judge_artifact "image: the page that shows it" "$tmp/want-shown"
-    grep -qiF "img-src data: blob: $sdk $view_origin/i/;" "$tmp/headers" || die "image: the page that shows it: the policy does not name the /i/ source"
-    view_request "image: view from the page" "$image"
-    judge_image "image: view from the page" "$tmp/image"
-    echo "smoke: ok: image: a page that shows its picture: the policy names $view_origin/i/ and the picture answers"
-  fi
+# A photo made small (T-0085, R-0014 task 3). A 4,000 x 3,000 pixel JPEG with GPS data, padded with comment
+# segments to about 2.5 MB, is added over HTTP. With Images answering and IMAGE_SHRINK on, the
+# viewer must serve at most 1,600 pixels a side, at most 500,000 bytes, and no GPS. With IMAGE_SHRINK off (as in the
+# product today), or Images not answering, the API refuses it as it always did, and this step says so and passes.
+# SMOKE_EXPECT_IMAGE_SHRINK=1 makes that refusal a failure, for a run after IMAGE_SHRINK is turned on.
+# Its time is printed and not judged (R-0014 task 3: whether 3 MB fits the free CPU limit is the founder's call).
+photo_fixture=$(dirname "$0")/../workers/api/smoke-test/fixtures/photo-with-gps-4000x3000.jpg
+# The latitude's three rationals (47/1, 38/1, 59/1) as the fixture stores them, big- and little-endian: if the
+# served bytes hold them, the location came with the picture.
+gps_marks=(0000002f000000010000002600000001 2f000000010000002600000001000000)
+# hex FILE: the file's bytes as one line of hexadecimal.
+hex() { od -An -v -tx1 "$1" | tr -d ' \n'; }
+# jpeg_size FILE: "WIDTH HEIGHT" from the first start-of-frame segment, or fails.
+jpeg_size() {
+  local pos=2 b
+  while [ "$pos" -lt 200000 ]; do
+    read -r -a b < <(od -An -v -tu1 -j "$pos" -N 9 "$1")
+    [ "${b[0]-}" = 255 ] || return 1
+    case ${b[1]-} in
+      192 | 193 | 194 | 195 | 197 | 198 | 199 | 201 | 202 | 203 | 205 | 206 | 207)
+        [ -n "${b[8]-}" ] || return 1
+        echo "$((b[7] * 256 + b[8])) $((b[5] * 256 + b[6]))"
+        return 0
+        ;;
+    esac
+    pos=$((pos + 2 + b[2] * 256 + b[3]))
+  done
+  return 1
+}
+has_gps() {
+  local text mark
+  text=$(hex "$1")
+  for mark in "${gps_marks[@]}"; do [[ $text != *"$mark"* ]] || return 0; done
+  return 1
+}
+has_gps "$photo_fixture" || die "image: made small: the fixture holds no GPS data to look for"
+# Start of image, then 35 comment segments of 65,536 or 65,535 bytes, then the photo without its own start of
+# image: a valid JPEG that a decoder reads as the photo (a comment is skipped), with 2.5 MB of weight to carry.
+{
+  printf '\377\330'
+  for ((i = 0; i < 35; i++)); do
+    printf '\377\376'
+    if [ "$i" -eq 0 ]; then printf '\377\376'; else printf '\377\375'; fi
+    dd if=/dev/zero bs=65531 count=1 2>/dev/null
+    [ "$i" -ne 0 ] || printf '\0'
+  done
+  tail -c +3 "$photo_fixture"
+} >"$tmp/photo" || die "image: made small: cannot build the photo"
+photo_bytes=$(wc -c <"$tmp/photo" | tr -d ' ')
+[ "$photo_bytes" -gt 2400000 ] && [ "$photo_bytes" -le 3000000 ] || die "image: made small: the photo is $photo_bytes bytes, not about 2.5 MB"
+printf '{"imageBase64":"%s"}' "$(base64 <"$tmp/photo" | tr -d '\n')" >"$tmp/photo-request" ||
+  die "image: made small: cannot build the request"
+# Not `request`: a failed connection must not end the run here either (see below).
+fetch "image: add a photo of $photo_bytes bytes" "$api" "/v1/artifacts/$mcp_id/images" -H "@$tmp/auth" "${json[@]}" -X POST --data-binary "@$tmp/photo-request"
+photo_seconds=$elapsed
+if [ "$status" = none ] || [[ $status == 5?? ]]; then
+  # A 5xx (a CPU-limit failure on the Free plan, say) or no answer must not roll a deploy back: it is reported, not
+  # judged, as the largest-allowed step does. With IMAGE_SHRINK on, SMOKE_EXPECT_IMAGE_SHRINK=1 makes it a failure.
+  [ "${SMOKE_EXPECT_IMAGE_SHRINK-}" != 1 ] || die "image: made small: adding the photo: status $status"
+  echo "smoke: image: made small: not judged (adding the $photo_bytes-byte photo answered status $status)"
+  echo "smoke: image: small photo: not checked"
+elif [ "$status" = 413 ] && jq -e '.error.code == "too_large" and (.error.message | contains("make it smaller yourself"))' "$tmp/body" >/dev/null 2>&1; then
+  [ "${SMOKE_EXPECT_IMAGE_SHRINK-}" != 1 ] || die "image: made small: the photo was refused as too large, so nothing made it small (IMAGE_SHRINK is off or Images did not answer)"
+  echo "smoke: image: made small: not checked (the photo was refused as before: IMAGE_SHRINK is off, or Images did not answer)"
+  echo "smoke: image: small photo: not checked"
+else
+  want "image: add a photo" 201
+  one "image: add a photo" 'keys == ["imageUrl"] and (.imageUrl | type == "string")'
+  image_path "$(jq -r .imageUrl "$tmp/body")" || die "image: add a photo: the address is not an image on the deployed viewer"
+  view_request "image: view the photo" "$path"
+  want "image: view the photo" 200
+  view_headers "image: view the photo"
+  header_is "image: view the photo" "content-type: image/jpeg"
+  served_bytes=$(wc -c <"$tmp/body" | tr -d ' ')
+  [ "$served_bytes" -le 500000 ] || die "image: made small: the picture served is $served_bytes bytes, over 500,000"
+  read -r served_width served_height < <(jpeg_size "$tmp/body") || die "image: made small: the picture served is not a JPEG whose size can be read"
+  { [ "$served_width" -le 1600 ] && [ "$served_height" -le 1600 ] && [ "$served_width" -gt 0 ] && [ "$served_height" -gt 0 ]; } ||
+    die "image: made small: the picture served is $served_width x $served_height pixels, over 1,600 a side"
+  ! has_gps "$tmp/body" || die "image: made small: the picture served still holds GPS data"
+  echo "smoke: ok: image: made small: $photo_bytes bytes with GPS in, $served_bytes bytes at $served_width x $served_height out, no GPS"
 
-  # The largest image allowed, over MCP, where the CPU limit is tightest (R-0005
-  # §12 Q3). Its outcome is printed and not judged: a failure here is the founder's
-  # decision, not a reason to roll back.
-  jq -jn --argjson n "$((largest_bytes - 9))" '"a" * $n' >"$tmp/fill" || die "image: cannot build the largest image"
-  { printf '\211PNG\r\n\032\ns' && cat "$tmp/fill"; } >"$tmp/largest"
-  jq -n --arg id "$mcp_id" --arg head "$png_head" --rawfile fill "$tmp/fill" \
-    '{jsonrpc: "2.0", id: 1, method: "tools/call", params: {name: "add_preview_image",
-      arguments: {artifactId: $id, imageBase64: ($head + ($fill | @base64))}}}' >"$tmp/largest-request" ||
-    die "image: cannot build the largest request"
-  fetch "image: add largest" "$api" /mcp -H "@$tmp/auth" "${mcp[@]}" --data-binary "@$tmp/largest-request"
-  outcome="add: status $status after $elapsed s"
-  mcp_body
-  if image_path "$(jq -r "$mcp_result | .imageUrl" "$tmp/mcp" 2>/dev/null)"; then
-    view_request "image: view largest" "$path"
-    outcome="$outcome; read: status $status"
-    if cmp -s "$tmp/body" "$tmp/largest"; then outcome="$outcome, the bytes added"; else outcome="$outcome, other bytes"; fi
-  else
-    outcome="$outcome, no image address"
-  fi
-  echo "smoke: image: largest allowed ($largest_bytes bytes), not judged: $outcome"
-
-  # A photo made small (T-0085, R-0014 task 3). A 4,000 x 3,000 pixel JPEG with GPS data, padded with comment
-  # segments to about 2.5 MB, is added over HTTP. With Images answering (flag `spectral-image-shrink` on), the
-  # viewer must serve at most 1,600 pixels a side, at most 500,000 bytes, and no GPS. With the flag off, or Images
-  # not answering, the API refuses it as it always did, and this step says so and passes: the first deploy must
-  # not fail on it. SMOKE_EXPECT_IMAGE_SHRINK=1 makes that refusal a failure, for a run after the flag is turned on.
-  # Its time is printed and not judged (R-0014 task 3: whether 3 MB fits the free CPU limit is the founder's call).
-  photo_fixture=$(dirname "$0")/../workers/api/smoke-test/fixtures/photo-with-gps-4000x3000.jpg
-  # The latitude's three rationals (47/1, 38/1, 59/1) as the fixture stores them, big- and little-endian: if the
-  # served bytes hold them, the location came with the picture.
-  gps_marks=(0000002f000000010000002600000001 2f000000010000002600000001000000)
-  # hex FILE: the file's bytes as one line of hexadecimal.
-  hex() { od -An -v -tx1 "$1" | tr -d ' \n'; }
-  # jpeg_size FILE: "WIDTH HEIGHT" from the first start-of-frame segment, or fails.
-  jpeg_size() {
-    local pos=2 b
-    while [ "$pos" -lt 200000 ]; do
-      read -r -a b < <(od -An -v -tu1 -j "$pos" -N 9 "$1")
-      [ "${b[0]-}" = 255 ] || return 1
-      case ${b[1]-} in
-        192 | 193 | 194 | 195 | 197 | 198 | 199 | 201 | 202 | 203 | 205 | 206 | 207)
-          [ -n "${b[8]-}" ] || return 1
-          echo "$((b[7] * 256 + b[8])) $((b[5] * 256 + b[6]))"
-          return 0
-          ;;
-      esac
-      pos=$((pos + 2 + b[2] * 256 + b[3]))
-    done
-    return 1
-  }
-  has_gps() {
-    local text mark
-    text=$(hex "$1")
-    for mark in "${gps_marks[@]}"; do [[ $text != *"$mark"* ]] || return 0; done
-    return 1
-  }
-  has_gps "$photo_fixture" || die "image: made small: the fixture holds no GPS data to look for"
-  # Start of image, then 35 comment segments of 65,536 or 65,535 bytes, then the photo without its own start of
-  # image: a valid JPEG that a decoder reads as the photo (a comment is skipped), with 2.5 MB of weight to carry.
-  {
-    printf '\377\330'
-    for ((i = 0; i < 35; i++)); do
-      printf '\377\376'
-      if [ "$i" -eq 0 ]; then printf '\377\376'; else printf '\377\375'; fi
-      dd if=/dev/zero bs=65531 count=1 2>/dev/null
-      [ "$i" -ne 0 ] || printf '\0'
-    done
-    tail -c +3 "$photo_fixture"
-  } >"$tmp/photo" || die "image: made small: cannot build the photo"
-  photo_bytes=$(wc -c <"$tmp/photo" | tr -d ' ')
-  [ "$photo_bytes" -gt 2400000 ] && [ "$photo_bytes" -le 3000000 ] || die "image: made small: the photo is $photo_bytes bytes, not about 2.5 MB"
-  printf '{"imageBase64":"%s"}' "$(base64 <"$tmp/photo" | tr -d '\n')" >"$tmp/photo-request" ||
-    die "image: made small: cannot build the request"
-  # Not `request`: a failed connection must not end the run here either (see below).
-  fetch "image: add a photo of $photo_bytes bytes" "$api" "/v1/artifacts/$mcp_id/images" -H "@$tmp/auth" "${json[@]}" -X POST --data-binary "@$tmp/photo-request"
-  photo_seconds=$elapsed
-  if [ "$status" = none ] || [[ $status == 5?? ]]; then
-    # A 5xx (a CPU-limit failure on the Free plan, say) or no answer must not roll a deploy back: it is reported, not
-    # judged, as the largest-allowed step does. After the flag is on, SMOKE_EXPECT_IMAGE_SHRINK=1 makes it a failure.
-    [ "${SMOKE_EXPECT_IMAGE_SHRINK-}" != 1 ] || die "image: made small: adding the photo: status $status"
-    echo "smoke: image: made small: not judged (adding the $photo_bytes-byte photo answered status $status)"
-    echo "smoke: image: small photo: not checked"
-  elif [ "$status" = 413 ] && jq -e '.error.code == "too_large" and (.error.message | contains("make it smaller yourself"))' "$tmp/body" >/dev/null 2>&1; then
-    [ "${SMOKE_EXPECT_IMAGE_SHRINK-}" != 1 ] || die "image: made small: the photo was refused as too large, so nothing made it small (the flag is off or Images did not answer)"
-    echo "smoke: image: made small: not checked (the photo was refused as before: the flag is off, or Images did not answer)"
-    echo "smoke: image: small photo: not checked"
-  else
-    want "image: add a photo" 201
-    one "image: add a photo" 'keys == ["imageUrl"] and (.imageUrl | type == "string")'
-    image_path "$(jq -r .imageUrl "$tmp/body")" || die "image: add a photo: the address is not an image on the deployed viewer"
-    view_request "image: view the photo" "$path"
-    want "image: view the photo" 200
-    view_headers "image: view the photo"
-    header_is "image: view the photo" "content-type: image/jpeg"
-    served_bytes=$(wc -c <"$tmp/body" | tr -d ' ')
-    [ "$served_bytes" -le 500000 ] || die "image: made small: the picture served is $served_bytes bytes, over 500,000"
-    read -r served_width served_height < <(jpeg_size "$tmp/body") || die "image: made small: the picture served is not a JPEG whose size can be read"
-    { [ "$served_width" -le 1600 ] && [ "$served_height" -le 1600 ] && [ "$served_width" -gt 0 ] && [ "$served_height" -gt 0 ]; } ||
-      die "image: made small: the picture served is $served_width x $served_height pixels, over 1,600 a side"
-    ! has_gps "$tmp/body" || die "image: made small: the picture served still holds GPS data"
-    echo "smoke: ok: image: made small: $photo_bytes bytes with GPS in, $served_bytes bytes at $served_width x $served_height out, no GPS"
-
-    # A JPEG that is already small (800 x 600, under 500,000 bytes) with GPS data. Images may hand a picture that
-    # needs no resizing back as it came, with its metadata (Cloudflare's docs: "If Images returns the source file
-    # unchanged, all embedded metadata stays intact"), so this is looked at on its own. It is reported, and a failure
-    # only when SMOKE_EXPECT_IMAGE_SHRINK=1.
-    small_fixture=$(dirname "$0")/../workers/api/smoke-test/fixtures/small-photo-with-gps-800x600.jpg
-    has_gps "$small_fixture" || die "image: small photo: the fixture holds no GPS data to look for"
-    printf '{"imageBase64":"%s"}' "$(base64 <"$small_fixture" | tr -d '\n')" >"$tmp/small-request" ||
-      die "image: small photo: cannot build the request"
-    request "image: add a small photo" yes "/v1/artifacts/$mcp_id/images" "${json[@]}" -X POST --data-binary "@$tmp/small-request"
-    if [ "$status" = 201 ] && image_path "$(jq -r '.imageUrl // empty' "$tmp/body")"; then
-      view_request "image: view the small photo" "$path"
-      want "image: view the small photo" 200
-      if has_gps "$tmp/body"; then
-        [ "${SMOKE_EXPECT_IMAGE_SHRINK-}" != 1 ] || die "image: small photo: FAILURE: the picture served still holds the GPS values (Images returned it with its metadata)"
-        echo "smoke: image: small photo: WARNING: the picture served STILL HOLDS the GPS values: a JPEG that needs no resizing keeps its location data"
-      else
-        echo "smoke: ok: image: small photo: $(wc -c <"$tmp/body" | tr -d ' ') bytes served, no GPS"
-      fi
+  # A JPEG that is already small (800 x 600, under 500,000 bytes) with GPS data. Images may hand a picture that
+  # needs no resizing back as it came, with its metadata (Cloudflare's docs: "If Images returns the source file
+  # unchanged, all embedded metadata stays intact"), so this is looked at on its own. It is reported, and a failure
+  # only when SMOKE_EXPECT_IMAGE_SHRINK=1.
+  small_fixture=$(dirname "$0")/../workers/api/smoke-test/fixtures/small-photo-with-gps-800x600.jpg
+  has_gps "$small_fixture" || die "image: small photo: the fixture holds no GPS data to look for"
+  printf '{"imageBase64":"%s"}' "$(base64 <"$small_fixture" | tr -d '\n')" >"$tmp/small-request" ||
+    die "image: small photo: cannot build the request"
+  request "image: add a small photo" yes "/v1/artifacts/$mcp_id/images" "${json[@]}" -X POST --data-binary "@$tmp/small-request"
+  if [ "$status" = 201 ] && image_path "$(jq -r '.imageUrl // empty' "$tmp/body")"; then
+    view_request "image: view the small photo" "$path"
+    want "image: view the small photo" 200
+    if has_gps "$tmp/body"; then
+      [ "${SMOKE_EXPECT_IMAGE_SHRINK-}" != 1 ] || die "image: small photo: FAILURE: the picture served still holds the GPS values (Images returned it with its metadata)"
+      echo "smoke: image: small photo: WARNING: the picture served STILL HOLDS the GPS values: a JPEG that needs no resizing keeps its location data"
     else
-      echo "smoke: image: small photo: not checked (adding it answered status $status)"
+      echo "smoke: ok: image: small photo: $(wc -c <"$tmp/body" | tr -d ' ') bytes served, no GPS"
     fi
-  fi
-  echo "smoke: image: adding the $photo_bytes-byte photo took $photo_seconds s, not judged"
-
-  # --- a picture by its address (T-0088, R-0014 task 4) ---
-  # Behind its own flag. The picture is a sample file of Google's WebP gallery on www.gstatic.com: a host we do not own,
-  # public, served for years to anyone with any client and no sign-in, a small JPEG. If it moves or the far side is slow,
-  # that is not our failure: a failure to fetch it is reported, not judged, unless SMOKE_EXPECT_IMAGE_FETCH=1 (set it after
-  # the flag is on). What is always judged is that the refusals hold, once the flag is on. The address is not printed.
-  by_address_url=https://www.gstatic.com/webp/gallery/1.jpg
-  jq -n --arg url "$by_address_url" '{imageUrl: $url}' >"$tmp/by-address-request" || die "image: by address: cannot build the request"
-  # not_judged WHY: the step did not show the picture; fails only when the flag is expected on.
-  not_judged() {
-    [ "${SMOKE_EXPECT_IMAGE_FETCH-}" != 1 ] || die "image: by address: $1"
-    echo "smoke: image: by address: not judged ($1)"
-  }
-  fetch "image: by address: add" "$api" "/v1/artifacts/$mcp_id/images" -H "@$tmp/auth" "${json[@]}" -X POST --data-binary "@$tmp/by-address-request"
-  by_address_on=yes
-  if [ "$status" = 400 ] && jq -e '.error.message | contains("not available")' "$tmp/body" >/dev/null 2>&1; then
-    by_address_on=no
-    [ "${SMOKE_EXPECT_IMAGE_FETCH-}" != 1 ] || die "image: by address: fetching by address is off, and it is expected on"
-    echo "smoke: image: by address: not checked (fetching by address is off)"
-  elif [ "$status" = 201 ]; then
-    one "image: by address: add" 'keys == ["imageUrl"] and (.imageUrl | type == "string")'
-    image_path "$(jq -r .imageUrl "$tmp/body")" || die "image: by address: the address is not an image on the deployed viewer"
-    view_request "image: by address: view" "$path"
-    want "image: by address: view" 200
-    view_headers "image: by address: view"
-    { header_matches 'content-type: image/jpeg' || header_matches 'content-type: image/png'; } || die "image: by address: view: the type is not image/png or image/jpeg"
-    [ "$(wc -c <"$tmp/body" | tr -d ' ')" -gt 0 ] || die "image: by address: view: no bytes"
-    echo "smoke: ok: image: by address: fetched from a host we do not own, stored, and served with the header set"
-  elif [ "$status" = none ] || [[ $status == 5?? ]]; then
-    not_judged "adding it answered status $status"
   else
-    not_judged "adding it answered status $status: the far side did not give a picture"
-  fi
-  if [ "$by_address_on" = yes ]; then
-    # With the flag on, these are always refused before anything is fetched: an IP number, and http.
-    for refused_address in https://127.0.0.1/a.png https://2130706433/a.png https://169.254.169.254/latest/meta-data/ "${by_address_url/https:/http:}"; do
-      jq -n --arg url "$refused_address" '{imageUrl: $url}' >"$tmp/refused-request" || die "image: by address: cannot build the request"
-      request "image: by address: refused" yes "/v1/artifacts/$mcp_id/images" "${json[@]}" -X POST --data-binary "@$tmp/refused-request"
-      want "image: by address: refused" 400
-      jq -e '.error.code == "invalid_request" and (.error.message | contains("imageUrl is not an address"))' "$tmp/body" >/dev/null 2>&1 ||
-        die "image: by address: refused: not the refusal of an address that may not be fetched"
-    done
-    echo "smoke: ok: image: by address: an IP number and http are refused"
+    echo "smoke: image: small photo: not checked (adding it answered status $status)"
   fi
 fi
+echo "smoke: image: adding the $photo_bytes-byte photo took $photo_seconds s, not judged"
+
+# --- a picture by its address (T-0088, R-0014 task 4) ---
+# The picture is a sample file of Google's WebP gallery on www.gstatic.com: a host we do not own,
+# public, served for years to anyone with any client and no sign-in, a small JPEG. If it moves or the far side is slow,
+# that is not our failure: a failure to fetch it is reported, not judged. What is always judged is that the refusals
+# hold. The address is not printed.
+by_address_url=https://www.gstatic.com/webp/gallery/1.jpg
+jq -n --arg url "$by_address_url" '{imageUrl: $url}' >"$tmp/by-address-request" || die "image: by address: cannot build the request"
+# not_judged WHY: the step did not show the picture; reported, not failed.
+not_judged() {
+  echo "smoke: image: by address: not judged ($1)"
+}
+fetch "image: by address: add" "$api" "/v1/artifacts/$mcp_id/images" -H "@$tmp/auth" "${json[@]}" -X POST --data-binary "@$tmp/by-address-request"
+if [ "$status" = 201 ]; then
+  one "image: by address: add" 'keys == ["imageUrl"] and (.imageUrl | type == "string")'
+  image_path "$(jq -r .imageUrl "$tmp/body")" || die "image: by address: the address is not an image on the deployed viewer"
+  view_request "image: by address: view" "$path"
+  want "image: by address: view" 200
+  view_headers "image: by address: view"
+  { header_matches 'content-type: image/jpeg' || header_matches 'content-type: image/png'; } || die "image: by address: view: the type is not image/png or image/jpeg"
+  [ "$(wc -c <"$tmp/body" | tr -d ' ')" -gt 0 ] || die "image: by address: view: no bytes"
+  echo "smoke: ok: image: by address: fetched from a host we do not own, stored, and served with the header set"
+elif [ "$status" = none ] || [[ $status == 5?? ]]; then
+  not_judged "adding it answered status $status"
+else
+  not_judged "adding it answered status $status: the far side did not give a picture"
+fi
+# These are always refused before anything is fetched: an IP number, and http.
+for refused_address in https://127.0.0.1/a.png https://2130706433/a.png https://169.254.169.254/latest/meta-data/ "${by_address_url/https:/http:}"; do
+  jq -n --arg url "$refused_address" '{imageUrl: $url}' >"$tmp/refused-request" || die "image: by address: cannot build the request"
+  request "image: by address: refused" yes "/v1/artifacts/$mcp_id/images" "${json[@]}" -X POST --data-binary "@$tmp/refused-request"
+  want "image: by address: refused" 400
+  jq -e '.error.code == "invalid_request" and (.error.message | contains("imageUrl is not an address"))' "$tmp/body" >/dev/null 2>&1 ||
+    die "image: by address: refused: not the refusal of an address that may not be fetched"
+done
+echo "smoke: ok: image: by address: an IP number and http are refused"
 
 # --- slots of state on a page (R-0007 Task S1) ---
 # On the page this run published over MCP: created, read over both adapters, changed, refused from
-# an old number, repeated, and removed. Writing is behind a flag, reading is not. The one answer
-# passed over is "switched off" to the first write, as for updates and images; once that has worked,
-# every later step must. The page and its state are deleted by the nightly clean-up, as the page is.
-state_refusal='{"error":{"code":"not_found","message":"page state is switched off right now"}}'
+# an old number, repeated, and removed. The page and its state are deleted by the nightly clean-up, as the page is.
 
-# state_set LABEL BODY: one attempt to change a slot over HTTP. Sets $off.
+# state_set LABEL BODY: changes a slot over HTTP.
 state_set() {
-  local refusal=$state_refusal
   request "$1" yes "/v1/artifacts/$mcp_id/state" "${json[@]}" -X POST --data "$2"
-  off=no
-  ! off_over_http || off=yes
 }
 # state_read LABEL: reads the page's state over HTTP into $tmp/body.
 state_read() {
@@ -1325,201 +1169,176 @@ state_read() {
   want "$1" 200
 }
 
-revise state_set "state: create" '{"key":"smoke","value":{"n":1,"text":"é"},"baseSeq":0}'
-state_off=$off
-if [ "$off" = yes ]; then
-  attempt_note=''
-  echo "smoke: state: OFF, not checked"
-else
-  want "state: create" 200
-  one "state: create" ".artifactId == \"$mcp_id\" and .key == \"smoke\" and .seq == 1 and keys == [\"artifactId\", \"key\", \"seq\"]"
-  state_read "state: read"
-  check "state: read" ".artifactId == \"$mcp_id\" and .seq == 1 and .changes == [] and (.slots | length) == 1 and
-    (.slots[0] | .key == \"smoke\" and .value == {n: 1, text: \"é\"} and .seq == 1 and .by == \"e2e\")"
-  # The same answer over MCP.
-  cp "$tmp/body" "$tmp/state-http" || die "state: cannot keep the answer"
-  request "state: read over MCP" yes /mcp "${mcp[@]}" --data "$(mcp_call read_state "{\"artifactId\":\"$mcp_id\"}")"
-  want "state: read over MCP" 200
-  mcp_body
-  jq -e --slurpfile http "$tmp/state-http" "$mcp_result == \$http[0]" "$tmp/mcp" >/dev/null 2>&1 ||
-    die "state: read over MCP: the answer differs from HTTP's"
-  echo "smoke: ok: state: read over MCP: the same answer as over HTTP"
+state_set "state: create" '{"key":"smoke","value":{"n":1,"text":"é"},"baseSeq":0}'
+want "state: create" 200
+one "state: create" ".artifactId == \"$mcp_id\" and .key == \"smoke\" and .seq == 1 and keys == [\"artifactId\", \"key\", \"seq\"]"
+state_read "state: read"
+check "state: read" ".artifactId == \"$mcp_id\" and .seq == 1 and .changes == [] and (.slots | length) == 1 and
+  (.slots[0] | .key == \"smoke\" and .value == {n: 1, text: \"é\"} and .seq == 1 and .by == \"e2e\")"
+# The same answer over MCP.
+cp "$tmp/body" "$tmp/state-http" || die "state: cannot keep the answer"
+request "state: read over MCP" yes /mcp "${mcp[@]}" --data "$(mcp_call read_state "{\"artifactId\":\"$mcp_id\"}")"
+want "state: read over MCP" 200
+mcp_body
+jq -e --slurpfile http "$tmp/state-http" "$mcp_result == \$http[0]" "$tmp/mcp" >/dev/null 2>&1 ||
+  die "state: read over MCP: the answer differs from HTTP's"
+echo "smoke: ok: state: read over MCP: the same answer as over HTTP"
 
-  state_set "state: change" '{"key":"smoke","value":{"n":2},"baseSeq":1}'
-  want "state: change" 200
-  one "state: change" ".key == \"smoke\" and .seq == 2"
-  state_set "state: conflict" '{"key":"smoke","value":{"n":3},"baseSeq":1}'
-  want "state: conflict" 409
-  one "state: conflict" '.error.code == "conflict"'
-  state_set "state: repeat" '{"key":"smoke","value":{"n":2},"baseSeq":1}'
-  want "state: repeat" 200
-  one "state: repeat" ".key == \"smoke\" and .seq == 2"
-  state_set "state: remove" '{"key":"smoke","value":null,"baseSeq":2}'
-  want "state: remove" 200
-  one "state: remove" ".key == \"smoke\" and .seq == 3"
-  # Three changes: the conflict and the repeat recorded none.
-  state_read "state: read after" '{"afterSeq":0}'
-  check "state: read after" ".seq == 3 and .slots == [] and (.changes | map([.seq, .key, .value]) == [[1, \"smoke\", {n: 1, text: \"é\"}], [2, \"smoke\", {n: 2}], [3, \"smoke\", null]])"
+state_set "state: change" '{"key":"smoke","value":{"n":2},"baseSeq":1}'
+want "state: change" 200
+one "state: change" ".key == \"smoke\" and .seq == 2"
+state_set "state: conflict" '{"key":"smoke","value":{"n":3},"baseSeq":1}'
+want "state: conflict" 409
+one "state: conflict" '.error.code == "conflict"'
+state_set "state: repeat" '{"key":"smoke","value":{"n":2},"baseSeq":1}'
+want "state: repeat" 200
+one "state: repeat" ".key == \"smoke\" and .seq == 2"
+state_set "state: remove" '{"key":"smoke","value":null,"baseSeq":2}'
+want "state: remove" 200
+one "state: remove" ".key == \"smoke\" and .seq == 3"
+# Three changes: the conflict and the repeat recorded none.
+state_read "state: read after" '{"afterSeq":0}'
+check "state: read after" ".seq == 3 and .slots == [] and (.changes | map([.seq, .key, .value]) == [[1, \"smoke\", {n: 1, text: \"é\"}], [2, \"smoke\", {n: 2}], [3, \"smoke\", null]])"
 
 
-  # --- state through the viewer, for a page's own script (R-0007 Task S2) ---
-  # /s/<link id> on the viewer, with no key. Reading is never behind a flag. A guest's write is behind
-  # the same flag as an agent's, asked with the id "guest". It is on in production, so every guest step
-  # must pass: "switched off" fails the smoke at "state: guest change".
-  state_path="/s/${mcp_path#/a/}"
-  [[ $state_path =~ ^/s/[0-9a-z]{26}$ ]] || die "state: no state address"
+# --- state through the viewer, for a page's own script (R-0007 Task S2) ---
+# /s/<link id> on the viewer, with no key.
+state_path="/s/${mcp_path#/a/}"
+[[ $state_path =~ ^/s/[0-9a-z]{26}$ ]] || die "state: no state address"
 
-  # An unknown link: the same bytes and type as an unknown page, a header set, no redirect.
-  for state_method in GET POST; do
-    state_data=()
-    [ "$state_method" = GET ] || state_data=(--data '{"key":"guest","value":1,"baseSeq":6}')
-    view_request "state: unknown link over $state_method" /s/00000000000000000000000000 -X "$state_method" ${state_data[@]+"${state_data[@]}"}
-    want "state: unknown link over $state_method" 404
-    view_headers "state: unknown link over $state_method"
-    header_is "state: unknown link over $state_method" "content-type: text/plain; charset=utf-8"
-    cmp -s "$tmp/body" "$tmp/unknown-body" || die "state: unknown link over $state_method: the answer differs from an unknown page's"
-    no_location "state: unknown link over $state_method"
-  done
-  echo "smoke: ok: state: unknown link: 404 as an unknown page, header set, over GET and POST"
+# An unknown link: the same bytes and type as an unknown page, a header set, no redirect.
+for state_method in GET POST; do
+  state_data=()
+  [ "$state_method" = GET ] || state_data=(--data '{"key":"guest","value":1,"baseSeq":6}')
+  view_request "state: unknown link over $state_method" /s/00000000000000000000000000 -X "$state_method" ${state_data[@]+"${state_data[@]}"}
+  want "state: unknown link over $state_method" 404
+  view_headers "state: unknown link over $state_method"
+  header_is "state: unknown link over $state_method" "content-type: text/plain; charset=utf-8"
+  cmp -s "$tmp/body" "$tmp/unknown-body" || die "state: unknown link over $state_method: the answer differs from an unknown page's"
+  no_location "state: unknown link over $state_method"
+done
+echo "smoke: ok: state: unknown link: 404 as an unknown page, header set, over GET and POST"
 
-  # guest_view LABEL: reads the state as a guest. 200, JSON, the header set, one CORS header.
-  guest_view() {
-    view_request "$1" "$state_path"
-    want "$1" 200
-    view_headers "$1"
-    header_is "$1" "content-type: application/json"
-    header_is "$1" "access-control-allow-origin: *"
-    no_location "$1"
-  }
-  # guest_set LABEL BODY: one attempt to change a slot as a guest, the body as plain text. Sets $off.
-  guest_set() {
-    view_request "$1" "$state_path" -X POST -H 'Content-Type: text/plain' --data "$2"
-    off=no
-    if [ "$status" = 404 ] && header_matches 'content-type: application/json' && is_only "$tmp/body" "$state_refusal"; then
-      off=yes
-    fi
-  }
-  # guest_judged LABEL STATUS: the answer in hand has this status, is JSON, and has the header set.
-  guest_judged() {
-    want "$1" "$2"
-    view_headers "$1"
-    header_is "$1" "content-type: application/json"
-    header_is "$1" "access-control-allow-origin: *"
-    no_location "$1"
-  }
+# guest_view LABEL: reads the state as a guest. 200, JSON, the header set, one CORS header.
+guest_view() {
+  view_request "$1" "$state_path"
+  want "$1" 200
+  view_headers "$1"
+  header_is "$1" "content-type: application/json"
+  header_is "$1" "access-control-allow-origin: *"
+  no_location "$1"
+}
+# guest_set LABEL BODY: changes a slot as a guest, the body as plain text.
+guest_set() {
+  view_request "$1" "$state_path" -X POST -H 'Content-Type: text/plain' --data "$2"
+}
+# guest_judged LABEL STATUS: the answer in hand has this status, is JSON, and has the header set.
+guest_judged() {
+  want "$1" "$2"
+  view_headers "$1"
+  header_is "$1" "content-type: application/json"
+  header_is "$1" "access-control-allow-origin: *"
+  no_location "$1"
+}
 
-  # A slot made by an agent, and read by a guest: values and numbers as stored, the maker as "agent".
-  state_set "state: create a slot for guests" '{"key":"guest","value":{"n":0,"text":"é"},"baseSeq":0}'
-  want "state: create a slot for guests" 200
-  one "state: create a slot for guests" '.key == "guest" and .seq == 4'
-  guest_view "state: guest reads"
-  check "state: guest reads" '.seq == 4 and (.slots | keys) == ["guest"] and .slots.guest == {value: {n: 0, text: "é"}, seq: 4, at: .slots.guest.at, by: "agent"}'
+# A slot made by an agent, and read by a guest: values and numbers as stored, the maker as "agent".
+state_set "state: create a slot for guests" '{"key":"guest","value":{"n":0,"text":"é"},"baseSeq":0}'
+want "state: create a slot for guests" 200
+one "state: create a slot for guests" '.key == "guest" and .seq == 4'
+guest_view "state: guest reads"
+check "state: guest reads" '.seq == 4 and (.slots | keys) == ["guest"] and .slots.guest == {value: {n: 0, text: "é"}, seq: 4, at: .slots.guest.at, by: "agent"}'
 
-  revise guest_set "state: guest change" '{"key":"guest","value":{"n":1},"baseSeq":4}'
-  guest_judged "state: guest change" 200
-  one "state: guest change" '. == {key: "guest", seq: 5}'
-  guest_view "state: guest reads the change"
-  check "state: guest reads the change" '.seq == 5 and .slots.guest.value == {n: 1} and .slots.guest.seq == 5 and .slots.guest.by == "guest"'
-  # A second guest holding the old number is told that the slot changed, and nothing is written.
-  guest_set "state: guest conflict" '{"key":"guest","value":{"n":2},"baseSeq":4}'
-  guest_judged "state: guest conflict" 409
-  one "state: guest conflict" '.error.code == "conflict"'
-  guest_set "state: guest repeat" '{"key":"guest","value":{"n":1},"baseSeq":4}'
-  guest_judged "state: guest repeat" 200
-  one "state: guest repeat" '. == {key: "guest", seq: 5}'
-  # A guest never creates a slot, and never removes one: null is a value.
-  guest_set "state: guest creates" '{"key":"made-by-guest","value":1,"baseSeq":1}'
-  guest_judged "state: guest creates" 404
-  one "state: guest creates" '.error.code == "not_found"'
-  guest_set "state: guest null" '{"key":"guest","value":null,"baseSeq":5}'
-  guest_judged "state: guest null" 200
-  one "state: guest null" '. == {key: "guest", seq: 6}'
-  guest_view "state: guest reads null"
-  check "state: guest reads null" '(.slots | keys) == ["guest"] and .slots.guest.value == null and .slots.guest.by == "guest"'
-  guest_set "state: guest bad body" 'not json'
-  guest_judged "state: guest bad body" 400
-  one "state: guest bad body" '.error.code == "invalid_request"'
-  # The agent sees who made the change, with the label it has.
-  state_read "state: agent reads the guest's change" '{"afterSeq":3}'
-  check "state: agent reads the guest's change" '.seq == 6 and (.slots | map(.key == "guest" and .by == "guest" and .seq == 6) == [true]) and
-    (.changes | map([.seq, .by]) == [[4, "e2e"], [5, "guest"], [6, "guest"]])'
+guest_set "state: guest change" '{"key":"guest","value":{"n":1},"baseSeq":4}'
+guest_judged "state: guest change" 200
+one "state: guest change" '. == {key: "guest", seq: 5}'
+guest_view "state: guest reads the change"
+check "state: guest reads the change" '.seq == 5 and .slots.guest.value == {n: 1} and .slots.guest.seq == 5 and .slots.guest.by == "guest"'
+# A second guest holding the old number is told that the slot changed, and nothing is written.
+guest_set "state: guest conflict" '{"key":"guest","value":{"n":2},"baseSeq":4}'
+guest_judged "state: guest conflict" 409
+one "state: guest conflict" '.error.code == "conflict"'
+guest_set "state: guest repeat" '{"key":"guest","value":{"n":1},"baseSeq":4}'
+guest_judged "state: guest repeat" 200
+one "state: guest repeat" '. == {key: "guest", seq: 5}'
+# A guest never creates a slot, and never removes one: null is a value.
+guest_set "state: guest creates" '{"key":"made-by-guest","value":1,"baseSeq":1}'
+guest_judged "state: guest creates" 404
+one "state: guest creates" '.error.code == "not_found"'
+guest_set "state: guest null" '{"key":"guest","value":null,"baseSeq":5}'
+guest_judged "state: guest null" 200
+one "state: guest null" '. == {key: "guest", seq: 6}'
+guest_view "state: guest reads null"
+check "state: guest reads null" '(.slots | keys) == ["guest"] and .slots.guest.value == null and .slots.guest.by == "guest"'
+guest_set "state: guest bad body" 'not json'
+guest_judged "state: guest bad body" 400
+one "state: guest bad body" '.error.code == "invalid_request"'
+# The agent sees who made the change, with the label it has.
+state_read "state: agent reads the guest's change" '{"afterSeq":3}'
+check "state: agent reads the guest's change" '.seq == 6 and (.slots | map(.key == "guest" and .by == "guest" and .seq == 6) == [true]) and
+  (.changes | map([.seq, .by]) == [[4, "e2e"], [5, "guest"], [6, "guest"]])'
 
-  # A taken-down page's state answers as an unknown link, to a read and to a write; put back, it is there.
-  request "state: take-down" yes "/v1/artifacts/$mcp_id/take-down" "${json[@]}" -X POST --data '{}'
-  want "state: take-down" 201
-  state_takedown_id=$(jq -r .takedownId "$tmp/body")
-  [[ $state_takedown_id =~ ^[1-9][0-9]{0,14}$ ]] || die "state: take-down: unexpected response body"
-  for state_method in GET POST; do
-    state_data=()
-    [ "$state_method" = GET ] || state_data=(--data '{"key":"guest","value":1,"baseSeq":6}')
-    view_request "state: taken down over $state_method" "$state_path" -X "$state_method" ${state_data[@]+"${state_data[@]}"}
-    want "state: taken down over $state_method" 404
-    view_headers "state: taken down over $state_method"
-    header_is "state: taken down over $state_method" "content-type: text/plain; charset=utf-8"
-    cmp -s "$tmp/body" "$tmp/unknown-body" || die "state: taken down over $state_method: the answer differs from an unknown link's"
-    no_location "state: taken down over $state_method"
-  done
-  echo "smoke: ok: state: taken down: 404 as an unknown link, over GET and POST"
-  request "state: put-back" yes "/v1/artifacts/$mcp_id/put-back" "${json[@]}" -X POST --data "{\"takedownId\":$state_takedown_id}"
-  want "state: put-back" 200
-  guest_view "state: after put-back"
-  check "state: after put-back" '.seq == 6 and .slots.guest.seq == 6'
-fi
+# A taken-down page's state answers as an unknown link, to a read and to a write; put back, it is there.
+request "state: take-down" yes "/v1/artifacts/$mcp_id/take-down" "${json[@]}" -X POST --data '{}'
+want "state: take-down" 201
+state_takedown_id=$(jq -r .takedownId "$tmp/body")
+[[ $state_takedown_id =~ ^[1-9][0-9]{0,14}$ ]] || die "state: take-down: unexpected response body"
+for state_method in GET POST; do
+  state_data=()
+  [ "$state_method" = GET ] || state_data=(--data '{"key":"guest","value":1,"baseSeq":6}')
+  view_request "state: taken down over $state_method" "$state_path" -X "$state_method" ${state_data[@]+"${state_data[@]}"}
+  want "state: taken down over $state_method" 404
+  view_headers "state: taken down over $state_method"
+  header_is "state: taken down over $state_method" "content-type: text/plain; charset=utf-8"
+  cmp -s "$tmp/body" "$tmp/unknown-body" || die "state: taken down over $state_method: the answer differs from an unknown link's"
+  no_location "state: taken down over $state_method"
+done
+echo "smoke: ok: state: taken down: 404 as an unknown link, over GET and POST"
+request "state: put-back" yes "/v1/artifacts/$mcp_id/put-back" "${json[@]}" -X POST --data "{\"takedownId\":$state_takedown_id}"
+want "state: put-back" 200
+guest_view "state: after put-back"
+check "state: after put-back" '.seq == 6 and .slots.guest.seq == 6'
 
 # --- waiting for a change of state, over MCP (R-0008 Task W2) ---
-# wait_for_state is behind the flag spectral-wait. While it is off the tool says "waiting is switched
-# off right now", and this step is skipped with a note. Once the tool has answered, every later step
-# must pass. It needs a page whose state may be changed, so it runs only where state is on.
-if [ "$state_off" = no ]; then
-  # wait_mcp LABEL METHOD NAME PARAMS TASKS(yes|no): one request of the 2026-07-28 revision, as Claude
-  # Code sends it. TASKS says whether the caller offers tasks. The answer is left in $tmp/mcp.
-  wait_mcp() {
-    local capabilities='{}'
-    [ "$5" = no ] || capabilities='{"extensions":{"io.modelcontextprotocol/tasks":{}}}'
-    request "$1" yes /mcp "${mcp[@]}" -H 'MCP-Protocol-Version: 2026-07-28' -H "Mcp-Method: $2" -H "Mcp-Name: $3" \
-      --data "$(jq -cn --arg method "$2" --argjson params "$4" --argjson capabilities "$capabilities" \
-        '{jsonrpc: "2.0", id: 1, method: $method, params: ($params + {_meta: {
-          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-          "io.modelcontextprotocol/clientInfo": {name: "smoke", version: "1"},
-          "io.modelcontextprotocol/clientCapabilities": $capabilities}})}')"
-    want "$1" 200
-    mcp_body
-  }
-  # wait_start: the first call, offering tasks. Sets $off if waiting is switched off.
-  wait_start() {
-    wait_mcp "wait: start" tools/call wait_for_state "{\"name\":\"wait_for_state\",\"arguments\":{\"artifactId\":\"$mcp_id\",\"afterSeq\":$wait_seq}}" yes
-    off=no
-    jq -e '.result.isError == true and .result.structuredContent.error.message == "waiting is switched off right now"' \
-      "$tmp/mcp" >/dev/null 2>&1 && off=yes
-    return 0
-  }
-  state_read "wait: read the number"
-  wait_seq=$(jq -r .seq "$tmp/body")
-  [[ $wait_seq =~ ^[0-9]{1,15}$ ]] || die "wait: no change number"
-  revise wait_start "wait: start"
-  if [ "$off" = yes ]; then
-    attempt_note=''
-    echo "smoke: wait: OFF, not checked"
-  else
-    check "wait: start" '.result.resultType == "task" and .result.status == "working" and .result.pollIntervalMs == 30000 and
-      (.result.taskId | type == "string" and length < 128)' "$tmp/mcp"
-    wait_task=$(jq -r .result.taskId "$tmp/mcp")
-    wait_wanted="{\"taskId\":\"$wait_task\"}"
-    wait_mcp "wait: check, nothing new" tasks/get "$wait_task" "$wait_wanted" yes
-    check "wait: check, nothing new" '.result.status == "working" and (.result | has("result") | not)' "$tmp/mcp"
-    # A caller that does not offer tasks gets an answer at once, with no changes.
-    wait_mcp "wait: without tasks" tools/call wait_for_state "{\"name\":\"wait_for_state\",\"arguments\":{\"artifactId\":\"$mcp_id\",\"afterSeq\":$wait_seq}}" no
-    check "wait: without tasks" ".result.isError == false and .result.structuredContent.seq == $wait_seq and .result.structuredContent.changes == []" "$tmp/mcp"
-    state_set "wait: change" '{"key":"wait","value":{"n":1},"baseSeq":0}'
-    want "wait: change" 200
-    wait_mcp "wait: check, changed" tasks/get "$wait_task" "$wait_wanted" yes
-    check "wait: check, changed" ".result.status == \"completed\" and .result.result.isError == false and
-      (.result.result.structuredContent.changes | map([.seq, .key, .value]) == [[$wait_seq + 1, \"wait\", {n: 1}]])" "$tmp/mcp"
-    # With the change already there, the call answers at once, with it.
-    wait_mcp "wait: changed already" tools/call wait_for_state "{\"name\":\"wait_for_state\",\"arguments\":{\"artifactId\":\"$mcp_id\",\"afterSeq\":$wait_seq}}" yes
-    check "wait: changed already" ".result.resultType == \"complete\" and (.result.structuredContent.changes | length) == 1" "$tmp/mcp"
-  fi
-fi
+# It needs a page whose state may be changed: the one above.
+# wait_mcp LABEL METHOD NAME PARAMS TASKS(yes|no): one request of the 2026-07-28 revision, as Claude
+# Code sends it. TASKS says whether the caller offers tasks. The answer is left in $tmp/mcp.
+wait_mcp() {
+  local capabilities='{}'
+  [ "$5" = no ] || capabilities='{"extensions":{"io.modelcontextprotocol/tasks":{}}}'
+  request "$1" yes /mcp "${mcp[@]}" -H 'MCP-Protocol-Version: 2026-07-28' -H "Mcp-Method: $2" -H "Mcp-Name: $3" \
+    --data "$(jq -cn --arg method "$2" --argjson params "$4" --argjson capabilities "$capabilities" \
+      '{jsonrpc: "2.0", id: 1, method: $method, params: ($params + {_meta: {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {name: "smoke", version: "1"},
+        "io.modelcontextprotocol/clientCapabilities": $capabilities}})}')"
+  want "$1" 200
+  mcp_body
+}
+# wait_start: the first call, offering tasks.
+wait_start() {
+  wait_mcp "wait: start" tools/call wait_for_state "{\"name\":\"wait_for_state\",\"arguments\":{\"artifactId\":\"$mcp_id\",\"afterSeq\":$wait_seq}}" yes
+}
+state_read "wait: read the number"
+wait_seq=$(jq -r .seq "$tmp/body")
+[[ $wait_seq =~ ^[0-9]{1,15}$ ]] || die "wait: no change number"
+wait_start "wait: start"
+check "wait: start" '.result.resultType == "task" and .result.status == "working" and .result.pollIntervalMs == 30000 and
+  (.result.taskId | type == "string" and length < 128)' "$tmp/mcp"
+wait_task=$(jq -r .result.taskId "$tmp/mcp")
+wait_wanted="{\"taskId\":\"$wait_task\"}"
+wait_mcp "wait: check, nothing new" tasks/get "$wait_task" "$wait_wanted" yes
+check "wait: check, nothing new" '.result.status == "working" and (.result | has("result") | not)' "$tmp/mcp"
+# A caller that does not offer tasks gets an answer at once, with no changes.
+wait_mcp "wait: without tasks" tools/call wait_for_state "{\"name\":\"wait_for_state\",\"arguments\":{\"artifactId\":\"$mcp_id\",\"afterSeq\":$wait_seq}}" no
+check "wait: without tasks" ".result.isError == false and .result.structuredContent.seq == $wait_seq and .result.structuredContent.changes == []" "$tmp/mcp"
+state_set "wait: change" '{"key":"wait","value":{"n":1},"baseSeq":0}'
+want "wait: change" 200
+wait_mcp "wait: check, changed" tasks/get "$wait_task" "$wait_wanted" yes
+check "wait: check, changed" ".result.status == \"completed\" and .result.result.isError == false and
+  (.result.result.structuredContent.changes | map([.seq, .key, .value]) == [[$wait_seq + 1, \"wait\", {n: 1}]])" "$tmp/mcp"
+# With the change already there, the call answers at once, with it.
+wait_mcp "wait: changed already" tools/call wait_for_state "{\"name\":\"wait_for_state\",\"arguments\":{\"artifactId\":\"$mcp_id\",\"afterSeq\":$wait_seq}}" yes
+check "wait: changed already" ".result.resultType == \"complete\" and (.result.structuredContent.changes | length) == 1" "$tmp/mcp"
 
 # --- the app (R-0010 §6.3, T-0063): no key is sent, and nothing is signed in ---
 app_headers=(
@@ -1638,7 +1457,6 @@ app_request "app sign-in" /auth/github
 if [ "$status" = 503 ] && grep -q 'Sign-in is not set up' "$tmp/body"; then
   # The founder has not stored the client secret yet: reported, not failed.
   app_headers_are "app sign-in"
-  attempt_note=''
   echo "smoke: sign-in: NOT SET UP, not checked"
 else
   want "app sign-in" 302
@@ -1655,7 +1473,7 @@ else
   echo "smoke: ok: app sign-in: GitHub with our client id, callback and the user:email scope, a state in a __Host- cookie, no session"
 fi
 
-# T-0089: Google. The route answers whether or not the flag sign-in-google shows its button. Not set up (no client id
+# T-0089: Google. Not set up (no client id
 # or secret yet) is reported, not failed, so that a deploy cannot fail before the founder's console steps. Set up, the
 # address is Google's with our client id (public; written out above, as GitHub's is), our callback, the three scopes, a
 # state and a nonce, and the one cookie is the __Host- state cookie.
@@ -1679,10 +1497,7 @@ else
 fi
 
 # --- OAuth for connectors, at the app (R-0011 §8, T-0070): no key, except for the last step ---
-# Behind the flag spectral-oauth-connectors. Whether it is on is read from the address a connector reads first: the
-# authorization-server metadata is a JSON document with it on, and an unknown page with it off. Off, the app answers
-# as it did before (unknown routes, and /mcp as for any keyless caller), and that is what is checked. A request here
-# never sets a cookie, whatever the flag says.
+# A request here never sets a cookie.
 oauth_metadata=$app_origin/.well-known/oauth-protected-resource/mcp
 
 # app_api LABEL KEY(yes|no) PATH [curl args...]: to the app's API paths. Only the key step sends the key.
@@ -1695,68 +1510,38 @@ app_api() {
   [ "$status" != none ] || die "$label: request failed"
 }
 
-app_api "app oauth metadata" no /.well-known/oauth-authorization-server
-case $status in
-  200) oauth=on ;;
-  404) oauth=off ;;
-  *) die "app oauth metadata: status $status, want 200 (on) or 404 (off)" ;;
-esac
+# The steps of R-0011 §8 that need no sign-in.
+challenge="www-authenticate: Bearer resource_metadata=\"$oauth_metadata\""
+for bearer in none x:y:z; do
+  args=()
+  [ "$bearer" = none ] || args=(-H "Authorization: Bearer $bearer")
+  app_api "app oauth: /mcp with $bearer" no /mcp "${mcp[@]}" ${args[@]+"${args[@]}"} --data "$mcp_publish"
+  want "app oauth: /mcp with $bearer" 401
+  header_is "app oauth: /mcp with $bearer" "$challenge"
+done
+echo "smoke: ok: oauth: /mcp with no credential or a value that is no key: 401 with the metadata address"
 
-if [ "$oauth" = off ]; then
-  # Off: three paths and /authorize are unknown routes of the app, and /mcp is as it was for a caller with no
-  # credential or a value that is no key.
-  for path in /.well-known/oauth-authorization-server /.well-known/oauth-protected-resource/mcp /authorize; do
-    app_api "app oauth off: $path" no "$path"
-    want "app oauth off: $path" 404
-    app_headers_are "app oauth off: $path"
-  done
-  app_api "app oauth off: token endpoint" no /oauth/token -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data 'grant_type=authorization_code'
-  want "app oauth off: token endpoint" 404
-  app_headers_are "app oauth off: token endpoint"
-  for bearer in none x:y:z; do
-    args=()
-    [ "$bearer" = none ] || args=(-H "Authorization: Bearer $bearer")
-    app_api "app oauth off: /mcp with $bearer" no /mcp "${mcp[@]}" ${args[@]+"${args[@]}"} --data "$mcp_publish"
-    want "app oauth off: /mcp with $bearer" 200
-    mcp_body
-    check "app oauth off: /mcp with $bearer is refused as before" '.result.isError == true and .result.structuredContent.error.code == "unauthorized"' "$tmp/mcp"
-    ! grep -qi '^www-authenticate:' "$tmp/headers" || die "app oauth off: /mcp with $bearer: carries a challenge"
-  done
-  echo "smoke: oauth: OFF, the app answers as before; the sign-in steps are not checked"
-else
-  # On: the steps of R-0011 §8 that need no sign-in.
-  challenge="www-authenticate: Bearer resource_metadata=\"$oauth_metadata\""
-  for bearer in none x:y:z; do
-    args=()
-    [ "$bearer" = none ] || args=(-H "Authorization: Bearer $bearer")
-    app_api "app oauth: /mcp with $bearer" no /mcp "${mcp[@]}" ${args[@]+"${args[@]}"} --data "$mcp_publish"
-    want "app oauth: /mcp with $bearer" 401
-    header_is "app oauth: /mcp with $bearer" "$challenge"
-  done
-  echo "smoke: ok: oauth: /mcp with no credential or a value that is no key: 401 with the metadata address"
+app_api "app oauth: resource metadata" no /.well-known/oauth-protected-resource/mcp
+want "app oauth: resource metadata" 200
+check "oauth: resource metadata names /mcp and our issuer first" ".resource == \"$app_origin/mcp\" and .authorization_servers[0] == \"$app_origin\""
 
-  app_api "app oauth: resource metadata" no /.well-known/oauth-protected-resource/mcp
-  want "app oauth: resource metadata" 200
-  check "oauth: resource metadata names /mcp and our issuer first" ".resource == \"$app_origin/mcp\" and .authorization_servers[0] == \"$app_origin\""
+app_api "app oauth: server metadata" no /.well-known/oauth-authorization-server
+want "app oauth: server metadata" 200
+check "oauth: server metadata: S256, client metadata documents, no registration endpoint" \
+  ".issuer == \"$app_origin\" and (.code_challenge_methods_supported | index(\"S256\")) and .client_id_metadata_document_supported == true and (.token_endpoint_auth_methods_supported | index(\"none\")) and has(\"registration_endpoint\") == false"
 
-  app_api "app oauth: server metadata" no /.well-known/oauth-authorization-server
-  want "app oauth: server metadata" 200
-  check "oauth: server metadata: S256, client metadata documents, no registration endpoint" \
-    ".issuer == \"$app_origin\" and (.code_challenge_methods_supported | index(\"S256\")) and .client_id_metadata_document_supported == true and (.token_endpoint_auth_methods_supported | index(\"none\")) and has(\"registration_endpoint\") == false"
+app_api "app oauth: token endpoint" no /oauth/token -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data 'grant_type=authorization_code&code=smoke&client_id=smoke'
+[ "$status" -ge 400 ] && [ "$status" -lt 500 ] || die "app oauth: token endpoint: status $status, want an OAuth error"
+check "oauth: token endpoint: an OAuth error and nothing else" 'keys == ["error", "error_description"]'
 
-  app_api "app oauth: token endpoint" no /oauth/token -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data 'grant_type=authorization_code&code=smoke&client_id=smoke'
-  [ "$status" -ge 400 ] && [ "$status" -lt 500 ] || die "app oauth: token endpoint: status $status, want an OAuth error"
-  check "oauth: token endpoint: an OAuth error and nothing else" 'keys == ["error", "error_description"]'
-
-  # R-0011 §8 step 5, T-0072: /authorize for a client nobody knows is our own error page. It redirects nowhere (the
-  # client is not trusted) and sets no cookie (`fetch` refuses one). `Sec-Fetch-Site: same-origin` is what a browser
-  # sends once the hop of a cross-site request has passed; without it the first answer is the hop page.
-  app_api "app oauth: authorize with an unknown client" no "/authorize?response_type=code&client_id=smoke-unknown-client&redirect_uri=https%3A%2F%2Fsmoke.invalid%2Fcb&state=s&code_challenge=$(printf 'a%.0s' {1..43})&code_challenge_method=S256" -H 'Sec-Fetch-Site: same-origin'
-  want "app oauth: authorize with an unknown client" 400
-  app_headers_are "app oauth: authorize with an unknown client"
-  no_location "app oauth: authorize with an unknown client"
-  echo "smoke: ok: oauth: authorize with an unknown client: our error page, no redirect, no cookie"
-fi
+# R-0011 §8 step 5, T-0072: /authorize for a client nobody knows is our own error page. It redirects nowhere (the
+# client is not trusted) and sets no cookie (`fetch` refuses one). `Sec-Fetch-Site: same-origin` is what a browser
+# sends once the hop of a cross-site request has passed; without it the first answer is the hop page.
+app_api "app oauth: authorize with an unknown client" no "/authorize?response_type=code&client_id=smoke-unknown-client&redirect_uri=https%3A%2F%2Fsmoke.invalid%2Fcb&state=s&code_challenge=$(printf 'a%.0s' {1..43})&code_challenge_method=S256" -H 'Sec-Fetch-Site: same-origin'
+want "app oauth: authorize with an unknown client" 400
+app_headers_are "app oauth: authorize with an unknown client"
+no_location "app oauth: authorize with an unknown client"
+echo "smoke: ok: oauth: authorize with an unknown client: our error page, no redirect, no cookie"
 
 # --- the React app (T-0107, R-0018 §12.4): no flag; served to everyone, and every answer needs a session ---
 # This script has no session: /next/pages sends it home (303) with the app's header set, and /_api refuses it in JSON.
@@ -1818,7 +1603,7 @@ app_request "app react: an unbuilt file" /_app/assets/not-built-0000.js
 unknown_route "app react: an unbuilt file"
 echo "smoke: ok: app react: the app's script: 200, immutable, same-origin, nosniff, no CORS; an unbuilt name is an unknown route"
 
-# The key still works at /mcp on the app's host, whatever the flag says (keys are unchanged there).
+# The key still works at /mcp on the app's host (keys are unchanged there).
 app_api "app MCP publish with the key" yes /mcp "${mcp[@]}" --data "$mcp_publish"
 want "app MCP publish with the key" 200
 mcp_body
