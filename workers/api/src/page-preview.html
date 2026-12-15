@@ -211,7 +211,7 @@ window.addEventListener("message", (event) => {
   if (msg.id !== undefined && !msg.method && pending.has(msg.id)) {
     const { resolve, reject } = pending.get(msg.id);
     pending.delete(msg.id);
-    if (msg.error) reject(new Error(msg.error.message)); else resolve(msg.result);
+    if (msg.error) { const refusal = new Error(msg.error.message); refusal.fromHost = true; reject(refusal); } else resolve(msg.result);
   } else if (msg.method === "ui/notifications/tool-result") {
     const result = msg.params || {};
     const body = result.structuredContent;
@@ -627,6 +627,7 @@ const FRAME_SCRIPT = frameScript([usableId, uniqueId, pathOf, resolvePath, resol
 // ---- the state of the comment panel
 let stored = null;      // { doc, version, title }: the stored html, parsed and never run
 let threads = [];
+let commentSeq = 0; // the page's comment seq as the last list_comments said it
 let people = new Map(); // author key -> { picture }: from preview_page's `people`, only for people who wrote a comment on this page
 let picking = false;
 let picked = null;      // { el (a part of stored.doc, or null for the whole page), at }
@@ -995,8 +996,66 @@ function startPick() {
 
 // One call for new threads and replies alike. What the person typed and pressed Save on goes by save_comment, which a host keeps
 // from the model, when preview_page said it is there; otherwise by add_comment, as before.
-const writeComment = (args) =>
-  (saveComment ? rpc("tools/call", { name: "save_comment", arguments: args }) : rpc("tools/call", { name: "add_comment", arguments: args })).then(checked);
+//
+// A host may refuse save_comment (ChatGPT: "MCP Resource not found", T-0116). The view sees that only as a JSON-RPC `error` answer
+// (rpc marks it `fromHost`), and so it cannot tell it from a host that forwarded the call, after which its own request failed
+// (timeout, dropped connection): the comment may be stored. So an error answer never retries by itself. First `landed` asks the
+// server whether the write is there: list_comments with afterSeq set to the page's seq as this view last saw it, then
+//   - for a reply: the thread has more comments with exactly this text than the view's held copy of it had;
+//   - for a new thread: a thread the view did not know, whose first comment has exactly this text.
+// An older comment with the same words is in the held copy (or its thread is known), so it is never counted. Only a comment
+// written by someone else with identical words in the same short window could be mistaken for ours. If it is there, it counts as
+// saved. If it is not, add_comment is tried once and save_comment is dropped for this view. If the check itself fails, nothing is
+// retried: the error shows, and `unsettled` keeps the attempt, so pressing Save again with the same words checks first, and
+// writes only if the earlier one is still not there. A refusal of our server is a tool result, never an `error` answer: it is shown, never checked.
+let saveGone = false;
+const unsettled = new Map();
+const sameWords = (a, b) => String(a).trim() === String(b).trim();
+function snapshot(args) {
+  const held = typeof args.threadId === "string" ? threads.find((t) => t.threadId === args.threadId) : undefined;
+  return {
+    seq: commentSeq,
+    known: new Set(threads.map((t) => t.threadId)),
+    before: held ? held.comments.filter((c) => sameWords(c.body, args.text)).length : 0,
+  };
+}
+const callWriter = (which, args) =>
+  which === "save_comment" ? rpc("tools/call", { name: "save_comment", arguments: args }) : rpc("tools/call", { name: "add_comment", arguments: args });
+async function landed(args, attempt) {
+  const body = await readComments({ artifactId, include: "all", afterSeq: attempt.seq });
+  for (const thread of Array.isArray(body.threads) ? body.threads : []) {
+    if (typeof args.threadId === "string") {
+      if (thread.threadId === args.threadId && thread.comments.filter((c) => sameWords(c.body, args.text)).length > attempt.before) return thread;
+    } else if (!attempt.known.has(thread.threadId) && thread.comments.length > 0 && sameWords(thread.comments[0].body, args.text)) return thread;
+  }
+  return null;
+}
+async function writeComment(args) {
+  const key = JSON.stringify([artifactId, args.threadId ?? null, args.text]);
+  const attempt = unsettled.get(key) ?? snapshot(args);
+  if (unsettled.has(key)) {
+    const found = await landed(args, attempt);
+    if (found) { unsettled.delete(key); return { number: found.number, threadId: found.threadId }; }
+  }
+  for (const name of saveComment && !saveGone ? ["save_comment", "add_comment"] : ["add_comment"]) {
+    try {
+      const done = checked(await callWriter(name, args));
+      unsettled.delete(key);
+      return done;
+    } catch (error) {
+      if (!error.fromHost) { unsettled.delete(key); throw error; }
+      unsettled.set(key, attempt);
+      let found;
+      try { found = await landed(args, attempt); } catch (checkError) { throw error; } // cannot tell: no retry, the attempt stays unsettled
+      unsettled.delete(key);
+      if (found) return { number: found.number, threadId: found.threadId };
+      if (name !== "save_comment") throw error;
+      saveGone = true;
+    }
+  }
+}
+// What the red box says when a write failed: our words first, then the host's or the server's.
+const notSaved = (error) => "The comment was not saved. You can try again, or ask the agent in the chat to add it. " + error.message;
 const readComments = (args) => rpc("tools/call", { name: "list_comments", arguments: args }).then(checked);
 const setResolved = (args) => rpc("tools/call", { name: "set_comment_resolved", arguments: args }).then(checked);
 function checked(result) {
@@ -1249,7 +1308,7 @@ function openReply(box, thread, opener) {
       say("Reply saved.");
       await loadComments();
     } catch (error) {
-      say(error.message, true);
+      say(notSaved(error), true);
       send.disabled = false;
     }
   });
@@ -1284,6 +1343,7 @@ async function loadComments() {
   }
   if (mine !== loads) return;
   threads = Array.isArray(body.threads) ? body.threads : [];
+  commentSeq = Number.isInteger(body.seq) ? body.seq : 0;
   placeThreads();
   $("comments").hidden = false;
   $("comment").disabled = false;
@@ -1322,7 +1382,7 @@ $("save").addEventListener("click", async () => {
     }
     await loadComments();
   } catch (error) {
-    say(error.message, true);
+    say(notSaved(error), true);
   } finally {
     $("save").disabled = false;
   }

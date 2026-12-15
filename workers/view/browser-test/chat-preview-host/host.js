@@ -10,7 +10,7 @@ window.hostLog = { toolCalls: [], refused: [], messages: [], other: [], sizes: 0
 // mode "proxy": a web host as the spec describes it (Claude's shape): a sandbox proxy on another origin, and the
 //   interface inside it. mode "direct": OpenCode desktop's shape: the interface in a srcdoc frame with
 //   sandbox="allow-scripts allow-forms" (an opaque origin) and the host's policy as a <meta> put before it.
-window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, appTools, theme, containerDimensions, echo, windowHeight }) => {
+window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, appTools, hostRefuses, hostLoses, listFailsAfterLoss, theme, containerDimensions, echo, windowHeight }) => {
   const proxy = document.createElement("iframe");
   proxy.id = "proxy";
   proxy.style.cssText = `width:100%;height:${windowHeight || 760}px`;
@@ -24,11 +24,27 @@ window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, app
     theme || containerDimensions ? { hostContext: { ...(theme ? { theme } : {}), ...(containerDimensions ? { containerDimensions } : {}) } } : undefined,
   );
   bridge.oncalltool = async (params) => {
+    // A host that lists a tool as app-only but refuses the interface's call anyway (ChatGPT, T-0116): an error answer, not a tool result.
+    if ((hostRefuses || []).includes(params.name)) {
+      window.hostLog.refused.push(params.name);
+      throw new Error("MCP Resource not found");
+    }
     if (!appTools.includes(params.name)) {
       window.hostLog.refused.push(params.name);
       throw new Error(`tool ${params.name} is not visible to apps`);
     }
     window.hostLog.toolCalls.push(params.name);
+    // A host that forwarded the call and then failed itself (timeout, dropped connection): the server wrote, the interface gets an error.
+    if ((hostLoses || []).includes(params.name)) {
+      await window.mcp("tools/call", params);
+      window.hostLog.lost = (window.hostLog.lost || 0) + 1;
+      throw new Error("Request timed out");
+    }
+    // After such a loss, the next list_comments fails too, the given number of times.
+    if (params.name === "list_comments" && (window.hostLog.lost || 0) > 0 && (listFailsAfterLoss || 0) > (window.hostLog.listFailed || 0)) {
+      window.hostLog.listFailed = (window.hostLog.listFailed || 0) + 1;
+      throw new Error("Request timed out");
+    }
     return window.mcp("tools/call", params);
   };
   bridge.onmessage = async (params) => {
