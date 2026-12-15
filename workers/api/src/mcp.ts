@@ -42,6 +42,7 @@ import {
 } from "./comments";
 import { screenshotAfterWrite } from "./screenshot";
 import PAGE_PREVIEW_HTML from "./page-preview.html";
+import { pageCommentsLib } from "./page-comments-lib.js";
 import { lookStylesLiteral } from "./look-css";
 
 // The schema advertises types and required fields to clients but enforces neither:
@@ -548,7 +549,7 @@ function registerPagePreview(mcp: McpServer, request: Request, env: Env): void {
         {
           uri: PAGE_PREVIEW_URI,
           mimeType: "text/html;profile=mcp-app",
-          text: PAGE_PREVIEW_HTML.replaceAll("__VIEW_BASE__", origin).replaceAll("__LOOK_STYLES__", lookStylesLiteral(origin)),
+          text: PAGE_PREVIEW_HTML.replaceAll("__PAGE_COMMENTS_LIB__", () => `(${pageCommentsLib.toString()})()`).replaceAll("__VIEW_BASE__", origin).replaceAll("__LOOK_STYLES__", lookStylesLiteral(origin)),
           // The look and the pictures come from the viewer's origin, and nothing else: no network of its own,
           // no frames, no fixed origin, no permissions (R-0015 §4).
           _meta: { ui: { csp: { resourceDomains: [origin], baseUriDomains: [origin] }, prefersBorder: true } },

@@ -88,6 +88,18 @@ describe("the tools and the interface (criterion 1)", () => {
     expect(text).toContain("<!DOCTYPE html><base href=");
   });
 
+  it("has the comment library in it as plain source: no placeholder left, and no bundler helper that the chat app's frame does not have (T-0115)", async () => {
+    const { text } = (await rpc("resources/read", { uri: URI })).result.contents[0];
+    for (const placeholder of ["__PAGE_COMMENTS_LIB__", "__VIEW_BASE__", "__LOOK_STYLES__"]) expect(text).not.toContain(placeholder);
+    // The library is read in as its own source text; a bundler that adds `__name(...)` calls to it (esbuild's keepNames) would
+    // break it and the frame script made from it, where no such helper exists. The vitest pool does not bundle as Wrangler does,
+    // so this holds the text here; browser-test/comment-library.test.mjs holds the text of a Worker built as production is.
+    expect(text).toMatch(/^const LIB = \(function pageCommentsLib\(\) \{/m);
+    expect(text).not.toContain("__name");
+    expect(text).toContain("<script>(function(){");
+    expect(text).not.toMatch(/(?:<script>\(function\(\)\{[^]*?)__name/);
+  });
+
   it("carries the text of each look the viewer serves, which cannot close the <style> or the <script> it goes into (T-0096)", async () => {
     const { text } = (await rpc("resources/read", { uri: URI })).result.contents[0];
     const literal = /^const LOOKS = (.*);$/m.exec(text)![1]!;

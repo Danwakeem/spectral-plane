@@ -5,6 +5,7 @@
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["global_fetch_strictly_public"],
   "rules": [{ "type": "Text", "globs": ["**/*.css"], "fallthrough": true }],
+  "keep_names": false,
   "alias": { "node:console": "@spectral/core/inert-console", "console": "@spectral/core/inert-console" },
   "workers_dev": true,
   "preview_urls": false,
