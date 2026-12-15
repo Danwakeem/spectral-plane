@@ -3,6 +3,7 @@
 // in this table.
 import type { Env } from "./env";
 import { github } from "./github";
+import { google } from "./google";
 
 /** What a provider vouches for. Untrusted until the core's `signIn` has checked it. */
 export interface SignInPerson {
@@ -15,18 +16,18 @@ export interface SignInPerson {
 }
 
 export interface SignInProvider {
-  id: "github";
+  id: "github" | "google";
   /** How the sign-in pages name it. */
   label: string;
   /** Its settings and secret exist. */
   ready(env: Env): boolean;
   /** Where the browser is sent first. */
-  authorizeUrl(env: Env, ask: { state: string }): URL;
+  authorizeUrl(env: Env, ask: { state: string; nonce: string }): URL;
   /** Trades what the provider's redirect carried for the person, or says why not. Nothing here is logged. */
-  person(env: Env, got: { code: string }): Promise<SignInPerson | "refused" | "unreachable">;
+  person(env: Env, got: { code: string; nonce: string }): Promise<SignInPerson | "refused" | "unreachable">;
 }
 
 /** The routes `GET /auth/<id>` and `GET /auth/<id>/callback` are made from this table. */
-export const providers: readonly SignInProvider[] = [github];
+export const providers: readonly SignInProvider[] = [github, google];
 
 export const providerFor = (id: string): SignInProvider | undefined => providers.find((p) => p.id === id);

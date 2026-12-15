@@ -38,9 +38,10 @@ async function migrate(state) {
  * `artifactOrigin`: the origin the viewer's CSP names, if not its own (a proxy).
  * `github`: the address of a stand-in for GitHub (T-0063). The app is then reached as `app`, at `localhost` on the
  * API's port: a different site from the 127.0.0.1 stand-in, as GitHub is from the app.
+ * `google`: the address of a stand-in for Google (T-0089): its authorization, token and key addresses, and a client id and secret.
  * `posthogToken`: a (made-up) PostHog project token, for an entry script that answers the flags itself.
  */
-export async function startStack({ entries = {}, artifactOrigin, github, posthogToken = "" } = {}) {
+export async function startStack({ entries = {}, artifactOrigin, github, google, posthogToken = "" } = {}) {
   const script = (entry) => (entry ? [fileURLToPath(new URL(entry, import.meta.url))] : []);
   const dir = await mkdtemp(`${tmpdir()}/view-browser.`);
   await mkdir(`${dir}/home`);
@@ -115,6 +116,15 @@ export async function startStack({ entries = {}, artifactOrigin, github, posthog
             "--var", "EMAIL_MATCH_KEY:browser-test-email-key",
             "--var", `GITHUB_WEB_URL:${github}`,
             "--var", `GITHUB_API_URL:${github}`,
+          ]
+        : []),
+      ...(google
+        ? [
+            "--var", "GOOGLE_CLIENT_ID:1234567890-browser.apps.googleusercontent.com",
+            "--var", "GOOGLE_CLIENT_SECRET:browser-test-google-secret",
+            "--var", `GOOGLE_AUTHORIZE_URL:${google}/o/oauth2/v2/auth`,
+            "--var", `GOOGLE_TOKEN_URL:${google}/token`,
+            "--var", `GOOGLE_KEYS_URL:${google}/certs`,
           ]
         : []),
     ]);

@@ -1299,6 +1299,30 @@ else
   echo "smoke: ok: app sign-in: GitHub with our client id, callback and the user:email scope, a state in a __Host- cookie, no session"
 fi
 
+# T-0089: Google. The route answers whether or not the flag sign-in-google shows its button. Not set up (no client id
+# or secret yet) is reported, not failed, so that a deploy cannot fail before the founder's console steps. Set up, the
+# address is Google's with a client id of Google's shape, our callback, the three scopes, a state and a nonce, and the
+# one cookie is the __Host- state cookie. (The client id is not written here: it is the founder's, and smoke does not
+# trust the Worker's config; its shape and the callback are checked.)
+app_request "app sign-in with Google" /auth/google
+if [ "$status" = 503 ] && grep -q 'Sign-in is not set up' "$tmp/body"; then
+  app_headers_are "app sign-in with Google"
+  echo "smoke: sign-in with Google: NOT SET UP, not checked"
+else
+  want "app sign-in with Google" 302
+  app_headers_are "app sign-in with Google"
+  location=$(tr -d '\r' <"$tmp/headers" | sed -n 's/^[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]: //p')
+  callback=${app_origin//:/%3A}
+  callback=${callback//\//%2F}%2Fauth%2Fgoogle%2Fcallback
+  [[ $location =~ ^https://accounts\.google\.com/o/oauth2/v2/auth\?client_id=[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com\&redirect_uri=$callback\&response_type=code\&scope=openid\+email\+profile\&state=([0-9a-f]{64})\&nonce=[0-9a-f]{64}$ ]] ||
+    die "app sign-in with Google: the address Google is sent to is not ours"
+  state=${BASH_REMATCH[1]}
+  cookie=$(set_cookie_lines)
+  [ "${cookie,,}" = "set-cookie: __host-oauth-state=$state; max-age=600; path=/; secure; httponly; samesite=lax" ] ||
+    die "app sign-in with Google: the one cookie is not the __Host- state cookie"
+  echo "smoke: ok: app sign-in with Google: Google with a client id, our callback, the three scopes, a state in a __Host- cookie, no session"
+fi
+
 # --- OAuth for connectors, at the app (R-0011 §8, T-0070): no key, except for the last step ---
 # Behind the flag spectral-oauth-connectors. Whether it is on is read from the address a connector reads first: the
 # authorization-server metadata is a JSON document with it on, and an unknown page with it off. Off, the app answers

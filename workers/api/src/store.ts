@@ -285,7 +285,19 @@ export function artifactStore(env: Env): ArtifactStore {
     async signIn(p) {
       // GitHub accounts also keep the old columns, so that a rollback to the code before identities still finds them.
       const legacy = p.provider === "github" ? Number(p.subject) : null;
-      const [, , , , , , found] = await env.DB.batch([
+      const [, , , , , , , found] = await env.DB.batch([
+        // R-0012 A2 rule 3: the core decided this new identity joins `joinAccountId`. Still true here, in the same
+        // transaction: the account has that address, no identity of this provider, matching on, and is not the house
+        // account. If not, nothing is inserted and the statements below make the identity its own account.
+        env.DB.prepare(
+          `INSERT OR IGNORE INTO identities (provider, subject, account_id, display_name, created_at, added_how)
+           SELECT ?1, ?2, a.id, ?3, ?4, 'email' FROM accounts a
+            WHERE a.id = ?5 AND COALESCE(a.email_join_off, 0) = 0 AND ?6 IS NOT NULL
+              AND EXISTS (SELECT 1 FROM identities x WHERE x.account_id = a.id AND x.email_hash = ?6)
+              AND NOT EXISTS (SELECT 1 FROM identities y WHERE y.account_id = a.id AND y.provider = ?1)
+              AND NOT EXISTS (SELECT 1 FROM identities z WHERE z.account_id = a.id AND z.provider = ?7 AND z.subject = ?8)
+              AND NOT EXISTS (SELECT 1 FROM identities n WHERE n.provider = ?1 AND n.subject = ?2)`,
+        ).bind(p.provider, p.subject, p.name, p.at, p.joinAccountId, p.emailHash, p.houseIdentity?.provider ?? null, p.houseIdentity?.subject ?? null),
         // The back-fill gap (T-0075 correction 3): an account the code before identities made after the migration
         // ran has a github_id and no identities row. Its row is made here, for the account that has that github_id
         // and for no other, so the person finds themselves and no second account is made.
@@ -323,6 +335,28 @@ export function artifactStore(env: Env): ArtifactStore {
       ]);
       const row = (found!.results as Array<{ id: string; suspendedAt: string | null }>)[0];
       return row && row.suspendedAt === null ? { accountId: row.id } : "suspended";
+    },
+
+    async joinCandidates(ask) {
+      const [existing, found] = await env.DB.batch([
+        env.DB.prepare("SELECT 1 AS found FROM identities WHERE provider = ? AND subject = ?").bind(ask.provider, ask.subject),
+        env.DB.prepare(
+          `SELECT i.account_id AS accountId, MAX(i.email_hosted) AS hosted,
+                  EXISTS (SELECT 1 FROM identities x WHERE x.account_id = i.account_id AND x.provider = ?2) AS hasProvider,
+                  EXISTS (SELECT 1 FROM identities h WHERE h.account_id = i.account_id AND h.provider = ?3 AND h.subject = ?4) AS house,
+                  COALESCE(a.email_join_off, 0) AS joinOff
+             FROM identities i JOIN accounts a ON a.id = i.account_id
+            WHERE i.email_hash = ?1 GROUP BY i.account_id LIMIT 3`,
+        ).bind(ask.emailHash, ask.provider, ask.houseIdentity?.provider ?? null, ask.houseIdentity?.subject ?? null),
+      ]);
+      if (existing!.results.length > 0) return null;
+      return (found!.results as Array<{ accountId: string; hosted: number; hasProvider: number; house: number; joinOff: number }>).map((r) => ({
+        accountId: r.accountId,
+        hosted: r.hosted === 1,
+        hasProvider: r.hasProvider === 1,
+        house: r.house === 1,
+        joinOff: r.joinOff !== 0,
+      }));
     },
 
     async findSession(fingerprint, at, houseIdentity) {

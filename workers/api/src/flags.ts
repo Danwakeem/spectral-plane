@@ -131,7 +131,7 @@ let client: Client | undefined;
 /** Drops the registered provider and with it the cache. For tests. */
 export function resetFlags(): void {
   client = undefined;
-  oauthAnswer = undefined;
+  guestAnswers.clear();
 }
 
 export type { FlagKey };
@@ -154,13 +154,17 @@ export async function isFlagEnabled(env: Env, flagKey: FlagKey, principal: Agent
 // is kept here, off as well as on, for as long as the provider keeps a good one: the provider keeps nothing when
 // PostHog does not answer or does not know the flag, and an absent flag must not cost a PostHog call per request.
 // A value, never a promise: one request cannot wait on another's I/O.
-let oauthAnswer: { value: boolean; at: number } | undefined;
+const guestAnswers = new Map<FlagKey, { value: boolean; at: number }>();
 
-/** Whether OAuth for connectors is switched on (`spectral-oauth-connectors`). Off whenever in doubt. */
-export async function isOauthEnabled(env: Env): Promise<boolean> {
+/** A flag asked about before any caller is known: for `guest`, its answer kept as described above. Off whenever in doubt. */
+export async function isGuestFlagEnabled(env: Env, flagKey: FlagKey): Promise<boolean> {
   const now = Date.now();
-  if (oauthAnswer && now - oauthAnswer.at < FLAG_TTL_MS) return oauthAnswer.value;
-  const value = await isFlagEnabled(env, "spectral-oauth-connectors", null);
-  oauthAnswer = { value, at: now };
+  const kept = guestAnswers.get(flagKey);
+  if (kept && now - kept.at < FLAG_TTL_MS) return kept.value;
+  const value = await isFlagEnabled(env, flagKey, null);
+  guestAnswers.set(flagKey, { value, at: now });
   return value;
 }
+
+/** Whether OAuth for connectors is switched on (`spectral-oauth-connectors`). Off whenever in doubt. */
+export const isOauthEnabled = (env: Env) => isGuestFlagEnabled(env, "spectral-oauth-connectors");

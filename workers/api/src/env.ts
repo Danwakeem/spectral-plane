@@ -16,6 +16,14 @@ export interface Env {
   GITHUB_CLIENT_ID?: string;
   /** Worker secret: the OAuth App's client secret. Unset: sign-in answers "not set up". */
   GITHUB_CLIENT_SECRET?: string;
+  /** Google's OAuth client id (public by design). Unset: Google sign-in answers "not set up". */
+  GOOGLE_CLIENT_ID?: string;
+  /** Worker secret: Google's OAuth client secret. Unset: Google sign-in answers "not set up". */
+  GOOGLE_CLIENT_SECRET?: string;
+  /** For tests only: stand-ins for Google's authorization, token and key addresses. Never set in production. */
+  GOOGLE_AUTHORIZE_URL?: string;
+  GOOGLE_TOKEN_URL?: string;
+  GOOGLE_KEYS_URL?: string;
   /** Worker secret: the key of the hash kept of a verified address (R-0012). Unset: sign-in works and keeps no hash. */
   EMAIL_MATCH_KEY?: string;
   /** GitHub's number for the founder (public). Names the house account; see workers/api/README.md. */
