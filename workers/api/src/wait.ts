@@ -15,6 +15,7 @@ import { z } from "zod";
 import { context } from "./context";
 import type { Env } from "./env";
 import { isFlagEnabled } from "./flags";
+import { MODEL_ONLY } from "./preview";
 
 const TASKS_EXTENSION = "io.modelcontextprotocol/tasks";
 const CLIENT_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities";
@@ -109,6 +110,7 @@ export function registerWait(mcp: McpServer, request: Request, env: Env, adverti
     "wait_for_state",
     {
       description: WAIT_DESCRIPTION,
+      _meta: MODEL_ONLY,
       inputSchema: advertised(
         {
           artifactId: "The id returned by publish_artifact or get_artifact",

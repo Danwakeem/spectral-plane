@@ -1,0 +1,31 @@
+// Showing a page in the chat (R-0015, T-0092): the flag, which is asked after the caller is known (as spectral-wait),
+// and the capabilities behind it. Adapter code only: the core validates, authorizes and builds the answer (AP-009),
+// and the HTTP route and the MCP tools both come here, so that they answer alike.
+import { previewArtifact, showArtifact, type Preview, type PublishContext, type Result, type Shown } from "@spectral/core";
+import { context } from "./context";
+import type { Env } from "./env";
+import { isFlagEnabled } from "./flags";
+
+/** The interface of show_page. A new address whenever the interface changes, in case a chat app keeps resources. */
+export const PAGE_PREVIEW_URI = "ui://speck/page-preview-1";
+/** For every tool but the two that show a page: a host refuses an interface's call to it. */
+export const MODEL_ONLY = { ui: { visibility: ["model"] } };
+
+export const PREVIEW_OFF = "showing pages in the chat is switched off right now";
+
+/** The flag for a known caller. A caller with no valid key is left to the core, which answers it as always. */
+async function off(env: Env, ctx: PublishContext): Promise<boolean> {
+  return ctx.principal !== null && !(await isFlagEnabled(env, "spectral-chat-preview", ctx.principal));
+}
+
+const switchedOff = (): Result<never> => ({ ok: false, error: { code: "not_found", message: PREVIEW_OFF } });
+
+export async function showPage(input: unknown, request: Request, env: Env): Promise<Result<Shown>> {
+  const ctx = await context(request, env);
+  return (await off(env, ctx)) ? switchedOff() : showArtifact(input, ctx);
+}
+
+export async function previewPage(input: unknown, request: Request, env: Env): Promise<Result<Preview>> {
+  const ctx = await context(request, env);
+  return (await off(env, ctx)) ? switchedOff() : previewArtifact(input, ctx);
+}

@@ -4,6 +4,7 @@ import { shareMetadataRefusal } from "./share-metadata";
 import { LOOK_LINK } from "./look";
 import { SDK_DECODE_ROUNDS, SDK_VERSIONS, sdkRefusal } from "./sdk";
 import { IMAGE_FETCH_TIMEOUT_MS, imageAddress, MAX_IMAGE_REDIRECTS } from "./image-address";
+import { previewPolicy } from "./preview-policy";
 import type { ArtifactRecord, ArtifactStore, ImageFetcher, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, WriteGuard } from "./store";
 
 export const MAX_HTML_BYTES = 1_048_576;
@@ -482,6 +483,54 @@ export async function readArtifact(input: unknown, ctx: Context): Promise<Result
   // ignoreBOM keeps a leading byte order mark; the default would drop it.
   const html = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.html);
   return { ok: true, value: { artifactId, version, title: stored.title, html } };
+}
+
+export interface Shown {
+  artifactId: string;
+  title: string;
+  version: number;
+  /** Whether the page's link is live (not taken down). Never a link, and never the html. */
+  live: boolean;
+}
+
+/**
+ * The answer to "show me this page in the chat" (R-0015 §5, T-0092): which page, and whether it is live. It holds
+ * no html and no link, so nothing of the page enters the conversation. Takes `{ artifactId }` or `{ link }`, as
+ * `getArtifact`, and reaches what `getArtifact` reaches.
+ */
+export async function showArtifact(input: unknown, ctx: Context): Promise<Result<Shown>> {
+  const found = await getArtifact(input, ctx);
+  if (!found.ok) return found;
+  const { artifactId, title, version, link } = found.value;
+  return { ok: true, value: { artifactId, title, version, live: link !== null && link.revokedAt === null } };
+}
+
+export interface Preview {
+  artifactId: string;
+  title: string;
+  version: number;
+  html: string;
+  /** The viewer's policy for the page, less `sandbox` and `frame-ancestors`: for a <meta> in the page's frame. */
+  policy: string;
+}
+
+/**
+ * The page's html for the preview in the chat (R-0015 §5, §7; T-0092), to whoever may reach the page (`mayReach`:
+ * the owner, and the founder's reach), and only what the viewer would show now: the version its link shows, while the
+ * link is live and the account is not suspended. Every other case, a page that is taken down and a page of another
+ * account included, is the answer for a page that does not exist.
+ */
+export async function previewArtifact(input: unknown, ctx: PublishContext): Promise<Result<Preview>> {
+  if (!ctx.principal) return unauthorized();
+  const artifactId = field(input, "artifactId");
+  if (typeof artifactId !== "string") return fail("invalid_request", "artifactId must be a string");
+  const state = ARTIFACT_ID.test(artifactId) ? await ctx.store.previewOf(artifactId) : null;
+  if (!state || !mayReach(ctx.principal, state.createdBy, state.owner) || !state.shown) return noSuchArtifact();
+  const bytes = await ctx.store.readFile(state.fileKey);
+  if (!bytes) return noSuchArtifact();
+  // ignoreBOM keeps a leading byte order mark; the default would drop it.
+  const html = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  return { ok: true, value: { artifactId, title: state.title, version: state.version, html, policy: previewPolicy(ctx.viewBase.origin) } };
 }
 
 /**
