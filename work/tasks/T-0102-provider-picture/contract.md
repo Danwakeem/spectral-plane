@@ -1,7 +1,7 @@
 ---
 id: T-0102
 title: Your picture from GitHub or Google, on the Account page and in the chat view
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
