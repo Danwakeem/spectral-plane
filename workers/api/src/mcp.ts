@@ -93,6 +93,8 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
         "The html must have share metadata, for the preview when the link is shared: a non-blank title, " +
         "description, og:title and og:description. Put them in <head>, early in the document. For example:\n" +
         SHARE_METADATA_EXAMPLE +
+        "\nFor the preview's picture, if you write no og:image or twitter:image, the page's screenshot is used once it " +
+        "has one (a few moments after publishing); a page that names its own picture is never changed." +
         "\nA page can keep state with set_state: slots you create, which its script reads and changes with " +
         "fetch on /s/<its link id> (the last part of its own path). Show a value with textContent, never as " +
         "HTML; treat a failed request as no state. For example:\n" +
@@ -157,7 +159,9 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
         "and must read the new version and redo your change. Give exactly one of html (the whole new document, " +
         "with the same share metadata publish_artifact requires) or fromVersion (restore that version; no html " +
         "needed). If you get no answer or an internal error, send exactly the same call again: it is saved once. " +
-        "live false means the link is revoked, so the version is saved but not shown." +
+        "live false means the link is revoked, so the version is saved but not shown. " +
+        "If the new html has no og:image or twitter:image, the preview's picture is the page's screenshot, once " +
+        "it has one for this version." +
         REVISE_ID_WORDS,
       inputSchema: advertised(
         {
@@ -188,7 +192,7 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
       "pictures added this way, pictures written into it as data: addresses, and inline SVG; pictures from other " +
       "sites are blocked. Add each picture to the page that shows it, so that they go down together. For the link's " +
       'preview, also name the same address in <meta property="og:image" content="<imageUrl>"> (1200×630 previews ' +
-      "well). If you cannot produce the file's bytes, do not invent them: draw an inline SVG or use the chart " +
+      "well). If you write no og:image, the page's screenshot is used once it has one. If you cannot produce the file's bytes, do not invent them: draw an inline SVG or use the chart " +
       "blocks instead. Only add pictures the person has the right to publish. Anyone with the page's link sees " +
       "them. Every call adds a new picture, at a new address; removing the <img> does not remove the picture, " +
       "which stays at its address until the page is taken down. A picture that could not be made smaller is " +

@@ -8,6 +8,17 @@ export class ViewResolver extends Real {
     await leak(linkId);
     return super.resolve(linkId);
   }
+
+  // What the viewer calls now for a page and for its screenshot (T-0112).
+  async resolvePage(linkId) {
+    await leak(linkId);
+    return super.resolvePage(linkId);
+  }
+
+  async resolvePreview(linkId) {
+    await leak(linkId);
+    return super.resolvePreview(linkId);
+  }
 }
 
 export default {

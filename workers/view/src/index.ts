@@ -4,14 +4,20 @@ import "@spectral/core/log-guard";
 // else. No storage bindings; links are resolved by spectral-api over RPC.
 // Logging goes through logEvent only: the path holds the capability (R-0003 §1.4).
 import { logEvent } from "@spectral/core/log";
+import { addPreviewTags, previewTags } from "@spectral/core/preview-tags";
 import { SDK_FILES } from "@spectral/core/sdk-files";
-import { STATE_ANSWER_HEADERS } from "./header-constants";
+import { FAVICON_SVG, faviconIco } from "./favicon";
+import { FAVICON_HEADERS, STATE_ANSWER_HEADERS } from "./header-constants";
 import { withSecurityHeaders } from "./security-headers";
 
 export interface Env {
   /** spectral-api's ViewResolver entrypoint. */
   API: {
     resolve(linkId: string): Promise<Uint8Array | null>;
+    /** The page with what its link preview needs, or null: the same rule as `resolve` (T-0112). */
+    resolvePage(linkId: string): Promise<{ html: Uint8Array; version: number; previewSlot: number; hasScreenshot: boolean } | null>;
+    /** The JPEG screenshot of the page behind a link, or null: answers when `resolvePage` does and there is one. */
+    resolvePreview(linkId: string): Promise<Uint8Array | null>;
     resolveImage(imageId: string): Promise<{ contentType: string; bytes: Uint8Array } | null>;
     /** A page's state for a guest, or null for a link that is unknown or taken down. */
     readState(linkId: string): Promise<StateAnswer>;
@@ -74,6 +80,8 @@ User-agent: *
 Disallow: /
 `;
 
+const FAVICON_PATHS = new Set(["/favicon.svg", "/favicon.ico"]);
+
 const notFound = () => text("Not found\n", 404);
 
 // The types a preview image may be, whatever the API says: nothing a browser could run.
@@ -129,6 +137,41 @@ async function state(request: Request, env: Env, linkId: string): Promise<Respon
   return response;
 }
 
+/**
+ * A live page, as stored, or with the link preview's one fixed string added after its first `<head>` start tag when
+ * its version asks for it and has a screenshot (R-0018 §8.3). The string is built from this Worker's own origin, the link id
+ * `resolvePage` already matched and a whole number. If the page cannot be rewritten, it is served as stored.
+ */
+async function page(env: Env, linkId: string): Promise<Response> {
+  const viewed = await env.API.resolvePage(linkId);
+  if (!viewed) return notFound();
+  let html = viewed.html;
+  const slot = viewed.previewSlot === 1 || viewed.previewSlot === 2 ? viewed.previewSlot : 0;
+  const tags = slot !== 0 && viewed.hasScreenshot ? previewTags(env.ARTIFACT_ORIGIN, linkId, viewed.version, slot) : null;
+  if (tags) {
+    try {
+      html = await addPreviewTags(html, tags);
+    } catch {
+      // Served as stored.
+    }
+  }
+  return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+}
+
+/** The page's screenshot, for the picture a link preview shows. It answers exactly when the page does. */
+async function preview(env: Env, linkId: string): Promise<Response> {
+  const bytes = await env.API.resolvePreview(linkId);
+  if (!bytes) return notFound();
+  return new Response(bytes, { headers: { "Content-Type": "image/jpeg" } });
+}
+
+/** The planet, for a browser that shows an icon for a page that names none. Fixed bytes: nothing of the request is read. */
+function favicon(pathname: string): Response | null {
+  if (pathname === "/favicon.svg") return new Response(FAVICON_SVG, { headers: { "Content-Type": "image/svg+xml" } });
+  if (pathname === "/favicon.ico") return new Response(faviconIco(), { headers: { "Content-Type": "image/x-icon" } });
+  return null;
+}
+
 async function route(request: Request, env: Env): Promise<Response> {
   const { pathname } = new URL(request.url);
   const stateId = /^\/s\/([^/]+)$/.exec(pathname)?.[1];
@@ -142,12 +185,14 @@ async function route(request: Request, env: Env): Promise<Response> {
     return text("Method not allowed\n", 405, { Allow: "GET, HEAD" });
   }
   if (pathname === "/robots.txt") return text(ROBOTS_TXT, 200);
+  const icon = favicon(pathname);
+  if (icon) return icon;
   const imageId = /^\/i\/([^/]+)$/.exec(pathname)?.[1];
   if (imageId) return picture(await env.API.resolveImage(imageId));
+  const previewOf = /^\/a\/([^/]+)\/preview\.jpg$/.exec(pathname)?.[1];
+  if (previewOf) return preview(env, previewOf);
   const linkId = /^\/a\/([^/]+)$/.exec(pathname)?.[1];
-  const html = linkId ? await env.API.resolve(linkId) : null;
-  if (!html) return notFound();
-  return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+  return linkId ? page(env, linkId) : notFound();
 }
 
 export default {
@@ -163,6 +208,11 @@ export default {
       response = text("Internal error\n", 500);
     }
     if (request.method === "HEAD") response = new Response(null, response);
-    return withSecurityHeaders(response, env.ARTIFACT_ORIGIN);
+    const secured = withSecurityHeaders(response, env.ARTIFACT_ORIGIN);
+    // The planet never changes under its address and holds nothing of anyone's: the one answer a browser may keep.
+    if (response.status === 200 && FAVICON_PATHS.has(new URL(request.url).pathname)) {
+      for (const [name, value] of FAVICON_HEADERS) secured.headers.set(name, value);
+    }
+    return secured;
   },
 } satisfies ExportedHandler<Env>;

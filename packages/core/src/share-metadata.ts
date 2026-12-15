@@ -1,6 +1,9 @@
 // The metadata a page needs for a decent preview when its link is shared
-// (FDN-028). The platform injects nothing into artifacts, so publishing requires
-// the publisher to have written it. A help to publishers, not a security control.
+// (FDN-028). Publishing requires the publisher to have written it. The platform
+// injects nothing into artifacts, with ONE exception (FDN-061, T-0112): the
+// preview's picture. A page with no preview picture of its own is served with
+// our `og:image` tags added at one fixed place, once it has a screenshot
+// (preview-tags.ts, decided in preview-slot.ts). A help to publishers, not a security control.
 //
 // Each tag counts wherever it is. The runtime's HTMLRewriter never reads tags in
 // comments or in the text of scripts, styles and other raw-text elements.

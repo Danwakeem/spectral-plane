@@ -1,6 +1,6 @@
 // RPC adapter for the viewer (R-0003 §1.1). Reachable only through a service
 // binding, never over HTTP. The rules are in the core (AP-009).
-import { NO_SUCH_LINK, viewArtifact, viewImage, viewState, writeState, type CapabilityError } from "@spectral/core";
+import { NO_SUCH_LINK, viewArtifact, viewImage, viewPage, viewPreview, viewState, writeState, type CapabilityError, type ViewedPage } from "@spectral/core";
 import { logEvent } from "@spectral/core/log";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import type { Env } from "./env";
@@ -17,6 +17,31 @@ export class ViewResolver extends WorkerEntrypoint<Env> {
       return result.ok ? result.value.html : null;
     } catch {
       // Neither logged by the runtime nor passed to the caller with its details.
+      logEvent("error", 500, "view_resolve");
+      throw new Error("resolve failed");
+    }
+  }
+
+  /**
+   * The page behind a link id with what its link preview needs (T-0112), or null: the same rule as `resolve`. A
+   * separate method so that the viewer in production before this one, which calls `resolve`, still gets bytes. Never log the argument.
+   */
+  async resolvePage(linkId: string): Promise<ViewedPage | null> {
+    try {
+      const result = await viewPage({ linkId }, { store: artifactStore(this.env) });
+      return result.ok ? result.value : null;
+    } catch {
+      logEvent("error", 500, "view_resolve");
+      throw new Error("resolve failed");
+    }
+  }
+
+  /** The screenshot of the page behind a link id (JPEG bytes), or null: it answers when `resolvePage` does and there is one. Never log the argument. */
+  async resolvePreview(linkId: string): Promise<Uint8Array | null> {
+    try {
+      const result = await viewPreview({ linkId }, { store: artifactStore(this.env) });
+      return result.ok ? result.value.bytes : null;
+    } catch {
       logEvent("error", 500, "view_resolve");
       throw new Error("resolve failed");
     }
