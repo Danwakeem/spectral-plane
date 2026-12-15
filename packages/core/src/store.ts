@@ -61,6 +61,19 @@ export interface StoredVersion {
   createdBy: string;
 }
 
+/** What a preview needs of a page, read at once: who may reach it and what the viewer would show now. */
+export interface PreviewState {
+  createdBy: string;
+  owner: string | null;
+  /** The version the viewer shows: its pinned one, else the current one. */
+  version: number;
+  title: string;
+  /** Whether the viewer would show it now: a link that is not revoked, and an account that is not suspended. */
+  shown: boolean;
+  /** Where the version's bytes are: for `readFile`. */
+  fileKey: string;
+}
+
 export interface ArtifactState {
   createdBy: string;
   /** The account that owns the page; null for a house page. */
@@ -289,6 +302,10 @@ export interface ArtifactStore {
    */
   listMine(query: { owner: string; house: boolean; before: ListCursor | null; limit: number }): Promise<MyListedPage[]>;
   stateOf(artifactId: string): Promise<ArtifactState | null>;
+  /** One read of what a preview needs; null if there is no such page, or it has no link or version. */
+  previewOf(artifactId: string): Promise<PreviewState | null>;
+  /** The bytes of a stored file by its key; null if it was erased. */
+  readFile(key: string): Promise<Uint8Array | null>;
   versionOf(artifactId: string, version: number): Promise<StoredVersion | null>;
   /** Writes bytes under a name no other write ever uses, and returns it. */
   putFile(artifactId: string, version: number, html: Uint8Array): Promise<string>;
