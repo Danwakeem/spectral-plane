@@ -1,7 +1,7 @@
 ---
 id: T-0153
 title: A mark on each public page's card says whether visitors can change its data
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
