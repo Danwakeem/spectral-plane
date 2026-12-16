@@ -29,6 +29,15 @@ export function Brand() {
   );
 }
 
+/** The brand in the bar goes to the top level of Pages (T-0145); same size and place as the plain brand. */
+function HomeBrand() {
+  return (
+    <Link to="/pages" aria-label="Spectral Plane, home" className="block cursor-pointer rounded-md no-underline outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background">
+      <Brand />
+    </Link>
+  );
+}
+
 const initial = (name: string) => Array.from(name.trim())[0]?.toUpperCase() ?? "?";
 
 function Person({ session, size }: { session: SessionData; size?: "sm" }) {
@@ -125,7 +134,7 @@ export function TopBar({ session }: { session: SessionData }) {
           </SheetContent>
         </Sheet>
 
-        <div className="mx-auto md:mx-0 md:mr-4"><Brand /></div>
+        <div className="mx-auto md:mx-0 md:mr-4"><HomeBrand /></div>
 
         <nav className="hidden items-center gap-1 md:flex" aria-label="Main">
           <Button asChild variant="ghost" size="sm" className="h-8 px-3 text-sm">

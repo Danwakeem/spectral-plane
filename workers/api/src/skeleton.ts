@@ -20,7 +20,7 @@ const BAR =
 const CARD = `<div class="sk-card">${block("sk-img")}<div class="sk-body">${block("sk-t")}${block("sk-m")}</div></div>`;
 const PAGES =
   `${block("sk-title")}${block("sk-sub")}<div class="sk-search">${block("sk-field")}${block("sk-btn")}</div>` +
-  `<div class="sk-tabs">${block("sk-tablist")}${block("sk-btn sk-new")}</div><div class="sk-grid">${CARD.repeat(6)}</div>`;
+  `<div class="sk-tabs">${block("sk-tablist")}${block("sk-btn sk-new")}</div>${block("sk-path")}<div class="sk-grid">${CARD.repeat(6)}</div>`;
 const PLAIN = `${block("sk-title")}${block("sk-sub")}${block("sk-slab").repeat(3)}`;
 
 /** Which skeleton a target gets: `pages` (the Pages screen), `allow` (the Allow screen) or `plain` (any other screen of the app). */

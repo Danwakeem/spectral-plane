@@ -196,15 +196,19 @@ type Dialog =
   | { kind: "move"; keys: string[]; label: string; from: string | null };
 
 /** One step of the path above the folders: a link that also takes a drop, so a card can go up without a dialog. */
-function Crumb({ id, name, blocked, first }: { id: string | null; name: string; blocked: boolean; first: boolean }) {
+function Crumb({ id, name, blocked, first, current = false }: { id: string | null; name: string; blocked: boolean; first: boolean; current?: boolean }) {
   const drop = useDroppable({ id: `into:${id ?? "top"}`, disabled: blocked, data: { label: id === null ? "Home" : `the folder ${name}` } });
   return (
     <li className="flex min-w-0 items-center gap-0.5">
       {!first && <ChevronRightIcon className="size-4 text-muted-foreground" aria-hidden="true" />}
       <span ref={drop.setNodeRef} className={cn("min-w-0 rounded-md", drop.isOver && "bg-accent ring-2 ring-primary")}>
-        <Link to={id === null ? "/pages" : `/pages?folder=${id}`} className="inline-block max-w-full rounded-md px-2 [overflow-wrap:anywhere] py-1.5 text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring max-md:py-2.5">
-          {name}
-        </Link>
+        {current ? (
+          <span aria-current="page" className="inline-block max-w-full px-2 py-1.5 font-medium [overflow-wrap:anywhere] max-md:py-2.5">{name}</span>
+        ) : (
+          <Link to={id === null ? "/pages" : `/pages?folder=${id}`} className="inline-block max-w-full rounded-md px-2 [overflow-wrap:anywhere] py-1.5 text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring max-md:py-2.5">
+            {name}
+          </Link>
+        )}
       </span>
     </li>
   );
@@ -447,7 +451,7 @@ function Screen({ data }: { data: Listed }) {
         )}
 
         {searching && <p className="mb-4 text-sm text-muted-foreground">Searching every folder.</p>}
-        <div className={`flex flex-wrap items-center justify-between gap-3 ${!searching && place !== null ? "mb-3" : "mb-6"}`}>
+        <div className={`flex flex-wrap items-center justify-between gap-3 ${!searching ? "mb-3" : "mb-6"}`}>
           <TabsList className="max-md:group-data-[orientation=horizontal]/tabs:h-12">
             <TabsTrigger value="published">Published <span className="ml-1 text-muted-foreground">{published.length}</span></TabsTrigger>
             <TabsTrigger value="archived">Archived <span className="ml-1 text-muted-foreground">{archived.length}</span></TabsTrigger>
@@ -459,10 +463,10 @@ function Screen({ data }: { data: Listed }) {
           )}
         </div>
 
-        {!searching && place !== null && (
+        {!searching && (
           <nav aria-label="Folder path" className="mb-4">
             <ol className="flex flex-wrap items-center gap-0.5 text-sm">
-              <Crumb id={null} name="Home" blocked={false} first />
+              <Crumb id={null} name="Home" blocked={place === null} first current={place === null} />
               {path.map((folder, index) =>
                 index === path.length - 1 ? (
                   <li key={folder.id} className="flex min-w-0 items-center gap-0.5">
