@@ -42,3 +42,7 @@ The eight decisions in R-0022 §8. Also a backlog item: "Integrations: a source 
 ## Revision 3: founder decisions (2026-12-16)
 
 R-0022 now records the founder's eight decisions (§0) and drops the guide, `template` field, starter prompt and landing page. New: a link gives view only on every page (§2: what exists today, what breaks, why a browser cannot prove "owner" on speck.page, options a/b/c), private copies (§3), and a new build order: Build 1 removes guest state writes (risk: boundary), Build 2 adds the Browse tab (`/browse`) and the board template, Build 3 gives the owner state in the app. Not verified: which live pages rely on guest writes; Build 1 starts with a read-only query for them.
+
+## Revision 4: the visitors-can-change setting (2026-12-16)
+
+R-0022 §2.1 adds decision 9: view only by default on every page, plus a per-page setting, "Anyone with the link can change its data". It is an add-only column `artifacts.visitor_edits`, settable only by the signed-in owner, cleared when a page is made private, and off for every existing page. Build 1 now carries it, and Build 2's copy dialog has the checkbox. The executive's query (three founder pages with guest changes) is quoted from the coordinator; I did not run it.
