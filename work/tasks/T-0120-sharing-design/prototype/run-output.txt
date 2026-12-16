@@ -1,0 +1,201 @@
+Chromium 156.0.8078.4
+
+## a1: Alice (has a grant) opens the page address in the app; what the framed page sees, and the requests
+{
+ "frameReport": [
+  {
+   "report": {
+    "href": "http://app.localhost:8091/_frame/pages/018f0000-0000-7000-8000-000000000001?",
+    "referrer": "",
+    "origin": "null",
+    "cookie": "threw SecurityError"
+   }
+  }
+ ],
+ "requests": [
+  "app.localhost/p/018f0000-0000-7000-8000-000000000001 cookie=yes(__Host-session=alice) dest=document site=none referer=-",
+  "app.localhost/parent.js cookie=yes(__Host-session=alice) dest=script site=same-origin referer=http://app.localhost:8091/p/018f0000-0000-7000-8000-000000000001",
+  "app.localhost/_frame/pages/018f0000-0000-7000-8000-000000000001 cookie=yes(__Host-session=alice) dest=iframe site=same-origin referer=-",
+  "speck.localhost/i/abcdefghjkmnpqrstvwxyz0123 cookie=no dest=image site=cross-site referer=-"
+ ]
+}
+
+## a1b: the picture at the viewer's /i/ drew inside the frame
+true
+
+## a2: person clicks a link out, frame handles it itself (requests that reached evil)
+
+
+## a3: link out posted to the app, app calls window.open at once
+{
+ "opened": [
+  "direct:null (noopener)"
+ ],
+ "newTabs": 1,
+ "evilRequests": [
+  "evil.localhost/clicked cookie=no dest=document site=cross-site referer=-"
+ ]
+}
+
+## a4: frame posts a link with no click, 6 s after any click; app tries window.open at once
+{
+ "opened": [
+  "direct:null (noopener)",
+  "direct:null (noopener)"
+ ],
+ "newTabs": 1
+}
+
+## a5: person presses the app's own Open button
+{
+ "button": "Open http://evil.localhost:8091/unprompted",
+ "newTabs": 1,
+ "evilRequests": [
+  "evil.localhost/unprompted cookie=no dest=document site=cross-site referer=-"
+ ]
+}
+
+## a6: Bob (no grant) on the page and on an unknown id; a bot with no session
+{
+ "bobPage": [
+  404,
+  "Not found"
+ ],
+ "bobUnknown": [
+  404,
+  "Not found"
+ ],
+ "bot": [
+  303,
+  "/"
+ ]
+}
+
+## b1: what the page itself can read at a signed address
+{
+ "href": "http://speck.localhost:8091/a/privatelinkid000000000000a?t=tok_5min_signed",
+ "referrer": "",
+ "origin": "null",
+ "cookie": "threw SecurityError"
+}
+
+## b2: person follows the page's link out: what evil receives
+evil.localhost/clicked cookie=no dest=document site=cross-site referer=-
+
+## b3: the copied signed address opened by someone else, while it is valid
+200
+SECRET CONTENT
+
+## b4: the signed address clicked from another site
+{
+ "status": "page shown",
+ "requests": [
+  "speck.localhost/a/privatelinkid000000000000a?t=tok_5min_signed cookie=no dest=document site=cross-site referer=http://evil.localhost:8091/",
+  "speck.localhost/i/abcdefghjkmnpqrstvwxyz0123 cookie=no dest=image site=cross-site referer=-"
+ ]
+}
+
+## c1 (Lax): typed address, viewer cookie set
+200
+speck.localhost/a/privatelinkid000000000000a cookie=yes(__Host-v=viewer-session) dest=document site=none referer=-,speck.localhost/i/abcdefghjkmnpqrstvwxyz0123 cookie=no dest=image site=cross-site referer=-
+
+## c2 (Lax): link to the private page clicked on another site (a chat, a mail)
+{
+ "shown": true,
+ "requests": [
+  "speck.localhost/a/privatelinkid000000000000a cookie=yes(__Host-v=viewer-session) dest=document site=cross-site referer=http://evil.localhost:8091/",
+  "speck.localhost/i/abcdefghjkmnpqrstvwxyz0123 cookie=no dest=image site=cross-site referer=-"
+ ]
+}
+
+## c3 (Lax): a hostile public page on the same viewer fetches the private page
+{
+ "r": {
+  "cookie": "threw SecurityError",
+  "fetch": "failed TypeError"
+ },
+ "requests": []
+}
+
+## c3 (Lax, connect-src opened to the whole viewer): a hostile public page on the same viewer fetches the private page
+{
+ "r": {
+  "cookie": "threw SecurityError",
+  "fetch": "failed TypeError"
+ },
+ "requests": [
+  "speck.localhost/a/privatelinkid000000000000a cookie=no dest=empty site=cross-site referer=-"
+ ]
+}
+
+## c4 (Lax): a hostile public page navigates itself to the private page
+{
+ "url": "http://speck.localhost:8091/a/privatelinkid000000000000a",
+ "shown": true,
+ "requests": [
+  "speck.localhost/a/privatelinkid000000000000a cookie=yes(__Host-v=viewer-session) dest=document site=cross-site referer=-"
+ ]
+}
+
+## c5 (Lax): another site opens the private page in a window it holds
+{
+ "opened": {
+  "closed": true,
+  "canRead": "threw SecurityError"
+ },
+ "requests": [
+  "speck.localhost/a/privatelinkid000000000000a cookie=yes(__Host-v=viewer-session) dest=document site=cross-site referer=http://evil.localhost:8091/"
+ ]
+}
+
+## c1 (Strict): typed address, viewer cookie set
+200
+speck.localhost/a/privatelinkid000000000000a cookie=yes(__Host-v=viewer-session) dest=document site=none referer=-,speck.localhost/i/abcdefghjkmnpqrstvwxyz0123 cookie=no dest=image site=cross-site referer=-
+
+## c2 (Strict): link to the private page clicked on another site (a chat, a mail)
+{
+ "shown": false,
+ "requests": [
+  "speck.localhost/a/privatelinkid000000000000a cookie=no dest=document site=cross-site referer=http://evil.localhost:8091/"
+ ]
+}
+
+## c3 (Strict): a hostile public page on the same viewer fetches the private page
+{
+ "r": {
+  "cookie": "threw SecurityError",
+  "fetch": "failed TypeError"
+ },
+ "requests": []
+}
+
+## c3 (Strict, connect-src opened to the whole viewer): a hostile public page on the same viewer fetches the private page
+{
+ "r": {
+  "cookie": "threw SecurityError",
+  "fetch": "failed TypeError"
+ },
+ "requests": [
+  "speck.localhost/a/privatelinkid000000000000a cookie=no dest=empty site=cross-site referer=-"
+ ]
+}
+
+## c4 (Strict): a hostile public page navigates itself to the private page
+{
+ "url": "http://speck.localhost:8091/a/privatelinkid000000000000a",
+ "shown": false,
+ "requests": [
+  "speck.localhost/a/privatelinkid000000000000a cookie=no dest=document site=cross-site referer=-"
+ ]
+}
+
+## c5 (Strict): another site opens the private page in a window it holds
+{
+ "opened": {
+  "closed": false,
+  "canRead": "threw SecurityError"
+ },
+ "requests": [
+  "speck.localhost/a/privatelinkid000000000000a cookie=no dest=document site=cross-site referer=http://evil.localhost:8091/"
+ ]
+}
