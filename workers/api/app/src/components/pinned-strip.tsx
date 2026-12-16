@@ -55,14 +55,14 @@ function Tile({ page, where, onPin }: { page: PageData; where: { label: string; 
             {restricted ? (
               <Link to={`/pages/${page.id}`} className={stretched}>
                 {page.title}
-                <span className="sr-only"> (private)</span>
+                <span className="sr-only top-0 left-0"> (private)</span>
               </Link>
             ) : link === null ? (
               page.title
             ) : (
               <a href={link} target="_blank" rel="noopener noreferrer" className={stretched}>
                 {page.title}
-                <span className="sr-only"> (opens in a new tab)</span>
+                <span className="sr-only top-0 left-0"> (opens in a new tab)</span>
               </a>
             )}
           </span>
@@ -88,7 +88,7 @@ export function PinnedStrip({ pages, whereOf, onPin }: { pages: PageData[]; wher
         Pinned
         <span className="text-sm font-normal text-muted-foreground">{pages.length}</span>
       </h2>
-      <ul data-pinned-strip className="-mx-1 flex gap-3 overflow-x-auto px-1 pt-1 pb-3">
+      <ul data-pinned-strip className="flex gap-3 overflow-x-auto px-1 pt-1 pb-3">
         {pages.map((page) => (
           <Tile key={page.id} page={page} where={whereOf(page)} onPin={onPin} />
         ))}

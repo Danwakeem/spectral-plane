@@ -106,7 +106,7 @@ export function PageCard({
             ) : (
               <a href={link} target="_blank" rel="noopener noreferrer" className="outline-none after:absolute after:inset-0 after:z-0 after:content-['']">
                 {page.title}
-                <span className="sr-only"> (opens in a new tab)</span>
+                <span className="sr-only top-0 left-0"> (opens in a new tab)</span>
               </a>
             )}
           </h3>
@@ -123,7 +123,7 @@ export function PageCard({
                 <Link to={`/pages/${page.id}`}>
                   <MessageSquareIcon className="size-3" aria-hidden="true" />
                   {page.openComments} open
-                  <span className="sr-only"> comments, open the commenting view</span>
+                  <span className="sr-only top-0 left-0"> comments, open the commenting view</span>
                 </Link>
               </Badge>
             )}

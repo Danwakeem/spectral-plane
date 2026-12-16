@@ -81,7 +81,7 @@ export interface Outcome {
 export function Said({ outcome }: { outcome: Outcome | undefined }) {
   if (!outcome) return null;
   return (
-    <p role={outcome.ok ? "status" : "alert"} className={`rounded-md border px-4 py-2.5 text-sm ${outcome.ok ? "bg-muted/50" : "border-destructive text-destructive"}`}>
+    <p role={outcome.ok ? "status" : "alert"} className={`rounded-md border px-4 py-2.5 text-sm [overflow-wrap:anywhere] ${outcome.ok ? "bg-muted/50" : "border-destructive text-destructive"}`}>
       {outcome.message}
     </p>
   );
