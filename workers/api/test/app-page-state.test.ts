@@ -183,6 +183,25 @@ describe("only the owner's session reaches the routes", () => {
   });
 });
 
+describe("a guest's slot", () => {
+  it("is passed through as 'guest' in the owner's read, as /s/ does, with no account id anywhere", async () => {
+    const a = await person();
+    const { artifactId, linkId } = await publish(a, "public");
+    expect((await app("/_api/pages/visibility", { method: "POST", token: a.token, headers: { "Content-Type": "application/json", Origin: APP }, body: JSON.stringify({ csrf: a.csrf, artifactId, visibility: "public", visitorsCanChange: true }) })).status).toBe(200);
+    expect(await setSlot(a.key, artifactId, "agentslot", 1)).toBe(200);
+    expect(await setSlot(a.key, artifactId, "guestslot", 1)).toBe(200);
+    const before = (await read(artifactId, a.token)).body.slots.guestslot.seq;
+    const done = await writeState({ linkId, body: new TextEncoder().encode(JSON.stringify({ key: "guestslot", value: 2, baseSeq: before })) }, { store, now: new Date() });
+    expect(done.ok).toBe(true);
+    expect(await change(a, artifactId, "ownerslot", 3, 0)).toMatchObject({ status: 200 });
+    const seen = await read(artifactId, a.token);
+    expect(seen.body.slots.guestslot.by).toBe("guest");
+    expect(seen.body.slots.agentslot.by).toBe("agent");
+    expect(seen.body.slots.ownerslot.by).toBe("agent");
+    expect(JSON.stringify(seen.body)).not.toContain(a.accountId);
+  });
+});
+
 describe("the frame document", () => {
   it("has the shim after the frame script and the same headers as before, and holds no secret", async () => {
     const a = await person();

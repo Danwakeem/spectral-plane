@@ -36,7 +36,6 @@ export {
   setMyPageVisibility,
   listTemplates,
   copyTemplate,
-  TEMPLATE_NEEDS_PUBLIC,
   type ListedTemplate,
   readMyNewPages,
   setMyNewPages,

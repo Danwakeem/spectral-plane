@@ -86,8 +86,8 @@ describe("browse, and the board as a template", () => {
     const dialog = page.getByRole("dialog");
     await see(dialog.getByRole("heading", { name: "Board" }));
     expect(await dialog.getByRole("radio", { name: "Public" }).isChecked()).toBe(true);
-    expect(await dialog.getByRole("radio", { name: "Private" }).isDisabled()).toBe(true);
-    await see(dialog.getByText("Private boards need the app's state view, coming next."));
+    expect(await dialog.getByRole("radio", { name: "Private" }).isDisabled()).toBe(false);
+    await see(dialog.getByText("Only you, signed in to this app."));
     const box = dialog.getByRole("checkbox", { name: "Anyone with the link can change its data" });
     expect(await box.isChecked()).toBe(false);
     await dialog.getByRole("button", { name: "Make my copy" }).click();
@@ -138,5 +138,23 @@ describe("browse, and the board as a template", () => {
     expect((await stack.query("SELECT current_version AS v FROM artifacts WHERE id = ?", id))[0].v).toBe(1);
     expect(violations).toEqual([]);
     expect(await visitor.evaluate(() => window.__violations)).toEqual([]);
+  });
+
+  it("makes a private copy, which lands in the app with its five lanes and a prompt that names the page and holds no link", async () => {
+    await page.goto(`${stack.app}/browse`);
+    await page.getByRole("button", { name: /^Board: make a copy/ }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("radio", { name: "Private" }).click();
+    await dialog.getByRole("button", { name: "Make my copy" }).click();
+    await page.waitForURL(new RegExp(`^${stack.app.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/pages/[0-9a-f-]{36}$`));
+    const id = page.url().split("/").pop();
+    const frame = page.frameLocator('iframe[title="Your page"]');
+    for (const lane of ["Backlog", "Figuring out", "Waiting on you", "Working on", "Done"]) await see(frame.getByRole("heading", { name: lane, level: 2 }));
+    await see(frame.getByRole("button", { name: "Plan the week" }));
+    await frame.getByRole("button", { name: "How it works" }).click();
+    const prompt = await frame.locator("#board-prompt").textContent();
+    expect(prompt).toContain(`with the page id ${id}`);
+    expect(prompt).not.toMatch(/https?:|Anyone who has the link|paste this page|private page|Only I can see/);
+    expect((await stack.query("SELECT visibility FROM artifacts WHERE id = ?", id))[0].visibility).toBe("restricted");
   });
 });

@@ -2697,19 +2697,14 @@ export interface ListedTemplate {
   id: string;
   title: string;
   description: string;
-  /** The page keeps its data in state, so only a public copy works for now. */
-  needsState: boolean;
 }
 
 /** The curated list. A session only; the same list for everyone. */
 export async function listTemplates(input: unknown, ctx: PersonContext): Promise<Result<{ templates: ListedTemplate[] }>> {
   const person = await personOf(input, ctx, false);
   if (!person.ok) return person;
-  return { ok: true, value: { templates: TEMPLATES.map(({ id, title, description, needsState }) => ({ id, title, description, needsState })) } };
+  return { ok: true, value: { templates: TEMPLATES.map(({ id, title, description }) => ({ id, title, description })) } };
 }
-
-/** Why a copy of a template that keeps its data in state is not private. Fixed words; the screen shows its own line. */
-export const TEMPLATE_NEEDS_PUBLIC = "this template keeps its data in the page's saved state, which a private page cannot show yet, so it can only be copied as a public page";
 
 /**
  * Makes the person a page of their own from a template. The copy is an ordinary page: its own id, link, version 1, state and place, owned by the session's account alone.
@@ -2735,7 +2730,6 @@ export async function copyTemplate(input: unknown, ctx: PersonContext): Promise<
   const asked = field(input, "visitorsCanChange");
   if (asked !== undefined && typeof asked !== "boolean") return fail("invalid_request", "visitorsCanChange must be true or false, or left out");
   if (asked === true && visibility === "restricted") return fail("invalid_request", "visitorsCanChange needs a public page");
-  if (visibility === "restricted" && template.needsState) return fail("invalid_request", TEMPLATE_NEEDS_PUBLIC);
   const visitors = asked === true;
 
   const principal = person.value.principal;
@@ -2836,7 +2830,7 @@ async function myStatePage(input: unknown, ctx: PersonContext, needCsrf: boolean
 
 /**
  * The saved data of one of the person's own pages, in the shape the viewer's /s/ gives a guest (T-0157), for the app's page view. Any visibility, live pages only.
- * Every slot is "agent"'s: the owner's own writes are not a guest's. `visitorsCanChange` is what the page's owner set, as /s/ would say it.
+ * A slot a guest last wrote says "guest", as /s/ does; every other is "agent" (the owner's own writes are not a guest's, and no account id is passed on). `visitorsCanChange` is what the page's owner set, as /s/ would say it.
  */
 export async function readMyPageState(input: unknown, ctx: PersonContext): Promise<Result<GuestState>> {
   const page = await myStatePage(input, ctx, false);
@@ -2849,7 +2843,7 @@ export async function readMyPageState(input: unknown, ctx: PersonContext): Promi
     value: {
       seq: read.value.seq,
       visitorsCanChange: row ? myPageOf(row, ctx.viewBase).visitorsCanChange : false,
-      slots: Object.fromEntries(read.value.slots.map((s) => [s.key, { value: s.value, seq: s.seq, at: s.at, by: "agent" as const }])),
+      slots: Object.fromEntries(read.value.slots.map((s) => [s.key, { value: s.value, seq: s.seq, at: s.at, by: s.by === "guest" ? ("guest" as const) : ("agent" as const) }])),
     },
   };
 }
