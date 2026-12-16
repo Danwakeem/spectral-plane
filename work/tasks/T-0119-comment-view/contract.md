@@ -1,7 +1,7 @@
 ---
 id: T-0119
 title: The commenting view in the app, read-only, and the frame address
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
