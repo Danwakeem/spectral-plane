@@ -1,6 +1,7 @@
 import { same, type AgentPrincipal, type KeyPath } from "./auth";
 import { newLinkId, sha256Hex, uuidv7 } from "./ids";
 import { previewSlotOf } from "./preview-slot";
+import { TEMPLATES } from "./templates";
 import { shareMetadataRefusal } from "./share-metadata";
 import { ownImageId } from "./own-image";
 import { LOOK_LINK } from "./look";
@@ -2686,6 +2687,101 @@ export async function setMyPageVisibility(
     return { ok: true, value: { artifactId, visibility, visitorsCanChange: row?.visitorsCanChange === true } };
   }
   return { ok: true, value: { artifactId, visibility, visitorsCanChange: now } };
+}
+
+// Templates (T-0152, R-0022): first-party pages in the repository that a signed-in person copies from the app's Browse screen. Both capabilities need the person's session;
+// copying also needs its form token. No key, `/v1` route or MCP tool calls them, so an agent cannot make a public page this way.
+
+/** What the Browse screen shows of a template. Nothing here names an account, and nothing is markup: the screen draws it as text. */
+export interface ListedTemplate {
+  id: string;
+  title: string;
+  description: string;
+  /** The page keeps its data in state, so only a public copy works for now. */
+  needsState: boolean;
+}
+
+/** The curated list. A session only; the same list for everyone. */
+export async function listTemplates(input: unknown, ctx: PersonContext): Promise<Result<{ templates: ListedTemplate[] }>> {
+  const person = await personOf(input, ctx, false);
+  if (!person.ok) return person;
+  return { ok: true, value: { templates: TEMPLATES.map(({ id, title, description, needsState }) => ({ id, title, description, needsState })) } };
+}
+
+/** Why a copy of a template that keeps its data in state is not private. Fixed words; the screen shows its own line. */
+export const TEMPLATE_NEEDS_PUBLIC = "this template keeps its data in the page's saved state, which a private page cannot show yet, so it can only be copied as a public page";
+
+/**
+ * Makes the person a page of their own from a template. The copy is an ordinary page: its own id, link, version 1, state and place, owned by the session's account alone.
+ * `visibility` is "public" or "restricted" and is required; `visitorsCanChange` (public only) is off unless it is `true`. All checks are here, before anything is written.
+ * The same limits as a publish apply (pages, writes a day, storage), counted in the write itself.
+ *
+ * Order of writes, each after the one before it succeeded:
+ *   1. the page, public or private, version 1 (`create`, which checks the limits);
+ *   2. the setting "visitors can change data", only when asked and the page is public (`setVisitorEdits`: the page starts with it off and gains it here);
+ *   3. the starting slots, one after another (`changeSlot`), the index last.
+ * A failure after step 1 leaves an ordinary page the person can archive: after 2, a page with the setting on and no cards; after part of 3, some of its cards. In every case the
+ * setting is on only if the person asked, so a failure never opens more than the person chose. The person is told the copy exists but is not complete.
+ * The page's screenshot is not taken here: the nightly and the ten-minute catch-up take it, each counted in D1 before the call as for any page.
+ */
+export async function copyTemplate(input: unknown, ctx: PersonContext): Promise<Result<{ artifactId: string; templateId: string; templateVersion: number; visibility: "public" | "restricted"; visitorsCanChange: boolean }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const templateId = field(input, "templateId");
+  const template = typeof templateId === "string" ? TEMPLATES.find((t) => t.id === templateId) : undefined;
+  if (!template) return fail("not_found", "there is no such template");
+  const visibility = field(input, "visibility");
+  if (visibility !== "public" && visibility !== "restricted") return fail("invalid_request", 'visibility must be "public" or "restricted"');
+  const asked = field(input, "visitorsCanChange");
+  if (asked !== undefined && typeof asked !== "boolean") return fail("invalid_request", "visitorsCanChange must be true or false, or left out");
+  if (asked === true && visibility === "restricted") return fail("invalid_request", "visitorsCanChange needs a public page");
+  if (visibility === "restricted" && template.needsState) return fail("invalid_request", TEMPLATE_NEEDS_PUBLIC);
+  const visitors = asked === true;
+
+  const principal = person.value.principal;
+  // The template's page passes the checks of any published page (size, share metadata, no unsupported SDK reference); a template that did not would be refused here, not published.
+  const checked = await htmlBytesOf(template.html);
+  if (!checked.ok) return checked;
+  const bytes = checked.value;
+  const slots = template.slotsAt(ctx.now.toISOString());
+  // Every starting slot is checked before anything is written, so a template whose slot is too large writes nothing at all.
+  const texts = slots.map((slot) => JSON.stringify(slot.value));
+  if (texts.some((text) => new TextEncoder().encode(text).byteLength > MAX_STATE_VALUE_BYTES)) return fail("unavailable", "this template could not be copied, and nothing was made");
+  const guard = writeGuard(principal, ctx.now, { bytes: bytes.byteLength, newPage: true, newVersion: true });
+  const over = guard && (await ctx.store.breach(guard));
+  if (over) return limitRefusal(over, ctx.store, guard!.owner);
+
+  const artifactId = uuidv7(ctx.now);
+  const linkId = newLinkId();
+  const refused = await ctx.store.create(
+    {
+      artifactId,
+      title: template.title,
+      version: 1,
+      createdAt: ctx.now.toISOString(),
+      createdBy: principal.label,
+      owner: principal.account ?? null,
+      html: bytes,
+      sha256: await sha256Hex(bytes),
+      linkHash: await sha256Hex(linkId),
+      linkId,
+      previewSlot: await previewSlotOf(bytes),
+      visibility: visibility === "restricted" ? "restricted" : null,
+    },
+    guard ?? undefined,
+  );
+  if (refused) return limitRefusal(refused, ctx.store, guard!.owner);
+
+  const incomplete = () => fail("unavailable", "your copy was made, but it could not be filled in. It is in your Pages: archive it and try again.");
+  if (visitors) {
+    const set = await ctx.store.setVisitorEdits({ artifactId, owner: principal.account!, house: principal.house === true, on: true });
+    if (set !== "changed") return incomplete();
+  }
+  for (const [n, slot] of slots.entries()) {
+    const done = await ctx.store.changeSlot({ artifactId, key: slot.key, value: texts[n]!, baseSeq: 0, at: ctx.now.toISOString(), by: principal.label, maxSlots: MAX_STATE_SLOTS, keepChanges: MAX_STATE_CHANGES });
+    if (done.kind !== "done") return incomplete();
+  }
+  return { ok: true, value: { artifactId, templateId: template.id, templateVersion: template.version, visibility, visitorsCanChange: visitors } };
 }
 
 /**

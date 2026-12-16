@@ -29,6 +29,14 @@ export interface PageData {
   /** Whether anyone with the link can change what a public page saves (its state). Off unless the owner turned it on; never on for a private page. */
   visitorsCanChange: boolean;
 }
+/** One template of the Browse screen (T-0152). The words are ours, from the repository, and are drawn as text. */
+export interface TemplateData {
+  id: string;
+  title: string;
+  description: string;
+  /** Its data lives in the page's saved state, so a copy can only be public for now. */
+  needsState: boolean;
+}
 /** A folder of the person's. The name is the person's own text: draw it as text. */
 export interface FolderData {
   id: string;
@@ -169,6 +177,7 @@ export async function getPage(artifactId: string): Promise<PageData | null> {
   return (await response.json()) as PageData;
 }
 
+export const getTemplates = async () => (await get<{ templates: TemplateData[] }>("/_api/templates")).templates;
 export const getFolders = async () => (await get<{ folders: FolderData[] }>("/_api/folders")).folders;
 export const getComments = (artifactId: string) => get<CommentsData>(`/_api/pages/${artifactId}/comments`);
 /** The page's html, or null: it is not live (archived, removed) and there is nothing to draw. */
@@ -252,6 +261,9 @@ export const setVisitorsCanChange = (csrf: string, artifactId: string, visitorsC
 /** `visitorsCanChange` is sent only for a public page, and only from the one-page "Make public" and "visitors" choices: left out, the page keeps what it has. */
 export const setVisibility = (csrf: string, artifactId: string, visibility: "public" | "restricted", visitorsCanChange?: boolean) =>
   post("/_api/pages/visibility", { csrf, artifactId, visibility, ...(visitorsCanChange === undefined ? {} : { visitorsCanChange }) });
+/** Makes the person's own copy of a template. `visitorsCanChange` is sent only with a public copy. The answer names the new page. */
+export const copyTemplate = (csrf: string, templateId: string, visibility: "public" | "restricted", visitorsCanChange: boolean) =>
+  post("/_api/templates/copy", { csrf, templateId, visibility, ...(visibility === "public" ? { visitorsCanChange } : {}) });
 export const setNewPages = (csrf: string, newPages: "public" | "restricted") => post("/_api/account/new-pages", { csrf, newPages });
 
 /** Pins the page (or unpins it). The person's own session only; the app is the only place that does it. */
