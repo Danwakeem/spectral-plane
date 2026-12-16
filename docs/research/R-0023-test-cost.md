@@ -166,3 +166,17 @@ Beyond the font swap (T-0144) and the T-0147 and T-0149 fixes:
 7. **A test that fails twice for machine speed.** (a) cure it at once with §4's cheapest cure, or delete it if it is not the only cover of a boundary; (b) re-run and move on. **Recommend (a).**
 
 Proposed follow-up build tasks, after the decisions: B1 = C1 plus the script-suite ordering; B2 = C2 to C7; B3 = §4's cures for wall-clock bounds and fixed sleeps. Each reports the CI times it reached.
+
+## Founder decisions, 2026-12-16
+
+The founder: "All as proposed, but keep a tablet size for sideways scroll". So:
+
+1. **Target CI time:** under 7 minutes on a normal runner (a).
+2. **Smoke tests:** keep about 25 cases now, as C1 lists (a).
+3. **Size and theme matrices:** for new tests, one width and one scheme per check, plus a phone width where the screen changes on a phone (a). **Changed for `no-sideways-scroll-react` now:** three combinations, not two: 390 wide dark Arcade, **820 wide light Normal**, 1180 wide light Normal. The tablet width takes light Normal because that is the look a person gets by default. This drops 3 of 6 combinations: it saves about **32 s** of file time (64 s × 3/6, about 12 s of wall time), not the 43 s that C2 proposed. The tablet width stays covered.
+4. **Detail browser files:** deleted or folded as C4 lists (a).
+5. **Tests of the test harness:** delete `stack-port-taken` and add no new harness tests (a).
+6. **The rule in §5:** the executive adds it to AGENTS.md and the contract template as written (a).
+7. **A test that fails twice for machine speed:** cure it at once with §4's cheapest cure, or delete it if it is not the only cover of a boundary (a).
+
+**Totals after this change (estimate):** C2 to C7 now save about 170 s of browser file time instead of about 180 s. That is still about 1 minute of wall time, so the browser step goes to about 3:45. A normal run still takes **about 6 minutes**, and a slow one about 9.
