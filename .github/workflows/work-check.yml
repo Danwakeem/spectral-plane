@@ -14,13 +14,12 @@ concurrency:
   group: work-check-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Three jobs. "checks" and "browser-tests" run at the same time (T-0155); "work-check" runs
+# last and fails unless both passed. Only "work-check (ubuntu-latest)" is a required check on
+# main, so a failing browser job blocks a merge exactly as a failing step did before.
 jobs:
-  work-check:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest] # Linux only (FDN-008); keep the matrix so the required check name stays "work-check (ubuntu-latest)"
-    runs-on: ${{ matrix.os }}
+  checks:
+    runs-on: ubuntu-latest # Linux only (FDN-008)
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -89,9 +88,6 @@ jobs:
       - name: Tests
         run: npm test
 
-      - name: Browser tests
-        run: npm run test:browser
-
       - name: Tests of the scripts that changed
         if: always() && steps.scripts.conclusion == 'success'
         run: |
@@ -108,3 +104,48 @@ jobs:
             exit 1
           }
           exit "$(cat "$RUNNER_TEMP/scripts.status")"
+
+  # What a browser does with the pages. It needs only the built app, so it starts at once
+  # beside "checks" and the run takes as long as the slower of the two.
+  browser-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Install
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Build the app
+        run: npm run build:app
+
+      - name: Browser tests
+        run: npm run test:browser
+
+  # The one required check on main (FDN-005). Its name is "work-check (ubuntu-latest)", as before
+  # the browser tests moved to their own job; keep the id and the matrix so the name stays.
+  # always() so it reports a failure, a cancellation or a skipped job as failed, never as skipped.
+  work-check:
+    needs: [checks, browser-tests]
+    if: always()
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Both jobs passed
+        env:
+          CHECKS: ${{ needs.checks.result }}
+          BROWSER: ${{ needs.browser-tests.result }}
+        run: |
+          echo "checks: $CHECKS; browser-tests: $BROWSER"
+          [ "$CHECKS" = success ] && [ "$BROWSER" = success ]

@@ -130,7 +130,7 @@ The test suite's final count is a number of checks (assertions), not of test cas
 
 ## CI
 
-`.github/workflows/work-check.yml` runs on every pull request and on every push to `main`, on `ubuntu-latest` only (FDN-008). A newer push to a pull request cancels the run before it. The check name `work-check (ubuntu-latest)` is required on `main`: renaming the job or matrix blocks every merge. Each step is a command that also runs locally:
+`.github/workflows/work-check.yml` runs on every pull request and on every push to `main`, on `ubuntu-latest` only (FDN-008). A newer push to a pull request cancels the run before it. The workflow has three jobs. `checks` (steps 1 to 8 below, except the browser tests) and `browser-tests` (`npm ci`, `npm run build:app`, `npm run test:browser`) run at the same time, so a run takes about as long as the slower of the two. A last job, `work-check`, needs both and fails unless both passed (a failed, cancelled or skipped job counts as failed). It is the only job named `work-check (ubuntu-latest)`, the check that is required on `main`: renaming that job or its matrix blocks every merge, and the required check list needs no other name. Each step is a command that also runs locally:
 
 1. `scripts/work-check lint`.
 2. On a pull request, `scripts/work-check pr HEAD^2 HEAD^1`: `contract-diff` against the base, then `review-gate --if-done` for every task the branch touched, in a checkout of the PR head (FDN-032). `merge: owner` doesn't fail it.
@@ -139,7 +139,7 @@ The test suite's final count is a number of checks (assertions), not of test cas
 5. Every workflow file parses as YAML. GitHub rejects an invalid workflow before any step runs, and no check on the pull request shows it.
 6. `scripts/deploy-guard` and `scripts/infra-guard`.
 7. `scripts/infra-validate`: `tofu fmt -check`, `tofu init -backend=false` and `tofu validate` in `infra/`, without credentials.
-8. `npm ci`, `npm run check`, `npm test` and `npm run test:browser`.
+8. `npm ci`, `npm run check` and `npm test`. The browser tests (`npm run test:browser`, after its own `npm ci` and `npm run build:app`) run in the `browser-tests` job beside these.
 
 Before pushing, run only the tests for what you changed (`AGENTS.md`, "Code map"). CI is the full check.
 
