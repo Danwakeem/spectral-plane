@@ -1,7 +1,7 @@
 ---
 id: T-0147
 title: Browser tests: find why the pins and stay-signed-in tests fail on a slow runner
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
