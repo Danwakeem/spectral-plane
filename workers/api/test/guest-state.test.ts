@@ -8,11 +8,13 @@ import { env, httpPublish, KEY, linkIdOf, META, migrate } from "./helpers";
 
 beforeAll(migrate);
 
-async function published() {
+/** A public page with one slot "k". Visitors may change its data (T-0148) unless `on` is false: the owner has to allow it, in the app. */
+async function published(on = true) {
   const response = await httpPublish({ title: "t", html: `<!doctype html>${META}<p>x</p>` }, KEY);
   const body = await response.json<{ artifactId: string; viewUrl: string }>();
   const linkId = linkIdOf(body.viewUrl);
   const at = new Date().toISOString();
+  if (on) await env.DB.prepare("UPDATE artifacts SET visitor_edits = 'on' WHERE id = ?").bind(body.artifactId).run();
   await env.DB.batch([
     env.DB.prepare("INSERT INTO state_changes (artifact_id, seq, key, value, created_at, created_by) VALUES (?, 1, 'k', '1', ?, 'agent:test')").bind(body.artifactId, at),
     env.DB.prepare("INSERT INTO state_slots (artifact_id, key, value, seq, updated_at, updated_by) VALUES (?, 'k', '1', 1, ?, 'agent:test')").bind(body.artifactId, at),
@@ -56,5 +58,30 @@ describe("changeSlotAsGuest", () => {
     expect(await artifactStore(env).changeSlotAsGuest(change(linkHash, { value: "3", baseSeq: 2, maxSince: 1 }))).toEqual({ kind: "limit" });
     expect(await artifactStore(env).changeSlotAsGuest(change(linkHash, { value: "3", baseSeq: 2, maxSince: 2 }))).toEqual({ kind: "done", seq: 3 });
     expect(await changes(artifactId)).toHaveLength(3);
+  });
+
+  // T-0148, must hold 1, 3 and 5: the setting is checked in the statement that writes.
+  it("refuses, and writes nothing, on a public page whose owner has not let visitors change its data", async () => {
+    const { artifactId, linkHash } = await published(false);
+    expect(await artifactStore(env).changeSlotAsGuest(change(linkHash))).toEqual({ kind: "refused" });
+    expect(await changes(artifactId)).toEqual([{ seq: 1, created_by: "agent:test" }]);
+    // A read through the link still works, and says so.
+    expect(await artifactStore(env).readLinkedSlots(linkHash)).toMatchObject({ seq: 1, visitorsCanChange: false });
+  });
+
+  it("refuses at the statement when the owner turns the setting off after the capability's own checks (no race)", async () => {
+    const { artifactId, linkHash } = await published();
+    expect((await artifactStore(env).readLinkedSlots(linkHash))!.visitorsCanChange).toBe(true);
+    await env.DB.prepare("UPDATE artifacts SET visitor_edits = NULL WHERE id = ?").bind(artifactId).run();
+    expect(await artifactStore(env).changeSlotAsGuest(change(linkHash))).toEqual({ kind: "refused" });
+    expect(await changes(artifactId)).toEqual([{ seq: 1, created_by: "agent:test" }]);
+  });
+
+  it("is `gone`, not `refused`, on a restricted page whatever its column holds, and writes nothing", async () => {
+    const { artifactId, linkHash } = await published();
+    await env.DB.prepare("UPDATE artifacts SET visibility = 'restricted' WHERE id = ?").bind(artifactId).run();
+    expect(await artifactStore(env).changeSlotAsGuest(change(linkHash))).toEqual({ kind: "gone" });
+    expect(await artifactStore(env).readLinkedSlots(linkHash)).toBeNull();
+    expect(await changes(artifactId)).toEqual([{ seq: 1, created_by: "agent:test" }]);
   });
 });

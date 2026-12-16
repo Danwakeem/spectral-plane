@@ -30,6 +30,8 @@ const suspended = (artifactId: string) =>
 
 /** True (as SQL) when the page is public: `visibility` NULL (R-0020 §5.1). A restricted page is served only in the app and the chat view, never by the viewer. */
 const isPublic = (artifactId: string) => `(SELECT pv.visibility FROM artifacts pv WHERE pv.id = ${artifactId}) IS NULL`;
+/** True (as SQL) when the owner let visitors change the page's data: `visitor_edits` is 'on' (T-0148). NULL, and anything else, is off. */
+const visitorsMayEdit = (artifactId: string) => `(SELECT ve.visitor_edits FROM artifacts ve WHERE ve.id = ${artifactId}) = 'on'`;
 
 /** What the comments of the account's pages take, in bytes (R-0016 §11): counted with its pages and pictures. `owner` is an SQL expression. */
 const commentBytes = (owner: string) =>
@@ -381,7 +383,8 @@ export function artifactStore(env: Env): ArtifactStore {
                 (SELECT COUNT(*) FROM comment_threads ct WHERE ct.artifact_id = a.id AND NOT ${RESOLVED("ct")}) AS openComments,
                 pff.id AS folderId,
                 pin.pinned_at AS pinnedAt,
-                a.visibility AS visibility
+                a.visibility AS visibility,
+                a.visitor_edits AS visitorEdits
            FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.version = a.current_version
            LEFT JOIN page_folders pf ON pf.artifact_id = a.id AND pf.owner = ?1
            LEFT JOIN folders pff ON pff.id = pf.folder_id AND pff.owner = ?1
@@ -407,10 +410,13 @@ export function artifactStore(env: Env): ArtifactStore {
           folderId: string | null;
           pinnedAt: string | null;
           visibility: string | null;
+          visitorEdits: string | null;
         }>();
-      return results.map(({ takedownId, visibility, byFounder, live, ...row }): MyListedPage => ({
+      return results.map(({ takedownId, visibility, visitorEdits, byFounder, live, ...row }): MyListedPage => ({
         ...row,
         visibility: visibility === "restricted" ? "restricted" : null,
+        // Only a public page can have it: the setting is cleared when a page is made restricted, and ignored by every reader of a restricted page.
+        visitorsCanChange: visibility !== "restricted" && visitorEdits === "on",
         live: live === 1,
         takedown: takedownId === null ? null : { id: takedownId, byFounder: byFounder === 1 },
       }));
@@ -813,15 +819,28 @@ export function artifactStore(env: Env): ArtifactStore {
       await env.DB.prepare("UPDATE accounts SET new_pages = ?2 WHERE id = ?1").bind(accountId, value).run();
     },
 
-    async setVisibility({ artifactId, owner, house, visibility }) {
-      // The owner is checked in the statement that writes. Only the column changes: links, take-downs and versions stay as they are.
+    async setVisibility({ artifactId, owner, house, visibility, visitorEdits }) {
+      // The owner is checked in the statement that writes. Only the columns change: links, take-downs and versions stay as they are.
+      // A restricted page never keeps the setting "visitors can change data" (T-0148); for a public page `undefined` leaves it as it is.
       const done = await env.DB.prepare(
-        `UPDATE artifacts SET visibility = ?2
+        `UPDATE artifacts SET visibility = ?2,
+                visitor_edits = CASE WHEN ?2 IS NOT NULL THEN NULL WHEN ?5 = 1 THEN 'on' WHEN ?5 = 0 THEN NULL ELSE visitor_edits END
           WHERE id = ?1 AND (owner = ?3 OR (?4 = 1 AND owner IS NULL AND created_by <> 'e2e'))`,
       )
-        .bind(artifactId, visibility, owner, house ? 1 : 0)
+        .bind(artifactId, visibility, owner, house ? 1 : 0, visitorEdits === undefined ? null : visitorEdits ? 1 : 0)
         .run();
       return done.meta.changes === 1;
+    },
+
+    async setVisitorEdits({ artifactId, owner, house, on }) {
+      // Public is checked in the statement that writes: a page made private elsewhere is never touched, and visibility is never an assignment here (T-0148).
+      const mine = `id = ?1 AND (owner = ?2 OR (?3 = 1 AND owner IS NULL AND created_by <> 'e2e'))`;
+      const done = await env.DB.prepare(`UPDATE artifacts SET visitor_edits = CASE WHEN ?4 = 1 THEN 'on' ELSE NULL END WHERE ${mine} AND visibility IS NULL`)
+        .bind(artifactId, owner, house ? 1 : 0, on ? 1 : 0)
+        .run();
+      if (done.meta.changes === 1) return "changed";
+      const there = await env.DB.prepare(`SELECT 1 AS x FROM artifacts WHERE ${mine}`).bind(artifactId, owner, house ? 1 : 0).first();
+      return there ? "restricted" : "none";
     },
 
     async identityPictureUrl(accountId, provider) {
@@ -1561,8 +1580,9 @@ export function artifactStore(env: Env): ArtifactStore {
       // As changeSlot, one transaction, but the page is found through its link, which must not be
       // revoked, in the very statement that records the change. The slot must exist. And the page
       // must have fewer than maxSince guest changes since `since`. Nothing here can create a slot.
-      const live = `l.link_hash = ?1 AND l.revoked_at IS NULL AND ${isPublic("l.artifact_id")} AND NOT ${suspended("l.artifact_id")}`;
-      const artifact = `(SELECT artifact_id FROM links WHERE link_hash = ?1 AND revoked_at IS NULL AND ${isPublic("artifact_id")} AND NOT ${suspended("artifact_id")})`;
+      // The owner's setting "visitors can change data" (T-0148) is checked in these same statements, so turning it off cannot race a write.
+      const live = `l.link_hash = ?1 AND l.revoked_at IS NULL AND ${isPublic("l.artifact_id")} AND NOT ${suspended("l.artifact_id")} AND ${visitorsMayEdit("l.artifact_id")}`;
+      const artifact = `(SELECT artifact_id FROM links WHERE link_hash = ?1 AND revoked_at IS NULL AND ${isPublic("artifact_id")} AND NOT ${suspended("artifact_id")} AND ${visitorsMayEdit("artifact_id")})`;
       const newest = `(SELECT MAX(seq) FROM state_changes WHERE artifact_id = ${artifact})`;
       const results = await env.DB.batch<{ seq: number }>([
         env.DB.prepare(
@@ -1600,7 +1620,7 @@ export function artifactStore(env: Env): ArtifactStore {
       // Nothing was written. Why is read now, only for the answer.
       const [page, slot, count] = await env.DB.batch<Record<string, string | number | null>>([
         env.DB.prepare(
-          `SELECT artifact_id AS id FROM links WHERE link_hash = ? AND revoked_at IS NULL AND ${isPublic("artifact_id")} AND NOT ${suspended("artifact_id")}`,
+          `SELECT artifact_id AS id, ${visitorsMayEdit("artifact_id")} AS editable FROM links WHERE link_hash = ? AND revoked_at IS NULL AND ${isPublic("artifact_id")} AND NOT ${suspended("artifact_id")}`,
         ).bind(c.linkHash),
         env.DB.prepare(
           `SELECT s.value, s.seq FROM state_slots s JOIN links l ON l.artifact_id = s.artifact_id
@@ -1612,6 +1632,7 @@ export function artifactStore(env: Env): ArtifactStore {
         ).bind(c.linkHash, c.since),
       ]);
       if (!page!.results[0]) return { kind: "gone" };
+      if (!page!.results[0].editable) return { kind: "refused" };
       const held = slot!.results[0] as { value: string; seq: number } | undefined;
       if (!held) return { kind: "missing" };
       if (held.value === c.value) return { kind: "unchanged", seq: held.seq };
@@ -1623,7 +1644,7 @@ export function artifactStore(env: Env): ArtifactStore {
       // One transaction: the check that the link is live and the reads agree.
       const [live, newest, slots] = await env.DB.batch<Record<string, string | number | null>>([
         env.DB.prepare(
-          `SELECT artifact_id AS id FROM links WHERE link_hash = ? AND revoked_at IS NULL AND ${isPublic("artifact_id")} AND NOT ${suspended("artifact_id")}`,
+          `SELECT artifact_id AS id, ${visitorsMayEdit("artifact_id")} AS editable FROM links WHERE link_hash = ? AND revoked_at IS NULL AND ${isPublic("artifact_id")} AND NOT ${suspended("artifact_id")}`,
         ).bind(linkHash),
         env.DB.prepare(
           `SELECT MAX(c.seq) AS seq FROM state_changes c JOIN links l ON l.artifact_id = c.artifact_id
@@ -1639,6 +1660,7 @@ export function artifactStore(env: Env): ArtifactStore {
       return {
         seq: (newest!.results[0]!.seq as number | null) ?? 0,
         slots: slots!.results as unknown as StoredSlot[],
+        visitorsCanChange: live!.results[0].editable === 1,
       };
     },
 

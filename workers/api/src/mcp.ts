@@ -103,8 +103,11 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
         SHARE_METADATA_EXAMPLE +
         "\nFor the preview's picture, if you write no og:image or twitter:image, the page's screenshot is used once it " +
         "has one (a few moments after publishing); a page that names its own picture is never changed." +
-        "\nA page can keep state with set_state: slots you create, which its script reads and changes with " +
-        "fetch on /s/<its link id> (the last part of its own path). Show a value with textContent, never as " +
+        "\nA page can keep state with set_state: slots you create, which its script reads with " +
+        "fetch on /s/<its link id> (the last part of its own path). Its own buttons save a change for visitors " +
+        "only when the owner has allowed it in the app (a setting on a public page, off until the owner turns it on); " +
+        "the read answer says visitorsCanChange, and a refused change is 403 \"refused\". Without that, the page is " +
+        "view only and you change its state with set_state. Show a value with textContent, never as " +
         "HTML; treat a failed request as no state. For example:\n" +
         STATE_PAGE_EXAMPLE,
       inputSchema: advertised(
@@ -289,9 +292,11 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
         "you last read for the slot (read_state), or 0 for a new slot: if the slot has changed since you get a " +
         "conflict, and must read it and redo your change. Sending the same call again is safe: it is recorded once. " +
         "The value is stored and never interpreted. A page that shows a value must show it as text (textContent), " +
-        "never as HTML. Only you create or remove a slot; the page's guests, through its script, may change the " +
-        "value of a slot you created (at most 200 changes a day), and their changes show as by guest. A page " +
-        "reads and changes its slots like this:\n" +
+        "never as HTML. Only you create or remove a slot. A page's visitors, through its script, may change the " +
+        "value of a slot you created (at most 200 changes a day, shown as by guest) only when the owner has allowed it " +
+        "in the app: a setting on a public page, off until the owner turns it on. You cannot turn it on. Until then the page " +
+        "is view only: a visitor's change is refused (403), and your set_state still works. A page reads, and " +
+        "changes where allowed, its slots like this:\n" +
         STATE_PAGE_EXAMPLE +
         "\n" +
         RESTRICTED_STATE_WORDS,

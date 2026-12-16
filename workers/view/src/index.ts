@@ -97,7 +97,7 @@ function picture(image: { contentType: string; bytes: Uint8Array } | null): Resp
 
 // The cap on a guest's request body, checked in the core too (R-0007 §4.2).
 const MAX_STATE_BODY = 4096;
-const STATE_STATUS: Record<string, number> = { invalid_request: 400, not_found: 404, conflict: 409, too_large: 413 };
+const STATE_STATUS: Record<string, number> = { invalid_request: 400, not_found: 404, conflict: 409, too_large: 413, refused: 403 };
 
 /** At most MAX_STATE_BODY + 1 bytes of the body: enough for the core to see that it is too long. */
 async function cappedBody(request: Request): Promise<Uint8Array> {
