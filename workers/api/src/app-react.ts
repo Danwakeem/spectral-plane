@@ -450,7 +450,7 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
 /** The three screens, at the app's main addresses. */
 const SCREENS = new Set(["/pages", "/access", "/account"]);
 /** The commenting view of one page (T-0119): the shell at its own address, so that it can be loaded and reloaded there. */
-const COMMENT_VIEW = /^\/pages\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const COMMENT_VIEW = /^\/pages\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** Old addresses of a screen, each answered with a redirect to a fixed path of this origin. */
 const MOVED: Record<string, string> = { "/next/pages": "/pages", "/next/access": "/access", "/next/account": "/account", "/keys": "/access" };
 const isNext = (pathname: string) => pathname === "/next" || pathname.startsWith("/next/");

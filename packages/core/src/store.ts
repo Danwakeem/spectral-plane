@@ -624,6 +624,11 @@ export interface ArtifactStore {
   readPicture(accountId: string, id: string): Promise<{ bytes: Uint8Array; type: ImageType } | null>;
   /** The pictures of these accounts that are at most `maxBytes`, for the chat view's `people`. An account with none, or a larger one, is left out. */
   smallPictures(accountIds: string[], maxBytes: number): Promise<Map<string, { bytes: Uint8Array; type: ImageType }>>;
+  /**
+   * Renewal (T-0123), one conditional statement: sets the session's end to `newEnd` only if it is not over at `at`, ends before `before`, its
+   * account is not suspended and holds an identity (the same conditions as `findSession`). True if a row was changed.
+   */
+  extendSession(fingerprint: string, at: string, before: string, newEnd: string): Promise<boolean>;
   /** Deletes the session. Deleting one that is gone is fine. */
   deleteSession(fingerprint: string): Promise<void>;
 

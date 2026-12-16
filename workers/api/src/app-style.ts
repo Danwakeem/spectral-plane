@@ -128,4 +128,14 @@ p.actions { margin: 1.25rem 0 0; }
 /* The key shown once, and commands to copy. */
 pre { margin: 0.75rem 0; padding: 0.875rem 1rem; background: var(--muted); color: var(--foreground); border: 1px solid var(--border); border-radius: var(--radius-lg); font: 0.8125rem/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
 main pre:first-of-type { border-width: 2px; border-color: var(--foreground); font-size: 0.9375rem; }
+
+/* The pages that wait for a refresh (T-0123): only the planet, spinning and wobbling; the link shows itself after about three seconds. */
+main.wait { background: transparent; border: 0; box-shadow: none; padding: 0; max-width: none; min-height: 70vh; margin: 0 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.5rem; }
+.planet { width: 7rem; animation: planet-wobble 1.6s steps(8, jump-none) infinite alternate; }
+.planet svg { display: block; width: 100%; height: auto; image-rendering: pixelated; animation: planet-spin 2.4s steps(12, end) infinite; }
+.later { opacity: 0; animation: later-show 0s linear 3s forwards; }
+@keyframes planet-spin { from { transform: rotateY(0deg); } to { transform: rotateY(360deg); } }
+@keyframes planet-wobble { from { transform: rotate(-8deg) translateY(-0.25rem); } to { transform: rotate(8deg) translateY(0.25rem); } }
+@keyframes later-show { to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .planet, .planet svg { animation: none; } }
 `;

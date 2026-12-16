@@ -1642,6 +1642,8 @@ export const restoreAccount = (input: unknown, ctx: ReviseContext) => setSuspend
 // decides lives here. A session is 32 random bytes held by the browser: only their SHA-256 is stored.
 /** How long a session lasts: 30 days. */
 export const SESSION_SECONDS = 30 * 86_400;
+/** A session used when its end is less than this far away is renewed: its life is 30 days from its last renewal, and it is written at most once a day (T-0123). */
+export const SESSION_RENEW_WITHIN_SECONDS = SESSION_SECONDS - 86_400;
 const SESSION_TOKEN = /^[0-9a-f]{64}$/;
 /** The ways to sign in the core knows. Another provider is one more entry here and one more module in the adapter. */
 const PROVIDERS = ["github", "google"] as const;
@@ -1940,6 +1942,25 @@ export async function readSession(
   if (!found) return fail("unauthorized", "not signed in");
   const inWindow = found.joinedAt !== null && ctx.now.getTime() < Date.parse(found.joinedAt) + HOLD_MS;
   return { ok: true, value: { ...found, csrf: await csrfOf(token), held: inWindow && !establishedBefore(found) } };
+}
+
+/**
+ * Renews a session that is being used (T-0123): when its end is less than 29 days away, its end becomes now + 30 days, in one conditional
+ * statement of the store. A session that is gone, ended, expired or whose account is suspended is never renewed (the statement matches
+ * nothing), so a stolen cookie cannot outlive sign-out, way removal or suspension. Returns whether a renewal was written: the adapter
+ * then sends the same cookie again with the full `Max-Age`.
+ */
+export async function renewSession(input: unknown, ctx: Pick<ReviseContext, "store" | "now">): Promise<Result<{ renewed: boolean }>> {
+  const token = field(input, "token");
+  if (typeof token !== "string" || !SESSION_TOKEN.test(token)) return fail("unauthorized", "not signed in");
+  const now = ctx.now.getTime();
+  const renewed = await ctx.store.extendSession(
+    await sha256Hex(token),
+    ctx.now.toISOString(),
+    new Date(now + SESSION_RENEW_WITHIN_SECONDS * 1000).toISOString(),
+    new Date(now + SESSION_SECONDS * 1000).toISOString(),
+  );
+  return { ok: true, value: { renewed } };
 }
 
 /**
