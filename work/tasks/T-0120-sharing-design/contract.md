@@ -1,7 +1,7 @@
 ---
 id: T-0120
 title: Design, sharing a page, who may see it, and organizations
-status: in-review
+status: done
 objective: INIT-003
 assignee: architect
 reviewer: reviewer
