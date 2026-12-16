@@ -15,9 +15,10 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
-import { ArchiveIcon, BotIcon, ChevronRightIcon, FolderPlusIcon, KeyRoundIcon, SearchIcon, SearchXIcon, XIcon } from "lucide-react";
+import { ArchiveIcon, BotIcon, ChevronRightIcon, FolderPlusIcon, KeyRoundIcon, PinIcon, PinOffIcon, SearchIcon, SearchXIcon, XIcon } from "lucide-react";
 import { Form, Link, useFetcher, useLoaderData, useRevalidator, useRouteLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { DeleteFolderDialog, MoveDialog, NameDialog, refusedWords } from "@/components/folder-dialogs";
+import { BulkDialog, type BulkAction, type BulkKind } from "@/components/bulk-dialog";
 import { FolderCard } from "@/components/folder-card";
 import { Notices, dismiss } from "@/components/notices";
 import { PageCard } from "@/components/page-card";
@@ -36,6 +37,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -177,6 +179,13 @@ const detect: CollisionDetection = (args) => (args.pointerCoordinates ? pointerW
 
 const draggedKey = (id: string | number) => String(id);
 
+/** Why a page in a bulk action was not changed, in plain words, by the one-page action's own refusal code. */
+const WHY: Record<string, string> = {
+  conflict: "it is no longer as the list showed it",
+  taken_down_by_founder: "it was removed by Spectral Plane",
+  not_found: "it is not among your pages",
+};
+
 const MOVE_REFUSED = "Nothing was moved. Please try again.";
 
 type Dialog =
@@ -219,6 +228,9 @@ function Screen({ data }: { data: Listed }) {
   const [own, setOwn] = useState<{ ok: boolean; text: string } | null>(null);
   // A pin shows at once: what the person just chose, by page, until the list is read again (then the list has it, and its entry here is dropped).
   const [chosen, setChosen] = useState<ReadonlyMap<string, string | null>>(new Map());
+  const [tab, setTab] = useState("published");
+  const [bulk, setBulk] = useState<{ kind: BulkKind; pages: PageData[] } | null>(null);
+  const [working, setWorking] = useState(false);
   const [showing, setShowing] = useState<"fetcher" | "own">("fetcher");
   const busy = fetcher.state !== "idle";
   const send = (fields: Record<string, string>) => {
@@ -282,6 +294,43 @@ function Screen({ data }: { data: Listed }) {
     // Back to what the list says, and say so.
     put(undefined);
     say(false, FAILED[done.code] ?? "Nothing was changed. Please try again.");
+  }
+
+  // The bulk actions are for the ticked pages of the open tab (ticked folders and the other tab's pages are left out of them), and each is offered only where it would change something.
+  const inTab = pages.filter((p) => ticked.includes(itemKey("page", p.id)) && (tab === "published" ? p.state === "published" : p.state !== "published"));
+  const toPublic = inTab.filter((p) => p.state === "published" && p.visibility === "restricted");
+  const toPrivate = inTab.filter((p) => p.state === "published" && p.visibility === "public");
+  const toPin = inTab.filter((p) => p.pinnedAt === null);
+  const toUnpin = inTab.filter((p) => p.pinnedAt !== null);
+  const toRestore = inTab.filter((p) => p.state === "archived" && p.putBackId !== null);
+
+  /** The one-page actions, once per page, one after another: each page is authorized by the server exactly as when done alone. */
+  async function runBulk(kind: BulkAction, list: PageData[]) {
+    setWorking(true);
+    const failed = new Map<string, string>();
+    const done = new Set<string>();
+    for (const p of list) {
+      const result =
+        kind === "archive" ? await archivePage(session.csrf, p.id)
+        : kind === "restore" ? await restorePage(session.csrf, p.id, Number(p.putBackId))
+        : kind === "pin" || kind === "unpin" ? await setPinned(session.csrf, p.id, kind === "pin")
+        : await setVisibility(session.csrf, p.id, kind === "public" ? "public" : "restricted");
+      if (result.ok) done.add(p.id);
+      else failed.set(p.id, WHY[result.code] ?? "something went wrong");
+    }
+    // The list is read again before the bar is freed, so the cards never show the old state next to the notice.
+    if (done.size > 0) await revalidator.revalidate();
+    setWorking(false);
+    // What was done leaves the selection; what failed stays ticked, and so does anything else that was ticked.
+    setSelected((now) => (failed.size === 0 ? new Set() : new Set([...now].filter((key) => !(key.startsWith("page:") && done.has(key.slice(5)))))));
+    const n = (count: number) => (count === 1 ? "1 page" : `${count} pages`);
+    const past = { public: "made public", private: "made private", archive: "archived", restore: "restored", pin: "pinned", unpin: "unpinned" }[kind];
+    if (failed.size === 0) {
+      say(true, `${n(done.size)} ${past}.${kind === "archive" ? " Their links now answer as unknown links." : kind === "restore" ? " Their links work again." : ""}`);
+    } else {
+      const reasons = [...new Set(failed.values())].join("; ");
+      say(false, `${done.size} of ${list.length} pages ${past}. ${failed.size === 1 ? "1 page was" : `${failed.size} pages were`} not changed because ${reasons}. ${failed.size === 1 ? "It stays" : "They stay"} ticked.`);
+    }
   }
 
   async function move(keys: string[], to: string | null): Promise<Change> {
@@ -360,7 +409,7 @@ function Screen({ data }: { data: Listed }) {
       onDragEnd={(event) => void onDragEnd(event)}
       onDragCancel={() => setDragging(null)}
     >
-      <Tabs defaultValue="published">
+      <Tabs value={tab} onValueChange={setTab}>
         <div className="sky relative mb-6">
           <div>
             <h1 className="font-heading text-3xl font-bold tracking-tight">Pages</h1>
@@ -467,6 +516,24 @@ function Screen({ data }: { data: Listed }) {
           <div role="region" aria-label="Selected items" className="sticky bottom-4 z-20 mt-6 flex flex-wrap items-center gap-2 rounded-xl border bg-card px-4 py-3 shadow-lg">
             <p role="status" className="mr-auto text-sm font-medium">{ticked.length} selected</p>
             <Button size="sm" className="max-md:h-10" onClick={() => setDialog({ kind: "move", keys: ticked, label: ticked.length === 1 ? labelOf(ticked) : `${ticked.length} items`, from: place })}>Move to…</Button>
+            {tab === "published" ? (
+              <>
+                <Button size="sm" variant="outline" className="max-md:h-10" disabled={working || toPublic.length === 0} onClick={() => setBulk({ kind: "public", pages: toPublic })}>Make public…</Button>
+                <Button size="sm" variant="outline" className="max-md:h-10" disabled={working || toPrivate.length === 0} onClick={() => void runBulk("private", toPrivate)}>Make private</Button>
+                <Button size="sm" variant="outline" className="max-md:h-10" disabled={working || inTab.length === 0} onClick={() => setBulk({ kind: "archive", pages: inTab })}>Archive…</Button>
+              </>
+            ) : (
+              <Button size="sm" variant="outline" className="max-md:h-10" disabled={working || toRestore.length === 0} onClick={() => void runBulk("restore", toRestore)}>Restore</Button>
+            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="sm" variant="outline" className="max-md:h-10" disabled={working} aria-label="More actions for the selected pages">More</Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem disabled={toPin.length === 0} onSelect={() => void runBulk("pin", toPin)}><PinIcon />Pin</DropdownMenuItem>
+                <DropdownMenuItem disabled={toUnpin.length === 0} onSelect={() => void runBulk("unpin", toUnpin)}><PinOffIcon />Unpin</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <Button size="sm" variant="ghost" className="max-md:h-10" onClick={() => setSelected(new Set())}>Clear</Button>
           </div>
         )}
@@ -487,6 +554,15 @@ function Screen({ data }: { data: Listed }) {
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
+
+        <BulkDialog
+          kind={bulk?.kind ?? "public"}
+          pages={bulk?.pages ?? null}
+          onClose={() => setBulk(null)}
+          onConfirm={() => {
+            if (bulk) void runBulk(bulk.kind, bulk.pages);
+          }}
+        />
 
         <VisibilityDialog page={switching} onClose={() => setSwitching(null)} onConfirm={(p, to) => send({ intent: "visibility", artifactId: p.id, visibility: to })} />
 

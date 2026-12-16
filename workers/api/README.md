@@ -691,3 +691,11 @@ Every step has a time limit, and the guard keeps room for rollback inside the jo
 Migrations must be backward-compatible (expand, then contract in a later deploy): a rollback restores Worker code and config, not D1.
 
 The workflow needs the GitHub environment `production` (branch rule exactly `main`, no reviewers) with the secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `E2E_PUBLISH_KEY`, and the real `database_id` in `wrangler.jsonc`. That environment and every other hand-made resource are listed in [`infra/MANUAL.md`](../../infra/MANUAL.md); `scripts/infra-drift-github` checks the environment.
+
+## Bulk actions on Pages (T-0135)
+
+Ticking pages (and folders) on the Pages screen shows the bar "N selected". For the ticked pages of the open tab the bar offers, with the words the cards use: in Published, **Make public…** (a confirmation that says how many pages and lists their titles), **Make private** (no confirmation), **Archive…** (a confirmation, same list), and under **More** **Pin** and **Unpin**; in Archived, **Restore** and More. **Move to…** and **Clear** are as before. Ticked folders are left out of everything but Move; an action that would change nothing for the ticked pages (all already public, all already pinned, ...) is disabled.
+
+- **No new route and no new capability.** The app calls the existing session-only routes once per page, one after another: `POST /_api/pages/visibility`, `/take-down`, `/put-back` and `/pin`. Each page is therefore checked by the same capability as the one-page action (AP-009): a page that is not the person's is refused for that page only (`not_found`), and every `/_api/` rule applies to each call. No key, HTTP API route or MCP tool gains make-public or any bulk action.
+- **Result.** All succeed: the selection clears and the list is read again. Some fail: the ones done stay done, the failed ones stay ticked, and a message says "N of M pages made private. 1 page was not changed because ..." with a fixed reason per refusal code (`conflict`, `taken_down_by_founder`, `not_found`, else "something went wrong"). No timers, no effects.
+- Test: `workers/view/browser-test/bulk-react.test.mjs`.
