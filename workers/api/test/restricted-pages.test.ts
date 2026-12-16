@@ -120,7 +120,15 @@ describe("what the viewer serves for a link", () => {
 
     const gone = await viewerSees(NEVER);
     expect(await viewerSees(hidden.linkId)).toEqual(gone);
+    // T-0148: a public page's guest change is refused until its owner allows it, and the read says so.
+    const viewOnly = await viewerSees(open.linkId);
+    expect(viewOnly.writeState).toEqual({ ok: false, error: { code: "refused", message: expect.any(String) } });
+    expect(viewOnly.readLinkedSlots).toMatchObject({ visitorsCanChange: false });
+    // T-0148, must hold 3: a restricted page answers as a link that never existed whatever its column holds.
+    await env.DB.prepare("UPDATE artifacts SET visitor_edits = 'on' WHERE id IN (?, ?)").bind(hidden.artifactId, open.artifactId).run();
+    expect(await viewerSees(hidden.linkId)).toEqual(gone);
     const served = await viewerSees(open.linkId);
+    expect(served.readLinkedSlots).toMatchObject({ visitorsCanChange: true });
     expect(served.readLinkedPage).not.toBeNull();
     expect(served.readLinkedScreenshot).toEqual(FIXED_JPEG);
     expect(served.readLinkedSlots!.slots).toHaveLength(1);
@@ -322,7 +330,7 @@ describe("who may switch a page or the default", () => {
   it("lets the owner's session do both, with the form token, and nothing else changes", async () => {
     const p = await person();
     const page = await publishAs(p, "mine");
-    expect(await switchTo(p, page.artifactId, "public")).toEqual({ status: 200, body: { artifactId: page.artifactId, visibility: "public" } });
+    expect(await switchTo(p, page.artifactId, "public")).toEqual({ status: 200, body: { artifactId: page.artifactId, visibility: "public", visitorsCanChange: false } });
     expect(await store.find(page.artifactId, 10)).toMatchObject({ visibility: "public" });
     expect(await defaultTo(p, "public")).toEqual({ status: 200, body: { newPages: "public" } });
     expect((await publishAs(p, "next")).visibility).toBe("public");

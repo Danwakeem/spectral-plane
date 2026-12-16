@@ -14,9 +14,10 @@ The artifact origin (R-0003 §1). Published HTML is untrusted, so it is served b
 | `GET`/`HEAD /favicon.svg`, `/favicon.ico` | `200`, the planet ([below](#the-favicon)); `Cache-Control: public, max-age=86400, no-transform` instead of `no-store` |
 | `GET`/`HEAD /i/<imageId>`, an image of a page with a link that is not revoked | `200`, the added bytes as `image/png` or `image/jpeg`. A restricted page's pictures are served here too, by address, until R-0020 B2 draws them inline in the app (the founder's chosen fallback) |
 | `GET`/`HEAD /i/<imageId>`, unknown, malformed or of a page that is taken down | `404 Not found`, the same answer as for a page |
-| `GET`/`HEAD /s/<linkId>`, known and not revoked | `200 {"seq","slots":{"<key>":{"value","seq","at","by"}}}` as `application/json`; `by` is `agent` or `guest` |
-| `POST /s/<linkId>`, known and not revoked | `200 {"key","seq"}`; see [State](#state-s) for the errors |
+| `GET`/`HEAD /s/<linkId>`, known and not revoked | `200 {"seq","visitorsCanChange","slots":{"<key>":{"value","seq","at","by"}}}` as `application/json`; `by` is `agent` or `guest`; `visitorsCanChange` is false unless the owner allowed visitors to change the page's data (T-0148) |
+| `POST /s/<linkId>`, known and not revoked | `200 {"key","seq"}` when the owner allowed it; otherwise `403 {"error":{"code":"refused"}}` and nothing is written; see [State](#state-s) for the errors |
 | `/s/<linkId>`, unknown, revoked, taken down, restricted or malformed | `404 Not found`, the same answer as `/a/`, for every method and body |
+| `GET`/`HEAD` exactly `/` | `302` to `APP_ORIGIN` + `/` (`https://app.speck.page/`), the query string dropped, no body, no cookie, the usual header set (`Cache-Control: no-store`). Any other path that is not listed (`//evil.example`, `/a`, `/index.html`) stays a `404`, and `POST /` a `405` (T-0143) |
 | `GET`/`HEAD /robots.txt` | `200`; link-preview bots may fetch `/a/` and `/i/`, everything else is disallowed ([R-0003 §1.4](../../docs/research/R-0003-init003-increment1-design.md)) |
 | `GET`/`HEAD` exactly a vendored SDK file | `200`, from the asset directory, with the [SDK headers](#the-ui-sdk-_sdk) |
 | `GET`/`HEAD` anything else | `404 Not found` |
@@ -76,7 +77,8 @@ A page reads and changes the state an agent made for it (R-0007 §4, Task S2; th
 - **`POST` body:** plain text (so that a page's `fetch` needs no preliminary `OPTIONS`), JSON of `{"key","value","baseSeq"}`. At most 4,096 bytes are read before anything is parsed; more is `413`. A guest changes the value of a slot an agent created: `baseSeq` is the slot's `seq` as read (1 or more), a missing slot is `404` JSON (`not_found`), a stale `baseSeq` is `409` (`conflict`), a bad key or body `400`, a value over 2,048 bytes, a body over 4,096 or the page's 200th-plus guest change in 24 hours `413`. A guest's `null` is a value; it never removes a slot. The change is recorded as `guest`.
 - **Answers are JSON** (`application/json`), built by our code from stored values, never a stored value as a document, with the whole security header set, `X-Content-Type-Options: nosniff` and `Access-Control-Allow-Origin: *` (so the sandboxed page may read them). The unknown-link `404` is the plain text of `/a/`, also with that header.
 - **Take-down:** both methods answer exactly as for a link that never existed, and the check is part of the write (one D1 batch). It is never behind a flag.
-- **No switch:** a guest can write whenever the link is live and the body is valid. The emergency off switch for guest writes (the flag `spectral-state`) is gone with all the other flags (T-0109); to stop it, revert the change.
+- **View only by link (T-0148):** a guest's change is saved only when the page's owner turned on "Anyone with the link can change its data" in the app; otherwise `POST` is `403` with `error.code "refused"` (the core's code, mapped here) and nothing is written. A read says `visitorsCanChange`. A taken-down, restricted or unknown link answers as before (`404`, whatever the setting). See [`workers/api`](../api/README.md#view-only-by-link-t-0148). The viewer has no setting of its own.
+- **No switch (other than that setting):** a guest can write whenever the link is live, the owner allowed it, and the body is valid. The emergency off switch for guest writes (the flag `spectral-state`) is gone with all the other flags (T-0109); to stop it, revert the change.
 - **Deploy order:** API first, then this Worker. If this Worker is rolled back, `/s/` answers `404` and pages lose their state until it returns; a page should treat a failed request as "no state".
 - **A page's script** is about fifteen lines. Show values with `textContent`, never as HTML (a guest can write anything). The example is in the `publish_artifact` and `set_state` tool descriptions.
 
@@ -247,6 +249,7 @@ See R-0003 §1.5 for N2 and N3. The list is not exhaustive.
 | Name | Kind | Meaning |
 | --- | --- | --- |
 | `API` | service binding | `spectral-api`, entrypoint `ViewResolver`. `spectral-api` must be deployed first. |
+| `APP_ORIGIN` | var | The management app's origin, where `GET /` redirects: `https://app.speck.page`. Configured, never taken from the request. It must equal `spectral-api`'s `APP_ORIGIN`; `scripts/deploy-guard` fails if either differs from that literal. |
 | `ASSETS` | assets binding | `assets/`, with `html_handling: "none"` and `run_worker_first: true`. Read only by `sdkFile`. |
 | `ARTIFACT_ORIGIN` | var | This Worker's public origin, named in the CSP. Configured, never taken from the request: `https://speck.page`, the Custom Domain attached by hand (no `routes` in the config; [`infra/MANUAL.md`](../../infra/MANUAL.md)). It must equal `spectral-api`'s `VIEW_BASE`; `scripts/deploy-guard` and `test/origin.test.mjs` fail if they differ. |
 
@@ -284,7 +287,7 @@ To try it by hand, run `npm run dev` (API) and `npm run dev:view` (viewer) in tw
 | `test/origin.test.mjs` | `ARTIFACT_ORIGIN` equals `VIEW_BASE` in the configs; both Workers on those values: HTTP and MCP links on `https://speck.page`, a CSP naming `https://speck.page/_sdk/` and no `workers.dev` |
 | `browser-test/old-address.test.mjs` | an SDK artifact opened where the CSP names another origin (the old `workers.dev` address) loses its components; a plain page renders |
 | `browser-test/isolation.test.mjs` | the blocked channels (each with a control page that proves the attempt works without the headers), G1, G2, N1, N4; `/s/` is reachable and nothing else is, and its requests carry no cookie |
-| `test/state.test.mjs` | `/s/`: reading, a guest's change, conflicts, limits, take-down and put-back, encoded paths, methods |
+| `test/state.test.mjs` | `/s/`: reading, a guest's change (when the owner allowed it, and `403 refused` when not), conflicts, limits, take-down and put-back, restricted pages, encoded paths, methods |
 | `browser-test/state.test.mjs` | a page reads, changes and shows its state in Chromium; a second browser sees it; two pages at once; take-down |
 
 ## Deploy

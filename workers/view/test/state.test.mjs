@@ -24,13 +24,17 @@ const agent = async (path, body) => {
   return { status: response.status, body: await response.json() };
 };
 
-/** A published page with slots made by an agent, written to the tables as an agent's change would. */
-async function page(slots = { note: "hello" }) {
+/**
+ * A published page with slots made by an agent, written to the tables as an agent's change would. Visitors may change its data (T-0148:
+ * the owner allowed it in the app) unless `on` is false.
+ */
+async function page(slots = { note: "hello" }, on = true) {
   const published = await agent("/v1/artifacts", { title: "state", html: `<!doctype html>${META}<p>x</p>` });
   expect(published.status).toBe(201);
   const artifactId = published.body.artifactId;
   const linkId = new URL(published.body.viewUrl).pathname.slice("/a/".length);
   let seq = 0;
+  if (on) await workers.db.prepare("UPDATE artifacts SET visitor_edits = 'on' WHERE id = ?").bind(artifactId).run();
   for (const [key, value] of Object.entries(slots)) {
     seq++;
     const json = JSON.stringify(value);
@@ -91,7 +95,7 @@ describe("reading", () => {
     const { linkId } = await page({});
     const response = await read(linkId);
     judged(response, 200);
-    expect(response.json).toEqual({ seq: 0, slots: {} });
+    expect(response.json).toEqual({ seq: 0, slots: {}, visitorsCanChange: true });
   });
 
   it("shows slots as stored, made by an agent, with no key's label; HEAD works", async () => {
@@ -107,6 +111,47 @@ describe("reading", () => {
     expect(head.text).toBe("");
   });
 
+});
+
+describe("view only by link (T-0148)", () => {
+  it("with the setting off, a read works and says so, a change is 403 refused and writes nothing, and the agent's change still works", async () => {
+    const { artifactId, linkId } = await page({ note: "hello" }, false);
+    const seen = await read(linkId);
+    judged(seen, 200);
+    expect(seen.json).toMatchObject({ visitorsCanChange: false, slots: { note: { value: "hello", by: "agent" } } });
+    const refused = await write(linkId, "note", "mine", 1);
+    judged(refused, 403);
+    expect(refused.json.error.code).toBe("refused");
+    expect(refused.text).not.toContain("hello");
+    // A wrong baseSeq or an unknown slot says the same only after the body is valid: nothing is ever written.
+    judged(await write(linkId, "note", null, 1), 403);
+    const rows = await workers.db.prepare("SELECT COUNT(*) AS n FROM state_changes WHERE artifact_id = ?").bind(artifactId).first();
+    expect(rows.n).toBe(1);
+    expect((await read(linkId)).json.slots.note.value).toBe("hello");
+    const agentDone = await agent(`/v1/artifacts/${artifactId}/state`, { key: "note", value: "agent says", baseSeq: 1 });
+    expect(agentDone.status).toBe(200);
+    expect((await read(linkId)).json.slots.note).toMatchObject({ value: "agent says", by: "agent" });
+  });
+
+  it("is turned off at once: the next change after the owner turns it off is refused, and nothing in between is lost", async () => {
+    const { artifactId, linkId } = await page();
+    const first = await write(linkId, "note", "kept", 1);
+    judged(first, 200);
+    await workers.db.prepare("UPDATE artifacts SET visitor_edits = NULL WHERE id = ?").bind(artifactId).run();
+    judged(await write(linkId, "note", "later", first.json.seq), 403);
+    const seen = await read(linkId);
+    expect(seen.json).toMatchObject({ visitorsCanChange: false, slots: { note: { value: "kept", by: "guest" } } });
+  });
+
+  it("a restricted page answers a read and a change as a link that never existed, whatever its column holds", async () => {
+    const { artifactId, linkId } = await page();
+    await workers.db.prepare("UPDATE artifacts SET visibility = 'restricted' WHERE id = ?").bind(artifactId).run();
+    const never = await unknown();
+    sameAsUnknown(await read(linkId), never);
+    sameAsUnknown(await write(linkId, "note", "x", 1), never);
+    const rows = await workers.db.prepare("SELECT COUNT(*) AS n FROM state_changes WHERE artifact_id = ?").bind(artifactId).first();
+    expect(rows.n).toBe(1);
+  });
 });
 
 describe("a guest's change", () => {

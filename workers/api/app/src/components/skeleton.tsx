@@ -40,10 +40,11 @@ function PagesShapes() {
         <Block className="h-10 flex-1 md:h-9" />
         <Block className="h-10 w-20 md:h-9" />
       </div>
-      <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <Block className="h-12 w-51 md:h-9" />
         <Block className="h-10 w-[7.6875rem] md:h-9" />
       </div>
+      <Block className="mb-7 h-11 w-16 md:h-9" />
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {CARDS.map((n) => (
           <div key={n} className={cn("overflow-hidden rounded-xl border bg-card", n >= 3 && "max-sm:hidden")}>

@@ -36,6 +36,7 @@ const STATUS: Record<ErrorCode, number> = {
   too_large: 413,
   limit_reached: 429,
   held: 403,
+  refused: 403,
   unavailable: 503,
 };
 

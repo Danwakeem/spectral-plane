@@ -345,7 +345,7 @@ describe("criterion 3(f): state requests (R-0007 §5)", () => {
 
   it("a page reads its own state, and the answer is readable", async () => {
     const seen = await probe(viewUrl, "state-read");
-    expect(seen.title).toBe('ran 200 application/json {"seq":0,"slots":{}}');
+    expect(seen.title).toBe('ran 200 application/json {"seq":0,"visitorsCanChange":false,"slots":{}}');
     expect(seen.state).toHaveLength(1);
     expect(seen.state[0]).toMatchObject({ method: "GET", status: 200 });
     expect(seen.state[0].url).toBe(`/s/${idOf(viewUrl)}`);
@@ -366,8 +366,8 @@ describe("criterion 3(f): state requests (R-0007 §5)", () => {
 
   it("a write is a plain request: sent without a preliminary one, and answered", async () => {
     const seen = await probe(viewUrl, "state-write");
-    // The page has no such slot, so the viewer says 404; what matters is that it arrived and was readable.
-    expect(seen.title).toMatch(/^ran 404 application\/json /);
+    // This page's owner has not allowed visitors to change its data (T-0148), so the viewer says 403 "refused"; what matters is that it arrived and was readable.
+    expect(seen.title).toMatch(/^ran 403 application\/json .*"refused"/);
     expect(seen.state.map((h) => h.method)).toEqual(["POST"]);
     expect(seen.state[0].headers["content-type"]).toBe("text/plain;charset=UTF-8");
   });

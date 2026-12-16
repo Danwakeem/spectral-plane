@@ -197,6 +197,17 @@ describe("folders on the Pages screen", () => {
     await see(page.getByRole("heading", { name: "Pages", exact: true }));
     await see(folderCard("Work"));
     await noViolations("make and open");
+    // T-0145: the brand in the bar goes to the top level of Pages, from inside a folder and from Access.
+    const brand = page.getByRole("link", { name: "Spectral Plane, home", exact: true });
+    await folderCard("Work").getByRole("link").click();
+    await page.waitForURL(/\/pages\?folder=/);
+    await brand.click();
+    await page.waitForURL((u) => u.pathname === "/pages" && u.search === "");
+    await see(folderCard("Work"));
+    await page.goto(`${stack.app}/access`);
+    await brand.click();
+    await page.waitForURL((u) => u.pathname === "/pages" && u.search === "");
+    await see(page.getByRole("navigation", { name: "Folder path" }).getByText("Home", { exact: true }));
   });
 
   it("refuses a second folder of the same name with words, and renames one", async () => {
@@ -444,7 +455,8 @@ describe("folders on a phone, in both modes and both themes", () => {
     // The newest page (Delta) is the card nearest the folders, so both are on a phone's screen at once.
     const lifted = p.locator("[data-page-card]").filter({ hasText: "Delta" });
     await p.evaluate(() => window.scrollTo(0, 0));
-    const a = await lifted.boundingBox();
+    const whole = await lifted.boundingBox();
+    const a = { ...whole, height: Math.min(whole.height, 100) }; // T-0145: the path pushes the card's lower half off a phone's screen; the finger takes its top part
     const b = await folder.boundingBox();
     const at = (box, dy = 0) => [{ x: box.x + box.width / 2, y: box.y + box.height / 2 + dy, id: 1 }];
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(a) });

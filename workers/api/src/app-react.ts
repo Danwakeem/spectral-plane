@@ -101,6 +101,7 @@ function errorAnswer(error: { code: string; message?: string }, words = false): 
     case "conflict":
       return refusal("conflict", 409, said);
     case "unauthorized":
+    case "refused":
       return refusal("refused", 403);
     default:
       return refusal("invalid_request", 400, said);
@@ -204,6 +205,7 @@ const pageOf = (page: MyPage) => ({
   folderId: page.folderId,
   pinnedAt: page.pinnedAt,
   visibility: page.visibility,
+  visitorsCanChange: page.visitorsCanChange,
 });
 
 /** The routes, and the one capability each calls. A route not here is an unknown address: this adapter does not answer it. */
@@ -367,7 +369,7 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
     }
     // Who can see a page (R-0020 §8.4): the person's own session and form token, never a key. A write behind jsonBody's origin and Sec-Fetch-Site rules like every other.
     case "POST /_api/pages/visibility": {
-      const done = await setMyPageVisibility({ token, csrf, artifactId: body.artifactId, visibility: body.visibility }, context);
+      const done = await setMyPageVisibility({ token, csrf, artifactId: body.artifactId, visibility: body.visibility, visitorsCanChange: body.visitorsCanChange }, context);
       return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
     }
     // Pins (T-0130): the person's own, the app's only. One write for both ways; `pinned` must be a boolean. The answers carry the core's own words.

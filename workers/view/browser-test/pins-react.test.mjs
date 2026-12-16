@@ -28,6 +28,16 @@ async function pathUnderTabsAboveStrip(p = page) {
   expect(path.y + path.height).toBeLessThanOrEqual(strip.y);
 }
 
+// T-0145: the path is there at the top level too ("Home", the current step), and the strip under it is at the same height as inside a folder.
+async function homeAlone(p = page) {
+  const path = p.getByRole("navigation", { name: "Folder path" });
+  await see(path);
+  await count(path.getByRole("link"), 0);
+  expect(await path.getByText("Home", { exact: true }).getAttribute("aria-current")).toBe("page");
+  await pathUnderTabsAboveStrip(p);
+}
+const stripTop = (p = page) => section(p).evaluate((e) => e.getBoundingClientRect().top + scrollY); // from the top of the document, whatever the scroll
+
 async function standIn() {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://stand-in");
@@ -123,6 +133,14 @@ const tile = (title, p = page) => p.locator("[data-pin-tile]").filter({ has: p.g
 const section = (p = page) => p.locator("[data-pinned-section]");
 const see = (locator) => locator.first().waitFor({ state: "visible" });
 const count = (locator, n) => expect.poll(() => locator.count(), { timeout: 8_000 }).toBe(n);
+// A pin or an unpin shows at once and its write goes after; settled is until the write has been answered and the list read again, so that a test that goes on to
+// reload, navigate or read the account from another context does not leave a write behind (a slow runner showed it: the pins left by one test were in the next).
+const settled = async (p, act) => {
+  const wrote = p.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/_api/pages/pin");
+  const read = p.waitForResponse((r) => r.request().method() === "GET" && /\/_api\/pages(\?|$)/.test(r.url()));
+  await act();
+  await Promise.all([wrote, read]);
+};
 const titles = async (locator) => (await locator.getByRole("heading", { level: 3 }).allTextContents()).map((t) => t.replace(" (opens in a new tab)", ""));
 const shot = async (p, name) => {
   if (!SHOTS) return;
@@ -157,7 +175,7 @@ describe("pinned pages", () => {
     await see(card("Delta"));
     await count(section(), 0);
     // From the menu.
-    await menuPin(card("Beta"), "Pin");
+    await settled(page, () => menuPin(card("Beta"), "Pin"));
     await see(section());
     await see(tile("Beta"));
     await see(card("Beta"));
@@ -165,7 +183,7 @@ describe("pinned pages", () => {
     // From the button on the card: it is named for what it does and pressed once the page is pinned.
     const button = card("Alpha").getByRole("button", { name: "Pin Alpha", exact: true });
     expect(await button.getAttribute("aria-pressed")).toBe("false");
-    await button.click();
+    await settled(page, () => button.click());
     await see(tile("Alpha"));
     expect(await titles(section())).toEqual(["Alpha", "Beta"]);
     expect(await card("Alpha").getByRole("button", { name: "Unpin Alpha" }).getAttribute("aria-pressed")).toBe("true");
@@ -202,10 +220,10 @@ describe("pinned pages", () => {
     const open = await tile("Alpha").getByRole("link").getAttribute("href");
     expect(open).toBe(await card("Alpha").getByRole("link").first().getAttribute("href"));
     expect(await tile("Alpha").getByRole("link").getAttribute("target")).toBe("_blank");
-    await tile("Beta").getByRole("button", { name: "Unpin Beta" }).click();
+    await settled(page, () => tile("Beta").getByRole("button", { name: "Unpin Beta" }).click());
     await count(tile("Beta"), 0);
     expect(await titles(section())).toEqual(["Alpha"]);
-    await card("Alpha").getByRole("button", { name: "Unpin Alpha" }).click();
+    await settled(page, () => card("Alpha").getByRole("button", { name: "Unpin Alpha" }).click());
     await count(section(), 0);
     await see(card("Alpha"));
     await see(card("Beta"));
@@ -222,12 +240,12 @@ describe("pinned pages", () => {
     await page.getByRole("alertdialog").getByRole("button", { name: /^Work/ }).click();
     await count(page.getByRole("alertdialog"), 0);
     await count(card("Gamma"), 0);
-    await menuPin(card("Delta"), "Pin");
+    await settled(page, () => menuPin(card("Delta"), "Pin"));
     await see(tile("Delta"));
     await page.locator("[data-folder-card]").filter({ hasText: "Work" }).getByRole("link").click();
     await page.waitForURL(/\?folder=/);
     await see(card("Gamma"));
-    await card("Gamma").getByRole("button", { name: "Pin Gamma", exact: true }).click();
+    await settled(page, () => card("Gamma").getByRole("button", { name: "Pin Gamma", exact: true }).click());
     await card("Gamma").getByRole("button", { name: "Unpin Gamma" }).waitFor();
     // Inside the folder: the same strip, most recently pinned first, above the folder's cards; Gamma says it is in Work, Delta (top level) says nothing.
     await see(tile("Gamma"));
@@ -235,7 +253,10 @@ describe("pinned pages", () => {
     expect(await tile("Gamma").innerText()).toMatch(/In\s+Work/);
     expect(await tile("Delta").innerText()).not.toMatch(/\bIn\s/);
     expect((await section().boundingBox()).y).toBeLessThan((await card("Gamma").boundingBox()).y);
+    await page.reload(); // no status line from an earlier move above the strip
+    await see(section());
     await pathUnderTabsAboveStrip();
+    const insideTop = await stripTop();
     await shot(page, "pins-folder-wide-light");
     // The tile is not ticked or dragged: no tick box, no handle; the page's own card is.
     await count(tile("Gamma").getByRole("checkbox"), 0);
@@ -245,6 +266,8 @@ describe("pinned pages", () => {
     // The tile's "In Work" link goes to the folder; from the top level too.
     await goTop();
     await see(tile("Gamma"));
+    await homeAlone();
+    expect(Math.abs((await stripTop()) - insideTop)).toBeLessThanOrEqual(1);
     await count(card("Gamma"), 0);
     await tile("Gamma").getByRole("link", { name: "Work" }).click();
     await page.waitForURL(/\?folder=/);
@@ -266,9 +289,9 @@ describe("pinned pages", () => {
     // Unpinned from a tile inside the folder.
     await page.locator("[data-folder-card]").filter({ hasText: "Work" }).getByRole("link").click();
     await see(tile("Gamma"));
-    await tile("Gamma").getByRole("button", { name: "Unpin Gamma" }).click();
+    await settled(page, () => tile("Gamma").getByRole("button", { name: "Unpin Gamma" }).click());
     await count(tile("Gamma"), 0);
-    await tile("Delta").getByRole("button", { name: "Unpin Delta" }).click();
+    await settled(page, () => tile("Delta").getByRole("button", { name: "Unpin Delta" }).click());
     await count(section(), 0);
   });
 
@@ -279,9 +302,7 @@ describe("pinned pages", () => {
     await see(card(many[9]));
     for (const t of many) {
       // One pin at a time, settled: the write, then the list read again (what a person pinning ten pages one by one waits for).
-      const read = page.waitForResponse((r) => r.request().method() === "GET" && /\/_api\/pages(\?|$)/.test(r.url()));
-      await card(t).getByRole("button", { name: /^Pin Many/ }).click();
-      await read;
+      await settled(page, () => card(t).getByRole("button", { name: /^Pin Many/ }).click());
       await see(tile(t));
     }
     await count(page.locator("[data-pin-tile]"), 10);
@@ -298,7 +319,7 @@ describe("pinned pages", () => {
     await page.locator("[data-pinned-strip]").evaluate((e) => e.scrollTo({ left: e.scrollWidth }));
     await tile(many[9]).getByRole("button").focus();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    for (const t of many) await tile(t).getByRole("button", { name: /^Unpin/ }).click();
+    for (const t of many) await settled(page, () => tile(t).getByRole("button", { name: /^Unpin/ }).click());
     await count(section(), 0);
   });
 
@@ -314,7 +335,7 @@ describe("pinned pages", () => {
 
   it("an archived page leaves the section and returns when restored", async () => {
     await goTop();
-    await menuPin(card("Beta"), "Pin");
+    await settled(page, () => menuPin(card("Beta"), "Pin"));
     await see(tile("Beta"));
     await menuPin(card("Beta"), "Archive");
     await page.getByRole("alertdialog").getByRole("button", { name: "Archive" }).click();
@@ -324,7 +345,7 @@ describe("pinned pages", () => {
     await menuPin(card("Beta"), "Restore");
     await page.getByRole("tab", { name: /Published/ }).click();
     await see(tile("Beta"));
-    await tile("Beta").getByRole("button", { name: "Unpin Beta" }).click();
+    await settled(page, () => tile("Beta").getByRole("button", { name: "Unpin Beta" }).click());
     await count(section(), 0);
   });
 
@@ -339,8 +360,8 @@ describe("pinned pages", () => {
     const phoneCard = (title) => p.locator("[data-page-card]").filter({ has: p.getByRole("heading").filter({ hasText: title }) });
     // On touch the pin button is there without a hover.
     expect(await phoneCard("Alpha").getByRole("button", { name: "Pin Alpha", exact: true }).evaluate((e) => getComputedStyle(e).opacity)).toBe("1");
-    await phoneCard("Alpha").getByRole("button", { name: "Pin Alpha", exact: true }).tap();
-    await phoneCard("Beta").getByRole("button", { name: "Pin Beta", exact: true }).tap();
+    await settled(p, () => phoneCard("Alpha").getByRole("button", { name: "Pin Alpha", exact: true }).tap());
+    await settled(p, () => phoneCard("Beta").getByRole("button", { name: "Pin Beta", exact: true }).tap());
     await see(section(p));
     await see(tile("Alpha", p));
     await see(tile("Beta", p));
@@ -358,10 +379,13 @@ describe("pinned pages", () => {
     await p.waitForURL(/\?folder=/);
     await see(section(p));
     await pathUnderTabsAboveStrip(p);
+    const insideTop = await stripTop(p);
     await shot(p, "pins-folder-phone-light");
     expect(await p.evaluate(() => [innerWidth, document.documentElement.scrollWidth])).toEqual([390, 390]);
     await goTop(p);
     await see(section(p));
+    await homeAlone(p);
+    expect(Math.abs((await stripTop(p)) - insideTop)).toBeLessThanOrEqual(1);
     await p.evaluate(() => scrollTo(0, 0));
     await shot(p, "pins-phone-light");
     // A tile of a private page shows the lock (made private from its card).

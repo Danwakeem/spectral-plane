@@ -15,12 +15,30 @@
 # Making a photo small is on in the product (IMAGE_SHRINK in workers/api/src/images.ts) since T-0132, but deploy.yml leaves this
 # unset: whether Images answers for an account that has not activated it is not known until a deploy, and a refusal must not roll one back.
 # SMOKE_LOCAL_APP_MANIFEST (tests only): where the app's build manifest is, in place of workers/api/app-dist/.vite/manifest.json.
+# SMOKE_CARRY_ON=1 (tests only; refused unless SMOKE_LOCAL_URL is set, and deploy.yml never sets it): a failed check prints its FAIL line
+# and the script goes on to the next check; at the end it prints how many failed and exits 1. This lets one run show several faults
+# (workers/api/smoke-test/smoke.test.mjs). Where going on would be wrong, a failure still ends the script: inside $(...), where the caller
+# looks at the exit code, and in the readiness gates, which would wait out their budget. Without it, the first failure ends the script.
+# Carry-on does not honour the take-down step's rule "change nothing until the page is confirmed as this run's own" (a failed confirmation
+# is reported and the step goes on): that is harmless because the mode only runs against the test Workers on loopback, whose pages are all
+# made by the test; production never has the mode.
 set -u
 
+carry_on=no
+in_gate=no
+failures=0
 die() {
   echo "smoke: FAIL: $*"
+  if [ "$carry_on" = yes ] && [ "$in_gate" = no ] && [ "$BASH_SUBSHELL" -eq 0 ]; then
+    failures=$((failures + 1))
+    return 0
+  fi
   exit 1
 }
+
+if [ -n "${SMOKE_CARRY_ON-}" ]; then
+  [ -n "${SMOKE_LOCAL_URL-}" ] || die "SMOKE_CARRY_ON is for tests, and needs SMOKE_LOCAL_URL"
+fi
 
 [ -n "${E2E_PUBLISH_KEY-}" ] || die "E2E_PUBLISH_KEY is not set"
 
@@ -76,6 +94,8 @@ fi
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/smoke.XXXXXX") || die "no temporary directory"
 trap 'rm -rf "$tmp"' EXIT
+# Only here, after the loopback check of SMOKE_LOCAL_URL: no failure before this point is carried over.
+[ -z "${SMOKE_CARRY_ON-}" ] || [ -z "${SMOKE_LOCAL_URL-}" ] || carry_on=yes
 (umask 077 && printf 'Authorization: Bearer %s\n' "$E2E_PUBLISH_KEY" >"$tmp/auth")
 
 # The header set, written out here so that smoke does not trust the Worker's own.
@@ -216,10 +236,13 @@ clock_ms() {
 in_seconds() { printf '%d.%03d' $(($1 / 1000)) $(($1 % 1000)); }
 # gate_start COMPLAINT
 gate_start() {
+  in_gate=yes # a failure in a gate always ends the script, carry-on or not
   gate_complaint=$1
   gate_deadline=$(($(clock_ms) + stale_budget * 1000))
 }
 # gate_left: sets $left, the milliseconds to the deadline; fails if there are none.
+# gate_done: the gate is open; failures carry on again.
+gate_done() { in_gate=no; }
 gate_left() {
   left=$((gate_deadline - $(clock_ms)))
   [ "$left" -gt 0 ] || die "$gate_complaint within the $stale_budget s stale budget"
@@ -278,6 +301,7 @@ while :; do
   fi
   gate_pause
 done
+gate_done
 echo "smoke: ok: healthz"
 echo "smoke: ok: API version: the deployed one answered 3 times in a row as e2e, then once as a guest"
 
@@ -529,6 +553,7 @@ while :; do
   [ "$ready" -lt 3 ] || break
   gate_pause
 done
+gate_done
 echo "smoke: ok: viewer ready"
 
 view_request "view HTTP publish" "$http_path"
@@ -635,7 +660,37 @@ while :; do
   [ "$ready" -lt 3 ] || break
   gate_pause
 done
+gate_done
 echo "smoke: ok: robots.txt: preview bots may fetch /a/ and /i/, others nothing"
+
+# The bare root sends a visitor to the app (T-0143). The previous viewer answers it with the plain 404, and a deploy takes a moment
+# to reach every request (T-0026), so wait for 3 redirects in a row; any answer other than the 404 or the exact redirect fails.
+# The target is written out here, not read from the Worker; a query is never carried over.
+gate_start "viewer root: no 3 redirects in a row from the deployed version"
+ready=0
+while :; do
+  gate_limit
+  view_request "viewer root" / "${limit[@]}"
+  gate_left
+  if [ "$status" = 404 ]; then
+    ready=0
+  else
+    want "viewer root" 302
+    view_headers "viewer root"
+    header_is "viewer root" "location: $app_origin/"
+    ready=$((ready + 1))
+  fi
+  [ "$ready" -lt 3 ] || break
+  gate_pause
+done
+gate_done
+view_request "viewer root with a query" "/?x=1"
+want "viewer root with a query" 302
+header_is "viewer root with a query" "location: $app_origin/"
+view_request "viewer root HEAD" / --head
+want "viewer root HEAD" 302
+header_is "viewer root HEAD" "location: $app_origin/"
+echo "smoke: ok: viewer root: 302 to the app, no query carried, header set"
 
 # --- the self-hosted UI SDK (R-0003 §4, Task C) ---
 sdk_file=/_sdk/@ui-sdk/web@0.1.0-beta.23/browser/web.js
@@ -1315,36 +1370,30 @@ state_set "state: create a slot for guests" '{"key":"guest","value":{"n":0,"text
 want "state: create a slot for guests" 200
 one "state: create a slot for guests" '.key == "guest" and .seq == 4'
 guest_view "state: guest reads"
-check "state: guest reads" '.seq == 4 and (.slots | keys) == ["guest"] and .slots.guest == {value: {n: 0, text: "é"}, seq: 4, at: .slots.guest.at, by: "agent"}'
+check "state: guest reads" '.seq == 4 and .visitorsCanChange == false and (.slots | keys) == ["guest"] and .slots.guest == {value: {n: 0, text: "é"}, seq: 4, at: .slots.guest.at, by: "agent"}'
 
-guest_set "state: guest change" '{"key":"guest","value":{"n":1},"baseSeq":4}'
-guest_judged "state: guest change" 200
-one "state: guest change" '. == {key: "guest", seq: 5}'
-guest_view "state: guest reads the change"
-check "state: guest reads the change" '.seq == 5 and .slots.guest.value == {n: 1} and .slots.guest.seq == 5 and .slots.guest.by == "guest"'
-# A second guest holding the old number is told that the slot changed, and nothing is written.
-guest_set "state: guest conflict" '{"key":"guest","value":{"n":2},"baseSeq":4}'
-guest_judged "state: guest conflict" 409
-one "state: guest conflict" '.error.code == "conflict"'
-guest_set "state: guest repeat" '{"key":"guest","value":{"n":1},"baseSeq":4}'
-guest_judged "state: guest repeat" 200
-one "state: guest repeat" '. == {key: "guest", seq: 5}'
-# A guest never creates a slot, and never removes one: null is a value.
-guest_set "state: guest creates" '{"key":"made-by-guest","value":1,"baseSeq":1}'
-guest_judged "state: guest creates" 404
-one "state: guest creates" '.error.code == "not_found"'
-guest_set "state: guest null" '{"key":"guest","value":null,"baseSeq":5}'
-guest_judged "state: guest null" 200
-one "state: guest null" '. == {key: "guest", seq: 6}'
-guest_view "state: guest reads null"
-check "state: guest reads null" '(.slots | keys) == ["guest"] and .slots.guest.value == null and .slots.guest.by == "guest"'
+# A link gives view only (T-0148): this page's owner has not let visitors change its data, so a change with only the link is refused, and nothing is written.
+guest_set "state: guest change refused" '{"key":"guest","value":{"n":1},"baseSeq":4}'
+guest_judged "state: guest change refused" 403
+one "state: guest change refused" '.error.code == "refused"'
+guest_set "state: guest removal refused" '{"key":"guest","value":null,"baseSeq":4}'
+guest_judged "state: guest removal refused" 403
+one "state: guest removal refused" '.error.code == "refused"'
+guest_view "state: guest reads after the refusals"
+check "state: guest reads after the refusals" '.seq == 4 and .visitorsCanChange == false and .slots.guest.value == {n: 0, text: "é"} and .slots.guest.seq == 4 and .slots.guest.by == "agent"'
 guest_set "state: guest bad body" 'not json'
 guest_judged "state: guest bad body" 400
 one "state: guest bad body" '.error.code == "invalid_request"'
-# The agent sees who made the change, with the label it has.
-state_read "state: agent reads the guest's change" '{"afterSeq":3}'
-check "state: agent reads the guest's change" '.seq == 6 and (.slots | map(.key == "guest" and .by == "guest" and .seq == 6) == [true]) and
-  (.changes | map([.seq, .by]) == [[4, "e2e"], [5, "guest"], [6, "guest"]])'
+# The same change with the key works, and a guest reads it on the next read.
+state_set "state: change with the key" '{"key":"guest","value":{"n":1},"baseSeq":4}'
+want "state: change with the key" 200
+one "state: change with the key" '.key == "guest" and .seq == 5'
+guest_view "state: guest reads the key's change"
+check "state: guest reads the key's change" '.seq == 5 and .visitorsCanChange == false and .slots.guest.value == {n: 1} and .slots.guest.seq == 5 and .slots.guest.by == "agent"'
+# The agent sees who made the changes, with the label it has.
+state_read "state: agent reads the change" '{"afterSeq":3}'
+check "state: agent reads the change" '.seq == 5 and (.slots | map(.key == "guest" and .by == "e2e" and .seq == 5) == [true]) and
+  (.changes | map([.seq, .by]) == [[4, "e2e"], [5, "e2e"]])'
 
 # A taken-down page's state answers as an unknown link, to a read and to a write; put back, it is there.
 request "state: take-down" yes "/v1/artifacts/$mcp_id/take-down" "${json[@]}" -X POST --data '{}'
@@ -1365,7 +1414,7 @@ echo "smoke: ok: state: taken down: 404 as an unknown link, over GET and POST"
 request "state: put-back" yes "/v1/artifacts/$mcp_id/put-back" "${json[@]}" -X POST --data "{\"takedownId\":$state_takedown_id}"
 want "state: put-back" 200
 guest_view "state: after put-back"
-check "state: after put-back" '.seq == 6 and .slots.guest.seq == 6'
+check "state: after put-back" '.seq == 5 and .slots.guest.seq == 5'
 
 # --- waiting for a change of state, over MCP (R-0008 Task W2) ---
 # It needs a page whose state may be changed: the one above.
@@ -1451,6 +1500,7 @@ while :; do
   [ "$status" != 200 ] || ! grep -q 'Continue with GitHub' "$tmp/body" || break
   gate_pause
 done
+gate_done
 app_request "app home" /
 want "app home" 200
 app_headers_are "app home"
@@ -1547,9 +1597,10 @@ else
   callback=${callback//\//%2F}%2Fauth%2Fgithub%2Fcallback
   [[ $location =~ ^https://github\.com/login/oauth/authorize\?client_id=$app_client_id\&redirect_uri=$callback\&scope=user%3Aemail\&state=([0-9a-f]{64})$ ]] ||
     die "app sign-in: the address GitHub is sent to is not ours"
-  state=${BASH_REMATCH[1]}
+  state=${BASH_REMATCH[1]-}
   cookie=$(set_cookie_lines)
-  [ "${cookie,,}" = "set-cookie: __host-oauth-state=$state; max-age=600; path=/; secure; httponly; samesite=lax" ] ||
+  # (state is empty only after a carried-on failure above, which has been reported.)
+  [ -z "$state" ] || [ "${cookie,,}" = "set-cookie: __host-oauth-state=$state; max-age=600; path=/; secure; httponly; samesite=lax" ] ||
     die "app sign-in: the one cookie is not the __Host- state cookie"
   echo "smoke: ok: app sign-in: GitHub with our client id, callback and the user:email scope, a state in a __Host- cookie, no session"
 fi
@@ -1570,9 +1621,10 @@ else
   callback=${callback//\//%2F}%2Fauth%2Fgoogle%2Fcallback
   [[ $location =~ ^https://accounts\.google\.com/o/oauth2/v2/auth\?client_id=${app_google_client_id//./\\.}\&redirect_uri=$callback\&response_type=code\&scope=openid\+email\+profile\&state=([0-9a-f]{64})\&nonce=[0-9a-f]{64}$ ]] ||
     die "app sign-in with Google: the address Google is sent to is not ours"
-  state=${BASH_REMATCH[1]}
+  state=${BASH_REMATCH[1]-}
   cookie=$(set_cookie_lines)
-  [ "${cookie,,}" = "set-cookie: __host-oauth-state=$state; max-age=600; path=/; secure; httponly; samesite=lax" ] ||
+  # (state is empty only after a carried-on failure above, which has been reported.)
+  [ -z "$state" ] || [ "${cookie,,}" = "set-cookie: __host-oauth-state=$state; max-age=600; path=/; secure; httponly; samesite=lax" ] ||
     die "app sign-in with Google: the one cookie is not the __Host- state cookie"
   echo "smoke: ok: app sign-in with Google: Google with our client id, our callback, the three scopes, a state in a __Host- cookie, no session"
 fi
@@ -1811,4 +1863,8 @@ published "$view_origin" "$mcp_result" "$tmp/mcp" || die "app MCP publish with t
 ! grep -qi '^www-authenticate:' "$tmp/headers" || die "app MCP publish with the key: carries a challenge"
 echo "smoke: ok: app MCP publish with the key"
 
+if [ "$failures" -gt 0 ]; then
+  echo "smoke: carry-on: $failures checks failed"
+  exit 1
+fi
 echo "smoke: PASS"

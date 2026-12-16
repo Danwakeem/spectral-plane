@@ -35,7 +35,8 @@ body:has(.sk-shell) { margin: 0; padding: 0; background: var(--background); over
 .sk-search { display: flex; gap: 0.5rem; max-width: 36rem; margin-bottom: 1.5rem; }
 .sk-field { flex: 1; height: 2.5rem; }
 .sk-btn { width: 5rem; height: 2.5rem; }
-.sk-tabs { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 2rem; }
+.sk-tabs { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.75rem; }
+.sk-path { width: 4rem; height: 2.75rem; margin-bottom: 1.75rem; }
 .sk-tablist { width: 12.75rem; height: 3rem; }
 .sk-new { width: 7.6875rem; }
 .sk-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
@@ -69,6 +70,7 @@ body:has(.sk-sheet) { padding: 1rem; }
   .sk-round { display: block; border-width: 0.125rem; }
   .sk-field, .sk-btn, .sk-new { height: 2.25rem; }
   .sk-tablist { height: 2.25rem; }
+  .sk-path { height: 2.25rem; }
 }
 @media (min-width: 64rem) { .sk-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 `;

@@ -211,10 +211,40 @@ describe("tags and references split between chunks", () => {
   });
 });
 
-// Generous: these take about 10 ms, and a JavaScript call for every element of
-// such a page takes over 350 ms (over a second with its text).
+// The protection is that no JavaScript call is made for every element, and that
+// reading stops once the tags are found. A page near the size limit read the slow
+// way (a call for every element, to the end) takes about a second where the check
+// takes about 10. The bound is a ratio to that slow way on the same page, measured
+// in the same test, so it holds on a slow runner and fails if the check turns slow.
 describe("the check is quick on a page near the size limit", () => {
   const MANY = "<i>x</i>".repeat(130_000);
+
+  /** Reads the whole page with a JavaScript call for every element: what the check must not do. */
+  async function readTheSlowWay(html: string) {
+    const bytes = new TextEncoder().encode(html);
+    let sent = 0;
+    const source = new ReadableStream({
+      pull(controller) {
+        if (sent >= bytes.length) controller.close();
+        else controller.enqueue(bytes.slice(sent, (sent += SHARE_CHUNK_BYTES)));
+      },
+    });
+    const read = new HTMLRewriter().on("*", { element() {} }).transform(new Response(source)).body!.getReader();
+    while (!(await read.read()).done);
+  }
+
+  /** The fastest of a few runs, in ms. workerd's clock moves only across I/O or a timer, hence the waits. */
+  async function fastest(run: () => Promise<unknown>, runs = 3) {
+    let best = Infinity;
+    for (let i = 0; i < runs; i++) {
+      await scheduler.wait(1);
+      const from = Date.now();
+      await run();
+      await scheduler.wait(1);
+      best = Math.min(best, Date.now() - from);
+    }
+    return best;
+  }
 
   it.each<[string, string]>([
     ["many small elements", ALL + MANY],
@@ -223,13 +253,14 @@ describe("the check is quick on a page near the size limit", () => {
     // Each label is a call into JavaScript, so this is quick only if reading stops.
     ["the tags first and then a drawing of labelled groups", `${ALL}<svg>${"<g><title>x</title></g>".repeat(45_000)}</svg>`],
   ])("with %s", async (_what, html) => {
-    // workerd's clock moves only across I/O or a timer.
-    await scheduler.wait(1);
-    const from = Date.now();
     expect(await shareMetadataRefusal(html)).toBeNull();
-    await scheduler.wait(1);
-    expect(Date.now() - from).toBeLessThan(200);
-  });
+    // One run is enough: a slower slow way only makes the bound easier to meet.
+    const slow = await fastest(() => readTheSlowWay(html), 1);
+    const quick = await fastest(() => shareMetadataRefusal(html));
+    // Usually 75 to 300 times quicker; the slow way must be at least 4 times the check.
+    expect(quick * 4, `the check took ${quick} ms, the slow way ${slow} ms`).toBeLessThan(slow);
+    // The slow way alone takes seconds on a slow runner: more than the default 5 s.
+  }, 60_000);
 });
 
 describe("agents are told first", () => {

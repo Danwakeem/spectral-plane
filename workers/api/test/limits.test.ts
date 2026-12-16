@@ -251,6 +251,8 @@ describe("suspension", () => {
     const a = await makeAccount();
     const mine = await publish("mine", a.key);
     expect((await post(`/v1/artifacts/${mine.artifactId}/state`, { key: "k", value: 1, baseSeq: 0 }, a.key)).status).toBe(200);
+    // Visitors may change the page's data: the owner allowed it in the app (T-0148). The guest write below needs it.
+    await env.DB.prepare("UPDATE artifacts SET visitor_edits = 'on' WHERE id = ?").bind(mine.artifactId).run();
     const image = await (await post(`/v1/artifacts/${mine.artifactId}/images`, { imageBase64: PNG }, a.key)).json<{ imageUrl: string }>();
     return { ...a, ...mine, image: new URL(image.imageUrl).pathname.replace("/i/", "") };
   }

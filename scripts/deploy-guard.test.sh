@@ -29,7 +29,7 @@ BS=$(printf '%b' '\0134') # one backslash, for the escape fixtures
 GATE="        if: steps.fresh.outputs.fresh == 'true'"
 ROLLBACK_IF="        if: failure() && steps.deploy_start.outputs.started == 'true'"
 # Raise or lower this with the cases: it fails a run that silently skips some.
-EXPECTED_CHECKS=575
+EXPECTED_CHECKS=583
 MAX_WORKERS=8
 
 passed=0
@@ -968,6 +968,18 @@ for value in '= "https://speck.page\n"' '= "https://speck.page\r\n"' '= "\nhttps
   set_origin "$CONFIG" VIEW_BASE "$value"
   rejects "both, viewer $value" "$BAD_VIEW"
   rejects "both, API $value" "$BAD_API"
+done
+
+# The app's origin, on both Workers (T-0143): the viewer's must be the API's, and both exactly the production app.
+BAD_APP_VIEW="$VIEW_CONFIG: vars.APP_ORIGIN must be exactly \"https://app.speck.page\""
+BAD_APP_API="$CONFIG: vars.APP_ORIGIN must be exactly \"https://app.speck.page\""
+for value in '= "https://example.org"' '= "https://app.speck.page/"' '= "https://speck.page"' '|= empty'; do
+  fixture
+  set_origin "$VIEW_CONFIG" APP_ORIGIN "$value"
+  rejects "viewer app origin $value" "$BAD_APP_VIEW"
+  fixture
+  set_origin "$CONFIG" APP_ORIGIN "$value"
+  rejects "API app origin $value" "$BAD_APP_API"
 done
 
 # A publish key must never sit under vars: a KEY_ name there would be public in the repository.
