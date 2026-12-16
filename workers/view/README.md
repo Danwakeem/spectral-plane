@@ -17,6 +17,7 @@ The artifact origin (R-0003 §1). Published HTML is untrusted, so it is served b
 | `GET`/`HEAD /s/<linkId>`, known and not revoked | `200 {"seq","slots":{"<key>":{"value","seq","at","by"}}}` as `application/json`; `by` is `agent` or `guest` |
 | `POST /s/<linkId>`, known and not revoked | `200 {"key","seq"}`; see [State](#state-s) for the errors |
 | `/s/<linkId>`, unknown, revoked, taken down, restricted or malformed | `404 Not found`, the same answer as `/a/`, for every method and body |
+| `GET`/`HEAD` exactly `/` | `302` to `APP_ORIGIN` + `/` (`https://app.speck.page/`), the query string dropped, no body, no cookie, the usual header set (`Cache-Control: no-store`). Any other path that is not listed (`//evil.example`, `/a`, `/index.html`) stays a `404`, and `POST /` a `405` (T-0143) |
 | `GET`/`HEAD /robots.txt` | `200`; link-preview bots may fetch `/a/` and `/i/`, everything else is disallowed ([R-0003 §1.4](../../docs/research/R-0003-init003-increment1-design.md)) |
 | `GET`/`HEAD` exactly a vendored SDK file | `200`, from the asset directory, with the [SDK headers](#the-ui-sdk-_sdk) |
 | `GET`/`HEAD` anything else | `404 Not found` |
@@ -247,6 +248,7 @@ See R-0003 §1.5 for N2 and N3. The list is not exhaustive.
 | Name | Kind | Meaning |
 | --- | --- | --- |
 | `API` | service binding | `spectral-api`, entrypoint `ViewResolver`. `spectral-api` must be deployed first. |
+| `APP_ORIGIN` | var | The management app's origin, where `GET /` redirects: `https://app.speck.page`. Configured, never taken from the request. It must equal `spectral-api`'s `APP_ORIGIN`; `scripts/deploy-guard` fails if either differs from that literal. |
 | `ASSETS` | assets binding | `assets/`, with `html_handling: "none"` and `run_worker_first: true`. Read only by `sdkFile`. |
 | `ARTIFACT_ORIGIN` | var | This Worker's public origin, named in the CSP. Configured, never taken from the request: `https://speck.page`, the Custom Domain attached by hand (no `routes` in the config; [`infra/MANUAL.md`](../../infra/MANUAL.md)). It must equal `spectral-api`'s `VIEW_BASE`; `scripts/deploy-guard` and `test/origin.test.mjs` fail if they differ. |
 

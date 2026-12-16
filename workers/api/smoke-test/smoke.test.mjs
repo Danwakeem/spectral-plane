@@ -93,6 +93,8 @@ async function proxy(target, mutate, answer = () => undefined) {
       method: request.method,
       headers: keep(Object.entries(request.headers)),
       body: chunks.length ? Buffer.concat(chunks) : undefined,
+      // A redirect is an answer smoke judges (the viewer's root), not one for the proxy to follow.
+      redirect: "manual",
     });
     // An image is bytes, one per character, so that it passes through unchanged.
     const encoding = /^(image|font)\//.test(upstream.headers.get("content-type") ?? "") ? "latin1" : "utf8";
@@ -167,6 +169,7 @@ describe("scripts/smoke", () => {
       "smoke: ok: favicon: /favicon.svg and /favicon.ico: 200, the planet, header set, cacheable",
       "smoke: ok: take-down: the screenshot address: 404 as an unknown link, header set",
       "smoke: ok: robots.txt: preview bots may fetch /a/ and /i/, others nothing",
+      "smoke: ok: viewer root: 302 to the app, no query carried, header set",
       "smoke: ok: sdk file: 200, vendored bytes, _headers set",
       "smoke: ok: look: 7 files: 200, the repository's bytes, _sdk headers, media types",
       "smoke: ok: look page: 200, published bytes, header set",
@@ -396,6 +399,9 @@ describe("scripts/smoke", () => {
     ["a favicon.ico that is not an icon", (r, q) => q.url === "/favicon.ico" && (r.body = "<svg "), "favicon: ico: the body is not an icon of two images"],
     ["a favicon that is not the planet's file type", (r, q) => q.url === "/favicon.svg" && (r.body = "<html>"), "favicon: svg: the body is not an SVG"],
     ["everyone allowed in robots.txt", (r, q) => q.url === "/robots.txt" && (r.body = r.body.replace("User-agent: *\nDisallow: /", "User-agent: *\nDisallow:")), "robots.txt: body differs from the expected rules"],
+    ["a root that redirects elsewhere", (r, q) => q.url === "/" && (r.headers.location = "https://evil.example/"), "viewer root: header location is missing or differs"],
+    ["a root that carries the query", (r, q) => q.url === "/?x=1" && (r.headers.location = "https://app.speck.page/?x=1"), "viewer root with a query: header location is missing or differs"],
+    ["a root that does not redirect", (r, q) => q.url === "/" && Object.assign(r, { status: 200 }), "viewer root: status 200, want 302"],
     ["changed SDK bytes", (r, q) => q.url.startsWith("/_sdk/@ui-sdk/") && (r.body += " "), "sdk file: body differs from the vendored file"],
     ["a changed look", (r, q) => q.url === "/_sdk/@speck/look@0.1.0/look.css" && (r.body += " "), "look look.css: body differs from the repository's file"],
     ["a changed look 0.2.0", (r, q) => q.url === "/_sdk/@speck/look@0.2.0/look.css" && (r.body += " "), "look 0.2.0 look.css: body differs from the repository's file"],

@@ -725,14 +725,19 @@ check_sdk_only_sources() {
 # parsed value: a shell variable would drop a trailing newline. scripts/smoke
 # holds the same literal; deploy-guard.test.sh fails if the two differ.
 PRODUCTION_ORIGIN=https://speck.page
-# check_origin CONFIG VAR
+# The app's origin (T-0143): the viewer sends a visitor of its bare root there, so its APP_ORIGIN must be the API's own.
+PRODUCTION_APP_ORIGIN=https://app.speck.page
+# check_origin CONFIG VAR [WANT]
 check_origin() {
-  jq -es --arg var "$2" --arg want "$PRODUCTION_ORIGIN" 'length == 1 and .[0].vars[$var] == $want' "$1" >/dev/null 2>&1 ||
-    fail "$1" "vars.$2 must be exactly \"$PRODUCTION_ORIGIN\""
+  local want=${3:-$PRODUCTION_ORIGIN}
+  jq -es --arg var "$2" --arg want "$want" 'length == 1 and .[0].vars[$var] == $want' "$1" >/dev/null 2>&1 ||
+    fail "$1" "vars.$2 must be exactly \"$want\""
 }
 check_artifact_origin() {
   check_origin workers/api/wrangler.jsonc VIEW_BASE
   check_origin "$VIEW_CONFIG" ARTIFACT_ORIGIN
+  check_origin workers/api/wrangler.jsonc APP_ORIGIN "$PRODUCTION_APP_ORIGIN"
+  check_origin "$VIEW_CONFIG" APP_ORIGIN "$PRODUCTION_APP_ORIGIN"
 }
 
 # The API Worker fetches pictures from addresses agents give (T-0088): `global_fetch_strictly_public` makes its fetch

@@ -154,7 +154,7 @@ export async function startWorkers({
           name: "spectral-view",
           script: await bundle("view", entries.view),
           unsafeDirectSockets: [{ port: viewPort }],
-          bindings: { ARTIFACT_ORIGIN: artifactOrigin },
+          bindings: { ARTIFACT_ORIGIN: artifactOrigin, APP_ORIGIN: viewVars.APP_ORIGIN },
           assets: {
             directory: `${ROOT}workers/view/${assets.directory}`,
             binding: assets.binding,

@@ -47,7 +47,10 @@ export default defineConfig({
       // Runs scripts/smoke against the bundled Worker served by Miniflare.
       // Most of its tests run concurrently, so
       // each may take much longer than alone. Tests that measure time, or have a short stale budget, run alone.
-      { test: { name: "smoke", environment: "node", include: ["workers/*/smoke-test/**/*.test.mjs"], testTimeout: 30_000, hookTimeout: 120_000 } },
+      // The limit is a budget for a script that runs from its start in every case and grows with every step added to it:
+      // the full pass took 23 s of the former 30 s on a normal CI runner, and ran out on a slower one (pull request #194).
+      // A hang is still caught long before this: scripts/smoke caps every request at 20 s and every gate at its stale budget.
+      { test: { name: "smoke", environment: "node", include: ["workers/*/smoke-test/**/*.test.mjs"], testTimeout: 90_000, hookTimeout: 120_000 } },
       // spectral-view and spectral-api together, joined by the real service binding.
       // Its tests start real Workers, some several times over, and CI runs the script suites beside them:
       // one that takes 2 seconds alone passed the default 5 on a busy runner (main, 2026-12-11).

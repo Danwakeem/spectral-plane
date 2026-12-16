@@ -26,6 +26,8 @@ export interface Env {
   };
   /** This Worker's public origin, named in the CSP. Never taken from the request. */
   ARTIFACT_ORIGIN: string;
+  /** The management app's origin, where the bare root sends a visitor (T-0143). Configured; never taken from the request. */
+  APP_ORIGIN: string;
   /** The vendored UI SDK and its _headers (assets/). Reached only through sdkFile. */
   ASSETS: { fetch(request: Request): Promise<Response> };
 }
@@ -184,6 +186,8 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return text("Method not allowed\n", 405, { Allow: "GET, HEAD" });
   }
+  // The bare root has no page of its own: it sends a visitor to the app. Only exactly "/", to the configured origin, no query carried.
+  if (pathname === "/") return new Response(null, { status: 302, headers: { Location: env.APP_ORIGIN + "/" } });
   if (pathname === "/robots.txt") return text(ROBOTS_TXT, 200);
   const icon = favicon(pathname);
   if (icon) return icon;
