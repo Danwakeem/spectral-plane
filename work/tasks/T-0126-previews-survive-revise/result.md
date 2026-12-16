@@ -31,3 +31,7 @@ So after the deploy the figure is "reported" if the header exists, otherwise "me
 - The real Browser Run: whether `X-Browser-Ms-Used` arrives on the binding's answer, the real time a call takes, and the JPEG size. Nothing here called it.
 - That D1's `strftime('now')` and the stored `created_at` (JS ISO strings) compare as intended in production: they have the same format, and the tests use D1 in workerd, but production was not checked.
 - The 24-hour limit uses D1's clock, not the Worker's.
+
+## Founder proof
+
+2026-12-16, the founder, after the deploy: "I see the preview when sharing in iMessage". Production after the deploy: three calls recorded 3,455 ms, 2,443 ms and 3,610 ms (reported or measured, not the assumed 15,000).

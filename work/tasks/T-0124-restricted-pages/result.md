@@ -46,3 +46,7 @@ From this deploy, **the founder's own new pages are restricted**, and a page tha
 3. Open the same address in a private window: you are sent to sign in, and after signing in you land on that page.
 4. In the app, press "Make public...", confirm, and open the link (speck.page/a/...): it serves. Press "Make private...": the link answers "Not found" again.
 5. Account, New pages: choose "Anyone with the link" and have an agent publish another page: it gets a speck.page link as before. Choose "Only people with access" to go back.
+
+## Founder proof
+
+2026-12-16, the founder, after the deploy: "Restricted pages look good".
