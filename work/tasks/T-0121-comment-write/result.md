@@ -47,3 +47,7 @@ No publish key is in any answer of the new routes (the answers are the capabilit
 1. On the phone, open a page's comments from its card, tap Comment, tap a part of the page, type a note and Save: the Sheet closes and bubble #1 is on the page. Then Comment, "Whole page", a note, Save. Press a bubble (it switches to Comments), then Show on page (it switches back and lights the part).
 2. Tick "Copy a request for my agent" on a Save, or press "Copy request" on a thread, then paste it into Claude (a chat with the Spectral Plane tools) and see it act on that one thread only and reply on it.
 3. Note anything that looks wrong in Safari: it is untried. Also note that the page disappears while you type a note (the focus guard); say if that is too much.
+
+## Founder proof
+
+2026-12-16, the founder on production, after the deploy of #167: "Comments work".
