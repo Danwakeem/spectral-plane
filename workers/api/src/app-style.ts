@@ -22,7 +22,7 @@ body:has(.sk-shell) { margin: 0; padding: 0; background: var(--background); over
 .sk-burger { width: 2.5rem; height: 2.5rem; margin-left: -0.5rem; border: 0.75rem solid transparent; border-radius: 1.25rem; background-clip: padding-box; }
 .sk-brand { display: flex; align-items: center; gap: 0.625rem; margin: 0 auto; }
 .sk-brand svg { display: block; height: 1.5rem; width: auto; image-rendering: pixelated; }
-.sk-name { min-width: 7.75rem; font: 600 1.125rem/1 "Pixelify Sans", system-ui, sans-serif; letter-spacing: -0.025em; }
+.sk-name { flex: none; width: 7.8rem; white-space: nowrap; font: 600 1.125rem/1 "Pixelify Sans", system-ui, sans-serif; letter-spacing: -0.025em; }
 .sk-nav { display: none; align-items: center; gap: 0.25rem; }
 .sk-link { width: 4.125rem; height: 2rem; }
 .sk-link + .sk-link { width: 4.625rem; }

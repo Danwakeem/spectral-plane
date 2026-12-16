@@ -62,7 +62,7 @@ Use `html(title, body, status, cookies, head, layout)` (it links the app's icon,
 - **The style sheet.** `/app.css` stays for the server-rendered pages and was trimmed to what they and the comments interface use (tokens, buttons, alerts, the top bar, `.list`, `pre`, `.note`, the icon and mark classes); the React screens do not load it.
 
 - **Policy.** `style-src 'self' 'nonce-<fresh>'` for the shell: the nonce admits Radix's scroll-lock `<style>` and nothing else. No `style=` attribute, no `unsafe-inline`, no `data:` URL (`assetsInlineLimit: 0`), fonts self-hosted (`font-src 'self'`).
-- **Type.** Titles in OpenMono (SIL OFL 1.1, from the `sst/opencode` repository; licence file beside the fonts), the brand in Pixelify Sans, body in Geist Variable.
+- **Type.** Titles in OpenMono (SIL OFL 1.1, from the `sst/opencode` repository; licence file beside the fonts), the brand in Pixelify Sans, body in Geist Variable. The brand's words have a fixed width (7.8rem, no wrapping, overflow allowed; the skeleton's `.sk-name` the same), so the nav links stay where they are whichever font is drawing them while Pixelify Sans loads (T-0144).
 - **Appearance.** Mode (System, Light, Dark) and Theme (Normal, Arcade) are kept in `localStorage` (`spectral-mode`, `spectral-theme`), read through `useSyncExternalStore`; `<html>` carries `dark` and `data-theme`. System follows the device. Storage that refuses is tolerated.
 - **Contrast.** Text is at least 4.5:1 in every mode and theme, measured in Chromium (listed in `work/tasks/T-0107-app-shell-pages/result.md`). Buttons are at least 40 px tall on a phone.
 - **Code.** No `useEffect` and no timers (FDN-027); components come from `npx shadcn add`, with only the `cn` import path changed.
