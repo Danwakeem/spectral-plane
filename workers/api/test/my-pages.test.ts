@@ -465,7 +465,7 @@ describe("what an agent wrote cannot inject markup or forge a link", () => {
     expect(response.headers.get("content-security-policy")).toBe(JSON_POLICY);
     // The one address a card is given is the viewer's, built by the core; nothing a title holds becomes another.
     for (const p of listed.pages) expect(p.openUrl).toMatch(/^https:\/\/speck\.page\/a\/[0-9a-z]{26}$/);
-    expect(Object.keys(listed.pages[0]).sort()).toEqual(["createdAt", "folderId", "id", "openComments", "openUrl", "putBackId", "state", "title", "updatedAt", "version", "visibility"]);
+    expect(Object.keys(listed.pages[0]).sort()).toEqual(["createdAt", "folderId", "id", "openComments", "openUrl", "pinnedAt", "putBackId", "state", "title", "updatedAt", "version", "visibility"]);
     // The shell is the same for everyone and holds no title, no link and no token.
     const shell = await (await app("/pages", { token: a.token })).text();
     for (const title of evil) expect(shell).not.toContain(title);

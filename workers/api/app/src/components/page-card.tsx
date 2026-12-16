@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useDraggable } from "@dnd-kit/core";
-import { ArchiveIcon, ArchiveRestoreIcon, FolderIcon, GlobeIcon, ImageOffIcon, LockIcon, MessageSquareIcon, MoreHorizontalIcon } from "lucide-react";
+import { ArchiveIcon, ArchiveRestoreIcon, FolderIcon, GlobeIcon, ImageOffIcon, LockIcon, MessageSquareIcon, MoreHorizontalIcon, PinIcon, PinOffIcon } from "lucide-react";
 import { Link } from "react-router";
 import { DragHandle, Tick } from "@/components/drag-handle";
 import { Badge } from "@/components/ui/badge";
@@ -43,6 +43,8 @@ export function PageCard({
   onArchive,
   onRestore,
   onSwitch,
+  onPin,
+  pinnedSection = false,
 }: {
   page: PageData;
   busy: boolean;
@@ -55,8 +57,13 @@ export function PageCard({
   onRestore: (page: PageData) => void;
   /** Asks to make the page public, or private. */
   onSwitch: (page: PageData) => void;
+  /** Pins the page (`pinned` true) or unpins it. */
+  onPin: (page: PageData, pinned: boolean) => void;
+  /** The card is the one in the Pinned section, not the one in its usual place: the same page, so ticking it ticks both. */
+  pinnedSection?: boolean;
 }) {
-  const drag = useDraggable({ id: `page:${page.id}`, data: { label: `the page ${page.title}` } });
+  // The two cards of one page are two draggables; the screen reads the page from the id past the prefix.
+  const drag = useDraggable({ id: `${pinnedSection ? "pinned:" : ""}page:${page.id}`, data: { label: `the page ${page.title}` } });
   const archived = page.state !== "published";
   const restricted = page.visibility === "restricted";
   // A restricted page has no public address: Open goes to its view in the app (R-0020 §3.1), in this tab.
@@ -69,7 +76,7 @@ export function PageCard({
     <Card
       ref={drag.setNodeRef}
       {...drag.listeners}
-      data-page-card={page.id}
+      {...(pinnedSection ? { "data-pinned-card": page.id } : { "data-page-card": page.id })}
       className={cn("page-card relative min-w-0 gap-0 overflow-hidden p-0 focus-within:ring-2 focus-within:ring-ring hover:shadow-md", archived && "opacity-80", drag.isDragging && "opacity-40", selected && "ring-2 ring-primary")}
     >
       <div className={cn("relative aspect-[1200/630] w-full overflow-hidden border-b bg-muted", archived && "grayscale")}>
@@ -133,10 +140,12 @@ export function PageCard({
             </p>
           )}
         </div>
+        <PinButton page={page} onPin={onPin} />
         <ActionsMenu
           page={page}
           busy={busy}
           onMove={onMove}
+          onPin={onPin}
           onSwitch={onSwitch}
           action={
             page.state === "published"
@@ -158,7 +167,29 @@ interface Action {
   run: (page: PageData) => void;
 }
 
-function ActionsMenu({ page, action, busy, onMove, onSwitch }: { page: PageData; action: Action | null; busy: boolean; onMove: (page: PageData) => void; onSwitch: (page: PageData) => void }) {
+/**
+ * The pin on a card: a toggle button that says what it does in its name and whether the page is pinned in its pressed state. It shows on hover and
+ * focus where there is a hover, always on touch, and always while the page is pinned (the pin mark; `.pin-button` in app.css).
+ */
+function PinButton({ page, onPin }: { page: PageData; onPin: (page: PageData, pinned: boolean) => void }) {
+  const pinned = page.pinnedAt !== null;
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      aria-pressed={pinned}
+      aria-label={`${pinned ? "Unpin" : "Pin"} ${page.title}`}
+      title={pinned ? "Unpin" : "Pin"}
+      onClick={() => onPin(page, !pinned)}
+      className={cn("pin-button relative z-10 -mt-1 size-10 shrink-0 cursor-pointer md:size-8", pinned ? "text-primary" : "text-muted-foreground")}
+    >
+      <PinIcon className={cn(pinned && "fill-primary/30")} />
+    </Button>
+  );
+}
+
+function ActionsMenu({ page, action, busy, onMove, onSwitch, onPin }: { page: PageData; action: Action | null; busy: boolean; onMove: (page: PageData) => void; onSwitch: (page: PageData) => void; onPin: (page: PageData, pinned: boolean) => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -172,6 +203,10 @@ function ActionsMenu({ page, action, busy, onMove, onSwitch }: { page: PageData;
             <MessageSquareIcon />
             Comments
           </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => onPin(page, page.pinnedAt === null)}>
+          {page.pinnedAt === null ? <PinIcon /> : <PinOffIcon />}
+          {page.pinnedAt === null ? "Pin" : "Unpin"}
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => onMove(page)}>
           <FolderIcon />

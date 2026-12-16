@@ -2355,6 +2355,8 @@ export interface MyPage {
   openComments: number;
   /** The folder the page sits in (T-0118), or null at the top level. */
   folderId: string | null;
+  /** When the person pinned the page (T-0130), or null. A pin is the person's own: it is not a fact of the page. */
+  pinnedAt: string | null;
   /** Public pages serve at their link; restricted ones only in the app and the chat view (R-0020). */
   visibility: "public" | "restricted";
 }
@@ -2562,6 +2564,7 @@ function myPageOf(row: MyListedPage, viewBase: URL): MyPage {
     takenDownByFounder: row.takedown?.byFounder === true,
     openComments: row.openComments,
     folderId: row.folderId,
+    pinnedAt: row.pinnedAt,
     visibility: restricted ? "restricted" : "public",
   };
 }
@@ -2624,6 +2627,24 @@ export async function setMyPageVisibility(input: unknown, ctx: PersonContext): P
   });
   return done ? { ok: true, value: { artifactId, visibility } } : noSuchArtifact();
 }
+
+/**
+ * Pins one of the person's own pages (T-0130), or unpins it. Session and form token only: no key, tool or `/v1` call pins. A page that is not in the person's
+ * Pages list (another person's, an unknown id) is the one "not found". Pinning a page already pinned changes nothing, so its place in the order stays.
+ */
+async function setMyPin(input: unknown, ctx: PersonContext, pinned: boolean): Promise<Result<{ artifactId: string; pinned: boolean }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const artifactId = field(input, "artifactId");
+  if (typeof artifactId !== "string" || !ARTIFACT_ID.test(artifactId)) return noSuchArtifact();
+  const owner = person.value.principal.account!;
+  const owned = await ctx.store.ownedPages(owner, person.value.principal.house === true, [artifactId]);
+  if (owned.length !== 1) return noSuchArtifact();
+  await ctx.store.setPin(owner, artifactId, pinned ? ctx.now.toISOString() : null);
+  return { ok: true, value: { artifactId, pinned } };
+}
+export const pinMyPage = (input: unknown, ctx: PersonContext) => setMyPin(input, ctx, true);
+export const unpinMyPage = (input: unknown, ctx: PersonContext) => setMyPin(input, ctx, false);
 
 /** What the person's new pages start as: "restricted" unless they chose "public" (R-0020 §7.1). */
 export async function readMyNewPages(input: unknown, ctx: PersonContext): Promise<Result<{ newPages: "public" | "restricted" }>> {

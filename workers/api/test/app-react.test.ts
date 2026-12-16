@@ -248,9 +248,10 @@ describe("GET /_api/session and /_api/pages", () => {
       putBackId: null,
       openComments: 0,
       folderId: null,
+      pinnedAt: null,
       visibility: "public",
     });
-    expect(Object.keys(t.body.pages[0]).sort()).toEqual(["createdAt", "folderId", "id", "openComments", "openUrl", "putBackId", "state", "title", "updatedAt", "version", "visibility"]);
+    expect(Object.keys(t.body.pages[0]).sort()).toEqual(["createdAt", "folderId", "id", "openComments", "openUrl", "pinnedAt", "putBackId", "state", "title", "updatedAt", "version", "visibility"]);
     expect(first.artifactId).toBe(t.body.pages[1].id);
     const text = JSON.stringify(t.body);
     for (const secret of [a.key, b.key, a.token, a.csrf, "test-publish-key", "e2e-publish-key", FOUNDER]) expect(text).not.toContain(secret);

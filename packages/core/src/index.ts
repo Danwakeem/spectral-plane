@@ -30,6 +30,8 @@ export {
   PROVIDER_LABELS,
   otherAccountWords,
   listMyPages,
+  pinMyPage,
+  unpinMyPage,
   readMyPage,
   setMyPageVisibility,
   readMyNewPages,

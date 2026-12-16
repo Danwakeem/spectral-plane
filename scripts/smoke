@@ -1717,6 +1717,19 @@ want "app react: a key is no folder session" 403
 json_headers_are "app react: a key is no folder session"
 echo "smoke: ok: app react: the folder routes refuse a person with no session, a stranger's Origin and a key, in fixed JSON"
 
+# Pins (T-0130): the app's own, one write. With no session it refuses in fixed JSON, a stranger's Origin is refused, and a key is no session.
+app_request "app react: /_api/pages/pin without a session" /_api/pages/pin -X POST -H "Origin: $app_origin" -H 'Content-Type: application/json' --data '{}'
+want "app react: /_api/pages/pin without a session" 401
+json_headers_are "app react: /_api/pages/pin without a session"
+check "app react: /_api/pages/pin without a session: one fixed error and nothing else" '. == {"error": {"code": "unauthorized"}}'
+app_request "app react: /_api/pages/pin from elsewhere" /_api/pages/pin -X POST -H 'Origin: https://elsewhere.invalid' -H 'Content-Type: application/json' --data '{}'
+want "app react: /_api/pages/pin from elsewhere" 403
+json_headers_are "app react: /_api/pages/pin from elsewhere"
+app_request "app react: a key is no pin session" /_api/pages/pin -X POST -H "Origin: $app_origin" -H 'Content-Type: application/json' -H 'Authorization: Bearer x:y:z' --data '{}'
+want "app react: a key is no pin session" 403
+json_headers_are "app react: a key is no pin session"
+echo "smoke: ok: app react: the pin route refuses a person with no session, a stranger's Origin and a key, in fixed JSON"
+
 # The built files: the one the shell loads is read from the build's manifest, as the Worker reads it.
 manifest=${SMOKE_LOCAL_APP_MANIFEST:-$(dirname "$0")/../workers/api/app-dist/.vite/manifest.json}
 entry_file=$(jq -er '.["index.html"].file' "$manifest" 2>/dev/null) || die "app react: no build manifest at $manifest (the app is built before the smoke)"
