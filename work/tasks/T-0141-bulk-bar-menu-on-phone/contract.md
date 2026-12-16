@@ -1,7 +1,7 @@
 ---
 id: T-0141
 title: Bulk bar on a phone: one Actions menu instead of three rows of buttons
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
