@@ -40,7 +40,7 @@ export interface PageCommentsLib {
   /** The one message that asks an agent to act on one comment (it quotes the title, the part and the note between « and »). */
   askText(title: string, artifactId: string, number: number, threadId: string, leftOn: number, current: number, part: string, note: string): string;
   /** The frame document's part before the page: the base, the policy as a <meta>, the referrer, the frame script, and the looks the page links. */
-  compose(html: string, policy: string, doc: { getElementsByTagName(name: string): Iterable<Element> }, base: string, looks: Record<string, string>): string;
+  compose(html: string, policy: string, doc: { getElementsByTagName(name: string): Iterable<Element> }, base: string, looks: Record<string, string>, extra?: string): string;
   [other: string]: any;
 }
 export function pageCommentsLib(): PageCommentsLib;

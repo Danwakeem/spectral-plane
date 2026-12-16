@@ -50,6 +50,8 @@ export {
   MAX_ALLOWED_AGENTS,
   AGENT_NAME_MAX,
   takeDownMyPage,
+  readMyPageState,
+  writeMyPageState,
   previewMyPage,
   listMyComments,
   addMyComment,

@@ -239,10 +239,9 @@ function draw(cards,at,done){
  if(openId){var again=document.getElementById(openId);if(again&&!again.matches(':popover-open')){try{again.showPopover()}catch(e){}}}
  stamp(at)}
 function ack(){note.classList.remove('ack');void note.offsetWidth;note.classList.add('ack')}
-// Inside the app's page view the page is framed under /_frame/ with no network, so there is no state to load: only the public address (under /a/) has it.
+// On the public address (under /a/) the page's own link is what the prompt shows; inside the app's page view the same fetch below is answered by the app (T-0157).
 var pub=location.pathname.indexOf('/a/')===0;
 function check(manual){
- if(!pub){note.className='upd';note.textContent='Open the public link to see live cards';return}
  if(busy||(!manual&&document.visibilityState!=='visible'))return;busy=true;var my=gen;
  if(manual){btn.disabled=true;btn.classList.add('spin')}
  fetch(new URL('/s/'+location.pathname.split('/').pop(),location.href),{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(j){

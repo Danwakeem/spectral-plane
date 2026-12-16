@@ -2820,6 +2820,53 @@ export async function setMyNewPages(input: unknown, ctx: PersonContext): Promise
   return { ok: true, value: { newPages: value } };
 }
 
+/**
+ * The person's own live page whose state a request is about (T-0157), or the one "not found": no such page, another person's, and a page that is
+ * archived or removed are the same answer. Any visibility. The session's token (and, for a change, the form token) is the only authority: no key.
+ */
+async function myStatePage(input: unknown, ctx: PersonContext, needCsrf: boolean): Promise<Result<{ principal: AgentPrincipal; artifactId: string }>> {
+  const person = await personOf(input, ctx, needCsrf);
+  if (!person.ok) return person;
+  const artifactId = field(input, "artifactId");
+  const principal = person.value.principal;
+  const state = typeof artifactId === "string" && ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId) : null;
+  if (typeof artifactId !== "string" || !state || !state.live || !mayActOn(principal, state.createdBy, state.owner)) return noSuchArtifact();
+  return { ok: true, value: { principal, artifactId } };
+}
+
+/**
+ * The saved data of one of the person's own pages, in the shape the viewer's /s/ gives a guest (T-0157), for the app's page view. Any visibility, live pages only.
+ * Every slot is "agent"'s: the owner's own writes are not a guest's. `visitorsCanChange` is what the page's owner set, as /s/ would say it.
+ */
+export async function readMyPageState(input: unknown, ctx: PersonContext): Promise<Result<GuestState>> {
+  const page = await myStatePage(input, ctx, false);
+  if (!page.ok) return page;
+  const read = await readState({ artifactId: page.value.artifactId }, { principal: page.value.principal, store: ctx.store });
+  if (!read.ok) return read;
+  const [row] = await ctx.store.listMine({ owner: page.value.principal.account!, house: page.value.principal.house === true, words: [], before: null, limit: 1, only: page.value.artifactId });
+  return {
+    ok: true,
+    value: {
+      seq: read.value.seq,
+      visitorsCanChange: row ? myPageOf(row, ctx.viewBase).visitorsCanChange : false,
+      slots: Object.fromEntries(read.value.slots.map((s) => [s.key, { value: s.value, seq: s.seq, at: s.at, by: "agent" as const }])),
+    },
+  };
+}
+
+/**
+ * Changes one slot of the saved data of one of the person's own pages (T-0157): `setState`, as this person, with its slot rules, sizes and `baseSeq` answers
+ * (a new slot has `baseSeq` 0, `value: null` removes). The change is recorded as `user:<account>`, a value the stored `by` text already takes. Session and form token only.
+ */
+export async function writeMyPageState(input: unknown, ctx: PersonContext): Promise<Result<GuestStateSet>> {
+  const page = await myStatePage(input, ctx, true);
+  if (!page.ok) return page;
+  const asked: Record<string, unknown> = { artifactId: page.value.artifactId, key: field(input, "key"), baseSeq: field(input, "baseSeq") };
+  if (typeof input === "object" && input !== null && Object.hasOwn(input, "value")) asked.value = (input as { value: unknown }).value;
+  const done = await setState(asked, { principal: page.value.principal, store: ctx.store, now: ctx.now });
+  return done.ok ? { ok: true, value: { key: done.value.key, seq: done.value.seq } } : done;
+}
+
 /** Takes down one of the person's own pages: the existing take-down, as this person. Another's page is not found. */
 export async function takeDownMyPage(input: unknown, ctx: PersonContext): Promise<Result<TakenDown>> {
   const person = await personOf(input, ctx, true);

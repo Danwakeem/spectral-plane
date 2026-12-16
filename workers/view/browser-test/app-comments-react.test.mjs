@@ -406,7 +406,8 @@ describe("a hostile page in the view", () => {
     expect(r.fetchApi).toMatch(/^failed /);
     expect(r.postApi).toMatch(/^failed /);
     expect(r.fetchEvil).toMatch(/^failed /);
-    expect(r.fetchState).toMatch(/^failed /);
+    // T-0157: the one address a page may fetch is a state address, answered by the app with this page's own data whatever id and host it names.
+    expect(r.fetchState).toBe("status 200");
     // Every other row: nothing left the frame, the top page is where it was, no window opened.
     await see(page.getByText("a thread on the hostile page"));
     expect(page.url()).toBe(`${stack.app}/pages/${made.artifactId}`);

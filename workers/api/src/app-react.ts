@@ -43,6 +43,8 @@ import {
   setMatching,
   setPictureFromProvider,
   takeDownMyPage,
+  readMyPageState,
+  writeMyPageState,
   type MyPage,
   type Result,
   type Session,
@@ -56,6 +58,7 @@ import { FAVICON_ICO, FAVICON_SVG, ICON_LINKS } from "./favicon";
 import { agentGrants } from "./oauth";
 import { pageCommentsLib } from "./page-comments-lib.js";
 import { providers } from "./providers";
+import { STATE_SHIM } from "./state-shim";
 import { isUnambiguousJson } from "./strict-json";
 
 /** The bytes a JSON request may have (the same bound as a form of the app). */
@@ -64,6 +67,8 @@ const MAX_JSON_BYTES = 2048;
 const MAX_MOVE_BYTES = 8192;
 /** A note may be 16,000 bytes and an anchor 2,048 (COMMENT_LIMITS), plus the keys and the form token: 20,480 for the one comment route (T-0121). */
 const MAX_COMMENT_BYTES = 20_480;
+/** A page's data write (T-0157): a key, a change number and the value written out as JSON text (at most 2,048 bytes, which may double when escaped), plus the form token. */
+const MAX_STATE_WRITE_BYTES = 8192;
 
 /**
  * The policy of the shell, and only of the shell. `nonce` is fresh for every answer and admits `<style>` elements, never script.
@@ -108,6 +113,13 @@ function errorAnswer(error: { code: string; message?: string }, words = false): 
     default:
       return refusal("invalid_request", 400, said);
   }
+}
+
+/** The statuses /s/ gives its refusals (the viewer's STATE_STATUS), with the core's own words. */
+const STATE_STATUS: Record<string, number> = { invalid_request: 400, not_found: 404, conflict: 409, too_large: 413 };
+function stateError(error: { code: string; message?: string }): Response {
+  if (error.code === "unauthorized" || error.code === "refused") return refusal("refused", 403);
+  return refusal(error.code, STATE_STATUS[error.code] ?? 400, error.message);
 }
 
 const entry = () => manifest["index.html"];
@@ -219,6 +231,7 @@ const KNOWN = new Set([
   "POST /_api/pages/put-back",
   "POST /_api/pages/comments",
   "POST /_api/pages/comments/resolve",
+  "POST /_api/pages/state",
   "POST /_api/pages/visibility",
   "POST /_api/pages/pin",
   "GET /_api/templates",
@@ -271,7 +284,7 @@ async function pictureRoute(request: Request, env: Env, artifactId: string, sess
 }
 
 /** The reads of the commenting view (R-0019 §5): one page of the person's own, by its id, and its preview and comments. The page itself (`readMyPage`) is what the view's loader reads (R-0020 §3.1). */
-const PAGE_READ = /^GET \/_api\/pages\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/(preview|comments))?$/;
+const PAGE_READ = /^GET \/_api\/pages\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/(preview|comments|state))?$/;
 
 /** The frame address of a page (R-0019 §4.2, T-0119). */
 const FRAME_ROUTE = /^\/_frame\/pages\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
@@ -280,7 +293,7 @@ let library: ReturnType<typeof pageCommentsLib> | undefined;
 /** What the frame address says before the page: the shared library's own `compose`, with no look inlined (the page loads it from the viewer's /_sdk/ through our <base>, which the policy allows). */
 const composed = (html: string, policy: string, base: string): string => {
   library ??= pageCommentsLib();
-  return library.compose(html, policy, { getElementsByTagName: () => [] }, base, {});
+  return library.compose(html, policy, { getElementsByTagName: () => [] }, base, {}, STATE_SHIM);
 };
 
 /**
@@ -313,7 +326,7 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
   const post = request.method === "POST";
   let body: Record<string, unknown> = {};
   if (post) {
-    const parsed = await jsonBody(request, env, route === "POST /_api/folders/move" ? MAX_MOVE_BYTES : route === "POST /_api/pages/comments" ? MAX_COMMENT_BYTES : MAX_JSON_BYTES);
+    const parsed = await jsonBody(request, env, route === "POST /_api/folders/move" ? MAX_MOVE_BYTES : route === "POST /_api/pages/comments" ? MAX_COMMENT_BYTES : route === "POST /_api/pages/state" ? MAX_STATE_WRITE_BYTES : MAX_JSON_BYTES);
     if (parsed === null) return refusal("refused", 403);
     body = parsed;
   }
@@ -330,6 +343,10 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
     if (read[2] === "preview") {
       const found = await previewMyPage(input, context);
       return found.ok ? jsonAnswer({ artifactId: found.value.artifactId, title: found.value.title, version: found.value.version, html: found.value.html }) : errorAnswer(found.error);
+    }
+    if (read[2] === "state") {
+      const found = await readMyPageState(input, context);
+      return found.ok ? jsonAnswer(found.value) : stateError(found.error);
     }
     const listed = await listMyComments(input, context);
     return listed.ok ? jsonAnswer(listed.value) : errorAnswer(listed.error);
@@ -412,6 +429,18 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
     case "POST /_api/pages/comments/resolve": {
       const done = await setMyCommentResolved({ token, csrf, artifactId: body.artifactId, threadId: body.threadId, resolved: body.resolved }, context);
       return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
+    }
+    // The saved data of the page the app is showing (T-0157): the person's own session and form token, never a key. The answers are the shapes and statuses /s/ gives.
+    case "POST /_api/pages/state": {
+      let value: unknown;
+      try {
+        value = typeof body.valueJson === "string" ? JSON.parse(body.valueJson) : undefined;
+      } catch {
+        return refusal("invalid_request", 400, "value must be a JSON value");
+      }
+      if (value === undefined) return refusal("invalid_request", 400, "value is required: any JSON value, or null to remove the slot");
+      const done = await writeMyPageState({ token, csrf, artifactId: body.artifactId, key: body.key, baseSeq: body.baseSeq, value }, context);
+      return done.ok ? jsonAnswer(done.value) : stateError(done.error);
     }
     // Folders (T-0118): the app's own. Each answer's words are the core's, fixed, and never carry the request's text.
     case "GET /_api/folders": {
