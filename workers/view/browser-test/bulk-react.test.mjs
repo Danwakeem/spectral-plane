@@ -1,3 +1,4 @@
+// T-0141: at phone width the bar is one row with one Actions menu holding every action.
 // T-0135: bulk actions on the Pages screen, in Chromium against both Workers under local npm run dev (the sign-in stand-in is as in folders-react.test.mjs). A person ticks pages and, with the bar, makes them public (after a
 // confirmation naming them) or private, archives them (after a confirmation), restores them, pins and unpins them; ticked folders are left out; a refused page stays ticked with words; no screen breaks the policy.
 import { mkdir } from "node:fs/promises";
@@ -247,5 +248,62 @@ describe("bulk actions", () => {
     await shot("bulk-partial");
     await page.unroute("**/_api/pages/visibility");
     await noViolations("bulk actions");
+  });
+
+  it("on a phone the bar is one row with one Actions menu that holds every action", async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await goTop();
+    await see(card("Alpha"));
+    await tick("Alpha", "Beta");
+    await text(bar(), "2 selected");
+    // One row: under 70 px tall, nothing sideways, the wide buttons are not shown.
+    expect((await bar().boundingBox()).height).toBeLessThan(70);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    await see(bar().getByRole("button", { name: "Actions for the selected items" }));
+    await see(bar().getByRole("button", { name: "Clear" }));
+    await count(bar().getByRole("button", { name: "Make public…" }), 0);
+    await shot("bulk-phone-bar");
+    const actions = bar().getByRole("button", { name: "Actions for the selected items" });
+    await actions.click();
+    const items = page.getByRole("menuitem");
+    await expect.poll(() => items.allTextContents()).toEqual(["Move to…", "Make public…", "Make private", "Pin", "Unpin", "Archive…"]);
+    await shot("bulk-phone-menu");
+    // Alpha and Beta are private and unpinned: Make private and Unpin would change nothing.
+    for (const [name, off] of [["Make public…", false], ["Make private", true], ["Pin", false], ["Unpin", true], ["Archive…", false]]) {
+      expect(await page.getByRole("menuitem", { name, exact: true }).getAttribute("aria-disabled") === "true", name).toBe(off);
+    }
+    // Layout height, not the animated box (the menu zooms in as it opens).
+    for (const box of await items.all()) expect(await box.evaluate((el) => el.offsetHeight)).toBeGreaterThanOrEqual(40);
+    // Make public through the menu: the same confirmation, then the pages are public.
+    await page.getByRole("menuitem", { name: "Make public…" }).click();
+    const dialog = page.getByRole("alertdialog");
+    await text(dialog, "Make 2 pages public?");
+    await dialog.getByRole("button", { name: "Make public" }).click();
+    await count(bar(), 0);
+    await expect.poll(() => states(["Alpha", "Beta"])).toEqual({ Alpha: "public", Beta: "public" });
+    await expect.poll(() => status(pages.Alpha.viewUrl), { timeout: 8_000 }).toBe(200);
+    // Archive through the menu, with its confirmation.
+    await tick("Alpha", "Beta");
+    await actions.click();
+    await page.getByRole("menuitem", { name: "Archive…" }).click();
+    await text(page.getByRole("alertdialog"), "Archive 2 pages?");
+    await page.getByRole("alertdialog").getByRole("button", { name: "Archive" }).click();
+    await count(bar(), 0);
+    await count(card("Alpha"), 0);
+    await expect.poll(() => status(pages.Alpha.viewUrl), { timeout: 8_000 }).toBe(404);
+    // The Archived tab: Restore instead of the published-only actions.
+    await page.getByRole("tab", { name: /^Archived/ }).click();
+    await see(card("Alpha"));
+    await tick("Alpha", "Beta");
+    expect((await bar().boundingBox()).height).toBeLessThan(70);
+    await actions.click();
+    await expect.poll(() => items.allTextContents()).toEqual(["Move to…", "Pin", "Unpin", "Restore"]);
+    await page.getByRole("menuitem", { name: "Restore" }).click();
+    await count(bar(), 0);
+    await page.getByRole("tab", { name: /^Published/ }).click();
+    await see(card("Alpha"));
+    await expect.poll(() => status(pages.Alpha.viewUrl), { timeout: 8_000 }).toBe(200);
+    await page.setViewportSize({ width: 1280, height: 1200 });
+    await noViolations("bulk actions on a phone");
   });
 });
