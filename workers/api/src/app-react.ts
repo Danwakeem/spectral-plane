@@ -18,6 +18,8 @@ import {
   listMyComments,
   listMyKeys,
   listMyPages,
+  pinMyPage,
+  unpinMyPage,
   listMyWays,
   makeMyFolder,
   moveMyItems,
@@ -200,6 +202,7 @@ const pageOf = (page: MyPage) => ({
   putBackId: page.putBackId,
   openComments: page.openComments,
   folderId: page.folderId,
+  pinnedAt: page.pinnedAt,
   visibility: page.visibility,
 });
 
@@ -213,6 +216,7 @@ const KNOWN = new Set([
   "POST /_api/pages/comments",
   "POST /_api/pages/comments/resolve",
   "POST /_api/pages/visibility",
+  "POST /_api/pages/pin",
   "GET /_api/folders",
   "POST /_api/folders/make",
   "POST /_api/folders/rename",
@@ -364,6 +368,13 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
     // Who can see a page (R-0020 §8.4): the person's own session and form token, never a key. A write behind jsonBody's origin and Sec-Fetch-Site rules like every other.
     case "POST /_api/pages/visibility": {
       const done = await setMyPageVisibility({ token, csrf, artifactId: body.artifactId, visibility: body.visibility }, context);
+      return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
+    }
+    // Pins (T-0130): the person's own, the app's only. One write for both ways; `pinned` must be a boolean. The answers carry the core's own words.
+    case "POST /_api/pages/pin": {
+      if (typeof body.pinned !== "boolean") return refusal("invalid_request", 400, "pinned must be true or false");
+      const input = { token, csrf, artifactId: body.artifactId };
+      const done = body.pinned ? await pinMyPage(input, context) : await unpinMyPage(input, context);
       return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
     }
     // Comments written from the commenting view (T-0121): the person's session, as `takeDownMyPage` is. Only these fields are read from the body: nothing in it can

@@ -153,6 +153,8 @@ export interface MyListedPage {
   openComments: number;
   /** The folder the page sits in (T-0118), or null at the top level. */
   folderId: string | null;
+  /** When the person pinned it (T-0130), or null. */
+  pinnedAt: string | null;
   /** "restricted", or null for public. */
   visibility: "restricted" | null;
 }
@@ -383,6 +385,8 @@ export interface ArtifactStore {
    * `owner` may list (`house`: also the pages of no owner that `e2e` did not make) move; `to` must be the owner's. "exists": two folders would share a name.
    */
   moveItems(move: { owner: string; house: boolean; folderIds: string[]; pageIds: string[]; to: string | null }): Promise<"moved" | "exists" | "cycle">;
+  /** Pins the page for `owner` at `at` (a page already pinned keeps its time), or unpins it (`at` null). The caller has checked the page is the owner's. */
+  setPin(owner: string, artifactId: string, at: string | null): Promise<void>;
   /** The ids among `ids` that are pages `owner` may list (`house` as in `listMine`), taken down or not. */
   ownedPages(owner: string, house: boolean, ids: string[]): Promise<string[]>;
   /**

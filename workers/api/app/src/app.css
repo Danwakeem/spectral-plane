@@ -139,3 +139,12 @@ button:not(:disabled), a[href], summary, label[for],
   -webkit-mask-image: linear-gradient(to bottom, #000, transparent); mask-image: linear-gradient(to bottom, #000, transparent);
 }
 .dark[data-theme="arcade"] .sky::before { opacity: .8; }
+
+/* The pin button of a page card (T-0130): hidden until the card is hovered or focused, on a device that hovers; always there on touch and while the page is pinned. */
+@media (hover: hover) {
+  .pin-button { opacity: 0; transition: opacity .15s; }
+  .page-card:hover .pin-button,
+  .page-card:focus-within .pin-button,
+  .pin-button:focus-visible,
+  .pin-button[aria-pressed="true"] { opacity: 1; }
+}

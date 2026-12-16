@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { startTransition, useState } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -15,7 +15,7 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
-import { ArchiveIcon, BotIcon, ChevronRightIcon, FolderPlusIcon, KeyRoundIcon, SearchIcon, SearchXIcon, XIcon } from "lucide-react";
+import { ArchiveIcon, BotIcon, ChevronRightIcon, FolderPlusIcon, KeyRoundIcon, PinIcon, SearchIcon, SearchXIcon, XIcon } from "lucide-react";
 import { Form, Link, useFetcher, useLoaderData, useRevalidator, useRouteLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { DeleteFolderDialog, MoveDialog, NameDialog, refusedWords } from "@/components/folder-dialogs";
 import { FolderCard } from "@/components/folder-card";
@@ -47,6 +47,7 @@ import {
   moveItems,
   renameFolder,
   restorePage,
+  setPinned,
   setVisibility,
   type Change,
   type FolderData,
@@ -173,6 +174,9 @@ function Empty({ published }: { published: boolean }) {
 /** Where a drop counts: the pointer's own place when there is a pointer, else (a keyboard) where the picked-up card overlaps. */
 const detect: CollisionDetection = (args) => (args.pointerCoordinates ? pointerWithin(args) : rectIntersection(args));
 
+/** The card in the Pinned section is a second draggable of the same page (`pinned:page:<id>`): it moves what the page's own card moves. */
+const draggedKey = (id: string | number) => String(id).replace(/^pinned:/, "");
+
 const MOVE_REFUSED = "Nothing was moved. Please try again.";
 
 type Dialog =
@@ -203,7 +207,7 @@ export function Component() {
 }
 
 function Screen({ data }: { data: Listed }) {
-  const { pages, folders, place, placeMissing, q, refused, landing } = data;
+  const { folders, place, placeMissing, q, refused, landing } = data;
   const session = useRouteLoaderData("root") as SessionData;
   const fetcher = useFetcher<Outcome>();
   const revalidator = useRevalidator();
@@ -213,6 +217,8 @@ function Screen({ data }: { data: Listed }) {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [dragging, setDragging] = useState<string[] | null>(null);
   const [own, setOwn] = useState<{ ok: boolean; text: string } | null>(null);
+  // A pin shows at once: what the person just chose, by page, until the list is read again (then the list has it, and its entry here is dropped).
+  const [chosen, setChosen] = useState<ReadonlyMap<string, string | null>>(new Map());
   const [showing, setShowing] = useState<"fetcher" | "own">("fetcher");
   const busy = fetcher.state !== "idle";
   const send = (fields: Record<string, string>) => {
@@ -224,6 +230,7 @@ function Screen({ data }: { data: Listed }) {
     setShowing("own");
   };
 
+  const pages = data.pages.map((p) => (chosen.has(p.id) ? { ...p, pinnedAt: chosen.get(p.id) ?? null } : p));
   const searching = q !== null && q !== "";
   // Where the person is: a search looks at every folder, otherwise one place, with its folders first.
   const here = searching ? pages : pages.filter((p) => p.folderId === place);
@@ -231,9 +238,11 @@ function Screen({ data }: { data: Listed }) {
   const published = here.filter((p) => p.state === "published");
   const archived = here.filter((p) => p.state !== "published");
   const path = pathTo(folders, place);
+  // The Pinned section: every published page the person pinned, most recently pinned first, on the top level only (not in a folder, not in a search).
+  const pinned = searching || place !== null ? [] : pages.filter((p) => p.state === "published" && p.pinnedAt !== null).sort((x, y) => (y.pinnedAt ?? "").localeCompare(x.pinnedAt ?? "") || x.id.localeCompare(y.id));
 
   // What is ticked, and only what is still on the screen.
-  const onScreen = new Set([...here.map((p) => itemKey("page", p.id)), ...folderCards.map((f) => itemKey("folder", f.id))]);
+  const onScreen = new Set([...here.map((p) => itemKey("page", p.id)), ...pinned.map((p) => itemKey("page", p.id)), ...folderCards.map((f) => itemKey("folder", f.id))]);
   const ticked = [...selected].filter((key) => onScreen.has(key));
   const tick = (key: string, checked: boolean) =>
     setSelected((now) => {
@@ -251,6 +260,29 @@ function Screen({ data }: { data: Listed }) {
     const one = `${first.startsWith("page:") ? "the page" : "the folder"} ${name ?? ""}`.trim();
     return keys.length > 1 ? `${keys.length} items` : one;
   };
+
+  async function pin(page: PageData, pinning: boolean) {
+    const put = (value: string | null | undefined) =>
+      setChosen((now) => {
+        const next = new Map(now);
+        if (value === undefined) next.delete(page.id);
+        else next.set(page.id, value);
+        return next;
+      });
+    put(pinning ? new Date().toISOString() : null);
+    const done = await setPinned(session.csrf, page.id, pinning);
+    if (done.ok) {
+      say(true, pinning ? `Pinned “${page.title}”.` : `Unpinned “${page.title}”.`);
+      await revalidator.revalidate();
+      // Only this page's choice goes: another pin made while the list was being read is not in that list yet, and stays shown until its own read.
+      // In a transition, as the router applies the new list in one: both land in the same render, so the old list never shows without the choice.
+      startTransition(() => put(undefined));
+      return;
+    }
+    // Back to what the list says, and say so.
+    put(undefined);
+    say(false, FAILED[done.code] ?? "Nothing was changed. Please try again.");
+  }
 
   async function move(keys: string[], to: string | null): Promise<Change> {
     if (keys.length > MOVE_MAX) return { ok: false, code: "invalid_request", message: `Move at most ${MOVE_MAX} items at once.` };
@@ -270,12 +302,12 @@ function Screen({ data }: { data: Listed }) {
     useSensor(KeyboardSensor, { coordinateGetter: folderKeyboardCoordinates }),
   );
   const words: Announcements = {
-    onDragStart: ({ active }) => `Picked up ${labelOf(movedBy(String(active.id)))}. Use the arrow keys to choose a folder, the space bar to drop it there, or escape to put it back.`,
-    onDragOver: ({ active, over }) => (over ? `${labelOf(movedBy(String(active.id)))} is over ${String(over.data.current?.label ?? "a folder")}.` : `${labelOf(movedBy(String(active.id)))} is not over a folder.`),
-    onDragEnd: ({ active, over }) => (over ? `Dropped ${labelOf(movedBy(String(active.id)))} on ${String(over.data.current?.label ?? "a folder")}.` : `${labelOf(movedBy(String(active.id)))} was put back where it was.`),
-    onDragCancel: ({ active }) => `Moving ${labelOf(movedBy(String(active.id)))} was cancelled. It is back where it was.`,
+    onDragStart: ({ active }) => `Picked up ${labelOf(movedBy(draggedKey(active.id)))}. Use the arrow keys to choose a folder, the space bar to drop it there, or escape to put it back.`,
+    onDragOver: ({ active, over }) => (over ? `${labelOf(movedBy(draggedKey(active.id)))} is over ${String(over.data.current?.label ?? "a folder")}.` : `${labelOf(movedBy(draggedKey(active.id)))} is not over a folder.`),
+    onDragEnd: ({ active, over }) => (over ? `Dropped ${labelOf(movedBy(draggedKey(active.id)))} on ${String(over.data.current?.label ?? "a folder")}.` : `${labelOf(movedBy(draggedKey(active.id)))} was put back where it was.`),
+    onDragCancel: ({ active }) => `Moving ${labelOf(movedBy(draggedKey(active.id)))} was cancelled. It is back where it was.`,
   };
-  const onDragStart = (event: DragStartEvent) => setDragging(movedBy(String(event.active.id)));
+  const onDragStart = (event: DragStartEvent) => setDragging(movedBy(draggedKey(event.active.id)));
   async function onDragEnd(event: DragEndEvent) {
     const moving = dragging;
     setDragging(null);
@@ -306,6 +338,7 @@ function Screen({ data }: { data: Listed }) {
             onMove={(p) => setDialog({ kind: "move", keys: [itemKey("page", p.id)], label: `“${p.title}”`, from: p.folderId })}
             onArchive={setConfirming}
             onSwitch={setSwitching}
+            onPin={(p, pinning) => void pin(p, pinning)}
             onRestore={(p) => send({ intent: "restore", artifactId: p.id, putBackId: String(p.putBackId) })}
           />
         ))}
@@ -398,6 +431,36 @@ function Screen({ data }: { data: Listed }) {
           <p role={shownWords.ok ? "status" : "alert"} className={`mb-4 rounded-md border px-4 py-2.5 text-sm ${shownWords.ok ? "bg-muted/50" : "border-destructive text-destructive"}`}>
             {shownWords.text}
           </p>
+        )}
+
+        {pinned.length > 0 && (
+          <TabsContent value="published" asChild>
+            <section aria-labelledby="pinned-heading" data-pinned-section className="mb-8">
+              <h2 id="pinned-heading" className="mb-3 flex items-center gap-2 font-heading text-lg font-semibold tracking-tight">
+                <PinIcon className="size-4 text-primary" aria-hidden="true" />
+                Pinned
+                <span className="text-sm font-normal text-muted-foreground">{pinned.length}</span>
+              </h2>
+              <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                {pinned.map((page) => (
+                  <PageCard
+                    key={page.id}
+                    page={page}
+                    busy={busy}
+                    pinnedSection
+                    selected={ticked.includes(itemKey("page", page.id))}
+                    where={null}
+                    onSelect={(p, checked) => tick(itemKey("page", p.id), checked)}
+                    onMove={(p) => setDialog({ kind: "move", keys: [itemKey("page", p.id)], label: `“${p.title}”`, from: p.folderId })}
+                    onArchive={setConfirming}
+                    onSwitch={setSwitching}
+                    onPin={(p, pinning) => void pin(p, pinning)}
+                    onRestore={(p) => send({ intent: "restore", artifactId: p.id, putBackId: String(p.putBackId) })}
+                  />
+                ))}
+              </div>
+            </section>
+          </TabsContent>
         )}
 
         {folderCards.length > 0 && (

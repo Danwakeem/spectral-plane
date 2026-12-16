@@ -22,6 +22,8 @@ export interface PageData {
   openComments: number;
   /** The folder the page sits in, or null at the top level. */
   folderId: string | null;
+  /** When the person pinned the page, or null. Pins are the person's own. */
+  pinnedAt: string | null;
   /** Public pages serve at their link; restricted ones only here, in the app (and the chat view). */
   visibility: "public" | "restricted";
 }
@@ -244,6 +246,9 @@ export const setCommentResolved = (csrf: string, artifactId: string, threadId: s
 /** Makes the page public (served at its link) or restricted (only in the app). Only the person's own session can: no key can. */
 export const setVisibility = (csrf: string, artifactId: string, visibility: "public" | "restricted") => post("/_api/pages/visibility", { csrf, artifactId, visibility });
 export const setNewPages = (csrf: string, newPages: "public" | "restricted") => post("/_api/account/new-pages", { csrf, newPages });
+
+/** Pins the page (or unpins it). The person's own session only; the app is the only place that does it. */
+export const setPinned = (csrf: string, artifactId: string, pinned: boolean) => post("/_api/pages/pin", { csrf, artifactId, pinned });
 
 export const makeFolder = (csrf: string, name: string, parentId: string | null) => post("/_api/folders/make", { csrf, name, parentId });
 export const renameFolder = (csrf: string, folderId: string, name: string) => post("/_api/folders/rename", { csrf, folderId, name });

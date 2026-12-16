@@ -380,10 +380,12 @@ export function artifactStore(env: Env): ArtifactStore {
                 EXISTS (SELECT 1 FROM takedowns f WHERE f.artifact_id = a.id AND f.undone_at IS NULL AND f.created_by = 'founder') AS byFounder,
                 (SELECT COUNT(*) FROM comment_threads ct WHERE ct.artifact_id = a.id AND NOT ${RESOLVED("ct")}) AS openComments,
                 pff.id AS folderId,
+                pin.pinned_at AS pinnedAt,
                 a.visibility AS visibility
            FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.version = a.current_version
            LEFT JOIN page_folders pf ON pf.artifact_id = a.id AND pf.owner = ?1
            LEFT JOIN folders pff ON pff.id = pf.folder_id AND pff.owner = ?1
+           LEFT JOIN page_pins pin ON pin.artifact_id = a.id AND pin.owner = ?1
           WHERE (a.owner = ?1 OR (?2 = 1 AND a.owner IS NULL AND a.created_by <> 'e2e'))
             AND (?3 IS NULL OR a.created_at < ?3 OR (a.created_at = ?3 AND a.id < ?4))
             AND (?6 IS NULL OR a.id = ?6)
@@ -403,6 +405,7 @@ export function artifactStore(env: Env): ArtifactStore {
           byFounder: number;
           openComments: number;
           folderId: string | null;
+          pinnedAt: string | null;
           visibility: string | null;
         }>();
       return results.map(({ takedownId, visibility, byFounder, live, ...row }): MyListedPage => ({
@@ -448,6 +451,13 @@ export function artifactStore(env: Env): ArtifactStore {
       } catch {
         return "exists";
       }
+    },
+
+    async setPin(owner, artifactId, at) {
+      await (at === null
+        ? env.DB.prepare("DELETE FROM page_pins WHERE owner = ? AND artifact_id = ?").bind(owner, artifactId)
+        : env.DB.prepare("INSERT INTO page_pins (owner, artifact_id, pinned_at) VALUES (?1, ?2, ?3) ON CONFLICT (owner, artifact_id) DO NOTHING").bind(owner, artifactId, at)
+      ).run();
     },
 
     async ownedPages(owner, house, ids) {
