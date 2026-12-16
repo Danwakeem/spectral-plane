@@ -265,7 +265,16 @@ for (const width of WIDTHS) {
         const bar = page.getByRole("region", { name: "Selected items" });
         await see(bar);
         await noSideways(page, here("the bar of ticked items"));
-        await bar.getByRole("button", { name: "Move to…" }).click();
+        // Below md the bar is one row and Move to… is the first item of its Actions menu; from md up it is a button (T-0141).
+        const actions = bar.getByRole("button", { name: "Actions for the selected items" });
+        if (await actions.isVisible()) {
+          await actions.click();
+          await see(page.getByRole("menuitem", { name: "Move to…" }));
+          await noSideways(page, here("the Actions menu of the bar"));
+          await page.getByRole("menuitem", { name: "Move to…" }).click();
+        } else {
+          await bar.getByRole("button", { name: "Move to…" }).click();
+        }
         await see(page.getByRole("alertdialog"));
         await noSideways(page, here("the Move dialog"));
         await page.keyboard.press("Escape");

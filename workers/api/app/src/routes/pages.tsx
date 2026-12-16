@@ -15,10 +15,11 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
-import { ArchiveIcon, BotIcon, ChevronRightIcon, FolderPlusIcon, KeyRoundIcon, PinIcon, PinOffIcon, SearchIcon, SearchXIcon, XIcon } from "lucide-react";
+import { ArchiveIcon, BotIcon, ChevronRightIcon, FolderPlusIcon, KeyRoundIcon, SearchIcon, SearchXIcon, XIcon } from "lucide-react";
 import { Form, Link, useFetcher, useLoaderData, useRevalidator, useRouteLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { keepInWindow } from "@/lib/drag";
 import { DeleteFolderDialog, MoveDialog, NameDialog, refusedWords } from "@/components/folder-dialogs";
+import { BulkBar } from "@/components/bulk-bar";
 import { BulkDialog, type BulkAction, type BulkKind } from "@/components/bulk-dialog";
 import { FolderCard } from "@/components/folder-card";
 import { Notices, dismiss } from "@/components/notices";
@@ -38,7 +39,6 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -514,29 +514,22 @@ function Screen({ data }: { data: Listed }) {
         <TabsContent value="archived">{grid(archived, false)}</TabsContent>
 
         {ticked.length > 0 && (
-          <div role="region" aria-label="Selected items" className="sticky bottom-4 z-20 mt-6 flex flex-wrap items-center gap-2 rounded-xl border bg-card px-4 py-3 shadow-lg">
-            <p role="status" className="mr-auto text-sm font-medium">{ticked.length} selected</p>
-            <Button size="sm" className="max-md:h-10" onClick={() => setDialog({ kind: "move", keys: ticked, label: ticked.length === 1 ? labelOf(ticked) : `${ticked.length} items`, from: place })}>Move to…</Button>
-            {tab === "published" ? (
-              <>
-                <Button size="sm" variant="outline" className="max-md:h-10" disabled={working || toPublic.length === 0} onClick={() => setBulk({ kind: "public", pages: toPublic })}>Make public…</Button>
-                <Button size="sm" variant="outline" className="max-md:h-10" disabled={working || toPrivate.length === 0} onClick={() => void runBulk("private", toPrivate)}>Make private</Button>
-                <Button size="sm" variant="outline" className="max-md:h-10" disabled={working || inTab.length === 0} onClick={() => setBulk({ kind: "archive", pages: inTab })}>Archive…</Button>
-              </>
-            ) : (
-              <Button size="sm" variant="outline" className="max-md:h-10" disabled={working || toRestore.length === 0} onClick={() => void runBulk("restore", toRestore)}>Restore</Button>
-            )}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button size="sm" variant="outline" className="max-md:h-10" disabled={working} aria-label="More actions for the selected pages">More</Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem disabled={toPin.length === 0} onSelect={() => void runBulk("pin", toPin)}><PinIcon />Pin</DropdownMenuItem>
-                <DropdownMenuItem disabled={toUnpin.length === 0} onSelect={() => void runBulk("unpin", toUnpin)}><PinOffIcon />Unpin</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <Button size="sm" variant="ghost" className="max-md:h-10" onClick={() => setSelected(new Set())}>Clear</Button>
-          </div>
+          <BulkBar
+            selected={ticked.length}
+            onClear={() => setSelected(new Set())}
+            input={{
+              tab: tab === "archived" ? "archived" : "published",
+              working,
+              counts: { toPublic: toPublic.length, toPrivate: toPrivate.length, inTab: inTab.length, toPin: toPin.length, toUnpin: toUnpin.length, toRestore: toRestore.length },
+              onMove: () => setDialog({ kind: "move", keys: ticked, label: ticked.length === 1 ? labelOf(ticked) : `${ticked.length} items`, from: place }),
+              onPublic: () => setBulk({ kind: "public", pages: toPublic }),
+              onPrivate: () => void runBulk("private", toPrivate),
+              onArchive: () => setBulk({ kind: "archive", pages: inTab }),
+              onRestore: () => void runBulk("restore", toRestore),
+              onPin: () => void runBulk("pin", toPin),
+              onUnpin: () => void runBulk("unpin", toUnpin),
+            }}
+          />
         )}
 
         <AlertDialog open={confirming !== null} onOpenChange={(open) => !open && setConfirming(null)}>
