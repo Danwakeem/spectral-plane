@@ -142,6 +142,7 @@ describe("the Pages screen", () => {
 
   it("shows the person's pages as cards: placeholder, title as text, version, time, and the open-comments badge", async () => {
     [{ id: accountId }] = await stack.query("SELECT id FROM accounts WHERE github_id = ?", who.id);
+    await stack.query("UPDATE accounts SET new_pages = 'public' WHERE id = ?", accountId); // T-0124: this test is about public pages
     key = (await (await fetch(`${stack.api}/v1/accounts/${accountId}/keys`, { method: "POST", headers: bearer(FOUNDER_KEY), body: "{}" })).json()).key;
     plain = await publishAs(key, "Back garden plan");
     marked = await publishAs(key, MARKUP);

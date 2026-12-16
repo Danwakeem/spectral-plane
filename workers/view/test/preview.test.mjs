@@ -31,6 +31,13 @@ const api = async (key, path, body) => {
   return { status: response.status, body: await response.json() };
 };
 
+/** A new account whose new pages are public (T-0124: they start restricted, and these tests are about the public link). */
+async function publicAccount() {
+  const made = await api(FOUNDER_KEY, "/v1/accounts", {});
+  await workers.db.prepare("UPDATE accounts SET new_pages = 'public' WHERE id = ?1").bind(made.body.accountId).run();
+  return made;
+}
+
 /** A page's policy as every other answer has it: without the planet's two addresses (T-0117). */
 const plainPolicy = (policy) => policy.replace(/ \S+\/favicon\.ico \S+\/favicon\.svg;/, ";");
 
@@ -214,7 +221,7 @@ describe("a take-down serves nothing of it", () => {
   const unknown = async () => ({ page: await get(`/a/${newLinkId()}`), image: await get(`/i/${newLinkId()}`) });
 
   it("owner's take-down: the page, its picture address and its /i/ pictures answer the unknown-link answer; put-back restores them for the same version", async () => {
-    const made = await api(FOUNDER_KEY, "/v1/accounts", {});
+    const made = await publicAccount();
     const { page, image } = await pageWithPicture(made.body.key);
     const before = await viewed(page, image);
     expect(text(before.page)).toBe(withAdded(page.html, added(page.link, 1)));
@@ -237,7 +244,7 @@ describe("a take-down serves nothing of it", () => {
   });
 
   it("founder's take-down: the same, and the owner cannot put it back", async () => {
-    const made = await api(FOUNDER_KEY, "/v1/accounts", {});
+    const made = await publicAccount();
     const { page, image } = await pageWithPicture(made.body.key);
     const before = await viewed(page, image);
     const down = await api(FOUNDER_KEY, `/v1/artifacts/${page.id}/take-down`);
@@ -252,7 +259,7 @@ describe("a take-down serves nothing of it", () => {
   });
 
   it("a suspended owner: the same, and restoring brings them back", async () => {
-    const made = await api(FOUNDER_KEY, "/v1/accounts", {});
+    const made = await publicAccount();
     const { page, image } = await pageWithPicture(made.body.key);
     const before = await viewed(page, image);
     expect((await api(FOUNDER_KEY, `/v1/accounts/${made.body.accountId}/suspend`)).status).toBe(200);

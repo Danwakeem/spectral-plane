@@ -2,7 +2,7 @@
 // threat model. Every key here is made up for the test, except the ones the founder key makes.
 import { sha256Hex } from "@spectral/core";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { call, E2E_KEY, env, headers, httpPublish, KEY, linkIdOf, META, migrate, OTHER_KEY, tool } from "./helpers";
+import { call, E2E_KEY, env, headers, httpPublish, KEY, linkIdOf, META, migrate, OTHER_KEY, publicNewPages, tool } from "./helpers";
 
 const FOUNDER = "founder-test-key";
 const PNG = btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array(40).fill(7)));
@@ -22,7 +22,9 @@ interface Issued { accountId: string; keyId: string; key: string }
 async function makeAccount(name?: string): Promise<Issued> {
   const response = await post("/v1/accounts", name ? { name } : {}, FOUNDER);
   expect(response.status).toBe(201);
-  return response.json<Issued>();
+  const issued = await response.json<Issued>();
+  await publicNewPages(issued.accountId);
+  return issued;
 }
 const makeKey = (accountId: string) => post(`/v1/accounts/${accountId}/keys`, {}, FOUNDER);
 const revoke = (accountId: string, keyId: string) => post(`/v1/accounts/${accountId}/keys/${keyId}/revoke`, {}, FOUNDER);

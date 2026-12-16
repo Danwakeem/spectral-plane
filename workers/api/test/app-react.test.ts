@@ -5,7 +5,7 @@ import { readSession, signIn } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { artifactStore } from "../src/store";
-import { call, env, headers, httpPublish, KEY, linkIdOf, META, migrate } from "./helpers";
+import { call, env, headers, httpPublish, KEY, linkIdOf, META, migrate, publicNewPages } from "./helpers";
 
 const APP = "https://app.speck.page";
 const FOUNDER = "founder-test-key";
@@ -40,6 +40,7 @@ async function person(): Promise<Person> {
   const githubId = nextGithub++;
   const made = await (await post("/v1/accounts", {}, FOUNDER)).json<{ accountId: string; key: string }>();
   await env.DB.prepare("UPDATE accounts SET github_id = ?, github_login = 'someone' WHERE id = ?").bind(githubId, made.accountId).run();
+  await publicNewPages(made.accountId);
   const ctx = { principal: null, store: artifactStore(env), now: new Date() };
   const signed = await signIn({ provider: "github", subject: String(githubId), name: "someone" }, ctx);
   if (!signed.ok) throw new Error("sign-in");
@@ -245,8 +246,9 @@ describe("GET /_api/session and /_api/pages", () => {
       putBackId: null,
       openComments: 0,
       folderId: null,
+      visibility: "public",
     });
-    expect(Object.keys(t.body.pages[0]).sort()).toEqual(["createdAt", "folderId", "id", "openComments", "openUrl", "putBackId", "state", "title", "updatedAt", "version"]);
+    expect(Object.keys(t.body.pages[0]).sort()).toEqual(["createdAt", "folderId", "id", "openComments", "openUrl", "putBackId", "state", "title", "updatedAt", "version", "visibility"]);
     expect(first.artifactId).toBe(t.body.pages[1].id);
     const text = JSON.stringify(t.body);
     for (const secret of [a.key, b.key, a.token, a.csrf, "test-publish-key", "e2e-publish-key", FOUNDER]) expect(text).not.toContain(secret);

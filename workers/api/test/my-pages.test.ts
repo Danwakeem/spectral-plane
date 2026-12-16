@@ -8,7 +8,7 @@ import { readSession, sha256Hex, signIn, viewArtifact } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { artifactStore } from "../src/store";
-import { call, E2E_KEY, env, headers, httpPublish, KEY, linkIdOf, META, migrate, tool, rpc } from "./helpers";
+import { call, E2E_KEY, env, headers, httpPublish, KEY, linkIdOf, META, migrate, publicNewPages, rpc, tool } from "./helpers";
 
 const APP = "https://app.speck.page";
 const FOUNDER = "founder-test-key";
@@ -42,6 +42,7 @@ let nextGithub = 5000;
 async function person(githubId = nextGithub++): Promise<Person> {
   const made = await (await post("/v1/accounts", {}, FOUNDER)).json<{ accountId: string; key: string }>();
   await env.DB.prepare("UPDATE accounts SET github_id = ?, github_login = 'someone' WHERE id = ?").bind(githubId, made.accountId).run();
+  await publicNewPages(made.accountId);
   return { ...(await session(githubId)), accountId: made.accountId, key: made.key };
 }
 async function session(githubId: number): Promise<{ token: string; csrf: string; accountId: string; key: string }> {
@@ -464,7 +465,7 @@ describe("what an agent wrote cannot inject markup or forge a link", () => {
     expect(response.headers.get("content-security-policy")).toBe(JSON_POLICY);
     // The one address a card is given is the viewer's, built by the core; nothing a title holds becomes another.
     for (const p of listed.pages) expect(p.openUrl).toMatch(/^https:\/\/speck\.page\/a\/[0-9a-z]{26}$/);
-    expect(Object.keys(listed.pages[0]).sort()).toEqual(["createdAt", "folderId", "id", "openComments", "openUrl", "putBackId", "state", "title", "updatedAt", "version"]);
+    expect(Object.keys(listed.pages[0]).sort()).toEqual(["createdAt", "folderId", "id", "openComments", "openUrl", "putBackId", "state", "title", "updatedAt", "version", "visibility"]);
     // The shell is the same for everyone and holds no title, no link and no token.
     const shell = await (await app("/pages", { token: a.token })).text();
     for (const title of evil) expect(shell).not.toContain(title);

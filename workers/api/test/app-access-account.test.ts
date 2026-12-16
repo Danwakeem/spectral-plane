@@ -210,6 +210,7 @@ describe("GET /_api/account and the account changes", () => {
       add: expect.any(Array),
       matching: true,
       matchingLocked: false,
+      newPages: "restricted",
       notice: null,
     });
     // Only a way set up here that the account lacks; each is a plain form post to today's route (never a link to a provider).

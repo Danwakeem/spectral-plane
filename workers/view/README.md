@@ -7,16 +7,16 @@ The artifact origin (R-0003 §1). Published HTML is untrusted, so it is served b
 | Request | Answer |
 | --- | --- |
 | `GET`/`HEAD /a/<linkId>`, known and not revoked | `200`, the published bytes as `text/html; charset=utf-8` |
-| `GET`/`HEAD /a/<linkId>`, unknown, revoked, taken down or malformed | `404 Not found` (one identical answer; taking a page down only revokes its links, so the viewer is unchanged, [R-0005 §6](../../docs/research/R-0005-init003-increment2-design.md)) |
+| `GET`/`HEAD /a/<linkId>`, unknown, revoked, taken down, **restricted** or malformed | `404 Not found` (one identical answer; taking a page down only revokes its links, and a restricted page's links are not served by the viewer at all (T-0124: the API's reads behind the viewer answer "no such link" for a page whose `visibility` is `restricted`), so the viewer is unchanged, [R-0005 §6](../../docs/research/R-0005-init003-increment2-design.md), [R-0020 §3.1](../../docs/research/R-0020-sharing-visibility-organizations.md)) |
 | `GET`/`HEAD /a/<linkId>`, known, not revoked, whose version has a screenshot and a preview slot of 1 or 2 | `200`, the published bytes with [one fixed string added](#the-link-preview-a-linkidpreviewjpg) right after the first `<head …>` start tag |
 | `GET`/`HEAD /a/<linkId>/preview.jpg`, known and not revoked, whose version has a screenshot | `200`, the screenshot as `image/jpeg` |
-| `GET`/`HEAD /a/<linkId>/preview.jpg`, any other (unknown, revoked, taken down, suspended, malformed, or no screenshot) | `404 Not found`, the same answer as a page |
+| `GET`/`HEAD /a/<linkId>/preview.jpg`, any other (unknown, revoked, taken down, suspended, restricted, malformed, or no screenshot) | `404 Not found`, the same answer as a page |
 | `GET`/`HEAD /favicon.svg`, `/favicon.ico` | `200`, the planet ([below](#the-favicon)); `Cache-Control: public, max-age=86400, no-transform` instead of `no-store` |
-| `GET`/`HEAD /i/<imageId>`, an image of a page with a link that is not revoked | `200`, the added bytes as `image/png` or `image/jpeg` |
+| `GET`/`HEAD /i/<imageId>`, an image of a page with a link that is not revoked | `200`, the added bytes as `image/png` or `image/jpeg`. A restricted page's pictures are served here too, by address, until R-0020 B2 draws them inline in the app (the founder's chosen fallback) |
 | `GET`/`HEAD /i/<imageId>`, unknown, malformed or of a page that is taken down | `404 Not found`, the same answer as for a page |
 | `GET`/`HEAD /s/<linkId>`, known and not revoked | `200 {"seq","slots":{"<key>":{"value","seq","at","by"}}}` as `application/json`; `by` is `agent` or `guest` |
 | `POST /s/<linkId>`, known and not revoked | `200 {"key","seq"}`; see [State](#state-s) for the errors |
-| `/s/<linkId>`, unknown, revoked, taken down or malformed | `404 Not found`, the same answer as `/a/`, for every method and body |
+| `/s/<linkId>`, unknown, revoked, taken down, restricted or malformed | `404 Not found`, the same answer as `/a/`, for every method and body |
 | `GET`/`HEAD /robots.txt` | `200`; link-preview bots may fetch `/a/` and `/i/`, everything else is disallowed ([R-0003 §1.4](../../docs/research/R-0003-init003-increment1-design.md)) |
 | `GET`/`HEAD` exactly a vendored SDK file | `200`, from the asset directory, with the [SDK headers](#the-ui-sdk-_sdk) |
 | `GET`/`HEAD` anything else | `404 Not found` |

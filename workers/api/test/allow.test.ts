@@ -430,6 +430,20 @@ describe("signing in with the query kept hands back to /authorize, and only ther
     }
   });
 
+  it("brings the person back to a page's own address after sign-in (R-0020 S12): exactly page=<uuid>, to exactly /pages/<uuid>, and nothing else", async () => {
+    const id = "01a27cc6-8a49-7681-adac-468b80dd13f5";
+    const done = await callback([authorizeCookie(encode(`page=${id}`))]);
+    const html = await done.text();
+    expect(refreshTarget(html)).toBe(`/pages/${id}`);
+    expect(done.headers.getSetCookie().some((c) => c.startsWith("__Host-authorize=;") && /Max-Age=0/.test(c))).toBe(true);
+    // Any other text that starts like it is a query for /authorize, as it always was: it never becomes an address of the page route.
+    for (const value of [`page=${id}&x=1`, `page=${id.toUpperCase()}`, `page=../../${id}`, `page=//evil.example/${id}`, `xpage=${id}`]) {
+      const target = refreshTarget(await (await callback([authorizeCookie(encode(value))])).text())!;
+      expect(target.startsWith("/authorize?"), value).toBe(true);
+    }
+    expect(refreshTarget(await (await callback([authorizeCookie(encode(`page=${id}\n`))])).text())).toBe("/pages");
+  });
+
   it("with no such cookie the sign-in page hands over to /pages, and shows the skeleton of the app (T-0125)", async () => {
     const html = await (await callback([])).text();
     expect(html).toContain(`<meta http-equiv="refresh" content="0;url=/pages"><title>Signing you in</title>`);

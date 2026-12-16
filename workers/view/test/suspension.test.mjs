@@ -22,6 +22,13 @@ const api = async (key, path, body) => {
   return { status: response.status, body: await response.json() };
 };
 
+/** A new account whose new pages are public (T-0124: they start restricted, and these tests are about the public link). */
+async function publicAccount() {
+  const made = await api(FOUNDER_KEY, "/v1/accounts", {});
+  await workers.db.prepare("UPDATE accounts SET new_pages = 'public' WHERE id = ?1").bind(made.body.accountId).run();
+  return made;
+}
+
 /** A page with an image and one slot of state, made with this key. */
 async function pageOf(key) {
   const html = `<!doctype html>${META}<p>suspension ${Math.random()}</p>`;
@@ -56,10 +63,10 @@ async function viewed({ link, image }) {
 
 describe("suspending an account", () => {
   it("makes every link of its pages answer as an unknown link, at /a/, /i/ and /s/, and restoring brings them back", async () => {
-    const made = await api(FOUNDER_KEY, "/v1/accounts", {});
+    const made = await publicAccount();
     expect(made.status).toBe(201);
     const person = await pageOf(made.body.key);
-    const other = await api(FOUNDER_KEY, "/v1/accounts", {});
+    const other = await publicAccount();
     const neighbour = await pageOf(other.body.key);
     const house = await pageOf(AGENT_KEY);
     const nothing = { link: newLinkId(), image: newLinkId() };
@@ -100,7 +107,7 @@ describe("suspending an account", () => {
   });
 
   it("is not a take-down: the founder's take-down of a page is its own, and answers as an unknown link too", async () => {
-    const made = await api(FOUNDER_KEY, "/v1/accounts", {});
+    const made = await publicAccount();
     const person = await pageOf(made.body.key);
     const unknown = await viewed({ link: newLinkId(), image: newLinkId() });
     const down = await api(FOUNDER_KEY, `/v1/artifacts/${person.id}/take-down`);

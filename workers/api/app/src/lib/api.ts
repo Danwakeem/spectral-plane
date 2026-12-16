@@ -22,6 +22,8 @@ export interface PageData {
   openComments: number;
   /** The folder the page sits in, or null at the top level. */
   folderId: string | null;
+  /** Public pages serve at their link; restricted ones only here, in the app (and the chat view). */
+  visibility: "public" | "restricted";
 }
 /** A folder of the person's. The name is the person's own text: draw it as text. */
 export interface FolderData {
@@ -104,6 +106,8 @@ export interface AccountData {
   add: { provider: string; label: string }[];
   matching: boolean;
   matchingLocked: boolean;
+  /** What the person's new pages start as. */
+  newPages: "public" | "restricted";
   notice: { provider: string; label: string; at: string; present: boolean } | null;
 }
 
@@ -150,6 +154,15 @@ export async function getPages(query: string | null): Promise<{ pages: PageData[
     before = answer.next;
   }
   return { pages: all, refused: false };
+}
+
+/** One page of the person's, or null: it is not theirs, or there is none (the two are the same answer). */
+export async function getPage(artifactId: string): Promise<PageData | null> {
+  const response = await fetch(`/_api/pages/${artifactId}`, { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+  if (response.status === 401) return await signedOut();
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Response("The page could not be loaded.", { status: response.status });
+  return (await response.json()) as PageData;
 }
 
 export const getFolders = async () => (await get<{ folders: FolderData[] }>("/_api/folders")).folders;
@@ -215,6 +228,10 @@ export const addComment = (csrf: string, artifactId: string, fields: { text: str
     ...(fields.threadId === undefined ? { version: fields.version, ...(fields.anchor ? { anchor: fields.anchor } : {}) } : { threadId: fields.threadId }),
   });
 export const setCommentResolved = (csrf: string, artifactId: string, threadId: string, resolved: boolean) => post("/_api/pages/comments/resolve", { csrf, artifactId, threadId, resolved });
+
+/** Makes the page public (served at its link) or restricted (only in the app). Only the person's own session can: no key can. */
+export const setVisibility = (csrf: string, artifactId: string, visibility: "public" | "restricted") => post("/_api/pages/visibility", { csrf, artifactId, visibility });
+export const setNewPages = (csrf: string, newPages: "public" | "restricted") => post("/_api/account/new-pages", { csrf, newPages });
 
 export const makeFolder = (csrf: string, name: string, parentId: string | null) => post("/_api/folders/make", { csrf, name, parentId });
 export const renameFolder = (csrf: string, folderId: string, name: string) => post("/_api/folders/rename", { csrf, folderId, name });

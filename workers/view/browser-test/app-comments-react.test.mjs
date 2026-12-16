@@ -121,6 +121,7 @@ describe("the commenting view", () => {
     await page.getByRole("link", { name: "Continue with GitHub" }).click();
     await page.waitForURL(`${stack.app}/pages`);
     [{ id: accountId }] = await stack.query("SELECT id FROM accounts WHERE github_id = ?", who.id);
+    await stack.query("UPDATE accounts SET new_pages = 'public' WHERE id = ?", accountId); // T-0124: this test is about public pages
     key = (await (await fetch(`${stack.api}/v1/accounts/${accountId}/keys`, { method: "POST", headers: bearer(FOUNDER_KEY), body: "{}" })).json()).key;
     plan = await publishAs(key, MARKUP, PLAN());
     const costs = await comment(key, plan.artifactId, `needs a number <img src=x onerror="window.pwned=2">`, anchor("costs", "section", "Costs Hosting stays under fifteen dollars"));
