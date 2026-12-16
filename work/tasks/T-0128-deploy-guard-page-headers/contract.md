@@ -1,7 +1,7 @@
 ---
 id: T-0128
 title: The deploy guard covers the page security headers
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
