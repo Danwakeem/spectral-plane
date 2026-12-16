@@ -516,6 +516,65 @@ check_header_use() {
   fail "$f" "withSecurityHeaders must be defined in $HEADER_MODULE and imported from it on one line"
 }
 
+# --- the viewer's page policy (T-0128) ---
+# What a live page is served with was settled in T-0117: the viewer's CSP, with exactly two favicon addresses
+# added to img-src, and every answer going through withSecurityHeaders or withPageSecurityHeaders. Pinned as text,
+# line for line, in the same way as the header module above. Changing the policy on purpose is a reviewed change
+# to this block (the canonical lines below) together with the source.
+VIEW_INDEX='workers/view/src/index.ts'
+
+canonical_csp_directives() {
+  cat <<'TS'
+  "sandbox allow-scripts",
+  "default-src 'none'",
+  "script-src 'unsafe-inline' {sdk}",
+  "style-src 'unsafe-inline' {sdk}",
+  "img-src data: blob: {sdk} {images}",
+  "font-src data: {sdk}",
+  "media-src data: blob:",
+  "connect-src {state}",
+  "form-action 'none'",
+  "frame-src 'none'",
+  "worker-src 'none'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+  "webrtc 'block'",
+TS
+}
+
+# need_line FILE WHAT LINE: exactly one line of FILE is LINE.
+need_line() {
+  [ "$(grep -cxF -- "$3" "$1")" -eq 1 ] || fail "$1" "page policy: $2 must be exactly: $3"
+}
+
+check_page_policy() {
+  local c=workers/view/src/header-constants.ts h=$HEADER_MODULE i=$VIEW_INDEX body
+  [ -f "$c" ] && [ -f "$h" ] && [ -f "$i" ] || { fail "$c" "page policy: header constants, header module and viewer entry must all exist"; return; }
+  [ "$(grep -c '^export const CSP = \[$' "$c")" -eq 1 ] || fail "$c" "page policy: CSP must be defined once, as a list of directives"
+  [ "$(awk '/^export const CSP = \[$/{f=1;next} /^\]\.join\("; "\);$/{f=0} f' "$c")" = "$(canonical_csp_directives)" ] ||
+    fail "$c" "page policy: the CSP directives differ from the settled set (a directive added, removed or changed, a wider source, or unsafe- anything)"
+  need_line "$c" "the page policy (img-src: the two favicon addresses and nothing more)" \
+    'export const PAGE_CSP = CSP.replace(IMAGE_SOURCE, IMAGE_SOURCE + " " + FAVICON_ICO_SOURCE + " " + FAVICON_SVG_SOURCE);'
+  [ "$(grep -c 'PAGE_CSP' "$c")" -eq 1 ] || fail "$c" "page policy: PAGE_CSP must be defined once and in no other way"
+  need_line "$c" "the favicon placeholder" 'export const FAVICON_ICO_SOURCE = "{favicon-ico}";'
+  need_line "$c" "the favicon placeholder" 'export const FAVICON_SVG_SOURCE = "{favicon-svg}";'
+  need_line "$h" "the favicon address" '      .replaceAll(FAVICON_ICO_SOURCE, artifactOrigin + "/favicon.ico")'
+  need_line "$h" "the favicon address" '      .replaceAll(FAVICON_SVG_SOURCE, artifactOrigin + "/favicon.svg"),'
+  need_line "$h" "the live-page function" 'export function withPageSecurityHeaders(response: Response, artifactOrigin: string): Response {'
+  need_line "$h" "the live-page function" '  return secure(response, artifactOrigin, PAGE_CSP);'
+  need_line "$h" "the plain function" 'export function withSecurityHeaders(response: Response, artifactOrigin: string): Response {'
+  need_line "$h" "the plain function" '  return secure(response, artifactOrigin, CSP);'
+  need_line "$i" "the import" 'import { withPageSecurityHeaders, withSecurityHeaders } from "./security-headers";'
+  need_line "$i" "the live-page test" '    const livePage = response.status === 200 && /^\/a\/[^/]+$/.test(pathname);'
+  need_line "$i" "every page answer going through withPageSecurityHeaders" \
+    '    const secured = (livePage ? withPageSecurityHeaders : withSecurityHeaders)(response, env.ARTIFACT_ORIGIN);'
+  # The handler returns the SDK file (it carries its own header block) or the secured answer, nothing else.
+  body=$(awk '/^export default \{$/{f=1} f && /return /' "$i" | sed 's/^[ \t]*//')
+  [ "$body" = $'if (file) return file;\nreturn secured;' ] ||
+    fail "$i" "page policy: the viewer's handler may return only the SDK file and the answer made by withPageSecurityHeaders or withSecurityHeaders"
+}
+
 # --- logging (T-0018) ---
 # The control is at run time: LOG_GUARD makes every console method inert. The
 # word and escape rules in check_logging are only a cheap lint and can be got
@@ -723,6 +782,7 @@ fi
 check_sdk_only_sources
 if [ -e "$HEADER_MODULE" ]; then
   check_header_closure
+  check_page_policy
 elif [ -e workers/view ]; then
   # A viewer without the module at its fixed path would escape every rule above.
   fail "$HEADER_MODULE" "missing: the viewer's header module must be here"
