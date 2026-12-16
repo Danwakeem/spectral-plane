@@ -26,3 +26,7 @@ Report: `docs/research/R-0023-test-cost.md`. Analysis only: no test removed or c
 - `old-address.test.mjs` may duplicate `view/test/origin.test.mjs`; not proven.
 - T-0147 and T-0149 are not in this worktree; §4 lists kinds beyond the failures named in the contract, without checking those two fixes.
 - Proposal for AGENTS.md (not edited here): the rule in §5 of the report.
+
+## After review (executive)
+- The founder chose option (b) for the smoke tests (2026-12-16): every case kept, proven in fewer runs of the script. Build task: T-0151.
+- The founder approved the revised wording of the rule for new tests (section 5 of R-0023) on 2026-12-16, shown to them in full. `AGENTS.md` carries it in this change, in the four places section 5 names.
