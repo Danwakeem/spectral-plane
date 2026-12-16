@@ -1,7 +1,7 @@
 ---
 id: T-0149
 title: Tests: two wall-clock budgets that fail on a slow CI runner
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
