@@ -1,7 +1,7 @@
 ---
 id: T-0156
 title: A public copy from Browse opens its public link, not the in-app view
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
