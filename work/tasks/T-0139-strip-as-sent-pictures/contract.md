@@ -1,7 +1,7 @@
 ---
 id: T-0139
 title: A picture stored as sent keeps no location data either
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
