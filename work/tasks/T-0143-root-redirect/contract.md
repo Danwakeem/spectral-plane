@@ -1,7 +1,7 @@
 ---
 id: T-0143
 title: speck.page itself sends a visitor to the app
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
