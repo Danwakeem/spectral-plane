@@ -74,6 +74,8 @@ describe("a page published by one key is found and read by another", () => {
       createdBy: "agent:test",
       link: { createdAt: expect.any(String), revokedAt: null },
       takedown: null,
+      visibility: "public",
+      appUrl: `https://app.speck.page/pages/${artifactId}`,
       versions: [
         {
           version: 1,

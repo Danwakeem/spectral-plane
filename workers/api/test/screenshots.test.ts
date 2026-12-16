@@ -8,7 +8,7 @@ import worker from "../src/index";
 import { browserShooter } from "../src/screenshot";
 import { artifactStore } from "../src/store";
 import { asBinding, FIXED_JPEG, limitAnswer, okAnswer, standIn, type StandIn } from "./browser-standin";
-import { call, env, headers, httpPublish, KEY, linkIdOf, META, migrate } from "./helpers";
+import { call, env, headers, httpPublish, KEY, linkIdOf, META, migrate, publicNewPages } from "./helpers";
 
 const APP = "https://app.speck.page";
 const FOUNDER = "founder-test-key";
@@ -83,6 +83,7 @@ async function person(): Promise<Person> {
   const githubId = nextGithub++;
   const made = await (await call("/v1/accounts", { method: "POST", headers: headers(FOUNDER, { "Content-Type": "application/json" }), body: "{}" })).json<{ accountId: string; key: string }>();
   await env.DB.prepare("UPDATE accounts SET github_id = ?, github_login = 'someone' WHERE id = ?").bind(githubId, made.accountId).run();
+  await publicNewPages(made.accountId);
   const ctx = { principal: null, store, now: new Date() };
   const signed = await signIn({ provider: "github", subject: String(githubId), name: "someone" }, ctx);
   if (!signed.ok) throw new Error("sign-in");

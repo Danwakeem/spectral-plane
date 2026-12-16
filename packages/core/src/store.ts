@@ -13,6 +13,8 @@ export interface NewArtifact {
   linkId: string;
   /** What the viewer adds to this version (T-0112): 0 nothing, 1 `og:image`, 2 `og:image` and `twitter:card`. */
   previewSlot: 0 | 1 | 2;
+  /** "restricted": served only in the app and the chat view, never by the viewer. null: public (R-0020 §5.1). */
+  visibility: "restricted" | null;
 }
 
 /** The three limits one account's writes are counted against (R-0010 S2). */
@@ -107,6 +109,8 @@ export interface ArtifactRecord {
   takedown: Takedown | null;
   /** Newest first. A version without a title of its own shows the artifact's. */
   versions: VersionSummary[];
+  /** Whether the viewer may serve the page at its link: "public", or "restricted" (R-0020 §5.1). */
+  visibility: "public" | "restricted";
 }
 
 export interface VersionSummary {
@@ -149,6 +153,8 @@ export interface MyListedPage {
   openComments: number;
   /** The folder the page sits in (T-0118), or null at the top level. */
   folderId: string | null;
+  /** "restricted", or null for public. */
+  visibility: "restricted" | null;
 }
 
 /** One folder of an account (T-0118): where pages are kept on the app's Pages screen, and nowhere else. */
@@ -357,7 +363,7 @@ export interface ArtifactStore {
    * The pages of one signed-in person, newest first: those owned by account `owner` and, if `house`, also those with no
    * owner that `e2e` did not make; after `before`, at most `limit`. Only those whose title holds every one of `words`, as in `list`.
    */
-  listMine(query: { owner: string; house: boolean; words: string[]; before: ListCursor | null; limit: number }): Promise<MyListedPage[]>;
+  listMine(query: { owner: string; house: boolean; words: string[]; before: ListCursor | null; limit: number; only?: string }): Promise<MyListedPage[]>;
   /** Every folder of the account, with how many pages sit directly in each. */
   listFolders(owner: string): Promise<FolderRow[]>;
   /**
@@ -609,6 +615,12 @@ export interface ArtifactStore {
   displayNames(accountIds: string[]): Promise<Map<string, string | null>>;
   /** Sets the account's display name (null clears it) and the time the profile changed. The core has checked the name and the session. */
   setDisplayName(accountId: string, name: string | null, at: string): Promise<void>;
+  /** What the account's new pages start as: "public" if the person chose so, else null (restricted, R-0020 §7.1). */
+  newPagesOf(accountId: string): Promise<"public" | null>;
+  /** Sets what the account's new pages start as: "public", or null for restricted. */
+  setNewPages(accountId: string, value: "public" | null): Promise<void>;
+  /** Sets one page's visibility, only if it is `owner`'s (`house`: as `listMine`, also a house page). False: it is not. Links and take-downs are untouched. */
+  setVisibility(change: { artifactId: string; owner: string; house: boolean; visibility: "restricted" | null }): Promise<boolean>;
   /** The address the provider gave at the last sign-in of this account's identity of that provider, or null (R-0017 §2.1, T-0102). Never shown. */
   identityPictureUrl(accountId: string, provider: string): Promise<string | null>;
   /** Keeps (or, with null, forgets) the picture address of the identity (provider, subject). An identity that does not exist is left alone. */

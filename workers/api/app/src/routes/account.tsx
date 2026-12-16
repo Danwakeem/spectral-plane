@@ -17,6 +17,7 @@ import {
   removeWay,
   saveName,
   setMatching,
+  setNewPages,
   pictureFrom,
   type AccountData,
   type Change,
@@ -80,6 +81,12 @@ export async function action({ request }: ActionFunctionArgs): Promise<Outcome> 
         default:
           return { ok: false, message: "Nothing was changed: that way is not one of yours." };
       }
+    }
+    case "new-pages": {
+      const to = form.get("newPages") === "public" ? "public" : "restricted";
+      const done = await setNewPages(csrf, to);
+      if (!done.ok) return refused(done);
+      return { ok: true, message: to === "public" ? "New pages will be public: anyone with a page's link can see it." : "New pages will be private: they open only in the app, for you." };
     }
     case "matching": {
       const done = await setMatching(csrf, form.get("on") === "1");
@@ -226,6 +233,23 @@ export function Component() {
               </form>
             ))
           )}
+        </CardFooter>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>New pages</CardTitle>
+          <CardDescription>
+            Who can see a page your agents publish from now on: <strong>{account.newPages === "public" ? "Anyone with the link (public)" : "Only people with access"}</strong>. A private page opens only in this app and in the chat view, never at a public link; you can make any page public from its card. Pages with saved state need “Anyone with the link”, because a private page cannot save or read state. Pages you already have do not change.
+          </CardDescription>
+        </CardHeader>
+        <CardFooter className="flex-wrap gap-2">
+          <Button variant="outline" size="sm" className="max-md:h-10" aria-pressed={account.newPages === "restricted"} disabled={busy || account.newPages === "restricted"} onClick={() => send({ intent: "new-pages", newPages: "restricted" })}>
+            Only people with access
+          </Button>
+          <Button variant="outline" size="sm" className="max-md:h-10" aria-pressed={account.newPages === "public"} disabled={busy || account.newPages === "public"} onClick={() => send({ intent: "new-pages", newPages: "public" })}>
+            Anyone with the link
+          </Button>
         </CardFooter>
       </Card>
 

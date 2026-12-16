@@ -28,6 +28,9 @@ import type { Env } from "./env";
 const suspended = (artifactId: string) =>
   `EXISTS (SELECT 1 FROM artifacts sa JOIN accounts sc ON sc.id = sa.owner WHERE sa.id = ${artifactId} AND sc.suspended_at IS NOT NULL)`;
 
+/** True (as SQL) when the page is public: `visibility` NULL (R-0020 §5.1). A restricted page is served only in the app and the chat view, never by the viewer. */
+const isPublic = (artifactId: string) => `(SELECT pv.visibility FROM artifacts pv WHERE pv.id = ${artifactId}) IS NULL`;
+
 /** What the comments of the account's pages take, in bytes (R-0016 §11): counted with its pages and pictures. `owner` is an SQL expression. */
 const commentBytes = (owner: string) =>
   `(SELECT COALESCE(SUM(cc.bytes), 0) FROM comment_changes cc JOIN artifacts x ON x.id = cc.artifact_id WHERE x.owner = ${owner})`;
@@ -246,9 +249,9 @@ export function artifactStore(env: Env): ArtifactStore {
       // The artifact row is written only within the limits; the other two only if it was written.
       const results = await env.DB.batch([
         env.DB.prepare(
-          `INSERT INTO artifacts (id, title, current_version, created_at, created_by, owner)
-           SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE ${guard ? guardSql(6).all : "1"}`,
-        ).bind(a.artifactId, a.title, a.version, a.createdAt, a.createdBy, a.owner, ...(guard ? guardBinds(guard) : [])),
+          `INSERT INTO artifacts (id, title, current_version, created_at, created_by, owner, visibility)
+           SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE ${guard ? guardSql(7).all : "1"}`,
+        ).bind(a.artifactId, a.title, a.version, a.createdAt, a.createdBy, a.owner, a.visibility, ...(guard ? guardBinds(guard) : [])),
         env.DB.prepare(
           `INSERT INTO versions (artifact_id, version, r2_key, sha256, bytes, created_at, created_by, title, preview_slot)
            SELECT id, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 FROM artifacts WHERE id = ?1`,
@@ -274,7 +277,7 @@ export function artifactStore(env: Env): ArtifactStore {
       // One transaction, so the current version and the history agree.
       const [artifact, versions, takedowns] = await env.DB.batch<Record<string, string | number | null>>([
         env.DB.prepare(
-          `SELECT a.id, a.title, a.current_version, a.created_at, a.created_by, a.owner,
+          `SELECT a.id, a.title, a.current_version, a.created_at, a.created_by, a.owner, a.visibility,
                   l.created_at AS link_created_at, l.revoked_at AS link_revoked_at
              FROM artifacts a LEFT JOIN links l ON l.artifact_id = a.id
             WHERE a.id = ?`,
@@ -305,6 +308,7 @@ export function artifactStore(env: Env): ArtifactStore {
           : null,
         takedown: (takedowns!.results[0] as unknown as Takedown | undefined) ?? null,
         versions: versions!.results as unknown as VersionSummary[],
+        visibility: row.visibility === "restricted" ? "restricted" : "public",
       };
       return record;
     },
@@ -346,9 +350,9 @@ export function artifactStore(env: Env): ArtifactStore {
       return results.map((row) => ({ ...row, live: row.live === 1 }));
     },
 
-    async listMine({ owner, house, words, before, limit }) {
-      // As in `list`: one `instr` test for each word, the word bound as a parameter (placeholders 6 and up).
-      const titleHas = words.map((_, i) => `AND instr(lower(COALESCE(v.title, a.title)), lower(?${6 + i})) > 0`).join(" ");
+    async listMine({ owner, house, words, before, limit, only }) {
+      // As in `list`: one `instr` test for each word, the word bound as a parameter (placeholders 7 and up).
+      const titleHas = words.map((_, i) => `AND instr(lower(COALESCE(v.title, a.title)), lower(?${7 + i})) > 0`).join(" ");
       const { results } = await env.DB.prepare(
         `SELECT a.id AS artifactId, COALESCE(v.title, a.title) AS title, a.created_at AS createdAt,
                 v.created_at AS updatedAt,
@@ -358,16 +362,18 @@ export function artifactStore(env: Env): ArtifactStore {
                 (SELECT t.id FROM takedowns t WHERE t.artifact_id = a.id AND t.undone_at IS NULL ORDER BY t.id DESC LIMIT 1) AS takedownId,
                 EXISTS (SELECT 1 FROM takedowns f WHERE f.artifact_id = a.id AND f.undone_at IS NULL AND f.created_by = 'founder') AS byFounder,
                 (SELECT COUNT(*) FROM comment_threads ct WHERE ct.artifact_id = a.id AND NOT ${RESOLVED("ct")}) AS openComments,
-                pff.id AS folderId
+                pff.id AS folderId,
+                a.visibility AS visibility
            FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.version = a.current_version
            LEFT JOIN page_folders pf ON pf.artifact_id = a.id AND pf.owner = ?1
            LEFT JOIN folders pff ON pff.id = pf.folder_id AND pff.owner = ?1
           WHERE (a.owner = ?1 OR (?2 = 1 AND a.owner IS NULL AND a.created_by <> 'e2e'))
             AND (?3 IS NULL OR a.created_at < ?3 OR (a.created_at = ?3 AND a.id < ?4))
+            AND (?6 IS NULL OR a.id = ?6)
             ${titleHas}
           ORDER BY a.created_at DESC, a.id DESC LIMIT ?5`,
       )
-        .bind(owner, house ? 1 : 0, before?.createdAt ?? null, before?.artifactId ?? null, limit, ...words)
+        .bind(owner, house ? 1 : 0, before?.createdAt ?? null, before?.artifactId ?? null, limit, only ?? null, ...words)
         .all<{
           artifactId: string;
           title: string;
@@ -380,9 +386,11 @@ export function artifactStore(env: Env): ArtifactStore {
           byFounder: number;
           openComments: number;
           folderId: string | null;
+          visibility: string | null;
         }>();
-      return results.map(({ takedownId, byFounder, live, ...row }): MyListedPage => ({
+      return results.map(({ takedownId, visibility, byFounder, live, ...row }): MyListedPage => ({
         ...row,
+        visibility: visibility === "restricted" ? "restricted" : null,
         live: live === 1,
         takedown: takedownId === null ? null : { id: takedownId, byFounder: byFounder === 1 },
       }));
@@ -767,6 +775,26 @@ export function artifactStore(env: Env): ArtifactStore {
 
     async setDisplayName(accountId, name, at) {
       await env.DB.prepare("UPDATE accounts SET display_name = ?2, profile_updated_at = ?3 WHERE id = ?1").bind(accountId, name, at).run();
+    },
+
+    async newPagesOf(accountId) {
+      const row = await env.DB.prepare("SELECT new_pages AS value FROM accounts WHERE id = ?").bind(accountId).first<{ value: string | null }>();
+      return row?.value === "public" ? "public" : null;
+    },
+
+    async setNewPages(accountId, value) {
+      await env.DB.prepare("UPDATE accounts SET new_pages = ?2 WHERE id = ?1").bind(accountId, value).run();
+    },
+
+    async setVisibility({ artifactId, owner, house, visibility }) {
+      // The owner is checked in the statement that writes. Only the column changes: links, take-downs and versions stay as they are.
+      const done = await env.DB.prepare(
+        `UPDATE artifacts SET visibility = ?2
+          WHERE id = ?1 AND (owner = ?3 OR (?4 = 1 AND owner IS NULL AND created_by <> 'e2e'))`,
+      )
+        .bind(artifactId, visibility, owner, house ? 1 : 0)
+        .run();
+      return done.meta.changes === 1;
     },
 
     async identityPictureUrl(accountId, provider) {
@@ -1219,7 +1247,7 @@ export function artifactStore(env: Env): ArtifactStore {
       const row = await env.DB.prepare(
         `SELECT a.created_by AS createdBy, a.owner, v.version, v.r2_key AS fileKey, v.screenshot_key AS screenshotKey, v.own_image AS ownImage,
                 (SELECT l.link_id FROM links l WHERE l.artifact_id = a.id AND l.link_id IS NOT NULL ORDER BY l.created_at LIMIT 1) AS linkId,
-                (EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AND NOT ${suspended("a.id")}) AS live
+                (EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AND a.visibility IS NULL AND NOT ${suspended("a.id")}) AS live
            FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.version = a.current_version
           WHERE a.id = ?`,
       )
@@ -1235,6 +1263,7 @@ export function artifactStore(env: Env): ArtifactStore {
             AND (v.screenshot_key IS NULL OR (?3 = 0 AND v.own_image IS NULL))
             AND (?3 = 0 OR (NOT EXISTS (SELECT 1 FROM screenshot_stops WHERE day = ?4) AND (SELECT COUNT(*) FROM screenshot_calls WHERE day = ?4) < ?5))
             AND EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL AND l.link_id IS NOT NULL)
+            AND a.visibility IS NULL
             AND NOT ${suspended("a.id")}
             AND (SELECT COUNT(*) FROM screenshot_calls c WHERE c.artifact_id = a.id AND c.version = v.version AND c.outcome <> 'stored') < ?2
           ORDER BY a.created_at DESC, a.id DESC LIMIT ?1`,
@@ -1317,7 +1346,7 @@ export function artifactStore(env: Env): ArtifactStore {
            FROM links l
            JOIN artifacts a ON a.id = l.artifact_id
            JOIN versions v ON v.artifact_id = a.id AND v.version = COALESCE(l.pinned_version, a.current_version)
-          WHERE l.link_hash = ? AND l.revoked_at IS NULL AND NOT ${suspended("a.id")}`,
+          WHERE l.link_hash = ? AND l.revoked_at IS NULL AND a.visibility IS NULL AND NOT ${suspended("a.id")}`,
       )
         .bind(linkHash)
         .first<{ r2_key: string }>();
@@ -1334,7 +1363,7 @@ export function artifactStore(env: Env): ArtifactStore {
            FROM links l
            JOIN artifacts a ON a.id = l.artifact_id
            JOIN versions v ON v.artifact_id = a.id AND v.version = COALESCE(l.pinned_version, a.current_version)
-          WHERE l.link_hash = ? AND l.revoked_at IS NULL AND NOT ${suspended("a.id")}`,
+          WHERE l.link_hash = ? AND l.revoked_at IS NULL AND a.visibility IS NULL AND NOT ${suspended("a.id")}`,
       )
         .bind(linkHash)
         .first<{ r2_key: string; version: number; previewSlot: number; hasScreenshot: number }>();
@@ -1352,7 +1381,7 @@ export function artifactStore(env: Env): ArtifactStore {
            FROM links l
            JOIN artifacts a ON a.id = l.artifact_id
            JOIN versions v ON v.artifact_id = a.id AND v.version = COALESCE(l.pinned_version, a.current_version)
-          WHERE l.link_hash = ? AND l.revoked_at IS NULL AND NOT ${suspended("a.id")} AND v.screenshot_key IS NOT NULL`,
+          WHERE l.link_hash = ? AND l.revoked_at IS NULL AND a.visibility IS NULL AND NOT ${suspended("a.id")} AND v.screenshot_key IS NOT NULL`,
       )
         .bind(linkHash)
         .first<{ key: string }>();
@@ -1455,7 +1484,7 @@ export function artifactStore(env: Env): ArtifactStore {
 
     async isLinkLive(linkHash) {
       const row = await env.DB.prepare(
-        `SELECT 1 AS live FROM links WHERE link_hash = ? AND revoked_at IS NULL AND NOT ${suspended("artifact_id")}`,
+        `SELECT 1 AS live FROM links WHERE link_hash = ? AND revoked_at IS NULL AND ${isPublic("artifact_id")} AND NOT ${suspended("artifact_id")}`,
       )
         .bind(linkHash)
         .first();
@@ -1466,8 +1495,8 @@ export function artifactStore(env: Env): ArtifactStore {
       // As changeSlot, one transaction, but the page is found through its link, which must not be
       // revoked, in the very statement that records the change. The slot must exist. And the page
       // must have fewer than maxSince guest changes since `since`. Nothing here can create a slot.
-      const live = `l.link_hash = ?1 AND l.revoked_at IS NULL AND NOT ${suspended("l.artifact_id")}`;
-      const artifact = `(SELECT artifact_id FROM links WHERE link_hash = ?1 AND revoked_at IS NULL AND NOT ${suspended("artifact_id")})`;
+      const live = `l.link_hash = ?1 AND l.revoked_at IS NULL AND ${isPublic("l.artifact_id")} AND NOT ${suspended("l.artifact_id")}`;
+      const artifact = `(SELECT artifact_id FROM links WHERE link_hash = ?1 AND revoked_at IS NULL AND ${isPublic("artifact_id")} AND NOT ${suspended("artifact_id")})`;
       const newest = `(SELECT MAX(seq) FROM state_changes WHERE artifact_id = ${artifact})`;
       const results = await env.DB.batch<{ seq: number }>([
         env.DB.prepare(
@@ -1505,7 +1534,7 @@ export function artifactStore(env: Env): ArtifactStore {
       // Nothing was written. Why is read now, only for the answer.
       const [page, slot, count] = await env.DB.batch<Record<string, string | number | null>>([
         env.DB.prepare(
-          `SELECT artifact_id AS id FROM links WHERE link_hash = ? AND revoked_at IS NULL AND NOT ${suspended("artifact_id")}`,
+          `SELECT artifact_id AS id FROM links WHERE link_hash = ? AND revoked_at IS NULL AND ${isPublic("artifact_id")} AND NOT ${suspended("artifact_id")}`,
         ).bind(c.linkHash),
         env.DB.prepare(
           `SELECT s.value, s.seq FROM state_slots s JOIN links l ON l.artifact_id = s.artifact_id
@@ -1528,7 +1557,7 @@ export function artifactStore(env: Env): ArtifactStore {
       // One transaction: the check that the link is live and the reads agree.
       const [live, newest, slots] = await env.DB.batch<Record<string, string | number | null>>([
         env.DB.prepare(
-          `SELECT artifact_id AS id FROM links WHERE link_hash = ? AND revoked_at IS NULL AND NOT ${suspended("artifact_id")}`,
+          `SELECT artifact_id AS id FROM links WHERE link_hash = ? AND revoked_at IS NULL AND ${isPublic("artifact_id")} AND NOT ${suspended("artifact_id")}`,
         ).bind(linkHash),
         env.DB.prepare(
           `SELECT MAX(c.seq) AS seq FROM state_changes c JOIN links l ON l.artifact_id = c.artifact_id

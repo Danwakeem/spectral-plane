@@ -22,6 +22,7 @@ import { FolderCard } from "@/components/folder-card";
 import { Notices, dismiss } from "@/components/notices";
 import { PageCard } from "@/components/page-card";
 import { Planet, Star } from "@/components/planet";
+import { VisibilityDialog } from "@/components/visibility";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -46,6 +47,7 @@ import {
   moveItems,
   renameFolder,
   restorePage,
+  setVisibility,
   type Change,
   type FolderData,
   type LandingData,
@@ -98,6 +100,12 @@ export async function action({ request }: ActionFunctionArgs): Promise<Outcome> 
   const csrf = String(form.get("csrf") ?? "");
   if (form.get("intent") === "dismiss") return await dismiss(csrf, String(form.get("provider") ?? ""));
   const artifactId = String(form.get("artifactId") ?? "");
+  if (form.get("intent") === "visibility") {
+    const to = form.get("visibility") === "public" ? "public" : "restricted";
+    const switched = await setVisibility(csrf, artifactId, to);
+    if (switched.ok) return { ok: true, message: to === "public" ? "The page is public. Anyone with its link can see it." : "The page is private. Its link now answers as an unknown link." };
+    return { ok: false, message: FAILED[switched.code] ?? "Nothing was changed. Please try again." };
+  }
   const archiving = form.get("intent") === "archive";
   const done = archiving ? await archivePage(csrf, artifactId) : await restorePage(csrf, artifactId, Number(form.get("putBackId")));
   if (done.ok) {
@@ -200,6 +208,7 @@ function Screen({ data }: { data: Listed }) {
   const fetcher = useFetcher<Outcome>();
   const revalidator = useRevalidator();
   const [confirming, setConfirming] = useState<PageData | null>(null);
+  const [switching, setSwitching] = useState<PageData | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [dragging, setDragging] = useState<string[] | null>(null);
@@ -296,6 +305,7 @@ function Screen({ data }: { data: Listed }) {
             onSelect={(p, checked) => tick(itemKey("page", p.id), checked)}
             onMove={(p) => setDialog({ kind: "move", keys: [itemKey("page", p.id)], label: `“${p.title}”`, from: p.folderId })}
             onArchive={setConfirming}
+            onSwitch={setSwitching}
             onRestore={(p) => send({ intent: "restore", artifactId: p.id, putBackId: String(p.putBackId) })}
           />
         ))}
@@ -434,6 +444,8 @@ function Screen({ data }: { data: Listed }) {
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
+
+        <VisibilityDialog page={switching} onClose={() => setSwitching(null)} onConfirm={(p, to) => send({ intent: "visibility", artifactId: p.id, visibility: to })} />
 
         {dialog?.kind === "new" && (
           <NameDialog

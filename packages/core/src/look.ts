@@ -89,3 +89,16 @@ export const LOOK_WORDS =
  */
 export const LOOK_WORDS_FETCH =
   "\nA picture from the web can be added by its address: add_image with imageUrl, instead of the file's bytes.";
+
+/**
+ * The server instruction about the address a publish returns (R-0020 §7.3). One line, after the look words.
+ */
+export const VIEW_URL_WORDS =
+  '\nWhen you give the person a page, give them the viewUrl as it was returned. If its visibility is "restricted", say it opens in the Spectral Plane app for people with access, not as a public link.';
+
+/**
+ * One plain sentence wherever state is taught (T-0124, the review of T-0122): a restricted page is not served by the viewer, so the page's script cannot reach
+ * its state, and the frame the app shows it in blocks network calls.
+ */
+export const RESTRICTED_STATE_WORDS =
+  'A restricted page has no state: it cannot save or read any, because its script reaches state only through its public link, so do not build a stateful page unless the person has made it public ("Anyone with the link") first.';

@@ -563,6 +563,23 @@ view_headers "preview: an unknown link"
 cmp -s "$tmp/body" "$tmp/unknown-body" || die "preview: an unknown link: the answer differs from an unknown link's"
 echo "smoke: ok: preview: the address of a page's screenshot answers as an unknown link when there is none, header set"
 
+# A restricted page (T-0124, R-0020 B1). The e2e key publishes public unless it asks otherwise; asked, the page is restricted: its viewUrl is its address
+# in the app (an id, not a secret) and no speck.page link is given. A key can never ask for public. The page keeps a link that nobody can read back, so
+# what its link answers at the viewer is proved by the workers' own tests (workers/api/test/restricted-pages.test.ts), which hold the link; here the
+# answer an unknown link gives at /a/, preview.jpg and /s/ is the one the viewer steps above and below already compare against.
+restricted_html="<!doctype html>$share<p>smoke restricted $nonce</p>"
+request "restricted: publish" yes /v1/artifacts "${json[@]}" -X POST --data "{\"title\":\"[e2e] smoke restricted\",\"html\":\"$restricted_html\",\"visibility\":\"restricted\"}"
+want "restricted: publish" 201
+check "restricted: publish: an app address, no speck.page link" '.visibility == "restricted" and .version == 1 and (.artifactId | test("\\A[0-9a-f-]{36}\\z")) and .viewUrl == ("'"$app_origin"'/pages/" + .artifactId) and (keys | sort) == ["artifactId", "version", "viewUrl", "visibility"] and (tostring | contains("/a/") | not)'
+restricted_id=$(jq -r .artifactId "$tmp/body")
+request "restricted: a key cannot ask for public" yes /v1/artifacts "${json[@]}" -X POST --data "{\"title\":\"[e2e] smoke restricted\",\"html\":\"$restricted_html\",\"visibility\":\"public\"}"
+want "restricted: a key cannot ask for public" 400
+check "restricted: a key cannot ask for public: refused in the one set of words" '.error.code == "invalid_request" and .error.message == "an agent cannot make a page public. The person can, in the app; or they can set new pages to public in their settings."'
+request "restricted: get" yes "/v1/artifacts/$restricted_id"
+want "restricted: get" 200
+check "restricted: get: says restricted and gives the app address, no speck.page link" '.visibility == "restricted" and .appUrl == ("'"$app_origin"'/pages/" + .artifactId) and (tostring | contains("/a/") | not)'
+echo "smoke: ok: restricted: published with an app address and no public link, public refused"
+
 # The planet favicon (T-0112): the viewer's header set, but a browser may keep it. Fixed bytes, nothing added to any page for it.
 # favicon LABEL PATH TYPE: 200, TYPE, the set below and the cache header that replaces "no-store".
 favicon() {
@@ -1455,6 +1472,16 @@ app_headers_are "app pages without a session"
 header_is "app pages without a session" "location: /"
 [ -z "$(set_cookie_lines)" ] || die "app pages without a session: sets a cookie"
 echo "smoke: ok: app pages without a session: redirected to the home page, header set, no cookie"
+
+# T-0124: a restricted page's address without a session is the home page, with the one cookie that brings the person back to it after signing in
+# (the address itself, and nothing else); it says nothing of the page.
+app_request "app restricted page without a session" "/pages/$restricted_id"
+want "app restricted page without a session" 303
+app_headers_are "app restricted page without a session"
+header_is "app restricted page without a session" "location: /"
+[ "$(set_cookie_lines | wc -l)" = 1 ] || die "app restricted page without a session: not exactly the one sign-in return cookie"
+set_cookie_lines | grep -qiE '^set-cookie: __Host-authorize=[A-Za-z0-9_-]+; ' || die "app restricted page without a session: not exactly the one sign-in return cookie"
+echo "smoke: ok: app restricted page without a session: redirected to the home page, header set, only the return cookie"
 
 # T-0123: a navigation that another site began, with no session cookie, is answered with the one page that asks again for the same address (the
 # skeleton of the app (T-0125), a refresh to the same path and query, no cookie of its own); the follow-up our own page makes is same-origin and gets the answer above.

@@ -99,6 +99,7 @@ describe("the picture on a card", () => {
     await page.getByRole("link", { name: "Continue with GitHub" }).click();
     await page.waitForURL(`${stack.app}/pages`);
     const [{ id: accountId }] = await stack.query("SELECT id FROM accounts WHERE github_id = ?", who.id);
+    await stack.query("UPDATE accounts SET new_pages = 'public' WHERE id = ?", accountId); // T-0124: this test is about public pages
     key = (await (await fetch(`${stack.api}/v1/accounts/${accountId}/keys`, { method: "POST", headers: bearer(FOUNDER_KEY), body: "{}" })).json()).key;
     first = await publishAs(key, "Harbour at dawn");
     // The screenshot is taken after the answer: wait for the value that says it is there.

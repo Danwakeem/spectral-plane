@@ -9,7 +9,7 @@ import { IMAGE_FETCH_TIMEOUT_MS, imageAddress, MAX_IMAGE_REDIRECTS } from "./ima
 import { previewPolicy } from "./preview-policy";
 import { anchorOf, MAX_ANCHOR_BYTES, MAX_COMMENT_BYTES, MAX_COMMENT_CHARS, noteOf, utf8Bytes } from "./comment-anchor";
 import { checkProfilePicture, MAX_PROFILE_PICTURE_BYTES, pictureHostAllowed, sizedPictureAddress, type PictureProvider } from "./profile-picture";
-import type { ArtifactRecord, ArtifactStore, CommentGuard, CommentOutcome, FolderRow, ImageFetcher, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, StoredComment, StoredPicture, StoredWay, WriteGuard } from "./store";
+import type { ArtifactRecord, ArtifactStore, CommentGuard, CommentOutcome, FolderRow, ImageFetcher, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, MyListedPage, StoredComment, StoredPicture, StoredWay, WriteGuard } from "./store";
 
 export const MAX_HTML_BYTES = 1_048_576;
 export const MAX_TITLE_CODE_POINTS = 200;
@@ -69,6 +69,8 @@ export interface Context {
   authorKeySecret?: string;
   /** Set only by the adapter of the chat view's own tool: `preview` then adds `people`. Never set for a key's call (agents never get a picture). */
   people?: boolean;
+  /** The app's origin, for the address of a restricted page (R-0020 §7.3). Without it a restricted page has no address to give, and a request that needs one is "unavailable". */
+  appBase?: URL;
 }
 export interface ReviseContext extends Context {
   now: Date;
@@ -93,10 +95,17 @@ export interface PublishContext extends ReviseContext {
 export interface Published {
   artifactId: string;
   version: number;
-  /** Returned here and nowhere else; only its link hash is stored. */
+  /**
+   * What to give the person. A public page: its link, returned here and nowhere else (only its link hash is stored). A restricted page:
+   * its address in the app, an id and not a secret (R-0020 §7.3).
+   */
   viewUrl: string;
+  visibility: "public" | "restricted";
 }
-export type ArtifactMeta = ArtifactRecord;
+export type ArtifactMeta = ArtifactRecord & {
+  /** The page's address in the app: an id, not a secret. It opens only for people with access. Absent when the service has no app. */
+  appUrl?: string;
+};
 export interface Revised {
   artifactId: string;
   /** The version this request saved, now or the first time it was sent. */
@@ -319,6 +328,14 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
   if (!checked.ok) return checked;
   const bytes = checked.value;
 
+  // What the page starts as (R-0020 §7.2). A key only narrows: it can ask for restricted, never for public, and it cannot change what the person chose.
+  const asked = field(input, "visibility");
+  if (asked === "public") return fail("invalid_request", CANNOT_MAKE_PUBLIC);
+  if (asked !== undefined && asked !== "restricted") return fail("invalid_request", 'visibility must be "restricted", or left out');
+  const account = ctx.principal.account;
+  const restricted = asked === "restricted" || (account !== undefined && (await ctx.store.newPagesOf(account)) === null);
+  if (restricted && !ctx.appBase) return fail("unavailable", "this service has no app address to give for a restricted page, so nothing was published");
+
   const guard = writeGuard(ctx.principal, ctx.now, { bytes: bytes.byteLength, newPage: true, newVersion: true });
   // Before the file is written, so that a refused request leaves nothing behind; create asks again, in the write.
   const over = guard && (await ctx.store.breach(guard));
@@ -338,10 +355,19 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
     linkHash: await sha256Hex(linkId),
     linkId,
     previewSlot: await previewSlotOf(bytes),
+    visibility: restricted ? "restricted" : null,
   }, guard ?? undefined);
   if (refused) return limitRefusal(refused, ctx.store, guard!.owner);
-  return { ok: true, value: { artifactId, version: 1, viewUrl: new URL(`/a/${linkId}`, ctx.viewBase).href } };
+  const viewUrl = restricted ? appAddress(ctx.appBase!, artifactId) : new URL(`/a/${linkId}`, ctx.viewBase).href;
+  return { ok: true, value: { artifactId, version: 1, viewUrl, visibility: restricted ? "restricted" : "public" } };
 }
+
+/** The words of the refusal when a key asks for a public page (R-0020 §7.2). */
+export const CANNOT_MAKE_PUBLIC =
+  "an agent cannot make a page public. The person can, in the app; or they can set new pages to public in their settings.";
+
+/** A page's address in the app. An id, not a secret: it opens only for people who are signed in and have access. */
+const appAddress = (appBase: URL, artifactId: string): string => new URL(`/pages/${artifactId}`, appBase).href;
 
 /**
  * What one person's account may hold and do (R-0010 S2, R-0014 §4): the only place these numbers are written.
@@ -401,7 +427,7 @@ export async function getArtifact(input: unknown, ctx: Context): Promise<Result<
   const record = id !== null && ARTIFACT_ID.test(id) ? await ctx.store.find(id, MAX_LISTED_VERSIONS) : null;
   if (!record || !mayReach(ctx.principal, record.createdBy, record.owner)) return noSuchArtifact();
   const { owner: _owner, ...meta } = record;
-  return { ok: true, value: meta };
+  return { ok: true, value: ctx.appBase ? { ...meta, appUrl: appAddress(ctx.appBase, record.artifactId) } : meta };
 }
 
 export interface ArtifactList {
@@ -2317,7 +2343,7 @@ export interface MyPage {
   versions: number;
   /** Shown (its link opens it) or taken down. */
   shown: boolean;
-  /** Where Open goes: only for a shown page whose link was kept, built on the viewer's origin. Not in any API answer. */
+  /** Where Open goes: only for a shown, public page whose link was kept, built on the viewer's origin. A restricted page has none: it opens in the app. Not in any API answer. */
   openUrl: string | null;
   /** The number a put back must carry, for a page taken down that its owner may put back. */
   putBackId: number | null;
@@ -2327,6 +2353,8 @@ export interface MyPage {
   openComments: number;
   /** The folder the page sits in (T-0118), or null at the top level. */
   folderId: string | null;
+  /** Public pages serve at their link; restricted ones only in the app and the chat view (R-0020). */
+  visibility: "public" | "restricted";
 }
 export interface MyPages {
   pages: MyPage[];
@@ -2518,6 +2546,24 @@ export async function readPicture(input: unknown, ctx: PersonContext): Promise<R
   return found ? { ok: true, value: { bytes: found.bytes, contentType: found.type } } : fail("not_found", "no such picture");
 }
 
+function myPageOf(row: MyListedPage, viewBase: URL): MyPage {
+  const restricted = row.visibility === "restricted";
+  return {
+    artifactId: row.artifactId,
+    title: row.title,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    versions: row.versions,
+    shown: row.live,
+    openUrl: !restricted && row.live && row.linkId !== null && LINK_ID.test(row.linkId) ? new URL(`/a/${row.linkId}`, viewBase).href : null,
+    putBackId: !row.live && row.takedown && !row.takedown.byFounder ? row.takedown.id : null,
+    takenDownByFounder: row.takedown?.byFounder === true,
+    openComments: row.openComments,
+    folderId: row.folderId,
+    visibility: restricted ? "restricted" : "public",
+  };
+}
+
 /** The signed-in person's pages, newest first, 50 a page. Whose pages is decided here, from the session alone. */
 export async function listMyPages(input: unknown, ctx: PersonContext): Promise<Result<MyPages>> {
   const person = await personOf(input, ctx, false);
@@ -2538,22 +2584,60 @@ export async function listMyPages(input: unknown, ctx: PersonContext): Promise<R
     before,
     limit: MY_PAGES_PER_PAGE + 1,
   });
-  const pages = rows.slice(0, MY_PAGES_PER_PAGE).map((row): MyPage => ({
-    artifactId: row.artifactId,
-    title: row.title,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-    versions: row.versions,
-    shown: row.live,
-    openUrl: row.live && row.linkId !== null && LINK_ID.test(row.linkId) ? new URL(`/a/${row.linkId}`, ctx.viewBase).href : null,
-    putBackId: !row.live && row.takedown && !row.takedown.byFounder ? row.takedown.id : null,
-    takenDownByFounder: row.takedown?.byFounder === true,
-    openComments: row.openComments,
-    folderId: row.folderId,
-  }));
+  const pages = rows.slice(0, MY_PAGES_PER_PAGE).map((row) => myPageOf(row, ctx.viewBase));
   const last = pages[MY_PAGES_PER_PAGE - 1];
   const next = rows.length > MY_PAGES_PER_PAGE && last ? encodeCursor({ createdAt: last.createdAt, artifactId: last.artifactId }) : null;
   return { ok: true, value: { pages, next } };
+}
+
+/**
+ * One of the person's own pages, as the list shows it: the commenting view's loader (R-0020 §3.1), in place of reading the whole list. Whose page is
+ * decided by the session alone; another person's page and an unknown id are the same answer.
+ */
+export async function readMyPage(input: unknown, ctx: PersonContext): Promise<Result<MyPage>> {
+  const person = await personOf(input, ctx, false);
+  if (!person.ok) return person;
+  const artifactId = field(input, "artifactId");
+  if (typeof artifactId !== "string" || !ARTIFACT_ID.test(artifactId)) return noSuchArtifact();
+  const [row] = await ctx.store.listMine({ owner: person.value.principal.account!, house: person.value.principal.house === true, words: [], before: null, limit: 1, only: artifactId });
+  return row ? { ok: true, value: myPageOf(row, ctx.viewBase) } : noSuchArtifact();
+}
+
+/**
+ * Makes one of the person's own pages public or restricted (R-0020 §8.4). Only a session can make a page public: it needs the session's token and its form token, which no key,
+ * tool or `/v1` call carries. The link is kept, so a page made public again is served at its old link; nothing here puts a taken-down page back.
+ */
+export async function setMyPageVisibility(input: unknown, ctx: PersonContext): Promise<Result<{ artifactId: string; visibility: "public" | "restricted" }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const artifactId = field(input, "artifactId");
+  const visibility = field(input, "visibility");
+  if (visibility !== "public" && visibility !== "restricted") return fail("invalid_request", 'visibility must be "public" or "restricted"');
+  if (typeof artifactId !== "string" || !ARTIFACT_ID.test(artifactId)) return noSuchArtifact();
+  const done = await ctx.store.setVisibility({
+    artifactId,
+    owner: person.value.principal.account!,
+    house: person.value.principal.house === true,
+    visibility: visibility === "restricted" ? "restricted" : null,
+  });
+  return done ? { ok: true, value: { artifactId, visibility } } : noSuchArtifact();
+}
+
+/** What the person's new pages start as: "restricted" unless they chose "public" (R-0020 §7.1). */
+export async function readMyNewPages(input: unknown, ctx: PersonContext): Promise<Result<{ newPages: "public" | "restricted" }>> {
+  const person = await personOf(input, ctx, false);
+  if (!person.ok) return person;
+  return { ok: true, value: { newPages: (await ctx.store.newPagesOf(person.value.principal.account!)) === "public" ? "public" : "restricted" } };
+}
+
+/** Sets what the person's new pages start as. Session and form token only: a key cannot change it, and no page it publishes can ask for more than this. */
+export async function setMyNewPages(input: unknown, ctx: PersonContext): Promise<Result<{ newPages: "public" | "restricted" }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const value = field(input, "newPages");
+  if (value !== "public" && value !== "restricted") return fail("invalid_request", 'newPages must be "public" or "restricted"');
+  await ctx.store.setNewPages(person.value.principal.account!, value === "public" ? "public" : null);
+  return { ok: true, value: { newPages: value } };
 }
 
 /** Takes down one of the person's own pages: the existing take-down, as this person. Another's page is not found. */

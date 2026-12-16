@@ -5,7 +5,7 @@ import { authenticate } from "@spectral/core";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { authorizationServer } from "../src/oauth";
-import { ORIGIN, env as baseEnv, headers, META, migrate } from "./helpers";
+import { env as baseEnv, headers, META, migrate, ORIGIN, publicNewPages } from "./helpers";
 
 const APP = "https://app.speck.page";
 const RESOURCE = `${APP}/mcp`;
@@ -68,7 +68,9 @@ interface Issued { accountId: string; keyId: string; key: string }
 async function makeAccount(): Promise<Issued> {
   const response = await send(`${ORIGIN}/v1/accounts`, { method: "POST", headers: headers(FOUNDER, { "Content-Type": "application/json" }), body: "{}" });
   expect(response.status).toBe(201);
-  return (await response.json()) as Issued;
+  const issued = (await response.json()) as Issued;
+  await publicNewPages(issued.accountId);
+  return issued;
 }
 
 const b64url = (bytes: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");

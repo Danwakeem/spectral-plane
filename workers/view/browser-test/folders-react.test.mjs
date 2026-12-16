@@ -168,6 +168,7 @@ describe("folders on the Pages screen", () => {
   it("makes a folder, opens it, nests one inside it, and draws names as text", async () => {
     await signIn();
     [{ id: who.accountId }] = [{ id: (await stack.query("SELECT id FROM accounts WHERE github_id = ?", who.id))[0].id }];
+    await stack.query("UPDATE accounts SET new_pages = 'public' WHERE id = ?", who.accountId); // T-0124: this test is about public pages
     key = (await (await fetch(`${stack.api}/v1/accounts/${who.accountId}/keys`, { method: "POST", headers: bearer(FOUNDER_KEY), body: "{}" })).json()).key;
     for (const title of ["Alpha", "Beta", "Gamma", "Delta"]) pages[title] = await publishAs(key, title);
     context.on("page", (p) => opened.push(p));

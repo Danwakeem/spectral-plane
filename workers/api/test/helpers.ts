@@ -3,6 +3,7 @@ import { env as baseEnv, exports } from "cloudflare:workers";
 import { expect } from "vitest";
 import type { Env } from "../src/env";
 import { sdkLeaks, sdkOnly } from "../../view/test/sdk-only";
+import { artifactStore } from "../src/store";
 
 export const env = baseEnv as unknown as Env & { TEST_MIGRATIONS: D1Migration[]; TEST_SDK_HEADERS: string };
 export const ORIGIN = "https://spectral-api.example.workers.dev";
@@ -66,3 +67,9 @@ export const linkIdOf = (viewUrl: string) => new URL(viewUrl).pathname.replace(/
 
 export const count = async (table: "artifacts" | "versions" | "links") =>
   (await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())!.n;
+
+/**
+ * Sets an account's new pages to public (T-0124, R-0020 §7.1): a page published with that account's key then gets a link on speck.page, as
+ * every page did before pages could be restricted. Tests that look at what a public link serves call it in their setup; none of their assertions change.
+ */
+export const publicNewPages = (accountId: string) => artifactStore(env).setNewPages(accountId, "public");

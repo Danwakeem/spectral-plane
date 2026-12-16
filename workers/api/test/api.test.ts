@@ -18,6 +18,7 @@ describe("one capability core behind HTTP and MCP", () => {
       artifactId: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/),
       version: 1,
       viewUrl: expect.stringMatching(VIEW_URL),
+      visibility: "public",
     });
     const meta = await tool("get_artifact", { artifactId: published.artifactId });
     expect(meta.isError).toBe(false);

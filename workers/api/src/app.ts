@@ -120,7 +120,7 @@ export const noState = () => cookie(STATE, "", 0, "Lax");
 const joinCookie = (token: string) => cookie(JOIN, token, JOIN_QUESTION_SECONDS, "Strict");
 const noJoin = () => cookie(JOIN, "", 0, "Strict");
 // The authorize query is plain ASCII (a URL's own), kept as base64url so that no `;` or `,` of it reaches the header.
-const authorizeCookie = (query: string) => cookie(AUTHORIZE, btoa(query).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", ""), AUTHORIZE_SECONDS, "Lax");
+export const authorizeCookie = (query: string) => cookie(AUTHORIZE, btoa(query).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", ""), AUTHORIZE_SECONDS, "Lax");
 const noAuthorize = () => cookie(AUTHORIZE, "", 0, "Lax");
 
 /** The one cookie of this name, or null: a request with two is not trusted for either. */
@@ -385,10 +385,16 @@ function resumeQuery(request: Request): string | null {
   return text.length >= 1 && text.length <= MAX_AUTHORIZE_QUERY && /^[!-~]+$/.test(text) ? text : null;
 }
 
-/** Where sign-in hands back to: `/authorize` on this host with the kept query, whatever the cookie says. Else null. */
+/**
+ * Where sign-in hands back to: `/authorize` on this host with the kept query, whatever the cookie says, or, for the one other kept text, a
+ * page's own address in the app (R-0020 §3.1, S12): the text is exactly `page=<uuid>`, and the target `/pages/<uuid>`, nothing else, never an address from
+ * outside. A real authorize query always has a `response_type` and a client, so it is never exactly this. Else null.
+ */
 const resumeTarget = (request: Request): string | null => {
   const query = resumeQuery(request);
-  return query === null ? null : `/authorize?${query}`;
+  if (query === null) return null;
+  const page = /^page=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(query)?.[1];
+  return page === undefined ? `/authorize?${query}` : `/pages/${page}`;
 };
 
 const cut = (value: string, max: number) => (value.length > max ? `${value.slice(0, max)}...` : value);

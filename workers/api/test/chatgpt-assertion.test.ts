@@ -7,7 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import worker from "../src/index";
 import { agentGrants } from "../src/oauth";
 import { artifactStore } from "../src/store";
-import { env as baseEnv, headers, META, migrate } from "./helpers";
+import { env as baseEnv, headers, META, migrate, publicNewPages } from "./helpers";
 
 const APP = "https://app.speck.page";
 const RESOURCE = `${APP}/mcp`;
@@ -98,6 +98,7 @@ async function person() {
   if (!signed.ok) throw new Error("sign-in");
   const read = await readSession({ token: signed.value.token }, ctx);
   if (!read.ok) throw new Error("session");
+  await publicNewPages(signed.value.accountId);
   return { accountId: signed.value.accountId, token: signed.value.token, csrf: read.value.csrf };
 }
 

@@ -24,6 +24,8 @@ import {
   previewMyPage,
   PROVIDER_LABELS,
   putBackMyPage,
+  readMyNewPages,
+  readMyPage,
   readPagePicture,
   removePicture,
   removeWay,
@@ -32,6 +34,8 @@ import {
   revokeMyKey,
   setDisplayName,
   setMyCommentResolved,
+  setMyNewPages,
+  setMyPageVisibility,
   setMatching,
   setPictureFromProvider,
   takeDownMyPage,
@@ -42,7 +46,7 @@ import {
 import manifest from "../app-dist/.vite/manifest.json";
 import { SKELETON_CSS } from "./app-style";
 import { skeletonFor } from "./skeleton";
-import { cookieOf, noSession, personContext, randomHex, redirect, SESSION, sessionOf } from "./app";
+import { authorizeCookie, cookieOf, noSession, personContext, randomHex, redirect, SESSION, sessionOf } from "./app";
 import type { Env } from "./env";
 import { FAVICON_ICO, FAVICON_SVG, ICON_LINKS } from "./favicon";
 import { agentGrants } from "./oauth";
@@ -196,6 +200,7 @@ const pageOf = (page: MyPage) => ({
   putBackId: page.putBackId,
   openComments: page.openComments,
   folderId: page.folderId,
+  visibility: page.visibility,
 });
 
 /** The routes, and the one capability each calls. A route not here is an unknown address: this adapter does not answer it. */
@@ -207,6 +212,7 @@ const KNOWN = new Set([
   "POST /_api/pages/put-back",
   "POST /_api/pages/comments",
   "POST /_api/pages/comments/resolve",
+  "POST /_api/pages/visibility",
   "GET /_api/folders",
   "POST /_api/folders/make",
   "POST /_api/folders/rename",
@@ -222,6 +228,7 @@ const KNOWN = new Set([
   "POST /_api/account/picture/remove",
   "POST /_api/account/ways/remove",
   "POST /_api/account/matching",
+  "POST /_api/account/new-pages",
   "POST /_api/account/notice/dismiss",
 ]);
 
@@ -253,8 +260,8 @@ async function pictureRoute(request: Request, env: Env, artifactId: string, sess
   });
 }
 
-/** The two reads of the commenting view (R-0019 §5): one page of the person's own, by its id. */
-const PAGE_READ = /^GET \/_api\/pages\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(preview|comments)$/;
+/** The reads of the commenting view (R-0019 §5): one page of the person's own, by its id, and its preview and comments. The page itself (`readMyPage`) is what the view's loader reads (R-0020 §3.1). */
+const PAGE_READ = /^GET \/_api\/pages\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/(preview|comments))?$/;
 
 /** The frame address of a page (R-0019 §4.2, T-0119). */
 const FRAME_ROUTE = /^\/_frame\/pages\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
@@ -306,6 +313,10 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
   if (read) {
     // What the commenting view loads: the page (no policy: the frame address carries it) and every thread, the person's own page only.
     const input = { token, artifactId: read[1] };
+    if (read[2] === undefined) {
+      const found = await readMyPage(input, context);
+      return found.ok ? jsonAnswer(pageOf(found.value)) : errorAnswer(found.error);
+    }
     if (read[2] === "preview") {
       const found = await previewMyPage(input, context);
       return found.ok ? jsonAnswer({ artifactId: found.value.artifactId, title: found.value.title, version: found.value.version, html: found.value.html }) : errorAnswer(found.error);
@@ -349,6 +360,11 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
       const input = { token, csrf, artifactId: body.artifactId, takedownId: body.takedownId };
       const done: Result<unknown> = route === "POST /_api/pages/put-back" ? await putBackMyPage(input, context) : await takeDownMyPage(input, context);
       return done.ok ? jsonAnswer({ ok: true }) : errorAnswer(done.error);
+    }
+    // Who can see a page (R-0020 §8.4): the person's own session and form token, never a key. A write behind jsonBody's origin and Sec-Fetch-Site rules like every other.
+    case "POST /_api/pages/visibility": {
+      const done = await setMyPageVisibility({ token, csrf, artifactId: body.artifactId, visibility: body.visibility }, context);
+      return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
     }
     // Comments written from the commenting view (T-0121): the person's session, as `takeDownMyPage` is. Only these fields are read from the body: nothing in it can
     // set how the comment came or its label. The answers carry the core's own words, never the request's text.
@@ -412,7 +428,10 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
       if (!listed.ok) return errorAnswer(listed.error);
       const mine = listed.value;
       const have = mine.ways.map((w) => w.provider);
+      const started = await readMyNewPages({ token }, context);
+      if (!started.ok) return errorAnswer(started.error);
       return jsonAnswer({
+        newPages: started.value.newPages,
         displayName: session.displayName,
         signInName: session.name,
         picture: session.picture === null ? null : { url: `/account/picture/${session.picture.id}`, from: session.picture.from },
@@ -423,6 +442,10 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
         matchingLocked: mine.matchingLocked,
         notice: mine.joined !== null && mine.joined.notice ? { provider: mine.joined.provider, label: mine.joined.label, at: mine.joined.at, present: mine.joined.present } : null,
       });
+    }
+    case "POST /_api/account/new-pages": {
+      const done = await setMyNewPages({ token, csrf, newPages: body.newPages }, context);
+      return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
     }
     case "POST /_api/account/name": {
       const done = await setDisplayName({ token, csrf, name: body.name }, context);
@@ -479,7 +502,8 @@ export async function handleReact(request: Request, env: Env): Promise<Response 
   const session = await sessionOf(request, env);
   if (api) return await apiRoute(request, env, `${request.method} ${pathname}`, session);
   // A visitor with no session is sent home from every one of these addresses, as `/pages` always did.
-  if (session === null) return redirect("/");
+  // A page's own address is kept while the person signs in, and they come back to it (R-0020 S12): exactly `/pages/<uuid>`, which `resumeTarget` checks again.
+  if (session === null) return COMMENT_VIEW.test(pathname) ? redirect("/", [authorizeCookie(`page=${pathname.slice("/pages/".length)}`)]) : redirect("/");
   if (SCREENS.has(pathname) || COMMENT_VIEW.test(pathname)) return shell(env, pathname);
   // An old address goes to the screen's main address with the query it came with (`?q=`, `?done=`); the target is never taken from the request.
   return redirect(Object.hasOwn(MOVED, pathname) ? `${MOVED[pathname]}${search}` : "/pages");

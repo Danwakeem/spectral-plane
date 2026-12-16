@@ -2,15 +2,16 @@
 // (`/_frame/pages/<id>?v=<n>`): the frame's own header makes it a sandbox, and the app's policy lets it frame nothing else. Everything
 // that comes from the page or from a note (titles, snapshots, quotes, notes, names) is drawn here as text, and no node of the stored
 // page is ever put into this document.
-import { useSyncExternalStore } from "react";
-import { ArchiveRestoreIcon, ArrowLeftIcon, BotIcon, ClipboardCopyIcon, ExternalLinkIcon, MessageSquarePlusIcon, RefreshCwIcon } from "lucide-react";
+import { useState, useSyncExternalStore } from "react";
+import { ArchiveRestoreIcon, ArrowLeftIcon, BotIcon, ClipboardCopyIcon, ExternalLinkIcon, GlobeIcon, LockIcon, MessageSquarePlusIcon, RefreshCwIcon } from "lucide-react";
 import { Link, useFetcher, useLoaderData, useRevalidator, useRouteLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { addComment, getComments, getPages, getPreview, restorePage, setCommentResolved, type Change, type CommentData, type PageData, type SessionData, type ThreadData } from "@/lib/api";
+import { addComment, getComments, getPage, getPreview, restorePage, setCommentResolved, setVisibility, type Change, type CommentData, type PageData, type SessionData, type ThreadData } from "@/lib/api";
+import { switchLabel, VisibilityBadge, VisibilityDialog } from "@/components/visibility";
 import { createCommentStore, type CommentStore, type ViewState } from "@/lib/comment-view";
 import { cn } from "@/lib/utils";
 import { when } from "@/lib/when";
@@ -26,10 +27,9 @@ const storeFor = (artifactId: string): CommentStore => (held !== null && held.ge
 
 export async function loader({ params }: LoaderFunctionArgs): Promise<Data> {
   const artifactId = params.artifactId ?? "";
-  // An id that is not among the person's pages, and another person's, are the same: nothing at this address.
-  const [{ pages }, comments, preview] = await Promise.all([getPages(null), getComments(artifactId), getPreview(artifactId)]);
-  const page = pages.find((p) => p.id === artifactId);
-  if (page === undefined) throw new Response("Not found", { status: 404 });
+  // One page, read by its id (R-0020 §3.1), not the whole list. An id that is not the person's, and another person's, are the same: nothing at this address.
+  const [page, comments, preview] = await Promise.all([getPage(artifactId), getComments(artifactId), getPreview(artifactId)]);
+  if (page === null) throw new Response("Not found", { status: 404 });
   const store = storeFor(artifactId);
   store.setThreads(comments.threads);
   store.setPage(page.state === "published" ? preview : null);
@@ -54,6 +54,12 @@ export async function action({ request }: ActionFunctionArgs): Promise<Outcome> 
   const intent = String(form.get("intent") ?? "restore");
   const csrf = String(form.get("csrf") ?? "");
   const artifactId = String(form.get("artifactId") ?? "");
+  if (intent === "visibility") {
+    const to = form.get("visibility") === "public" ? "public" : "restricted";
+    const switched = await setVisibility(csrf, artifactId, to);
+    if (switched.ok) return { ok: true, message: to === "public" ? "The page is public. Anyone with its link can see it." : "The page is private. Its link now answers as an unknown link." };
+    return { ok: false, message: FAILED[switched.code] ?? "Nothing was changed. Please try again." };
+  }
   if (intent === "restore") {
     const done = await restorePage(csrf, artifactId, Number(form.get("putBackId")));
     return done.ok ? { ok: true, message: "The page is restored. Its link works again." } : { ok: false, message: FAILED[done.code] ?? "Nothing was changed. Please try again." };
@@ -278,6 +284,7 @@ export function Component() {
   const revalidator = useRevalidator();
   const fetcher = useFetcher<Outcome>();
   const writer = useFetcher<Outcome>();
+  const [switching, setSwitching] = useState<PageData | null>(null);
   const shown = view.threads.filter((thread) => view.showResolved || !thread.resolved);
   const open = view.threads.filter((thread) => !thread.resolved).length;
   const framed = page.state === "published" && view.version !== null;
@@ -305,7 +312,8 @@ export function Component() {
       <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="min-w-0 flex-1">
           <h1 className="font-heading text-2xl font-bold tracking-tight break-words">{page.title}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+            <VisibilityBadge page={page} />
             version {page.version} · {open} open{page.state !== "published" && " · " + (page.state === "archived" ? "archived" : "removed")}
           </p>
         </div>
@@ -338,7 +346,14 @@ export function Component() {
               Reload
             </Button>
           )}
-          {page.state === "published" && page.openUrl !== null && (
+          {page.state === "published" && (
+            <Button type="button" variant="outline" size="sm" className="max-md:h-10" disabled={fetcher.state !== "idle"} onClick={() => setSwitching(page)}>
+              {page.visibility === "restricted" ? <GlobeIcon /> : <LockIcon />}
+              {switchLabel(page)}
+            </Button>
+          )}
+          {/* A restricted page has no public address: this view is where it opens, so there is nothing to open in a new tab. */}
+          {page.state === "published" && page.visibility === "public" && page.openUrl !== null && (
             <Button asChild variant="outline" size="sm" className="max-md:h-10">
               <a href={page.openUrl} target="_blank" rel="noopener noreferrer">
                 Open page
@@ -446,6 +461,11 @@ export function Component() {
               {fetcher.data.message}
             </p>
           )}
+          {fetcher.data?.ok === true && (
+            <p role="status" className="mb-4 rounded-md border bg-muted/50 px-4 py-2.5 text-sm">
+              {fetcher.data.message}
+            </p>
+          )}
           {view.error?.kind === "resolve" && <div className="mb-4"><Refusal message={view.error.message} /></div>}
           {view.error?.kind === "comment" && view.mode !== "composing" && <div className="mb-4"><Refusal message={view.error.message} /></div>}
           {view.mode === "composing" && !narrow && (
@@ -491,6 +511,11 @@ export function Component() {
           </div>
         </SheetContent>
       </Sheet>
+      <VisibilityDialog
+        page={switching}
+        onClose={() => setSwitching(null)}
+        onConfirm={(p, to) => void fetcher.submit({ csrf: session.csrf, intent: "visibility", artifactId: p.id, visibility: to }, { method: "post" })}
+      />
     </div>
   );
 }

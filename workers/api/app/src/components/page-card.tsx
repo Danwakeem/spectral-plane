@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useDraggable } from "@dnd-kit/core";
-import { ArchiveIcon, ArchiveRestoreIcon, FolderIcon, ImageOffIcon, MessageSquareIcon, MoreHorizontalIcon } from "lucide-react";
+import { ArchiveIcon, ArchiveRestoreIcon, FolderIcon, GlobeIcon, ImageOffIcon, LockIcon, MessageSquareIcon, MoreHorizontalIcon } from "lucide-react";
 import { Link } from "react-router";
 import { DragHandle, Tick } from "@/components/drag-handle";
 import { Badge } from "@/components/ui/badge";
@@ -11,6 +11,7 @@ import type { PageData } from "@/lib/api";
 import { when } from "@/lib/when";
 import { cn } from "@/lib/utils";
 import { Planet, Star } from "./planet";
+import { switchLabel, VisibilityBadge } from "./visibility";
 
 /** The picture area while there is no picture (T-0107, T-0110): the same words in both themes, a planet with stars in Arcade. */
 function Placeholder() {
@@ -41,6 +42,7 @@ export function PageCard({
   onMove,
   onArchive,
   onRestore,
+  onSwitch,
 }: {
   page: PageData;
   busy: boolean;
@@ -51,10 +53,15 @@ export function PageCard({
   onMove: (page: PageData) => void;
   onArchive: (page: PageData) => void;
   onRestore: (page: PageData) => void;
+  /** Asks to make the page public, or private. */
+  onSwitch: (page: PageData) => void;
 }) {
   const drag = useDraggable({ id: `page:${page.id}`, data: { label: `the page ${page.title}` } });
   const archived = page.state !== "published";
-  const link = page.state === "published" ? page.openUrl : null;
+  const restricted = page.visibility === "restricted";
+  // A restricted page has no public address: Open goes to its view in the app (R-0020 §3.1), in this tab.
+  const link = page.state === "published" && !restricted ? page.openUrl : null;
+  const inApp = page.state === "published" && restricted;
   // The picture is asked for by its address, which carries the version. An answer that is not a picture (none yet) leaves the
   // placeholder showing; it is remembered for this version only, so a later version is asked again.
   const [missing, setMissing] = useState<number | null>(null);
@@ -87,7 +94,11 @@ export function PageCard({
       <div className="flex items-start gap-2 p-4">
         <div className="min-w-0 flex-1">
           <h3 className="truncate font-heading text-sm leading-snug font-medium">
-            {link === null ? (
+            {inApp ? (
+              <Link to={`/pages/${page.id}`} className="outline-none after:absolute after:inset-0 after:z-0 after:content-['']">
+                {page.title}
+              </Link>
+            ) : link === null ? (
               <span>{page.title}</span>
             ) : (
               <a href={link} target="_blank" rel="noopener noreferrer" className="outline-none after:absolute after:inset-0 after:z-0 after:content-['']">
@@ -100,6 +111,7 @@ export function PageCard({
             <span>v{page.version}</span>
             <span aria-hidden="true">·</span>
             <time dateTime={page.updatedAt} title={page.updatedAt}>Published {when(page.updatedAt)}</time>
+            <VisibilityBadge page={page} />
             {page.state === "archived" && <Badge variant="secondary">Archived</Badge>}
             {page.state === "removed" && <Badge variant="outline" className="border-destructive text-destructive">Removed by Spectral Plane</Badge>}
             {page.openComments > 0 && (
@@ -125,6 +137,7 @@ export function PageCard({
           page={page}
           busy={busy}
           onMove={onMove}
+          onSwitch={onSwitch}
           action={
             page.state === "published"
               ? { label: "Archive", icon: <ArchiveIcon />, destructive: true, run: onArchive }
@@ -145,7 +158,7 @@ interface Action {
   run: (page: PageData) => void;
 }
 
-function ActionsMenu({ page, action, busy, onMove }: { page: PageData; action: Action | null; busy: boolean; onMove: (page: PageData) => void }) {
+function ActionsMenu({ page, action, busy, onMove, onSwitch }: { page: PageData; action: Action | null; busy: boolean; onMove: (page: PageData) => void; onSwitch: (page: PageData) => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -164,6 +177,12 @@ function ActionsMenu({ page, action, busy, onMove }: { page: PageData; action: A
           <FolderIcon />
           Move to…
         </DropdownMenuItem>
+        {page.state === "published" && (
+          <DropdownMenuItem disabled={busy} onSelect={() => onSwitch(page)}>
+            {page.visibility === "restricted" ? <GlobeIcon /> : <LockIcon />}
+            {switchLabel(page)}
+          </DropdownMenuItem>
+        )}
         {action !== null && (
           <>
             <DropdownMenuSeparator />
