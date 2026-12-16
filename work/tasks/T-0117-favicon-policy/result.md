@@ -65,3 +65,6 @@ It can load `/favicon.ico` and `/favicon.svg` as images. Those are the same fixe
 ## Founder step
 
 After the deploy, open any published page in a private window and look at the tab: the planet should show. If it shows the generic icon, tell the executive and say which browser.
+
+## Founder proof
+2026-12-15, the founder after the deploy of #161: "The favicon shows up now".
