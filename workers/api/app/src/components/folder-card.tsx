@@ -57,7 +57,7 @@ export function FolderCard({
         <h3 className="truncate font-heading text-sm leading-snug font-medium">
           <Link to={`/pages?folder=${folder.id}`} className="outline-none after:absolute after:inset-0 after:z-0 after:content-['']">
             {folder.name}
-            <span className="sr-only"> (folder)</span>
+            <span className="sr-only top-0 left-0"> (folder)</span>
           </Link>
         </h3>
         <p className="mt-0.5 text-xs text-muted-foreground">

@@ -17,6 +17,7 @@ import {
 } from "@dnd-kit/core";
 import { ArchiveIcon, BotIcon, ChevronRightIcon, FolderPlusIcon, KeyRoundIcon, PinIcon, PinOffIcon, SearchIcon, SearchXIcon, XIcon } from "lucide-react";
 import { Form, Link, useFetcher, useLoaderData, useRevalidator, useRouteLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
+import { keepInWindow } from "@/lib/drag";
 import { DeleteFolderDialog, MoveDialog, NameDialog, refusedWords } from "@/components/folder-dialogs";
 import { BulkDialog, type BulkAction, type BulkKind } from "@/components/bulk-dialog";
 import { FolderCard } from "@/components/folder-card";
@@ -198,10 +199,10 @@ type Dialog =
 function Crumb({ id, name, blocked, first }: { id: string | null; name: string; blocked: boolean; first: boolean }) {
   const drop = useDroppable({ id: `into:${id ?? "top"}`, disabled: blocked, data: { label: id === null ? "the top level of Pages" : `the folder ${name}` } });
   return (
-    <li className="flex items-center gap-0.5">
+    <li className="flex min-w-0 items-center gap-0.5">
       {!first && <ChevronRightIcon className="size-4 text-muted-foreground" aria-hidden="true" />}
-      <span ref={drop.setNodeRef} className={cn("rounded-md", drop.isOver && "bg-accent ring-2 ring-primary")}>
-        <Link to={id === null ? "/pages" : `/pages?folder=${id}`} className="inline-block rounded-md px-2 py-1.5 text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring max-md:py-2.5">
+      <span ref={drop.setNodeRef} className={cn("min-w-0 rounded-md", drop.isOver && "bg-accent ring-2 ring-primary")}>
+        <Link to={id === null ? "/pages" : `/pages?folder=${id}`} className="inline-block max-w-full rounded-md px-2 [overflow-wrap:anywhere] py-1.5 text-muted-foreground underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring max-md:py-2.5">
           {name}
         </Link>
       </span>
@@ -452,9 +453,9 @@ function Screen({ data }: { data: Listed }) {
               <Crumb id={null} name="Pages" blocked={false} first />
               {path.map((folder, index) =>
                 index === path.length - 1 ? (
-                  <li key={folder.id} className="flex items-center gap-0.5">
+                  <li key={folder.id} className="flex min-w-0 items-center gap-0.5">
                     <ChevronRightIcon className="size-4 text-muted-foreground" aria-hidden="true" />
-                    <span aria-current="page" className="px-2 py-1.5 font-medium">{folder.name}</span>
+                    <span aria-current="page" className="min-w-0 px-2 py-1.5 font-medium [overflow-wrap:anywhere]">{folder.name}</span>
                   </li>
                 ) : (
                   <Crumb key={folder.id} id={folder.id} name={folder.name} blocked={blocked(folder.id)} first={false} />
@@ -477,7 +478,7 @@ function Screen({ data }: { data: Listed }) {
         </div>
 
         {shownWords && (
-          <p role={shownWords.ok ? "status" : "alert"} className={`mb-4 rounded-md border px-4 py-2.5 text-sm ${shownWords.ok ? "bg-muted/50" : "border-destructive text-destructive"}`}>
+          <p role={shownWords.ok ? "status" : "alert"} className={`mb-4 rounded-md border px-4 py-2.5 text-sm [overflow-wrap:anywhere] ${shownWords.ok ? "bg-muted/50" : "border-destructive text-destructive"}`}>
             {shownWords.text}
           </p>
         )}
@@ -620,7 +621,7 @@ function Screen({ data }: { data: Listed }) {
         )}
       </Tabs>
 
-      <DragOverlay>
+      <DragOverlay modifiers={[keepInWindow]} style={{ width: "max-content", height: "auto" }}>
         {dragging === null ? null : (
           <div className="w-max max-w-[80vw] truncate rounded-md border bg-card px-3 py-2 text-sm font-medium shadow-lg">{labelOf(dragging)}</div>
         )}

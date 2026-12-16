@@ -8,8 +8,9 @@ export const SKELETON_CSS = `.sk-shell { --background: #faf7ff; --foreground: #1
 @media (prefers-color-scheme: dark) { .sk-shell { --background: #100f25; --foreground: #f4eefc; --card: #1b1736; --muted: #291d45; --muted-foreground: #b4a3d9; --border: #3a3160; --primary: #d89cfa; --primary-foreground: #100f25; --ring: #bd80ee; } }
 :root:has(.sk-shell) { color-scheme: light; --background: #faf7ff; --foreground: #1b1736; --card: #ffffff; --muted: #efe8fb; --muted-foreground: #5f4f8a; --border: #ddd0f5; --primary: #664a9b; --primary-foreground: #ffffff; --ring: #7854ae; }
 @media (prefers-color-scheme: dark) { :root:has(.sk-shell) { color-scheme: dark; --background: #100f25; --foreground: #f4eefc; --card: #1b1736; --muted: #291d45; --muted-foreground: #b4a3d9; --border: #3a3160; --primary: #d89cfa; --primary-foreground: #100f25; --ring: #bd80ee; } }
-html:has(.sk-shell) { background: var(--background); }
-body:has(.sk-shell) { margin: 0; padding: 0; background: var(--background); }
+html:has(.sk-shell) { background: var(--background); overscroll-behavior-x: none; }
+body:has(.sk-shell) { margin: 0; padding: 0; background: var(--background); overflow-x: clip; }
+#root:has(> .sk-shell) { overflow-x: clip; }
 .sk-shell { box-sizing: border-box; min-height: 100vh; background: var(--background); color: var(--foreground); font: 400 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
 .sk-shell *, .sk-allow * { box-sizing: border-box; }
 .vh { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; padding: 0; }

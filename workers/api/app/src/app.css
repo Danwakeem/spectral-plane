@@ -95,8 +95,12 @@
 
 @layer base {
   * { @apply border-border outline-ring/50; }
-  html { @apply font-sans; background: var(--background); }
-  body { @apply bg-background text-foreground; }
+  /* The document never pans sideways (T-0133). `clip`, not `hidden`: it makes no scroll container, so position: sticky keeps working, and fixed things (dialogs, menus, the sheet, the drag overlay) are not cut by it.
+     On <body> (its value is the viewport's) and on #root (so that nothing in the app can make the document wider, even for a script that scrolls it). Not on <html>: with a value other than visible there, Radix and
+     floating-ui take the page for a scroll container and put a menu opened after scrolling a page's height away from the trigger. */
+  html { @apply font-sans; background: var(--background); overscroll-behavior-x: none; }
+  body { @apply bg-background text-foreground; overflow-x: clip; }
+  #root { overflow-x: clip; }
 }
 
 /* The pointer cursor on everything a person can press (founder, 2026-12-15). Outside any layer, so it wins over the cursor-default in the shadcn files. */
@@ -107,6 +111,8 @@ button:not(:disabled), a[href], summary, label[for],
 /* Titles are OpenMono: the page heading, card titles, and the titles of dialogs, sheets and menus. Set here so the shadcn files stay as the CLI wrote them. */
 .font-heading,
 [data-slot="card-title"], [data-slot="alert-dialog-title"], [data-slot="sheet-title"], [data-slot="dropdown-menu-label"] { font-family: var(--font-heading); }
+/* A name or title in a dialog (a page's title is any text) breaks wherever it must, so the dialog is never wider than the screen (T-0133). */
+[data-slot="alert-dialog-title"], [data-slot="alert-dialog-description"], [data-slot="sheet-title"], [data-slot="sheet-description"] { overflow-wrap: anywhere; }
 
 /* The inactive tab: shadcn mixes foreground at 60%, which measured 4.29:1 on the muted tab bar in Arcade (light). The token is 5.9:1. */
 [data-slot="tabs-trigger"][data-state="inactive"] { color: var(--muted-foreground); }
@@ -134,7 +140,7 @@ button:not(:disabled), a[href], summary, label[for],
 }
 [data-theme="arcade"] [data-slot="tabs-list"] { border-radius: 0; }
 [data-theme="arcade"] .sky::before {
-  content: ""; position: absolute; inset: -2.5rem -1rem -0.5rem; pointer-events: none; opacity: .75;
+  content: ""; position: absolute; inset: -2.5rem 0 -0.5rem; pointer-events: none; opacity: .75;
   background-image: url("./sky.svg");
   -webkit-mask-image: linear-gradient(to bottom, #000, transparent); mask-image: linear-gradient(to bottom, #000, transparent);
 }
