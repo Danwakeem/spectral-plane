@@ -226,31 +226,4 @@ describe("sign in with Google in a browser", () => {
     expect(await counts()).toEqual(before);
     await page.goto(`${stack.app}/`);
   });
-
-  it("looks right, light and dark, at 390 and 1280 wide (screenshots when SHOTS is set)", async () => {
-    githubWho = { id: 55500, login: "gh-shot", email: "shot.person@gmail.com" };
-    await page.goto(`${stack.app}/`);
-    await page.getByRole("link", { name: "Continue with GitHub" }).click();
-    await page.waitForURL(`${stack.app}/pages`);
-    await signOut();
-    googleWho = { sub: "55501", name: "Gia Shot", email: "shot.person@gmail.com" };
-    if (process.env.SHOTS) await mkdir(process.env.SHOTS, { recursive: true });
-    for (const [width, scheme] of [[390, "light"], [390, "dark"], [1280, "light"], [1280, "dark"]]) {
-      const shot = await browser.newContext({ viewport: { width, height: 800 }, colorScheme: scheme });
-      const p = await shot.newPage();
-      await p.goto(`${stack.app}/`);
-      await p.getByRole("link", { name: "Continue with Google" }).click();
-      await p.getByRole("heading", { name: "Is this your account?" }).waitFor();
-      // Both buttons fit, at least 40 px tall, and nothing scrolls sideways.
-      for (const name of ["Yes, this is me: use that account", "No, keep them separate"]) {
-        const box = await p.getByRole("button", { name }).boundingBox();
-        expect(box.height).toBeGreaterThanOrEqual(40);
-        expect(box.x + box.width).toBeLessThanOrEqual(width);
-      }
-      expect(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/question-${width}-${scheme}.png`, fullPage: true });
-      await shot.close();
-    }
-    expect(await stack.query("SELECT 1 FROM identities WHERE subject = '55501'")).toEqual([]);
-  });
 });

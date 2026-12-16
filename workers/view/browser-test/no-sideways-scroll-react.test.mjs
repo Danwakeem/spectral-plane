@@ -166,159 +166,187 @@ afterAll(async () => {
   await stack?.stop();
 });
 
-const WIDTHS = [390, 820, 1180];
-const LOOKS = [
-  { scheme: "light", theme: "normal" },
-  { scheme: "dark", theme: "arcade" },
+// T-0154: three combinations, not six (the test audit, R-0023 C2): the phone in the dark Arcade look, and the tablet and the laptop in the light Normal look.
+const COMBOS = [
+  { width: 390, scheme: "dark", theme: "arcade" },
+  { width: 820, scheme: "light", theme: "normal" },
+  { width: 1180, scheme: "light", theme: "normal" },
 ];
 
-for (const width of WIDTHS) {
-  for (const { scheme, theme } of LOOKS) {
-    describe(`at ${width} wide, ${scheme}, ${theme}`, () => {
-      let context, page;
-      const here = (screen) => `${screen} (${width}, ${scheme}, ${theme})`;
-      beforeAll(async () => {
-        context = await browser.newContext({ viewport: { width, height: 900 }, storageState: state, colorScheme: scheme });
-        await context.addInitScript((value) => localStorage.setItem("spectral-theme", value), theme);
-        page = await context.newPage();
-        page.setDefaultTimeout(8_000);
-      });
-      afterAll(async () => {
-        await context?.close();
-      });
-
-      it("Pages with pages, a folder and a pinned page; a folder; search; Archived", async () => {
-        await goTop(page, stack);
-        await see(page.locator("[data-pinned-section]"));
-        await noSideways(page, here("Pages"));
-        await cannotPan(page, here("Pages"));
-        await page.locator("[data-folder-card]").getByRole("link").click();
-        await page.waitForURL(/\?folder=/);
-        await see(page.getByText("This folder is empty"));
-        await noSideways(page, here("inside a folder"));
-        await goTop(page, stack);
-        await page.getByRole("searchbox").fill("Supercali");
-        await page.getByRole("button", { name: "Search" }).click();
-        await page.waitForURL(/q=Supercali/);
-        await see(card(page, "Supercali"));
-        await noSideways(page, here("search results"));
-        await goTop(page, stack);
-        await page.getByRole("tab", { name: /Archived/ }).click();
-        await see(card(page, "Delta"));
-        await noSideways(page, here("Archived"));
-      });
-
-      it("Access and Account", async () => {
-        for (const [path, heading] of [["/access", "Access"], ["/account", "Account"]]) {
-          await page.goto(`${stack.app}${path}`);
-          await see(page.getByRole("heading", { name: heading, exact: true }));
-          await noSideways(page, here(heading));
-          await cannotPan(page, here(heading));
-        }
-      });
-
-      it("the menus: the phone menu, the appearance menu, the account menu and a card's menu", async () => {
-        await goTop(page, stack);
-        if (width < 768) {
-          await page.getByRole("button", { name: "Open menu" }).click();
-          await see(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Account" }));
-          await noSideways(page, here("the phone menu"));
-          await page.keyboard.press("Escape");
-        } else {
-          await page.getByRole("button", { name: "Account menu" }).click();
-          await see(page.getByRole("menuitem").first());
-          await noSideways(page, here("the account menu"));
-          await page.keyboard.press("Escape");
-        }
-        await page.getByRole("button", { name: "Appearance" }).click();
-        await see(page.getByRole("menuitemradio").first());
-        await noSideways(page, here("the appearance menu"));
-        await page.keyboard.press("Escape");
-        await card(page, "Supercali").first().getByRole("button", { name: /^Actions for/ }).click();
-        await see(page.getByRole("menuitem", { name: "Archive" }));
-        await noSideways(page, here("a card's menu"));
-        await page.keyboard.press("Escape");
-      });
-
-      it("dialogs and the bar of ticked items, with the long title and the long folder name in their words", async () => {
-        await goTop(page, stack);
-        await card(page, "Supercali").first().getByRole("button", { name: /^Actions for/ }).click();
-        await page.getByRole("menuitem", { name: "Archive" }).click();
-        await see(page.getByRole("alertdialog"));
-        await noSideways(page, here("the Archive dialog"));
-        await page.keyboard.press("Escape");
-        await count(page.getByRole("alertdialog"), 0);
-        await page.getByRole("button", { name: "New folder" }).click();
-        await see(page.getByRole("alertdialog"));
-        await noSideways(page, here("the New folder dialog"));
-        await page.keyboard.press("Escape");
-        await count(page.getByRole("alertdialog"), 0);
-        const folder = page.locator("[data-folder-card]");
-        await folder.getByRole("button", { name: /^Actions for/ }).click();
-        await page.getByRole("menuitem", { name: "Delete" }).click();
-        await see(page.getByRole("alertdialog"));
-        await noSideways(page, here("the Delete folder dialog"));
-        await page.keyboard.press("Escape");
-        await count(page.getByRole("alertdialog"), 0);
-        // Ticked: the bar, and the Move dialog titled with the long title.
-        await card(page, "Supercali").first().getByLabel(/^Select the page/).check();
-        const bar = page.getByRole("region", { name: "Selected items" });
-        await see(bar);
-        await noSideways(page, here("the bar of ticked items"));
-        // Below md the bar is one row and Move to… is the first item of its Actions menu; from md up it is a button (T-0141).
-        const actions = bar.getByRole("button", { name: "Actions for the selected items" });
-        if (await actions.isVisible()) {
-          await actions.click();
-          await see(page.getByRole("menuitem", { name: "Move to…" }));
-          await noSideways(page, here("the Actions menu of the bar"));
-          await page.getByRole("menuitem", { name: "Move to…" }).click();
-        } else {
-          await bar.getByRole("button", { name: "Move to…" }).click();
-        }
-        await see(page.getByRole("alertdialog"));
-        await noSideways(page, here("the Move dialog"));
-        await page.keyboard.press("Escape");
-        await count(page.getByRole("alertdialog"), 0);
-        await bar.getByRole("button", { name: "Clear" }).click();
-      });
-
-      it("what the screen says after a change, with the long title in it", async () => {
-        await goTop(page, stack);
-        await card(page, "Supercali").first().getByRole("button", { name: `Pin ${LONG_TITLE}`, exact: true }).click();
-        await see(page.getByRole("status").filter({ hasText: "Pinned" }));
-        await noSideways(page, here("the notice after pinning"));
-        await page.getByRole("button", { name: `Unpin ${LONG_TITLE}`, exact: true }).first().click();
-        await count(page.locator("[data-pin-tile]").filter({ hasText: "Supercali" }), 0);
-      });
-
-      it("during a drag, with the card taken to each edge of the screen", async () => {
-        await goTop(page, stack);
-        const from = card(page, "Supercali").first();
-        await from.scrollIntoViewIfNeeded();
-        const a = await from.boundingBox();
-        await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
-        await page.mouse.down();
-        await page.mouse.move(a.x + a.width / 2 + 14, a.y + a.height / 2 + 14, { steps: 4 });
-        for (const x of [width - 2, 2]) {
-          await page.mouse.move(x, a.y + 30, { steps: 8 });
-          await noSideways(page, here(`a drag to x=${x}`));
-        }
-        await page.mouse.up();
-      });
-
-      it("the commenting view", async () => {
-        await goTop(page, stack);
-        await card(page, "Supercali").first().getByRole("button", { name: /^Actions for/ }).click();
-        await page.getByRole("menuitem", { name: "Comments" }).click();
-        await page.waitForURL(/\/pages\/[0-9a-f-]{36}/);
-        await see(page.getByRole("heading", { name: /Supercali/ }));
-        await noSideways(page, here("the commenting view"));
-        await cannotPan(page, here("the commenting view"));
-        if (width < 768) {
-          await page.getByRole("tab", { name: /Comments/ }).click();
-          await noSideways(page, here("the commenting view, Comments tab"));
-        }
-      });
+for (const { width, scheme, theme } of COMBOS) {
+  describe(`at ${width} wide, ${scheme}, ${theme}`, () => {
+    let context, page;
+    const here = (screen) => `${screen} (${width}, ${scheme}, ${theme})`;
+    beforeAll(async () => {
+      context = await browser.newContext({ viewport: { width, height: 900 }, storageState: state, colorScheme: scheme });
+      await context.addInitScript((value) => localStorage.setItem("spectral-theme", value), theme);
+      page = await context.newPage();
+      page.setDefaultTimeout(8_000);
     });
-  }
+    afterAll(async () => {
+      await context?.close();
+    });
+
+    it("Pages with pages, a folder and a pinned page; a folder; search; Archived", async () => {
+      await goTop(page, stack);
+      await see(page.locator("[data-pinned-section]"));
+      await noSideways(page, here("Pages"));
+      await cannotPan(page, here("Pages"));
+      await page.locator("[data-folder-card]").getByRole("link").click();
+      await page.waitForURL(/\?folder=/);
+      await see(page.getByText("This folder is empty"));
+      await noSideways(page, here("inside a folder"));
+      await goTop(page, stack);
+      await page.getByRole("searchbox").fill("Supercali");
+      await page.getByRole("button", { name: "Search" }).click();
+      await page.waitForURL(/q=Supercali/);
+      await see(card(page, "Supercali"));
+      await noSideways(page, here("search results"));
+      await goTop(page, stack);
+      await page.getByRole("tab", { name: /Archived/ }).click();
+      await see(card(page, "Delta"));
+      await noSideways(page, here("Archived"));
+    });
+
+    it("Access and Account", async () => {
+      for (const [path, heading] of [["/access", "Access"], ["/account", "Account"]]) {
+        await page.goto(`${stack.app}${path}`);
+        await see(page.getByRole("heading", { name: heading, exact: true }));
+        await noSideways(page, here(heading));
+        await cannotPan(page, here(heading));
+      }
+    });
+
+    it("the menus: the phone menu, the appearance menu, the account menu and a card's menu", async () => {
+      await goTop(page, stack);
+      if (width < 768) {
+        await page.getByRole("button", { name: "Open menu" }).click();
+        await see(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Account" }));
+        await noSideways(page, here("the phone menu"));
+        await page.keyboard.press("Escape");
+      } else {
+        await page.getByRole("button", { name: "Account menu" }).click();
+        await see(page.getByRole("menuitem").first());
+        await noSideways(page, here("the account menu"));
+        await page.keyboard.press("Escape");
+      }
+      await page.getByRole("button", { name: "Appearance" }).click();
+      await see(page.getByRole("menuitemradio").first());
+      await noSideways(page, here("the appearance menu"));
+      await page.keyboard.press("Escape");
+      await card(page, "Supercali").first().getByRole("button", { name: /^Actions for/ }).click();
+      await see(page.getByRole("menuitem", { name: "Archive" }));
+      await noSideways(page, here("a card's menu"));
+      await page.keyboard.press("Escape");
+    });
+
+    it("dialogs and the bar of ticked items, with the long title and the long folder name in their words", async () => {
+      await goTop(page, stack);
+      await card(page, "Supercali").first().getByRole("button", { name: /^Actions for/ }).click();
+      await page.getByRole("menuitem", { name: "Archive" }).click();
+      await see(page.getByRole("alertdialog"));
+      await noSideways(page, here("the Archive dialog"));
+      await page.keyboard.press("Escape");
+      await count(page.getByRole("alertdialog"), 0);
+      await page.getByRole("button", { name: "New folder" }).click();
+      await see(page.getByRole("alertdialog"));
+      await noSideways(page, here("the New folder dialog"));
+      await page.keyboard.press("Escape");
+      await count(page.getByRole("alertdialog"), 0);
+      const folder = page.locator("[data-folder-card]");
+      await folder.getByRole("button", { name: /^Actions for/ }).click();
+      await page.getByRole("menuitem", { name: "Delete" }).click();
+      await see(page.getByRole("alertdialog"));
+      await noSideways(page, here("the Delete folder dialog"));
+      await page.keyboard.press("Escape");
+      await count(page.getByRole("alertdialog"), 0);
+      // Ticked: the bar, and the Move dialog titled with the long title.
+      await card(page, "Supercali").first().getByLabel(/^Select the page/).check();
+      const bar = page.getByRole("region", { name: "Selected items" });
+      await see(bar);
+      await noSideways(page, here("the bar of ticked items"));
+      // Below md the bar is one row and Move to… is the first item of its Actions menu; from md up it is a button (T-0141).
+      const actions = bar.getByRole("button", { name: "Actions for the selected items" });
+      if (await actions.isVisible()) {
+        await actions.click();
+        await see(page.getByRole("menuitem", { name: "Move to…" }));
+        await noSideways(page, here("the Actions menu of the bar"));
+        await page.getByRole("menuitem", { name: "Move to…" }).click();
+      } else {
+        await bar.getByRole("button", { name: "Move to…" }).click();
+      }
+      await see(page.getByRole("alertdialog"));
+      await noSideways(page, here("the Move dialog"));
+      await page.keyboard.press("Escape");
+      await count(page.getByRole("alertdialog"), 0);
+      await bar.getByRole("button", { name: "Clear" }).click();
+    });
+
+    it("what the screen says after a change, with the long title in it", async () => {
+      await goTop(page, stack);
+      await card(page, "Supercali").first().getByRole("button", { name: `Pin ${LONG_TITLE}`, exact: true }).click();
+      await see(page.getByRole("status").filter({ hasText: "Pinned" }));
+      await noSideways(page, here("the notice after pinning"));
+      await page.getByRole("button", { name: `Unpin ${LONG_TITLE}`, exact: true }).first().click();
+      await count(page.locator("[data-pin-tile]").filter({ hasText: "Supercali" }), 0);
+    });
+
+    it("during a drag, with the card taken to each edge of the screen", async () => {
+      await goTop(page, stack);
+      const from = card(page, "Supercali").first();
+      await from.scrollIntoViewIfNeeded();
+      const a = await from.boundingBox();
+      await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(a.x + a.width / 2 + 14, a.y + a.height / 2 + 14, { steps: 4 });
+      for (const x of [width - 2, 2]) {
+        await page.mouse.move(x, a.y + 30, { steps: 8 });
+        await noSideways(page, here(`a drag to x=${x}`));
+      }
+      await page.mouse.up();
+    });
+
+    it("the commenting view", async () => {
+      await goTop(page, stack);
+      await card(page, "Supercali").first().getByRole("button", { name: /^Actions for/ }).click();
+      await page.getByRole("menuitem", { name: "Comments" }).click();
+      await page.waitForURL(/\/pages\/[0-9a-f-]{36}/);
+      await see(page.getByRole("heading", { name: /Supercali/ }));
+      await noSideways(page, here("the commenting view"));
+      await cannotPan(page, here("the commenting view"));
+      if (width < 768) {
+        await page.getByRole("tab", { name: /Comments/ }).click();
+        await noSideways(page, here("the commenting view, Comments tab"));
+      }
+    });
+  });
 }
+
+// Moved here from app-design.test.mjs (T-0154, R-0023 C4): the server-rendered pages of the app, which have no script, do not scroll sideways at 390:
+// the home page, and the page that shows a new key once.
+describe("the server-rendered pages at 390 wide", () => {
+  let context, page;
+  beforeAll(async () => {
+    context = await browser.newContext({ viewport: { width: 390, height: 844 }, storageState: state });
+    page = await context.newPage();
+    page.setDefaultTimeout(8_000);
+  });
+  afterAll(async () => {
+    await context?.close();
+  });
+  const sideways = () => page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+
+  it("the home page has nothing scrolling sideways", async () => {
+    await page.goto(`${stack.app}/`);
+    expect(await sideways()).toBe(false);
+  });
+
+  it("the key shown once is in a block that fits, with no sideways scroll", async () => {
+    await page.goto(`${stack.app}/access`);
+    await page.getByLabel("Name").fill("phone key");
+    await page.getByRole("button", { name: "Make a key" }).click();
+    await page.waitForSelector("pre");
+    expect(await sideways()).toBe(false);
+    expect(await page.locator(".ok").textContent()).toContain("cannot be shown again");
+  });
+});

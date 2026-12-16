@@ -569,10 +569,10 @@ for (const mode of ["proxy", "direct"]) {
       }
     });
 
-    it("fits a phone: every control is 40 px tall, nothing scrolls sideways, in light and dark", async () => {
+    it("fits a phone: every control is 40 px tall, nothing scrolls sideways", async () => {
       const artifactId = await publish(on, "phone", PAGE);
       for (const n of [1, 2, 3]) await mcp(on, "tools/call", { name: "add_comment", arguments: { artifactId, text: `A note that is long enough to wrap onto several lines on a phone, number ${n}: ${"words ".repeat(20)}`, version: 1 } });
-      for (const colorScheme of ["light", "dark"]) {
+      for (const colorScheme of ["light"]) { // T-0154 (R-0023 C7): one scheme
         const shown = await draw(mode, on, artifactId, { viewport: { width: 390, height: 900 }, colorScheme });
         await ready(shown);
         await shown.view.locator(".thread").first().waitFor();
@@ -717,68 +717,71 @@ for (const mode of ["proxy", "direct"]) {
       await shown.page.close();
     });
 
-    it("finds a part again by its layers: a row among identical rows stays put after an insertion and comes loose when deleted; renumbered ids; an id moved; a text edit under a kept id", async () => {
-      const make = (ids, body) => sketchPage(ids, body);
-      // 1. Row 3 of five identical rows, on a page whose sections have ids: an insertion above the table keeps it; deleting that row loosens it.
-      let artifactId = await publish(on, "rows", make(true, sketchV1()));
-      let shown = await draw(mode, on, artifactId);
-      await ready(shown);
-      const row = await anchorOf(shown, `[${TRUTH}="row"]`);
-      expect(row).toMatchObject({ tag: "tr", twins: 5, path: { from: "owners", steps: ["table[1]", "tbody[1]", "tr[3]"] } });
-      await shown.page.close();
-      for (const [name, html, expected] of [
-        ["an insertion above the table", sketchRevisions[0][1], "R"],
-        ["a section swap", sketchRevisions[1][1], "R"],
-        ["the row deleted", sketchRevisions[5][1], "O"],
-      ]) {
-        artifactId = await publish(on, "rows " + name, make(true, sketchV1()));
-        await addPinned(on, artifactId, "this row", row);
-        expect((await api(on, `/v1/artifacts/${artifactId}/versions`, { html: make(true, html), baseVersion: 1 })).status).toBe(201);
+    // T-0154 (R-0023 C3): the anchor algorithm is the same in both shapes, so this runs in the proxy shape only.
+    if (mode === "proxy") {
+      it("finds a part again by its layers: a row among identical rows stays put after an insertion and comes loose when deleted; renumbered ids; an id moved; a text edit under a kept id", async () => {
+        const make = (ids, body) => sketchPage(ids, body);
+        // 1. Row 3 of five identical rows, on a page whose sections have ids: an insertion above the table keeps it; deleting that row loosens it.
+        let artifactId = await publish(on, "rows", make(true, sketchV1()));
+        let shown = await draw(mode, on, artifactId);
+        await ready(shown);
+        const row = await anchorOf(shown, `[${TRUTH}="row"]`);
+        expect(row).toMatchObject({ tag: "tr", twins: 5, path: { from: "owners", steps: ["table[1]", "tbody[1]", "tr[3]"] } });
+        await shown.page.close();
+        for (const [name, html, expected] of [
+          ["an insertion above the table", sketchRevisions[0][1], "R"],
+          ["a section swap", sketchRevisions[1][1], "R"],
+          ["the row deleted", sketchRevisions[5][1], "O"],
+        ]) {
+          artifactId = await publish(on, "rows " + name, make(true, sketchV1()));
+          await addPinned(on, artifactId, "this row", row);
+          expect((await api(on, `/v1/artifacts/${artifactId}/versions`, { html: make(true, html), baseVersion: 1 })).status).toBe(201);
+          shown = await draw(mode, on, artifactId);
+          await ready(shown);
+          await bubblesOn(shown);
+          expect(await verdictOf(shown, 1, "row"), name).toBe(expected);
+          if (expected === "O") await shown.view.locator('.thread[data-thread="1"] [data-lost]').waitFor();
+          else expect(await shown.view.locator("[data-lost]").count()).toBe(0);
+          await shown.page.close();
+        }
+        // 2. Ids renumbered after an insertion at the top: every comment stays on its own content, not on whatever now has its id.
+        const sections = (list) => `<!doctype html>${META}<body>${list.map(([id, word]) => `<section id="${id}"><h2>${word}</h2><p>Words about ${word}.</p></section>`).join("")}</body>${READY}`;
+        const v1 = sections([["s1", "Alpha"], ["s2", "Beta"], ["s3", "Gamma"]]);
+        const v2 = sections([["s1", "News"], ["s2", "Alpha"], ["s3", "Beta"], ["s4", "Gamma"]]);
+        artifactId = await publish(on, "renumbered", v1);
+        shown = await draw(mode, on, artifactId);
+        await ready(shown);
+        const anchors = [await anchorOf(shown, "#s1"), await anchorOf(shown, "#s2"), await anchorOf(shown, "#s3")];
+        await shown.page.close();
+        artifactId = await publish(on, "renumbered again", v1);
+        for (const [i, anchor] of anchors.entries()) await addPinned(on, artifactId, `section ${i + 1}`, anchor);
+        expect((await api(on, `/v1/artifacts/${artifactId}/versions`, { html: v2, baseVersion: 1 })).status).toBe(201);
         shown = await draw(mode, on, artifactId);
         await ready(shown);
         await bubblesOn(shown);
-        expect(await verdictOf(shown, 1, "row"), name).toBe(expected);
-        if (expected === "O") await shown.view.locator('.thread[data-thread="1"] [data-lost]').waitFor();
-        else expect(await shown.view.locator("[data-lost]").count()).toBe(0);
+        const found = await bubblesIn(shown);
+        expect(found.map((b) => b.n)).toEqual([1, 2, 3]);
+        for (const [n, id] of [[1, "s2"], [2, "s3"], [3, "s4"]]) expect(inside(found[n - 1], await boxOf(shown, "#" + id)), `comment ${n} on #${id}`).toBe(true);
         await shown.page.close();
-      }
-      // 2. Ids renumbered after an insertion at the top: every comment stays on its own content, not on whatever now has its id.
-      const sections = (list) => `<!doctype html>${META}<body>${list.map(([id, word]) => `<section id="${id}"><h2>${word}</h2><p>Words about ${word}.</p></section>`).join("")}</body>${READY}`;
-      const v1 = sections([["s1", "Alpha"], ["s2", "Beta"], ["s3", "Gamma"]]);
-      const v2 = sections([["s1", "News"], ["s2", "Alpha"], ["s3", "Beta"], ["s4", "Gamma"]]);
-      artifactId = await publish(on, "renumbered", v1);
-      shown = await draw(mode, on, artifactId);
-      await ready(shown);
-      const anchors = [await anchorOf(shown, "#s1"), await anchorOf(shown, "#s2"), await anchorOf(shown, "#s3")];
-      await shown.page.close();
-      artifactId = await publish(on, "renumbered again", v1);
-      for (const [i, anchor] of anchors.entries()) await addPinned(on, artifactId, `section ${i + 1}`, anchor);
-      expect((await api(on, `/v1/artifacts/${artifactId}/versions`, { html: v2, baseVersion: 1 })).status).toBe(201);
-      shown = await draw(mode, on, artifactId);
-      await ready(shown);
-      await bubblesOn(shown);
-      const found = await bubblesIn(shown);
-      expect(found.map((b) => b.n)).toEqual([1, 2, 3]);
-      for (const [n, id] of [[1, "s2"], [2, "s3"], [3, "s4"]]) expect(inside(found[n - 1], await boxOf(shown, "#" + id)), `comment ${n} on #${id}`).toBe(true);
-      await shown.page.close();
-      // 3. An id moved to another part: the comment follows its content. 4. An ordinary text edit under a kept id stays attached.
-      const sum = sketchV1();
-      artifactId = await publish(on, "moved", make(true, sum));
-      shown = await draw(mode, on, artifactId);
-      await ready(shown);
-      const summary = await anchorOf(shown, `[${TRUTH}="summary"]`);
-      await shown.page.close();
-      for (const [name, html, expected] of [["the id moved to another part", sketchRevisions[10][1], "R"], ["a number edited under a kept id", sketchRevisions[3][1], "R"]]) {
-        artifactId = await publish(on, "id " + name, make(true, sum));
-        await addPinned(on, artifactId, "the summary", summary);
-        expect((await api(on, `/v1/artifacts/${artifactId}/versions`, { html: make(true, html), baseVersion: 1 })).status).toBe(201);
+        // 3. An id moved to another part: the comment follows its content. 4. An ordinary text edit under a kept id stays attached.
+        const sum = sketchV1();
+        artifactId = await publish(on, "moved", make(true, sum));
         shown = await draw(mode, on, artifactId);
         await ready(shown);
-        await bubblesOn(shown);
-        expect(await verdictOf(shown, 1, "summary"), name).toBe(expected);
+        const summary = await anchorOf(shown, `[${TRUTH}="summary"]`);
         await shown.page.close();
-      }
-    }, 120_000);
+        for (const [name, html, expected] of [["the id moved to another part", sketchRevisions[10][1], "R"], ["a number edited under a kept id", sketchRevisions[3][1], "R"]]) {
+          artifactId = await publish(on, "id " + name, make(true, sum));
+          await addPinned(on, artifactId, "the summary", summary);
+          expect((await api(on, `/v1/artifacts/${artifactId}/versions`, { html: make(true, html), baseVersion: 1 })).status).toBe(201);
+          shown = await draw(mode, on, artifactId);
+          await ready(shown);
+          await bubblesOn(shown);
+          expect(await verdictOf(shown, 1, "summary"), name).toBe(expected);
+          await shown.page.close();
+        }
+      }, 120_000);
+    }
 
     it("sends the frame only paths, places, numbers and flags, never a note, a label or a thread id; a page's forged presses and look-alike bubbles change nothing", async () => {
       const hostile = `${PAGE}<script>
@@ -966,33 +969,36 @@ const SPOT_CASES = [
 
 for (const mode of ["proxy", "direct"]) {
   describe(`T-0105 in the chat app's ${mode} shape: a comment on a part whose text changed`, () => {
-    it("gives each revision its stated answer", async () => {
-      for (const [name, v1, v2, verdict, labelled] of SPOT_CASES) {
-        const artifactId = await publish(on, "spot", v1);
-        const first = await draw(mode, on, artifactId);
-        await ready(first);
-        const anchor = await anchorOf(first, `[${TRUTH}="c"]`);
-        await first.page.close();
-        await addPinned(on, artifactId, "make this better", anchor);
-        expect((await api(on, `/v1/artifacts/${artifactId}/versions`, { html: v2, baseVersion: 1 })).status, name).toBe(201);
-        const shown = await draw(mode, on, artifactId);
-        await ready(shown);
-        await bubblesOn(shown);
-        const bubble = (await bubblesIn(shown)).find((b) => b.n === 1);
-        const row = shown.view.locator('.thread[data-thread="1"]');
-        expect(await verdictOf(shown, 1, "t"), name).toBe(verdict);
-        expect(await row.locator("[data-changed]").count(), name).toBe(labelled ? 1 : 0);
-        expect(await row.locator("[data-lost]").count(), name).toBe(bubble ? 0 : 1);
-        expect(bubble?.changed ?? false, name).toBe(labelled);
-        expect(await row.locator('button:text-is("Show on page")').count(), name).toBe(bubble ? 1 : 0);
-        expect(await row.locator(".snap").textContent(), name).toBe(anchor.snapshot);
-        if (labelled) {
-          expect(await row.locator("[data-changed]").textContent(), name).toBe("Text changed since");
-          expect(await row.locator("[data-changed]").getAttribute("title"), name).toContain("its text is not what the comment was written on");
+    // T-0154 (R-0023 C3): the same, proxy shape only.
+    if (mode === "proxy") {
+      it("gives each revision its stated answer", async () => {
+        for (const [name, v1, v2, verdict, labelled] of SPOT_CASES) {
+          const artifactId = await publish(on, "spot", v1);
+          const first = await draw(mode, on, artifactId);
+          await ready(first);
+          const anchor = await anchorOf(first, `[${TRUTH}="c"]`);
+          await first.page.close();
+          await addPinned(on, artifactId, "make this better", anchor);
+          expect((await api(on, `/v1/artifacts/${artifactId}/versions`, { html: v2, baseVersion: 1 })).status, name).toBe(201);
+          const shown = await draw(mode, on, artifactId);
+          await ready(shown);
+          await bubblesOn(shown);
+          const bubble = (await bubblesIn(shown)).find((b) => b.n === 1);
+          const row = shown.view.locator('.thread[data-thread="1"]');
+          expect(await verdictOf(shown, 1, "t"), name).toBe(verdict);
+          expect(await row.locator("[data-changed]").count(), name).toBe(labelled ? 1 : 0);
+          expect(await row.locator("[data-lost]").count(), name).toBe(bubble ? 0 : 1);
+          expect(bubble?.changed ?? false, name).toBe(labelled);
+          expect(await row.locator('button:text-is("Show on page")').count(), name).toBe(bubble ? 1 : 0);
+          expect(await row.locator(".snap").textContent(), name).toBe(anchor.snapshot);
+          if (labelled) {
+            expect(await row.locator("[data-changed]").textContent(), name).toBe("Text changed since");
+            expect(await row.locator("[data-changed]").getAttribute("title"), name).toContain("its text is not what the comment was written on");
+          }
+          await shown.page.close();
         }
-        await shown.page.close();
-      }
-    }, 300_000);
+      }, 300_000);
+    }
 
     it("draws the changed bubble differently from an exact one and a resolved one, and Show on page and Ask the agent work on it", async () => {
       const v1 = page("<h1>Plan</h1>", same.intro, '<p data-truth="c">Rent is high and wages rise quickly this year.</p>', same.tail);

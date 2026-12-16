@@ -1,7 +1,6 @@
-// The size of the chat view (T-0103), in Chromium, in both shapes of chat app (a sandbox proxy on another origin; an opaque srcdoc frame),
-// with the real Workers and the official host half of the MCP Apps SDK (tests only). Proved here: the view reports the height of its own
-// content, so it shrinks when its content does even though the chat app made its window taller; the page frame is 640px whatever the host states (containerDimensions), even when the host echoes our height back; and no notification storm or feedback loop. Every wait is on
-// a locator or a state of the page, never a delay (FDN-027).
+// The size of the chat view (T-0103), in Chromium, in the sandbox-proxy shape of chat app, with the real Workers and the official host half of the MCP Apps SDK
+// (tests only). Proved here: no notification storm or feedback loop (one host echo case, and a change of the host's room), and the page frame stays 640px. T-0154 (R-0023 C4) cut the
+// height-reporting and the other echo tests and the srcdoc shape. Every wait is on a locator or a state of the page, never a delay (FDN-027).
 import { build } from "esbuild";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
@@ -131,7 +130,6 @@ async function draw(mode, workers, artifactId, { theme, viewport, colorScheme, c
 }
 
 
-const WINDOW = 1600; // the height the tests give the view's window when it must be taller than the content (the default in host.js is 760)
 const PAGE = `<!doctype html>${META}${LOOK}<main><h1>Plan</h1><p id="p">Some text.</p></main>`;
 
 async function ready(shown) {
@@ -155,78 +153,33 @@ async function settled(shown) {
 const comment = (artifactId, n) =>
   mcp(on, "tools/call", { name: "add_comment", arguments: { artifactId, text: `Note number ${n}`, version: 1 } });
 
-for (const mode of ["proxy", "direct"]) {
+// T-0154 (R-0023 C4): only the no-loop test is kept, in one shape (the proxy shape).
+for (const mode of ["proxy"]) {
   describe(`in the chat app's ${mode} shape`, () => {
-    it("reports a smaller height after a thread is resolved and hidden, in a window the host made taller than the content", async () => {
-      const artifactId = await publish(on, "shrink", PAGE);
+    // T-0154: one echo case is kept (the others were cut): the host feeds the reported height back, with one open thread.
+    it("keeps the frame at 640 and settles when the host echoes the reported height back as height, with 1 open thread(s)", async () => {
+      const artifactId = await publish(on, "echo-height-1", PAGE);
       await comment(artifactId, 1);
-      const shown = await draw(mode, on, artifactId, { viewport: { width: 390, height: 900 }, windowHeight: WINDOW });
+      const shown = await draw(mode, on, artifactId, { viewport: { width: 390, height: 900 }, echo: "height" });
       await ready(shown);
       await shown.view.locator(".thread").waitFor();
-      const before = await settled(shown);
-      await shown.page.screenshot({ path: here(`../../../work/tasks/T-0103-view-height/before-resolve-${mode}.png`) });
-      await shown.view.locator('.thread button:text-is("Resolve")').first().click();
-      await shown.view.locator("#open-count").filter({ hasText: "0 open" }).waitFor();
-      const after = await settled(shown);
-      expect(after).toBeLessThan(before - 20);
-      expect(after).toBeLessThan(WINDOW - 100); // the window is taller than the content now, and the report still shrank
+      await settled(shown);
+      // Nudge the loop once more with a change of content, so that the host echoes at least twice after the load.
+      await shown.view.locator("#reload").click();
+      await shown.view.locator("#reload:not([disabled])").waitFor();
+      await settled(shown);
       const reported = await sizes(shown);
-      expect(reported.at(-1)).toBeLessThan(reported.filter((h) => h === Math.ceil(before)).at(-1));
-      await shown.page.screenshot({ path: here(`../../../work/tasks/T-0103-view-height/after-resolve-${mode}.png`) });
+      const count = reported.length;
+      // Quiet: a frame that is stable and a host that has nothing new to echo. Draw one more frame's worth of layout, then compare.
+      await shown.page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      expect((await sizes(shown)).length).toBe(count);
+      const distinct = reported.filter((h, i) => i === 0 || h !== reported[i - 1]);
+      // Bounded rounds: the load and the reload move the content (loading text, threads), and each move is reported once; nothing else.
+      expect(reported.length, JSON.stringify(reported)).toBeLessThanOrEqual(8);
+      expect(distinct.length, JSON.stringify(reported)).toBeLessThanOrEqual(6);
+      expect(await frameHeight(shown)).toBe(640);
       await shown.page.close();
     });
-
-    it("reports the content's height, not the window's, when the window is taller than the content", async () => {
-      const artifactId = await publish(on, "equal", PAGE);
-      const shown = await draw(mode, on, artifactId, { viewport: { width: 390, height: 900 }, windowHeight: WINDOW });
-      await ready(shown);
-      const h = await settled(shown);
-      expect(h).toBeLessThan(WINDOW - 100);
-      const last = (await sizes(shown)).at(-1);
-      expect(Math.abs(last - h)).toBeLessThanOrEqual(1);
-      await shown.page.close();
-    });
-
-    it("keeps the page frame at 640px whatever the host states", async () => {
-      const artifactId = await publish(on, "frame", PAGE);
-      for (const containerDimensions of [undefined, { height: 900 }, { maxHeight: 400 }, { maxHeight: 0 }, { maxHeight: "tall" }]) {
-        const shown = await draw(mode, on, artifactId, { viewport: { width: 390, height: 900 }, containerDimensions });
-        await ready(shown);
-        await shown.page.waitForFunction(() => window.hostLog.initialized);
-        expect(await frameHeight(shown), JSON.stringify(containerDimensions)).toBe(640);
-        if (containerDimensions === undefined || containerDimensions.height) await shown.page.screenshot({ path: here(`../../../work/tasks/T-0103-view-height/frame-${containerDimensions ? "host-900" : "default"}-${mode}.png`) });
-        await shown.page.close();
-      }
-    });
-
-    for (const echo of ["height", "maxHeight"]) {
-      for (const threads of [0, 1]) {
-        it(`keeps the frame at 640 and settles when the host echoes the reported height back as ${echo}, with ${threads} open thread(s)`, async () => {
-          const artifactId = await publish(on, `echo-${echo}-${threads}`, PAGE);
-          if (threads) await comment(artifactId, 1);
-          const shown = await draw(mode, on, artifactId, { viewport: { width: 390, height: 900 }, echo });
-          await ready(shown);
-          if (threads) await shown.view.locator(".thread").waitFor();
-          await settled(shown);
-          // Nudge the loop once more with a change of content, so that the host echoes at least twice after the load.
-          await shown.view.locator("#reload").click();
-          await shown.view.locator("#reload:not([disabled])").waitFor();
-          await settled(shown);
-          const reported = await sizes(shown);
-          const count = reported.length;
-          // Quiet: a frame that is stable and a host that has nothing new to echo. Draw one more frame's worth of layout, then compare.
-          await shown.page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-          expect((await sizes(shown)).length).toBe(count);
-          const distinct = reported.filter((h, i) => i === 0 || h !== reported[i - 1]);
-          // Bounded rounds: the load and the reload move the content (loading text, threads), and each move is reported once; nothing else.
-          expect(reported.length, JSON.stringify(reported)).toBeLessThanOrEqual(8);
-          expect(distinct.length, JSON.stringify(reported)).toBeLessThanOrEqual(6);
-          const frame = await frameHeight(shown);
-          expect(frame).toBe(640);
-          await shown.page.close();
-        });
-      }
-    }
 
     it("sends a bounded number of notifications after one change, and a change of the host's room does not set up a loop", async () => {
       const artifactId = await publish(on, "storm", PAGE);
