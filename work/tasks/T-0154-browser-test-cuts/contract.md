@@ -1,7 +1,7 @@
 ---
 id: T-0154
 title: Browser tests: make the cuts the founder approved in the test audit
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
