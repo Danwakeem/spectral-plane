@@ -41,3 +41,9 @@ The session's idle life stays 30 days (from the last renewal), which is longer t
 
 ## The founder's step
 Signed in at app.speck.page, open the app from a link in a chat or a mail (for example a link to `https://app.speck.page/pages`): you should see the spinning planet for a moment and land on the Pages list, signed in. After signing in with Google or GitHub the same planet shows, then the list.
+
+## Founder proof
+
+2026-12-16, the founder, after the deploy: "The sign-in fix works, I landed signed in".
+
+2026-12-16, the founder: "The spinning planet shows up after Google sign-in too".
