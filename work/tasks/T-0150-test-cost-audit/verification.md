@@ -2,7 +2,7 @@
 task: T-0150
 reviewer: reviewer
 model: claude-opus-5-5
-reviewed_head: 1bd5bff5bf420cc3d5f49c5539c5d3a980dfeec6
+reviewed_head: 7c9bdc970b8d3374ba1f3fd05a68e9299c86af0c
 verdict: pass-with-notes
 ---
 
@@ -12,6 +12,16 @@ Two rounds. Risk `standard`.
 
 - **Round 1** was on 26d1c115. Verdict: fail, with one blocking finding (B1). C1's keep list contradicted itself, and "one failure case per helper" was not real cover for checks whose condition is written for that one check.
 - **Round 2** is on 1bd5bff. It is revision 2 of R-0023, plus 4ff0b14, "Founder decisions, 2026-12-16".
+- **Final record, 7c9bdc9.** This is 1bd5bff, plus the review record, plus the executive's commit, plus a merge of origin/main 8be0527 (which brings in T-0151).
+  - `git diff origin/main HEAD --stat` lists only `AGENTS.md`, `docs/research/R-0023-test-cost.md` and the three T-0150 task files. R-0023 is unchanged since 1bd5bff. Since 1bd5bff, `contract.md` changed only its `status:` line, to done.
+  - `git diff origin/main HEAD -- AGENTS.md` changes exactly four lines:
+    - the "To add a capability" line
+    - the React row of the test table
+    - the `scripts/smoke` row
+    - the "Test the product end to end" rule
+    Each new line matches R-0023 §5's "Proposed" column word for word. I checked the three full replacements with `grep -F`; the "To add a capability" entry is quoted shortened in §5, and its new clause is identical. Nothing else in AGENTS.md changed.
+  - The new wording does not contradict main. T-0151 made the smoke failing cases rows of a table, run in shared runs with `SMOKE_CARRY_ON`. The rule ("a failing case only if …") still reads correctly for a row.
+  - The two lines `result.md` gained under "After review (executive)" are accurate. They say the founder chose option (b), which was built as T-0151 (#199), and approved the revised §5 wording. Round 2's suggestion 1 (decision 6) is resolved by that approval, which the coordinator reports was given in chat on 2026-12-16.
 
 I changed no tracked file; the only change in the worktree is this file. Scratch files are under `/tmp/spectral-plane/T-0150-review/`. Logs were read with ANSI stripped (`sed 's/\x1b\[[0-9;]*m//g'`). I ran no test suite.
 
@@ -106,3 +116,4 @@ None.
    - "a picture that is not the unknown route's answer" / "a frame address that is not the unknown route's answer" (`cmp`, lines 1778 and 1789)
    These are fine to drop under "What matters now". They could be kept for about 15 s each if B1 is built as option (a).
 4. **The target is tight.** With (a), the estimate of 7 to 7.5 minutes is above the decided target of under 7. The doc says so; the executive should settle it before B1 starts.
+5. **Follow-up for the `scripts/smoke` row in AGENTS.md.** Since T-0151, a failing case is a row in the fault table of `smoke.test.mjs`. The row in AGENTS.md could say "a row in its fault table" in place of "a failing case", so that a worker finds where the row goes.
