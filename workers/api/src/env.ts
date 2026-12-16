@@ -31,7 +31,7 @@ export interface Env {
   GITHUB_API_URL?: string;
   /** The library's KV namespace for grants and tokens (R-0011). */
   OAUTH_KV?: KVNamespace;
-  /** Cloudflare Images (Free plan). Used only while `IMAGE_SHRINK` (src/images.ts) is on, which it is not; absent or failing, pictures are stored as sent. */
+  /** Cloudflare Images (Free plan). Used only while `IMAGE_SHRINK` (src/images.ts) is on, which it is; absent or failing, pictures are stored as sent. */
   IMAGES?: ImagesBinding;
   /** Browser Run (T-0110): takes the screenshot of a published page, after the answer. Absent in a test or local run without a stand-in: no screenshot is taken. */
   BROWSER?: BrowserRun;

@@ -589,7 +589,7 @@ describe("scripts/smoke: a photo made small", () => {
     expect(code).toBe(0);
   });
 
-  it.concurrent("says it did not check, and passes, with shrinking off, as in the product", async () => {
+  it.concurrent("says it did not check, and passes, when nothing made the photo small (no Images binding: the same refusal as Images not answering)", async () => {
     const { code, output } = await smokeAgainst({});
     expect(photoStep(output)[0]).toContain("smoke: image: made small: not checked");
     expect(output).toContain("smoke: image: small photo: not checked");
