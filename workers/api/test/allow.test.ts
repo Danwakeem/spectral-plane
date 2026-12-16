@@ -430,10 +430,10 @@ describe("signing in with the query kept hands back to /authorize, and only ther
     }
   });
 
-  it("with no such cookie the sign-in page hands over to /pages, and shows the planet (T-0123)", async () => {
+  it("with no such cookie the sign-in page hands over to /pages, and shows the skeleton of the app (T-0125)", async () => {
     const html = await (await callback([])).text();
     expect(html).toContain(`<meta http-equiv="refresh" content="0;url=/pages"><title>Signing you in</title>`);
-    expect(html).toContain(`<main class="wait">\n<div class="planet"><svg `);
+    expect(html).toContain(`<main class="wait">\n<div class="sk sk-shell sk-pages" aria-busy="true">`);
     expect(html).toContain(`<p class="later"><a class="button" href="/pages">Continue</a></p>`);
     expect(html).not.toMatch(/<h1|<script/i);
   });

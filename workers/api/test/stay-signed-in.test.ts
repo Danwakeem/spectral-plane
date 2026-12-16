@@ -3,6 +3,7 @@
 import { signIn } from "@spectral/core";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import worker from "../src/index";
+import { skeletonFor, skeletonKind } from "../src/skeleton";
 import { artifactStore } from "../src/store";
 import { env, migrate } from "./helpers";
 
@@ -20,7 +21,7 @@ const NAV = { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" };
 const from = (site: string | null, extra: Record<string, string> = {}) => ({ ...NAV, ...(site === null ? {} : { "sec-fetch-site": site }), ...extra });
 const get = (path: string, headers: Record<string, string> = {}, init: RequestInit = {}) =>
   worker.fetch(new Request(APP + path, { redirect: "manual", headers, ...init }) as never, env);
-const isHop = async (response: Response) => response.status === 200 && (await response.clone().text()).includes('<div class="planet">');
+const isHop = async (response: Response) => response.status === 200 && (await response.clone().text()).includes('<div class="sk sk-');
 const refreshOf = (html: string) => /<meta http-equiv="refresh" content="0;url=([^"]*)">/.exec(html)?.[1]?.replaceAll("&amp;", "&").replaceAll("&quot;", '"');
 
 let subject = 100;
@@ -37,13 +38,13 @@ const setEnd = (fingerprint: string, ms: number) => env.DB.prepare("UPDATE sessi
 describe("the hop of the screens", () => {
   const screens = ["/", "/pages", "/access", "/account", "/keys", `/pages/${ID}`, "/pages?q=a%20b&x=1", `/pages/${ID}?v=2&thread=t`, "/account?done=add-failed&p=github", "/next/pages", "/next"];
 
-  it("answers a cross-site or same-site navigation without a session cookie with the one planet page, to the same address", async () => {
+  it("answers a cross-site or same-site navigation without a session cookie with the one skeleton page, to the same address", async () => {
     for (const path of screens) {
       for (const site of ["cross-site", "same-site"]) {
         const response = await get(path, from(site));
         const html = await response.text();
         expect(response.status, path).toBe(200);
-        expect(html, path).toContain('<div class="planet">');
+        expect(html, path).toContain('<div class="sk sk-');
         expect(refreshOf(html), path).toBe(path);
         expect(html).toContain(`href="${path.replaceAll("&", "&amp;")}"`);
         expect(html).not.toMatch(/<script|<h1/i);
@@ -132,15 +133,31 @@ describe("the hop of the screens", () => {
     }
   });
 
-  it("shows the planet and no heading or button first; the link is there and shows itself later; reduced motion stills it", async () => {
+  it("shows a skeleton of the app and no heading or button first; the link is there and shows itself later; reduced motion stills it", async () => {
     const html = await (await get("/pages", from("cross-site"))).text();
-    expect(html).toContain('<main class="wait">');
+    expect(html).toContain('<main class="wait">\n<div class="sk sk-shell sk-pages" aria-busy="true"><p class="vh">Loading</p>');
     expect(html).toContain('<p class="later"><a class="button" href="/pages">Continue</a></p>');
+    expect(html).not.toMatch(/<h1|<h2|<button|<script|<img|\sstyle=/i);
+    expect(html).not.toContain("planet");
     const css = await (await get("/app.css")).text();
-    expect(css).toContain("@keyframes planet-spin");
-    expect(css).toContain("@keyframes planet-wobble");
-    expect(css).toMatch(/\.later \{ opacity: 0; animation: later-show 0s linear 3s forwards; \}/);
-    expect(css).toMatch(/prefers-reduced-motion: reduce\) \{ \.planet, \.planet svg \{ animation: none; \} \}/);
+    expect(css).toContain("@keyframes sk-pulse");
+    expect(css).not.toContain("planet-spin");
+    expect(css).toMatch(/\.later \{[^}]*opacity: 0; animation: later-show 0s linear 3s forwards; \}/);
+    expect(css).toMatch(/prefers-reduced-motion: reduce\) \{ \.sk-b \{ animation: none; \} \}/);
+  });
+
+  it("chooses the skeleton from the target's path, from a fixed list, and writes nothing of the request into it", async () => {
+    const kind = (target: string) => skeletonKind(target);
+    expect(["/", "/pages", "/pages?q=Plan", "/?x=1"].map(kind)).toEqual(["pages", "pages", "pages", "pages"]);
+    expect(["/access", "/account?x=1", "/pages/abc", "/next/x", "/pagesx", "//evil.example"].map(kind)).toEqual(Array(6).fill("plain"));
+    expect(["/authorize", "/authorize?client_id=x"].map(kind)).toEqual(["allow", "allow"]);
+    const odd = skeletonFor('/access?q="><script>alert(1)</script>');
+    expect(odd).toBe(skeletonFor("/access"));
+    expect(odd).toContain("sk-plain");
+    expect(skeletonFor("/authorize?x=1")).not.toContain("sk-top");
+    // The page that waits for /access, in a response: the plain skeleton and the same headers.
+    const plain = await get("/access", from("cross-site"));
+    expect(await plain.text()).toContain('<div class="sk sk-shell sk-plain"');
   });
 });
 

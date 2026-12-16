@@ -1,3 +1,77 @@
+/**
+ * The skeleton (T-0125): the frame of the app's Pages screen as grey shapes, for the pages that wait and for the shell before its script has run
+ * (app-react.ts adds it in a nonce'd <style>). Sizes are the app's own, in rem (a column of flex items, so that margins add up as they do in the app's Tabs), from top-bar.tsx and routes/pages.tsx: the nav bar is 3.5rem tall
+ * in a 72rem column, padding 1rem (1.5rem from 40rem), the burger and the phone layout under 48rem, the grid of 1, 2 and 3 columns at 40rem
+ * and 64rem. Colours are the app's soft theme (app/src/app.css), light and dark from the device. No script and no inline style.
+ */
+export const SKELETON_CSS = `.sk-shell { --background: #faf7ff; --foreground: #1b1736; --card: #ffffff; --muted: #efe8fb; --muted-foreground: #5f4f8a; --border: #ddd0f5; --primary: #664a9b; --primary-foreground: #ffffff; --ring: #7854ae; }
+@media (prefers-color-scheme: dark) { .sk-shell { --background: #100f25; --foreground: #f4eefc; --card: #1b1736; --muted: #291d45; --muted-foreground: #b4a3d9; --border: #3a3160; --primary: #d89cfa; --primary-foreground: #100f25; --ring: #bd80ee; } }
+:root:has(.sk-shell) { color-scheme: light; --background: #faf7ff; --foreground: #1b1736; --card: #ffffff; --muted: #efe8fb; --muted-foreground: #5f4f8a; --border: #ddd0f5; --primary: #664a9b; --primary-foreground: #ffffff; --ring: #7854ae; }
+@media (prefers-color-scheme: dark) { :root:has(.sk-shell) { color-scheme: dark; --background: #100f25; --foreground: #f4eefc; --card: #1b1736; --muted: #291d45; --muted-foreground: #b4a3d9; --border: #3a3160; --primary: #d89cfa; --primary-foreground: #100f25; --ring: #bd80ee; } }
+html:has(.sk-shell) { background: var(--background); }
+body:has(.sk-shell) { margin: 0; padding: 0; background: var(--background); }
+.sk-shell { box-sizing: border-box; min-height: 100vh; background: var(--background); color: var(--foreground); font: 400 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+.sk-shell *, .sk-allow * { box-sizing: border-box; }
+.vh { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; padding: 0; }
+.sk-b { display: block; flex: none; background: var(--sk, var(--muted)); border-radius: 0.5rem; animation: sk-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+@keyframes sk-pulse { 50% { opacity: 0.5; } }
+@media (prefers-reduced-motion: reduce) { .sk-b { animation: none; } }
+.sk-top { position: sticky; top: 0; z-index: 30; background: color-mix(in srgb, var(--background) 85%, transparent); }
+.sk-bar { display: flex; align-items: center; gap: 0.5rem; height: 3.5rem; max-width: 72rem; margin: 0 auto; padding: 0 1rem; }
+.sk-burger { width: 2.5rem; height: 2.5rem; margin-left: -0.5rem; border: 0.75rem solid transparent; border-radius: 1.25rem; background-clip: padding-box; }
+.sk-brand { display: flex; align-items: center; gap: 0.625rem; margin: 0 auto; }
+.sk-brand svg { display: block; height: 1.5rem; width: auto; image-rendering: pixelated; }
+.sk-name { min-width: 7.75rem; font: 600 1.125rem/1 "Pixelify Sans", system-ui, sans-serif; letter-spacing: -0.025em; }
+.sk-nav { display: none; align-items: center; gap: 0.25rem; }
+.sk-link { width: 4.125rem; height: 2rem; }
+.sk-link + .sk-link { width: 4.625rem; }
+.sk-end { position: absolute; right: 0.75rem; display: flex; align-items: center; gap: 0.25rem; }
+.sk-icon { width: 2.5rem; height: 2.5rem; border: 0.75rem solid transparent; border-radius: 1.25rem; background-clip: padding-box; }
+.sk-round { display: none; border-width: 0.125rem; border-radius: 50%; }
+.sk-main { display: flex; flex-direction: column; max-width: 72rem; margin: 0 auto; padding: 2rem 1rem; }
+.sk-title { width: 7rem; height: 1.75rem; margin: 0.25rem 0 0; }
+.sk-sub { width: min(21rem, 100%); height: 0.875rem; margin: 0.6875rem 0 2.1875rem; }
+.sk-search { display: flex; gap: 0.5rem; max-width: 36rem; margin-bottom: 1.5rem; }
+.sk-field { flex: 1; height: 2.5rem; }
+.sk-btn { width: 5rem; height: 2.5rem; }
+.sk-tabs { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 2rem; }
+.sk-tablist { width: 12.75rem; height: 3rem; }
+.sk-new { width: 7.6875rem; }
+.sk-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
+.sk-card { overflow: hidden; background: var(--card); border: 1px solid var(--border); border-radius: 0.875rem; }
+.sk-card:nth-child(n+4) { display: none; }
+.sk-img { aspect-ratio: 1200 / 630; border-radius: 0; border-bottom: 1px solid var(--border); }
+.sk-body { display: flex; flex-direction: column; padding: 1rem; }
+.sk-t { width: 65%; height: 0.75rem; margin: 0.2275rem 0; }
+.sk-m { width: 45%; height: 0.625rem; margin: 0.5625rem 0 0.1875rem; }
+.sk-slab { height: 6rem; margin-bottom: 1.25rem; border-radius: 0.875rem; }
+.sk-allow { --sk: var(--border); }
+.sk-sheet { max-width: 30rem; margin: 2.5rem auto; padding: 1.5rem; background: var(--card); border: 1px solid var(--border); border-radius: 0.875rem; }
+body:has(.sk-sheet) { padding: 1rem; }
+.sk-h { width: 60%; height: 1.25rem; margin: 0.375rem 0 0.875rem; }
+.sk-line { height: 0.75rem; margin: 0.75rem 0; }
+.sk-short { width: 70%; }
+.sk-actions { display: flex; gap: 0.5rem; margin-top: 1.25rem; }
+.sk-act { width: 5rem; height: 2.5rem; }
+@media (min-width: 40rem) {
+  .sk-bar, .sk-main { padding-left: 1.5rem; padding-right: 1.5rem; }
+  .sk-card:nth-child(n+4) { display: block; }
+  .sk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sk-card:nth-child(n+7) { display: none; }
+}
+@media (min-width: 48rem) {
+  .sk-burger { display: none; }
+  .sk-brand { margin: 0 1rem 0 0; }
+  .sk-nav { display: flex; }
+  .sk-end { position: static; margin-left: auto; }
+  .sk-icon { width: 2.25rem; height: 2.25rem; border-width: 0.625rem; }
+  .sk-round { display: block; border-width: 0.125rem; }
+  .sk-field, .sk-btn, .sk-new { height: 2.25rem; }
+  .sk-tablist { height: 2.25rem; }
+}
+@media (min-width: 64rem) { .sk-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+`;
+
 // The one style sheet of the app, served at /app.css (T-0086). The visual language of shadcn/ui's default neutral theme,
 // written as plain CSS: tokens as custom properties, light and dark through `prefers-color-scheme`. The guideline is
 // workers/api/DESIGN.md. No script, no font, no image and no file from another site: the policy is `style-src 'self'`.
@@ -129,13 +203,8 @@ p.actions { margin: 1.25rem 0 0; }
 pre { margin: 0.75rem 0; padding: 0.875rem 1rem; background: var(--muted); color: var(--foreground); border: 1px solid var(--border); border-radius: var(--radius-lg); font: 0.8125rem/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
 main pre:first-of-type { border-width: 2px; border-color: var(--foreground); font-size: 0.9375rem; }
 
-/* The pages that wait for a refresh (T-0123): only the planet, spinning and wobbling; the link shows itself after about three seconds. */
-main.wait { background: transparent; border: 0; box-shadow: none; padding: 0; max-width: none; min-height: 70vh; margin: 0 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.5rem; }
-.planet { width: 7rem; animation: planet-wobble 1.6s steps(8, jump-none) infinite alternate; }
-.planet svg { display: block; width: 100%; height: auto; image-rendering: pixelated; animation: planet-spin 2.4s steps(12, end) infinite; }
-.later { opacity: 0; animation: later-show 0s linear 3s forwards; }
-@keyframes planet-spin { from { transform: rotateY(0deg); } to { transform: rotateY(360deg); } }
-@keyframes planet-wobble { from { transform: rotate(-8deg) translateY(-0.25rem); } to { transform: rotate(8deg) translateY(0.25rem); } }
+/* The pages that wait for a refresh (T-0123, T-0125): the app's frame as grey shapes (skeleton.ts, SKELETON_CSS below); the link shows itself after about three seconds. */
+main.wait { display: block; max-width: none; margin: 0; padding: 0; background: transparent; border: 0; border-radius: 0; box-shadow: none; }
+.later { position: fixed; z-index: 40; left: 0; right: 0; bottom: 1.5rem; margin: 0; text-align: center; opacity: 0; animation: later-show 0s linear 3s forwards; }
 @keyframes later-show { to { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .planet, .planet svg { animation: none; } }
-`;
+${SKELETON_CSS}`;

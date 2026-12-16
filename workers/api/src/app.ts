@@ -40,7 +40,7 @@ import { keepPicture } from "./profile";
 import { imageFetcher } from "./fetch-image";
 import { COMMENT_VIEW, handleReact } from "./app-react";
 import { ICON_LINKS } from "./favicon";
-import { PLANET_SVG } from "./planet";
+import { skeletonFor } from "./skeleton";
 
 export const SESSION = "__Host-session";
 export const STATE = "__Host-oauth-state";
@@ -417,15 +417,16 @@ function whoAsks(details: ConsentDescription): string {
 }
 
 /**
- * A page that waits for the browser's own refresh (T-0123): only the planet, spinning and wobbling by CSS (/app.css), no heading and no visible
- * button at first. The link is in the page for a browser that ignores the refresh and for a screen reader, and shows itself after about three
- * seconds (a CSS animation delay). No script, no timer, and the same security headers as every page of the app.
+ * A page that waits for the browser's own refresh (T-0123, T-0125): a skeleton of the screen the refresh leads to (skeleton.ts: the app's bar
+ * and a Pages skeleton, or the Allow card), in grey shapes that pulse by CSS (/app.css), no heading and no visible button at first. The link is in
+ * the page for a browser that ignores the refresh and for a screen reader, and shows itself after about three seconds (a CSS animation
+ * delay). No script, no timer, and the same security headers as every page of the app.
  */
 export function waitingPage(title: string, target: string, cookies: string[] = [], label = "Continue"): Response {
   const to = esc(target);
   return html(
     title,
-    `<div class="planet">${PLANET_SVG}</div>\n<p class="later"><a class="button" href="${to}">${esc(label)}</a></p>`,
+    `${skeletonFor(target)}\n<p class="later"><a class="button" href="${to}">${esc(label)}</a></p>`,
     200,
     cookies,
     `<meta http-equiv="refresh" content="0;url=${to}">`,

@@ -111,7 +111,10 @@ describe("the shell and the built files", () => {
     // One module script from our own path, a style sheet from it, and no inline script, style, handler or data.
     expect([...text.matchAll(/<script\b[^>]*>/g)].map((m) => m[0])).toEqual([expect.stringMatching(/^<script type="module" src="\/_app\/assets\/index-[A-Za-z0-9_-]+\.js">$/)]);
     expect(text).not.toMatch(/<script[^>]*>[^<]/);
-    expect(text).not.toMatch(/<style|\sstyle=|\son[a-z]+=/i);
+    // The one <style> is the skeleton's sheet (T-0125), under this answer's nonce; no style attribute, no handler.
+    expect([...text.matchAll(/<style\b[^>]*>/g)].map((m) => m[0])).toEqual([`<style nonce="${nonce}">`]);
+    expect(text).not.toMatch(/\sstyle=|\son[a-z]+=/i);
+    expect(text).toContain('<div id="root"><div class="sk sk-shell sk-pages" aria-busy="true">');
     expect(text).not.toContain(a.csrf);
     expect(text).not.toContain(a.accountId);
   });
