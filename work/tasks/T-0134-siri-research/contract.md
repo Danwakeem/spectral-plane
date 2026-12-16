@@ -1,7 +1,7 @@
 ---
 id: T-0134
 title: Research: can Siri AI create and revise pages, and by which route
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
