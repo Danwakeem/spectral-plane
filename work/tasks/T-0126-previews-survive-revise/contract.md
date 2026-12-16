@@ -1,7 +1,7 @@
 ---
 id: T-0126
 title: Link previews that survive a revise, one screenshot per page, measured browser time, and a catch-up for older pages
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
