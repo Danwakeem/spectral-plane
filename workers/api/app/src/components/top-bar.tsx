@@ -20,11 +20,11 @@ import { setMode, setTheme, useMode, useTheme, type Mode, type Theme } from "@/l
 import { cn } from "@/lib/utils";
 import { Planet } from "./planet";
 
-function Brand() {
+export function Brand() {
   return (
     <span className="flex items-center gap-2.5">
       <Planet className="h-6 w-auto" />
-      <span className="font-pixel text-lg leading-none font-semibold tracking-tight">Spectral Plane</span>
+      <span className="min-w-[7.75rem] font-pixel text-lg leading-none font-semibold tracking-tight">Spectral Plane</span>
     </span>
   );
 }

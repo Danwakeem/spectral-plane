@@ -40,6 +40,8 @@ import {
   type Session,
 } from "@spectral/core";
 import manifest from "../app-dist/.vite/manifest.json";
+import { SKELETON_CSS } from "./app-style";
+import { skeletonFor } from "./skeleton";
 import { cookieOf, noSession, personContext, randomHex, redirect, SESSION, sessionOf } from "./app";
 import type { Env } from "./env";
 import { FAVICON_ICO, FAVICON_SVG, ICON_LINKS } from "./favicon";
@@ -101,16 +103,20 @@ function errorAnswer(error: { code: string; message?: string }, words = false): 
 
 const entry = () => manifest["index.html"];
 
-/** The shell: no data in it at all, the hashed file names and the nonce. */
-function shell(env: Env): Response {
+/**
+ * The shell: no data in it at all, the hashed file names and the nonce, and the skeleton of the screen (T-0125) in the root until the script
+ * has run: the same markup and sheet as the page that waits, so that going from that page to this one is not a blank frame. The app's own
+ * loading state (layout.tsx) draws the same shapes until its first answers come. The sheet is admitted by the nonce, the markup is fixed.
+ */
+function shell(env: Env, pathname: string): Response {
   const nonce = randomHex();
   const built = entry();
   if (!built) throw new Error("the app is not built");
   const styles = (built.css ?? []).map((file) => `<link rel="stylesheet" href="/_app/${file}">`).join("");
   const html =
     `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">` +
-    `<meta name="referrer" content="same-origin"><meta name="style-nonce" content="${nonce}"><title>Spectral Plane</title>${ICON_LINKS}${styles}` +
-    `<script type="module" src="/_app/${built.file}"></script></head><body><div id="root"></div></body></html>\n`;
+    `<meta name="referrer" content="same-origin"><meta name="style-nonce" content="${nonce}"><title>Spectral Plane</title>${ICON_LINKS}${styles}<style nonce="${nonce}">${SKELETON_CSS}</style>` +
+    `<script type="module" src="/_app/${built.file}"></script></head><body><div id="root">${skeletonFor(pathname)}</div></body></html>\n`;
   return new Response(html, {
     headers: { ...COMMON, "Content-Security-Policy": shellPolicy(nonce, new URL(env.APP_ORIGIN!).origin), "Cache-Control": "no-store", "Content-Type": "text/html; charset=utf-8" },
   });
@@ -474,7 +480,7 @@ export async function handleReact(request: Request, env: Env): Promise<Response 
   if (api) return await apiRoute(request, env, `${request.method} ${pathname}`, session);
   // A visitor with no session is sent home from every one of these addresses, as `/pages` always did.
   if (session === null) return redirect("/");
-  if (SCREENS.has(pathname) || COMMENT_VIEW.test(pathname)) return shell(env);
+  if (SCREENS.has(pathname) || COMMENT_VIEW.test(pathname)) return shell(env, pathname);
   // An old address goes to the screen's main address with the query it came with (`?q=`, `?done=`); the target is never taken from the request.
   return redirect(Object.hasOwn(MOVED, pathname) ? `${MOVED[pathname]}${search}` : "/pages");
 }

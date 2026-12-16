@@ -1457,13 +1457,13 @@ header_is "app pages without a session" "location: /"
 echo "smoke: ok: app pages without a session: redirected to the home page, header set, no cookie"
 
 # T-0123: a navigation that another site began, with no session cookie, is answered with the one page that asks again for the same address (the
-# planet, a refresh to the same path and query, no cookie of its own); the follow-up our own page makes is same-origin and gets the answer above.
+# skeleton of the app (T-0125), a refresh to the same path and query, no cookie of its own); the follow-up our own page makes is same-origin and gets the answer above.
 app_request "app pages from another site" "/pages?q=smoke" -H 'Sec-Fetch-Site: cross-site' -H 'Sec-Fetch-Mode: navigate' -H 'Sec-Fetch-Dest: document'
 want "app pages from another site" 200
 app_headers_are "app pages from another site"
 [ -z "$(set_cookie_lines)" ] || die "app pages from another site: sets a cookie"
 grep -q '<meta http-equiv="refresh" content="0;url=/pages?q=smoke">' "$tmp/body" || die "app pages from another site: not the hop to the same address"
-grep -q '<div class="planet">' "$tmp/body" || die "app pages from another site: no planet"
+grep -q '<div class="sk sk-shell sk-pages"' "$tmp/body" || die "app pages from another site: no skeleton"
 app_request "app pages from our own page" "/pages?q=smoke" -H 'Sec-Fetch-Site: same-origin' -H 'Sec-Fetch-Mode: navigate' -H 'Sec-Fetch-Dest: document'
 want "app pages from our own page" 303
 header_is "app pages from our own page" "location: /"

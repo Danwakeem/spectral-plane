@@ -29,5 +29,5 @@ export function ErrorBoundary() {
   );
 }
 
-/** Shown while the first answers come: nothing to see, and a word for a screen reader. */
-export const Loading = () => <p role="status" className="sr-only">Loading</p>;
+/** Shown while the first answers come: the skeleton of the screen (T-0125), the same shapes as the page that waits and the shell's own. */
+export { AppSkeleton as Loading } from "@/components/skeleton";
