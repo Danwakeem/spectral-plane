@@ -1,6 +1,6 @@
 // What both adapters call to add a picture: the capability (R-0005 §10 Task E, R-0014 §3). Making pictures small with
 // the Images binding is switched on here, by `IMAGE_SHRINK` below: whenever it is off, or Images does not answer, a
-// picture is stored as sent, up to 500,000 bytes. Taking a picture from an address (`imageUrl`, T-0088) is on for a
+// picture is stored as sent (its metadata removed, T-0139), up to 500,000 bytes. Taking a picture from an address (`imageUrl`, T-0088) is on for a
 // caller with a valid key; its guards (hosts, sizes, types, no private addresses, the daily limit) are the core's.
 import { addImage as addImageCapability, type AddedImage, type ImageShrinker, type PublishContext, type Result } from "@spectral/core";
 import type { Env } from "./env";

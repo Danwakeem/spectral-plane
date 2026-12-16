@@ -1404,11 +1404,9 @@ async function shrunk(
   const once = async (bytes: Uint8Array, format: ImageType) => {
     try {
       const out = await shrinker.shrink(bytes, { format, maxSide: MAX_IMAGE_SIDE, quality: IMAGE_JPEG_QUALITY });
-      // Whatever the shrinker did, a JPEG leaves here without Exif, XMP, IPTC, comments, thumbnails or a second image
-      // after its end (T-0136, T-0137): Cloudflare Images, asked through the Workers binding, was seen in production to
-      // return the photo's GPS values. A PNG leaves with only the chunks needed to draw it (T-0137).
+      // Not stripped here: `addImage` strips whatever it stores, shrunk or not (T-0139).
       if (!(out.byteLength > 0 && startsAs(out, format))) return null;
-      return { bytes: format === "image/jpeg" ? stripJpegMetadata(out) : stripPngMetadata(out), contentType: format };
+      return { bytes: out, contentType: format };
     } catch {
       return null;
     }
@@ -1422,10 +1420,24 @@ async function shrunk(
 }
 
 /**
+ * The one place a caller's picture loses its metadata (T-0136, T-0137, T-0139): a JPEG leaves without Exif, XMP, IPTC,
+ * comments, thumbnails or a second image after its end (orientation and colour profile kept), a PNG with only the
+ * chunks needed to draw it. Cloudflare Images was seen in production to return a photo's GPS values, and a picture
+ * stored as sent would keep them. Bytes it cannot walk come back unchanged, and it never throws.
+ */
+function stripped(image: { bytes: Uint8Array; contentType: ImageType }): { bytes: Uint8Array; contentType: ImageType } {
+  try {
+    return { bytes: image.contentType === "image/jpeg" ? stripJpegMetadata(image.bytes) : stripPngMetadata(image.bytes), contentType: image.contentType };
+  } catch {
+    return image;
+  }
+}
+
+/**
  * Stores a picture for an artifact (R-0005 §7, R-0014) and returns its address, for the page's <img> and og:image.
  * The page itself is not touched. Every call makes a new image. With a shrinker the picture may be up to 3,000,000
- * bytes and is stored small; without one, or when it fails, a file of at most 500,000 bytes is stored as sent and a
- * larger one is refused. `addPreviewImage` is the same code under its first name.
+ * bytes and is stored small; without one, or when it fails, a file of at most 500,000 bytes is stored as sent, except
+ * that its metadata is removed, and a larger one is refused. `addPreviewImage` is the same code under its first name.
  */
 export async function addImage(input: unknown, ctx: PublishContext): Promise<Result<AddedImage>> {
   if (!ctx.principal) return unauthorized();
@@ -1490,7 +1502,8 @@ export async function addImage(input: unknown, ctx: PublishContext): Promise<Res
   if (ctx.shrinker) {
     const small = await shrunk(ctx.shrinker, sent.value);
     if (small) {
-      if (small.bytes.byteLength > MAX_IMAGE_BYTES) {
+      // Judged on what would be stored, as before the strip moved here.
+      if (stripped(small).bytes.byteLength > MAX_IMAGE_BYTES) {
         return fail("too_large", `the image is still over ${MAX_IMAGE_BYTES} bytes after it was made smaller; send a simpler or smaller picture`);
       }
       image = small;
@@ -1500,6 +1513,7 @@ export async function addImage(input: unknown, ctx: PublishContext): Promise<Res
     }
   }
 
+  image = stripped(image);
   const guard = writeGuard(ctx.principal, ctx.now, { bytes: image.bytes.byteLength, newPage: false, newVersion: false, pictureOf: artifactId });
   const imageId = newLinkId();
   const refused = await ctx.store.addImage({

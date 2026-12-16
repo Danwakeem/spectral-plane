@@ -1149,11 +1149,9 @@ if [ "$status" = none ] || [[ $status == 5?? ]]; then
   # judged, as the largest-allowed step does. With IMAGE_SHRINK on, SMOKE_EXPECT_IMAGE_SHRINK=1 makes it a failure.
   [ "${SMOKE_EXPECT_IMAGE_SHRINK-}" != 1 ] || die "image: made small: adding the photo: status $status"
   echo "smoke: image: made small: not judged (adding the $photo_bytes-byte photo answered status $status)"
-  echo "smoke: image: small photo: not checked"
 elif [ "$status" = 413 ] && jq -e '.error.code == "too_large" and (.error.message | contains("make it smaller yourself"))' "$tmp/body" >/dev/null 2>&1; then
   [ "${SMOKE_EXPECT_IMAGE_SHRINK-}" != 1 ] || die "image: made small: the photo was refused as too large, so nothing made it small (IMAGE_SHRINK is off or Images did not answer)"
   echo "smoke: image: made small: not checked (the photo was refused as before: IMAGE_SHRINK is off, or Images did not answer)"
-  echo "smoke: image: small photo: not checked"
 else
   want "image: add a photo" 201
   one "image: add a photo" 'keys == ["imageUrl"] and (.imageUrl | type == "string")'
@@ -1170,28 +1168,23 @@ else
   ! has_gps "$tmp/body" || die "image: made small: the picture served still holds GPS data"
   echo "smoke: ok: image: made small: $photo_bytes bytes with GPS in, $served_bytes bytes at $served_width x $served_height out, no GPS"
 
-  # A JPEG that is already small (800 x 600, under 500,000 bytes) with GPS data. Images may hand a picture that
-  # needs no resizing back as it came, with its metadata; since T-0136 the core strips every JPEG Images returns, so
-  # GPS here means Images did not answer (the picture was stored as sent). It is reported, and a failure only when
-  # SMOKE_EXPECT_IMAGE_SHRINK=1.
-  small_fixture=$(dirname "$0")/../workers/api/smoke-test/fixtures/small-photo-with-gps-800x600.jpg
-  has_gps "$small_fixture" || die "image: small photo: the fixture holds no GPS data to look for"
-  printf '{"imageBase64":"%s"}' "$(base64 <"$small_fixture" | tr -d '\n')" >"$tmp/small-request" ||
-    die "image: small photo: cannot build the request"
-  request "image: add a small photo" yes "/v1/artifacts/$mcp_id/images" "${json[@]}" -X POST --data-binary "@$tmp/small-request"
-  if [ "$status" = 201 ] && image_path "$(jq -r '.imageUrl // empty' "$tmp/body")"; then
-    view_request "image: view the small photo" "$path"
-    want "image: view the small photo" 200
-    if has_gps "$tmp/body"; then
-      [ "${SMOKE_EXPECT_IMAGE_SHRINK-}" != 1 ] || die "image: small photo: FAILURE: the picture served still holds the GPS values (it was stored as sent, or the strip failed)"
-      echo "smoke: image: small photo: WARNING: the picture served STILL HOLDS the GPS values: a picture stored as sent keeps its location data"
-    else
-      echo "smoke: ok: image: small photo: $(wc -c <"$tmp/body" | tr -d ' ') bytes served, no GPS"
-    fi
-  else
-    echo "smoke: image: small photo: not checked (adding it answered status $status)"
-  fi
 fi
+# A JPEG that is already small (800 x 600, under 500,000 bytes) with GPS data (T-0139). Whether or not Images answered
+# above, and whether or not it hands such a picture back as it came, the core strips every picture it stores, so the
+# served picture must hold none of the GPS values. Judged always: GPS here fails the smoke.
+small_fixture=$(dirname "$0")/../workers/api/smoke-test/fixtures/small-photo-with-gps-800x600.jpg
+has_gps "$small_fixture" || die "image: small photo: the fixture holds no GPS data to look for"
+printf '{"imageBase64":"%s"}' "$(base64 <"$small_fixture" | tr -d '\n')" >"$tmp/small-request" ||
+  die "image: small photo: cannot build the request"
+request "image: add a small photo" yes "/v1/artifacts/$mcp_id/images" "${json[@]}" -X POST --data-binary "@$tmp/small-request"
+want "image: add a small photo" 201
+image_path "$(jq -r '.imageUrl // empty' "$tmp/body")" || die "image: small photo: the address is not an image on the deployed viewer"
+view_request "image: view the small photo" "$path"
+want "image: view the small photo" 200
+view_headers "image: view the small photo"
+header_is "image: view the small photo" "content-type: image/jpeg"
+! has_gps "$tmp/body" || die "image: small photo: FAILURE: the picture served still holds the GPS values (the strip did not run)"
+echo "smoke: ok: image: small photo: $(wc -c <"$tmp/body" | tr -d ' ') bytes served, no GPS"
 echo "smoke: image: adding the $photo_bytes-byte photo took $photo_seconds s, not judged"
 
 # --- a picture by its address (T-0088, R-0014 task 4) ---

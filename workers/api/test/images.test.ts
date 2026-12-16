@@ -463,3 +463,62 @@ describe("pictures on a page and in a day (R-0014 §4)", () => {
     }
   });
 });
+
+// A picture is stripped of its metadata before it is stored, whichever way it comes and whether or not anything made it small (T-0139).
+describe("every stored picture is stripped, in the one place", () => {
+  const withGps = Uint8Array.from(atob(photoUrl.slice(photoUrl.indexOf(",") + 1)), (c) => c.charCodeAt(0));
+  const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  const LATITUDE = "0000002f000000010000002600000001";
+  const chunk = (type: string, data: number[]) => [0, 0, 0, data.length, ...ascii(type), ...data, 1, 2, 3, 4];
+  const IHDR = chunk("IHDR", [0, 0, 0, 2, 0, 0, 0, 2, 8, 2, 0, 0, 0]);
+  const IDAT = chunk("IDAT", [1, 2, 3]);
+  const IEND = chunk("IEND", []);
+  const cleanPng = Uint8Array.from([...SIGNATURE, ...IHDR, ...IDAT, ...IEND]);
+  const dirtyPng = Uint8Array.from([...SIGNATURE, ...IHDR, ...chunk("eXIf", ascii("GPS")), ...chunk("tEXt", ascii("a\0b")), ...IDAT, ...IEND, ...ascii("second")]);
+  const addByBytes = (name: "add_image" | "add_preview_image") => async (artifactId: string, bytes: Uint8Array): Promise<boolean> =>
+    !(await tool(name, { artifactId, imageBase64: base64(bytes) })).isError;
+
+  // The three ways the shrinker may be absent or useless; the double fails the way Images does when its allowance is used up.
+  const setups = {
+    "shrinking off": async () => { IMAGE_SHRINK.on = false; },
+    "no Images binding": async () => { IMAGE_SHRINK.on = true; env.IMAGES = undefined; },
+    "Images failing": async () => { await images(refuse9422, refuse9422); },
+  } as const;
+
+  describe.each(Object.entries(setups))("with %s", (_name, setup) => {
+    beforeEach(async () => { await setup(); });
+
+    it.each([["add_image"], ["add_preview_image"]] as const)("%s: a JPEG with GPS and a PNG with text and a second picture are stored without them", async (name) => {
+      const add = addByBytes(name);
+      const artifactId = await publish();
+      expect(hex(withGps)).toContain(LATITUDE);
+      expect(await add(artifactId, withGps)).toBe(true);
+      const jpegRow = (await lastRow())!;
+      const jpegBytes = await storedBytes(jpegRow);
+      expect(hex(jpegBytes)).not.toContain(LATITUDE);
+      expect(new TextDecoder("latin1").decode(jpegBytes)).not.toContain("Exif");
+      // Recorded size and hash are of the bytes stored.
+      expect(jpegRow).toMatchObject({ content_type: "image/jpeg", bytes: jpegBytes.byteLength, sha256: await sha256Hex(jpegBytes) });
+      expect(jpegBytes.byteLength).toBeLessThan(withGps.byteLength);
+
+      expect(await add(artifactId, dirtyPng)).toBe(true);
+      const pngRow = (await lastRow())!;
+      expect(await storedBytes(pngRow)).toEqual(cleanPng);
+      expect(pngRow).toMatchObject({ content_type: "image/png", bytes: cleanPng.byteLength, sha256: await sha256Hex(cleanPng) });
+    });
+
+    it("a picture with nothing to remove is stored exactly as sent, and bytes that cannot be walked too", async () => {
+      const artifactId = await publish();
+      for (const sent of [cleanPng, png(300), jpeg(300)]) {
+        expect((await http(artifactId, base64(sent)))[0]).toBe(true);
+        expect(await storedBytes((await lastRow())!)).toEqual(sent);
+      }
+    });
+
+    it("the size limit is of what was sent: a 500,000-byte file is accepted and a 500,001-byte one refused, before any strip", async () => {
+      const artifactId = await publish();
+      expect((await http(artifactId, base64(png(500_000))))[0]).toBe(true);
+      expect((await http(artifactId, base64(png(500_001))))[1].error.code).toBe("too_large");
+    });
+  });
+});
