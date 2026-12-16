@@ -1,7 +1,7 @@
 ---
 id: T-0144
 title: The nav does not move while the brand's font loads
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
