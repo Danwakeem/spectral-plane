@@ -1,7 +1,7 @@
 ---
 id: T-0129
 title: Small fixes in the app from recent reviews
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
