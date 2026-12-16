@@ -1343,36 +1343,30 @@ state_set "state: create a slot for guests" '{"key":"guest","value":{"n":0,"text
 want "state: create a slot for guests" 200
 one "state: create a slot for guests" '.key == "guest" and .seq == 4'
 guest_view "state: guest reads"
-check "state: guest reads" '.seq == 4 and (.slots | keys) == ["guest"] and .slots.guest == {value: {n: 0, text: "é"}, seq: 4, at: .slots.guest.at, by: "agent"}'
+check "state: guest reads" '.seq == 4 and .visitorsCanChange == false and (.slots | keys) == ["guest"] and .slots.guest == {value: {n: 0, text: "é"}, seq: 4, at: .slots.guest.at, by: "agent"}'
 
-guest_set "state: guest change" '{"key":"guest","value":{"n":1},"baseSeq":4}'
-guest_judged "state: guest change" 200
-one "state: guest change" '. == {key: "guest", seq: 5}'
-guest_view "state: guest reads the change"
-check "state: guest reads the change" '.seq == 5 and .slots.guest.value == {n: 1} and .slots.guest.seq == 5 and .slots.guest.by == "guest"'
-# A second guest holding the old number is told that the slot changed, and nothing is written.
-guest_set "state: guest conflict" '{"key":"guest","value":{"n":2},"baseSeq":4}'
-guest_judged "state: guest conflict" 409
-one "state: guest conflict" '.error.code == "conflict"'
-guest_set "state: guest repeat" '{"key":"guest","value":{"n":1},"baseSeq":4}'
-guest_judged "state: guest repeat" 200
-one "state: guest repeat" '. == {key: "guest", seq: 5}'
-# A guest never creates a slot, and never removes one: null is a value.
-guest_set "state: guest creates" '{"key":"made-by-guest","value":1,"baseSeq":1}'
-guest_judged "state: guest creates" 404
-one "state: guest creates" '.error.code == "not_found"'
-guest_set "state: guest null" '{"key":"guest","value":null,"baseSeq":5}'
-guest_judged "state: guest null" 200
-one "state: guest null" '. == {key: "guest", seq: 6}'
-guest_view "state: guest reads null"
-check "state: guest reads null" '(.slots | keys) == ["guest"] and .slots.guest.value == null and .slots.guest.by == "guest"'
+# A link gives view only (T-0148): this page's owner has not let visitors change its data, so a change with only the link is refused, and nothing is written.
+guest_set "state: guest change refused" '{"key":"guest","value":{"n":1},"baseSeq":4}'
+guest_judged "state: guest change refused" 403
+one "state: guest change refused" '.error.code == "refused"'
+guest_set "state: guest removal refused" '{"key":"guest","value":null,"baseSeq":4}'
+guest_judged "state: guest removal refused" 403
+one "state: guest removal refused" '.error.code == "refused"'
+guest_view "state: guest reads after the refusals"
+check "state: guest reads after the refusals" '.seq == 4 and .visitorsCanChange == false and .slots.guest.value == {n: 0, text: "é"} and .slots.guest.seq == 4 and .slots.guest.by == "agent"'
 guest_set "state: guest bad body" 'not json'
 guest_judged "state: guest bad body" 400
 one "state: guest bad body" '.error.code == "invalid_request"'
-# The agent sees who made the change, with the label it has.
-state_read "state: agent reads the guest's change" '{"afterSeq":3}'
-check "state: agent reads the guest's change" '.seq == 6 and (.slots | map(.key == "guest" and .by == "guest" and .seq == 6) == [true]) and
-  (.changes | map([.seq, .by]) == [[4, "e2e"], [5, "guest"], [6, "guest"]])'
+# The same change with the key works, and a guest reads it on the next read.
+state_set "state: change with the key" '{"key":"guest","value":{"n":1},"baseSeq":4}'
+want "state: change with the key" 200
+one "state: change with the key" '.key == "guest" and .seq == 5'
+guest_view "state: guest reads the key's change"
+check "state: guest reads the key's change" '.seq == 5 and .visitorsCanChange == false and .slots.guest.value == {n: 1} and .slots.guest.seq == 5 and .slots.guest.by == "agent"'
+# The agent sees who made the changes, with the label it has.
+state_read "state: agent reads the change" '{"afterSeq":3}'
+check "state: agent reads the change" '.seq == 5 and (.slots | map(.key == "guest" and .by == "e2e" and .seq == 5) == [true]) and
+  (.changes | map([.seq, .by]) == [[4, "e2e"], [5, "e2e"]])'
 
 # A taken-down page's state answers as an unknown link, to a read and to a write; put back, it is there.
 request "state: take-down" yes "/v1/artifacts/$mcp_id/take-down" "${json[@]}" -X POST --data '{}'
@@ -1393,7 +1387,7 @@ echo "smoke: ok: state: taken down: 404 as an unknown link, over GET and POST"
 request "state: put-back" yes "/v1/artifacts/$mcp_id/put-back" "${json[@]}" -X POST --data "{\"takedownId\":$state_takedown_id}"
 want "state: put-back" 200
 guest_view "state: after put-back"
-check "state: after put-back" '.seq == 6 and .slots.guest.seq == 6'
+check "state: after put-back" '.seq == 5 and .slots.guest.seq == 5'
 
 # --- waiting for a change of state, over MCP (R-0008 Task W2) ---
 # It needs a page whose state may be changed: the one above.

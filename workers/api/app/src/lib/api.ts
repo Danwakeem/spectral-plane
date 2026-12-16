@@ -26,6 +26,8 @@ export interface PageData {
   pinnedAt: string | null;
   /** Public pages serve at their link; restricted ones only here, in the app (and the chat view). */
   visibility: "public" | "restricted";
+  /** Whether anyone with the link can change what a public page saves (its state). Off unless the owner turned it on; never on for a private page. */
+  visitorsCanChange: boolean;
 }
 /** A folder of the person's. The name is the person's own text: draw it as text. */
 export interface FolderData {
@@ -244,7 +246,12 @@ export const addComment = async (csrf: string, artifactId: string, fields: { tex
 export const setCommentResolved = (csrf: string, artifactId: string, threadId: string, resolved: boolean) => post("/_api/pages/comments/resolve", { csrf, artifactId, threadId, resolved });
 
 /** Makes the page public (served at its link) or restricted (only in the app). Only the person's own session can: no key can. */
-export const setVisibility = (csrf: string, artifactId: string, visibility: "public" | "restricted") => post("/_api/pages/visibility", { csrf, artifactId, visibility });
+/** Only the setting "visitors can change data", for a public page: no `visibility` is sent, so a page made private elsewhere stays private and the answer is `conflict` (T-0148). */
+export const setVisitorsCanChange = (csrf: string, artifactId: string, visitorsCanChange: boolean) =>
+  post("/_api/pages/visibility", { csrf, artifactId, visitorsCanChange });
+/** `visitorsCanChange` is sent only for a public page, and only from the one-page "Make public" and "visitors" choices: left out, the page keeps what it has. */
+export const setVisibility = (csrf: string, artifactId: string, visibility: "public" | "restricted", visitorsCanChange?: boolean) =>
+  post("/_api/pages/visibility", { csrf, artifactId, visibility, ...(visitorsCanChange === undefined ? {} : { visitorsCanChange }) });
 export const setNewPages = (csrf: string, newPages: "public" | "restricted") => post("/_api/account/new-pages", { csrf, newPages });
 
 /** Pins the page (or unpins it). The person's own session only; the app is the only place that does it. */

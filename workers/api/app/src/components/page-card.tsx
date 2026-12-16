@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useDraggable } from "@dnd-kit/core";
-import { ArchiveIcon, ArchiveRestoreIcon, FolderIcon, GlobeIcon, ImageOffIcon, LockIcon, MessageSquareIcon, MoreHorizontalIcon, PinIcon, PinOffIcon } from "lucide-react";
+import { ArchiveIcon, ArchiveRestoreIcon, FolderIcon, GlobeIcon, ImageOffIcon, LockIcon, MessageSquareIcon, MoreHorizontalIcon, PinIcon, PinOffIcon, UsersIcon } from "lucide-react";
 import { Link } from "react-router";
 import { DragHandle, Tick } from "@/components/drag-handle";
 import { Badge } from "@/components/ui/badge";
@@ -11,7 +11,7 @@ import type { PageData } from "@/lib/api";
 import { when } from "@/lib/when";
 import { cn } from "@/lib/utils";
 import { Planet, Star } from "./planet";
-import { switchLabel, VisibilityBadge } from "./visibility";
+import { switchLabel, VisibilityBadge, visitorsLabel } from "./visibility";
 
 /** The picture area while there is no picture (T-0107, T-0110): the same words in both themes, a planet with stars in Arcade. */
 export function Placeholder({ compact = false }: { compact?: boolean }) {
@@ -43,6 +43,7 @@ export function PageCard({
   onArchive,
   onRestore,
   onSwitch,
+  onVisitors,
   onPin,
 }: {
   page: PageData;
@@ -56,6 +57,8 @@ export function PageCard({
   onRestore: (page: PageData) => void;
   /** Asks to make the page public, or private. */
   onSwitch: (page: PageData) => void;
+  /** Asks to let visitors with the link change the page's data, or stops them at once (a public page only). */
+  onVisitors: (page: PageData) => void;
   /** Pins the page (`pinned` true) or unpins it. */
   onPin: (page: PageData, pinned: boolean) => void;
 }) {
@@ -143,6 +146,7 @@ export function PageCard({
           onMove={onMove}
           onPin={onPin}
           onSwitch={onSwitch}
+          onVisitors={onVisitors}
           action={
             page.state === "published"
               ? { label: "Archive", icon: <ArchiveIcon />, destructive: true, run: onArchive }
@@ -185,7 +189,7 @@ function PinButton({ page, onPin }: { page: PageData; onPin: (page: PageData, pi
   );
 }
 
-function ActionsMenu({ page, action, busy, onMove, onSwitch, onPin }: { page: PageData; action: Action | null; busy: boolean; onMove: (page: PageData) => void; onSwitch: (page: PageData) => void; onPin: (page: PageData, pinned: boolean) => void }) {
+function ActionsMenu({ page, action, busy, onMove, onSwitch, onVisitors, onPin }: { page: PageData; action: Action | null; busy: boolean; onMove: (page: PageData) => void; onSwitch: (page: PageData) => void; onVisitors: (page: PageData) => void; onPin: (page: PageData, pinned: boolean) => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -212,6 +216,12 @@ function ActionsMenu({ page, action, busy, onMove, onSwitch, onPin }: { page: Pa
           <DropdownMenuItem disabled={busy} onSelect={() => onSwitch(page)}>
             {page.visibility === "restricted" ? <GlobeIcon /> : <LockIcon />}
             {switchLabel(page)}
+          </DropdownMenuItem>
+        )}
+        {page.state === "published" && page.visibility === "public" && (
+          <DropdownMenuItem disabled={busy} onSelect={() => onVisitors(page)}>
+            <UsersIcon />
+            {visitorsLabel(page)}
           </DropdownMenuItem>
         )}
         {action !== null && (

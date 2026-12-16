@@ -157,6 +157,8 @@ export interface MyListedPage {
   pinnedAt: string | null;
   /** "restricted", or null for public. */
   visibility: "restricted" | null;
+  /** Whether the owner let visitors with the link change the page's data (T-0148). Never true for a restricted page. */
+  visitorsCanChange: boolean;
 }
 
 /** One folder of an account (T-0118): where pages are kept on the app's Pages screen, and nowhere else. */
@@ -264,12 +266,12 @@ export interface GuestSlotChange {
 
 /**
  * What a guest's change did: as for SlotChangeOutcome, and `missing` found no such slot, `limit`
- * found the page at its guest limit, and `gone` found no live link.
+ * found the page at its guest limit, `gone` found no live link, and `refused` found a live page whose owner has not let visitors change its data (T-0148).
  */
 export type GuestSlotOutcome =
   | { kind: "done" | "unchanged"; seq: number }
   | { kind: "conflict"; seq: number }
-  | { kind: "gone" | "missing" | "limit" };
+  | { kind: "gone" | "missing" | "limit" | "refused" };
 
 export interface StoredSlot {
   key: string;
@@ -513,7 +515,7 @@ export interface ArtifactStore {
   /** Like changeSlot, for a guest: one transaction that also requires the link live, the slot to exist and the daily limit. */
   changeSlotAsGuest(change: GuestSlotChange): Promise<GuestSlotOutcome>;
   /** The page's newest change number and its slots, read through a link that is not revoked; null if there is none. */
-  readLinkedSlots(linkHash: string): Promise<{ seq: number; slots: StoredSlot[] } | null>;
+  readLinkedSlots(linkHash: string): Promise<{ seq: number; slots: StoredSlot[]; visitorsCanChange: boolean } | null>;
   /** The page's newest change number (0 for none), its slots by key, and its changes after `afterSeq` (none for null). */
   readSlots(
     artifactId: string,
@@ -645,8 +647,10 @@ export interface ArtifactStore {
   newPagesOf(accountId: string): Promise<"public" | null>;
   /** Sets what the account's new pages start as: "public", or null for restricted. */
   setNewPages(accountId: string, value: "public" | null): Promise<void>;
-  /** Sets one page's visibility, only if it is `owner`'s (`house`: as `listMine`, also a house page). False: it is not. Links and take-downs are untouched. */
-  setVisibility(change: { artifactId: string; owner: string; house: boolean; visibility: "restricted" | null }): Promise<boolean>;
+  /** Sets one page's visibility, only if it is `owner`'s (`house`: as `listMine`, also a house page). False: it is not. Links and take-downs are untouched. A restricted page loses the setting "visitors can change data"; for a public page `visitorEdits` sets it (true) or clears it (false), and leaving it out keeps it (T-0148). */
+  setVisibility(change: { artifactId: string; owner: string; house: boolean; visibility: "restricted" | null; visitorEdits?: boolean }): Promise<boolean>;
+  /** Sets only "visitors can change data" for one of `owner`'s pages, and only while the page is public (visibility unchanged, never written here), in one statement. "restricted": the page is private, nothing changed. "none": it is not the owner's (T-0148). */
+  setVisitorEdits(change: { artifactId: string; owner: string; house: boolean; on: boolean }): Promise<"changed" | "restricted" | "none">;
   /** The address the provider gave at the last sign-in of this account's identity of that provider, or null (R-0017 §2.1, T-0102). Never shown. */
   identityPictureUrl(accountId: string, provider: string): Promise<string | null>;
   /** Keeps (or, with null, forgets) the picture address of the identity (provider, subject). An identity that does not exist is left alone. */

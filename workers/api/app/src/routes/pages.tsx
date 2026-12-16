@@ -26,7 +26,7 @@ import { Notices, dismiss } from "@/components/notices";
 import { PageCard } from "@/components/page-card";
 import { PinnedStrip } from "@/components/pinned-strip";
 import { Planet, Star } from "@/components/planet";
-import { VisibilityDialog } from "@/components/visibility";
+import { VisibilityDialog, VisitorsDialog } from "@/components/visibility";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -53,6 +53,7 @@ import {
   restorePage,
   setPinned,
   setVisibility,
+  setVisitorsCanChange,
   type Change,
   type FolderData,
   type LandingData,
@@ -91,7 +92,7 @@ export async function loader({ request }: LoaderFunctionArgs): Promise<Listed> {
 
 /** What the screen says after a change: fixed words, chosen by a fixed key, never the server's text. */
 const FAILED: Record<string, string> = {
-  conflict: "Nothing was changed: the page is not as the list showed it. The list is current now.",
+  conflict: "Nothing was changed: the page is not as the list showed it (it may be private now). Reload the list.",
   taken_down_by_founder: "This page was removed by Spectral Plane, so only they can restore it.",
   not_found: "Nothing was changed: that page is not among yours.",
 };
@@ -107,9 +108,20 @@ export async function action({ request }: ActionFunctionArgs): Promise<Outcome> 
   const artifactId = String(form.get("artifactId") ?? "");
   if (form.get("intent") === "visibility") {
     const to = form.get("visibility") === "public" ? "public" : "restricted";
-    const switched = await setVisibility(csrf, artifactId, to);
-    if (switched.ok) return { ok: true, message: to === "public" ? "The page is public. Anyone with its link can see it." : "The page is private. Its link now answers as an unknown link." };
+    // Only the ticked box of "Make public…" says anything about visitors: a switch to private clears it, whatever the form says.
+    const visitors = to === "public" && form.get("visitors") === "yes";
+    const switched = await setVisibility(csrf, artifactId, to, to === "public" ? visitors : undefined);
+    if (switched.ok) {
+      if (to !== "public") return { ok: true, message: "The page is private. Its link now answers as an unknown link." };
+      return { ok: true, message: visitors ? "The page is public. Anyone with its link can see it and change what it saves." : "The page is public. Anyone with its link can see it." };
+    }
     return { ok: false, message: FAILED[switched.code] ?? "Nothing was changed. Please try again." };
+  }
+  if (form.get("intent") === "visitors") {
+    const allow = form.get("allow") === "yes";
+    const set = await setVisitorsCanChange(csrf, artifactId, allow);
+    if (set.ok) return { ok: true, message: allow ? "Anyone with the page's link can now change what it saves." : "The page is view only again: visitors with its link can no longer change what it saves." };
+    return { ok: false, message: FAILED[set.code] ?? "Nothing was changed. Please try again." };
   }
   const archiving = form.get("intent") === "archive";
   const done = archiving ? await archivePage(csrf, artifactId) : await restorePage(csrf, artifactId, Number(form.get("putBackId")));
@@ -227,6 +239,7 @@ function Screen({ data }: { data: Listed }) {
   const revalidator = useRevalidator();
   const [confirming, setConfirming] = useState<PageData | null>(null);
   const [switching, setSwitching] = useState<PageData | null>(null);
+  const [allowing, setAllowing] = useState<PageData | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [dragging, setDragging] = useState<string[] | null>(null);
@@ -392,6 +405,7 @@ function Screen({ data }: { data: Listed }) {
             onMove={(p) => setDialog({ kind: "move", keys: [itemKey("page", p.id)], label: `“${p.title}”`, from: p.folderId })}
             onArchive={setConfirming}
             onSwitch={setSwitching}
+            onVisitors={(p) => (p.visitorsCanChange ? send({ intent: "visitors", artifactId: p.id, allow: "no" }) : setAllowing(p))}
             onPin={(p, pinning) => void pin(p, pinning)}
             onRestore={(p) => send({ intent: "restore", artifactId: p.id, putBackId: String(p.putBackId) })}
           />
@@ -562,7 +576,8 @@ function Screen({ data }: { data: Listed }) {
           }}
         />
 
-        <VisibilityDialog page={switching} onClose={() => setSwitching(null)} onConfirm={(p, to) => send({ intent: "visibility", artifactId: p.id, visibility: to })} />
+        <VisibilityDialog page={switching} onClose={() => setSwitching(null)} onConfirm={(p, to, visitors) => send({ intent: "visibility", artifactId: p.id, visibility: to, ...(visitors ? { visitors: "yes" } : {}) })} />
+        <VisitorsDialog page={allowing} onClose={() => setAllowing(null)} onConfirm={(p) => send({ intent: "visitors", artifactId: p.id, allow: "yes" })} />
 
         {dialog?.kind === "new" && (
           <NameDialog

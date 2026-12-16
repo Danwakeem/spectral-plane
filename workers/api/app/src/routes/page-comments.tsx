@@ -56,8 +56,13 @@ export async function action({ request }: ActionFunctionArgs): Promise<Outcome> 
   const artifactId = String(form.get("artifactId") ?? "");
   if (intent === "visibility") {
     const to = form.get("visibility") === "public" ? "public" : "restricted";
-    const switched = await setVisibility(csrf, artifactId, to);
-    if (switched.ok) return { ok: true, message: to === "public" ? "The page is public. Anyone with its link can see it." : "The page is private. Its link now answers as an unknown link." };
+    // Only the ticked box of "Make public…" says anything about visitors: a switch to private clears it, whatever the form says.
+    const visitors = to === "public" && form.get("visitors") === "yes";
+    const switched = await setVisibility(csrf, artifactId, to, to === "public" ? visitors : undefined);
+    if (switched.ok) {
+      if (to !== "public") return { ok: true, message: "The page is private. Its link now answers as an unknown link." };
+      return { ok: true, message: visitors ? "The page is public. Anyone with its link can see it and change what it saves." : "The page is public. Anyone with its link can see it." };
+    }
     return { ok: false, message: FAILED[switched.code] ?? "Nothing was changed. Please try again." };
   }
   if (intent === "restore") {
@@ -514,7 +519,7 @@ export function Component() {
       <VisibilityDialog
         page={switching}
         onClose={() => setSwitching(null)}
-        onConfirm={(p, to) => void fetcher.submit({ csrf: session.csrf, intent: "visibility", artifactId: p.id, visibility: to }, { method: "post" })}
+        onConfirm={(p, to, visitors) => void fetcher.submit({ csrf: session.csrf, intent: "visibility", artifactId: p.id, visibility: to, ...(visitors ? { visitors: "yes" } : {}) }, { method: "post" })}
       />
     </div>
   );
