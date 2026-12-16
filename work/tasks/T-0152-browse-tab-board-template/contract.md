@@ -1,7 +1,7 @@
 ---
 id: T-0152
 title: A Browse tab in the app, with the board as the first template to copy
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
