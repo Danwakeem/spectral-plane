@@ -24,6 +24,93 @@ function looksOf(doc, base, looks) {
   }
   return found;
 }
+// Our own pictures (T-0142). A page writes one as <img src="/i/<imageId>">, which resolves through the frame's <base>; a chat app
+// that refuses the <base> resolves it against its own address and nothing loads. So a picture address that is exactly /i/ and an
+// image id (26 characters of the alphabet newLinkId makes), alone in the value of an <img>'s src or srcset or a <source>'s srcset,
+// or one candidate of such a srcset, is written out in full on `base` (the viewer's origin, put in by the server). Nothing else is
+// touched, and nothing of the page's decides where the address goes. Only attribute values inside a start tag are changed, never
+// text, a tag's name, or the order or number of elements, so a comment's path and text anchors are as they were. The scan reads
+// the html as a browser does as far as it matters: it skips comments, bogus comments, doctypes and the text of elements whose
+// content is text (script, style, textarea, title, noscript, xmp, iframe, noembed, noframes, plaintext).
+const PICTURE_PATH = /^\/i\/[0-9a-hjkmnp-tv-z]{26}$/;
+const TEXT_ELEMENTS = new Set(["script", "style", "textarea", "title", "noscript", "xmp", "iframe", "noembed", "noframes"]);
+function ownPictures(html, base) {
+  if (!/^https?:\/\/[^/?#\s"'<>&]+\/$/.test(base)) return html;
+  const full = (path) => base + path.slice(1);
+  const srcsetOf = (value) => value.split(",").map((piece) => {
+    const found = /^(\s*)(\/i\/[0-9a-hjkmnp-tv-z]{26})((?:\s+[0-9.]+[wx])?\s*)$/.exec(piece);
+    return found ? found[1] + full(found[2]) + found[3] : piece;
+  }).join(",");
+  const SPACE = /[\t\n\f\r ]/;
+  const edits = [];
+  let at = 0;
+  const n = html.length;
+  while (at < n) {
+    const lt = html.indexOf("<", at);
+    if (lt < 0 || lt === n - 1) break;
+    const next = html[lt + 1];
+    if (html.startsWith("<!" + "--", lt)) {
+      const end = html.indexOf("-->", lt + 4);
+      at = end < 0 ? n : end + 3;
+      continue;
+    }
+    if (next === "!" || next === "?" || (next === "/" && !/[A-Za-z]/.test(html[lt + 2] || ""))) {
+      const end = html.indexOf(">", lt);
+      at = end < 0 ? n : end + 1;
+      continue;
+    }
+    if (!/[A-Za-z]/.test(next === "/" ? html[lt + 2] || "" : next)) { at = lt + 1; continue; }
+    let i = lt + (next === "/" ? 2 : 1);
+    const nameStart = i;
+    while (i < n && !SPACE.test(html[i]) && html[i] !== "/" && html[i] !== ">") i++;
+    const name = html.slice(nameStart, i).toLowerCase();
+    // Attributes, as the browser's tokenizer reads them.
+    while (i < n && html[i] !== ">") {
+      if (SPACE.test(html[i]) || html[i] === "/") { i++; continue; }
+      const attrStart = i;
+      i++;
+      while (i < n && !SPACE.test(html[i]) && html[i] !== "/" && html[i] !== ">" && html[i] !== "=") i++;
+      const attr = html.slice(attrStart, i).toLowerCase();
+      let j = i;
+      while (j < n && SPACE.test(html[j])) j++;
+      if (html[j] !== "=") continue;
+      j++;
+      while (j < n && SPACE.test(html[j])) j++;
+      let from = j;
+      let to;
+      if (html[j] === '"' || html[j] === "'") {
+        from = j + 1;
+        to = html.indexOf(html[j], from);
+        if (to < 0) { i = n; break; }
+        i = to + 1;
+      } else {
+        to = j;
+        while (to < n && !SPACE.test(html[to]) && html[to] !== ">") to++;
+        i = to;
+      }
+      if (next === "/") continue;
+      const value = html.slice(from, to);
+      if (name === "img" && attr === "src" && PICTURE_PATH.test(value)) edits.push([from, to, full(value)]);
+      else if ((name === "img" || name === "source") && attr === "srcset") {
+        const changed = srcsetOf(value);
+        if (changed !== value) edits.push([from, to, changed]);
+      }
+    }
+    const end = i < n ? i + 1 : n;
+    at = end;
+    if (next !== "/" && name === "plaintext") break;
+    if (next !== "/" && TEXT_ELEMENTS.has(name)) {
+      const close = new RegExp("</" + name + "(?=[\\t\\n\\f\\r />])", "gi");
+      close.lastIndex = at;
+      const found = close.exec(html);
+      at = found ? found.index : n;
+    }
+  }
+  let out = "";
+  let cursor = 0;
+  for (const [from, to, text] of edits) { out += html.slice(cursor, from) + text; cursor = to; }
+  return out + html.slice(cursor);
+}
 function compose(html, policy, doc, base, looks) {
   let styles = "";
   for (const path of looksOf(doc, base, looks)) {
@@ -32,7 +119,7 @@ function compose(html, policy, doc, base, looks) {
   }
   return '<!DOCTYPE html><base href="' + attr(base) + '">' +
     '<meta http-equiv="Content-Security-Policy" content="' + attr(policy) + '">' +
-    '<meta name="referrer" content="no-referrer">' + FRAME_SCRIPT + styles + html;
+    '<meta name="referrer" content="no-referrer">' + FRAME_SCRIPT + styles + ownPictures(html, base);
 }
 
 // noscript left out, a space between block parts and at a line break, whitespace collapsed and refused characters
