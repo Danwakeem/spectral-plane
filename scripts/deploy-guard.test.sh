@@ -29,7 +29,7 @@ BS=$(printf '%b' '\0134') # one backslash, for the escape fixtures
 GATE="        if: steps.fresh.outputs.fresh == 'true'"
 ROLLBACK_IF="        if: failure() && steps.deploy_start.outputs.started == 'true'"
 # Raise or lower this with the cases: it fails a run that silently skips some.
-EXPECTED_CHECKS=560
+EXPECTED_CHECKS=575
 MAX_WORKERS=8
 
 passed=0
@@ -626,22 +626,16 @@ module() { # module FILE LINE...
   shift
   printf '%s\n' "$@" >"$file"
 }
-# The layout the viewer's header module must take (Task A ships none yet).
+# The layout the viewer's header module must take: the real module and constants (their page policy is pinned too,
+# T-0128), with the extra lines after the module's one import.
 headers() { # headers EXTRA_LINE...
-  module "$H" 'import { CSP, SECURITY_HEADERS } from "./header-constants";' "$@" \
-    '// Sets every header on a response.' \
-    'export function withSecurityHeaders(response: Response): Response {' \
-    '  for (const [name, value] of SECURITY_HEADERS) response.headers.set(name, value);' \
-    "  response.headers.set(\"Content-Security-Policy\", CSP);" \
-    '  return response;' '}'
-  module "$C" "export const CSP = \"default-src 'none'; img-src https://a.example/\";" \
-    'export const SECURITY_HEADERS: [string, string][] = [["Referrer-Policy", "no-referrer"]];'
+  { head -n 4 "$ROOT/$H"; printf '%s\n' "$@"; tail -n +5 "$ROOT/$H"; } >"$H.new" && mv "$H.new" "$H"
+  cp "$ROOT/$C" "$C"
 }
 
 fixture
 headers
-module workers/view/src/index.ts 'import "@spectral/core/log-guard";' 'import { other } from "./other";' \
-  'import { withSecurityHeaders } from "./security-headers";' 'export default withSecurityHeaders;'
+replace workers/view/src/index.ts 'import "@spectral/core/log-guard";' 'import "@spectral/core/log-guard";'$'\n''import { other } from "./other";'
 module workers/view/src/other.ts 'import "some-package";'
 passes "header module, its constants, and a caller that also imports other modules"
 
@@ -738,6 +732,42 @@ for definition in 'export function withSecurityHeaders() {}' 'export const h = {
   module workers/api/src/headers.ts "$definition"
   rejects "defined or taken from elsewhere: $definition" "must be defined in workers/view/src/security-headers.ts"
 done
+
+# --- the viewer's page policy (T-0128): the settled CSP, the two favicon addresses, every page answer through the function ---
+PAGE_SRC=workers/view/src/index.ts
+PAGE_POLICY="page policy:"
+fixture
+passes "the page policy as settled"
+for change in "\"img-src data: blob: {sdk} {images}\"|\"img-src data: blob: {sdk} {images} https://x.example\"" \
+  "\"img-src data: blob: {sdk} {images}\"|\"img-src data: blob: {sdk} {images} *\"" \
+  "\"img-src data: blob: {sdk} {images}\"|\"img-src data: blob: {sdk} {images} https:\"" \
+  "\"connect-src {state}\"|\"connect-src {state} https://x.example\"" \
+  "\"script-src 'unsafe-inline' {sdk}\"|\"script-src 'unsafe-inline' 'unsafe-eval' {sdk}\"" \
+  "  \"object-src 'none'\",|" \
+  "  \"sandbox allow-scripts\",|" \
+  "\"default-src 'none'\"|\"default-src *\""; do
+  fixture
+  replace "$C" "${change%%|*}" "${change#*|}"
+  rejects "CSP changed: ${change#*|}" "$C: $PAGE_POLICY the CSP directives differ"
+done
+fixture
+replace "$C" ' + " " + FAVICON_SVG_SOURCE);' ' + " " + FAVICON_SVG_SOURCE + " {sdk}");'
+rejects "PAGE_CSP widened" "$C: $PAGE_POLICY the page policy (img-src"
+fixture
+replace "$C" 'export const PAGE_CSP = CSP.replace' 'export const PAGE_CSP = CSP.replaceAll("{sdk}", "*").replace'
+rejects "PAGE_CSP rewritten" "$C: $PAGE_POLICY the page policy (img-src"
+fixture
+replace workers/view/src/security-headers.ts 'return secure(response, artifactOrigin, PAGE_CSP);' 'return secure(response, artifactOrigin, CSP);'
+rejects "live-page function uses the plain policy" "$H: $PAGE_POLICY the live-page function"
+fixture
+replace "$PAGE_SRC" '(livePage ? withPageSecurityHeaders : withSecurityHeaders)(response' 'withSecurityHeaders(response'
+rejects "a page answer that skips withPageSecurityHeaders" "$PAGE_SRC: $PAGE_POLICY every page answer going through withPageSecurityHeaders"
+fixture
+replace "$PAGE_SRC" 'const secured = (livePage ? withPageSecurityHeaders : withSecurityHeaders)(response, env.ARTIFACT_ORIGIN);' 'const secured = response;'
+rejects "a page answer that skips both functions" "$PAGE_SRC: $PAGE_POLICY every page answer going through"
+fixture
+replace "$PAGE_SRC" '    return secured;' '    return response;'
+rejects "the handler returns an unsecured answer" "$PAGE_SRC: $PAGE_POLICY the viewer's handler may return only"
 
 # --- one way to log: console only in packages/core/src/log.ts ---
 LOG=packages/core/src/log-guard.ts

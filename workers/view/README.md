@@ -33,7 +33,7 @@ Holding the link id is the whole authorization.
 
 Rules for changing this code:
 
-- `withSecurityHeaders` and `withPageSecurityHeaders` (the page's, from `PAGE_CSP`) live in `src/security-headers.ts` and may import only `src/header-constants.ts`, which imports nothing. Both are ASCII with no backslashes or template literals. `scripts/deploy-guard` enforces this.
+- `withSecurityHeaders` and `withPageSecurityHeaders` (the page's, from `PAGE_CSP`) live in `src/security-headers.ts` and may import only `src/header-constants.ts`, which imports nothing. Both are ASCII with no backslashes or template literals. `scripts/deploy-guard` enforces this. It also pins the page policy (T-0128): every directive of `CSP`, `PAGE_CSP` as `CSP` plus exactly the two favicon addresses in `img-src`, the two functions, and `index.ts` sending every answer but an SDK file through one of them. To change the policy on purpose, change the source and the canonical lines in `check_page_policy` in `scripts/deploy-guard` in the same reviewed change.
 - One of the two is applied once, around the whole handler including its `catch`, in `src/index.ts`: the page's for a `200` at `/a/<linkId>`, the other for everything else.
 - **Headers and link checks are what they are for every request** (R-0003 §3.5). There are no feature flags in the product (T-0109).
 - **Never set a cookie** on any `workers.dev` or `speck.page` host (R-0003 decision 7), and never inject anything into an artifact except the one fixed link-preview string described [below](#the-link-preview-a-linkidpreviewjpg) (FDN-061).
