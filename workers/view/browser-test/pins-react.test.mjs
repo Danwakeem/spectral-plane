@@ -28,6 +28,16 @@ async function pathUnderTabsAboveStrip(p = page) {
   expect(path.y + path.height).toBeLessThanOrEqual(strip.y);
 }
 
+// T-0145: the path is there at the top level too ("Home", the current step), and the strip under it is at the same height as inside a folder.
+async function homeAlone(p = page) {
+  const path = p.getByRole("navigation", { name: "Folder path" });
+  await see(path);
+  await count(path.getByRole("link"), 0);
+  expect(await path.getByText("Home", { exact: true }).getAttribute("aria-current")).toBe("page");
+  await pathUnderTabsAboveStrip(p);
+}
+const stripTop = (p = page) => section(p).evaluate((e) => e.getBoundingClientRect().top + scrollY); // from the top of the document, whatever the scroll
+
 async function standIn() {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://stand-in");
@@ -243,7 +253,10 @@ describe("pinned pages", () => {
     expect(await tile("Gamma").innerText()).toMatch(/In\s+Work/);
     expect(await tile("Delta").innerText()).not.toMatch(/\bIn\s/);
     expect((await section().boundingBox()).y).toBeLessThan((await card("Gamma").boundingBox()).y);
+    await page.reload(); // no status line from an earlier move above the strip
+    await see(section());
     await pathUnderTabsAboveStrip();
+    const insideTop = await stripTop();
     await shot(page, "pins-folder-wide-light");
     // The tile is not ticked or dragged: no tick box, no handle; the page's own card is.
     await count(tile("Gamma").getByRole("checkbox"), 0);
@@ -253,6 +266,8 @@ describe("pinned pages", () => {
     // The tile's "In Work" link goes to the folder; from the top level too.
     await goTop();
     await see(tile("Gamma"));
+    await homeAlone();
+    expect(Math.abs((await stripTop()) - insideTop)).toBeLessThanOrEqual(1);
     await count(card("Gamma"), 0);
     await tile("Gamma").getByRole("link", { name: "Work" }).click();
     await page.waitForURL(/\?folder=/);
@@ -364,10 +379,13 @@ describe("pinned pages", () => {
     await p.waitForURL(/\?folder=/);
     await see(section(p));
     await pathUnderTabsAboveStrip(p);
+    const insideTop = await stripTop(p);
     await shot(p, "pins-folder-phone-light");
     expect(await p.evaluate(() => [innerWidth, document.documentElement.scrollWidth])).toEqual([390, 390]);
     await goTop(p);
     await see(section(p));
+    await homeAlone(p);
+    expect(Math.abs((await stripTop(p)) - insideTop)).toBeLessThanOrEqual(1);
     await p.evaluate(() => scrollTo(0, 0));
     await shot(p, "pins-phone-light");
     // A tile of a private page shows the lock (made private from its card).
