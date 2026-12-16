@@ -2,7 +2,7 @@
 task: T-0149
 reviewer: reviewer
 model: claude-opus-5-5
-reviewed_head: d8fb2c918b5dce6b79314ab3a9e084e37e5c3723
+reviewed_head: 2af9ea8d023f43ac461577ef2de14c23a356dc0c
 verdict: pass-with-notes
 ---
 
@@ -17,6 +17,7 @@ Risk `standard`. Tests and test config only. One review round on 0ed8b5a, then a
   - `git diff origin/main HEAD --stat` lists only `share-metadata.test.ts`, `contract.md` and `result.md`.
   - The `vitest.config.ts` change dropped out because the same 90 s limit merged with #194 (T-0143).
   - `git diff 0ed8b5a HEAD -- workers/api/test/share-metadata.test.ts` shows only two comments changed: the slow way now "takes about a second", and the check is "usually 75 to 300 times quicker". The test logic is what I reviewed.
+- **Merge head** 2af9ea8 is d8fb2c9 plus the record commit plus a merge of origin/main 602545b (T-0147). `git diff d8fb2c9 HEAD -- workers/api/test/share-metadata.test.ts` is empty, the diff against main lists only that test and the T-0149 task files, and `npx vitest run --project workers share-metadata` passes 82/82.
 
 I changed product code only for the two temporary breaks below and reverted both with `git checkout`. Scratch files are under `$TMPDIR/spectral-plane/T-0149-review/`.
 
