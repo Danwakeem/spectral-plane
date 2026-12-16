@@ -1,7 +1,7 @@
 ---
 id: T-0142
 title: Pictures show in the chat preview when the chat app blocks the page's base address
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
