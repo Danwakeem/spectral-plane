@@ -1,7 +1,7 @@
 ---
 id: T-0125
 title: The in-between pages show a skeleton of the app instead of the planet
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
