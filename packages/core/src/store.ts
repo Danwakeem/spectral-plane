@@ -330,6 +330,11 @@ export interface ScreenshotReservation {
   maxMs: number;
   /** A call made after this time (an ISO string) means this one is too soon: Workers Free allows one Quick Action every 10 seconds. */
   notAfter: string;
+  /**
+   * T-0126: a call for THIS page made after this time (an ISO string) means this one is not made (a page is photographed at
+   * most once in a window); decided in the same statement. Absent: no such rule (the jobs).
+   */
+  pageNotAfter?: string;
 }
 
 export interface ArtifactStore {
@@ -415,8 +420,18 @@ export interface ArtifactStore {
    * What the viewer serves for a link that is live (the same rule as `readLinked`): the bytes, the version, what
    * is added to it and whether it has a screenshot (T-0112). Null for a link that is unknown, revoked or of a suspended account.
    */
-  readLinkedPage(linkHash: string): Promise<{ html: Uint8Array; version: number; previewSlot: 0 | 1 | 2; hasScreenshot: boolean } | null>;
-  /** The screenshot of the version `readLinkedPage` would serve, under the same rule, or null. */
+  readLinkedPage(linkHash: string): Promise<{
+    html: Uint8Array;
+    version: number;
+    previewSlot: 0 | 1 | 2;
+    hasScreenshot: boolean;
+    /**
+     * The version the picture was taken of: the served version, or, while it has none of its own, the newest earlier version of
+     * the SAME page that has one, for 24 hours after the served version was saved (T-0126). Null with no picture.
+     */
+    pictureVersion: number | null;
+  } | null>;
+  /** The screenshot `readLinkedPage` counts (`pictureVersion`), under the same rule, or null. */
   readLinkedScreenshot(linkHash: string): Promise<Uint8Array | null>;
   /**
    * Stores the file, then its row: never a row without a file. Images are never changed. With a guard, only
@@ -449,7 +464,14 @@ export interface ArtifactStore {
    * has a stop, or has reached its calls, the owner's calls or its browser time; "too_soon" (nothing written) when the
    * last call was made at or after `notAfter`, whoever it was for. Never given back.
    */
-  reserveScreenshot(reservation: ScreenshotReservation): Promise<number | "too_soon" | null>;
+  reserveScreenshot(reservation: ScreenshotReservation): Promise<number | "too_soon" | "page_recent" | null>;
+  /**
+   * The current versions of live, public pages whose `preview_slot` was never decided (NULL), newest first, at most `limit`,
+   * with where their bytes are (T-0126). No call to Browser Run is involved.
+   */
+  previewSlotCandidates(limit: number): Promise<{ artifactId: string; version: number; fileKey: string }[]>;
+  /** Records a decided slot on a version whose slot is still NULL; never over one already decided. */
+  setPreviewSlot(decided: { artifactId: string; version: number; slot: 0 | 1 | 2 }): Promise<void>;
   /** Replaces the assumed time of a reserved call with what was reported (when it is known), and records how it ended. */
   settleScreenshot(settle: { id: number; ms: number | null; outcome: "stored" | "discarded" | "refused" | "failed" }): Promise<void>;
   /** No call is made again on this UTC day. */

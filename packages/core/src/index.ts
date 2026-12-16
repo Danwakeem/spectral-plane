@@ -81,6 +81,7 @@ export {
   readPicture,
   readPagePicture,
   takeScreenshot,
+  catchUpPreviewSlots,
   catchUpOneScreenshot,
   catchUpScreenshots,
   isRateLimitWords,

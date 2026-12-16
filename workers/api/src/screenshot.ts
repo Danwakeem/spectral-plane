@@ -1,6 +1,6 @@
 // The Worker's side of the screenshots (R-0018 §7.5, T-0110): the browser the core is given, and when it is asked. The rules
 // (what is shot, the cap, the day's stop, where it is kept) are the core's; this only calls Browser Run and reads its answer.
-import { catchUpOneScreenshot, catchUpScreenshots, isRateLimitWords, SCREENSHOT_SIZE, takeScreenshot, type ScreenshotContext, type Screenshotter } from "@spectral/core";
+import { catchUpOneScreenshot, catchUpPreviewSlots, catchUpScreenshots, isRateLimitWords, SCREENSHOT_SIZE, takeScreenshot, type ScreenshotContext, type Screenshotter } from "@spectral/core";
 import type { Env } from "./env";
 import { artifactStore } from "./store";
 
@@ -12,22 +12,30 @@ const NAVIGATION_MS = 10_000;
  * visitor would, so the viewer's own policy applies. Nothing of ours is sent: no cookie, no header, no credential; and it is never
  * given html to render, which would drop that policy.
  */
-export function browserShooter(browser: BrowserRun): Screenshotter {
+export function browserShooter(browser: BrowserRun, clock: () => number = Date.now): Screenshotter {
   return {
     async shoot(address) {
+      const started = clock();
       const response = await browser.quickAction("screenshot", {
         url: address,
         viewport: { width: SCREENSHOT_SIZE.width, height: SCREENSHOT_SIZE.height, deviceScaleFactor: 1 },
         gotoOptions: { waitUntil: "networkidle2", timeout: NAVIGATION_MS },
         screenshotOptions: { type: "jpeg", quality: 80, fullPage: false },
       });
+      // The browser time Cloudflare reports (a whole or a decimal number, rounded up), else the wall-clock time of the call, which
+      // is never less than the browser time (T-0126). Only a call that never returned (it threw) keeps the assumed figure.
       const used = response.headers.get("X-Browser-Ms-Used");
-      const reported = used !== null && /^[0-9]{1,9}$/.test(used.trim()) ? Number(used) : null;
-      if (response.status === 200) return { status: 200, bytes: new Uint8Array(await response.arrayBuffer()), ms: reported, limited: false };
+      const reported = used !== null && /^[0-9]{1,9}(\.[0-9]{1,6})?$/.test(used.trim()) ? Math.ceil(Number(used)) : null;
+      const measured = (): number => reported ?? Math.max(1, Math.round(clock() - started));
+      if (response.status === 200) {
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        return { status: 200, bytes, ms: measured(), limited: false };
+      }
       // A refusal's words are only looked at for the word "limit"; they are never kept.
       const words = (await response.text().catch(() => "")).slice(0, 500);
+      const ms = measured();
       const limited = response.status === 429 || /limit/i.test(words);
-      return { status: response.status, bytes: null, ms: reported, limited, rateLimited: limited && isRateLimitWords(words) };
+      return { status: response.status, bytes: null, ms, limited, rateLimited: limited && isRateLimitWords(words) };
     },
   };
 }
@@ -46,7 +54,7 @@ export function screenshotAfterWrite(ctx: ExecutionContext | undefined, env: Env
   ctx.waitUntil(
     (async () => {
       try {
-        await takeScreenshot({ artifactId }, context(env, new Date()));
+        await takeScreenshot({ artifactId }, context(env, new Date()), { oncePerPage: true });
       } catch {
         // Swallowed: the page is published either way, and its card shows the fallback.
       }
@@ -64,8 +72,14 @@ export async function screenshotCatchUp(env: Env, now: Date): Promise<void> {
   }
 }
 
-/** The job every 10 minutes: at most one page, swallowing every failure (it is tried again at the next run). */
+/** The job every 10 minutes: a few preview slots, then at most one page, swallowing every failure (it is tried again at the next run). */
 export async function screenshotCatchUpOne(env: Env, now: Date): Promise<void> {
+  // First, and with or without a browser (no call to it is involved): the preview slot of older current versions (T-0126).
+  try {
+    await catchUpPreviewSlots({ store: artifactStore(env) });
+  } catch {
+    // Tried again at the next run.
+  }
   if (!env.BROWSER) return;
   try {
     await catchUpOneScreenshot(context(env, now));

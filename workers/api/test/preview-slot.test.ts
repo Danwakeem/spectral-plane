@@ -185,9 +185,14 @@ describe("decided when a version is saved", () => {
     const shot = await viewPreview({ linkId }, ctx);
     expect(shot.ok && [...shot.value.bytes]).toEqual([...jpeg]);
 
-    // A new version has none yet: its page has no tags and the picture's address answers as an unknown link.
+    // A new version has none yet (T-0126): for 24 hours it keeps the earlier version's picture, and says which version it is of.
     expect((await revise(artifactId, { baseVersion: 1, html: page("") })).status).toBe(201);
-    expect(await viewPage({ linkId }, ctx)).toMatchObject({ ok: true, value: { version: 2, previewSlot: 2, hasScreenshot: false } });
+    expect(await viewPage({ linkId }, ctx)).toMatchObject({ ok: true, value: { version: 2, previewSlot: 2, hasScreenshot: true, pictureVersion: 1 } });
+    const kept = await viewPreview({ linkId }, ctx);
+    expect(kept.ok && [...kept.value.bytes]).toEqual([...jpeg]);
+    // After 24 hours without a new one: no tags, and the picture's address answers as an unknown link, as before.
+    await env.DB.prepare("UPDATE versions SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-25 hours') WHERE artifact_id = ? AND version = 2").bind(artifactId).run();
+    expect(await viewPage({ linkId }, ctx)).toMatchObject({ ok: true, value: { version: 2, previewSlot: 2, hasScreenshot: false, pictureVersion: null } });
     expect(await viewPreview({ linkId }, ctx)).toMatchObject({ ok: false, error: { code: "not_found" } });
   });
 

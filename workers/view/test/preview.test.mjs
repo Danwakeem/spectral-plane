@@ -102,9 +102,9 @@ describe("the preview tags", () => {
     expect(text(await get(`/a/${page.link}`))).toContain(`preview.jpg?v=1"`);
     const second = doc("", "<p>two</p>");
     expect((await api(AGENT_KEY, `/v1/artifacts/${page.id}/versions`, { baseVersion: 1, html: second })).status).toBe(201);
-    // Version 2 has no screenshot yet: stored bytes, and the picture's address answers as an unknown link.
-    expect(text(await get(`/a/${page.link}`))).toBe(second);
-    expect((await get(`/a/${page.link}/preview.jpg`)).status).toBe(404);
+    // Version 2 has no screenshot yet (T-0126): it keeps version 1's picture, named by the version it was taken of.
+    expect(text(await get(`/a/${page.link}`))).toBe(withAdded(second, added(page.link, 1)));
+    expect((await get(`/a/${page.link}/preview.jpg`)).status).toBe(200);
     await shoot(page, 2);
     expect(text(await get(`/a/${page.link}`))).toBe(withAdded(second, added(page.link, 2)));
   });
@@ -168,6 +168,90 @@ describe("the preview tags", () => {
     expect((await get(`/a/${page.link}`)).status).toBe(200);
     expect(text(await get(`/a/${page.link}`))).toBe(page.html);
     expect((await get(`/a/${page.link}/preview.jpg`)).status).toBe(404);
+  });
+});
+
+describe("a revised page keeps its earlier picture for 24 hours (T-0126)", () => {
+  const revise = async (page, baseVersion, body) => {
+    const html = doc("", `<p>${body}</p>`);
+    expect((await api(page.key, `/v1/artifacts/${page.id}/versions`, { baseVersion, html })).status).toBe(201);
+    return html;
+  };
+  const ago = (page, version, hours) =>
+    workers.db.prepare("UPDATE versions SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?3) WHERE artifact_id = ?1 AND version = ?2").bind(page.id, version, `-${hours} hours`).run();
+
+  it("serves the earlier picture and its tags (at the version it was taken of), then the new picture at a new address, and nothing after 24 hours", async () => {
+    const page = await publish(doc(""));
+    await shoot(page, 1);
+    const second = await revise(page, 1, "two");
+    expect(text(await get(`/a/${page.link}`))).toBe(withAdded(second, added(page.link, 1)));
+    const picture = await get(`/a/${page.link}/preview.jpg`);
+    expect(picture.status).toBe(200);
+    expect(Buffer.from(picture.bytes).equals(Buffer.from(JPEG))).toBe(true);
+    // Version 3 arrives with none either: the picture of version 1 is still the newest one stored.
+    const third = await revise(page, 2, "three");
+    expect(text(await get(`/a/${page.link}`))).toBe(withAdded(third, added(page.link, 1)));
+    // The new picture is stored: the address changes with it.
+    const fresh = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 9, 9, 9]);
+    await shoot(page, 3, fresh);
+    expect(text(await get(`/a/${page.link}`))).toBe(withAdded(third, added(page.link, 3)));
+    expect(Buffer.from((await get(`/a/${page.link}/preview.jpg`)).bytes).equals(Buffer.from(fresh))).toBe(true);
+  });
+
+  it("serves none after 24 hours, as before: stored bytes, and the unknown-link answer for the picture", async () => {
+    const page = await publish(doc(""));
+    await shoot(page, 1);
+    const second = await revise(page, 1, "two");
+    await ago(page, 2, 23);
+    expect((await get(`/a/${page.link}/preview.jpg`)).status).toBe(200);
+    await ago(page, 2, 25);
+    expect(text(await get(`/a/${page.link}`))).toBe(second);
+    expect(await get(`/a/${page.link}/preview.jpg`)).toEqual(await get(`/a/${newLinkId()}`));
+  });
+
+  it("leaves a page with its own picture untouched, and a version with no slot (NULL) served as stored", async () => {
+    const own = await publish(doc('<meta property="og:image" content="https://example.test/a.png">'));
+    await shoot(own, 1);
+    const second = doc('<meta property="og:image" content="https://example.test/a.png">', "<p>two</p>");
+    expect((await api(own.key, `/v1/artifacts/${own.id}/versions`, { baseVersion: 1, html: second })).status).toBe(201);
+    expect(Buffer.from((await get(`/a/${own.link}`)).bytes).equals(bytesOf(second))).toBe(true);
+    const old = await publish(doc(""));
+    await shoot(old, 1);
+    const revised = await revise(old, 1, "two");
+    await workers.db.prepare("UPDATE versions SET preview_slot = NULL WHERE artifact_id = ?").bind(old.id).run();
+    expect(Buffer.from((await get(`/a/${old.link}`)).bytes).equals(bytesOf(revised))).toBe(true);
+  });
+
+  it("never uses another page's picture", async () => {
+    const a = await publish(doc(""));
+    const b = await publish(doc("", "<p>b</p>"));
+    await shoot(a, 1);
+    const second = await revise(b, 1, "two");
+    expect(Buffer.from((await get(`/a/${b.link}`)).bytes).equals(bytesOf(second))).toBe(true);
+    expect((await get(`/a/${b.link}/preview.jpg`)).status).toBe(404);
+  });
+
+  it("serves nothing of it for a restricted page, a taken-down page or a suspended owner: the unknown-link answer, byte for byte", async () => {
+    const made = await publicAccount();
+    const unknown = await get(`/a/${newLinkId()}`);
+    const kept = async () => {
+      const page = await publish(doc(""), made.body.key);
+      await shoot(page, 1);
+      await revise(page, 1, "two");
+      expect((await get(`/a/${page.link}/preview.jpg`)).status).toBe(200);
+      return page;
+    };
+    const restricted = await kept();
+    await workers.db.prepare("UPDATE artifacts SET visibility = 'restricted' WHERE id = ?").bind(restricted.id).run();
+    const down = await kept();
+    expect((await api(made.body.key, `/v1/artifacts/${down.id}/take-down`)).status).toBe(201);
+    const suspendedPage = await kept();
+    expect((await api(FOUNDER_KEY, `/v1/accounts/${made.body.accountId}/suspend`)).status).toBe(200);
+    for (const page of [restricted, down, suspendedPage]) {
+      expect(await get(`/a/${page.link}`)).toEqual(unknown);
+      expect(await get(`/a/${page.link}`, "HEAD")).toEqual({ ...unknown, bytes: new Uint8Array() });
+      expect(await get(`/a/${page.link}/preview.jpg`)).toEqual(unknown);
+    }
   });
 });
 

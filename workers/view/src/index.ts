@@ -15,7 +15,7 @@ export interface Env {
   API: {
     resolve(linkId: string): Promise<Uint8Array | null>;
     /** The page with what its link preview needs, or null: the same rule as `resolve` (T-0112). */
-    resolvePage(linkId: string): Promise<{ html: Uint8Array; version: number; previewSlot: number; hasScreenshot: boolean } | null>;
+    resolvePage(linkId: string): Promise<{ html: Uint8Array; version: number; previewSlot: number; hasScreenshot: boolean; pictureVersion?: number | null } | null>;
     /** The JPEG screenshot of the page behind a link, or null: answers when `resolvePage` does and there is one. */
     resolvePreview(linkId: string): Promise<Uint8Array | null>;
     resolveImage(imageId: string): Promise<{ contentType: string; bytes: Uint8Array } | null>;
@@ -147,7 +147,7 @@ async function page(env: Env, linkId: string): Promise<Response> {
   if (!viewed) return notFound();
   let html = viewed.html;
   const slot = viewed.previewSlot === 1 || viewed.previewSlot === 2 ? viewed.previewSlot : 0;
-  const tags = slot !== 0 && viewed.hasScreenshot ? previewTags(env.ARTIFACT_ORIGIN, linkId, viewed.version, slot) : null;
+  const tags = slot !== 0 && viewed.hasScreenshot ? previewTags(env.ARTIFACT_ORIGIN, linkId, viewed.pictureVersion ?? viewed.version, slot) : null;
   if (tags) {
     try {
       html = await addPreviewTags(html, tags);

@@ -261,17 +261,27 @@ describe("after a publish or a revise", () => {
 });
 
 describe("our cap, counted before the call", () => {
-  it("stops one owner at 10 calls a day", async () => {
+  it("has a per-owner share equal to the day's calls while there is one user, and the mechanism still refuses past it (T-0126)", async () => {
+    expect(SCREENSHOT_CAP.callsPerOwner).toBe(SCREENSHOT_CAP.calls);
+    expect(SCREENSHOT_CAP.calls).toBe(40);
+    expect(SCREENSHOT_CAP.ms).toBe(360_000);
+    expect(SCREENSHOT_CAP.spacingMs).toBe(10_000);
     const browser = standIn();
-    const ids = await Promise.all(Array.from({ length: 25 }, (_, i) => pageBy("agent:busy", `busy ${i}`)));
+    const ids = await Promise.all(Array.from({ length: 45 }, (_, i) => pageBy("agent:busy", `busy ${i}`)));
     const done: string[] = [];
     for (const id of ids) done.push(await outcome(id, browser));
-    expect(browser.calls).toHaveLength(SCREENSHOT_CAP.callsPerOwner);
-    expect(done.filter((d) => d === "stored")).toHaveLength(10);
-    expect(done.filter((d) => d === "capped")).toHaveLength(15);
-    expect(await rows()).toHaveLength(10);
-    // Another owner is not held back by it.
-    expect(await outcome(await pageBy("agent:calm"), browser)).toBe("stored");
+    expect(browser.calls).toHaveLength(40);
+    expect(done.filter((d) => d === "stored")).toHaveLength(40);
+    expect(done.filter((d) => d === "capped")).toHaveLength(5);
+    // The share itself is still counted in the statement that writes: asked with a smaller one, it refuses.
+    const reservation = (owner: string, at: string) => ({
+      day: "2026-12-17", owner, artifactId: ids[0]!, version: 1, at, assumedMs: 15_000,
+      notAfter: new Date(Date.parse(at) - 10_000).toISOString(), maxCalls: 40, maxCallsPerOwner: 2, maxMs: 360_000,
+    });
+    expect(typeof (await store.reserveScreenshot(reservation("o", "2026-12-17T01:00:00.000Z")))).toBe("number");
+    expect(typeof (await store.reserveScreenshot(reservation("o", "2026-12-17T02:00:00.000Z")))).toBe("number");
+    expect(await store.reserveScreenshot(reservation("o", "2026-12-17T03:00:00.000Z"))).toBeNull();
+    expect(typeof (await store.reserveScreenshot(reservation("other", "2026-12-17T04:00:00.000Z")))).toBe("number");
   });
 
   it("makes one call when many pages ask at the same moment: the others wait for the spacing, uncounted, and the day goes on", async () => {
@@ -331,7 +341,7 @@ describe("our cap, counted before the call", () => {
     expect(browser.calls).toHaveLength(40);
   });
 
-  it("stops at 360,000 ms of reported browser time, counts 15,000 ms when the header is absent, and rolls over at the next UTC day", async () => {
+  it("stops at 360,000 ms of reported browser time, counts the measured time when the header is absent (15,000 ms only for a call that never returned), and rolls over at the next UTC day", async () => {
     const heavy = standIn(() => okAnswer(100_000));
     const owners = ["agent:a", "agent:b", "agent:c", "agent:d", "agent:e"];
     const done: string[] = [];
@@ -342,7 +352,11 @@ describe("our cap, counted before the call", () => {
     const quiet = standIn(() => okAnswer(null));
     const next = new Date(NOW.getTime() + DAY);
     expect(await outcome(await pageBy("agent:f"), quiet, next)).toBe("stored");
-    expect((await rows()).at(-1)).toMatchObject({ day: "2026-12-16", ms: SCREENSHOT_CAP.assumedMs, outcome: "stored" });
+    // No header: the wall-clock time of the call, never the assumed 15,000 ms (T-0126).
+    const last = (await rows()).at(-1)!;
+    expect(last).toMatchObject({ day: "2026-12-16", outcome: "stored" });
+    expect(last.ms).toBeGreaterThanOrEqual(1);
+    expect(last.ms).toBeLessThan(SCREENSHOT_CAP.assumedMs);
     expect(SCREENSHOT_CAP.assumedMs).toBe(15_000);
   });
 

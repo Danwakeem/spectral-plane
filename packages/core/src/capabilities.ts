@@ -1542,6 +1542,8 @@ export interface ViewedPage {
   previewSlot: 0 | 1 | 2;
   /** Whether the version has a screenshot: the tags are added only if it has. */
   hasScreenshot: boolean;
+  /** The version the picture was taken of (the served one, or an earlier one for 24 hours after a revise); null with no picture. */
+  pictureVersion: number | null;
 }
 
 /** Reads the page a link points at, as `viewArtifact` does, with what the link preview needs. Same rule, same answer for an unknown link. */
@@ -3089,12 +3091,17 @@ export async function mayAllowAgent(
 /** Our cap on Browser Run, per UTC day (R-0018 §7.5). Cloudflare's own allowance on Workers Free is 10 minutes (600,000 ms). */
 export const SCREENSHOT_CAP = {
   calls: 40,
-  callsPerOwner: 10,
+  /** Equal to `calls` while there is one user (T-0126); to be judged again before others are invited (R-0020 B4). */
+  callsPerOwner: 40,
   ms: 360_000,
   /** Counted for a call whose answer does not say how long the browser ran. */
   assumedMs: 15_000,
   /** Workers Free allows one Quick Action every 10 seconds: no call is made within this long of the last one, whoever it was for. */
   spacingMs: 10_000,
+  /** A page is photographed at most once in this long when a write asks for it; the ten-minute job takes the latest version later (T-0126). */
+  pageSpacingMs: 600_000,
+  /** The versions whose preview slot the ten-minute job decides in one run (T-0126). */
+  slotsPerRun: 5,
   /** The calls for one version that ended without a stored picture, after which the nightly job stops trying it. */
   maxTries: 3,
 } as const;
@@ -3116,7 +3123,7 @@ export interface ScreenshotContext {
   /** Absent when the Worker has no browser: pages are then only looked at for their own picture. */
   shooter?: Screenshotter;
 }
-export type ScreenshotOutcome = "too_soon" | "rate_limited" | "stored" | "already" | "skipped" | "capped" | "refused" | "failed" | "discarded" | "no_browser";
+export type ScreenshotOutcome = "too_soon" | "page_recent" | "rate_limited" | "stored" | "already" | "skipped" | "capped" | "refused" | "failed" | "discarded" | "no_browser";
 
 /**
  * Whether a refusal's words are about the REQUEST RATE (one Quick Action every 10 seconds on Free, error 2001 "Rate limit exceeded")
@@ -3141,7 +3148,7 @@ async function recordOwnImage(artifactId: string, version: number, fileKey: stri
  * the browser does: every failure ends as a counted call. A page that is taken down, was made by `e2e`, or has no
  * link kept is left alone.
  */
-export async function takeScreenshot(input: unknown, ctx: ScreenshotContext): Promise<Result<{ outcome: ScreenshotOutcome }>> {
+export async function takeScreenshot(input: unknown, ctx: ScreenshotContext, options: { oncePerPage?: boolean } = {}): Promise<Result<{ outcome: ScreenshotOutcome }>> {
   const artifactId = field(input, "artifactId");
   const target = typeof artifactId === "string" && ARTIFACT_ID.test(artifactId) ? await ctx.store.screenshotTargetOf(artifactId) : null;
   if (!target || typeof artifactId !== "string") return noSuchArtifact();
@@ -3166,12 +3173,13 @@ export async function takeScreenshot(input: unknown, ctx: ScreenshotContext): Pr
     at: ctx.now.toISOString(),
     assumedMs: SCREENSHOT_CAP.assumedMs,
     notAfter: new Date(ctx.now.getTime() - SCREENSHOT_CAP.spacingMs).toISOString(),
+    ...(options.oncePerPage ? { pageNotAfter: new Date(ctx.now.getTime() - SCREENSHOT_CAP.pageSpacingMs).toISOString() } : {}),
     maxCalls: SCREENSHOT_CAP.calls,
     maxCallsPerOwner: SCREENSHOT_CAP.callsPerOwner,
     maxMs: SCREENSHOT_CAP.ms,
   });
   // Too soon after the last call: no call, no wait. The page keeps no screenshot and the nightly job takes it later.
-  if (id === "too_soon") return done("too_soon");
+  if (id === "too_soon" || id === "page_recent") return done(id);
   if (id === null) return done("capped");
 
   let answer: Awaited<ReturnType<Screenshotter["shoot"]>>;
@@ -3226,6 +3234,28 @@ export async function catchUpOneScreenshot(ctx: ScreenshotContext): Promise<{ lo
     if (done.ok && done.value.outcome === "stored") stored++;
   }
   return { looked: ids.length, stored };
+}
+
+/**
+ * T-0126: decides the preview slot of current versions saved before it existed (NULL), a few per run, until none are left. It is
+ * decided from the version's own bytes by `previewSlotOf`, never when served, and no call to Browser Run is involved. Bytes that
+ * cannot be read are given 0 and not looked at again. Only the current version of a live, public page is ever chosen.
+ */
+export async function catchUpPreviewSlots(ctx: Pick<ScreenshotContext, "store">, limit: number = SCREENSHOT_CAP.slotsPerRun): Promise<{ decided: number }> {
+  const versions = await ctx.store.previewSlotCandidates(limit);
+  let decided = 0;
+  for (const { artifactId, version, fileKey } of versions) {
+    let slot: 0 | 1 | 2 = 0;
+    try {
+      const bytes = await ctx.store.readFile(fileKey);
+      if (bytes) slot = await previewSlotOf(bytes);
+    } catch {
+      // Given 0 below: not tried again.
+    }
+    await ctx.store.setPreviewSlot({ artifactId, version, slot });
+    decided++;
+  }
+  return { decided };
 }
 
 /**
