@@ -1745,6 +1745,16 @@ json_headers_are "app react: thread read without a session"
 check "app react: thread read without a session: one fixed error and nothing else" '. == {"error": {"code": "unauthorized"}}'
 echo "smoke: ok: app react: the frame address of a page with no session: the unknown route's answer, byte for byte; its thread read: 401 in fixed JSON"
 
+# Writing a note from the commenting view (T-0121): this script has no session, so a write is refused at the door, in fixed JSON: another
+# site's Origin is 403 (before anything else is looked at), and the app's own Origin with no session is 401. Nothing is written.
+app_request "app react: note write from elsewhere" /_api/pages/comments -X POST -H 'Origin: https://elsewhere.invalid' -H 'Content-Type: application/json' --data '{}'
+want "app react: note write from elsewhere" 403
+json_headers_are "app react: note write from elsewhere"
+app_request "app react: note write without a session" /_api/pages/comments -X POST -H "Origin: $app_origin" -H 'Content-Type: application/json' --data '{}'
+want "app react: note write without a session" 401
+json_headers_are "app react: note write without a session"
+echo "smoke: ok: app react: a note written from another site is refused 403, and with no session 401, in fixed JSON"
+
 # The key still works at /mcp on the app's host (keys are unchanged there).
 app_api "app MCP publish with the key" yes /mcp "${mcp[@]}" --data "$mcp_publish"
 want "app MCP publish with the key" 200

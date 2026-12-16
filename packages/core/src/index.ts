@@ -40,6 +40,8 @@ export {
   takeDownMyPage,
   previewMyPage,
   listMyComments,
+  addMyComment,
+  setMyCommentResolved,
   putBackMyPage,
   listMyFolders,
   makeMyFolder,

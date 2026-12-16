@@ -203,6 +203,19 @@ async function post(path: string, body: Record<string, unknown>): Promise<Change
 export const archivePage = (csrf: string, artifactId: string) => post("/_api/pages/take-down", { csrf, artifactId });
 export const restorePage = (csrf: string, artifactId: string, takedownId: number) => post("/_api/pages/put-back", { csrf, artifactId, takedownId });
 
+/**
+ * A new thread (on `version`, pinned to `anchor` or the whole page) or a reply (`threadId`). Only these fields go; the server stores the
+ * comment as the person's own. The anchor goes as its own JSON text: its fractions are not plain whole numbers, which every write's body check refuses.
+ */
+export const addComment = (csrf: string, artifactId: string, fields: { text: string; version?: number; anchor?: string | null; threadId?: string }) =>
+  post("/_api/pages/comments", {
+    csrf,
+    artifactId,
+    text: fields.text,
+    ...(fields.threadId === undefined ? { version: fields.version, ...(fields.anchor ? { anchor: fields.anchor } : {}) } : { threadId: fields.threadId }),
+  });
+export const setCommentResolved = (csrf: string, artifactId: string, threadId: string, resolved: boolean) => post("/_api/pages/comments/resolve", { csrf, artifactId, threadId, resolved });
+
 export const makeFolder = (csrf: string, name: string, parentId: string | null) => post("/_api/folders/make", { csrf, name, parentId });
 export const renameFolder = (csrf: string, folderId: string, name: string) => post("/_api/folders/rename", { csrf, folderId, name });
 export const deleteFolder = (csrf: string, folderId: string) => post("/_api/folders/delete", { csrf, folderId });

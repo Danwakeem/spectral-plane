@@ -33,6 +33,12 @@ export interface PageCommentsLib {
   /** "Bubble N was pressed": the number if it was drawn, else null. */
   acceptPress(n: unknown, drawn: ReadonlySet<number>): number | null;
   pathOf(doc: Document, el: Element): PagePath | null;
+  /** What a person sees and what is stored for a picked part (`el` null: the whole page, no anchor). The anchor is the object the server takes as `anchor`. */
+  describe(doc: Document, finder: unknown, el: Element | null, at: { fx: number; fy: number } | null): { text: string; anchor: Record<string, unknown> | null };
+  /** A pick from the frame, believed only as far as the stored page agrees: the part (null for the whole page) and where in it. */
+  acceptPick(raw: unknown, doc: Document | null): { el: Element | null; at: { fx: number; fy: number } } | null;
+  /** The one message that asks an agent to act on one comment (it quotes the title, the part and the note between « and »). */
+  askText(title: string, artifactId: string, number: number, threadId: string, leftOn: number, current: number, part: string, note: string): string;
   /** The frame document's part before the page: the base, the policy as a <meta>, the referrer, the frame script, and the looks the page links. */
   compose(html: string, policy: string, doc: { getElementsByTagName(name: string): Iterable<Element> }, base: string, looks: Record<string, string>): string;
   [other: string]: any;
