@@ -67,6 +67,23 @@ function guardSql(at: number) {
   return { storage, pages, writes, pagePictures, dayPictures, all: `${storage} AND ${pages} AND ${writes} AND ${pagePictures} AND ${dayPictures}` };
 }
 
+/**
+ * SQL for the picture an earlier version of a page left (T-0126): the number of the newest earlier version that has a
+ * stored screenshot (`what` "version"), or its R2 key ("key"). Only for the page's CURRENT version, only while it has no
+ * screenshot of its own and was saved less than 24 hours ago, and only from the same artifact. The caller has already
+ * limited the row to a live, public page, so a taken-down or restricted page never reaches this.
+ */
+function earlierPictureSql(artifact: string, version: string, what: "version" | "key" = "version"): string {
+  const pick = what === "version" ? "p.version" : "p.screenshot_key";
+  return `(CASE WHEN ${version}.screenshot_key IS NULL AND ${version}.version = ${artifact}.current_version
+                 AND ${version}.created_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${PICTURE_KEPT_HOURS} hours')
+            THEN (SELECT ${pick} FROM versions p
+                   WHERE p.artifact_id = ${artifact}.id AND p.version < ${version}.version AND p.screenshot_key IS NOT NULL
+                   ORDER BY p.version DESC LIMIT 1)
+            END)`;
+}
+const PICTURE_KEPT_HOURS = 24;
+
 /** Whether a thread (`t`, an SQL alias) is resolved: its latest resolve or reopen is a resolve. */
 const RESOLVED = (t: string) =>
   `(CASE COALESCE((SELECT cr.kind FROM comment_changes cr WHERE cr.thread_id = ${t}.id AND cr.kind IN ('resolve', 'reopen') ORDER BY cr.seq DESC LIMIT 1), 'reopen') WHEN 'resolve' THEN 1 ELSE 0 END)`;
@@ -1282,14 +1299,45 @@ export function artifactStore(env: Env): ArtifactStore {
             AND (SELECT COUNT(*) FROM screenshot_calls WHERE day = ?1) < ?7
             AND (SELECT COUNT(*) FROM screenshot_calls WHERE day = ?1 AND owner = ?2) < ?8
             AND (SELECT COALESCE(SUM(ms), 0) FROM screenshot_calls WHERE day = ?1) < ?9
-            AND NOT EXISTS (SELECT 1 FROM screenshot_calls WHERE created_at > ?10)`,
+            AND NOT EXISTS (SELECT 1 FROM screenshot_calls WHERE created_at > ?10)
+            AND (?11 IS NULL OR NOT EXISTS (SELECT 1 FROM screenshot_calls WHERE artifact_id = ?3 AND created_at > ?11))`,
       )
-        .bind(r.day, r.owner, r.artifactId, r.version, r.at, r.assumedMs, r.maxCalls, r.maxCallsPerOwner, r.maxMs, r.notAfter)
+        .bind(r.day, r.owner, r.artifactId, r.version, r.at, r.assumedMs, r.maxCalls, r.maxCallsPerOwner, r.maxMs, r.notAfter, r.pageNotAfter ?? null)
         .run();
       if (reserved.meta.changes === 1) return reserved.meta.last_row_id;
       // Not written: too soon after the last call, or over the day's cap or stopped. Asked after, only for the answer.
       const recent = await env.DB.prepare("SELECT EXISTS (SELECT 1 FROM screenshot_calls WHERE created_at > ?) AS recent").bind(r.notAfter).first<{ recent: number }>();
-      return recent?.recent === 1 ? "too_soon" : null;
+      if (recent?.recent === 1) return "too_soon";
+      if (r.pageNotAfter) {
+        const page = await env.DB.prepare("SELECT EXISTS (SELECT 1 FROM screenshot_calls WHERE artifact_id = ? AND created_at > ?) AS recent")
+          .bind(r.artifactId, r.pageNotAfter)
+          .first<{ recent: number }>();
+        if (page?.recent === 1) return "page_recent";
+      }
+      return null;
+    },
+
+    async previewSlotCandidates(limit) {
+      // Current versions of live, public pages whose slot was never decided (saved before T-0112), newest first.
+      const { results } = await env.DB.prepare(
+        `SELECT v.artifact_id AS artifactId, v.version, v.r2_key AS fileKey
+           FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.version = a.current_version
+          WHERE v.preview_slot IS NULL
+            AND EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL)
+            AND a.visibility IS NULL
+            AND NOT ${suspended("a.id")}
+          ORDER BY a.created_at DESC, a.id DESC LIMIT ?`,
+      )
+        .bind(limit)
+        .all<{ artifactId: string; version: number; fileKey: string }>();
+      return results;
+    },
+
+    async setPreviewSlot({ artifactId, version, slot }) {
+      // Never over a slot already decided.
+      await env.DB.prepare("UPDATE versions SET preview_slot = ?3 WHERE artifact_id = ?1 AND version = ?2 AND preview_slot IS NULL")
+        .bind(artifactId, version, slot)
+        .run();
     },
 
     async settleScreenshot({ id, ms, outcome }) {
@@ -1359,34 +1407,42 @@ export function artifactStore(env: Env): ArtifactStore {
 
     async readLinkedPage(linkHash) {
       const row = await env.DB.prepare(
-        `SELECT v.r2_key, v.version, v.preview_slot AS previewSlot, v.screenshot_key IS NOT NULL AS hasScreenshot
+        `SELECT v.r2_key, v.version, v.preview_slot AS previewSlot, v.screenshot_key IS NOT NULL AS hasScreenshot,
+                ${earlierPictureSql("a", "v")} AS earlierVersion
            FROM links l
            JOIN artifacts a ON a.id = l.artifact_id
            JOIN versions v ON v.artifact_id = a.id AND v.version = COALESCE(l.pinned_version, a.current_version)
           WHERE l.link_hash = ? AND l.revoked_at IS NULL AND a.visibility IS NULL AND NOT ${suspended("a.id")}`,
       )
         .bind(linkHash)
-        .first<{ r2_key: string; version: number; previewSlot: number; hasScreenshot: number }>();
+        .first<{ r2_key: string; version: number; previewSlot: number; hasScreenshot: number; earlierVersion: number | null }>();
       if (!row) return null;
       const object = await env.ARTIFACTS.get(row.r2_key);
       // Rows are written only after their blob, so this is damage, not "no such link".
       if (!object) throw new Error("a linked version has no stored bytes");
       const previewSlot = row.previewSlot === 1 || row.previewSlot === 2 ? row.previewSlot : 0;
-      return { html: new Uint8Array(await object.arrayBuffer()), version: row.version, previewSlot, hasScreenshot: row.hasScreenshot === 1 };
+      const own = row.hasScreenshot === 1;
+      return {
+        html: new Uint8Array(await object.arrayBuffer()),
+        version: row.version,
+        previewSlot,
+        hasScreenshot: own || row.earlierVersion !== null,
+        pictureVersion: own ? row.version : row.earlierVersion,
+      };
     },
 
     async readLinkedScreenshot(linkHash) {
       const row = await env.DB.prepare(
-        `SELECT v.screenshot_key AS key
+        `SELECT COALESCE(v.screenshot_key, ${earlierPictureSql("a", "v", "key")}) AS key
            FROM links l
            JOIN artifacts a ON a.id = l.artifact_id
            JOIN versions v ON v.artifact_id = a.id AND v.version = COALESCE(l.pinned_version, a.current_version)
-          WHERE l.link_hash = ? AND l.revoked_at IS NULL AND a.visibility IS NULL AND NOT ${suspended("a.id")} AND v.screenshot_key IS NOT NULL`,
+          WHERE l.link_hash = ? AND l.revoked_at IS NULL AND a.visibility IS NULL AND NOT ${suspended("a.id")}`,
       )
         .bind(linkHash)
-        .first<{ key: string }>();
+        .first<{ key: string | null }>();
       // A file erased by hand leaves its name behind: that screenshot is gone.
-      const object = row && (await env.ARTIFACTS.get(row.key));
+      const object = row?.key ? await env.ARTIFACTS.get(row.key) : null;
       return object ? new Uint8Array(await object.arrayBuffer()) : null;
     },
 
