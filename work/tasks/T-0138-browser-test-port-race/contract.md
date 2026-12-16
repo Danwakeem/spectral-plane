@@ -1,7 +1,7 @@
 ---
 id: T-0138
 title: Browser tests: a taken port no longer fails a test file
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
