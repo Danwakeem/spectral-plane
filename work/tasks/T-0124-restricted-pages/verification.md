@@ -2,7 +2,7 @@
 task: T-0124
 reviewer: reviewer
 model: claude-opus-5-5
-reviewed_head: 809a2f5204c3d333687d6063ca88040a09507f8f
+reviewed_head: 0ae163d23c373c875448178f18cb5235d9ff2eac
 verdict: pass-with-notes
 ---
 
@@ -144,6 +144,22 @@ I took screenshots at 1280 px and at 390 px (phone), in light, and Pages also in
 - Account → New pages.
 
 They follow the card and badge patterns of `workers/api/DESIGN.md`. See S2.
+
+## Round 2: the shellcheck fix (0ae163d)
+
+CI's shellcheck step failed with SC2015 (`A && B || C`) on the smoke's return-cookie line. Commit 0ae163d is on top of 809a2f5 and the commit that recorded the review. It changes only that line of `scripts/smoke`.
+
+**It checks the same two things as before**, now as two lines that each end in `|| die` with the same message:
+- exactly one `Set-Cookie` line;
+- that line is `__Host-authorize=<base64url>`.
+
+The old line could also reach `die` when only the first test passed. The new pair fails in exactly the same cases.
+
+**Checks:**
+- `shellcheck scripts/smoke`: clean.
+- The smoke tests for this step pass on 0ae163d. In "fails on an API with a restricted page whose address leaves no return cookie", the cookie is removed, so the count is 0 and the first line dies with the expected message. The passing run, "passes against both Workers…", and "a restricted page given a public link" also pass.
+
+`git diff 809a2f5 0ae163d` touches nothing else besides this task's `contract.md` status line and this file. The verdict stands.
 
 ## Blocking issues
 
