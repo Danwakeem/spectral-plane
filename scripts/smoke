@@ -1479,7 +1479,8 @@ app_request "app restricted page without a session" "/pages/$restricted_id"
 want "app restricted page without a session" 303
 app_headers_are "app restricted page without a session"
 header_is "app restricted page without a session" "location: /"
-[ "$(set_cookie_lines | wc -l)" = 1 ] && set_cookie_lines | grep -qiE '^set-cookie: __Host-authorize=[A-Za-z0-9_-]+; ' || die "app restricted page without a session: not exactly the one sign-in return cookie"
+[ "$(set_cookie_lines | wc -l)" = 1 ] || die "app restricted page without a session: not exactly the one sign-in return cookie"
+set_cookie_lines | grep -qiE '^set-cookie: __Host-authorize=[A-Za-z0-9_-]+; ' || die "app restricted page without a session: not exactly the one sign-in return cookie"
 echo "smoke: ok: app restricted page without a session: redirected to the home page, header set, only the return cookie"
 
 # T-0123: a navigation that another site began, with no session cookie, is answered with the one page that asks again for the same address (the
