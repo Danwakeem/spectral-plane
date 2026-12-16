@@ -1,7 +1,7 @@
 ---
 id: T-0127
 title: Clear the open review notes that are documentation and tests only
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
