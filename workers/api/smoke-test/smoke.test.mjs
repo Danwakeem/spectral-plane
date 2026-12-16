@@ -592,7 +592,8 @@ describe("scripts/smoke: a photo made small", () => {
   it.concurrent("says it did not check, and passes, when nothing made the photo small (no Images binding: the same refusal as Images not answering)", async () => {
     const { code, output } = await smokeAgainst({});
     expect(photoStep(output)[0]).toContain("smoke: image: made small: not checked");
-    expect(output).toContain("smoke: image: small photo: not checked");
+    // Judged all the same (T-0139): nothing made it small, and the small photo is served without its GPS values.
+    expect(output).toMatch(/smoke: ok: image: small photo: \d+ bytes served, no GPS/);
     expect(output).not.toContain("smoke: ok: image: made small");
     expect(output).toContain("smoke: PASS");
     expect(code).toBe(0);
@@ -610,7 +611,7 @@ describe("scripts/smoke: a photo made small", () => {
     const { code, output } = await smokeAgainst({ shrink: true, ...serverError() });
     expect(output).toContain("smoke: image: made small: not judged (adding the");
     expect(output).toContain("answered status 503)");
-    expect(output).toContain("smoke: image: small photo: not checked");
+    expect(output).toMatch(/smoke: ok: image: small photo: \d+ bytes served, no GPS/);
     expect(output).toContain("smoke: PASS");
     expect(code).toBe(0);
   });
@@ -620,25 +621,23 @@ describe("scripts/smoke: a photo made small", () => {
     expect(code).toBe(1);
   });
 
-  // The small JPEG with GPS: the served bytes are changed to still hold it, as Images returning the source unchanged would.
+  // The small JPEG with GPS: the served bytes are changed to still hold it, as a picture stored as sent would (T-0139).
+  // `nth` is which JPEG the viewer serves is the small one: the second after a photo made small, the first when none was.
   const SMALL = path("fixtures/small-photo-with-gps-800x600.jpg");
-  const keepsGps = () => ({ view: ((seen) => async (r, q) => {
-    if (q.url.startsWith("/i/") && r.headers["content-type"] === "image/jpeg" && ++seen === 2) r.body = (await readFile(SMALL)).toString("latin1");
+  const keepsGps = (nth) => ({ view: ((seen) => async (r, q) => {
+    if (q.url.startsWith("/i/") && r.headers["content-type"] === "image/jpeg" && ++seen === nth) r.body = (await readFile(SMALL)).toString("latin1");
   })(0) });
   it.concurrent("says the small photo is clean when the served bytes hold no GPS values", async () => {
     const { code, output } = await smokeAgainst({ shrink: true }, { SMOKE_EXPECT_IMAGE_SHRINK: "1" });
     expect(output).toMatch(/smoke: ok: image: small photo: \d+ bytes served, no GPS/);
     expect(code).toBe(0);
   });
-  it.concurrent("warns, and passes, when a small JPEG comes back with its GPS values", async () => {
-    const { code, output } = await smokeAgainst({ shrink: true, ...keepsGps() });
-    expect(output).toContain("smoke: image: small photo: WARNING: the picture served STILL HOLDS the GPS values");
-    expect(code).toBe(0);
-  });
-  it.concurrent("fails on that when asked to expect the shrinking", async () => {
-    const { code, output } = await smokeAgainst({ shrink: true, ...keepsGps() }, { SMOKE_EXPECT_IMAGE_SHRINK: "1" });
-    expect(output).toContain("smoke: FAIL: image: small photo: FAILURE: the picture served still holds the GPS values");
-    expect(code).toBe(1);
+  it.concurrent("fails when a small JPEG comes back with its GPS values, whether or not Images answered", async () => {
+    for (const [mutations, env] of [[{ shrink: true, ...keepsGps(2) }, { SMOKE_EXPECT_IMAGE_SHRINK: "1" }], [{ ...keepsGps(1) }, {}]]) {
+      const { code, output } = await smokeAgainst(mutations, env);
+      expect(output).toContain("smoke: FAIL: image: small photo: FAILURE: the picture served still holds the GPS values");
+      expect(code).toBe(1);
+    }
   });
 
   // The Worker is real; one answer is changed, as a broken shrinker or viewer would give it. The viewer's picture
@@ -709,7 +708,7 @@ describe("scripts/smoke: a picture by its address", () => {
   });
 
   it.concurrent("fails when the picture is served as another type", async () => {
-    const { code, output } = await smokeAgainst({ view: (r, q) => q.url.startsWith("/i/") && r.headers["content-type"] === "image/jpeg" && (r.headers["content-type"] = "text/html") });
+    const { code, output } = await smokeAgainst({ view: ((seen) => (r, q) => q.url.startsWith("/i/") && r.headers["content-type"] === "image/jpeg" && ++seen === 2 && (r.headers["content-type"] = "text/html"))(0) });
     expect(output).toContain("smoke: FAIL: image: by address: view: the type is not image/png or image/jpeg");
     expect(code).toBe(1);
   });

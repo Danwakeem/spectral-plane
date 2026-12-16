@@ -209,8 +209,8 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
       "blocks instead. Only add pictures the person has the right to publish. Anyone with the page's link sees " +
       "them. Every call adds a new picture, at a new address; removing the <img> does not remove the picture, " +
       "which stays at its address until the page is taken down. A picture that could not be made smaller is " +
-      "stored as sent, location data included, and only up to 500,000 bytes: do not use a photo with location " +
-      "data in it unless you must. At most 30 pictures on a page and 100 a day for an account." +
+      "stored as sent, only up to 500,000 bytes. Every picture, small or not, has its metadata (location, text, " +
+      "thumbnails) removed when it is stored, so you need not strip it first. At most 30 pictures on a page and 100 a day for an account." +
       " If you cannot write the bytes, give imageUrl instead of imageBase64 (exactly one): the address of a " +
       "PNG or JPEG that anyone can open without signing in (https, a host name, no port, no login). The service " +
       "fetches it and treats it as if you had sent the file. At most 100 fetches a day for an account.",

@@ -3,7 +3,9 @@
 // where it should not have been, and that nothing was stored. Serving a picture is tested through the viewer.
 import { imageAddress, sha256Hex } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import photoUrl from "../smoke-test/fixtures/small-photo-with-gps-800x600.jpg?inline";
 import { imageFetcher } from "../src/fetch-image";
+import { IMAGE_SHRINK } from "../src/images";
 import { call, env, headers, httpPublish, KEY, META, migrate, rpc, tool } from "./helpers";
 
 beforeAll(migrate);
@@ -85,6 +87,28 @@ describe.each([
     expect([...sent.keys()].sort()).toEqual(["accept", "user-agent"]);
     expect(sent.get("accept")).toBe("image/png, image/jpeg");
     expect(JSON.stringify([...sent])).not.toMatch(/test-publish-key|bearer|cookie|referer/i);
+  });
+
+  it("strips what it fetched before storing it: a JPEG with GPS is stored without it, its hash and size those of the stored bytes (T-0139)", async () => {
+    const artifactId = await publish();
+    const withGps = Uint8Array.from(atob(photoUrl.slice(photoUrl.indexOf(",") + 1)), (c) => c.charCodeAt(0));
+    const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+    expect(hex(withGps)).toContain("0000002f000000010000002600000001");
+    answers[GOOD] = () => new Response(withGps, { headers: { "Content-Type": "image/jpeg" } });
+    // Shrinking off, so that the picture is stored as sent and only our own strip can have removed the GPS
+    // (the local Images simulator drops metadata by itself).
+    const shrink = IMAGE_SHRINK.on;
+    IMAGE_SHRINK.on = false;
+    try {
+      expect((await add(artifactId, { imageUrl: GOOD }))[0]).toBe(true);
+    } finally {
+      IMAGE_SHRINK.on = shrink;
+    }
+    const row = (await rows()).at(-1);
+    const kept = new Uint8Array(await (await env.ARTIFACTS.get(row.r2_key))!.arrayBuffer());
+    expect(hex(kept)).not.toContain("0000002f000000010000002600000001");
+    expect(row).toMatchObject({ content_type: "image/jpeg", bytes: kept.byteLength, sha256: await sha256Hex(kept) });
+    expect(kept.byteLength).toBeLessThan(withGps.byteLength);
   });
 
   it("takes the type from the bytes: a JPEG sent as text/html is stored, an HTML page sent as image/png is refused", async () => {
