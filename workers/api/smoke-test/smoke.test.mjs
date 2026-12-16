@@ -1,5 +1,9 @@
 // scripts/smoke (the deploy.yml smoke step) against the real code of both Workers
 // in local workerd, and against the same Workers with deliberately broken responses.
+//
+// A passing run, and one fault per check. The faults are rows of tables, further down (see "One wrong answer per check, several to
+// a run"): rows that do not touch each other share one run of the script in its SMOKE_CARRY_ON mode, so that the script is not
+// started from its first step for each of about 200 faults.
 import { execFile } from "node:child_process";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
@@ -152,6 +156,117 @@ async function expectFailure(mutations, message, env) {
   for (const secret of NO_SECRETS) expect(output).not.toMatch(secret);
 }
 
+// --- One wrong answer per check, several to a run ---
+// Every row of the tables below is [title, what to break, the FAIL line it must give, options?]. Rows whose faults do not touch each
+// other share one run of scripts/smoke in its SMOKE_CARRY_ON mode, which prints each FAIL line and goes on. The run must print exactly
+// the FAIL lines of its rows: no other, and none twice. That is how a row proves its check can fail, and how a fault that makes a
+// later check fail too is found: it shows as an extra line.
+// To add a row: add it to the table of the step it belongs to, with the exact start of the FAIL line (a string, or a RegExp).
+// Run `npx vitest run --project smoke -t "every check can fail"`. A row whose fault cannot be grouped (a message with extra lines of its own,
+// such as a fault on every answer) takes `{ alone: true }`: it then runs by itself, without the mode, and the script must stop at
+// its first FAIL line. `expected` may also be an array of the several lines one fault gives.
+// What each shape of a table's second column means: the proxy that alters the API's, the viewer's answers, or both.
+const asApi = (api) => ({ api });
+const asView = (view) => ({ view });
+const asMutations = (mutations) => mutations;
+const asPhoto = (mutations) => ({ shrink: true, ...mutations });
+const EXPECT_SHRINK = { SMOKE_EXPECT_IMAGE_SHRINK: "1" };
+const FAULTS = [];
+function faults(shape, rows, defaults = {}) {
+  for (const [title, mutate, expected, options = {}] of rows) {
+    FAULTS.push({ title, mutations: shape(mutate), expected: [expected].flat(), env: {}, ...defaults, ...options });
+  }
+}
+
+/** The rows of a run in one: each proxy runs every row's change in turn; the first row with an answer of its own gives it. */
+function together(rows) {
+  const all = (name) => rows.map((row) => row.mutations[name]).filter(Boolean);
+  const both = (name) => {
+    const list = all(name);
+    return list.length ? async (reply, request) => { for (const change of list) await change(reply, request); } : undefined;
+  };
+  const answers = all("answer");
+  return {
+    ...(both("api") && { api: both("api") }),
+    ...(both("view") && { view: both("view") }),
+    ...(answers.length && { answer: (request, body) => answers.map((answer) => answer(request, body)).find(Boolean) }),
+    shrink: rows.some((row) => row.mutations.shrink),
+  };
+}
+
+// Faults that change the same answer: the later change would hide the earlier, or the check of one would never run, so they never
+// share a run. Each list is the titles of rows that clash.
+const SAME_ANSWER = [
+  ["a React shell that sends a visitor elsewhere", "a React shell that shows without a session", "a React shell that is no route"],
+  ["a thread read that answers without a session", "a thread read that says more than one error"],
+  ["a folder list that answers without a session", "a folder list that carries more than the fixed error"],
+  ["a screenshot address that answers for a page with none", "a screenshot address that answers after a take-down"],
+  // A picture's type is changed by the first, and counted by the second.
+  ["a picture served as another type", "an image of another type", "a small JPEG that comes back with its GPS values, when nothing made the photo small"],
+  // Without the photo's answer, no small photo is served.
+  ["a 5xx to the photo's add, when the shrinking is expected", "a small JPEG that comes back with its GPS values, after a photo made small"],
+  // The cookie is only judged when the address was.
+  [
+    "a sign-in for another client id", "a sign-in with another scope", "a sign-in without the email scope", "a sign-in with an extra scope",
+    "a sign-in with another callback", "a sign-in that sets a session", "a sign-in whose state cookie is weaker",
+  ],
+  [
+    "a Google sign-in for a client id that is not Google's shape", "a Google sign-in for another Google client id", "a Google sign-in with another scope",
+    "a Google sign-in with another callback", "a Google sign-in that goes elsewhere", "a Google sign-in without a nonce", "a Google sign-in whose state cookie is weaker",
+  ],
+];
+const clash = (a, b) => SAME_ANSWER.some((titles) => titles.includes(a.title) && titles.includes(b.title));
+
+/** Rows that can share a run: the same Worker and settings, and no FAIL line two of them are named by. */
+function groupFaults(rows) {
+  const groups = [];
+  const same = (a, b) => String(a) === String(b);
+  for (const row of rows) {
+    const key = JSON.stringify([Boolean(row.mutations.shrink), row.env]);
+    const group = row.alone
+      ? undefined
+      : groups.find((g) => g.key === key && !g.alone && !g.rows.some((other) => clash(other, row) || other.expected.some((line) => row.expected.some((mine) => same(line, mine)))));
+    if (group) group.rows.push(row);
+    else groups.push({ key, alone: Boolean(row.alone), rows: [row] });
+  }
+  return groups;
+}
+
+const matches = (expected, line) => (expected instanceof RegExp ? expected.test(line) : line.includes(expected));
+
+/** The FAIL lines and the expected ones pair off exactly, each line to one. Returns what is left over on either side. */
+function pairOff(lines, expected) {
+  const taken = new Array(lines.length).fill(-1);
+  const place = (e, seen) => {
+    for (let l = 0; l < lines.length; l++) {
+      if (!matches(expected[e].line, lines[l]) || seen.has(l)) continue;
+      seen.add(l);
+      if (taken[l] < 0 || place(taken[l], seen)) return (taken[l] = e), true;
+    }
+    return false;
+  };
+  const unmet = expected.filter((_, e) => !place(e, new Set()));
+  return { unmet, extra: lines.filter((_, l) => taken[l] < 0) };
+}
+
+async function runGroup(group) {
+  const [first] = group.rows;
+  const { code, output } = await smokeAgainst(together(group.rows), { ...first.env, ...(group.alone ? {} : { SMOKE_CARRY_ON: "1" }) });
+  const lines = output.split("\n").filter((line) => line.startsWith("smoke: FAIL: "));
+  const { unmet, extra } = pairOff(lines, group.rows.flatMap((row) => row.expected.map((line) => ({ title: row.title, line }))));
+  // The titles tell which fault was not caught, and the lines which check made too many.
+  const problems = [
+    ...unmet.map((e) => `NOT CAUGHT (${e.title}): ${e.line}`),
+    ...extra.map((line) => `UNEXPECTED: ${line}`),
+    ...(group.alone && lines.length !== 1 ? [`the script did not stop at its first failure: ${lines.length} FAIL lines`] : []),
+    ...(output.includes("smoke: PASS") ? ["it passed"] : []),
+    ...(code === 1 ? [] : [`exit code ${code}, want 1`]),
+    ...(group.alone || output.includes(`smoke: carry-on: ${lines.length} checks failed`) ? [] : ["no count of failed checks at the end"]),
+    ...NO_SECRETS.filter((secret) => secret.test(output)).map((secret) => `the output holds ${secret.source.slice(0, 12)}...`),
+  ];
+  if (problems.length) throw new Error(`${problems.join("\n")}\n--- end of the output:\n${output.split("\n").slice(-6).join("\n")}`);
+}
+
 // One passing run, and one wrong answer per kind of check. The proof that smoke
 // works is its run after each deploy; these keep it from passing when it must not.
 describe("scripts/smoke", () => {
@@ -248,38 +363,38 @@ describe("scripts/smoke", () => {
   });
 
   const authorized = (q) => Boolean(q.headers.authorization);
-  it.concurrent.each([
-    ["a publish error", (r, q) => q.url === "/v1/artifacts" && authorized(q) && (r.status = 500), "HTTP publish: status 500"],
+  faults(asApi, [
+    ["a publish error", (r, q) => q.url === "/v1/artifacts" && authorized(q) && (r.status = 500), "HTTP publish: status 500", { alone: true }],
     ["publishing without a key", (r, q) => !authorized(q) && q.method === "POST" && q.url === "/v1/artifacts" && Object.assign(r, { status: 201 }), "without a key: status 201"],
     ["a whoami that names another label", (r, q) => q.url === "/v1/whoami" && (r.body = r.body.replace('"e2e"', '"agent:other"')), "HTTP whoami: label e2e: unexpected response body"],
-    ["a list without the page", (r, q) => q.url.startsWith("/v1/artifacts?") && (r.body = '{"artifacts":[],"next":null}'), "HTTP list: finds the page, only e2e's, no link: unexpected response body"],
+    ["a list without the page", (r, q) => q.url.startsWith("/v1/artifacts?") && (r.body = '{"artifacts":[],"next":null}'), ["HTTP list: finds the page, only e2e's, no link: unexpected response body", "HTTP search: finds the page by its title, any letter case, and only pages that match: unexpected response body", "HTTP list all pages: refused to e2e as an unknown route, no page in the answer: unexpected response body"]],
     ["a search that does not find the page", (r, q) => q.url.includes("query=%5BE2E%5D") && (r.body = '{"artifacts":[],"next":null}'), "HTTP search: finds the page by its title, any letter case, and only pages that match: unexpected response body"],
     ["a search for nothing that finds a page", (r, q) => q.url.includes("query=no-such-title") && Object.assign(r, { body: '{"artifacts":[{"artifactId":"a"}],"next":null}' }), "HTTP search for nothing: an empty list: unexpected response body"],
-    ["a list that carries a link", (r, q) => q.url.startsWith("/v1/artifacts?") && (r.body = r.body.replace('"live":true', '"live":true,"viewUrl":"https://speck.page/a/x"')), "HTTP list: finds the page, only e2e's, no link: unexpected response body"],
-    ["an e2e key that suspends an account", (r, q) => q.url.endsWith("/suspend") && Object.assign(r, { status: 200, body: '{"accountId":"a","suspended":true}' }), "HTTP suspend account: status 200"],
-    ["an e2e key that lists all pages", (r, q) => q.url === "/v1/artifacts?all=true" && Object.assign(r, { status: 200, body: '{"artifacts":[],"next":null}' }), "HTTP list all pages: status 200"],
-    ["an e2e key that makes an account", (r, q) => q.url === "/v1/accounts" && Object.assign(r, { status: 201, body: '{"accountId":"a","keyId":"b","key":"c"}' }), "HTTP make account: status 201"],
-    ["a cookie", (r) => (r.headers["set-cookie"] = "a=1"), "forbidden header"],
+    ["a list that carries a link", (r, q) => q.url.startsWith("/v1/artifacts?") && (r.body = r.body.replace('"live":true', '"live":true,"viewUrl":"https://speck.page/a/x"')), ["HTTP list: finds the page, only e2e's, no link: unexpected response body", "HTTP search: finds the page by its title, any letter case, and only pages that match: unexpected response body"]],
+    ["an e2e key that suspends an account", (r, q) => q.url.endsWith("/suspend") && Object.assign(r, { status: 200, body: '{"accountId":"a","suspended":true}' }), ["HTTP suspend account: status 200", "HTTP suspend account: refused to e2e as an unknown route: unexpected response body"]],
+    ["an e2e key that lists all pages", (r, q) => q.url === "/v1/artifacts?all=true" && Object.assign(r, { status: 200, body: '{"artifacts":[],"next":null}' }), ["HTTP list all pages: status 200", "HTTP list all pages: refused to e2e as an unknown route, no page in the answer: unexpected response body"]],
+    ["an e2e key that makes an account", (r, q) => q.url === "/v1/accounts" && Object.assign(r, { status: 201, body: '{"accountId":"a","keyId":"b","key":"c"}' }), ["HTTP make account: status 201", "HTTP make account: refused to e2e as an unknown route, no key in the answer: unexpected response body"]],
+    ["a cookie", (r) => (r.headers["set-cookie"] = "a=1"), "forbidden header", { alone: true }],
     ["a React shell that sends a visitor elsewhere", (r, q) => onApp(q) && q.url === "/next/pages" && (r.headers.location = "https://evil.example/"), "app react: shell without a session: header location is missing or differs"],
     ["a React shell that shows without a session", (r, q) => onApp(q) && q.url === "/next/pages" && Object.assign(r, { status: 200 }), "app react: shell without a session: status 200, want 303"],
     ["a React shell that is no route", (r, q) => onApp(q) && q.url === "/next/pages" && Object.assign(r, { status: 404 }), "app react: shell without a session: status 404, want 303"],
     ["a /_api session that answers without a session", (r, q) => onApp(q) && q.url === "/_api/session" && Object.assign(r, { status: 200 }), "app react: /_api/session without a session: status 200, want 401"],
     ["an Access screen that shows without a session", (r, q) => onApp(q) && q.url === "/next/access" && Object.assign(r, { status: 200 }), "app react: /next/access without a session: status 200, want 303"],
     ["an Account screen that sends a visitor elsewhere", (r, q) => onApp(q) && q.url === "/next/account" && (r.headers.location = "https://evil.example/"), "app react: /next/account without a session: header location is missing or differs"],
-    ["a /_api/keys that answers without a session", (r, q) => onApp(q) && q.url === "/_api/keys" && Object.assign(r, { status: 200, body: '{"keys":[]}' }), "app react: /_api/keys without a session: status 200, want 401"],
+    ["a /_api/keys that answers without a session", (r, q) => onApp(q) && q.url === "/_api/keys" && Object.assign(r, { status: 200, body: '{"keys":[]}' }), ["app react: /_api/keys without a session: status 200, want 401", "app react: /_api/keys without a session: one fixed error and nothing else: unexpected response body"]],
     ["a /_api/account that lists without a session", (r, q) => onApp(q) && q.url === "/_api/account" && Object.assign(r, { status: 401, body: '{"error":{"code":"unauthorized"},"ways":[]}' }), "app react: /_api/account without a session: one fixed error and nothing else"],
     ["a /_api/keys/revoke from another site that is accepted", (r, q) => onApp(q) && q.url === "/_api/keys/revoke" && q.headers.origin?.includes("elsewhere") && Object.assign(r, { status: 200 }), "app react: /_api/keys/revoke from elsewhere: status 200, want 403"],
     ["a /_api/agents/revoke that revokes with no session", (r, q) => onApp(q) && q.url === "/_api/agents/revoke" && !q.headers.origin?.includes("elsewhere") && Object.assign(r, { status: 200 }), "app react: /_api/agents/revoke without a session: status 200, want 401"],
-    ["a /_api answer with a looser policy", (r, q) => onApp(q) && q.url === "/_api/pages" && (r.headers["content-security-policy"] = "default-src *"), "app react: /_api/pages without a session: header content-security-policy is missing or differs"],
-    ["a /_api answer that sets a cookie", (r, q) => onApp(q) && q.url === "/_api/pages" && (r.headers["set-cookie"] = "__Host-session=x; Path=/"), "app react: /_api/pages without a session: sets a cookie"],
-    ["a /_api answer with a CORS header", (r, q) => onApp(q) && q.url === "/_api/session" && (r.headers["access-control-allow-origin"] = "*"), "app react: /_api/session without a session: response carries a forbidden header"],
+    ["a /_api answer with a looser policy", (r, q) => onApp(q) && q.url === "/_api/pages" && (r.headers["content-security-policy"] = "default-src *"), ["app react: /_api/pages without a session: header content-security-policy is missing or differs", "app react: a key is no session: header content-security-policy is missing or differs"]],
+    ["a /_api answer that sets a cookie", (r, q) => onApp(q) && q.url === "/_api/pages" && (r.headers["set-cookie"] = "__Host-session=x; Path=/"), ["app react: /_api/pages without a session: sets a cookie", "app react: a key is no session: sets a cookie"]],
+    ["a /_api answer with a CORS header", (r, q) => onApp(q) && q.url === "/_api/session" && (r.headers["access-control-allow-origin"] = "*"), ["app react: /_api/session without a session: response carries a forbidden header", "app react: /_api/session without a session: carries a CORS header"]],
     ["a /_api take-down from another site that is accepted", (r, q) => onApp(q) && q.url === "/_api/pages/take-down" && q.headers.origin?.includes("elsewhere") && Object.assign(r, { status: 200 }), "app react: take-down from elsewhere: status 200, want 403"],
     ["a /_api route that takes a key", (r, q) => onApp(q) && q.url === "/_api/pages" && q.headers.authorization && Object.assign(r, { status: 200 }), "app react: a key is no session: status 200, want 403"],
-    ["a picture that answers without a session", (r, q) => onApp(q) && q.url.startsWith("/_api/pages/") && q.url.includes("/picture?") && !q.url.includes("0000-7000") && !q.headers.authorization && Object.assign(r, { status: 200, body: "JPEG" }), "app react: picture without a session: status 200, want 404"],
+    ["a picture that answers without a session", (r, q) => onApp(q) && q.url.startsWith("/_api/pages/") && q.url.includes("/picture?") && !q.url.includes("0000-7000") && !q.headers.authorization && Object.assign(r, { status: 200, body: "JPEG" }), ["app react: picture without a session: status 200, want 404", "app react: picture without a session: not the unknown-route page", "app react: picture without a session: not the unknown route's bytes"]],
     ["a picture that is not the unknown route's answer", (r, q) => onApp(q) && q.url.startsWith("/_api/pages/") && q.url.includes("/picture?") && !q.url.includes("0000-7000") && !q.headers.authorization && (r.body = r.body + " "), "app react: picture without a session: not the unknown route's bytes"],
-    ["a frame address that answers without a session", (r, q) => onApp(q) && q.url.startsWith("/_frame/pages/") && Object.assign(r, { status: 200, body: "<p>a page</p>" }), "app react: the frame address without a session: status 200, want 404"],
+    ["a frame address that answers without a session", (r, q) => onApp(q) && q.url.startsWith("/_frame/pages/") && Object.assign(r, { status: 200, body: "<p>a page</p>" }), ["app react: the frame address without a session: status 200, want 404", "app react: the frame address without a session: not the unknown-route page", "app react: the frame address without a session: not the unknown route's bytes"]],
     ["a frame address that is not the unknown route's answer", (r, q) => onApp(q) && q.url.startsWith("/_frame/pages/") && (r.body = r.body + " "), "app react: the frame address without a session: not the unknown route's bytes"],
-    ["a thread read that answers without a session", (r, q) => onApp(q) && q.url.endsWith("/comments") && q.url.startsWith("/_api/pages/") && Object.assign(r, { status: 200, body: '{"threads":[]}' }), "app react: thread read without a session: status 200, want 401"],
+    ["a thread read that answers without a session", (r, q) => onApp(q) && q.url.endsWith("/comments") && q.url.startsWith("/_api/pages/") && Object.assign(r, { status: 200, body: '{"threads":[]}' }), ["app react: thread read without a session: status 200, want 401", "app react: thread read without a session: one fixed error and nothing else: unexpected response body", "app react: note write from elsewhere: status 200, want 403", "app react: note write without a session: status 200, want 401"]],
     ["a thread read that says more than one error", (r, q) => onApp(q) && q.url.endsWith("/comments") && q.url.startsWith("/_api/pages/") && (r.body = '{"error":{"code":"unauthorized"},"threads":[]}'), "app react: thread read without a session: one fixed error and nothing else"],
     ["a note write from another site that is accepted", (r, q) => onApp(q) && q.url === "/_api/pages/comments" && q.headers.origin?.includes("elsewhere") && Object.assign(r, { status: 200 }), "app react: note write from elsewhere: status 200, want 403"],
     ["a note write that is accepted with no session", (r, q) => onApp(q) && q.url === "/_api/pages/comments" && !q.headers.origin?.includes("elsewhere") && Object.assign(r, { status: 200 }), "app react: note write without a session: status 200, want 401"],
@@ -299,7 +414,7 @@ describe("scripts/smoke", () => {
     ["an app /pages that shows without a session", (r, q) => onApp(q) && q.url === "/pages" && Object.assign(r, { status: 200 }), "app pages without a session: status 200"],
     ["an app /pages that redirects elsewhere", (r, q) => onApp(q) && q.url === "/pages" && (r.headers.location = "https://evil.example/"), "app pages without a session: header location is missing or differs"],
     ["an app /keys that shows without a session", (r, q) => onApp(q) && q.url === "/keys" && q.method === "GET" && Object.assign(r, { status: 200 }), "app keys without a session: status 200"],
-    ["an app key made without a session", (r, q) => onApp(q) && q.url === "/keys" && q.method === "POST" && Object.assign(r, { status: 200, body: "<pre>key</pre>" }), "app make a key without a session: status 200"],
+    ["an app key made without a session", (r, q) => onApp(q) && q.url === "/keys" && q.method === "POST" && Object.assign(r, { status: 200, body: "<pre>key</pre>" }), ["app make a key without a session: status 200", "app make a key without a session: not refused"]],
     ["an app /access that shows without a session", (r, q) => onApp(q) && q.url === "/access" && Object.assign(r, { status: 200 }), "app access without a session: status 200"],
     ["an app /keys that does not lead home", (r, q) => onApp(q) && q.url === "/keys" && q.method === "GET" && (r.headers.location = "/access"), "app keys without a session: header location is missing or differs"],
     ["an app home page without the icon", (r, q) => onApp(q) && q.url === "/" && (r.body = r.body.replace('<link rel="icon" href="/favicon.svg" type="image/svg+xml">', "")), "app home: no icon link"],
@@ -310,20 +425,20 @@ describe("scripts/smoke", () => {
     ["an icon with a CORS header", (r, q) => onApp(q) && q.url === "/favicon.ico" && (r.headers["access-control-allow-origin"] = "*"), "app icon: /favicon.ico: carries a CORS header"],
     ["an SVG icon that runs a script", (r, q) => onApp(q) && q.url === "/favicon.svg" && q.method === "GET" && (r.body = r.body.replace("</svg>", "<script>1</script></svg>")), "app icon: the SVG carries a script, an event or a link outside itself"],
     ["an .ico that is not an icon", (r, q) => onApp(q) && q.url === "/favicon.ico" && (r.body = "<html>"), "app icon: /favicon.ico is not an icon file"],
-    ["a folder list that answers without a session", (r, q) => onApp(q) && q.url === "/_api/folders" && !q.headers.authorization && Object.assign(r, { status: 200, body: '{"folders":[]}' }), "app react: /_api/folders without a session: status 200, want 401"],
+    ["a folder list that answers without a session", (r, q) => onApp(q) && q.url === "/_api/folders" && !q.headers.authorization && Object.assign(r, { status: 200, body: '{"folders":[]}' }), ["app react: /_api/folders without a session: status 200, want 401", "app react: /_api/folders without a session: one fixed error and nothing else: unexpected response body"]],
     ["a folder list that carries more than the fixed error", (r, q) => onApp(q) && q.url === "/_api/folders" && !q.headers.authorization && Object.assign(r, { body: '{"error":{"code":"unauthorized"},"folders":[]}' }), "app react: /_api/folders without a session: one fixed error and nothing else"],
     ["a folder make from another site that is accepted", (r, q) => onApp(q) && q.url === "/_api/folders/make" && q.headers.origin?.includes("elsewhere") && Object.assign(r, { status: 200 }), "app react: /_api/folders/make from elsewhere: status 200, want 403"],
     ["a folder move that moves with no session", (r, q) => onApp(q) && q.url === "/_api/folders/move" && !q.headers.origin?.includes("elsewhere") && Object.assign(r, { status: 200 }), "app react: /_api/folders/move without a session: status 200, want 401"],
-    ["a folder delete that sets a cookie", (r, q) => onApp(q) && q.url === "/_api/folders/delete" && (r.headers["set-cookie"] = "__Host-session=x; Path=/"), "app react: /_api/folders/delete without a session: sets a cookie"],
+    ["a folder delete that sets a cookie", (r, q) => onApp(q) && q.url === "/_api/folders/delete" && (r.headers["set-cookie"] = "__Host-session=x; Path=/"), ["app react: /_api/folders/delete without a session: sets a cookie", "app react: /_api/folders/delete from elsewhere: sets a cookie"]],
     ["a pin that pins with no session", (r, q) => onApp(q) && q.url === "/_api/pages/pin" && !q.headers.origin?.includes("elsewhere") && !q.headers.authorization && Object.assign(r, { status: 200 }), "app react: /_api/pages/pin without a session: status 200, want 401"],
     ["a pin from another site that is accepted", (r, q) => onApp(q) && q.url === "/_api/pages/pin" && q.headers.origin?.includes("elsewhere") && Object.assign(r, { status: 200 }), "app react: /_api/pages/pin from elsewhere: status 200, want 403"],
     ["a pin that takes a key", (r, q) => onApp(q) && q.url === "/_api/pages/pin" && q.headers.authorization && Object.assign(r, { status: 200 }), "app react: a key is no pin session: status 200, want 403"],
     ["a folder list that takes a key", (r, q) => onApp(q) && q.url === "/_api/folders" && q.headers.authorization && Object.assign(r, { status: 200 }), "app react: a key is no folder session: status 200, want 403"],
-    ["a picture route that sets one without a session", (r, q) => onApp(q) && q.url === "/_api/account/picture" && Object.assign(r, { status: 200, body: '{"ok":true}' }), "app react: /_api/account/picture without a session: status 200, want 401"],
+    ["a picture route that sets one without a session", (r, q) => onApp(q) && q.url === "/_api/account/picture" && Object.assign(r, { status: 200, body: '{"ok":true}' }), ["app react: /_api/account/picture without a session: status 200, want 401", "app react: /_api/account/picture from elsewhere: status 200, want 403"]],
     ["an app /account that shows without a session", (r, q) => onApp(q) && q.url === "/account" && Object.assign(r, { status: 200 }), "app account without a session: status 200"],
-    ["an app add-a-way that starts without a session", (r, q) => onApp(q) && q.url === "/account/add/github" && Object.assign(r, { status: 200, body: "<h1>One moment</h1>" }), "app add a way without a session: status 200"],
+    ["an app add-a-way that starts without a session", (r, q) => onApp(q) && q.url === "/account/add/github" && Object.assign(r, { status: 200, body: "<h1>One moment</h1>" }), ["app add a way without a session: status 200", "app add a way without a session: not refused"]],
     ["an app add-a-way refusal that sets a cookie", (r, q) => onApp(q) && q.url === "/account/add/github" && (r.headers["set-cookie"] = "__Host-link-bind=x; Path=/"), "app add a way without a session: sets a cookie"],
-    ["an app picture that shows without a session", (r, q) => onApp(q) && q.url.startsWith("/account/picture/") && Object.assign(r, { status: 200, headers: { ...r.headers, "content-type": "image/png" }, body: "x" }), "app picture without a session: status 200"],
+    ["an app picture that shows without a session", (r, q) => onApp(q) && q.url.startsWith("/account/picture/") && Object.assign(r, { status: 200, headers: { ...r.headers, "content-type": "image/png" }, body: "x" }), ["app picture without a session: status 200", "app picture without a session: not the answer of an unknown route"]],
     ["an app picture refusal that sets a cookie", (r, q) => onApp(q) && q.url.startsWith("/account/picture/") && (r.headers["set-cookie"] = "__Host-session=x; Path=/"), "app picture without a session: sets a cookie"],
     ["an app picture that is no unknown route", (r, q) => onApp(q) && q.url.startsWith("/account/picture/") && (r.body = "<h1>Not yours</h1>"), "app picture without a session: not the answer of an unknown route"],
     ["an app key refusal that sets a cookie", (r, q) => onApp(q) && q.url === "/keys" && q.method === "POST" && (r.headers["set-cookie"] = "__Host-session=x; Path=/"), "app make a key without a session: sets a cookie"],
@@ -341,31 +456,29 @@ describe("scripts/smoke", () => {
     ["a Google sign-in whose state cookie is weaker", (r, q) => onApp(q) && q.url === "/auth/google" && (r.headers["set-cookie"] = String(r.headers["set-cookie"]).replace("; HttpOnly", "")), "app sign-in with Google: the one cookie is not the __Host- state cookie"],
     ["a sign-in that sets a session", (r, q) => onApp(q) && q.url === "/auth/github" && (r.headers["set-cookie"] = "__Host-session=" + "a".repeat(64) + "; Path=/"), "app sign-in: the one cookie is not the __Host- state cookie"],
     ["a sign-in whose state cookie is weaker", (r, q) => onApp(q) && q.url === "/auth/github" && (r.headers["set-cookie"] = String(r.headers["set-cookie"]).replace("; HttpOnly", "")), "app sign-in: the one cookie is not the __Host- state cookie"],
-    ["a keyed lookup from a web page answered", (r, q) => q.headers.origin && (Object.assign(r, { status: 200 })), "HTTP lookup from a web page: status 200"],
-    ["links on the old workers.dev viewer", (r) => (r.body = r.body.replaceAll(ORIGIN, OLD_ORIGIN)), "HTTP publish: unexpected response body"],
-    ["a failing MCP tool", (r, q) => q.url === "/mcp" && authorized(q) && (r.body = r.body.replace('"isError":false', '"isError":true')), "MCP publish_artifact"],
+    ["a keyed lookup from a web page answered", (r, q) => q.headers.origin && (Object.assign(r, { status: 200 })), "HTTP lookup from a web page: status 200", { alone: true }],
+    ["links on the old workers.dev viewer", (r) => (r.body = r.body.replaceAll(ORIGIN, OLD_ORIGIN)), "HTTP publish: unexpected response body", { alone: true }],
+    ["a failing MCP tool", (r, q) => q.url === "/mcp" && authorized(q) && (r.body = r.body.replace('"isError":false', '"isError":true')), "MCP publish_artifact", { alone: true }],
     ["other bytes read back", (r, q) => q.url.endsWith("/versions/1") && (r.body = r.body.replaceAll("smoke http é", "smoke http e")), "HTTP read: html differs"],
-    ["a wrong look version that publish accepts", (r, q) => q.method === "POST" && q.url === "/v1/artifacts" && r.status === 400 && r.body.includes("@speck/look") && Object.assign(r, { status: 201, body: "{}" }), "look wrong version publish: status 201, want 400"],
-    ["a wrong look 0.2.0 version that publish accepts", ((seen) => (r, q) => q.method === "POST" && q.url === "/v1/artifacts" && r.status === 400 && r.body.includes("@speck/look") && ++seen === 2 && Object.assign(r, { status: 201, body: "{}" }))(0), "look 0.2.0 wrong version publish: status 201, want 400"],
-    ["a failing update", (r, q) => q.method === "POST" && q.url.endsWith("/versions") && (r.status = 500), "revise: update: status 500"],
-    ["no take-down route", (r, q) => q.url.endsWith("/take-down") && (r.status = 404), "take-down: status 404"],
+    ["a wrong look version that publish accepts", (r, q) => q.method === "POST" && q.url === "/v1/artifacts" && r.status === 400 && r.body.includes("@speck/look") && Object.assign(r, { status: 201, body: "{}" }), ["look wrong version publish: status 201, want 400", "look wrong version publish: refused, and the error gives the right address: unexpected response body", "look 0.2.0 wrong version publish: status 201, want 400", "look 0.2.0 wrong version publish: refused, and the error gives the right address: unexpected response body"]],
+    ["a wrong look 0.2.0 version that publish accepts", ((seen) => (r, q) => q.method === "POST" && q.url === "/v1/artifacts" && r.status === 400 && r.body.includes("@speck/look") && ++seen === 2 && Object.assign(r, { status: 201, body: "{}" }))(0), ["look 0.2.0 wrong version publish: status 201, want 400", "look 0.2.0 wrong version publish: refused, and the error gives the right address: unexpected response body"]],
+    ["a failing update", (r, q) => q.method === "POST" && q.url.endsWith("/versions") && (r.status = 500), ["revise: update: status 500", "revise: conflict: status 500, want 409", "revise: repeat: status 500, want 201", "image: show it in the page: status 500, want 201"]],
+    ["no take-down route", (r, q) => q.url.endsWith("/take-down") && (r.status = 404), "take-down: status 404", { alone: true }],
     ["a restricted page given a public link", (r, q) => q.method === "POST" && q.url === "/v1/artifacts" && r.status === 201 && r.body.includes('"visibility":"restricted"') && (r.body = r.body.replace(/"viewUrl":"[^"]*"/, `"viewUrl":"${ORIGIN}/a/${"a".repeat(26)}"`)), "restricted: publish: an app address, no speck.page link: unexpected response body"],
-    ["a key that may ask for a public page", (r, q) => q.method === "POST" && q.url === "/v1/artifacts" && r.status === 400 && r.body.includes("cannot make a page public") && Object.assign(r, { status: 201, body: "{}" }), "restricted: a key cannot ask for public: status 201, want 400"],
-    ["a restricted page whose address leaves no return cookie", (r, q) => onApp(q) && q.url.startsWith("/pages/") && r.status === 303 && delete r.headers["set-cookie"], "app restricted page without a session: not exactly the one sign-in return cookie"],
-    ["a failing image add", (r, q) => q.url.endsWith("/images") && (r.status = 500), "image: add: status 500"],
-    ["a failing state change", (r, q) => q.method === "POST" && q.url.endsWith("/state") && (r.status = 500), "state: create: status 500"],
+    ["a key that may ask for a public page", (r, q) => q.method === "POST" && q.url === "/v1/artifacts" && r.status === 400 && r.body.includes("cannot make a page public") && Object.assign(r, { status: 201, body: "{}" }), ["restricted: a key cannot ask for public: status 201, want 400", "restricted: a key cannot ask for public: refused in the one set of words: unexpected response body"]],
+    ["a restricted page whose address leaves no return cookie", (r, q) => onApp(q) && q.url.startsWith("/pages/") && r.status === 303 && delete r.headers["set-cookie"], ["app restricted page without a session: not exactly the one sign-in return cookie", "app restricted page without a session: not exactly the one sign-in return cookie"]],
+    ["a failing image add", (r, q) => q.url.endsWith("/images") && (r.status = 500), "image: add: status 500", { alone: true }],
+    ["a failing state change", (r, q) => q.method === "POST" && q.url.endsWith("/state") && (r.status = 500), "state: create: status 500", { alone: true }],
     ["a state change that is not refused from an old number", (r, q) => q.url.endsWith("/state") && r.status === 409 && Object.assign(r, { status: 200 }), "state: conflict: status 200"],
-    ["a change with the key that is refused", (r, q) => q.method === "POST" && q.url.endsWith("/state") && r.status === 200 && r.body.includes('"seq":5') && Object.assign(r, { status: 403 }), "state: change with the key: status 403"],
+    ["a change with the key that is refused", (r, q) => q.method === "POST" && q.url.endsWith("/state") && r.status === 200 && r.body.includes('"seq":5') && Object.assign(r, { status: 403 }), "state: change with the key: status 403, want 200"],
     ["a change with the key that is recorded as a guest's", (r, q) => q.url.endsWith("/state/read") && r.body.includes('"seq":5') && (r.body = r.body.replaceAll('"by":"e2e"', '"by":"guest"')), "state: agent reads the change: unexpected response body"],
     ["a state read that forgets a change", (r, q) => q.url.endsWith("/state/read") && r.body.includes('"changes":[{') && (r.body = r.body.replace('"seq":3', '"seq":2')), "state: read after: unexpected response body"],
-  ])("fails on an API with %s, without leaking secrets", async (_name, mutate, message) => {
-    await expectFailure({ api: mutate }, message);
-  });
+  ]);
 
   // OAuth for connectors (T-0070): what the app must answer, one wrong answer at a time.
   const atApp = (q, url, method = "GET") => onApp(q) && q.url === url && q.method === method;
   const challengeHeader = `Bearer resource_metadata="${APP_ORIGIN}/.well-known/oauth-protected-resource/mcp"`;
-  it.concurrent.each([
+  faults(asApi, [
     ["no challenge", (r, q) => atApp(q, "/mcp", "POST") && !authorized(q) && delete r.headers["www-authenticate"], "app oauth: /mcp with none: header www-authenticate is missing or differs"],
     ["another metadata address in the challenge", (r, q) => atApp(q, "/mcp", "POST") && !authorized(q) && (r.headers["www-authenticate"] = challengeHeader.replace("app.speck.page", "evil.example")), "app oauth: /mcp with none: header www-authenticate is missing or differs"],
     ["a value with colons that is let in", (r, q) => atApp(q, "/mcp", "POST") && q.headers.authorization === "Bearer x:y:z" && Object.assign(r, { status: 200 }), "app oauth: /mcp with x:y:z: status 200, want 401"],
@@ -377,60 +490,73 @@ describe("scripts/smoke", () => {
     ["a token endpoint that says more than an error", (r, q) => atApp(q, "/oauth/token", "POST") && (r.body = r.body.replace("{", '{"detail":"x",')), "oauth: token endpoint: an OAuth error and nothing else: unexpected response body"],
     ["a token endpoint that issues", (r, q) => atApp(q, "/oauth/token", "POST") && Object.assign(r, { status: 200 }), "app oauth: token endpoint: status 200, want an OAuth error"],
     ["a cookie on the metadata", (r, q) => atApp(q, "/.well-known/oauth-authorization-server") && (r.headers["set-cookie"] = "a=1"), "app oauth: server metadata: response carries a forbidden header"],
-    ["an authorize that redirects to the client", (r, q) => onApp(q) && q.url.startsWith("/authorize?") && Object.assign(r, { status: 302, headers: { ...r.headers, location: "https://smoke.invalid/cb?error=access_denied" } }), "app oauth: authorize with an unknown client: status 302, want 400"],
+    ["an authorize that redirects to the client", (r, q) => onApp(q) && q.url.startsWith("/authorize?") && Object.assign(r, { status: 302, headers: { ...r.headers, location: "https://smoke.invalid/cb?error=access_denied" } }), ["app oauth: authorize with an unknown client: status 302, want 400", "app oauth: authorize with an unknown client: has a Location header"]],
     ["an authorize that sets a cookie", (r, q) => onApp(q) && q.url.startsWith("/authorize?") && (r.headers["set-cookie"] = "__Host-authorize=a; Path=/"), "app oauth: authorize with an unknown client: response carries a forbidden header"],
     ["a key that is refused at /mcp on the app", (r, q) => atApp(q, "/mcp", "POST") && authorized(q) && !q.headers.authorization.includes(":") && Object.assign(r, { status: 401 }), "app MCP publish with the key: status 401, want 200"],
     ["a metadata page that fails", (r, q) => atApp(q, "/.well-known/oauth-authorization-server") && Object.assign(r, { status: 500 }), "app oauth: server metadata: status 500, want 200"],
-  ])("fails with OAuth and %s, without leaking secrets", async (_name, mutate, message) => {
-    await expectFailure({ api: mutate }, message);
-  });
+  ]);
 
-  it.concurrent.each([
-    ["no CSP", (r) => delete r.headers["content-security-policy"], "header content-security-policy is missing or differs"],
-    ["a weaker CSP", (r) => (r.headers["content-security-policy"] = r.headers["content-security-policy"].replace("connect-src https://speck.page/s/", "connect-src *")), "header content-security-policy"],
-    ["a cookie", (r) => (r.headers["set-cookie"] = "a=1"), "viewer ready: response carries a forbidden header"],
-    ["changed bytes", (r, q) => q.method === "GET" && (r.body += " "), "body differs"],
+  faults(asView, [
+    ["no CSP", (r) => delete r.headers["content-security-policy"], "header content-security-policy is missing or differs", { alone: true }],
+    ["a weaker CSP", (r) => (r.headers["content-security-policy"] = r.headers["content-security-policy"].replace("connect-src https://speck.page/s/", "connect-src *")), "header content-security-policy", { alone: true }],
+    ["a cookie", (r) => (r.headers["set-cookie"] = "a=1"), "viewer ready: response carries a forbidden header", { alone: true }],
+    ["changed bytes", (r, q) => q.method === "GET" && (r.body += " "), "body differs", { alone: true }],
     ["an unknown link answering 200", (r, q) => unknown(q) && (r.status = 200), "view unknown link: status 200"],
-    ["a screenshot address that answers for a page with none", (r, q) => q.url.endsWith("/preview.jpg") && !q.url.includes("0".repeat(26)) && (r.status = 200), "preview: a page with no screenshot: status 200"],
+    ["a screenshot address that answers for a page with none", (r, q) => q.url.endsWith("/preview.jpg") && !q.url.includes("0".repeat(26)) && (r.status = 200), ["preview: a page with no screenshot: status 200", "take-down: view the link's screenshot address: status 200, want 404"]],
     ["a screenshot address of an unknown link that is not the unknown answer", (r, q) => q.url === `/a/${"0".repeat(26)}/preview.jpg` && (r.body = "Not found, sorry\n"), "preview: an unknown link: the answer differs from an unknown link's"],
-    ["a screenshot address that answers after a take-down", ((seen) => (r, q) => q.url.endsWith("/preview.jpg") && !q.url.includes("0".repeat(26)) && ++seen === 2 && Object.assign(r, { status: 200, headers: { ...r.headers, "content-type": "image/jpeg" }, body: "x" }))(0), "take-down: view the link's screenshot address: status 200"],
+    ["a screenshot address that answers after a take-down", ((seen) => (r, q) => q.url.endsWith("/preview.jpg") && !q.url.includes("0".repeat(26)) && ++seen === 2 && Object.assign(r, { status: 200, headers: { ...r.headers, "content-type": "image/jpeg" }, body: "x" }))(0), ["take-down: view the link's screenshot address: status 200", "take-down: view the link's screenshot address: header content-type is missing or differs", "take-down: view the link's screenshot address: the answer differs from an unknown link's"]],
     ["no favicon", (r, q) => q.url === "/favicon.svg" && (r.status = 404), "favicon: svg: status 404"],
     ["a favicon that may not be kept", (r, q) => q.url === "/favicon.svg" && (r.headers["cache-control"] = "no-store, no-transform"), "favicon: svg: header cache-control is missing or differs"],
     ["a favicon with a cookie", (r, q) => q.url === "/favicon.ico" && (r.headers["set-cookie"] = "a=1"), "favicon: ico: response carries a forbidden header"],
     ["a favicon.ico that is not an icon", (r, q) => q.url === "/favicon.ico" && (r.body = "<svg "), "favicon: ico: the body is not an icon of two images"],
     ["a favicon that is not the planet's file type", (r, q) => q.url === "/favicon.svg" && (r.body = "<html>"), "favicon: svg: the body is not an SVG"],
-    ["everyone allowed in robots.txt", (r, q) => q.url === "/robots.txt" && (r.body = r.body.replace("User-agent: *\nDisallow: /", "User-agent: *\nDisallow:")), "robots.txt: body differs from the expected rules"],
-    ["a root that redirects elsewhere", (r, q) => q.url === "/" && (r.headers.location = "https://evil.example/"), "viewer root: header location is missing or differs"],
+    ["everyone allowed in robots.txt", (r, q) => q.url === "/robots.txt" && (r.body = r.body.replace("User-agent: *\nDisallow: /", "User-agent: *\nDisallow:")), "robots.txt: body differs from the expected rules", { alone: true }],
+    ["a root that redirects elsewhere", (r, q) => q.url === "/" && (r.headers.location = "https://evil.example/"), "viewer root: header location is missing or differs", { alone: true }],
     ["a root that carries the query", (r, q) => q.url === "/?x=1" && (r.headers.location = "https://app.speck.page/?x=1"), "viewer root with a query: header location is missing or differs"],
-    ["a root that does not redirect", (r, q) => q.url === "/" && Object.assign(r, { status: 200 }), "viewer root: status 200, want 302"],
+    ["a root that does not redirect", (r, q) => q.url === "/" && Object.assign(r, { status: 200 }), "viewer root: status 200, want 302", { alone: true }],
     ["changed SDK bytes", (r, q) => q.url.startsWith("/_sdk/@ui-sdk/") && (r.body += " "), "sdk file: body differs from the vendored file"],
     ["a changed look", (r, q) => q.url === "/_sdk/@speck/look@0.1.0/look.css" && (r.body += " "), "look look.css: body differs from the repository's file"],
     ["a changed look 0.2.0", (r, q) => q.url === "/_sdk/@speck/look@0.2.0/look.css" && (r.body += " "), "look 0.2.0 look.css: body differs from the repository's file"],
     ["a look 0.2.0 served as plain text", (r, q) => q.url === "/_sdk/@speck/look@0.2.0/look.css" && (r.headers["content-type"] = "text/plain"), "look 0.2.0 look.css: Content-Type is not text/css"],
     ["a look served as plain text", (r, q) => q.url === "/_sdk/@speck/look@0.1.0/look.css" && (r.headers["content-type"] = "text/plain"), "look look.css: Content-Type is not text/css"],
-    ["a state answer a page may not read", (r, q) => q.url.startsWith("/s/") && q.method === "GET" && r.status === 200 && delete r.headers["access-control-allow-origin"], "state: guest reads: header access-control-allow-origin is missing or differs"],
-    ["a state answer that allows credentials", (r, q) => q.url.startsWith("/s/") && (r.headers["access-control-allow-credentials"] = "true"), "state: unknown link over GET: response carries a forbidden header"],
-    ["an unknown state link answering 200", (r, q) => q.url === `/s/${"0".repeat(26)}` && Object.assign(r, { status: 200 }), "state: unknown link over GET: status 200"],
-    ["a page that says visitors may change its data", (r, q) => q.url.startsWith("/s/") && q.method === "GET" && r.status === 200 && r.body.includes('"visitorsCanChange":false') && (r.body = r.body.replace('"visitorsCanChange":false', '"visitorsCanChange":true')), "state: guest reads: unexpected response body"],
-    ["a guest change that is not refused", (r, q) => q.method === "POST" && q.url.startsWith("/s/") && r.status === 403 && Object.assign(r, { status: 200, body: "{\"key\":\"guest\",\"seq\":5}" }), "state: guest change refused: status 200"],
-    ["a refusal that does not say refused", (r, q) => q.method === "POST" && q.url.startsWith("/s/") && r.status === 403 && (r.body = r.body.replace("refused", "forbidden")), "state: guest change refused: unexpected response body"],
-    ["a guest change that is kept after all", (r, q) => q.method === "GET" && q.url.startsWith("/s/") && r.status === 200 && r.body.includes('"n":0') && (r.body = r.body.replace('"n":0', '"n":1')), "state: guest reads: unexpected response body"],
-    ["a read that does not show the key's change", (r, q) => q.method === "GET" && q.url.startsWith("/s/") && r.status === 200 && r.body.includes('"seq":5') && (r.body = r.body.replaceAll('"seq":5', '"seq":4')), "state: guest reads the key's change: unexpected response body"],
-    ["a taken-down page that still shows its state", (r, q) => q.method === "GET" && q.url.startsWith("/s/") && r.status === 404 && r.body === "Not found\n" && Object.assign(r, { status: 200, headers: { ...r.headers, "content-type": "application/json" }, body: "{\"seq\":0,\"slots\":{}}" }), "state: unknown link over GET: status 200"],
-    ["a page whose policy names the planet's directory", (r, q) => q.method === "GET" && /^\/a\/(?!0{26})/.test(q.url) && (r.headers["content-security-policy"] = r.headers["content-security-policy"].replace(`${ORIGIN}/favicon.ico `, `${ORIGIN}/favicon.ico/ `)), "header content-security-policy is missing or differs"],
+    ["a state answer a page may not read", (r, q) => q.url.startsWith("/s/") && q.method === "GET" && r.status === 200 && delete r.headers["access-control-allow-origin"], ["state: guest reads: header access-control-allow-origin is missing or differs", "state: guest reads after the refusals: header access-control-allow-origin is missing or differs", "state: guest reads the key's change: header access-control-allow-origin is missing or differs", "state: after put-back: header access-control-allow-origin is missing or differs"]],
+    ["a state answer that allows credentials", (r, q) => q.url.startsWith("/s/") && (r.headers["access-control-allow-credentials"] = "true"), "state: unknown link over GET: response carries a forbidden header", { alone: true }],
+    ["an unknown state link answering 200", (r, q) => q.url === `/s/${"0".repeat(26)}` && Object.assign(r, { status: 200 }), ["state: unknown link over GET: status 200", "state: unknown link over POST: status 200, want 404"]],
+    ["a page that says visitors may change its data", (r, q) => q.url.startsWith("/s/") && q.method === "GET" && r.status === 200 && r.body.includes('"visitorsCanChange":false') && (r.body = r.body.replace('"visitorsCanChange":false', '"visitorsCanChange":true')), ["state: guest reads: unexpected response body", "state: guest reads after the refusals: unexpected response body", "state: guest reads the key's change: unexpected response body"]],
+    ["a guest change that is not refused", (r, q) => q.method === "POST" && q.url.startsWith("/s/") && r.status === 403 && Object.assign(r, { status: 200, body: "{\"key\":\"guest\",\"seq\":5}" }), ["state: guest change refused: status 200, want 403", "state: guest change refused: unexpected response body", "state: guest removal refused: status 200, want 403", "state: guest removal refused: unexpected response body"]],
+    ["a refusal that does not say refused", (r, q) => q.method === "POST" && q.url.startsWith("/s/") && r.status === 403 && (r.body = r.body.replace("refused", "forbidden")), ["state: guest change refused: unexpected response body", "state: guest removal refused: unexpected response body"]],
+    ["a guest change that is kept after all", (r, q) => q.method === "GET" && q.url.startsWith("/s/") && r.status === 200 && r.body.includes('"n":0') && (r.body = r.body.replace('"n":0', '"n":1')), ["state: guest reads: unexpected response body", "state: guest reads after the refusals: unexpected response body"]],
+    ["a read that does not show the key's change", (r, q) => q.method === "GET" && q.url.startsWith("/s/") && r.status === 200 && r.body.includes('"seq":5') && (r.body = r.body.replaceAll('"seq":5', '"seq":4')), ["state: guest reads the key's change: unexpected response body", "state: after put-back: unexpected response body"]],
+    ["a taken-down page that still shows its state", (r, q) => q.method === "GET" && q.url.startsWith("/s/") && r.status === 404 && r.body === "Not found\n" && Object.assign(r, { status: 200, headers: { ...r.headers, "content-type": "application/json" }, body: "{\"seq\":0,\"slots\":{}}" }), "state: unknown link over GET: status 200", { alone: true }],
+    ["a page whose policy names the planet's directory", (r, q) => q.method === "GET" && /^\/a\/(?!0{26})/.test(q.url) && (r.headers["content-security-policy"] = r.headers["content-security-policy"].replace(`${ORIGIN}/favicon.ico `, `${ORIGIN}/favicon.ico/ `)), "header content-security-policy is missing or differs", { alone: true }],
     ["a favicon whose policy names the planet", (r, q) => q.url === "/favicon.ico" && (r.headers["content-security-policy"] = r.headers["content-security-policy"].replace(` ${ORIGIN}/i/;`, ` ${ORIGIN}/i/ ${ORIGIN}/favicon.ico ${ORIGIN}/favicon.svg;`)), "favicon: ico: header content-security-policy is missing or differs"],
-    ["a page whose policy does not name /i/", (r, q) => q.method === "GET" && q.url.startsWith("/a/") && r.body.includes("smoke picture") && (r.headers["content-security-policy"] = r.headers["content-security-policy"].replace(` ${ORIGIN}/i/ `, " ")), "image: the page that shows it: header content-security-policy is missing or differs"],
-    ["an image of another type", (r, q) => q.method === "GET" && q.url.startsWith("/i/") && (r.headers["content-type"] = "text/html"), "image: view: header content-type is missing or differs"],
-  ])("fails on a viewer with %s, without leaking secrets", async (_name, mutate, message) => {
-    await expectFailure({ view: mutate }, message);
-  });
+    ["a page whose policy does not name /i/", (r, q) => q.method === "GET" && q.url.startsWith("/a/") && r.body.includes("smoke picture") && (r.headers["content-security-policy"] = r.headers["content-security-policy"].replace(` ${ORIGIN}/i/ `, " ")), ["image: the page that shows it: header content-security-policy is missing or differs", "image: the page that shows it: the policy does not name the /i/ source"]],
+    ["an image of another type", (r, q) => q.method === "GET" && q.url.startsWith("/i/") && (r.headers["content-type"] = "text/html"), ["image: view: header content-type is missing or differs", "image: view from the page: header content-type is missing or differs", "image: view the small photo: header content-type is missing or differs", "image: by address: view: the type is not image/png or image/jpeg"]],
+  ]);
 
-  it.concurrent.each([
+  faults(asApi, [
     ["a wait that is never woken", (r, q) => q.headers["mcp-method"] === "tasks/get" && (r.body = r.body.replace('"status":"completed"', '"status":"working"')), "wait: check, changed: unexpected response body"],
     ["a wait that offers no task", (r, q) => q.headers["mcp-name"] === "wait_for_state" && (r.body = r.body.replace('"resultType":"task"', '"resultType":"complete"')), "wait: start: unexpected response body"],
-  ])("fails on an API with %s, without leaking secrets", async (_name, mutate, message) => {
-    await expectFailure({ api: mutate }, message);
-  });
+  ]);
+
+  // Added by T-0151: the two checks that had no failing case (R-0023 §3).
+  const downWhileTakenDown = () => {
+    const down = new Set();
+    return {
+      api: (r, q) => {
+        const [, id, action] = /^\/v1\/artifacts\/([^/]+)\/(take-down|put-back)$/.exec(q.url) ?? [];
+        if (action === "take-down" && r.status === 201) down.add(id);
+        if (action === "put-back") down.delete(id);
+      },
+      // A page that is down answers by its link as one that never was; here it answers 200.
+      view: (r, q) => down.size > 0 && q.method === "GET" && /^\/a\/[0-9a-z]{26}$/.test(q.url) && r.status === 404 && (r.status = 200),
+    };
+  };
+  faults(asMutations, [
+    ["a taken-down page that is still shown by its link", downWhileTakenDown(), "take-down: view the link: status 200, want 404"],
+    // forbidden_headers' last branch: nothing the SDK's answers carry (Cross-Origin-Resource-Policy, outside /_sdk/) may come with a page.
+    ["an SDK-only header on a page's answer", { view: (r, q) => unknown(q) && (r.headers["cross-origin-resource-policy"] = "cross-origin") }, "view unknown link: response carries a forbidden header"],
+  ]);
 
   it.concurrent("names the SDK version that core and the viewer serve", async () => {
     const source = await readFile(path("../../../scripts/smoke"), "utf8");
@@ -471,6 +597,51 @@ describe("scripts/smoke waits for the versions it deployed", { timeout: 30_000 }
       "smoke: FAIL: viewer ready: no 3 responses in a row with the page policy within the 3 s stale budget",
       BUDGET,
     );
+  });
+});
+
+// SMOKE_CARRY_ON (T-0151) is for these tests: a run that goes on after a failure must never be the deploy's.
+describe("scripts/smoke: the mode that carries on after a failure", () => {
+  it.concurrent("is refused without SMOKE_LOCAL_URL, so that the deploy cannot use it, and does nothing before it refuses", async () => {
+    const dir = await mkdtemp(`${tmpdir()}/smoke-output.`);
+    // A stand-in curl, so that nothing can reach the network even if smoke is broken.
+    await writeFile(`${dir}/curl`, `#!/bin/sh\necho "$@" >>'${dir}/curl-calls'\nexit 7\n`);
+    await chmod(`${dir}/curl`, 0o755);
+    try {
+      const { code, output } = await smoke({ api: "", view: "" }, { SMOKE_CARRY_ON: "1", PATH: `${dir}:${process.env.PATH}` });
+      expect(output.trim()).toBe("smoke: FAIL: SMOKE_CARRY_ON is for tests, and needs SMOKE_LOCAL_URL");
+      expect(code).toBe(1);
+      await expect(readFile(`${dir}/curl-calls`)).rejects.toThrow("ENOENT");
+    } finally {
+      await rm(dir, { recursive: true });
+    }
+  });
+
+  // A failure inside $(...) is read by the caller from the exit code: it must end the script, with its FAIL line shown and not
+  // kept in a variable. link_path is called so, and a link on another viewer is what it refuses.
+  it.concurrent("ends the script at a failure inside $(...), and shows its FAIL line", async () => {
+    const { code, output } = await smokeAgainst({ api: (r) => (r.body = r.body.replaceAll(ORIGIN, OLD_ORIGIN)) }, { SMOKE_CARRY_ON: "1" });
+    const lines = output.split("\n").filter((line) => line.includes("FAIL"));
+    expect(lines.at(-1)).toBe("smoke: FAIL: view HTTP publish: the view URL is not on the deployed viewer");
+    expect(output.trimEnd().split("\n").at(-1)).toBe(lines.at(-1));
+    expect(output).not.toContain("carry-on:");
+    expect(code).toBe(1);
+  });
+
+  // A gate waits out a budget: carried on, it would wait forever on a version that never comes.
+  it.concurrent("ends the script at a gate that is never opened", async () => {
+    const { code, output } = await smoke(workers.urls, { SMOKE_CARRY_ON: "1", SMOKE_LOCAL_VERSION: OTHER_VERSION, SMOKE_LOCAL_STALE_SECONDS: "3" });
+    expect(output.split("\n").filter((line) => line.includes("FAIL"))).toEqual([
+      "smoke: FAIL: API version: no 3 responses in a row from the deployed version within the 3 s stale budget",
+    ]);
+    expect(code).toBe(1);
+  });
+
+  it.concurrent("passes a run where nothing fails, and says nothing of the mode", async () => {
+    const { code, output } = await smoke(workers.urls, { SMOKE_CARRY_ON: "1" });
+    expect(output).toContain("smoke: PASS");
+    expect(output).not.toContain("carry-on");
+    expect(code).toBe(0);
   });
 });
 
@@ -609,11 +780,9 @@ describe("scripts/smoke: a photo made small", () => {
     expect(code).toBe(0);
   });
 
-  it.concurrent("fails instead, when asked to expect it (a run after shrinking is turned on) and nothing made the photo small", async () => {
-    const { code, output } = await smokeAgainst({}, { SMOKE_EXPECT_IMAGE_SHRINK: "1" });
-    expect(output).toContain("smoke: FAIL: image: made small: the photo was refused as too large");
-    expect(code).toBe(1);
-  });
+  faults(asMutations, [
+    ["no photo made small, when it is expected (a run after shrinking is turned on)", {}, "image: made small: the photo was refused as too large", { env: EXPECT_SHRINK }],
+  ]);
 
   // The photo's add answers 5xx (a CPU limit on the Free plan, say): reported, not judged, unless the shrinking is expected.
   const serverError = () => ({ api: ((seen) => (r, q) => q.url.endsWith("/images") && q.method === "POST" && ++seen === 2 && Object.assign(r, { status: 503, body: "{}" }))(0) });
@@ -625,11 +794,9 @@ describe("scripts/smoke: a photo made small", () => {
     expect(output).toContain("smoke: PASS");
     expect(code).toBe(0);
   });
-  it.concurrent("fails on that 5xx when asked to expect the shrinking", async () => {
-    const { code, output } = await smokeAgainst({ shrink: true, ...serverError() }, { SMOKE_EXPECT_IMAGE_SHRINK: "1" });
-    expect(output).toContain("smoke: FAIL: image: made small: adding the photo: status 503");
-    expect(code).toBe(1);
-  });
+  faults(asMutations, [
+    ["a 5xx to the photo's add, when the shrinking is expected", { shrink: true, ...serverError() }, "image: made small: adding the photo: status 503", { env: EXPECT_SHRINK }],
+  ]);
 
   // The small JPEG with GPS: the served bytes are changed to still hold it, as a picture stored as sent would (T-0139).
   // `nth` is which JPEG the viewer serves is the small one: the second after a photo made small, the first when none was.
@@ -642,13 +809,10 @@ describe("scripts/smoke: a photo made small", () => {
     expect(output).toMatch(/smoke: ok: image: small photo: \d+ bytes served, no GPS/);
     expect(code).toBe(0);
   });
-  it.concurrent("fails when a small JPEG comes back with its GPS values, whether or not Images answered", async () => {
-    for (const [mutations, env] of [[{ shrink: true, ...keepsGps(2) }, { SMOKE_EXPECT_IMAGE_SHRINK: "1" }], [{ ...keepsGps(1) }, {}]]) {
-      const { code, output } = await smokeAgainst(mutations, env);
-      expect(output).toContain("smoke: FAIL: image: small photo: FAILURE: the picture served still holds the GPS values");
-      expect(code).toBe(1);
-    }
-  });
+  faults(asMutations, [
+    ["a small JPEG that comes back with its GPS values, after a photo made small", { shrink: true, ...keepsGps(2) }, "image: small photo: FAILURE: the picture served still holds the GPS values", { env: EXPECT_SHRINK }],
+    ["a small JPEG that comes back with its GPS values, when nothing made the photo small", { ...keepsGps(1) }, "image: small photo: FAILURE: the picture served still holds the GPS values"],
+  ]);
 
   // The Worker is real; one answer is changed, as a broken shrinker or viewer would give it. The viewer's picture
   // answers are those of /i/, the one for the photo is the last (the step before it served the small fake PNGs).
@@ -659,21 +823,16 @@ describe("scripts/smoke: a photo made small", () => {
     const at = fixture.indexOf(Buffer.from("Exif")) - 4;
     return fixture.subarray(at, at + 2 + fixture.readUInt16BE(at + 2));
   };
-  it.concurrent.each([
-    ["the photo as added, which is large", { view: lastPicture(async (r) => (r.body = (await readFile(FIXTURE)).toString("latin1"))) }, /smoke: FAIL: image: made small: the picture served is 4000 x 3000 pixels, over 1,600 a side/],
-    ["a picture over 500,000 bytes", { view: lastPicture((r) => (r.body += "\0".repeat(500_001))) }, /smoke: FAIL: image: made small: the picture served is \d+ bytes, over 500,000/],
-    ["a picture served as a PNG", { view: (r, q) => q.url.startsWith("/i/") && r.headers["content-type"] === "image/jpeg" && (r.headers["content-type"] = "image/png") }, /smoke: FAIL: image: view the photo: header content-type is missing or differs/],
+  faults(asPhoto, [
+    ["the photo as added, which is large", { view: lastPicture(async (r) => (r.body = (await readFile(FIXTURE)).toString("latin1"))) }, ["image: made small: the picture served is 4000 x 3000 pixels, over 1,600 a side", "image: made small: the picture served still holds GPS data", "image: small photo: FAILURE: the picture served still holds the GPS values (the strip did not run)"]],
+    ["a picture over 500,000 bytes", { view: lastPicture((r) => (r.body += "\0".repeat(500_001))) }, /image: made small: the picture served is \d+ bytes, over 500,000/],
+    ["a picture served as a PNG", { view: (r, q) => q.url.startsWith("/i/") && r.headers["content-type"] === "image/jpeg" && (r.headers["content-type"] = "image/png") }, ["image: view the photo: header content-type is missing or differs", "image: view the small photo: header content-type is missing or differs"]],
     ["a small picture that still holds the GPS data", { view: lastPicture(async (r) => {
       const served = Buffer.from(r.body, "latin1");
       r.body = Buffer.concat([served.subarray(0, 2), await fixtureExif(), served.subarray(2)]).toString("latin1");
-    }) }, /smoke: FAIL: image: made small: the picture served still holds GPS data/],
-    ["an answer to the photo that is neither a picture's address nor the refusal", { api: ((seen) => (r, q) => q.url.endsWith("/images") && q.method === "POST" && ++seen === 2 && Object.assign(r, { status: 200 }))(0) }, /smoke: FAIL: image: add a photo: status 200, want 201/],
-  ])("fails on %s", async (_name, changes, expected) => {
-    const { code, output } = await smokeAgainst({ shrink: true, ...changes });
-    expect(output).toMatch(expected);
-    expect(output).not.toContain("smoke: PASS");
-    expect(code).toBe(1);
-  });
+    }) }, ["image: made small: the picture served still holds GPS data", "image: small photo: FAILURE: the picture served still holds the GPS values (the strip did not run)"]],
+    ["an answer to the photo that is neither a picture's address nor the refusal", { api: ((seen) => (r, q) => q.url.endsWith("/images") && q.method === "POST" && ++seen === 2 && Object.assign(r, { status: 200 }))(0) }, "image: add a photo: status 200, want 201"],
+  ]);
 });
 
 // Pictures by address (T-0088): the step against the real Worker with a stand-in far host, and against
@@ -701,27 +860,23 @@ describe("scripts/smoke: a picture by its address", () => {
     expect(code).toBe(0);
   });
 
-  it.concurrent("fails when an IP-number address is not refused", async () => {
-    const { code, output } = await smokeAgainst({
-      answer: (_request, body) => (body.includes("127.0.0.1") ? { status: 201, headers: { "content-type": "application/json" }, body: '{"imageUrl":"x"}' } : undefined),
-    });
-    expect(output).toContain("smoke: FAIL: image: by address: refused: status 201, want 400");
-    expect(code).toBe(1);
-  });
-
-  it.concurrent("fails when the refusal is not the refusal of an address", async () => {
-    const { code, output } = await smokeAgainst({
-      answer: (_request, body) => (body.includes("169.254.169.254") ? { status: 400, headers: { "content-type": "application/json" }, body: '{"error":{"code":"invalid_request","message":"could not be fetched"}}' } : undefined),
-    });
-    expect(output).toContain("smoke: FAIL: image: by address: refused: not the refusal of an address that may not be fetched");
-    expect(code).toBe(1);
-  });
-
-  it.concurrent("fails when the picture is served as another type", async () => {
-    const { code, output } = await smokeAgainst({ view: ((seen) => (r, q) => q.url.startsWith("/i/") && r.headers["content-type"] === "image/jpeg" && ++seen === 2 && (r.headers["content-type"] = "text/html"))(0) });
-    expect(output).toContain("smoke: FAIL: image: by address: view: the type is not image/png or image/jpeg");
-    expect(code).toBe(1);
-  });
+  faults(asMutations, [
+    [
+      "an IP-number address that is not refused",
+      { answer: (_request, body) => (body.includes("127.0.0.1") ? { status: 201, headers: { "content-type": "application/json" }, body: '{"imageUrl":"x"}' } : undefined) },
+      ["image: by address: refused: status 201, want 400", "image: by address: refused: not the refusal of an address that may not be fetched"],
+    ],
+    [
+      "a refusal that is not the refusal of an address",
+      { answer: (_request, body) => (body.includes("169.254.169.254") ? { status: 400, headers: { "content-type": "application/json" }, body: '{"error":{"code":"invalid_request","message":"could not be fetched"}}' } : undefined) },
+      "image: by address: refused: not the refusal of an address that may not be fetched",
+    ],
+    [
+      "a picture served as another type",
+      { view: ((seen) => (r, q) => q.url.startsWith("/i/") && r.headers["content-type"] === "image/jpeg" && ++seen === 2 && (r.headers["content-type"] = "text/html"))(0) },
+      "image: by address: view: the type is not image/png or image/jpeg",
+    ],
+  ]);
 });
 
 // Showing a page in the chat (T-0092): the steps against the real Workers, and against
@@ -757,7 +912,7 @@ describe("scripts/smoke: a page shown in the chat", () => {
     // The first 404 of the route is a page that never was; the second is the taken-down page.
     return (r, q) => q.url.endsWith("/preview") && r.status === 404 && ++gone === 2 && Object.assign(r, { status: 200, body: '{"artifactId":"x","title":"t","version":1,"html":"<p>x</p>","policy":"p"}' });
   };
-  it.concurrent.each([
+  faults(asMutations, [
     [
       "a preview_page that the model may call too",
       { api: (r, q) => q.url === "/mcp" && r.body.includes('"name":"preview_page"') && (r.body = r.body.replace('"visibility":["app"]', '"visibility":["model","app"]')) },
@@ -781,7 +936,7 @@ describe("scripts/smoke: a page shown in the chat", () => {
     [
       "a route that shows other html than the page's",
       { api: (r, q) => q.url.endsWith("/preview") && r.status === 200 && (r.body = r.body.replace(/"html":"[^"]*"/, '"html":"<p>other</p>"')) },
-      "chat preview: route: the same answer as the tool: unexpected response body",
+      ["chat preview: route: the same answer as the tool: unexpected response body", "chat preview: route: html differs from the published bytes", "chat preview: size: route: html differs from the published bytes"],
     ],
     [
       "a route that carries people, and so a picture, to a key",
@@ -791,16 +946,14 @@ describe("scripts/smoke: a page shown in the chat", () => {
     [
       "a taken-down page that is still shown",
       { api: secondDownAnswer() },
-      "take-down: chat preview over HTTP: status 200, want 404",
+      ["take-down: chat preview over HTTP: status 200, want 404", "take-down: chat preview over HTTP: the answer differs from an unknown page's"],
     ],
     [
       "a 1 MiB page that is cut short",
       { api: (r, q) => q.url.endsWith("/preview") && r.body.length > 1_000_000 && (r.body = r.body.replace("xxxxxxxxxx", "xxxxxxxxx")) },
       "chat preview: size: route: html differs from the published bytes",
     ],
-  ])("fails on %s", async (_name, mutations, message) => {
-    await expectFailure({ ...mutations }, message);
-  });
+  ]);
 });
 
 // Comments on a page (T-0095): the steps against the real Workers, and against answers that
@@ -835,7 +988,7 @@ describe("scripts/smoke: comments on a page", () => {
     expect(code).toBe(0);
   });
 
-  it.concurrent.each([
+  faults(asMutations, [
     [
       "a comment tool that only the model may call",
       {
@@ -845,7 +998,7 @@ describe("scripts/smoke: comments on a page", () => {
           r.body = before + '"name":"add_comment"' + after.replace('"visibility":["model","app"]', '"visibility":["model"]');
         },
       },
-      "comments: tools: list_comments, add_comment and set_comment_resolved are for the model and the interface: unexpected response body",
+      ["comments: tools: list_comments, add_comment and set_comment_resolved are for the model and the interface: unexpected response body", "profiles: save_comment: listed once, for the interface alone: unexpected response body"],
     ],
     [
       "an existing tool that an interface may call",
@@ -855,7 +1008,7 @@ describe("scripts/smoke: comments on a page", () => {
     [
       "a listing that changes the note",
       { api: (r, q) => /\/comments\?include=all$/.test(q.url) && r.status === 200 && (r.body = r.body.replace("smoke note", "smoke  note")) },
-      "comments: list: HTTP and MCP differ",
+      ["comments: list: HTTP and MCP differ", "comments: list: the note byte for byte, labelled e2e, the anchor as recorded: unexpected response body"],
     ],
     [
       "a second resolve that is a new change",
@@ -870,11 +1023,9 @@ describe("scripts/smoke: comments on a page", () => {
     [
       "a page that is down that takes a comment",
       { answer: (q, body) => q.method === "POST" && q.url.endsWith("/comments") && body.includes("while down") ? { status: 201, headers: { "content-type": "application/json" }, body: "{}" } : undefined },
-      "take-down: comment on a page that is down: status 201, want 404",
+      ["take-down: comment on a page that is down: status 201, want 404", "take-down: comment on a page that is down: refused: unexpected response body"],
     ],
-  ])("fails on %s", async (_name, mutations, message) => {
-    await expectFailure({ ...mutations }, message);
-  });
+  ]);
 });
 
 // Who wrote a comment (T-0100, R-0017): the profiles step against the real Workers, and against a listing that
@@ -906,7 +1057,7 @@ describe("scripts/smoke: profiles", () => {
     expect(code).toBe(0);
   });
 
-  it.concurrent.each([
+  faults(asMutations, [
     [
       "an author that also names who it is for",
       // Both adapters are changed alike, so that only the profiles step can notice.
@@ -926,14 +1077,20 @@ describe("scripts/smoke: profiles", () => {
     [
       "an HTTP route that saves a comment as typed",
       { answer: (q) => q.method === "POST" && q.url.endsWith("/save_comment") ? { status: 201, headers: { "content-type": "application/json" }, body: "{}" } : undefined },
-      "profiles: save_comment: no HTTP route: status 201, want 404",
+      ["profiles: save_comment: no HTTP route: status 201, want 404", "profiles: save_comment: no HTTP route: no such route: unexpected response body"],
     ],
     [
       "save_comment accepting an empty note",
       { answer: (q, body) => q.method === "POST" && q.url === "/mcp" && body.includes('"save_comment"') && body.includes('"tools/call"') ? { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, result: { isError: false, structuredContent: {} } }) } : undefined },
       "profiles: save_comment: an empty note is refused, as add_comment refuses it: unexpected response body",
     ],
-  ])("fails on %s", async (_name, mutations, message) => {
-    await expectFailure({ ...mutations }, message);
+  ]);
+});
+
+// The rows above, in as few runs as their faults allow. Written last, so that every table has filled FAULTS.
+describe("scripts/smoke: every check can fail", () => {
+  groupFaults(FAULTS).forEach((group, number) => {
+    const name = group.alone ? `fails on ${group.rows[0].title}` : `fails on ${group.rows.length} faults at once (run ${number + 1}): ${group.rows.map((row) => row.title).join("; ")}`.slice(0, 200);
+    it.concurrent(name, () => runGroup(group));
   });
 });
