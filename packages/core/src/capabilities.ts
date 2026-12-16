@@ -54,7 +54,9 @@ export type ErrorCode =
   /** A put-back refused because a take-down by the person who runs the service is in force on the page. */
   | "taken_down_by_founder"
   /** A store the capability needs did not answer (the grants of allowed agents, R-0011). Nothing was changed. */
-  | "unavailable";
+  | "unavailable"
+  /** A change made with only a page's link, on a page whose owner has not let visitors change its data (T-0148). Nothing was changed. */
+  | "refused";
 export interface CapabilityError {
   code: ErrorCode;
   message: string;
@@ -140,6 +142,8 @@ export interface PageState {
 export interface GuestState {
   seq: number;
   slots: Record<string, { value: unknown; seq: number; at: string; by: "agent" | "guest" }>;
+  /** Whether a change with only the link is accepted: the owner turned it on in the app (T-0148). A page may show itself read-only when false. */
+  visitorsCanChange: boolean;
 }
 export interface GuestStateSet {
   key: string;
@@ -931,6 +935,7 @@ export async function viewState(input: unknown, ctx: Pick<Context, "store">): Pr
     ok: true,
     value: {
       seq: read.seq,
+      visitorsCanChange: read.visitorsCanChange,
       slots: Object.fromEntries(
         read.slots.map((s) => [
           s.key,
@@ -946,8 +951,13 @@ export async function viewState(input: unknown, ctx: Pick<Context, "store">): Pr
  * authorization, and no key is involved. `body` is the request's bytes, as sent: JSON text of
  * `{key, value, baseSeq}`. A guest never creates or removes a slot, so a missing one is `not_found`,
  * and `null` is stored as the value `null`. A guest's `null` is a value like any other.
- * Order: the link's shape, the link being live, the body, then one write that checks the link again.
+ * Order: the link's shape, the link being live, the body, then one write that checks the link and the owner's setting again.
+ * Without a key a change is accepted only on a public, live page whose owner turned on "visitors can change data" in the app (T-0148);
+ * otherwise it is `refused`, and nothing is written. The setting is checked in the write's own batch.
  */
+/** The one answer to a change made with only a link, on a page whose owner has not allowed it. */
+const VISITORS_MAY_NOT_CHANGE = "this page is view only: its owner has not let visitors with the link change its data";
+
 export async function writeState(input: unknown, ctx: GuestContext): Promise<Result<GuestStateSet>> {
   const linkId = field(input, "linkId");
   const body = field(input, "body");
@@ -1002,6 +1012,8 @@ export async function writeState(input: unknown, ctx: GuestContext): Promise<Res
       return fail("too_large", `this page has reached its limit of ${MAX_GUEST_CHANGES_PER_DAY} changes by guests in a day`);
     case "gone":
       return fail("not_found", NO_SUCH_LINK);
+    case "refused":
+      return fail("refused", VISITORS_MAY_NOT_CHANGE);
   }
 }
 
@@ -2379,6 +2391,8 @@ export interface MyPage {
   pinnedAt: string | null;
   /** Public pages serve at their link; restricted ones only in the app and the chat view (R-0020). */
   visibility: "public" | "restricted";
+  /** Whether the owner let visitors with the link change the page's data (T-0148). Always false on a restricted page. */
+  visitorsCanChange: boolean;
 }
 export interface MyPages {
   pages: MyPage[];
@@ -2586,6 +2600,7 @@ function myPageOf(row: MyListedPage, viewBase: URL): MyPage {
     folderId: row.folderId,
     pinnedAt: row.pinnedAt,
     visibility: restricted ? "restricted" : "public",
+    visitorsCanChange: !restricted && row.visitorsCanChange,
   };
 }
 
@@ -2632,20 +2647,45 @@ export async function readMyPage(input: unknown, ctx: PersonContext): Promise<Re
  * Makes one of the person's own pages public or restricted (R-0020 §8.4). Only a session can make a page public: it needs the session's token and its form token, which no key,
  * tool or `/v1` call carries. The link is kept, so a page made public again is served at its old link; nothing here puts a taken-down page back.
  */
-export async function setMyPageVisibility(input: unknown, ctx: PersonContext): Promise<Result<{ artifactId: string; visibility: "public" | "restricted" }>> {
+export async function setMyPageVisibility(
+  input: unknown,
+  ctx: PersonContext,
+): Promise<Result<{ artifactId: string; visibility: "public" | "restricted"; visitorsCanChange: boolean }>> {
   const person = await personOf(input, ctx, true);
   if (!person.ok) return person;
   const artifactId = field(input, "artifactId");
   const visibility = field(input, "visibility");
+  const asked = field(input, "visitorsCanChange");
+  // T-0148: a request with no visibility changes only the setting "visitors can change data" and never who can see the page: it is written only
+  // while the page is public, in the one statement, so a stale screen cannot make a private page public. On a restricted page it changes nothing.
+  if (visibility === undefined) {
+    if (typeof asked !== "boolean") return fail("invalid_request", 'send visibility ("public" or "restricted"), or visitorsCanChange (true or false) to change only that setting');
+    if (typeof artifactId !== "string" || !ARTIFACT_ID.test(artifactId)) return noSuchArtifact();
+    const outcome = await ctx.store.setVisitorEdits({ artifactId, owner: person.value.principal.account!, house: person.value.principal.house === true, on: asked });
+    if (outcome === "none") return noSuchArtifact();
+    if (outcome === "restricted") return fail("conflict", "this page is private now, so nothing was changed. Reload the list.");
+    return { ok: true, value: { artifactId, visibility: "public", visitorsCanChange: asked } };
+  }
   if (visibility !== "public" && visibility !== "restricted") return fail("invalid_request", 'visibility must be "public" or "restricted"');
   if (typeof artifactId !== "string" || !ARTIFACT_ID.test(artifactId)) return noSuchArtifact();
+  // "visitorsCanChange" is for a public page; left out, a public page keeps what it has. A restricted page always loses it.
+  if (asked !== undefined && typeof asked !== "boolean") return fail("invalid_request", "visitorsCanChange must be true or false, or left out");
+  if (asked === true && visibility === "restricted") return fail("invalid_request", "visitorsCanChange needs a public page");
   const done = await ctx.store.setVisibility({
     artifactId,
     owner: person.value.principal.account!,
     house: person.value.principal.house === true,
     visibility: visibility === "restricted" ? "restricted" : null,
+    ...(visibility === "public" && asked !== undefined ? { visitorEdits: asked } : {}),
   });
-  return done ? { ok: true, value: { artifactId, visibility } } : noSuchArtifact();
+  if (!done) return noSuchArtifact();
+  const now = visibility === "public" && asked === true;
+  // Left out on a public page: what the page has is read back, so the answer is true to the page.
+  if (visibility === "public" && asked === undefined) {
+    const [row] = await ctx.store.listMine({ owner: person.value.principal.account!, house: person.value.principal.house === true, words: [], before: null, limit: 1, only: artifactId });
+    return { ok: true, value: { artifactId, visibility, visitorsCanChange: row?.visitorsCanChange === true } };
+  }
+  return { ok: true, value: { artifactId, visibility, visitorsCanChange: now } };
 }
 
 /**

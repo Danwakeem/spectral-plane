@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { FolderIcon, LockIcon, PinIcon } from "lucide-react";
+import { FolderIcon, LockIcon, PencilIcon, PinIcon } from "lucide-react";
 import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 import type { PageData } from "@/lib/api";
@@ -34,6 +34,17 @@ function Tile({ page, where, onPin }: { page: PageData; where: { label: string; 
             className="absolute inset-0 size-full object-cover object-top"
             onError={() => setMissing(page.version)}
           />
+        )}
+        {page.state === "published" && page.visibility === "public" && page.visitorsCanChange && (
+          <span
+            data-visitors-mark="on"
+            role="img"
+            aria-label="Visitors can change this page's data"
+            title="Visitors can change data"
+            className="absolute bottom-1 left-1 z-10 flex size-5 items-center justify-center rounded-full bg-background/80 text-primary"
+          >
+            <PencilIcon className="size-3 fill-primary/30" aria-hidden="true" />
+          </span>
         )}
         <Button
           type="button"

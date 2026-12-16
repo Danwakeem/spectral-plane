@@ -26,6 +26,8 @@ export interface Env {
   };
   /** This Worker's public origin, named in the CSP. Never taken from the request. */
   ARTIFACT_ORIGIN: string;
+  /** The management app's origin, where the bare root sends a visitor (T-0143). Configured; never taken from the request. */
+  APP_ORIGIN: string;
   /** The vendored UI SDK and its _headers (assets/). Reached only through sdkFile. */
   ASSETS: { fetch(request: Request): Promise<Response> };
 }
@@ -95,7 +97,7 @@ function picture(image: { contentType: string; bytes: Uint8Array } | null): Resp
 
 // The cap on a guest's request body, checked in the core too (R-0007 §4.2).
 const MAX_STATE_BODY = 4096;
-const STATE_STATUS: Record<string, number> = { invalid_request: 400, not_found: 404, conflict: 409, too_large: 413 };
+const STATE_STATUS: Record<string, number> = { invalid_request: 400, not_found: 404, conflict: 409, too_large: 413, refused: 403 };
 
 /** At most MAX_STATE_BODY + 1 bytes of the body: enough for the core to see that it is too long. */
 async function cappedBody(request: Request): Promise<Uint8Array> {
@@ -184,6 +186,8 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return text("Method not allowed\n", 405, { Allow: "GET, HEAD" });
   }
+  // The bare root has no page of its own: it sends a visitor to the app. Only exactly "/", to the configured origin, no query carried.
+  if (pathname === "/") return new Response(null, { status: 302, headers: { Location: env.APP_ORIGIN + "/" } });
   if (pathname === "/robots.txt") return text(ROBOTS_TXT, 200);
   const icon = favicon(pathname);
   if (icon) return icon;

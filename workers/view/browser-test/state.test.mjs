@@ -44,11 +44,16 @@ const agent = async (path, body) => {
   return { status: response.status, body: await response.json() };
 };
 
-/** A page with a slot "pick", holding "free" (made by an agent). */
-async function published() {
+/** The owner's choice "Anyone with the link can change its data" (T-0148), as the app's Make public… box stores it. The app's own screens are in visitors-react.test.mjs. */
+const allowVisitors = (artifactId, on = true) =>
+  workers.db.prepare("UPDATE artifacts SET visitor_edits = ? WHERE id = ?").bind(on ? "on" : null, artifactId).run();
+
+/** A page with a slot "pick", holding "free" (made by an agent). Visitors may change it unless `on` is false. */
+async function published(on = true) {
   const made = await agent("/v1/artifacts", { title: "state", html: PAGE });
   expect(made.status).toBe(201);
   expect((await agent(`/v1/artifacts/${made.body.artifactId}/state`, { key: "pick", value: "free", baseSeq: 0 })).status).toBe(200);
+  if (on) await allowVisitors(made.body.artifactId);
   return { artifactId: made.body.artifactId, url: view + new URL(made.body.viewUrl).pathname };
 }
 
@@ -147,12 +152,65 @@ describe("criterion 3: take-down and put-back, as the page sees them", () => {
   });
 });
 
+describe("a link gives view only unless the owner allowed visitors to change data (T-0148)", () => {
+  it("a page whose owner has not allowed it shows its state, saves nothing for a click, and is 403 refused", async () => {
+    const fresh = await published(false);
+    const { page, close } = await open(browsers[0], fresh.url, "mine");
+    expect(await page.textContent("#shown")).toBe('"free" by agent');
+    const [refused] = await Promise.all([page.waitForResponse((r) => r.request().method() === "POST"), page.click("#pick")]);
+    expect(refused.status()).toBe(403);
+    expect(await page.textContent("#shown")).toBe('"free" by agent');
+    // What the page's script is told: 403 with the code "refused".
+    const said = await page.evaluate(async () => {
+      const response = await fetch(new URL("/s/" + location.pathname.split("/").pop(), location.href), { method: "POST", body: JSON.stringify({ key: "pick", value: "x", baseSeq: 1 }) });
+      return [response.status, (await response.json()).error.code];
+    });
+    expect(said).toEqual([403, "refused"]);
+    const seen = await agent(`/v1/artifacts/${fresh.artifactId}/state/read`, {});
+    expect(seen.body.slots[0]).toMatchObject({ value: "free", by: "e2e" });
+    // The agent's own change still works, and the page sees it on its next read.
+    expect((await agent(`/v1/artifacts/${fresh.artifactId}/state`, { key: "pick", value: "agent", baseSeq: 1 })).status).toBe(200);
+    await page.reload();
+    await page.waitForFunction(() => document.title === "shown");
+    expect(await page.textContent("#shown")).toBe('"agent" by agent');
+    // The owner allows it: the same click saves.
+    await allowVisitors(fresh.artifactId);
+    await page.evaluate(() => (document.title = "clicked"));
+    await page.click("#pick");
+    await page.waitForFunction(() => document.title === "shown");
+    expect(await page.textContent("#shown")).toBe('"mine" by guest');
+    await close();
+  });
+});
+
 describe("the example in the tool descriptions", () => {
-  it("works as written: reads its slot, changes it, and is told when it was beaten", async () => {
+  async function example(on) {
     const made = await agent("/v1/artifacts", { title: "example", html: `<!doctype html>${META}<body>${STATE_PAGE_EXAMPLE}` });
     expect(made.status).toBe(201);
     const id = made.body.artifactId;
     expect((await agent(`/v1/artifacts/${id}/state`, { key: "wish", value: { text: "<b>free</b>" }, baseSeq: 0 })).status).toBe(200);
+    if (on) await allowVisitors(id);
+    return { made, id };
+  }
+
+  it("with visitors not allowed: hides its button and says View only", async () => {
+    const { made, id } = await example(false);
+    const context = await browsers[0].newContext();
+    const page = await context.newPage();
+    await page.goto(view + new URL(made.body.viewUrl).pathname);
+    await page.waitForFunction(() => document.getElementById("out").textContent !== "loading");
+    expect(await page.textContent("#out")).toBe("<b>free</b>");
+    expect(await page.textContent("#view")).toBe("View only");
+    expect(await page.locator("#take").isVisible()).toBe(false);
+    // Whatever a script posts is refused, and nothing is stored.
+    const status = await page.evaluate(async () => (await fetch(new URL("/s/" + location.pathname.split("/").pop(), location.href), { method: "POST", body: JSON.stringify({ key: "wish", value: { text: "x" }, baseSeq: 1 }) })).status);
+    expect(status).toBe(403);
+    expect((await agent(`/v1/artifacts/${id}/state/read`, {})).body.slots[0].value).toEqual({ text: "<b>free</b>" });
+    await context.close();
+  });
+
+  it("works as written: reads its slot, changes it, and is told when it was beaten", async () => {
+    const { made, id } = await example(true);
     const address = view + new URL(made.body.viewUrl).pathname;
     const context = await browsers[0].newContext();
     const page = await context.newPage();
@@ -160,6 +218,7 @@ describe("the example in the tool descriptions", () => {
     // Shown as text: the markup in the value is not markup.
     await page.waitForFunction(() => document.getElementById("out").textContent !== "loading");
     expect(await page.textContent("#out")).toBe("<b>free</b>");
+    expect(await page.textContent("#view")).toBe("");
     expect(await page.locator("#out b").count()).toBe(0);
     await page.click("#take");
     await page.waitForFunction(() => document.getElementById("out").textContent === "taken");

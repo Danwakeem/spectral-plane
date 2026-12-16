@@ -89,6 +89,7 @@ describe("migration 0002", () => {
       "0020_folders.sql",
       "0021_visibility.sql",
       "0022_page_pins.sql",
+      "0023_visitor_edits.sql",
     ]);
     // `title` (0002), the two nullable columns of 0018 (T-0110) and `preview_slot` of 0019 (T-0112): every later column is nullable and has no default.
     expect(after).toEqual([
@@ -98,6 +99,21 @@ describe("migration 0002", () => {
       { name: "own_image", notnull: 0, dflt_value: null },
       { name: "preview_slot", notnull: 0, dflt_value: null },
     ]);
+  });
+
+  // T-0148, must hold 7: the Worker before 0023 never names `artifacts.visitor_edits`. Its statements (copied from the code at e90cc1c) run on the migrated database.
+  it("leaves the Worker from before 0023 able to publish and to take a guest's change, on a column it does not know", async () => {
+    const column = await env.DB.prepare("SELECT \"notnull\", dflt_value FROM pragma_table_info('artifacts') WHERE name = 'visitor_edits'").first();
+    expect(column).toEqual({ notnull: 0, dflt_value: null });
+    const id = "01890000-0000-7000-8000-000000000009";
+    const link = "9".repeat(26);
+    await oldPublish(id, "agent:test", link);
+    const oldGuestWrite = `INSERT INTO state_changes (artifact_id, seq, key, value, created_at, created_by)
+           SELECT l.artifact_id, COALESCE((SELECT MAX(seq) FROM state_changes WHERE artifact_id = l.artifact_id), 0) + 1, ?2, ?3, ?4, 'guest'
+             FROM links l
+            WHERE l.link_hash = ?1 AND l.revoked_at IS NULL AND (SELECT pv.visibility FROM artifacts pv WHERE pv.id = l.artifact_id) IS NULL
+           RETURNING seq`;
+    expect((await env.DB.prepare(oldGuestWrite).bind(await sha256Hex(link), "k", "1", AT).first<number>("seq"))).toBe(1);
   });
 
   it("leaves the old code able to publish, find, serve and clean up", async () => {

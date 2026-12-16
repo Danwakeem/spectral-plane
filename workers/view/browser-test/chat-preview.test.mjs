@@ -117,14 +117,15 @@ async function publish(workers, title, html) {
  * shape) and hands it the tool's result. Returns the locators of what is on screen, what the host saw, and every request
  * the browser made.
  */
-async function draw(mode, workers, artifactId, { blockViewer = false } = {}) {
+async function draw(mode, workers, artifactId, { blockViewer = false, blockBase = false } = {}) {
   const { tools } = await mcp(workers, "tools/list", {});
   const appTools = tools.filter((t) => (t._meta?.ui?.visibility ?? ["model", "app"]).includes("app")).map((t) => t.name);
   const toolResult = await mcp(workers, "tools/call", { name: "show_page", arguments: { artifactId } });
   const { contents } = await mcp(workers, "resources/read", { uri: tools.find((t) => t.name === "show_page")._meta.ui.resourceUri });
   // A chat app that honours none of what the interface asked for (T-0096): it declares no domain to the sandbox, so its policy stops
   // the frame's <base> and every request to the viewer's origin, and the browser is also told to refuse any that is made.
-  const csp = blockViewer ? {} : contents[0]._meta.ui.csp;
+  // `blockBase` (T-0142) is a chat app that allows the viewer's origin for pictures but refuses the frame's <base>: the case of the Claude app.
+  const csp = blockViewer ? {} : blockBase ? { resourceDomains: contents[0]._meta.ui.csp.resourceDomains } : contents[0]._meta.ui.csp;
 
   const page = await browser.newPage();
   if (blockViewer) await page.route(`${viewOrigin}/**`, (route) => route.abort());
@@ -463,6 +464,59 @@ for (const mode of ["proxy", "direct"]) {
       expect(at("<style>")).toBeGreaterThan(at('name="referrer"'));
       expect(at("</style>")).toBeLessThan(at(html));
       expect(srcdoc.endsWith(html)).toBe(true);
+      await shown.page.close();
+    });
+  });
+}
+
+// T-0142: where the chat app refuses the frame's <base>, a page's own picture still shows.
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+async function addPicture(artifactId) {
+  const response = await api(on, `/v1/artifacts/${artifactId}/images`, { imageBase64: PNG });
+  if (response.status !== 201) throw new Error(`add image: ${response.status} ${await response.text()}`);
+  return new URL((await response.json()).imageUrl).pathname;
+}
+for (const mode of ["proxy", "direct"]) {
+  describe(`where the chat app's ${mode} shape refuses the frame's <base> but allows the viewer's pictures`, () => {
+    it("shows a picture written as /i/<imageId>, in img src, img srcset and picture source srcset, and leaves other addresses as written", async () => {
+      const { artifactId } = await publish(on, "pictures", `<!doctype html>${META}<p>one</p>`);
+      const path = await addPicture(artifactId);
+      const other = ["/i/control0000000000000000000", `/i/${path.slice(3)}x`, `/i/${path.slice(3)}/`, `${path}?x=1`, "/a/whatever", "//evil.example/i/x"];
+      const html = `<!doctype html>${META}<main id="m"><img id="plain" src="${path}" width="1" height="1" alt="">` +
+        `<img id="set" srcset="${path} 1x, /i/control0000000000000000000 2x" width="1" height="1" alt="">` +
+        `<picture><source id="src" srcset="${path}"><img id="inpic" src="/i/control0000000000000000000" alt=""></picture>` +
+        other.map((a, n) => `<img class="other" data-n="${n}" src="${a}" alt="">`).join("") +
+        `<!-- <img id="hidden" src="${path}"> --><script>var t = '<img src="${path}">';</script><textarea id="ta">&lt;img src="${path}"&gt; <img src="${path}"></textarea></main>`;
+      const stored = await publish(on, "pictures 2", html);
+      const shown = await draw(mode, on, stored.artifactId, { blockBase: true });
+      await shown.pageFrame.locator("#m").waitFor();
+      const natural = (id) => shown.pageFrame.locator(id).evaluate((img) => img.complete && img.naturalWidth > 0);
+      await shown.pageFrame.locator("#plain").evaluate((img) => img.decode());
+      expect(await natural("#plain")).toBe(true);
+      expect(await shown.pageFrame.locator("#set").evaluate((img) => img.currentSrc)).toBe(`${viewOrigin}${path}`);
+      expect(await shown.pageFrame.locator("#src").evaluate((el) => el.parentElement.querySelector("img").currentSrc)).toBe(`${viewOrigin}${path}`);
+      // The base is refused, as the test means: a relative address would have resolved against the chat app.
+      expect(await shown.pageFrame.locator("html").evaluate(() => document.baseURI)).not.toContain(viewOrigin);
+      // What is not exactly /i/<id> is exactly as written in the document that was composed; so is the page's own text.
+      const srcdoc = await shown.view.locator("#frame").getAttribute("srcdoc");
+      for (const a of other) expect(srcdoc).toContain(`src="${a}"`);
+      expect(srcdoc).toContain(`<!-- <img id="hidden" src="${path}"> -->`);
+      expect(srcdoc).toContain(`var t = '<img src="${path}">';`);
+      expect(srcdoc).toContain(`<textarea id="ta">&lt;img src="${path}"&gt; <img src="${path}"></textarea>`);
+      expect(srcdoc.replaceAll(`${viewOrigin}${path}`, path).endsWith(html)).toBe(true);
+      // Nothing was asked of any other address.
+      expect(shown.sent().filter((url) => url.includes("evil.example"))).toEqual([]);
+      await shown.page.close();
+    });
+
+    it("draws the same picture where the chat app allows the base, and nothing in the page changes for the person", async () => {
+      const { artifactId } = await publish(on, "allowed pictures", `<!doctype html>${META}<p>one</p>`);
+      const path = await addPicture(artifactId);
+      const stored = await publish(on, "allowed pictures 2", `<!doctype html>${META}<p id="m">x</p><img id="plain" src="${path}" width="1" height="1" alt="">`);
+      const shown = await draw(mode, on, stored.artifactId);
+      await shown.pageFrame.locator("#m").waitFor();
+      await shown.pageFrame.locator("#plain").evaluate((img) => img.decode());
+      expect(await shown.pageFrame.locator("#plain").evaluate((img) => img.naturalWidth)).toBe(1);
       await shown.page.close();
     });
   });

@@ -124,6 +124,8 @@ describe("a link from elsewhere", () => {
     await p.goto(`${elsewhereOrigin}/held`);
     await p.click("#go", { noWaitAfter: true });
     await see(p.locator("main.wait .sk-shell"));
+    // The markup is there as soon as the document is; its sheet (the link in its head) is applied when the page has loaded. A person never sees it without (the sheet blocks painting), a measurement does.
+    await p.waitForLoadState("load");
   }
 
   it("shows a skeleton of the app while it waits, and no heading or button at first; the link shows itself later; reduced motion stills it; dark follows the device", async () => {
