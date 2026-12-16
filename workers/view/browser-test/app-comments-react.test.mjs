@@ -469,7 +469,7 @@ describe("a hostile page in the view", () => {
     await expect.poll(() => answers.map((a) => a.status)).toEqual([404]);
     expect(answers[0].body).not.toContain("OTHER-PAGE-MARKER");
     await other.close();
-    // The same framed by the app's own origin through a plain page of the app (not the view): refused by the shell's frame-src, so nothing is asked.
+    // The shell's own page (/pages) loads with no policy violation: its frame-src allows only the app's frame addresses (the check below is on the shell, not on a framed address).
     await page.goto(`${stack.app}/pages`);
     await see(page.getByRole("heading", { name: "Pages", exact: true }));
     expect(await shellViolations()).toEqual([]);

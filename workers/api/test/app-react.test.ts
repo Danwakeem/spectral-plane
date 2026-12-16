@@ -4,6 +4,7 @@
 import { readSession, signIn } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
+import { SKELETON_CSS } from "../src/app-style";
 import { artifactStore } from "../src/store";
 import { call, env, headers, httpPublish, KEY, linkIdOf, META, migrate, publicNewPages } from "./helpers";
 
@@ -113,7 +114,8 @@ describe("the shell and the built files", () => {
     expect([...text.matchAll(/<script\b[^>]*>/g)].map((m) => m[0])).toEqual([expect.stringMatching(/^<script type="module" src="\/_app\/assets\/index-[A-Za-z0-9_-]+\.js">$/)]);
     expect(text).not.toMatch(/<script[^>]*>[^<]/);
     // The one <style> is the skeleton's sheet (T-0125), under this answer's nonce; no style attribute, no handler.
-    expect([...text.matchAll(/<style\b[^>]*>/g)].map((m) => m[0])).toEqual([`<style nonce="${nonce}">`]);
+    expect([...text.matchAll(/<style\b[^>]*>/gi)].map((m) => m[0])).toEqual([`<style nonce="${nonce}">`]);
+    expect(text).toContain(`<style nonce="${nonce}">${SKELETON_CSS}</style>`);
     expect(text).not.toMatch(/\sstyle=|\son[a-z]+=/i);
     expect(text).toContain('<div id="root"><div class="sk sk-shell sk-pages" aria-busy="true">');
     expect(text).not.toContain(a.csrf);

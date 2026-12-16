@@ -4,6 +4,7 @@
 // library's own list. One group of tests per line of the task's threat model.
 import { readSession, signIn } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { waitingPage } from "../src/app";
 import worker from "../src/index";
 import { agentGrants, authorizationServer } from "../src/oauth";
 import { artifactStore } from "../src/store";
@@ -444,10 +445,22 @@ describe("signing in with the query kept hands back to /authorize, and only ther
     expect(refreshTarget(await (await callback([authorizeCookie(encode(`page=${id}\n`))])).text())).toBe("/pages");
   });
 
+  it("an answer that sets a new session cookie is not given the old one again, though the old session is inside the renewal window (T-0123)", async () => {
+    const old = await person();
+    await baseEnv.DB.prepare("UPDATE sessions SET expires_at = ? WHERE account_id = ?").bind(new Date(Date.now() + 5 * 86_400_000).toISOString(), old.accountId).run();
+    const done = await callback([sessionCookie(old)]);
+    const sessions = done.headers.getSetCookie().filter((c) => c.startsWith("__Host-session="));
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]).not.toContain(old.token);
+  });
+
   it("with no such cookie the sign-in page hands over to /pages, and shows the skeleton of the app (T-0125)", async () => {
     const html = await (await callback([])).text();
+    // The whole page, byte for byte: the same as the page the app builds for this title and target (a stray extra link would show).
+    expect(html).toBe(await waitingPage("Signing you in", "/pages").text());
     expect(html).toContain(`<meta http-equiv="refresh" content="0;url=/pages"><title>Signing you in</title>`);
     expect(html).toContain(`<main class="wait">\n<div class="sk sk-shell sk-pages" aria-busy="true">`);
+    expect(html).not.toContain("/authorize");
     expect(html).toContain(`<p class="later"><a class="button" href="/pages">Continue</a></p>`);
     expect(html).not.toMatch(/<h1|<script/i);
   });
