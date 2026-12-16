@@ -637,6 +637,34 @@ while :; do
 done
 echo "smoke: ok: robots.txt: preview bots may fetch /a/ and /i/, others nothing"
 
+# The bare root sends a visitor to the app (T-0143). The previous viewer answers it with the plain 404, and a deploy takes a moment
+# to reach every request (T-0026), so wait for 3 redirects in a row; any answer other than the 404 or the exact redirect fails.
+# The target is written out here, not read from the Worker; a query is never carried over.
+gate_start "viewer root: no 3 redirects in a row from the deployed version"
+ready=0
+while :; do
+  gate_limit
+  view_request "viewer root" / "${limit[@]}"
+  gate_left
+  if [ "$status" = 404 ]; then
+    ready=0
+  else
+    want "viewer root" 302
+    view_headers "viewer root"
+    header_is "viewer root" "location: $app_origin/"
+    ready=$((ready + 1))
+  fi
+  [ "$ready" -lt 3 ] || break
+  gate_pause
+done
+view_request "viewer root with a query" "/?x=1"
+want "viewer root with a query" 302
+header_is "viewer root with a query" "location: $app_origin/"
+view_request "viewer root HEAD" / --head
+want "viewer root HEAD" 302
+header_is "viewer root HEAD" "location: $app_origin/"
+echo "smoke: ok: viewer root: 302 to the app, no query carried, header set"
+
 # --- the self-hosted UI SDK (R-0003 §4, Task C) ---
 sdk_file=/_sdk/@ui-sdk/web@0.1.0-beta.23/browser/web.js
 sdk_bytes=$(dirname "$0")/../workers/view/assets$sdk_file

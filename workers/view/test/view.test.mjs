@@ -110,8 +110,9 @@ describe("criterion 1: every response carries the exact header set", () => {
       ...malformed(ids.valid).map((id) => `/a/${id}`),
       "/a/",
       "/a",
-      "/",
       "/anything",
+      "/index.html",
+      "//evil.example",
       `/A/${ids.valid}`,
       "/_sdk/x.js",
       "/.well-known/x",
@@ -122,6 +123,22 @@ describe("criterion 1: every response carries the exact header set", () => {
       exactly(response.headers, TEXT);
       expect(response.body, path).toBe(method === "HEAD" ? "" : "Not found\n");
     }
+  });
+
+  // T-0143: exactly "/" sends a visitor to the app's configured origin; nothing of the request is in the target.
+  it.each(["GET", "HEAD"])("%s on the bare root: 302 to the app, no query, no cookie, the header set", async (method) => {
+    for (const path of ["/", "/?x=1", "/?next=https://evil.example"]) {
+      const response = await view(method, path, { Host: "evil.example", "X-Forwarded-Host": "evil.example" });
+      expect(response.status, path).toBe(302);
+      exactly(response.headers, undefined, { location: "https://app.speck.page/" });
+      expect(response.body).toBe("");
+    }
+  });
+
+  it("POST on the bare root is not a redirect", async () => {
+    const response = await view("POST", "/");
+    expect(response.status).toBe(405);
+    expect(response.headers.location).toBeUndefined();
   });
 
   it.each(["POST", "PUT", "PATCH", "DELETE", "OPTIONS", "PROPFIND"])("%s is 405", async (method) => {
@@ -217,7 +234,7 @@ describe("criterion 2: routing and bindings", () => {
         "node:console": "@spectral/core/inert-console",
         console: "@spectral/core/inert-console",
       },
-      vars: { ARTIFACT_ORIGIN: "https://speck.page" },
+      vars: { ARTIFACT_ORIGIN: "https://speck.page", APP_ORIGIN: "https://app.speck.page" },
       assets: { directory: "assets", binding: "ASSETS", html_handling: "none", run_worker_first: true },
       services: [{ binding: "API", service: "spectral-api", entrypoint: "ViewResolver" }],
     });
