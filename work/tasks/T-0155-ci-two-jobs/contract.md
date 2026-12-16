@@ -1,7 +1,7 @@
 ---
 id: T-0155
 title: CI: run the browser tests beside the other tests, not after them
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
