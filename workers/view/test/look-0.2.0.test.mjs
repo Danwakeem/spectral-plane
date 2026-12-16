@@ -1,6 +1,6 @@
 // The default look @speck/look@0.2.0 (T-0083, R-0014 section 7): the chart blocks. Frozen files like 0.1.0's,
 // what the stylesheet may load, that it contains 0.1.0's rules unchanged, and what /_sdk/ serves of it. Its
-// behaviour in Chromium is browser-test/charts.test.mjs; what publish accepts is workers/api/test/look.test.ts.
+// behaviour in Chromium is browser-test/look.test.mjs; what publish accepts is workers/api/test/look.test.ts.
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";

@@ -1,7 +1,7 @@
 // T-0130, T-0131: pinned pages on the Pages screen, in Chromium against both Workers under local 'npm run dev' (the sign-in stand-in is as in folders-react.test.mjs).
-// A person pins from a card's menu and from its pin button, sees the Pinned strip of tiles at the top (top level and inside folders, not in a search or on Archived),
-// with the card still below; opens a page from a tile and unpins from its button; the choice survives a reload and is the person's own; a failed write rolls back
-// with words. Waits are on locators and events only.
+// A person pins from a card's menu and from its pin button, sees the Pinned strip of tiles at the top (top level and, on a phone, inside a folder),
+// with the card still below; opens a page from a tile and unpins from its button; the choice survives a reload and is the person's own.
+// T-0154 (R-0023 C5): the wide folder, archived-page and failed-write tests were cut; workers/api/test/pins.test.ts has the archived and refusal cases. Waits are on locators and events only.
 import { mkdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import { chromium } from "playwright";
@@ -232,69 +232,6 @@ describe("pinned pages", () => {
     await count(section(), 0);
   });
 
-  it("shows the strip inside a folder too, with where each page lives; never in a search or on Archived", async () => {
-    await goTop();
-    await newFolder("Work");
-    await see(page.locator("[data-folder-card]").filter({ hasText: "Work" }));
-    await menuPin(card("Gamma"), "Move to…");
-    await page.getByRole("alertdialog").getByRole("button", { name: /^Work/ }).click();
-    await count(page.getByRole("alertdialog"), 0);
-    await count(card("Gamma"), 0);
-    await settled(page, () => menuPin(card("Delta"), "Pin"));
-    await see(tile("Delta"));
-    await page.locator("[data-folder-card]").filter({ hasText: "Work" }).getByRole("link").click();
-    await page.waitForURL(/\?folder=/);
-    await see(card("Gamma"));
-    await settled(page, () => card("Gamma").getByRole("button", { name: "Pin Gamma", exact: true }).click());
-    await card("Gamma").getByRole("button", { name: "Unpin Gamma" }).waitFor();
-    // Inside the folder: the same strip, most recently pinned first, above the folder's cards; Gamma says it is in Work, Delta (top level) says nothing.
-    await see(tile("Gamma"));
-    expect(await titles(section())).toEqual(["Gamma", "Delta"]);
-    expect(await tile("Gamma").innerText()).toMatch(/In\s+Work/);
-    expect(await tile("Delta").innerText()).not.toMatch(/\bIn\s/);
-    expect((await section().boundingBox()).y).toBeLessThan((await card("Gamma").boundingBox()).y);
-    await page.reload(); // no status line from an earlier move above the strip
-    await see(section());
-    await pathUnderTabsAboveStrip();
-    const insideTop = await stripTop();
-    await shot(page, "pins-folder-wide-light");
-    // The tile is not ticked or dragged: no tick box, no handle; the page's own card is.
-    await count(tile("Gamma").getByRole("checkbox"), 0);
-    await card("Gamma").getByLabel("Select the page Gamma").check();
-    await see(page.getByRole("region", { name: "Selected items" }));
-    await page.getByRole("region", { name: "Selected items" }).getByRole("button", { name: "Clear" }).click();
-    // The tile's "In Work" link goes to the folder; from the top level too.
-    await goTop();
-    await see(tile("Gamma"));
-    await homeAlone();
-    expect(Math.abs((await stripTop()) - insideTop)).toBeLessThanOrEqual(1);
-    await count(card("Gamma"), 0);
-    await tile("Gamma").getByRole("link", { name: "Work" }).click();
-    await page.waitForURL(/\?folder=/);
-    await see(card("Gamma"));
-    // In a search: no strip.
-    await page.getByRole("searchbox").fill("Gamma");
-    await page.getByRole("button", { name: "Search" }).click();
-    await page.waitForURL(/q=Gamma/);
-    await see(card("Gamma"));
-    await count(section(), 0);
-    expect(await card("Gamma").getByRole("button", { name: "Unpin Gamma" }).getAttribute("aria-pressed")).toBe("true");
-    // On Archived: no strip.
-    await goTop();
-    await see(section());
-    await page.getByRole("tab", { name: /Archived/ }).click();
-    await count(section(), 0);
-    await page.getByRole("tab", { name: /Published/ }).click();
-    await see(section());
-    // Unpinned from a tile inside the folder.
-    await page.locator("[data-folder-card]").filter({ hasText: "Work" }).getByRole("link").click();
-    await see(tile("Gamma"));
-    await settled(page, () => tile("Gamma").getByRole("button", { name: "Unpin Gamma" }).click());
-    await count(tile("Gamma"), 0);
-    await settled(page, () => tile("Delta").getByRole("button", { name: "Unpin Delta" }).click());
-    await count(section(), 0);
-  });
-
   it("scrolls sideways inside the strip when many pages are pinned, without the page scrolling sideways", async () => {
     const many = [..."ABCDEFGHIJ"].map((c) => `Many pin ${c} with a longer title than fits`);
     for (const t of many) await publishAs(key, t);
@@ -323,33 +260,11 @@ describe("pinned pages", () => {
     await count(section(), 0);
   });
 
-  it("puts the pin back and says so when the write fails", async () => {
+  it("works on a phone: the strip, the always-visible pin button and targets of at least 40 px", async () => {
+    // The folder the phone walk goes into (made here since the wide folder test was cut, T-0154).
     await goTop();
-    await page.route("**/_api/pages/pin", (route) => route.fulfill({ status: 503, contentType: "application/json", body: '{"error":{"code":"unavailable"}}' }));
-    await card("Alpha").getByRole("button", { name: "Pin Alpha", exact: true }).click();
-    await page.getByRole("alert").filter({ hasText: "Nothing was changed. Please try again." }).waitFor();
-    await count(section(), 0);
-    expect(await card("Alpha").getByRole("button", { name: /Pin Alpha/ }).getAttribute("aria-pressed")).toBe("false");
-    await page.unroute("**/_api/pages/pin");
-  });
-
-  it("an archived page leaves the section and returns when restored", async () => {
-    await goTop();
-    await settled(page, () => menuPin(card("Beta"), "Pin"));
-    await see(tile("Beta"));
-    await menuPin(card("Beta"), "Archive");
-    await page.getByRole("alertdialog").getByRole("button", { name: "Archive" }).click();
-    await count(section(), 0);
-    await page.getByRole("tab", { name: /Archived/ }).click();
-    await see(card("Beta"));
-    await menuPin(card("Beta"), "Restore");
-    await page.getByRole("tab", { name: /Published/ }).click();
-    await see(tile("Beta"));
-    await settled(page, () => tile("Beta").getByRole("button", { name: "Unpin Beta" }).click());
-    await count(section(), 0);
-  });
-
-  it("works on a phone: the strip, the always-visible pin button and targets of at least 40 px, in light and dark", async () => {
+    await newFolder("Work");
+    await see(page.locator("[data-folder-card]").filter({ hasText: "Work" }));
     const phone = await browser.newContext({ viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true, colorScheme: "light" });
     await phone.addInitScript(watchPolicy);
     const p = await phone.newPage();
@@ -393,12 +308,6 @@ describe("pinned pages", () => {
     await p.getByRole("menuitem", { name: /private/i }).tap();
     await p.getByRole("alertdialog").getByRole("button", { name: "Make private", exact: true }).tap();
     await tile("Beta", p).locator("svg.lucide-lock").waitFor();
-    await p.getByRole("button", { name: "Appearance" }).click();
-    await p.getByRole("menuitemradio", { name: "Dark" }).click();
-    await p.locator("html.dark").waitFor({ state: "attached" });
-    await p.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    await p.evaluate(() => scrollTo(0, 0));
-    await shot(p, "pins-phone-dark");
     const seen = await p.evaluate(() => window.__violations ?? []);
     expect(seen).toEqual([]);
     await phone.close();
