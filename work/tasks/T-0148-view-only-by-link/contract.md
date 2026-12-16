@@ -1,7 +1,7 @@
 ---
 id: T-0148
 title: A link gives view only; a public page can let visitors change its data
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
