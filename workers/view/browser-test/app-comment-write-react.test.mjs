@@ -234,6 +234,47 @@ describe("writing from the view", () => {
     expect(await writes(plan.artifactId)).toBe(5);
   });
 
+  it("Escape cancels picking from inside the page's frame too", async () => {
+    const made = await publishAs(key, "Escape in the frame", PLAN('<button id="focus-me">Focus here</button>'));
+    await openView(page, made.artifactId);
+    const frame = frameOf();
+    await bar().click();
+    await see(page.locator("[data-hint]"));
+    // Focus goes into the page by the keyboard (a click would pick a part).
+await frame.locator("#focus-me").focus();
+    await expect.poll(() => frame.locator("#focus-me").evaluate(() => document.hasFocus())).toBe(true);
+    await page.keyboard.press("Escape");
+    await count(page.locator("[data-hint]"), 0);
+    await expect.poll(() => frameOf().locator("html").evaluate((el) => el.style.cursor)).toBe("");
+    expect(await writes(made.artifactId)).toBe(0);
+    // A key other than Escape does nothing, and Escape with no picking in progress does nothing either.
+    await bar().click();
+    await see(page.locator("[data-hint]"));
+    await frameOf().locator("#focus-me").focus();
+    await page.keyboard.press("a");
+    await see(page.locator("[data-hint]"));
+    await page.getByRole("button", { name: "Cancel" }).last().click();
+    await count(page.locator("[data-hint]"), 0);
+  });
+
+  it("says what happened and what to do when a note is too long to save", async () => {
+    const made = await publishAs(key, "A long note", PLAN());
+    await openView(page, made.artifactId);
+    await pick(page, frameOf(), "#risks");
+    await page.locator("#compose-note").fill("x".repeat(5_000));
+    await page.getByRole("button", { name: "Save" }).click();
+    const refusal = page.getByRole("alert").filter({ hasText: "too long" });
+    await see(refusal);
+    await contains(refusal, "Shorten it");
+    expect(await page.locator("#compose-note").inputValue()).toHaveLength(5_000);
+    expect(await rows(made.artifactId)).toEqual([]);
+    await shot(page, "note-too-long");
+    // Shortened, the same card saves.
+    await page.locator("#compose-note").fill("Short enough.");
+    await page.getByRole("button", { name: "Save" }).click();
+    await see(page.locator('li[data-thread="1"]').getByText("Short enough."));
+  });
+
   it("shows the core's own words when a write is refused: a page revised under the note, and a page archived under it", async () => {
     const revised = await publishAs(key, "Revised under you", PLAN());
     await openView(page, revised.artifactId);

@@ -31,7 +31,7 @@ export function VisibilityBadge({ page }: { page: PageData }) {
 /** What the menu item says: the switch to the other state. */
 export const switchLabel = (page: PageData) => (page.visibility === "restricted" ? "Make public…" : "Make private…");
 
-const TO_PUBLIC = "Anyone with the link will see it. Anyone you let edit it changes what they see.";
+const TO_PUBLIC = "Anyone with the link will see it.";
 const TO_RESTRICTED = "Its link stops working. Previews already posted in chats are not recalled. If the page uses saved state, it stops showing it here.";
 
 /** Asks before the switch. `page` is the page being switched, or null while closed; `onConfirm` sends the change to the other state. */

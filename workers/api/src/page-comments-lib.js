@@ -297,6 +297,8 @@ function frameScript(sources) {
       else if (data.speckBubbles !== undefined) draw(data.speckBubbles);
       else if (data.speckGo !== undefined) go(data.speckGo);
     });
+    // Focus inside the frame keeps Escape from the app's own handler: tell the app, which cancels the pick.
+    document.addEventListener("keydown", (event) => { if (picking && event.key === "Escape") window.parent.postMessage({ speckPick: "cancel" }, "*"); }, true);
     document.addEventListener("mouseover", (event) => { if (picking && event.target instanceof Element) mark(event.target); }, true);
     document.addEventListener("click", (event) => {
       if (!picking) return;
