@@ -1,7 +1,7 @@
 ---
 id: T-0140
 title: Pages: the folder path sits under the tabs, and its first step is "Home"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
