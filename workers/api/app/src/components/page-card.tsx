@@ -14,15 +14,15 @@ import { Planet, Star } from "./planet";
 import { switchLabel, VisibilityBadge } from "./visibility";
 
 /** The picture area while there is no picture (T-0107, T-0110): the same words in both themes, a planet with stars in Arcade. */
-function Placeholder() {
+export function Placeholder({ compact = false }: { compact?: boolean }) {
   return (
-    <div className="relative flex size-full flex-col items-center justify-center gap-2 bg-[radial-gradient(circle_at_30%_20%,var(--muted),transparent_70%)] text-muted-foreground">
-      <ImageOffIcon className="size-6 opacity-60 arcade:hidden" aria-hidden="true" />
+    <div className={cn("relative flex size-full flex-col items-center justify-center", compact ? "gap-1" : "gap-2", "bg-[radial-gradient(circle_at_30%_20%,var(--muted),transparent_70%)] text-muted-foreground")}>
+      <ImageOffIcon className={cn("size-6 opacity-60 arcade:hidden", compact && "size-4")} aria-hidden="true" />
       <div className="hidden arcade:contents">
         <Star className="absolute top-[22%] left-[18%] size-3" />
         <Star className="absolute top-[30%] right-[20%] size-2" />
         <Star className="absolute bottom-[24%] left-[30%] size-2" />
-        <Planet className="h-10 w-auto opacity-90" />
+        <Planet className={cn("h-10 w-auto opacity-90", compact && "h-7")} />
       </div>
       <span className="text-xs">Preview not ready yet</span>
     </div>
@@ -44,7 +44,6 @@ export function PageCard({
   onRestore,
   onSwitch,
   onPin,
-  pinnedSection = false,
 }: {
   page: PageData;
   busy: boolean;
@@ -59,11 +58,8 @@ export function PageCard({
   onSwitch: (page: PageData) => void;
   /** Pins the page (`pinned` true) or unpins it. */
   onPin: (page: PageData, pinned: boolean) => void;
-  /** The card is the one in the Pinned section, not the one in its usual place: the same page, so ticking it ticks both. */
-  pinnedSection?: boolean;
 }) {
-  // The two cards of one page are two draggables; the screen reads the page from the id past the prefix.
-  const drag = useDraggable({ id: `${pinnedSection ? "pinned:" : ""}page:${page.id}`, data: { label: `the page ${page.title}` } });
+  const drag = useDraggable({ id: `page:${page.id}`, data: { label: `the page ${page.title}` } });
   const archived = page.state !== "published";
   const restricted = page.visibility === "restricted";
   // A restricted page has no public address: Open goes to its view in the app (R-0020 §3.1), in this tab.
@@ -76,7 +72,7 @@ export function PageCard({
     <Card
       ref={drag.setNodeRef}
       {...drag.listeners}
-      {...(pinnedSection ? { "data-pinned-card": page.id } : { "data-page-card": page.id })}
+      data-page-card={page.id}
       className={cn("page-card relative min-w-0 gap-0 overflow-hidden p-0 focus-within:ring-2 focus-within:ring-ring hover:shadow-md", archived && "opacity-80", drag.isDragging && "opacity-40", selected && "ring-2 ring-primary")}
     >
       <div className={cn("relative aspect-[1200/630] w-full overflow-hidden border-b bg-muted", archived && "grayscale")}>

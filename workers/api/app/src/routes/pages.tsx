@@ -15,12 +15,13 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
-import { ArchiveIcon, BotIcon, ChevronRightIcon, FolderPlusIcon, KeyRoundIcon, PinIcon, SearchIcon, SearchXIcon, XIcon } from "lucide-react";
+import { ArchiveIcon, BotIcon, ChevronRightIcon, FolderPlusIcon, KeyRoundIcon, SearchIcon, SearchXIcon, XIcon } from "lucide-react";
 import { Form, Link, useFetcher, useLoaderData, useRevalidator, useRouteLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { DeleteFolderDialog, MoveDialog, NameDialog, refusedWords } from "@/components/folder-dialogs";
 import { FolderCard } from "@/components/folder-card";
 import { Notices, dismiss } from "@/components/notices";
 import { PageCard } from "@/components/page-card";
+import { PinnedStrip } from "@/components/pinned-strip";
 import { Planet, Star } from "@/components/planet";
 import { VisibilityDialog } from "@/components/visibility";
 import {
@@ -174,8 +175,7 @@ function Empty({ published }: { published: boolean }) {
 /** Where a drop counts: the pointer's own place when there is a pointer, else (a keyboard) where the picked-up card overlaps. */
 const detect: CollisionDetection = (args) => (args.pointerCoordinates ? pointerWithin(args) : rectIntersection(args));
 
-/** The card in the Pinned section is a second draggable of the same page (`pinned:page:<id>`): it moves what the page's own card moves. */
-const draggedKey = (id: string | number) => String(id).replace(/^pinned:/, "");
+const draggedKey = (id: string | number) => String(id);
 
 const MOVE_REFUSED = "Nothing was moved. Please try again.";
 
@@ -238,11 +238,11 @@ function Screen({ data }: { data: Listed }) {
   const published = here.filter((p) => p.state === "published");
   const archived = here.filter((p) => p.state !== "published");
   const path = pathTo(folders, place);
-  // The Pinned section: every published page the person pinned, most recently pinned first, on the top level only (not in a folder, not in a search).
-  const pinned = searching || place !== null ? [] : pages.filter((p) => p.state === "published" && p.pinnedAt !== null).sort((x, y) => (y.pinnedAt ?? "").localeCompare(x.pinnedAt ?? "") || x.id.localeCompare(y.id));
+  // The Pinned strip: every published page the person pinned, most recently pinned first, whatever folder is open (not in a search).
+  const pinned = searching ? [] : pages.filter((p) => p.state === "published" && p.pinnedAt !== null).sort((x, y) => (y.pinnedAt ?? "").localeCompare(x.pinnedAt ?? "") || x.id.localeCompare(y.id));
 
   // What is ticked, and only what is still on the screen.
-  const onScreen = new Set([...here.map((p) => itemKey("page", p.id)), ...pinned.map((p) => itemKey("page", p.id)), ...folderCards.map((f) => itemKey("folder", f.id))]);
+  const onScreen = new Set([...here.map((p) => itemKey("page", p.id)), ...folderCards.map((f) => itemKey("folder", f.id))]);
   const ticked = [...selected].filter((key) => onScreen.has(key));
   const tick = (key: string, checked: boolean) =>
     setSelected((now) => {
@@ -434,32 +434,12 @@ function Screen({ data }: { data: Listed }) {
         )}
 
         {pinned.length > 0 && (
-          <TabsContent value="published" asChild>
-            <section aria-labelledby="pinned-heading" data-pinned-section className="mb-8">
-              <h2 id="pinned-heading" className="mb-3 flex items-center gap-2 font-heading text-lg font-semibold tracking-tight">
-                <PinIcon className="size-4 text-primary" aria-hidden="true" />
-                Pinned
-                <span className="text-sm font-normal text-muted-foreground">{pinned.length}</span>
-              </h2>
-              <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-                {pinned.map((page) => (
-                  <PageCard
-                    key={page.id}
-                    page={page}
-                    busy={busy}
-                    pinnedSection
-                    selected={ticked.includes(itemKey("page", page.id))}
-                    where={null}
-                    onSelect={(p, checked) => tick(itemKey("page", p.id), checked)}
-                    onMove={(p) => setDialog({ kind: "move", keys: [itemKey("page", p.id)], label: `“${p.title}”`, from: p.folderId })}
-                    onArchive={setConfirming}
-                    onSwitch={setSwitching}
-                    onPin={(p, pinning) => void pin(p, pinning)}
-                    onRestore={(p) => send({ intent: "restore", artifactId: p.id, putBackId: String(p.putBackId) })}
-                  />
-                ))}
-              </div>
-            </section>
+          <TabsContent value="published">
+            <PinnedStrip
+              pages={pinned}
+              whereOf={(p) => (p.folderId === null ? null : { label: pathLabel(folders, p.folderId), to: `/pages?folder=${p.folderId}` })}
+              onPin={(p, pinning) => void pin(p, pinning)}
+            />
           </TabsContent>
         )}
 
