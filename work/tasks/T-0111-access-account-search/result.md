@@ -71,3 +71,7 @@ S1 plants, each run through `npm run lint:react` and then removed: `g.setTimeout
 ## Proposed `AGENTS.md` text (not applied)
 
 Code map row (extend T-0107's): `workers/api/app/` also holds the Access and Account screens; their `/_api/` routes are in `workers/api/src/app-react.ts`, one case each over a `listMy…`, `revokeMy…` or account capability. Test table: "The React app's Access, Account and search" | `workers/api/test/app-access-account.test.ts` (workerd) and `workers/view/browser-test/access-account-react.test.mjs` | `npx vitest run --project workers`, `npm run test:browser`. Note for adding a screen: a change that creates or shows a secret (a key) stays a plain form post to a server-rendered page.
+
+## Founder proof
+
+2026-12-16, the founder: "Look over Access and Account looks great".

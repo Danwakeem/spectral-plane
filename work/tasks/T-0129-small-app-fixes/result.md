@@ -39,3 +39,7 @@ All four items are done and tested in Chromium. No policy, sandbox attribute, he
 2. Pages: "Make public..." on a private page; the warning has no sentence about editing.
 3. Open a page, press Comment, click inside the page (or Tab into it) and press Escape: picking stops.
 4. Paste a very long note (over 4,000 characters) and Save: the message says to shorten it and the text is kept.
+
+## Founder proof
+
+2026-12-16, the founder, after the deploy: "4 small fixes look good".

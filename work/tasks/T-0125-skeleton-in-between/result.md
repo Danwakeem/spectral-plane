@@ -45,3 +45,7 @@ I looked at them: the bar, the search, the tabs and the card grid line up with t
 
 ## The founder's step
 Sign out, sign in with Google, and you should see the app's bar (the planet and "Spectral Plane", grey shapes where the links are) and a grey Pages skeleton in your device's light or dark colours, and then the Pages screen with its bar in the same place, with no blank screen between. Then open the app from a link elsewhere (a chat or a mail, for example `https://app.speck.page/pages`): the same. If your device is dark but the app is set to Light (or Arcade), you will still see the device's colours first; that is the remaining flicker above.
+
+## Founder proof
+
+2026-12-16, the founder, after the deploy: "The skeleton shows up when signing in".
