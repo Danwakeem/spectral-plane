@@ -1171,9 +1171,9 @@ else
   echo "smoke: ok: image: made small: $photo_bytes bytes with GPS in, $served_bytes bytes at $served_width x $served_height out, no GPS"
 
   # A JPEG that is already small (800 x 600, under 500,000 bytes) with GPS data. Images may hand a picture that
-  # needs no resizing back as it came, with its metadata (Cloudflare's docs: "If Images returns the source file
-  # unchanged, all embedded metadata stays intact"), so this is looked at on its own. It is reported, and a failure
-  # only when SMOKE_EXPECT_IMAGE_SHRINK=1.
+  # needs no resizing back as it came, with its metadata; since T-0136 the core strips every JPEG Images returns, so
+  # GPS here means Images did not answer (the picture was stored as sent). It is reported, and a failure only when
+  # SMOKE_EXPECT_IMAGE_SHRINK=1.
   small_fixture=$(dirname "$0")/../workers/api/smoke-test/fixtures/small-photo-with-gps-800x600.jpg
   has_gps "$small_fixture" || die "image: small photo: the fixture holds no GPS data to look for"
   printf '{"imageBase64":"%s"}' "$(base64 <"$small_fixture" | tr -d '\n')" >"$tmp/small-request" ||
@@ -1183,8 +1183,8 @@ else
     view_request "image: view the small photo" "$path"
     want "image: view the small photo" 200
     if has_gps "$tmp/body"; then
-      [ "${SMOKE_EXPECT_IMAGE_SHRINK-}" != 1 ] || die "image: small photo: FAILURE: the picture served still holds the GPS values (Images returned it with its metadata)"
-      echo "smoke: image: small photo: WARNING: the picture served STILL HOLDS the GPS values: a JPEG that needs no resizing keeps its location data"
+      [ "${SMOKE_EXPECT_IMAGE_SHRINK-}" != 1 ] || die "image: small photo: FAILURE: the picture served still holds the GPS values (it was stored as sent, or the strip failed)"
+      echo "smoke: image: small photo: WARNING: the picture served STILL HOLDS the GPS values: a picture stored as sent keeps its location data"
     else
       echo "smoke: ok: image: small photo: $(wc -c <"$tmp/body" | tr -d ' ') bytes served, no GPS"
     fi
