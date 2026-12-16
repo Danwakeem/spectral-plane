@@ -1,7 +1,7 @@
 ---
 id: T-0131
 title: Pinned pages as a compact strip, shown inside folders too
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
