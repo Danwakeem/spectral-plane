@@ -139,6 +139,18 @@ An old title can be recovered from D1's Time Travel for 7 days on the Free plan 
 4. Revoke the old token.
 5. Record the new expiry date here.
 
+### The standing smoke page (T-0159)
+
+`scripts/smoke` makes its own page with the `e2e` key, and a page made with a key never lets visitors change its data (only a signed-in owner in the app turns that on). So the "setting on" path, where a visitor's change is accepted, is checked against one page you set up once. One-time steps (private terminal or browser):
+
+1. Make or pick a **public** page you own (a copy of a template from Browse is enough), and in the app tick "visitors can change data" for it.
+2. Give the page a slot called `smoke`: a visitor can change a slot but never make one. Ask an agent to call `set_state` on the page with key `smoke`, value `"ready"` and `baseSeq` 0. The agent must use a key of your own account: another account's key cannot change the page.
+3. Copy the page's link id: the 26 characters after `/a/` in its public address. Add them as the secret: GitHub, repository Settings, Environments, `production`, `SMOKE_STANDING_LINK`, or in a terminal pasting at the prompt: `gh secret set SMOKE_STANDING_LINK --env production --repo Danwakeem/spectral-plane`.
+
+Without the secret the smoke prints `smoke: standing page: skipped (SMOKE_STANDING_LINK is not set)` and passes. With it, each deploy's smoke reads the page as a visitor, changes the slot `smoke` to a new value and reads it back marked as a visitor's. The page's `smoke` slot is the only thing the smoke ever writes there; one visitor change per deploy counts toward the page's daily limit for visitor changes.
+
+**If the step fails** (`smoke: FAIL: standing page: …`, and the deploy rolls back): the page's setting is off or the page was archived, taken down, deleted or its link changed (`guest reads` fails), the slot `smoke` was removed (same line), or the product stopped accepting a visitor's change (`guest change` fails). Find out which in the app, fix the page (or make a new one and replace the secret), and re-run the deploy. To stop the check, delete the secret.
+
 ### Publish keys
 
 (R-0009, accepted by the founder on 2026-12-12; code in T-0055, scripts and this section in T-0056.)
@@ -172,6 +184,7 @@ After `agent:` use lower-case letters and digits, with single `-` between words:
 
 - **The password manager** holds every key in plaintext, one item per key, named `speck ` and its label (for example `speck agent:claude-code-desk`). If a copy is lost or stale, paste it again from there.
 - **`e2e`** is also kept in GitHub: the secret `E2E_PUBLISH_KEY` of the environment `production`, used by `scripts/smoke`. GitHub never shows it again, so the password manager item is how you check it by hand.
+- **`SMOKE_STANDING_LINK`** is the link id of the standing page the smoke uses to check a visitor's change with the setting on (T-0159), kept as the secret `SMOKE_STANDING_LINK` of the environment `production`. It is a link, so treat it as a secret: never in the repository, a task record or a chat. Set it up once (see "The standing smoke page" below).
 - **Copies on computers:** `~/.config/spectral-plane/publish-key` (the key `scripts/agent-publish` and the executive's `scripts/agent-artifact` use; mode `600`), `~/.config/spectral-plane/publish-key-founder` (your own key), and Claude Code's own MCP setting. A copy can be deleted and made again from the password manager.
 - **Cloud sessions** have the key as a network secret saved on the claude.ai environment. The session never sees it: its network proxy puts it on every request to the API. For the same reason a cloud session cannot test another key (the proxy replaces any `Authorization` header with the saved one).
 
@@ -421,7 +434,7 @@ Repository `Danwakeem/spectral-plane`. The agents' bot has no administration per
 | Used by | `deploy.yml` | `infra.yml` |
 | Deployment branches | "Selected branches and tags", exactly one rule: **`main`**, type **branch**. No tag rules. | the same |
 | Required reviewers | none (R-0003 §8 decision 3: no human gate) | none |
-| Secret names | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `E2E_PUBLISH_KEY` | `INFRA_CLOUDFLARE_API_TOKEN`, `INFRA_STATE_ACCESS_KEY_ID`, `INFRA_STATE_SECRET_ACCESS_KEY`, `INFRA_STATE_BUCKET`, `INFRA_STATE_ENDPOINT`, `INFRA_STATE_PASSPHRASE` |
+| Secret names | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `E2E_PUBLISH_KEY`, `SMOKE_STANDING_LINK` (optional) | `INFRA_CLOUDFLARE_API_TOKEN`, `INFRA_STATE_ACCESS_KEY_ID`, `INFRA_STATE_SECRET_ACCESS_KEY`, `INFRA_STATE_BUCKET`, `INFRA_STATE_ENDPOINT`, `INFRA_STATE_PASSPHRASE` |
 
 There are exactly these two environments.
 

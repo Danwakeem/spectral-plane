@@ -75,7 +75,8 @@ async function proxy(target, mutate, answer = () => undefined) {
   const server = createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
-    const own = answer(request, Buffer.concat(chunks).toString());
+    request.body = Buffer.concat(chunks).toString();
+    const own = answer(request, request.body);
     if (own?.drop) return request.socket.destroy();
     if (own) return response.writeHead(own.status, own.headers).end(own.body);
     // The app answers by its Host header, which fetch will not send: those requests go by node:http, byte for byte.
@@ -132,6 +133,33 @@ const NO_SECRETS = [/\/a\/[0-9a-z]{26}/, /\/i\/[0-9a-z]{26}/, new RegExp(KEY)];
 
 /** A page's policy as the previous viewer sent it: without the planet's two addresses (T-0117). */
 const PLAIN_POLICY = (r) => r.headers["content-security-policy"].replace(` ${ORIGIN}/favicon.ico ${ORIGIN}/favicon.svg;`, ";");
+
+/**
+ * A standing page (T-0159) as the viewer would answer for it: one slot, `smoke`, at seq 3, and the setting as `visitorsCanChange`.
+ * No page of the test's own has the setting on (only a signed-in owner turns it on), so the viewer's answer for this link, an unknown
+ * link's with the whole header set, is made over into the state's. Returns the proxy's change for the viewer's answers.
+ */
+const STANDING_LINK = "Standing_page-LINK0123456789";
+function standingPage({ visitorsCanChange = true } = {}) {
+  let seq = 3;
+  let value = "ready";
+  let by = "agent";
+  return (r, q) => {
+    if (q.url !== `/s/${STANDING_LINK}`) return;
+    let sent = {};
+    let status = 200;
+    if (q.method === "GET") sent = { seq, visitorsCanChange, slots: { smoke: { value, seq, at: "2026-12-16T00:00:00.000Z", by } } };
+    else {
+      const change = JSON.parse(q.body ?? "{}");
+      if (!visitorsCanChange) [status, sent] = [403, { error: { code: "refused" } }];
+      else if (change.baseSeq !== seq) [status, sent] = [409, { error: { code: "conflict" } }];
+      else (seq += 1), (value = change.value), (by = "guest"), (sent = { key: change.key, seq });
+    }
+    Object.assign(r, { status, body: JSON.stringify(sent) });
+    r.headers["content-type"] = "application/json";
+    r.headers["access-control-allow-origin"] = "*";
+  };
+}
 
 const SECURITY = [
   "content-security-policy",
@@ -327,6 +355,7 @@ describe("scripts/smoke", () => {
       "smoke: ok: state: agent reads the change",
       "smoke: ok: state: taken down: 404 as an unknown link, over GET and POST",
       "smoke: ok: state: after put-back",
+      "smoke: standing page: skipped (SMOKE_STANDING_LINK is not set)",
       "smoke: ok: wait: start",
       "smoke: ok: wait: check, nothing new",
       "smoke: ok: wait: without tasks",
@@ -361,6 +390,19 @@ describe("scripts/smoke", () => {
     expect(code).toBe(0);
     expect(output).not.toMatch(/OFF/);
     for (const secret of NO_SECRETS) expect(output).not.toMatch(secret);
+  });
+
+  it.concurrent("checks a visitor's change on a standing page with the setting on, and prints no link", async () => {
+    const { code, output } = await smokeAgainst({ view: standingPage() }, { SMOKE_STANDING_LINK: STANDING_LINK });
+    for (const line of [
+      "smoke: ok: standing page: guest reads: the setting is on and the slot smoke is there",
+      "smoke: ok: standing page: guest change: accepted",
+      "smoke: ok: standing page: guest reads the change: the value, marked as a guest's",
+      "smoke: PASS",
+    ]) expect(output.split("\n")).toContain(line);
+    expect(output).not.toContain("standing page: skipped");
+    expect(output).not.toContain(STANDING_LINK);
+    expect(code).toBe(0);
   });
 
   const authorized = (q) => Boolean(q.headers.authorization);
@@ -497,6 +539,11 @@ describe("scripts/smoke", () => {
     ["a key that is refused at /mcp on the app", (r, q) => atApp(q, "/mcp", "POST") && authorized(q) && !q.headers.authorization.includes(":") && Object.assign(r, { status: 401 }), "app MCP publish with the key: status 401, want 200"],
     ["a metadata page that fails", (r, q) => atApp(q, "/.well-known/oauth-authorization-server") && Object.assign(r, { status: 500 }), "app oauth: server metadata: status 500, want 200"],
   ]);
+
+  const STANDING = { SMOKE_STANDING_LINK: STANDING_LINK };
+  faults(asView, [
+    ["a standing page whose setting is off", standingPage({ visitorsCanChange: false }), ["standing page: guest reads: the setting is on and the slot smoke is there: unexpected response body", "standing page: guest change: status 403, want 200", "standing page: guest change: accepted: unexpected response body", "standing page: guest reads the change: the value, marked as a guest's: unexpected response body"]],
+  ], { env: STANDING });
 
   faults(asView, [
     ["no CSP", (r) => delete r.headers["content-security-policy"], "header content-security-policy is missing or differs", { alone: true }],

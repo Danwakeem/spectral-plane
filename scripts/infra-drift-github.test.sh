@@ -182,6 +182,15 @@ for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID E2E_PUBLISH_KEY; do
     "$(jq -c --arg n "$name" '.secrets |= map(select(.name != $n)) | .total_count = 2' <<<"$SECRETS_OK")" \
     "secret $name, used by deploy.yml, is missing"
 done
+# an optional secret (SMOKE_STANDING_LINK): absent is no drift, present is fine, and the required ones still count
+live
+run
+expect_run "optional secret absent" 0 "secret SMOKE_STANDING_LINK (production): optional, not set" "no drift"
+live
+answers secrets 200 "$(jq -c '.total_count=4 | .secrets += [{name:"SMOKE_STANDING_LINK"}]' <<<"$SECRETS_OK")"
+run
+expect_run "optional secret present" 0 "secret names (production): checked (4)" "no drift"
+if [[ $out != *optional* ]]; then ok; else bad "optional line printed for a secret that is set: $out"; fi
 drifts "extra secret" secrets "$(jq -c '.total_count=4 | .secrets += [{name:"OTHER"}]' <<<"$SECRETS_OK")" \
   "secret OTHER in production is not used"
 

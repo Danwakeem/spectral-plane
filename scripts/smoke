@@ -6,7 +6,7 @@
 # The app at https://app.speck.page (R-0010 §6.3, T-0063) is checked last, without the key: the sign-in pages' headers,
 # that /pages, /access and /account need a session, and that /auth/github sends the browser to GitHub with our client id and callback.
 #
-# Env: E2E_PUBLISH_KEY, and either WRANGLER_OUTPUT_FILE_PATH (written by the
+# Env: E2E_PUBLISH_KEY, optionally SMOKE_STANDING_LINK (a standing page's link id, a secret; see its step), and either WRANGLER_OUTPUT_FILE_PATH (written by the
 # deploy step) or, for tests, SMOKE_LOCAL_URL and SMOKE_LOCAL_VIEW_URL
 # (http://127.0.0.1:PORT; links and the CSP must still name https://speck.page)
 # and SMOKE_LOCAL_VERSION (the API version /healthz must report).
@@ -1415,6 +1415,32 @@ request "state: put-back" yes "/v1/artifacts/$mcp_id/put-back" "${json[@]}" -X P
 want "state: put-back" 200
 guest_view "state: after put-back"
 check "state: after put-back" '.seq == 5 and .slots.guest.seq == 5'
+
+# --- a standing page with "visitors can change data" on (T-0159) ---
+# The smoke's own page has the setting off, so only the refusal is checked above. The "on" path is checked against a page the founder
+# set up once (infra/MANUAL.md): SMOKE_STANDING_LINK is its link id alone. It is a secret: it is validated, used only in the request
+# path (the labels, the FAIL lines and the log never hold it) and never written down. The page needs a slot called "smoke" (a guest
+# cannot make a slot, only change one that is there). Without the variable the step is skipped and the result is unchanged.
+if [ -z "${SMOKE_STANDING_LINK-}" ]; then
+  echo "smoke: standing page: skipped (SMOKE_STANDING_LINK is not set)"
+else
+  [[ $SMOKE_STANDING_LINK =~ ^[A-Za-z0-9_-]+$ ]] || die "standing page: SMOKE_STANDING_LINK is not a link id"
+  own_state_path=$state_path
+  state_path="/s/$SMOKE_STANDING_LINK"
+  standing_value="run-$(date +%s)-$RANDOM-$RANDOM"
+  guest_view "standing page: guest reads"
+  check "standing page: guest reads: the setting is on and the slot smoke is there" \
+    '.visitorsCanChange == true and (.slots.smoke.seq | type == "number" and . >= 1)'
+  standing_seq=$(jq -r '.slots.smoke.seq' "$tmp/body")
+  [[ $standing_seq =~ ^[1-9][0-9]{0,14}$ ]] || die "standing page: guest reads: no seq for the slot smoke"
+  guest_set "standing page: guest change" "{\"key\":\"smoke\",\"value\":\"$standing_value\",\"baseSeq\":$standing_seq}"
+  guest_judged "standing page: guest change" 200
+  check "standing page: guest change: accepted" ".key == \"smoke\" and .seq > $standing_seq"
+  guest_view "standing page: guest reads the change"
+  check "standing page: guest reads the change: the value, marked as a guest's" \
+    ".visitorsCanChange == true and .slots.smoke.value == \"$standing_value\" and .slots.smoke.by == \"guest\""
+  state_path=$own_state_path
+fi
 
 # --- waiting for a change of state, over MCP (R-0008 Task W2) ---
 # It needs a page whose state may be changed: the one above.

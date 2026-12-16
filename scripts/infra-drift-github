@@ -183,6 +183,9 @@ not_checked() {
   unchecked=1
 }
 
+# Secrets a workflow names that need not exist: absent is not drift (T-0159). Every other name is required, as before.
+OPTIONAL_SECRETS='SMOKE_STANDING_LINK'
+
 # check_secrets ENVIRONMENT WORKFLOW [FILE|-]
 check_secrets() {
   local environment=$1 file=$2 from=${3-} expected actual name json
@@ -222,8 +225,13 @@ check_secrets() {
     unreadable "unexpected answer listing the secret names"
     return
   }
-  local ok=1
+  local ok=1 required=0
   for name in $expected; do
+    if [[ $'\n'"$actual"$'\n' != *$'\n'"$name"$'\n'* && " $OPTIONAL_SECRETS " == *" $name "* ]]; then
+      echo "secret $name ($environment): optional, not set"
+      continue
+    fi
+    required=$((required + 1))
     [[ $'\n'"$actual"$'\n' == *$'\n'"$name"$'\n'* ]] || {
       drift "secret $name, used by $file, is missing from $environment"
       ok=0
@@ -235,7 +243,7 @@ check_secrets() {
       ok=0
     }
   done
-  [ "$ok" -eq 0 ] || echo "secret names ($environment): checked ($(wc -w <<<"$expected" | tr -d ' '))"
+  [ "$ok" -eq 0 ] || echo "secret names ($environment): checked ($required)"
 }
 
 check_environments

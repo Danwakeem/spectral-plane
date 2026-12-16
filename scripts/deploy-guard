@@ -167,6 +167,7 @@ YAML
         timeout-minutes: 5
         env:
           E2E_PUBLISH_KEY: ${{ secrets.E2E_PUBLISH_KEY }}
+          SMOKE_STANDING_LINK: ${{ secrets.SMOKE_STANDING_LINK }}
           WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-deploy.ndjson
         run: scripts/smoke
 YAML
