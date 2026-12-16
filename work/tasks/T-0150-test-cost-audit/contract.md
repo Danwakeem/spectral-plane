@@ -1,7 +1,7 @@
 ---
 id: T-0150
 title: Audit: what each test protects and what it costs, and what to cut
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: architect
 reviewer: reviewer
