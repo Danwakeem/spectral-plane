@@ -1,7 +1,7 @@
 ---
 id: T-0121
 title: Writing comments from the app's view, Copy request, and the phone layout
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
