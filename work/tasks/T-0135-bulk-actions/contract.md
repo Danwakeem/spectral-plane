@@ -1,7 +1,7 @@
 ---
 id: T-0135
 title: Bulk actions on Pages: make public, make restricted, archive
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
