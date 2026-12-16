@@ -1,7 +1,7 @@
 ---
 id: T-0146
 title: Design: page templates, a browse page, and the board as the first template
-status: in-review
+status: done
 objective: INIT-003
 assignee: architect
 reviewer: reviewer
