@@ -28,3 +28,6 @@ New `workers/view/browser-test/bulk-react.test.mjs` (5 tests): private at once t
 - Phone width not checked by screenshot; the bar wraps. Arcade theme not looked at.
 - Bulk actions run sequentially, one request per page, so a large selection takes as many round trips; fine at this stage.
 - A bulk Pin of many pages revalidates once at the end, not per page.
+
+## Founder proof (2026-12-16)
+The founder, after using the bar in production: "Bulk actions are working great."

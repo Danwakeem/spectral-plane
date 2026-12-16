@@ -21,3 +21,6 @@
 
 ## Founder's step
 None required. Do NOT press "Activate Cloudflare Images & Stream" (paid plan). If the smoke says "not checked", Images does not answer on the free default and pictures are stored as sent; decide whether anything more is wanted.
+
+## Founder proof (2026-12-16)
+The founder had an agent in the Claude app add a picture over the limits (a 2,400 × 1,607 JPEG of 2.39 MB, by address) to a page. Checked on the public page: the stored picture is a JPEG of 1,600 × 1,071 and 233,099 bytes, with only JFIF, quantisation, frame and Huffman segments before the scan, no Exif, XMP or GPS, ending at the end marker. Shrinking and the metadata strip (T-0136, T-0137) work in production for a real picture.
