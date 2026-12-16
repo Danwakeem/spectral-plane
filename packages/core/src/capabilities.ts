@@ -2724,7 +2724,7 @@ export const TEMPLATE_NEEDS_PUBLIC = "this template keeps its data in the page's
  * setting is on only if the person asked, so a failure never opens more than the person chose. The person is told the copy exists but is not complete.
  * The page's screenshot is not taken here: the nightly and the ten-minute catch-up take it, each counted in D1 before the call as for any page.
  */
-export async function copyTemplate(input: unknown, ctx: PersonContext): Promise<Result<{ artifactId: string; templateId: string; templateVersion: number; visibility: "public" | "restricted"; visitorsCanChange: boolean }>> {
+export async function copyTemplate(input: unknown, ctx: PersonContext): Promise<Result<{ artifactId: string; templateId: string; templateVersion: number; visibility: "public" | "restricted"; visitorsCanChange: boolean; viewUrl: string | null }>> {
   const person = await personOf(input, ctx, true);
   if (!person.ok) return person;
   const templateId = field(input, "templateId");
@@ -2781,7 +2781,8 @@ export async function copyTemplate(input: unknown, ctx: PersonContext): Promise<
     const done = await ctx.store.changeSlot({ artifactId, key: slot.key, value: texts[n]!, baseSeq: 0, at: ctx.now.toISOString(), by: principal.label, maxSlots: MAX_STATE_SLOTS, keepChanges: MAX_STATE_CHANGES });
     if (done.kind !== "done") return incomplete();
   }
-  return { ok: true, value: { artifactId, templateId: template.id, templateVersion: template.version, visibility, visitorsCanChange: visitors } };
+  // A public copy answers with its link on the viewer's origin, where its card on Pages leads; a private one has no public link, so the app keeps its own view of it.
+  return { ok: true, value: { artifactId, templateId: template.id, templateVersion: template.version, visibility, visitorsCanChange: visitors, viewUrl: visibility === "public" ? new URL(`/a/${linkId}`, ctx.viewBase).href : null } };
 }
 
 /**

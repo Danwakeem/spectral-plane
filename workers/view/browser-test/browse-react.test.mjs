@@ -9,7 +9,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FOUNDER_KEY, startStack } from "./stack.mjs";
 
 let stack, browser, page, visitor, github;
-let browsing = false;
 const who = { id: 74152, login: "browse-person" };
 const tokens = new Map();
 let codes = 0;
@@ -52,9 +51,8 @@ beforeAll(async () => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "light" });
   page = await context.newPage();
   page.on("pageerror", (e) => violations.push(`pageerror ${e.message}`));
-  // Only on the Browse screen itself, up to the click on Make my copy: a page opened in the app is framed with no network (R-0019 §4.2), which logs a refused connection
-  // by design, and a page with its own <style> logs one blocked inline style of the app's own comment view whatever the page is (not part of this task).
-  page.on("console", (m) => browsing && /content security policy|refused to/i.test(m.text()) && violations.push(m.text()));
+  // The whole run: the copy lands on the public link, so the app's framed view (which logs a refused connection by design) is never visited.
+  page.on("console", (m) => /content security policy|refused to/i.test(m.text()) && violations.push(m.text()));
   page.setDefaultTimeout(10_000);
   // A visitor: another browser context, with no cookie of the app, watching for any policy violation of the copy's page.
   const visiting = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "light" });
@@ -84,7 +82,6 @@ describe("browse, and the board as a template", () => {
     await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Browse" }).click();
     await page.waitForURL(`${stack.app}/browse`);
     await see(page.getByRole("heading", { name: "Browse" }));
-    browsing = true;
     await page.getByRole("button", { name: /^Board: make a copy/ }).click();
     const dialog = page.getByRole("dialog");
     await see(dialog.getByRole("heading", { name: "Board" }));
@@ -94,14 +91,18 @@ describe("browse, and the board as a template", () => {
     const box = dialog.getByRole("checkbox", { name: "Anyone with the link can change its data" });
     expect(await box.isChecked()).toBe(false);
     await dialog.getByRole("button", { name: "Make my copy" }).click();
+    // A public copy lands on its public link, on the viewer's origin, where the board loads its cards.
+    const [{ id, link_id: link, v }] = await stack.query("SELECT a.id, a.visitor_edits AS v, l.link_id FROM artifacts a JOIN links l ON l.artifact_id = a.id");
+    expect(v).toBeNull();
+    await page.waitForURL(`${stack.view}/a/${link}`);
+    await see(page.getByRole("heading", { name: "Backlog", level: 2 }));
     expect(violations).toEqual([]);
-    browsing = false;
-    await page.waitForURL(/\/pages\/[0-9a-f-]{36}$/);
-    const [row] = await stack.query("SELECT id, owner, visitor_edits AS v FROM artifacts");
-    expect(row.v).toBeNull();
-    expect(page.url()).toBe(`${stack.app}/pages/${row.id}`);
+    // Back in the app, the new page's card on Pages opens that same address.
     await page.goto(`${stack.app}/pages`);
-    await see(page.locator("[data-page-card]").filter({ has: page.getByRole("heading", { name: "Board" }) }));
+    const card = page.locator("[data-page-card]").filter({ has: page.getByRole("heading", { name: "Board" }) });
+    await see(card);
+    expect(await card.getByRole("link", { name: "Board" }).getAttribute("href")).toBe(`${stack.view}/a/${link}`);
+    expect(id).toBeTruthy();
   });
 
   it("shows a visitor the five lanes and the example cards under the viewer's policy, and refuses a keyless change", async () => {
