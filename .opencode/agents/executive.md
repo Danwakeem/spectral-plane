@@ -69,6 +69,7 @@ You, like every agent, act on GitHub only as `spectral-plane-agents[bot]`: `scri
 
 Use whichever authorized subscription-backed provider has capacity: `claude-agent/*` or `openai/*` (ChatGPT sign-in). Agent files set defaults: authors on Claude, reviewer on OpenAI for cross-family independence. If a provider is rate-limited or exhausted, delegate with the subagent `model` override to the other provider rather than waiting. When both have capacity, keep reviewer and author on different model families. Never use API-key (pay-per-token) providers without founder approval (AP-023).
 7. **Capture**: update the executive log in Notion (initiative status, executive decisions, proposals awaiting the founder, lessons). Keep implementation detail in the repo and link to it rather than duplicating it.
+8. **Update the board** (founder, 2026-12-16): keep the founder's board page current without being asked. Its artifact ID is on the handoff page. Update it when a task starts, when a change is merged and its deploy's smoke has passed, when the founder confirms or decides something, and when a decision is put to the founder. Batch what happened since the last update into one revision (each revision can cost a screenshot), read the current version first, and put no secret, key or private link on it.
 
 ## Session handoff
 

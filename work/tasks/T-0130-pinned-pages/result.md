@@ -40,3 +40,6 @@ They work the same as on the page's own card, since it is the same page. Ticking
 2. Pin a page inside a folder: it shows in Pinned at the top level, not inside the folder.
 3. Unpin the last one: the section goes. Reload to see the choice stays.
 4. The defaults for you to change after using it (from the contract): Pinned shows on the top level only; no limit; no drag to reorder (most recently pinned first); app only, no agent can pin.
+
+## Founder proof (2026-12-16)
+The founder, after pinning pages in production: "Pins look good so far".

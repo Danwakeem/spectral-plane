@@ -33,3 +33,6 @@ Not checked by eye: Arcade theme (the same classes as cards; not screenshotted).
 
 ## Founder's steps
 Pin two or three pages on app.speck.page after deploy; open a folder and see the strip still there; scroll it sideways with a trackpad or finger; press a tile to open the page; press its pin to unpin. Check the strip on your phone.
+
+## Founder proof (2026-12-16)
+The founder, after trying the strip in production: "The small pins look good".

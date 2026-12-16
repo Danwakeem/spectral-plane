@@ -62,3 +62,6 @@ If it still pans, tell me what you were doing when it happened (the screen, and 
 
 ## After review (executive, 2026-12-16)
 The work was rebuilt on a main that has the pinned strip (T-0131) and bulk actions (T-0135). The reviewer found the new test failed there, and two fixes were applied: the test's selector for a pinned page is now `[data-pin-tile]` (was `[data-pinned-card]`), and the strip's `-mx-1` in `pinned-strip.tsx` is removed (it made its parents' content 4 px wider than their box; so the line above that says no negative margin exists was true only before the strip). The strip's screen-reader spans also got `top-0 left-0`. Test counts above are from before the rebuild; the reviewer's record has the current ones.
+
+## Founder proof (2026-12-16)
+The founder, on the iPad in Safari (the work was tested in Chromium only): "Sideways scroll on the iPad is working great."
