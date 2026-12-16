@@ -1,7 +1,7 @@
 ---
 id: T-0133
 title: The app never scrolls sideways on a tablet
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
