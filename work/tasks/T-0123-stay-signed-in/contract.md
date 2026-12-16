@@ -1,7 +1,7 @@
 ---
 id: T-0123
 title: Stay signed in when arriving at the app from a link elsewhere, and renew a session while it is used
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
