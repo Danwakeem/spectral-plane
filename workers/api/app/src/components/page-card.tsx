@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useDraggable } from "@dnd-kit/core";
-import { ArchiveIcon, ArchiveRestoreIcon, FolderIcon, GlobeIcon, ImageOffIcon, LockIcon, MessageSquareIcon, MoreHorizontalIcon, PinIcon, PinOffIcon, UsersIcon } from "lucide-react";
+import { ArchiveIcon, ArchiveRestoreIcon, FolderIcon, GlobeIcon, ImageOffIcon, LockIcon, MessageSquareIcon, MoreHorizontalIcon, PencilIcon, PencilOffIcon, PinIcon, PinOffIcon, UsersIcon } from "lucide-react";
 import { Link } from "react-router";
 import { DragHandle, Tick } from "@/components/drag-handle";
 import { Badge } from "@/components/ui/badge";
@@ -139,6 +139,7 @@ export function PageCard({
             </p>
           )}
         </div>
+        <VisitorsButton page={page} onVisitors={onVisitors} />
         <PinButton page={page} onPin={onPin} />
         <ActionsMenu
           page={page}
@@ -185,6 +186,31 @@ function PinButton({ page, onPin }: { page: PageData; onPin: (page: PageData, pi
       className={cn("pin-button relative z-10 -mt-1 size-10 shrink-0 cursor-pointer md:size-8", pinned ? "text-primary" : "text-muted-foreground")}
     >
       <PinIcon className={cn(pinned && "fill-primary/30")} />
+    </Button>
+  );
+}
+
+/**
+ * The mark of a public, published page's card (T-0153): whether visitors with the link can change what the page saves. A toggle built like the pin
+ * (`.pin-button`): muted and shown on hover or focus while view only, in the primary colour and always shown while visitors can change data.
+ * Pressing it does what the menu item does (`onVisitors`: the confirmation to allow, at once to stop). A private or archived page has none.
+ */
+function VisitorsButton({ page, onVisitors }: { page: PageData; onVisitors: (page: PageData) => void }) {
+  if (page.state !== "published" || page.visibility !== "public") return null;
+  const on = page.visitorsCanChange;
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      data-visitors-mark={on ? "on" : "off"}
+      aria-pressed={on}
+      aria-label={on ? `Visitors can change ${page.title}'s data. Stop them…` : `Visitors can only view ${page.title}'s data. Let them change it…`}
+      title={on ? "Visitors can change data. Stop them" : "Visitors can only view. Let them change data"}
+      onClick={() => onVisitors(page)}
+      className={cn("pin-button relative z-10 -mt-1 size-10 shrink-0 cursor-pointer md:size-8", on ? "text-primary" : "text-muted-foreground")}
+    >
+      {on ? <PencilIcon className="fill-primary/30" /> : <PencilOffIcon />}
     </Button>
   );
 }

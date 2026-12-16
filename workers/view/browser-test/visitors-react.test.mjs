@@ -121,6 +121,11 @@ describe("anyone with the link can change its data", () => {
 
   it("is turned on from the menu with a confirmation, and the page's own button saves again", async () => {
     const [{ id }] = await stack.query("SELECT id FROM artifacts WHERE owner = ?", accountId);
+    // The card's mark says view only (T-0153); a private page has none (checked at the end).
+    const mark = card("Votes").locator("[data-visitors-mark]");
+    expect(await mark.getAttribute("data-visitors-mark")).toBe("off");
+    expect(await mark.getAttribute("aria-label")).toBe("Visitors can only view Votes's data. Let them change it…");
+    expect(await mark.getAttribute("aria-pressed")).toBe("false");
     await openMenu("Votes");
     await page.getByRole("menuitem", { name: "Let visitors change data…" }).click();
     const dialog = page.getByRole("alertdialog");
@@ -139,6 +144,17 @@ describe("anyone with the link can change its data", () => {
     await visitor.locator("#take").click();
     await visitor.waitForFunction(() => document.getElementById("out").textContent === "taken");
     expect(await guestChanges(id)).toBe(1);
+    // The mark now says visitors can change data, and pressing it stops it at once, as the menu item does.
+    await expect.poll(() => mark.getAttribute("data-visitors-mark")).toBe("on");
+    expect(await mark.getAttribute("aria-pressed")).toBe("true");
+    expect(await mark.getAttribute("aria-label")).toBe("Visitors can change Votes's data. Stop them…");
+    await mark.click();
+    await expect.poll(() => column(id)).toBeNull();
+    await expect.poll(() => mark.getAttribute("data-visitors-mark")).toBe("off");
+    // Back on for the next test, through the mark: pressing it while off asks first, as the menu item does.
+    await mark.click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Let visitors change data" }).click();
+    await expect.poll(() => column(id)).toBe("on");
   });
 
   it("is stopped from the menu at once; making the page private clears it, and making it public again does not reopen it", async () => {
@@ -160,6 +176,7 @@ describe("anyone with the link can change its data", () => {
     await count(page.getByRole("alertdialog").getByRole("checkbox"), 0);
     await page.getByRole("alertdialog").getByRole("button", { name: "Make private" }).click();
     await see(card("Votes").locator('[data-visibility="restricted"]'));
+    await count(card("Votes").locator("[data-visitors-mark]"), 0);
     expect(await column(id)).toBeNull();
     await openMenu("Votes");
     await page.getByRole("menuitem", { name: "Make public…" }).click();
