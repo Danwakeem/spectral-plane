@@ -9,8 +9,6 @@ export interface Template {
   version: number;
   title: string;
   description: string;
-  /** The page keeps its data in state, so a copy must be public until the app can give a private page its state (R-0022 §3). */
-  needsState: boolean;
   html: string;
   /** The page's starting slots, in the order they are written; `at` is the copy's time. Each value is at most 2,048 bytes as JSON. */
   slotsAt(at: string): { key: string; value: unknown }[];

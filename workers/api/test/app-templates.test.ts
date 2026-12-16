@@ -64,8 +64,8 @@ describe("the list", () => {
     const b = await person();
     const [one, two] = [await (await app("/_api/templates", { token: a.token })).json<any>(), await (await app("/_api/templates", { token: b.token })).json<any>()];
     expect(one).toEqual(two);
-    expect(one.templates).toEqual(TEMPLATES.map(({ id, title, description, needsState }) => ({ id, title, description, needsState })));
-    expect(one.templates[0]).toMatchObject({ id: "board", needsState: true });
+    expect(one.templates).toEqual(TEMPLATES.map(({ id, title, description }) => ({ id, title, description })));
+    expect(one.templates[0]).toMatchObject({ id: "board" });
     expect(JSON.stringify(one)).not.toMatch(new RegExp(`${a.accountId}|${b.accountId}|<html|<script`, "i"));
     const none = await app("/_api/templates");
     expect(none.status).toBe(401);
@@ -170,6 +170,23 @@ describe("3: the page is the template's own text, nothing from the request", () 
   });
 });
 
+describe("the board's prompt", () => {
+  const sha = async (text: string) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  it("is, on a public address, byte for byte what it was before T-0158; in the app's frame it names the page and makes no privacy claim; elsewhere it asks for a pasted link", async () => {
+    const html = TEMPLATES[0]!.html;
+    expect(await sha(/<pre id="board-prompt"[^>]*>([\s\S]*?)<\/pre>/.exec(html)![1]!)).toBe("28ac3dfa31fbbb3c454dbc5e47137c88807a34e1aa183d05b82cb54bc86c1b45");
+    // Only exactly /_frame/pages/<uuid> gives the neutral prompt, naming the page's real id and making no claim about who can see it.
+    const frame = /else if\(fid\)\{pre\.textContent=("[\s\S]*?")\.split\('PAGE_ID'\)\.join\(fid\[1\]\)\}/.exec(html)![1]!;
+    const text = JSON.parse(frame) as string;
+    expect(html).toContain("/^\\/_frame\\/pages\\/([0-9a-fA-F-]{36})$/.exec(location.pathname)");
+    expect(text.replace("PAGE_ID", "0190a1b2-0000-7000-8000-000000000001")).toContain('a page in my pages, titled "Board", with the page id 0190a1b2-0000-7000-8000-000000000001');
+    expect(text).not.toMatch(/private page|Only I can see|https?:|PAGE_ADDRESS|Anyone who has the link|paste this page/);
+    expect(text).toContain("Keep card details free of secrets, passwords, keys and private links.");
+    // Anywhere else (a chat's preview), the earlier text: the page's address is for the person to paste.
+    expect(html).toContain(`else{pre.textContent=pre.textContent.split('PAGE_ADDRESS').join("(paste this page's public link here)")}`);
+  });
+});
+
 describe("4: visitors may change data only if the request says so, and never on a restricted copy", () => {
   it("leaves the box off by default and by `false`; a keyless change is refused and the cards stay", async () => {
     const a = await person();
@@ -197,19 +214,28 @@ describe("4: visitors may change data only if the request says so, and never on 
     expect(await count("artifacts")).toBe(before);
   });
 
-  it("refuses a private copy of the board, and a private copy with the box ticked, in the capability itself; nothing is made", async () => {
+  it("makes a private copy of the board with its starting state, and refuses a private copy with the box ticked, a bad visibility or none; only the allowed copy is made", async () => {
     const a = await person();
     const asked = { token: a.token, csrf: a.csrf, templateId: "board" };
-    const priv = await copyTemplate({ ...asked, visibility: "restricted" }, context());
-    expect(priv).toMatchObject({ ok: false, error: { code: "invalid_request" } });
     expect(await copyTemplate({ ...asked, visibility: "restricted", visitorsCanChange: true }, context())).toMatchObject({ ok: false, error: { code: "invalid_request" } });
     expect(await copyTemplate({ ...asked, visibility: "secret" }, context())).toMatchObject({ ok: false, error: { code: "invalid_request" } });
     expect(await copyTemplate({ ...asked }, context())).toMatchObject({ ok: false, error: { code: "invalid_request" } });
-    // Through the route too, with the words the screen may show.
-    const routed = await copy(a, { visibility: "restricted" });
-    expect(routed.status).toBe(400);
-    expect(routed.body.error.message).toMatch(/public/);
     expect(await count("artifacts")).toBe(0);
+    const routed = await copy(a, { visibility: "restricted" });
+    expect(routed.status).toBe(200);
+    expect(routed.body).toMatchObject({ visibility: "restricted", visitorsCanChange: false, viewUrl: null });
+    const id: string = routed.body.artifactId;
+    expect(await count("state_slots")).toBe(2);
+    expect((await pagesOf(a))[0]).toMatchObject({ visibility: "restricted", visitorsCanChange: false });
+    // Its state reads in the app, with the five lanes' cards; its public addresses answer as an unknown link; visitors cannot change it.
+    const state = await (await app(`/_api/pages/${id}/state`, { token: a.token })).json<any>();
+    expect(state.visitorsCanChange).toBe(false);
+    expect(Object.keys(state.slots).sort()).toEqual(["board", "c1"]);
+    const linkId = await linkOf(id);
+    const unknown = await viewState({ linkId: "x".repeat(linkId.length) }, { store });
+    expect(await viewState({ linkId }, { store })).toEqual(unknown);
+    expect(await guest(linkId, "c1", { r: 2, c: [] }, 1)).toMatchObject({ ok: false });
+    expect(await column(id)).toBeNull();
   });
 });
 

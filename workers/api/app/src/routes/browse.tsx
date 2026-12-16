@@ -103,10 +103,10 @@ function CopyBody({ template, onClose }: { template: TemplateData; onClose: () =
           </div>
         </div>
         <div className="flex items-start gap-3">
-          <RadioGroupItem value="restricted" id="copy-private" className="mt-0.5" disabled={template.needsState} />
+          <RadioGroupItem value="restricted" id="copy-private" className="mt-0.5" />
           <div className="grid flex-1 gap-1">
-            <Label htmlFor="copy-private" className={`gap-1.5 ${template.needsState ? "opacity-60" : ""}`}><LockIcon className="size-4" aria-hidden="true" />Private</Label>
-            <p className="text-sm text-muted-foreground">{template.needsState ? "Private boards need the app's state view, coming next." : "Only you, signed in to this app."}</p>
+            <Label htmlFor="copy-private" className="gap-1.5"><LockIcon className="size-4" aria-hidden="true" />Private</Label>
+            <p className="text-sm text-muted-foreground">Only you, signed in to this app.</p>
           </div>
         </div>
       </RadioGroup>

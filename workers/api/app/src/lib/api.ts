@@ -34,8 +34,6 @@ export interface TemplateData {
   id: string;
   title: string;
   description: string;
-  /** Its data lives in the page's saved state, so a copy can only be public for now. */
-  needsState: boolean;
 }
 /** A folder of the person's. The name is the person's own text: draw it as text. */
 export interface FolderData {

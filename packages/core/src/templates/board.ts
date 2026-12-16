@@ -198,6 +198,40 @@ article p{margin:0;font-size:.875rem;color:var(--muted-foreground);overflow-wrap
 
 /** The words that stand for the page's own address in the prompt; the page's script puts the page's own address (`location.origin` and `location.pathname`) in their place. */
 const ADDRESS_TOKEN = "PAGE_ADDRESS";
+const PAGE_ID_TOKEN = "PAGE_ID";
+
+/** The prompt a person pastes into their agent. Written to the agent, complete on its own, and readable by the person as how the board works. */
+const PROMPT_LINES = [
+  `You are helping me keep a board up to date. The board is a page at ${ADDRESS_TOKEN} . Its cards are the page's saved data (its state), not its html, so change the cards with the state tools for this page (read_state to read, set_state to write) and never publish a new version of the page for a card change.`,
+  ``,
+  `Lanes, left to right: backlog, figuring (Figuring out), waiting (Waiting on you), working (Working on), done (Done). The lane Done shows only its last five cards, and a count of all of them.`,
+  ``,
+  `How the data is laid out:`,
+  `- The slot "board" is the index: {"rev": number, "at": ISO time, "done": number of cards in Done, "k": [["c1", 1], ["c2", 3]]}. "k" lists the chunk slots, each with its revision r.`,
+  `- Each chunk slot ("c1", "c2", ...) holds {"r": revision, "c": [cards]}. Keep every slot under 2,048 bytes as JSON: when a chunk is nearly full, start the next one ("c2", ...) and add it to "k".`,
+  `- A card is {"i": id, "l": lane, "o": number, "t": label, "k": kind, "h": title, "s": one line, "d": details}. i is lower case letters, digits and "-", unique. l is one of the five lane names above. o orders cards inside a lane, lowest first (leave gaps, such as 1000, 2000, so a card can go between). t is a short label (may be empty). k is the kind: "Task", "Idea" or "Decision" ("Decision" is drawn highlighted). d is a list of [heading, text] pairs, where text is a string or a list of strings.`,
+  ``,
+  `To change the board: read the state, change the cards in the chunk that holds them (read_state gives each slot's seq; send it as baseSeq so you do not overwrite a newer change), raise that chunk's "r" by one, write the chunk, and only then write "board" with "rev" raised by one, the new "k", and "done" set to the number of cards in the lane Done. The open board redraws when "rev" rises, after its refresh button is pressed or when its tab is shown again.`,
+  ``,
+  `Anyone who has the link can read this board. Keep card details free of secrets, passwords, keys and private links.`,
+];
+
+const PROMPT = PROMPT_LINES.join("\n");
+
+/**
+ * The same prompt for the app's frame (`/_frame/pages/<id>`), where the page may be public or private: it names the page by its id (the frame's address carries it) and its title,
+ * which an agent with the owner's key finds with get_artifact or list_artifacts, and says nothing about who can see it. No link, key or secret.
+ */
+const FRAME_PROMPT = PROMPT_LINES.map((line, n) =>
+  n === 0
+    ? line.replace(
+        `a page at ${ADDRESS_TOKEN} .`,
+        `a page in my pages, titled "Board", with the page id ${PAGE_ID_TOKEN} (look it up with get_artifact or list_artifacts, and pass that id as artifactId to the state tools).`,
+      )
+    : line.startsWith("Anyone who has the link")
+      ? `Keep card details free of secrets, passwords, keys and private links.`
+      : line,
+).join("\n");
 
 // The page's script. It only reads state: it never writes, so it behaves the same whether or not the owner let visitors change data.
 // It looks again when the person opens the refresh button, and when the tab comes back to the front; it has no timer.
@@ -262,7 +296,11 @@ function back(){if(document.visibilityState!=='visible'||Date.now()-last<400)ret
 document.addEventListener('visibilitychange',back);window.addEventListener('focus',back);window.addEventListener('pageshow',back);
 btn.hidden=false;btn.addEventListener('click',function(){check(true)});
 var pre=document.getElementById('board-prompt'),copy=document.getElementById('board-copy'),help=document.getElementById('board-help');
-pre.textContent=pre.textContent.split('${ADDRESS_TOKEN}').join(pub?location.origin+location.pathname:"(paste this page's public link here)");
+// On /a/ the page's own link is the address. In the app's frame (exactly /_frame/pages/<id>) the page is named by its id and says nothing about who can see it. Anywhere else (a chat's preview) there is no address to give.
+var fid=/^\\/_frame\\/pages\\/([0-9a-fA-F-]{36})$/.exec(location.pathname);
+if(pub){pre.textContent=pre.textContent.split('${ADDRESS_TOKEN}').join(location.origin+location.pathname)}
+else if(fid){pre.textContent=${JSON.stringify(FRAME_PROMPT)}.split('${PAGE_ID_TOKEN}').join(fid[1])}
+else{pre.textContent=pre.textContent.split('${ADDRESS_TOKEN}').join("(paste this page's public link here)")}
 function pick(){var r=document.createRange();r.selectNodeContents(pre);var g=getSelection();g.removeAllRanges();g.addRange(r)}
 // Copy: the clipboard API first; a sandboxed page may be refused it, so then the block is selected and the browser's own copy command runs in the same click. If that fails too the selection stays for the person to copy.
 function legacy(){pick();var ok=false;try{ok=document.execCommand('copy')}catch(e){}copy.textContent=ok?'Copied':'Selected: copy it'}
@@ -275,22 +313,6 @@ back();
 })();`;
 
 const DESCRIPTION = "A board with five lanes: backlog, figuring out, waiting on you, working on and done. Your agent keeps its cards up to date.";
-
-/** The prompt a person pastes into their agent. Written to the agent, complete on its own, and readable by the person as how the board works. */
-const PROMPT = [
-  `You are helping me keep a board up to date. The board is a page at ${ADDRESS_TOKEN} . Its cards are the page's saved data (its state), not its html, so change the cards with the state tools for this page (read_state to read, set_state to write) and never publish a new version of the page for a card change.`,
-  ``,
-  `Lanes, left to right: backlog, figuring (Figuring out), waiting (Waiting on you), working (Working on), done (Done). The lane Done shows only its last five cards, and a count of all of them.`,
-  ``,
-  `How the data is laid out:`,
-  `- The slot "board" is the index: {"rev": number, "at": ISO time, "done": number of cards in Done, "k": [["c1", 1], ["c2", 3]]}. "k" lists the chunk slots, each with its revision r.`,
-  `- Each chunk slot ("c1", "c2", ...) holds {"r": revision, "c": [cards]}. Keep every slot under 2,048 bytes as JSON: when a chunk is nearly full, start the next one ("c2", ...) and add it to "k".`,
-  `- A card is {"i": id, "l": lane, "o": number, "t": label, "k": kind, "h": title, "s": one line, "d": details}. i is lower case letters, digits and "-", unique. l is one of the five lane names above. o orders cards inside a lane, lowest first (leave gaps, such as 1000, 2000, so a card can go between). t is a short label (may be empty). k is the kind: "Task", "Idea" or "Decision" ("Decision" is drawn highlighted). d is a list of [heading, text] pairs, where text is a string or a list of strings.`,
-  ``,
-  `To change the board: read the state, change the cards in the chunk that holds them (read_state gives each slot's seq; send it as baseSeq so you do not overwrite a newer change), raise that chunk's "r" by one, write the chunk, and only then write "board" with "rev" raised by one, the new "k", and "done" set to the number of cards in the lane Done. The open board redraws when "rev" rises, after its refresh button is pressed or when its tab is shown again.`,
-  ``,
-  `Anyone who has the link can read this board. Keep card details free of secrets, passwords, keys and private links.`,
-].join("\n");
 
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -337,7 +359,6 @@ export const BOARD_TEMPLATE: Template = {
   version: 1,
   title: "Board",
   description: "Five lanes for work in progress: backlog, figuring out, waiting on you, working on and done. Its cards are the page's saved data, so your agent can keep them up to date.",
-  needsState: true,
   html: pageHtml(),
   slotsAt,
 };
