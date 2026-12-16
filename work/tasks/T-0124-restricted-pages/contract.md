@@ -1,7 +1,7 @@
 ---
 id: T-0124
 title: Restricted pages for the Personal space, and new pages start restricted (R-0020 B1)
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
