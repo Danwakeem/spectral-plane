@@ -42,13 +42,31 @@ async function migrate(state) {
  * `github`: the address of a stand-in for GitHub (T-0063). The app is then reached as `app`, at `localhost` on the
  * API's port: a different site from the 127.0.0.1 stand-in, as GitHub is from the app.
  * `google`: the address of a stand-in for Google (T-0089): its authorization, token and key addresses, and a client id and secret.
+ * `pickPort`: how a port is chosen (a test may make the first choice a taken one).
+ * A port that `freePort` found can be taken by another process before Wrangler binds it (T-0138): when a dev server
+ * says "Address already in use" or exits before it is ready, the pair is stopped and started again on new ports, up to three tries.
  */
-export async function startStack({ entries = {}, artifactOrigin, github, google } = {}) {
+export async function startStack(options = {}) {
+  const tries = 3;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await startStackOnce(options);
+    } catch (error) {
+      if (!(error instanceof PortTaken) || attempt >= tries) throw error;
+    }
+  }
+}
+
+/** A dev server did not come up because its address was in use, or it ended before it was ready. */
+class PortTaken extends Error {}
+
+async function startStackOnce({ entries = {}, artifactOrigin, github, google, pickPort = freePort } = {}) {
   const script = (entry) => (entry ? [fileURLToPath(new URL(entry, import.meta.url))] : []);
   const dir = await mkdtemp(`${tmpdir()}/view-browser.`);
   await mkdir(`${dir}/home`);
   const children = [];
   const logs = [];
+  let taken = false;
   const env = {
     PATH: process.env.PATH,
     HOME: `${dir}/home`,
@@ -60,7 +78,9 @@ export async function startStack({ entries = {}, artifactOrigin, github, google 
   };
 
   // Each dev server leads its own process group, so that stopping kills all of it.
+  let stopped = false;
   const stop = async () => {
+    stopped = true;
     for (const child of children) {
       try {
         process.kill(-child.pid, "SIGKILL");
@@ -80,12 +100,22 @@ export async function startStack({ entries = {}, artifactOrigin, github, google 
       { cwd: ROOT, env, detached: true, stdio: ["ignore", "pipe", "pipe"] },
     );
     children.push(child);
-    for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk) => logs.push(`[${script}] ${chunk}`));
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.on("data", (chunk) => {
+        logs.push(`[${script}] ${chunk}`);
+        if (/address already in use|EADDRINUSE/i.test(String(chunk))) taken = true;
+      });
+    }
+    child.on("exit", () => {
+      // A dev server never ends by itself while the stack is up: it ended before it was ready.
+      if (!stopped) taken = true;
+    });
   }
 
   async function ready(url, ok) {
     const deadline = Date.now() + 55_000;
     while (Date.now() < deadline) {
+      if (taken) throw new PortTaken(`a dev server did not start (address in use, or it exited): ${url}\n${logs.join("")}`);
       try {
         // A dev server whose build failed accepts the request and never answers.
         if (ok(await fetch(url, { signal: AbortSignal.timeout(10_000) }))) return;
@@ -100,7 +130,7 @@ export async function startStack({ entries = {}, artifactOrigin, github, google 
   try {
     const state = `${dir}/state`;
     await migrate(state);
-    const [apiPort, viewPort] = [await freePort(), await freePort()];
+    const [apiPort, viewPort] = [await pickPort(), await pickPort()];
     const api = `http://127.0.0.1:${apiPort}`;
     const view = `http://127.0.0.1:${viewPort}`;
     const app = `http://localhost:${apiPort}`;
