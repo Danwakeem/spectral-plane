@@ -1,7 +1,7 @@
 ---
 id: T-0151
 title: Smoke tests: run every failing case without paying the whole script each time
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
