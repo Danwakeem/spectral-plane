@@ -25,13 +25,27 @@ const FAILED: Record<string, string> = {
   unavailable: "Your copy was made, but it could not be filled in. It is in your Pages: archive it and try again.",
 };
 
+/** The server's address for a public copy, if it is a plain http(s) viewer page link (`/a/<link>`) and nothing else. */
+function viewerLink(address: string): string | null {
+  try {
+    const url = new URL(address);
+    return (url.protocol === "https:" || url.protocol === "http:") && /^\/a\/[A-Za-z0-9_-]+$/.test(url.pathname) && !url.search && !url.hash && !url.username ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function action({ request }: ActionFunctionArgs): Promise<Outcome | Response> {
   const form = await request.formData();
   const visibility = form.get("visibility") === "restricted" ? "restricted" : "public";
   // Only a ticked box on a public copy says anything about visitors; a private copy never carries it.
   const visitors = visibility === "public" && form.get("visitors") === "yes";
   const done = await copyTemplate(String(form.get("csrf") ?? ""), String(form.get("templateId") ?? ""), visibility, visitors);
-  if (done.ok && typeof done.body.artifactId === "string") return redirect(`/pages/${encodeURIComponent(done.body.artifactId)}`);
+  if (done.ok && typeof done.body.artifactId === "string") {
+    // A public copy goes to the public link the server answered with (where its card on Pages leads); the address is the answer's own, checked to be a viewer page link.
+    const link = typeof done.body.viewUrl === "string" ? viewerLink(done.body.viewUrl) : null;
+    return redirect(link ?? `/pages/${encodeURIComponent(done.body.artifactId)}`);
+  }
   return { ok: false, message: FAILED[done.ok ? "" : done.code] ?? "Nothing was made. Please try again." };
 }
 
