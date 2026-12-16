@@ -3,6 +3,7 @@
 // (workers/view/test/images.test.mjs).
 import { sha256Hex } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import photoUrl from "../smoke-test/fixtures/small-photo-with-gps-800x600.jpg?inline";
 import { IMAGE_SHRINK } from "../src/images";
 import { call, E2E_KEY, env, headers, httpPublish, KEY, META, migrate, OTHER_KEY, tool } from "./helpers";
 
@@ -228,6 +229,27 @@ describe.each([
     const row = (await lastRow())!;
     expect(row).toMatchObject({ content_type: "image/jpeg", bytes: 300_000, sha256: await sha256Hex(small), artifact_id: artifactId });
     expect(await storedBytes(row)).toEqual(small);
+  });
+
+  it("stores a JPEG the shrinker returned with its GPS data without it, the picture otherwise as it was (T-0136)", async () => {
+    // What production showed: Images hands the JPEG back still holding the photo's location.
+    const withGps = Uint8Array.from(atob(photoUrl.slice(photoUrl.indexOf(",") + 1)), (c) => c.charCodeAt(0));
+    const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+    const latitude = "0000002f000000010000002600000001";
+    expect(hex(withGps)).toContain(latitude);
+    await images(() => withGps);
+    const artifactId = await publish();
+    const [ok] = await add(artifactId, base64(jpeg(2_900_000)));
+    expect(ok).toBe(true);
+    const row = (await lastRow())!;
+    const served = await storedBytes(row);
+    expect(hex(served)).not.toContain(latitude);
+    expect(new TextDecoder("latin1").decode(served)).not.toContain("Exif");
+    expect(row).toMatchObject({ content_type: "image/jpeg", bytes: served.byteLength, sha256: await sha256Hex(served) });
+    expect(served.byteLength).toBeLessThan(withGps.byteLength);
+    // From the start of scan the bytes are those the shrinker gave.
+    const scan = (b: Uint8Array) => hex(b.subarray(b.findIndex((x, i) => x === 0xff && b[i + 1] === 0xda)));
+    expect(scan(served)).toBe(scan(withGps));
   });
 
   it("keeps a PNG a PNG when the result is small enough, in one transformation", async () => {
