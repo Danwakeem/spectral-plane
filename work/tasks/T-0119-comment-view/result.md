@@ -61,3 +61,7 @@ No publish key appears in any new answer (asserted in the workerd tests). Take-d
 ## Merge with folders (T-0118)
 
 Rebuilt on main after folders (a9be59c). The card keeps the tick box, grip and "Move to…", and gains the Comments item and the badge link. The view's back link returns to the page's folder (`/pages?folder=…`). One new Chromium test covers opening from a card inside a folder and the way back.
+
+## Founder proof
+
+2026-12-16, the founder on production, in Safari on the phone, with the probe page (a page that tries to reach the app from inside the Comments view frame) open in the app's Comments view: "Got it all say blocked".
