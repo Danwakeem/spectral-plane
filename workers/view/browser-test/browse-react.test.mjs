@@ -92,9 +92,10 @@ describe("browse, and the board as a template", () => {
     expect(await box.isChecked()).toBe(false);
     await dialog.getByRole("button", { name: "Make my copy" }).click();
     // A public copy lands on its public link, on the viewer's origin, where the board loads its cards.
-    const [{ id, link_id: link, v }] = await stack.query("SELECT a.id, a.visitor_edits AS v, l.link_id FROM artifacts a JOIN links l ON l.artifact_id = a.id");
+    await page.waitForURL(new RegExp(`^${stack.view.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/a/[A-Za-z0-9_-]+$`));
+    const [{ link_id: link, v }] = await stack.query("SELECT a.visitor_edits AS v, l.link_id FROM artifacts a JOIN links l ON l.artifact_id = a.id");
     expect(v).toBeNull();
-    await page.waitForURL(`${stack.view}/a/${link}`);
+    expect(page.url()).toBe(`${stack.view}/a/${link}`);
     await see(page.getByRole("heading", { name: "Backlog", level: 2 }));
     expect(violations).toEqual([]);
     // Back in the app, the new page's card on Pages opens that same address.
@@ -102,7 +103,6 @@ describe("browse, and the board as a template", () => {
     const card = page.locator("[data-page-card]").filter({ has: page.getByRole("heading", { name: "Board" }) });
     await see(card);
     expect(await card.getByRole("link", { name: "Board" }).getAttribute("href")).toBe(`${stack.view}/a/${link}`);
-    expect(id).toBeTruthy();
   });
 
   it("shows a visitor the five lanes and the example cards under the viewer's policy, and refuses a keyless change", async () => {
