@@ -1,7 +1,7 @@
 ---
 id: T-0137
 title: Picture metadata strip: trailing data, thumbnails, non-ICC APP2, PNG chunks
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
