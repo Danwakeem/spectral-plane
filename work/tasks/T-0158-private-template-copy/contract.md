@@ -1,7 +1,7 @@
 ---
 id: T-0158
 title: A private copy of the board template can be made from Browse
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
