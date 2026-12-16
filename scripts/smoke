@@ -1733,6 +1733,18 @@ unknown_route "app react: picture of an id that is nobody's"
 [ "$unknown_status" = 404 ] || die "app react: the unknown /_api picture: status $unknown_status, want 404"
 echo "smoke: ok: app react: a page's picture with no session, or for an id nobody has: the unknown route's answer, byte for byte"
 
+# The commenting view (T-0119, R-0019 B2): this script has no session, so the frame address of a page, even asked as a frame of the app asks, is
+# the unknown route's answer byte for byte (nothing says the page exists), and the comments read is refused as a visitor in fixed JSON. The
+# shell's own policy, with its `frame-src`, is only ever served to a session: workers/api/test/app-react.test.ts holds its exact value.
+app_request "app react: the frame address without a session" "/_frame/pages/$id?v=1" -H 'Sec-Fetch-Dest: iframe' -H 'Sec-Fetch-Site: same-origin'
+unknown_route "app react: the frame address without a session"
+cmp -s "$tmp/body" "$tmp/unknown-picture" || die "app react: the frame address without a session: not the unknown route's bytes"
+app_request "app react: thread read without a session" "/_api/pages/$id/comments"
+want "app react: thread read without a session" 401
+json_headers_are "app react: thread read without a session"
+check "app react: thread read without a session: one fixed error and nothing else" '. == {"error": {"code": "unauthorized"}}'
+echo "smoke: ok: app react: the frame address of a page with no session: the unknown route's answer, byte for byte; its thread read: 401 in fixed JSON"
+
 # The key still works at /mcp on the app's host (keys are unchanged there).
 app_api "app MCP publish with the key" yes /mcp "${mcp[@]}" --data "$mcp_publish"
 want "app MCP publish with the key" 200

@@ -171,7 +171,7 @@ describe("the Pages screen", () => {
   });
 
   it("opens the public page in a new tab, with no opener, when the card is clicked anywhere on it, and by keyboard", async () => {
-    const link = card("Back garden plan").getByRole("link");
+    const link = card("Back garden plan").getByRole("link", { name: /Back garden plan/ });
     expect(await link.getAttribute("href")).toBe(plain.viewUrl);
     expect(await link.getAttribute("target")).toBe("_blank");
     expect(await link.getAttribute("rel")).toBe("noopener noreferrer");
@@ -187,7 +187,7 @@ describe("the Pages screen", () => {
     context.on("page", record);
     // Everything a person can press shows the pointer: the card's link, the menu button, and a menu item.
     const cursorOf = (locator) => locator.evaluate((el) => getComputedStyle(el).cursor);
-    expect(await cursorOf(card("Back garden plan").getByRole("link"))).toBe("pointer");
+    expect(await cursorOf(card("Back garden plan").getByRole("link", { name: /Back garden plan/ }))).toBe("pointer");
     expect(await cursorOf(card("Back garden plan").getByRole("button", { name: "Actions for Back garden plan" }))).toBe("pointer");
     await card("Back garden plan").getByRole("button", { name: "Actions for Back garden plan" }).click();
     await see(page.getByRole("menuitem", { name: "Archive" }));

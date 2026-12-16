@@ -103,9 +103,13 @@ export function PageCard({
             {page.state === "archived" && <Badge variant="secondary">Archived</Badge>}
             {page.state === "removed" && <Badge variant="outline" className="border-destructive text-destructive">Removed by Spectral Plane</Badge>}
             {page.openComments > 0 && (
-              <Badge variant="secondary" className="gap-1">
-                <MessageSquareIcon className="size-3" aria-hidden="true" />
-                {page.openComments} open
+              // A link to the commenting view, above the stretched card link as the menu button is, so that it never opens the public page.
+              <Badge asChild variant="secondary" className="relative z-10 gap-1">
+                <Link to={`/pages/${page.id}`}>
+                  <MessageSquareIcon className="size-3" aria-hidden="true" />
+                  {page.openComments} open
+                  <span className="sr-only"> comments, open the commenting view</span>
+                </Link>
               </Badge>
             )}
           </div>
@@ -150,6 +154,12 @@ function ActionsMenu({ page, action, busy, onMove }: { page: PageData; action: A
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-44">
+        <DropdownMenuItem asChild>
+          <Link to={`/pages/${page.id}`}>
+            <MessageSquareIcon />
+            Comments
+          </Link>
+        </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => onMove(page)}>
           <FolderIcon />
           Move to…

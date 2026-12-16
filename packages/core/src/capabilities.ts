@@ -2318,6 +2318,8 @@ export interface PersonContext extends Pick<ReviseContext, "store" | "now"> {
   viewBase: URL;
   /** The Worker secret HOUSE_GITHUB_ID, as written; anything that is not a whole number names no account. */
   houseGithubId: string | undefined;
+  /** Worker secret the opaque author keys of a comment list are made under (R-0017 §5.2); any text, empty if the Worker has none. */
+  authorKeySecret?: string;
 }
 
 /** The page size of the list of one's own pages. */
@@ -2538,6 +2540,26 @@ export async function takeDownMyPage(input: unknown, ctx: PersonContext): Promis
   const person = await personOf(input, ctx, true);
   if (!person.ok) return person;
   return takeDownArtifact({ artifactId: field(input, "artifactId") }, { principal: person.value.principal, store: ctx.store, now: ctx.now });
+}
+
+/**
+ * One of the person's own pages as the viewer would show it now, for the commenting view of the app (R-0019 §5, T-0119): the existing
+ * `previewArtifact`, as this person. The page is the person's own and live, or it is the answer for a page that does not exist.
+ */
+export async function previewMyPage(input: unknown, ctx: PersonContext): Promise<Result<Preview>> {
+  const person = await personOf(input, ctx, false);
+  if (!person.ok) return person;
+  return previewArtifact({ artifactId: field(input, "artifactId") }, { principal: person.value.principal, store: ctx.store, now: ctx.now, viewBase: ctx.viewBase });
+}
+
+/** The comment threads of one of the person's own pages, all of them (resolved too): the existing `listComments`, as this person. A page taken down can still be read. */
+export async function listMyComments(input: unknown, ctx: PersonContext): Promise<Result<CommentList>> {
+  const person = await personOf(input, ctx, false);
+  if (!person.ok) return person;
+  return listComments(
+    { artifactId: field(input, "artifactId"), include: "all" },
+    { principal: person.value.principal, store: ctx.store, profiles: true, authorKeySecret: ctx.authorKeySecret ?? "" },
+  );
 }
 
 /** Puts one of the person's own pages back, by the take-down's number. The founder's take-down is not theirs to undo. */

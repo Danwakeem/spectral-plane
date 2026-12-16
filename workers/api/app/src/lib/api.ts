@@ -33,6 +33,38 @@ export interface FolderData {
   pages: number;
   folders: number;
 }
+/** One comment, as `/_api/pages/<id>/comments` gives it: `body`, `viaName` and the names are strangers' text, drawn as text only. */
+export interface CommentData {
+  commentId: string;
+  body: string;
+  via: string;
+  viaName: string | null;
+  version: number;
+  createdAt: string;
+  author?: { kind: "person"; name: string | null; in?: string; key?: string } | { kind: "agent"; name: string; for?: string | null };
+}
+export interface ThreadData {
+  threadId: string;
+  number: number;
+  version: number;
+  /** Where on the page, as recorded when it was written: from the page, never trusted. */
+  anchor: Record<string, unknown> | null;
+  resolved: boolean;
+  comments: CommentData[];
+}
+export interface CommentsData {
+  artifactId: string;
+  version: number;
+  seq: number;
+  threads: ThreadData[];
+}
+/** The page as the viewer would show it now (R-0019 §5): its html is untrusted and is only ever parsed, never put into this document. */
+export interface PreviewData {
+  artifactId: string;
+  title: string;
+  version: number;
+  html: string;
+}
 interface PagesAnswer {
   pages: PageData[];
   next: string | null;
@@ -121,6 +153,13 @@ export async function getPages(query: string | null): Promise<{ pages: PageData[
 }
 
 export const getFolders = async () => (await get<{ folders: FolderData[] }>("/_api/folders")).folders;
+export const getComments = (artifactId: string) => get<CommentsData>(`/_api/pages/${artifactId}/comments`);
+/** The page's html, or null: it is not live (archived, removed) and there is nothing to draw. */
+export async function getPreview(artifactId: string): Promise<PreviewData | null> {
+  const response = await fetch(`/_api/pages/${artifactId}/preview`, { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+  if (response.status === 401) return await signedOut();
+  return response.ok ? ((await response.json()) as PreviewData) : null;
+}
 
 export const getKeys = () => get<KeysData>("/_api/keys");
 /** The agents the person allowed, or null: the list could not be read just now (the keys above it are not affected). */

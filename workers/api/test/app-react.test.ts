@@ -13,7 +13,7 @@ const FOUNDER = "founder-test-key";
 const JSON_POLICY = "default-src 'none'; frame-ancestors 'none'";
 const ASSET_POLICY = "default-src 'none'";
 const shellPolicy = (nonce: string) =>
-  `default-src 'none'; script-src 'self'; style-src 'self' 'nonce-${nonce}'; font-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'`;
+  `default-src 'none'; script-src 'self'; style-src 'self' 'nonce-${nonce}'; font-src 'self'; img-src 'self'; connect-src 'self'; frame-src ${APP}/_frame/; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'`;
 const page = (title: string) => ({ title, html: `<!doctype html>${META}<p>${title}</p>` });
 
 beforeAll(migrate);
@@ -102,7 +102,8 @@ describe("the shell and the built files", () => {
     const nonce = /<meta name="style-nonce" content="([0-9a-f]{64})">/.exec(text)![1]!;
     expect(one.headers.get("content-security-policy")).toBe(shellPolicy(nonce));
     expect(nonce).not.toBe(/content="([0-9a-f]{64})"/.exec(await two.text())![1]);
-    expect(one.headers.get("content-security-policy")).not.toMatch(/unsafe-|\*|https?:/);
+    // Nothing loose, and the one address in it is the frame directive's (T-0119): the app's own frame addresses.
+    expect(one.headers.get("content-security-policy")!.replace(`frame-src ${APP}/_frame/; `, "")).not.toMatch(/unsafe-|\*|https?:/);
     expect(one.headers.get("cache-control")).toBe("no-store");
     expect(one.headers.get("referrer-policy")).toBe("no-referrer");
     expect(one.headers.get("x-content-type-options")).toBe("nosniff");

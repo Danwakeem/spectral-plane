@@ -220,7 +220,7 @@ ${alert("ok", `Key <strong>${esc(name)}</strong> is made. Copy it now: it is sho
 }
 
 export function personContext(env: Env): PersonContext {
-  return { store: artifactStore(env), now: new Date(), viewBase: new URL(env.VIEW_BASE), houseGithubId: env.HOUSE_GITHUB_ID, fetcher: imageFetcher() };
+  return { store: artifactStore(env), now: new Date(), viewBase: new URL(env.VIEW_BASE), houseGithubId: env.HOUSE_GITHUB_ID, fetcher: imageFetcher(), authorKeySecret: env.EMAIL_MATCH_KEY ?? "" };
 }
 
 /** A form post of this app: the exact origin, a form body, a size bound. Null if any is wrong. */
