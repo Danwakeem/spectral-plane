@@ -269,8 +269,15 @@ describe("the commenting view", () => {
     expect(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     const small = await p.locator("main button:visible, main a.inline-flex:visible").evaluateAll((all) => all.map((e) => [e.textContent.trim().slice(0, 20), Math.round(e.getBoundingClientRect().height)]).filter(([, h]) => h < 40));
     expect(small).toEqual([]);
-    const above = await p.evaluate(() => [document.querySelector("iframe").getBoundingClientRect().bottom <= document.querySelector("li[data-thread]").getBoundingClientRect().top]);
-    expect(above).toEqual([true]);
+    // T-0121 (R-0019 §6.5): on a phone the list is no longer under the frame; the two tabs show one or the other. Page first (the frame, no list),
+    // then Comments (the list, no frame). This replaces T-0119's "the list sits under the frame", which the tabs made untrue by design.
+    expect(await p.getByRole("tab", { name: "Page" }).getAttribute("aria-selected")).toBe("true");
+    expect(await p.evaluate(() => [document.querySelector("iframe").getBoundingClientRect().height > 0, document.querySelector("li[data-thread]").getBoundingClientRect().height === 0])).toEqual([true, true]);
+    await p.getByRole("tab", { name: /Comments/ }).click();
+    await see(p.locator("li[data-thread]"));
+    expect(await p.evaluate(() => [document.querySelector("iframe").getBoundingClientRect().height === 0, document.querySelector("li[data-thread]").getBoundingClientRect().height > 0])).toEqual([true, true]);
+    expect(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await p.getByRole("tab", { name: "Page" }).click();
     if (SHOTS) await p.screenshot({ path: `${SHOTS}/view-narrow.png`, animations: "disabled" });
     await phone.close();
   });

@@ -2562,6 +2562,26 @@ export async function listMyComments(input: unknown, ctx: PersonContext): Promis
   );
 }
 
+/**
+ * Leaves a comment on one of the person's own pages, from the app's own session (R-0019 §5, T-0121): the existing `addComment`, as this
+ * person. Only the fields of a comment are read from the input; there is no `typed`, so the comment is stored `via: session` and lists as
+ * a person's. A new thread or, with `threadId`, a reply.
+ */
+export async function addMyComment(input: unknown, ctx: PersonContext): Promise<Result<CommentAdded>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const asked = { artifactId: field(input, "artifactId"), threadId: field(input, "threadId"), version: field(input, "version"), anchor: field(input, "anchor"), text: field(input, "text") };
+  return addComment(asked, { principal: person.value.principal, store: ctx.store, now: ctx.now });
+}
+
+/** Resolves or reopens a thread on one of the person's own pages: the existing `setCommentResolved`, as this person. */
+export async function setMyCommentResolved(input: unknown, ctx: PersonContext): Promise<Result<CommentResolved>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const asked = { artifactId: field(input, "artifactId"), threadId: field(input, "threadId"), resolved: field(input, "resolved") };
+  return setCommentResolved(asked, { principal: person.value.principal, store: ctx.store, now: ctx.now });
+}
+
 /** Puts one of the person's own pages back, by the take-down's number. The founder's take-down is not theirs to undo. */
 export async function putBackMyPage(input: unknown, ctx: PersonContext): Promise<Result<TakenDown>> {
   const person = await personOf(input, ctx, true);

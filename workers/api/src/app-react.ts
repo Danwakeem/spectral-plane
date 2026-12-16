@@ -8,6 +8,7 @@
 // An adapter like http.ts and mcp.ts (AP-009): it parses, calls the same capabilities as the forms did, and shapes the answer.
 // Never reads `Authorization` for anything but to refuse a request that carries one. No CORS header, ever. Nothing is logged.
 import {
+  addMyComment,
   checkOffer,
   deleteMyFolder,
   dismissWayNotice,
@@ -30,6 +31,7 @@ import {
   revokeMyAgent,
   revokeMyKey,
   setDisplayName,
+  setMyCommentResolved,
   setMatching,
   setPictureFromProvider,
   takeDownMyPage,
@@ -50,6 +52,8 @@ import { isUnambiguousJson } from "./strict-json";
 const MAX_JSON_BYTES = 2048;
 /** A move names up to 100 ids (T-0118): the one body that may be larger, and by a fixed amount. */
 const MAX_MOVE_BYTES = 8192;
+/** A note may be 16,000 bytes and an anchor 2,048 (COMMENT_LIMITS), plus the keys and the form token: 20,480 for the one comment route (T-0121). */
+const MAX_COMMENT_BYTES = 20_480;
 
 /**
  * The policy of the shell, and only of the shell. `nonce` is fresh for every answer and admits `<style>` elements, never script.
@@ -195,6 +199,8 @@ const KNOWN = new Set([
   "GET /_api/pages",
   "POST /_api/pages/take-down",
   "POST /_api/pages/put-back",
+  "POST /_api/pages/comments",
+  "POST /_api/pages/comments/resolve",
   "GET /_api/folders",
   "POST /_api/folders/make",
   "POST /_api/folders/rename",
@@ -284,7 +290,7 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
   const post = request.method === "POST";
   let body: Record<string, unknown> = {};
   if (post) {
-    const parsed = await jsonBody(request, env, route === "POST /_api/folders/move" ? MAX_MOVE_BYTES : MAX_JSON_BYTES);
+    const parsed = await jsonBody(request, env, route === "POST /_api/folders/move" ? MAX_MOVE_BYTES : route === "POST /_api/pages/comments" ? MAX_COMMENT_BYTES : MAX_JSON_BYTES);
     if (parsed === null) return refusal("refused", 403);
     body = parsed;
   }
@@ -337,6 +343,26 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
       const input = { token, csrf, artifactId: body.artifactId, takedownId: body.takedownId };
       const done: Result<unknown> = route === "POST /_api/pages/put-back" ? await putBackMyPage(input, context) : await takeDownMyPage(input, context);
       return done.ok ? jsonAnswer({ ok: true }) : errorAnswer(done.error);
+    }
+    // Comments written from the commenting view (T-0121): the person's session, as `takeDownMyPage` is. Only these fields are read from the body: nothing in it can
+    // set how the comment came or its label. The answers carry the core's own words, never the request's text.
+    case "POST /_api/pages/comments": {
+      // The anchor's fractions (where in the part the click was) are not plain whole numbers, which the body check above refuses at any
+      // depth; so the app sends the anchor as its own JSON text, and it is read here, then the core checks it as for every other caller.
+      let anchor = body.anchor;
+      if (typeof anchor === "string") {
+        try {
+          anchor = JSON.parse(anchor);
+        } catch {
+          return refusal("invalid_request", 400, "anchor must be the anchor's JSON text");
+        }
+      }
+      const done = await addMyComment({ token, csrf, artifactId: body.artifactId, threadId: body.threadId, version: body.version, anchor, text: body.text }, context);
+      return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
+    }
+    case "POST /_api/pages/comments/resolve": {
+      const done = await setMyCommentResolved({ token, csrf, artifactId: body.artifactId, threadId: body.threadId, resolved: body.resolved }, context);
+      return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
     }
     // Folders (T-0118): the app's own. Each answer's words are the core's, fixed, and never carry the request's text.
     case "GET /_api/folders": {

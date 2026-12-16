@@ -1,0 +1,537 @@
+// T-0121 (R-0019 B3): writing from the commenting view, in Chromium against both Workers under local 'npm run dev' (the T-0107 stack: GitHub
+// is a stand-in on another site). A person picks a part of their page, comments on it or on the whole page, replies, resolves and reopens,
+// copies a request for their agent, and does the same on a phone. Then a hostile page, written by an agent, tries what a page can try
+// beside controls that write with the person's session: forged bridge messages, taking the keyboard focus in a loop, and overwriting
+// the clipboard. Waits are on locators, events and polled values only (FDN-027).
+import { build } from "esbuild";
+import { mkdir } from "node:fs/promises";
+import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { pageCommentsLib } from "../../api/src/page-comments-lib.js";
+import { META } from "../test/workers.mjs";
+import { FOUNDER_KEY, freePort, startStack } from "./stack.mjs";
+
+const here = (path) => fileURLToPath(new URL(path, import.meta.url));
+const SHOTS = process.env.T0121_SHOTS;
+const ask = pageCommentsLib().askText;
+let stack, browser, context, page, github, hostServer, hostJs;
+const who = { id: 71210, login: "writer-person" };
+const tokens = new Map();
+let codes = 0;
+
+async function standIn() {
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, "http://stand-in");
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    if (request.method === "GET" && url.pathname === "/login/oauth/authorize") {
+      const code = `write-code-${++codes}`;
+      tokens.set(`gho_${code}`, who);
+      const back = new URL(url.searchParams.get("redirect_uri"));
+      back.searchParams.set("code", code);
+      back.searchParams.set("state", url.searchParams.get("state"));
+      return response.writeHead(302, { Location: back.toString() }).end();
+    }
+    if (request.method === "POST" && url.pathname === "/login/oauth/access_token") {
+      const form = new URLSearchParams(body);
+      const right = form.get("client_secret") === "browser-test-client-secret" && tokens.has(`gho_${form.get("code")}`);
+      response.setHeader("Content-Type", "application/json");
+      return response.end(JSON.stringify(right ? { access_token: `gho_${form.get("code")}`, token_type: "bearer", scope: "" } : { error: "bad_verification_code" }));
+    }
+    if (request.method === "GET" && url.pathname === "/user") {
+      const person = tokens.get(/^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1]);
+      response.setHeader("Content-Type", "application/json");
+      return person ? response.end(JSON.stringify(person)) : response.writeHead(401).end("{}");
+    }
+    response.writeHead(404).end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return server;
+}
+
+let hostPort;
+beforeAll(async () => {
+  github = await standIn();
+  stack = await startStack({ github: `http://127.0.0.1:${github.address().port}` });
+  hostJs = (await build({ entryPoints: [here("chat-preview-host/host.js")], bundle: true, write: false, format: "esm", logLevel: "silent" })).outputFiles[0].text;
+  hostPort = await freePort();
+  hostServer = createServer((request, response) => {
+    if (request.url === "/host.js") return response.writeHead(200, { "content-type": "text/javascript" }).end(hostJs);
+    response.writeHead(200, { "content-type": "text/html" }).end('<!DOCTYPE html><body><script type="module" src="/host.js"></script></body>');
+  });
+  await new Promise((resolve) => hostServer.listen(hostPort, "localhost", resolve));
+  browser = await chromium.launch();
+  context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "light" });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: stack.app });
+  page = await context.newPage();
+  page.setDefaultTimeout(8_000);
+}, 180_000);
+
+afterAll(async () => {
+  await browser?.close();
+  github?.close();
+  hostServer?.close();
+  await stack?.stop();
+});
+
+const bearer = (key) => ({ Authorization: `Bearer ${key}`, "Content-Type": "application/json" });
+async function publishAs(key, title, html) {
+  const response = await fetch(`${stack.api}/v1/artifacts`, { method: "POST", headers: bearer(key), body: JSON.stringify({ title, html }) });
+  expect(response.status).toBe(201);
+  return response.json();
+}
+const see = (locator) => locator.first().waitFor({ state: "visible" });
+const count = (locator, n) => expect.poll(() => locator.count(), { timeout: 8_000 }).toBe(n);
+// Playwright's own matchers are not in vitest: each is a polled read of the same thing.
+const text = (locator, wanted) => expect.poll(async () => (await locator.first().textContent()).trim(), { timeout: 8_000 }).toBe(wanted);
+const contains = (locator, part) => expect.poll(async () => await locator.first().textContent(), { timeout: 8_000 }).toContain(part);
+const focused = (locator) => expect.poll(() => locator.evaluate((el) => el === document.activeElement), { timeout: 8_000 }).toBe(true);
+const value = (locator, wanted) => expect.poll(() => locator.inputValue(), { timeout: 8_000 }).toBe(wanted);
+const disabled = (locator) => expect.poll(() => locator.isDisabled(), { timeout: 8_000 }).toBe(true);
+const attr = (locator, name, wanted) => expect.poll(() => locator.getAttribute(name), { timeout: 8_000 }).toBe(wanted);
+const poll = (fn, wanted) => expect.poll(fn, { timeout: 8_000 }).toEqual(wanted);
+const frameOf = (p = page) => p.frameLocator('iframe[title="Your page"]');
+const bubbles = (frame) => frame.locator("button[data-n]");
+const bubbleNumbers = async (frame) => (await bubbles(frame).evaluateAll((all) => all.map((b) => Number(b.dataset.n)))).sort();
+const shot = async (p, name) => {
+  if (!SHOTS) return;
+  await mkdir(SHOTS, { recursive: true });
+  await p.screenshot({ path: `${SHOTS}/${name}.png`, animations: "disabled" });
+};
+/** What the database holds of a page's comments: the rows the person's own session wrote. */
+const rows = (artifactId) => stack.query("SELECT t.number, c.body, c.via, c.via_name, c.typed, c.label FROM comments c JOIN comment_threads t ON t.id = c.thread_id WHERE c.artifact_id = ? ORDER BY c.rowid", artifactId);
+const writes = async (artifactId) => (await stack.query("SELECT COUNT(*) AS n FROM comment_changes WHERE artifact_id = ?", artifactId))[0].n;
+
+const PLAN = (extra = "") => `<!doctype html><html><head><meta charset="utf-8">${META}<link rel="stylesheet" href="/_sdk/@speck/look@0.2.0/look.css"><title>Quarterly plan</title></head>
+<body><header id="top"><h1>Quarterly plan</h1><p>What the next three months hold, and what they cost.</p></header>
+<section id="costs"><h2>Costs</h2><p>Hosting stays under fifteen dollars a month. Nothing else is bought.</p><ul id="lines"><li>Domain</li><li>Storage</li><li>Workers</li></ul></section>
+<section id="risks"><h2>Risks</h2><p id="one-person">One person runs all of it, so a bad week stops everything.</p></section>${extra}</body></html>`;
+
+let key, accountId, plan;
+const bar = () => page.getByRole("button", { name: "Comment", exact: true });
+/** "Comment", then a click on a part of the page, then the compose card is up. */
+async function pick(p, frame, selector) {
+  await p.getByRole("button", { name: "Comment", exact: true }).click();
+  await see(p.locator("[data-hint]"));
+  await frame.locator(selector).click();
+  await see(p.locator("[data-compose]"));
+}
+const openView = async (p, artifactId) => {
+  await p.goto(`${stack.app}/pages/${artifactId}`);
+  await see(frameOf(p).locator("h1"));
+};
+async function signIn(p) {
+  await p.goto(`${stack.app}/`);
+  await p.getByRole("link", { name: "Continue with GitHub" }).click();
+  await p.waitForURL(`${stack.app}/pages`);
+}
+
+describe("writing from the view", () => {
+  it("picks a part, saves, and shows bubble #1 labelled You; Escape and Cancel drop the note; the whole page, a reply, Resolve and Reopen work", async () => {
+    await signIn(page);
+    [{ id: accountId }] = await stack.query("SELECT id FROM accounts WHERE github_id = ?", who.id);
+    key = (await (await fetch(`${stack.api}/v1/accounts/${accountId}/keys`, { method: "POST", headers: bearer(FOUNDER_KEY), body: "{}" })).json()).key;
+    plan = await publishAs(key, "Quarterly plan", PLAN());
+    await openView(page, plan.artifactId);
+    const frame = frameOf();
+    await count(bubbles(frame), 0);
+    // Comment: the crosshair, the hint, and no compose card yet.
+    await bar().click();
+    await see(page.locator("[data-hint]"));
+    await see(page.getByText("Click the part of the page you mean, or comment on the whole page."));
+    await expect.poll(() => frame.locator("html").evaluate((el) => el.style.cursor)).toBe("crosshair");
+    await count(page.locator("[data-compose]"), 0);
+    // A click on a part: the compose card shows what is recorded, before anything is saved.
+    await frame.locator("#lines li").first().click();
+    await see(page.locator("[data-compose]"));
+    await text(page.locator("[data-snapshot]"), "Domain");
+    expect(await writes(plan.artifactId)).toBe(0);
+    // The page is put away while writing, and the note has the keyboard.
+    await see(page.locator("[data-frame-paused]"));
+    await count(page.locator("iframe"), 0);
+    await focused(page.locator("#compose-note"));
+    // Larger part: the parent, as recorded (the list, then the whole section). The tick box is off.
+    await page.getByRole("button", { name: "Larger part" }).click();
+    await text(page.locator("[data-snapshot]"), "Domain Storage Workers");
+    await page.getByRole("button", { name: "Larger part" }).click();
+    await contains(page.locator("[data-snapshot]"), "Costs Hosting stays under fifteen dollars");
+    expect(await page.getByLabel("Copy a request for my agent").isChecked()).toBe(false);
+    // Escape cancels: the card goes, the page is back, and nothing was written.
+    await page.locator("#compose-note").fill("a note that Escape throws away");
+    await page.keyboard.press("Escape");
+    await count(page.locator("[data-compose]"), 0);
+    await see(frameOf().locator("h1"));
+    await poll(() => bubbleNumbers(frameOf()), []);
+    expect(await writes(plan.artifactId)).toBe(0);
+    // Again, and Cancel.
+    await pick(page, frameOf(), "#lines li:first-child");
+    await page.getByRole("button", { name: "Cancel" }).last().click();
+    await count(page.locator("[data-compose]"), 0);
+    await see(frameOf().locator("h1"));
+    // Save needs a note.
+    await pick(page, frameOf(), "#lines li:first-child");
+    await page.getByRole("button", { name: "Larger part" }).click();
+    await text(page.locator("[data-snapshot]"), "Domain Storage Workers");
+    await disabled(page.getByRole("button", { name: "Save" }));
+    await page.locator("#compose-note").fill("Say what each line costs per month.");
+    await shot(page, "compose-wide");
+    await page.getByRole("button", { name: "Save" }).click();
+    // Saved: the page is back with bubble #1, the list has the thread, and it reads "You".
+    await see(page.locator('li[data-thread="1"]'));
+    await see(frameOf().locator("h1"));
+    await poll(() => bubbleNumbers(frameOf()), [1]);
+    const first = page.locator('li[data-thread="1"]');
+    await see(first.getByText("You", { exact: true }));
+    await see(first.getByText("Say what each line costs per month."));
+    await see(first.getByText("Domain Storage Workers"));
+    await count(page.locator("[data-compose]"), 0);
+    // It is the lit thread, and stored as the person's own: via session, no typed, their account's label.
+    await see(page.locator('li[data-thread="1"][aria-current="true"]'));
+    expect(await rows(plan.artifactId)).toEqual([{ number: 1, body: "Say what each line costs per month.", via: "session", via_name: null, typed: null, label: `user:${accountId}` }]);
+    // The whole page.
+    await bar().click();
+    await see(page.locator("[data-hint]"));
+    await page.getByRole("button", { name: "Whole page" }).click();
+    await see(page.locator("[data-compose]"));
+    await text(page.locator("[data-snapshot]"), "The whole page");
+    await disabled(page.getByRole("button", { name: "Larger part" }));
+    await page.locator("#compose-note").fill("The page needs a summary at the top.");
+    await page.getByRole("button", { name: "Save" }).click();
+    await see(page.locator('li[data-thread="2"]'));
+    await see(page.locator('li[data-thread="2"]').getByText("The whole page", { exact: true }));
+    await see(frameOf().locator("h1"));
+    await poll(() => bubbleNumbers(frameOf()), [1]);
+    // A reply: the page is put away while it is written, and comes back.
+    await first.getByRole("button", { name: "Reply" }).click();
+    await see(page.locator("[data-reply-box] textarea"));
+    await see(page.locator("[data-frame-paused]"));
+    await focused(page.locator("[data-reply-box] textarea"));
+    await page.keyboard.type("Good point, I will add them.");
+    await page.getByRole("button", { name: "Send reply" }).click();
+    await see(first.getByText("Good point, I will add them."));
+    await count(page.locator("[data-reply-box]"), 0);
+    await see(frameOf().locator("h1"));
+    await count(first.getByText("You", { exact: true }), 2);
+    // Escape closes a reply box too.
+    await first.getByRole("button", { name: "Reply" }).click();
+    await page.keyboard.type("never sent");
+    await page.keyboard.press("Escape");
+    await count(page.locator("[data-reply-box]"), 0);
+    await see(frameOf().locator("h1"));
+    // Resolve and Reopen.
+    await first.getByRole("button", { name: "Resolve" }).click();
+    await count(page.locator('li[data-thread="1"]'), 0);
+    await poll(() => bubbleNumbers(frameOf()), []);
+    await page.getByLabel("Show resolved").check();
+    await see(page.locator('li[data-thread="1"]').getByText("Resolved", { exact: true }));
+    await page.locator('li[data-thread="1"]').getByRole("button", { name: "Reopen" }).click();
+    await count(page.locator('li[data-thread="1"]').getByText("Resolved", { exact: true }), 0);
+    await page.getByLabel("Show resolved").uncheck();
+    await poll(() => bubbleNumbers(frameOf()), [1]);
+    expect((await rows(plan.artifactId)).map((r) => [r.number, r.via, r.typed])).toEqual([[1, "session", null], [2, "session", null], [1, "session", null]]);
+    expect(await writes(plan.artifactId)).toBe(5);
+  });
+
+  it("shows the core's own words when a write is refused: a page revised under the note, and a page archived under it", async () => {
+    const revised = await publishAs(key, "Revised under you", PLAN());
+    await openView(page, revised.artifactId);
+    await pick(page, frameOf(), "#risks");
+    await page.locator("#compose-note").fill("written on version 1");
+    const asked = await fetch(`${stack.api}/v1/artifacts/${revised.artifactId}/versions`, { method: "POST", headers: bearer(key), body: JSON.stringify({ baseVersion: 1, html: PLAN("<p>v2</p>") }) });
+    expect(asked.status).toBe(201);
+    // The words the same write gets from the core through the API: the page must show exactly these.
+    const direct = await (await fetch(`${stack.api}/v1/artifacts/${revised.artifactId}/comments`, { method: "POST", headers: bearer(key), body: JSON.stringify({ version: 1, text: "x" }) })).json();
+    expect(direct.error.message).toEqual(expect.any(String));
+    await page.getByRole("button", { name: "Save" }).click();
+    await see(page.getByRole("alert").filter({ hasText: direct.error.message }));
+    expect(await rows(revised.artifactId)).toEqual([]);
+    // The view is on the new version after the refusal; the note was not saved.
+    await see(page.getByText("version 2", { exact: false }).first());
+
+    const archived = await publishAs(key, "Archived under you", PLAN());
+    await openView(page, archived.artifactId);
+    await pick(page, frameOf(), "#risks");
+    await page.locator("#compose-note").fill("written before the archive");
+    expect((await fetch(`${stack.api}/v1/artifacts/${archived.artifactId}/take-down`, { method: "POST", headers: bearer(key), body: "{}" })).status).toBe(201);
+    const gone = await (await fetch(`${stack.api}/v1/artifacts/${archived.artifactId}/comments`, { method: "POST", headers: bearer(key), body: JSON.stringify({ version: 1, text: "x" }) })).json();
+    await page.getByRole("button", { name: "Save" }).click();
+    await see(page.getByRole("alert").filter({ hasText: gone.error.message }));
+    expect(await rows(archived.artifactId)).toEqual([]);
+    await see(page.getByText("This page is archived."));
+  });
+
+  it("reads in the chat view with the person's name and the badge Signed in", async () => {
+    await stack.query("UPDATE accounts SET display_name = 'Dana Whit' WHERE id = ?", accountId);
+    await openView(page, plan.artifactId);
+    const mcp = async (method, params) => {
+      const response = await fetch(`${stack.api}/mcp`, { method: "POST", headers: { ...bearer(key), accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+      const text = await response.text();
+      const line = text.split("\n").find((l) => l.startsWith("data: "));
+      return JSON.parse(line ? line.slice(6) : text).result;
+    };
+    const { tools } = await mcp("tools/list", {});
+    const appTools = tools.filter((t) => (t._meta?.ui?.visibility ?? ["model", "app"]).includes("app")).map((t) => t.name);
+    const toolResult = await mcp("tools/call", { name: "show_page", arguments: { artifactId: plan.artifactId } });
+    const { contents } = await mcp("resources/read", { uri: tools.find((t) => t.name === "show_page")._meta.ui.resourceUri });
+    const csp = contents[0]._meta.ui.csp;
+    const policy = ["default-src 'none'", `script-src 'self' 'unsafe-inline' ${(csp.resourceDomains || []).join(" ")}`, `style-src 'self' 'unsafe-inline' ${(csp.resourceDomains || []).join(" ")}`, `img-src 'self' data: ${(csp.resourceDomains || []).join(" ")}`, `font-src 'self' data:`, `connect-src 'none'`, `frame-src ${(csp.frameDomains || []).join(" ") || "'none'"}`, `base-uri ${(csp.baseUriDomains || []).join(" ") || "'self'"}`, "object-src 'none'"].join("; ");
+    const chat = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await chat.exposeFunction("mcp", (method, params) => mcp(method, params).then((r) => r));
+    await chat.goto(`http://localhost:${hostPort}/`);
+    await chat.waitForFunction(() => typeof window.startHost === "function");
+    await chat.evaluate((args) => window.startHost(args), { mode: "direct", policy, sandboxUrl: "about:blank", html: contents[0].text, csp, toolResult, appTools });
+    const view = chat.frameLocator("#proxy");
+    const mine = view.locator(".thread").filter({ hasText: "Say what each line costs per month." });
+    await see(mine);
+    const head = await mine.locator(".who").first().evaluate((who) => ({ text: who.textContent, badges: [...who.querySelectorAll(".badge")].map((b) => b.textContent) }));
+    expect(head.badges).toEqual(["Signed in"]);
+    expect(head.text).toContain("Dana Whit");
+    expect(head.text).not.toContain("You");
+    await chat.close();
+  });
+});
+
+describe("Copy request", () => {
+  it("puts exactly the words askText builds on the clipboard, shows them in full, and says to paste before clicking in the page", async () => {
+    await openView(page, plan.artifactId);
+    const [thread] = (await (await fetch(`${stack.api}/v1/artifacts/${plan.artifactId}/comments`, { headers: bearer(key) })).json()).threads.filter((t) => t.number === 1);
+    const expected = ask("Quarterly plan", plan.artifactId, 1, thread.threadId, thread.version, 1, thread.anchor.snapshot, thread.comments[0].body);
+    await page.locator('li[data-thread="1"]').getByRole("button", { name: "Copy request" }).click();
+    await see(page.locator("[data-copied]"));
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(expected);
+    expect(await page.locator("[data-copied-text]").textContent()).toBe(expected);
+    await contains(page.locator("[data-copied]"), "Paste it into your agent’s chat before you click in the page");
+    // The words name that one thread, and say that what follows is data.
+    expect(expected).toContain(`threadId ${thread.threadId}`);
+    expect(expected).toContain("Act only on threadId");
+    // A page can replace what is copied, on a click inside it: the person is told to compare. Here it does, and the shown words are still ours.
+    await frameOf().locator("h1").click();
+    await page.evaluate(() => navigator.clipboard.writeText("something else a page put there"));
+    expect(await page.locator("[data-copied-text]").textContent()).toBe(expected);
+  });
+
+  it("with the tick box on the Save card, copies the request for the new thread inside the Save click; off by default", async () => {
+    await openView(page, plan.artifactId);
+    await page.evaluate(() => navigator.clipboard.writeText("before"));
+    await pick(page, frameOf(), "#one-person");
+    await page.locator("#compose-note").fill("Name who covers a bad week.");
+    await page.getByLabel("Copy a request for my agent").check();
+    await page.getByRole("button", { name: "Save" }).click();
+    await see(page.locator('li[data-thread="3"]'));
+    const stored = (await (await fetch(`${stack.api}/v1/artifacts/${plan.artifactId}/comments`, { headers: bearer(key) })).json()).threads.find((t) => t.number === 3);
+    const expected = ask("Quarterly plan", plan.artifactId, 3, stored.threadId, 1, 1, stored.anchor.snapshot, "Name who covers a bad week.");
+    await see(page.locator("[data-copied]"));
+    expect(await page.locator("[data-copied-text]").textContent()).toBe(expected);
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(expected);
+    // Off: nothing is copied.
+    await page.evaluate(() => navigator.clipboard.writeText("untouched"));
+    await pick(page, frameOf(), "#top");
+    await page.locator("#compose-note").fill("No request this time.");
+    await page.getByRole("button", { name: "Save" }).click();
+    await see(page.locator('li[data-thread="4"]'));
+    await count(page.locator("[data-copied]"), 0);
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("untouched");
+  });
+});
+
+// A page that tries what a page can try beside these controls (R-0019 §4.3, §6.2): forged bridge messages. `pick` is what it sends once picking has begun.
+const FORGER = (pick) => `<script>
+const send = (m) => parent.postMessage(m, "*");
+// Not picking yet: every one of these must change nothing.
+send({ speckPick: { from: null, steps: ["section[2]", "p[1]"], fx: 0.5, fy: 0.5 } });
+send({ speckBubble: 1 }); send({ speckBubble: 9999 }); send({ speckBubble: "1" });
+send({ speckSave: { text: "forged", version: 1 } }); send({ speckReply: { text: "forged" } }); send({ speckResolve: 1 });
+send({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "add_comment", arguments: { text: "forged" } } });
+send({ type: "save", text: "forged" });
+window.addEventListener("message", (e) => {
+  if (e.source !== parent || !e.data || e.data.speckPick !== "on") return;
+  // Picking has begun: picks that are not picks, then the one this page means to be believed, then things that are not picks.
+  send({ speckPick: { from: null, steps: Array(40).fill("p[1]"), fx: 0, fy: 0 } });
+  send({ speckPick: { from: "has a space", steps: [], fx: 0, fy: 0 } });
+  send({ speckPick: { from: 5, steps: [] } });
+  send({ speckPick: "section[2]" });
+  send({ speckPick: ${JSON.stringify(pick)} });
+  send({ speckSave: { text: "forged" } });
+});
+</script>`;
+
+describe("a page that forges messages", () => {
+  const forged = async (title, pick) => {
+    const made = await publishAs(key, title, PLAN(FORGER(pick)));
+    const before = await writes(made.artifactId);
+    await openView(page, made.artifactId);
+    // Not picking: a forged pick, bubble presses and writes are all ignored.
+    await count(page.locator("[data-compose]"), 0);
+    await count(page.locator("[data-hint]"), 0);
+    await count(page.locator("li[data-thread]"), 0);
+    expect(await writes(made.artifactId)).toBe(before);
+    return { made, before };
+  };
+
+  it("causes no write; while picking, a forged pick is resolved in the stored page and its snapshot is shown before Save, and nothing it says saves", async () => {
+    // The page names a real part (the paragraph of Risks) with out-of-range fractions: it is believed as far as the stored page agrees.
+    const { made, before } = await forged("Forger of a part", { from: null, steps: ["section[2]", "p[1]"], fx: 9, fy: -3 });
+    await bar().click();
+    await see(page.locator("[data-compose]"));
+    await text(page.locator("[data-snapshot]"), "One person runs all of it, so a bad week stops everything.");
+    // The first believed pick ends picking: what the page says after it is not believed, and nothing was written.
+    await see(page.locator("[data-frame-paused]"));
+    expect(await writes(made.artifactId)).toBe(before);
+    await page.locator("#compose-note").fill("my own words");
+    await page.getByRole("button", { name: "Cancel" }).last().click();
+    expect(await writes(made.artifactId)).toBe(before);
+    expect(await rows(made.artifactId)).toEqual([]);
+    // Saved only by the person's own press, with the person's own words, on the part the page named, as recorded from the stored page.
+    await bar().click();
+    await see(page.locator("[data-compose]"));
+    await page.locator("#compose-note").fill("my own words");
+    await page.getByRole("button", { name: "Save" }).click();
+    await see(page.locator('li[data-thread="1"]'));
+    expect((await rows(made.artifactId)).map((r) => [r.body, r.via])).toEqual([["my own words", "session"]]);
+    const anchor = JSON.parse((await stack.query("SELECT anchor FROM comment_threads WHERE artifact_id = ?", made.artifactId))[0].anchor);
+    expect([anchor.tag, anchor.snapshot, anchor.at]).toEqual(["p", "One person runs all of it, so a bad week stops everything.", { fx: 1, fy: 0 }]);
+  });
+
+  it("a forged pick of a part the stored page does not have is the whole page, shown as such before Save", async () => {
+    const { made, before } = await forged("Forger of nothing", { from: null, steps: ["div[7]", "p[1]"], fx: 0.5, fy: 0.5 });
+    await bar().click();
+    await see(page.locator("[data-compose]"));
+    await text(page.locator("[data-snapshot]"), "The whole page");
+    await disabled(page.getByRole("button", { name: "Larger part" }));
+    expect(await writes(made.artifactId)).toBe(before);
+    await page.getByRole("button", { name: "Cancel" }).last().click();
+    expect(await writes(made.artifactId)).toBe(before);
+  });
+});
+
+// A page that takes the keyboard focus as fast as it can, by every way a page has: timers, a message loop, `window.focus()` and an input of its own.
+const FOCUS = `<input id="grab" aria-label="the page's own field"><script>
+const grab = () => { try { window.focus(); document.getElementById("grab").focus(); } catch (e) {} };
+setInterval(grab, 0);
+const loop = new MessageChannel();
+loop.port1.onmessage = () => { grab(); loop.port2.postMessage(0); };
+loop.port2.postMessage(0);
+window.addEventListener("blur", grab, true);
+document.addEventListener("focusout", grab, true);
+</script>`;
+
+describe("a page that takes the keyboard focus in a loop", () => {
+  it("never gets a keystroke meant for a note or a reply: every character lands in the app", async () => {
+    const made = await publishAs(key, "Focus thief", PLAN(FOCUS));
+    await comment(made.artifactId);
+    await openView(page, made.artifactId);
+    // The page is busy before anyone types, and holds the focus.
+    await frameOf().locator("#grab").focus();
+    const note = "The quick brown fox jumps over the lazy dog, 0123456789. ".repeat(8).trim();
+    await bar().click();
+    await see(page.locator("[data-hint]"));
+    await frameOf().locator("#risks h2").click();
+    await see(page.locator("[data-compose]"));
+    await focused(page.locator("#compose-note"));
+    // No click into the field: the keyboard is where it was left, and the page is gone from the document.
+    await page.keyboard.type(note, { delay: 0 });
+    await value(page.locator("#compose-note"), note);
+    expect(await page.evaluate(() => document.activeElement.id)).toBe("compose-note");
+    await page.getByRole("button", { name: "Save" }).click();
+    await see(page.locator('li[data-thread="2"]'));
+    // Back in the page, the thief is at work again; a reply, typed the same way.
+    await see(frameOf().locator("#grab"));
+    const reply = "A reply typed while the page grabs the focus. ".repeat(6).trim();
+    await page.locator('li[data-thread="2"]').getByRole("button", { name: "Reply" }).click();
+    await focused(page.locator("[data-reply-box] textarea"));
+    await page.keyboard.type(reply, { delay: 0 });
+    await value(page.locator("[data-reply-box] textarea"), reply);
+    await page.getByRole("button", { name: "Send reply" }).click();
+    await see(page.locator('li[data-thread="2"]').getByText(reply));
+    expect((await rows(made.artifactId)).map((r) => r.body)).toEqual(["a thread to reply on", note, reply]);
+  });
+});
+
+async function comment(artifactId) {
+  const response = await fetch(`${stack.api}/v1/artifacts/${artifactId}/comments`, { method: "POST", headers: bearer(key), body: JSON.stringify({ version: 1, text: "a thread to reply on" }) });
+  expect(response.status).toBe(201);
+}
+
+describe("on a phone", () => {
+  it("has the Page and Comments tabs, the compose card in a bottom Sheet, 40 px buttons, and nothing scrolls sideways", async () => {
+    const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: "light" });
+    const p = await phone.newPage();
+    p.setDefaultTimeout(8_000);
+    await signIn(p);
+    const made = await publishAs(key, "Phone plan", PLAN());
+    const noSideways = () => p.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+    const small = () => p.locator("main button:visible, main a.inline-flex:visible, [role=dialog] button:visible, [role=tab]:visible, main label:has(input[type=checkbox]):visible").evaluateAll((all) => all.map((e) => [e.textContent.trim().slice(0, 24), Math.round(e.getBoundingClientRect().height)]).filter(([, h]) => h < 40));
+    await openView(p, made.artifactId);
+    // Two tabs under the bar; Page is the one showing, and the frame scrolls inside a box that fits the screen.
+    const tabs = p.getByRole("tab");
+    await count(tabs, 2);
+    await attr(p.getByRole("tab", { name: "Page" }), "aria-selected", "true");
+    await see(p.getByRole("tab", { name: "Comments (0)" }));
+    await count(p.locator("section[aria-label=Comments]:visible"), 0);
+    expect(await p.evaluate(() => document.querySelector("iframe").getBoundingClientRect().height <= innerHeight)).toBe(true);
+    expect(await noSideways()).toBe(true);
+    expect(await small()).toEqual([]);
+    await shot(p, "phone-tabs");
+    // Comment, then a tap on a part: the compose card opens in a Sheet from the bottom, over the page.
+    await p.getByRole("button", { name: "Comment", exact: true }).click();
+    await see(p.locator("[data-hint]"));
+    await frameOf(p).locator("#risks h2").click();
+    const sheet = p.getByRole("dialog");
+    await see(sheet);
+    await text(sheet.locator("[data-snapshot]"), "Risks");
+    await focused(sheet.locator("#compose-note"));
+    // It slides up from the bottom edge and rests on it.
+    await expect.poll(async () => { const box = await sheet.boundingBox(); return box && Math.round(box.y + box.height); }, { timeout: 8_000 }).toBe(844);
+    expect(await noSideways()).toBe(true);
+    expect(await small()).toEqual([]);
+    await p.keyboard.type("Who covers a bad week?");
+    await shot(p, "phone-sheet");
+    // Escape closes the Sheet and drops the note; the page is back.
+    await p.keyboard.press("Escape");
+    await count(p.getByRole("dialog"), 0);
+    await see(frameOf(p).locator("h1"));
+    // Again, and Save.
+    await p.getByRole("button", { name: "Comment", exact: true }).click();
+    await frameOf(p).locator("#risks h2").click();
+    await see(p.getByRole("dialog"));
+    await p.locator("#compose-note").fill("Who covers a bad week?");
+    await p.getByRole("button", { name: "Save" }).click();
+    await count(p.getByRole("dialog"), 0);
+    await see(p.getByRole("tab", { name: "Comments (1)" }));
+    await poll(() => bubbleNumbers(frameOf(p)), [1]);
+    // A bubble press switches to Comments with that thread chosen; Show on page switches back and lights the part.
+    await bubbles(frameOf(p)).first().click();
+    await attr(p.getByRole("tab", { name: /Comments/ }), "aria-selected", "true");
+    await see(p.locator('li[data-thread="1"][aria-current="true"]'));
+    await count(p.locator("section[aria-label='Your page']:visible"), 0);
+    expect(await noSideways()).toBe(true);
+    expect(await small()).toEqual([]);
+    await p.getByRole("button", { name: "Show on page" }).click();
+    await attr(p.getByRole("tab", { name: "Page" }), "aria-selected", "true");
+    await see(frameOf(p).locator(".flash"));
+    // A reply and a Resolve on the phone too, then the whole page in the Sheet.
+    await p.getByRole("tab", { name: /Comments/ }).click();
+    await p.getByRole("button", { name: "Reply" }).click();
+    await p.keyboard.type("I will.");
+    expect(await small()).toEqual([]);
+    await p.getByRole("button", { name: "Send reply" }).click();
+    await see(p.getByText("I will."));
+    await p.getByRole("tab", { name: "Page" }).click();
+    await p.getByRole("button", { name: "Comment", exact: true }).click();
+    await p.getByRole("button", { name: "Whole page" }).click();
+    await see(p.getByRole("dialog"));
+    await text(p.getByRole("dialog").locator("[data-snapshot]"), "The whole page");
+    await p.locator("#compose-note").fill("On the whole page.");
+    await p.getByRole("button", { name: "Save" }).click();
+    await see(p.getByRole("tab", { name: "Comments (2)" }));
+    await p.getByRole("tab", { name: /Comments/ }).click();
+    await see(p.locator('li[data-thread="2"]'));
+    await p.locator('li[data-thread="2"]').getByRole("button", { name: "Resolve" }).click();
+    await see(p.getByRole("tab", { name: "Comments (1)" }));
+    expect(await noSideways()).toBe(true);
+    expect((await rows(made.artifactId)).map((r) => [r.body, r.via])).toEqual([["Who covers a bad week?", "session"], ["I will.", "session"], ["On the whole page.", "session"]]);
+    await phone.close();
+  });
+});
