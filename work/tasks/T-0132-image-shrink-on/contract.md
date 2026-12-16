@@ -1,7 +1,7 @@
 ---
 id: T-0132
 title: Turn on making pictures small
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
