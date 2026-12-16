@@ -13,6 +13,7 @@
 // way to keep every keystroke in the app is for the page not to be there. The view draws the frame again when writing ends.
 import { pageCommentsLib, type PageCommentsLib } from "../../../src/page-comments-lib.js";
 import type { PreviewData, ThreadData } from "@/lib/api";
+import { acceptStateAsk, answerStateAsk, type StateReply } from "@/lib/state-bridge";
 
 // The library is called once. It is used for what does not turn a function into text: the finder, the places, the bubbles and the paths.
 // The frame's script comes from the Worker's frame address, never from here (Vite renames the inner names the script's text needs).
@@ -276,7 +277,15 @@ export function createCommentStore(artifactId: string): CommentStore {
         if (frame === null || event.source !== frame.contentWindow) return;
         const data: unknown = event.data;
         if (typeof data !== "object" || data === null) return;
-        if (Object.hasOwn(data, "speckBubble")) {
+        if (Object.hasOwn(data, "speckState")) {
+          // The page's own fetch of its saved data (T-0157): only a well-formed ask, and only for the page this view shows. The answer goes back to this frame alone.
+          const ask = acceptStateAsk((data as { speckState: unknown }).speckState);
+          if (ask === null) return;
+          const sender = frame;
+          void answerStateAsk(artifactId, ask).catch((): StateReply => ({ id: ask.id, status: 500, body: null })).then((reply) => {
+            if (frame === sender) sender.contentWindow?.postMessage({ speckState: reply }, "*");
+          });
+        } else if (Object.hasOwn(data, "speckBubble")) {
           const number = lib.acceptPress((data as { speckBubble: unknown }).speckBubble, drawn);
           if (number !== null) choose(number, false);
         } else if (Object.hasOwn(data, "speckPick") && state.mode === "picking") {

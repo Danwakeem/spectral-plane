@@ -1,0 +1,13 @@
+// The page's saved data, inside the app's frame (T-0157): a script that answers the page's own `fetch` of a state address (path /s/<anything>, GET, HEAD or POST,
+// whatever host it names) with a message to the app, and waits for the answer as a Promise the `message` event resolves: no timer. Any other fetch is the page's own
+// `fetch` as before, which the frame's policy blocks. Only the app's window (`window.parent`) is believed; the message carries the method and the body text
+// the page wrote, and nothing is ever put into the frame but the status and the text /s/ would answer. Added to the frame document only, never to the chat preview.
+export const STATE_SHIM =
+  "<script>(function(){var real=window.fetch,wait=new Map(),next=0;" +
+  "window.addEventListener('message',function(e){if(e.source!==window.parent)return;var d=e.data;if(!d||typeof d!=='object'||!d.speckState)return;" +
+  "var a=d.speckState,done=wait.get(a.id);if(!done)return;wait.delete(a.id);done(a)});" +
+  "window.fetch=function(input,init){var req,url;try{req=new Request(input,init);url=new URL(req.url)}catch(e){return real.apply(this,arguments)}" +
+  "var m=req.method,self=this,args=arguments;if(!/^\\/s\\/[^\\/]+$/.test(url.pathname)||(m!=='GET'&&m!=='HEAD'&&m!=='POST'))return real.apply(self,args);" +
+  "return(m==='POST'?req.text():Promise.resolve(null)).then(function(body){return new Promise(function(resolve){var id=++next;wait.set(id,resolve);" +
+  "window.parent.postMessage({speckState:{id:id,method:m,body:body}},'*')})}).then(function(a){" +
+  "return new Response(m==='HEAD'||typeof a.body!=='string'?null:a.body,{status:a.status,headers:{'Content-Type':'application/json'}})})}})()</script>";

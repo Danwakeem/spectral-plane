@@ -490,6 +490,16 @@ Named slots of small state on a page (R-0007 §4, Task S1), for an agent with a 
 - **Updating or restoring a page does not touch its state.** Erasing a page's row deletes its state (`ON DELETE CASCADE`, migration `0005`).
 - Each change is one D1 batch (the check, the change, the slot and the clean-up of old changes), so a take-down or a competing change cannot land in between. Storage is D1 only.
 
+### A page's data inside the app (T-0157)
+
+A page in the app's page view (`/pages/<id>`, framed from `/_frame/pages/<id>`) reads and writes its saved data for its owner, at any visibility, with the same `fetch` to `/s/<anything>` it uses on the viewer. The frame has no network (`connect-src 'none'`) and holds no cookie, form token or key, and no header or policy changed; the app answers for it.
+
+- **Capabilities** (`capabilities.ts`): `readMyPageState` and `writeMyPageState`, for the session's owner of a **live** page (archived, removed, another person's and unknown are the one `not_found`). The read gives the viewer's `/s/` shape (`seq`, `visitorsCanChange`, `slots` by name with `by` always `"agent"`); the write is `setState` with its slot rules, 2,048-byte values, `baseSeq` answers (0 creates, `null` removes) and statuses, recorded as `user:<account>` (the stored `by` text takes any label, so no migration).
+- **Routes** (`app-react.ts`), under every `/_api/` rule (session cookie, no `Authorization`, exact `Origin`, form token on the write, no CORS): `GET /_api/pages/<id>/state` and `POST /_api/pages/state` `{csrf, artifactId, key, baseSeq, valueJson}` (the value as JSON text, because the body check refuses fractions; at most 8,192 bytes). Refusals carry the viewer's statuses (400, 404, 409, 413) and the core's words; a key, a stranger or a missing session never reaches the data.
+- **The bridge.** The frame document (only the app's, not the chat preview) carries a small script (`state-shim.ts`) that answers the page's own `fetch` of a path `/s/<anything>` (GET, HEAD or POST, whatever host) with a `postMessage` to the parent and a `Response` built from the reply; the wait is a Promise the `message` event resolves, never a timer. Any other fetch is the page's own and is blocked as before. The app side (`lib/state-bridge.ts`, in `comment-view.ts`'s message handler) believes only its own frame's window, checks the message's shape and size, ignores the id in the address (it uses the page it shows), calls the two routes with the form token it read for itself, and posts back only a status and the JSON `/s/` would give.
+- **Stated limit (threat 6).** Opening your own page in the app lets that page's script change that page's own data, as an agent with your key already can. It reaches nothing else. Guest writes on the public link are unchanged and still follow the owner's checkbox; `/s/` still answers a restricted page as unknown. Invited editors and live push are not part of this.
+- Tests: `workers/api/test/app-page-state.test.ts` and `workers/view/browser-test/page-state-react.test.mjs`.
+
 ### Waiting for a change of state (MCP only)
 
 `wait_for_state` (R-0008 Task W2) lets an agent end its turn and be woken when a page's state changes. It exists over MCP only: there is no HTTP route (`POST /v1/artifacts/{id}/state/read` with `afterSeq` is the same question without the waiting).

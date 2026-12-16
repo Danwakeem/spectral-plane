@@ -289,3 +289,31 @@ export const leave = (): Promise<never> => {
   window.location.assign("/?signin=way-removed");
   return new Promise<never>(() => {});
 };
+
+/**
+ * One request of the page's saved data (T-0157): a GET, or a POST of `body`. The answer is the status /s/ would give and the JSON it would carry; a refusal is
+ * only its code and the core's words. A signed-out person goes home, as on every other call.
+ */
+export async function stateAnswer(path: string, body: Record<string, unknown> | null): Promise<{ status: number; body: string }> {
+  const response = await fetch(path, {
+    method: body === null ? "GET" : "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: body === null ? { Accept: "application/json" } : { "Content-Type": "application/json", Accept: "application/json" },
+    ...(body === null ? {} : { body: JSON.stringify(body) }),
+  });
+  if (response.status === 401) return await signedOut();
+  const text = await response.text();
+  if (response.ok) return { status: 200, body: text };
+  let code = "refused";
+  let message: string | undefined;
+  try {
+    const error = (JSON.parse(text) as { error?: { code?: unknown; message?: unknown } }).error;
+    if (typeof error?.code === "string") code = error.code;
+    if (typeof error?.message === "string") message = error.message;
+  } catch {
+    // Not ours to read: the fixed words below.
+  }
+  const status = [400, 403, 404, 409, 413].includes(response.status) ? response.status : 500;
+  return { status, body: JSON.stringify({ error: { code, ...(message === undefined ? {} : { message }) } }) };
+}

@@ -111,7 +111,7 @@ function ownPictures(html, base) {
   for (const [from, to, text] of edits) { out += html.slice(cursor, from) + text; cursor = to; }
   return out + html.slice(cursor);
 }
-function compose(html, policy, doc, base, looks) {
+function compose(html, policy, doc, base, looks, extra) {
   let styles = "";
   for (const path of looksOf(doc, base, looks)) {
     const css = looks[path];
@@ -119,7 +119,7 @@ function compose(html, policy, doc, base, looks) {
   }
   return '<!DOCTYPE html><base href="' + attr(base) + '">' +
     '<meta http-equiv="Content-Security-Policy" content="' + attr(policy) + '">' +
-    '<meta name="referrer" content="no-referrer">' + FRAME_SCRIPT + styles + ownPictures(html, base);
+    '<meta name="referrer" content="no-referrer">' + FRAME_SCRIPT + (typeof extra === "string" ? extra : "") + styles + ownPictures(html, base);
 }
 
 // noscript left out, a space between block parts and at a line break, whitespace collapsed and refused characters
