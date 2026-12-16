@@ -16,6 +16,18 @@ let codes = 0;
 const violations = [];
 const bodies = [];
 
+// T-0140: the Published / Archived tabs, then the folder path, then the Pinned strip, top to bottom.
+async function pathUnderTabsAboveStrip(p = page) {
+  await see(p.getByRole("navigation", { name: "Folder path" }));
+  await see(p.getByRole("tab", { name: /^Published/ }));
+  await see(section(p));
+  const tabs = await p.getByRole("tab", { name: /^Published/ }).boundingBox();
+  const path = await p.getByRole("navigation", { name: "Folder path" }).boundingBox();
+  const strip = await section(p).boundingBox();
+  expect(tabs.y + tabs.height).toBeLessThanOrEqual(path.y);
+  expect(path.y + path.height).toBeLessThanOrEqual(strip.y);
+}
+
 async function standIn() {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://stand-in");
@@ -223,6 +235,7 @@ describe("pinned pages", () => {
     expect(await tile("Gamma").innerText()).toMatch(/In\s+Work/);
     expect(await tile("Delta").innerText()).not.toMatch(/\bIn\s/);
     expect((await section().boundingBox()).y).toBeLessThan((await card("Gamma").boundingBox()).y);
+    await pathUnderTabsAboveStrip();
     await shot(page, "pins-folder-wide-light");
     // The tile is not ticked or dragged: no tick box, no handle; the page's own card is.
     await count(tile("Gamma").getByRole("checkbox"), 0);
@@ -340,6 +353,15 @@ describe("pinned pages", () => {
         return heights.filter(([, h]) => h < 40);
       }, { timeout: 8_000 })
       .toEqual([]);
+    // Inside a folder at phone width: the tabs, the path, then the strip.
+    await p.locator("[data-folder-card]").filter({ hasText: "Work" }).getByRole("link").tap();
+    await p.waitForURL(/\?folder=/);
+    await see(section(p));
+    await pathUnderTabsAboveStrip(p);
+    await shot(p, "pins-folder-phone-light");
+    expect(await p.evaluate(() => [innerWidth, document.documentElement.scrollWidth])).toEqual([390, 390]);
+    await goTop(p);
+    await see(section(p));
     await p.evaluate(() => scrollTo(0, 0));
     await shot(p, "pins-phone-light");
     // A tile of a private page shows the lock (made private from its card).

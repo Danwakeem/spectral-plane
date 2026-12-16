@@ -197,7 +197,7 @@ type Dialog =
 
 /** One step of the path above the folders: a link that also takes a drop, so a card can go up without a dialog. */
 function Crumb({ id, name, blocked, first }: { id: string | null; name: string; blocked: boolean; first: boolean }) {
-  const drop = useDroppable({ id: `into:${id ?? "top"}`, disabled: blocked, data: { label: id === null ? "the top level of Pages" : `the folder ${name}` } });
+  const drop = useDroppable({ id: `into:${id ?? "top"}`, disabled: blocked, data: { label: id === null ? "Home" : `the folder ${name}` } });
   return (
     <li className="flex min-w-0 items-center gap-0.5">
       {!first && <ChevronRightIcon className="size-4 text-muted-foreground" aria-hidden="true" />}
@@ -447,10 +447,22 @@ function Screen({ data }: { data: Listed }) {
         )}
 
         {searching && <p className="mb-4 text-sm text-muted-foreground">Searching every folder.</p>}
+        <div className={`flex flex-wrap items-center justify-between gap-3 ${!searching && place !== null ? "mb-3" : "mb-6"}`}>
+          <TabsList className="max-md:group-data-[orientation=horizontal]/tabs:h-12">
+            <TabsTrigger value="published">Published <span className="ml-1 text-muted-foreground">{published.length}</span></TabsTrigger>
+            <TabsTrigger value="archived">Archived <span className="ml-1 text-muted-foreground">{archived.length}</span></TabsTrigger>
+          </TabsList>
+          {!searching && (
+            <Button variant="outline" className="max-md:h-10" onClick={() => setDialog({ kind: "new" })}>
+              <FolderPlusIcon />New folder
+            </Button>
+          )}
+        </div>
+
         {!searching && place !== null && (
           <nav aria-label="Folder path" className="mb-4">
             <ol className="flex flex-wrap items-center gap-0.5 text-sm">
-              <Crumb id={null} name="Pages" blocked={false} first />
+              <Crumb id={null} name="Home" blocked={false} first />
               {path.map((folder, index) =>
                 index === path.length - 1 ? (
                   <li key={folder.id} className="flex min-w-0 items-center gap-0.5">
@@ -464,18 +476,6 @@ function Screen({ data }: { data: Listed }) {
             </ol>
           </nav>
         )}
-
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-          <TabsList className="max-md:group-data-[orientation=horizontal]/tabs:h-12">
-            <TabsTrigger value="published">Published <span className="ml-1 text-muted-foreground">{published.length}</span></TabsTrigger>
-            <TabsTrigger value="archived">Archived <span className="ml-1 text-muted-foreground">{archived.length}</span></TabsTrigger>
-          </TabsList>
-          {!searching && (
-            <Button variant="outline" className="max-md:h-10" onClick={() => setDialog({ kind: "new" })}>
-              <FolderPlusIcon />New folder
-            </Button>
-          )}
-        </div>
 
         {shownWords && (
           <p role={shownWords.ok ? "status" : "alert"} className={`mb-4 rounded-md border px-4 py-2.5 text-sm [overflow-wrap:anywhere] ${shownWords.ok ? "bg-muted/50" : "border-destructive text-destructive"}`}>
@@ -570,7 +570,7 @@ function Screen({ data }: { data: Listed }) {
         {dialog?.kind === "new" && (
           <NameDialog
             title="New folder"
-            description={place === null ? "It is made at the top level of Pages." : `It is made inside “${pathLabel(folders, place)}”.`}
+            description={place === null ? "It is made in Home." : `It is made inside “${pathLabel(folders, place)}”.`}
             initial=""
             action="Create folder"
             run={async (name) => {
