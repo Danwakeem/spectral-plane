@@ -1763,6 +1763,23 @@ want "app react: a key is no folder session" 403
 json_headers_are "app react: a key is no folder session"
 echo "smoke: ok: app react: the folder routes refuse a person with no session, a stranger's Origin and a key, in fixed JSON"
 
+# Browse (T-0152): the list and the copy of a template are the app's own. With no session both refuse in fixed JSON, a stranger's Origin is refused, and a key is no
+# session, so no key makes a page from a template. (Nothing is created: the smoke has no session.)
+app_request "app react: /_api/templates without a session" /_api/templates
+want "app react: /_api/templates without a session" 401
+json_headers_are "app react: /_api/templates without a session"
+check "app react: /_api/templates without a session: one fixed error and nothing else" '. == {"error": {"code": "unauthorized"}}'
+app_request "app react: a template copy without a session" /_api/templates/copy -X POST -H "Origin: $app_origin" -H 'Content-Type: application/json' --data '{}'
+want "app react: a template copy without a session" 401
+json_headers_are "app react: a template copy without a session"
+app_request "app react: a template copy from elsewhere" /_api/templates/copy -X POST -H 'Origin: https://elsewhere.invalid' -H 'Content-Type: application/json' --data '{}'
+want "app react: a template copy from elsewhere" 403
+json_headers_are "app react: a template copy from elsewhere"
+app_request "app react: a key is no template session" /_api/templates/copy -X POST -H "Origin: $app_origin" -H 'Content-Type: application/json' -H 'Authorization: Bearer x:y:z' --data '{}'
+want "app react: a key is no template session" 403
+json_headers_are "app react: a key is no template session"
+echo "smoke: ok: app react: the template routes refuse a person with no session, a stranger's Origin and a key, in fixed JSON"
+
 # Pins (T-0130): the app's own, one write. With no session it refuses in fixed JSON, a stranger's Origin is refused, and a key is no session.
 app_request "app react: /_api/pages/pin without a session" /_api/pages/pin -X POST -H "Origin: $app_origin" -H 'Content-Type: application/json' --data '{}'
 want "app react: /_api/pages/pin without a session" 401

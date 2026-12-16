@@ -1,5 +1,5 @@
 // The React app (R-0018, T-0107, T-0113): the management screens of the app's host. It serves
-//   GET /pages, /access, /account, /pages/<id>   the shell: one HTML file written here, with a fresh style nonce (the policy of R-0018 §5.1)
+//   GET /pages, /browse, /access, /account, /pages/<id>   the shell: one HTML file written here, with a fresh style nonce (the policy of R-0018 §5.1)
 //   GET /_frame/pages/<id>?v=<n>    a page's document for the commenting view's frame, sandboxed by its own header (R-0019 §4.2, T-0119)
 //   GET /keys, /next/…              a redirect to the screen's main address, keeping the query; with no session, `/` as every screen does
 //   GET /_app/assets/…      the built files, from Static Assets (the binding ASSETS), under their own path only
@@ -10,6 +10,8 @@
 import {
   addMyComment,
   checkOffer,
+  copyTemplate,
+  listTemplates,
   deleteMyFolder,
   dismissWayNotice,
   listMyFolders,
@@ -219,6 +221,8 @@ const KNOWN = new Set([
   "POST /_api/pages/comments/resolve",
   "POST /_api/pages/visibility",
   "POST /_api/pages/pin",
+  "GET /_api/templates",
+  "POST /_api/templates/copy",
   "GET /_api/folders",
   "POST /_api/folders/make",
   "POST /_api/folders/rename",
@@ -372,6 +376,16 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
       const done = await setMyPageVisibility({ token, csrf, artifactId: body.artifactId, visibility: body.visibility, visitorsCanChange: body.visitorsCanChange }, context);
       return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
     }
+    // Browse (T-0152): the curated list, the same for everyone, and a copy of one template. The copy is the person's own session and form token, never a key, and nothing in the body
+    // can name an owner: the capability makes the page for the session's account. The answers carry the core's own words.
+    case "GET /_api/templates": {
+      const listed = await listTemplates({ token }, context);
+      return listed.ok ? jsonAnswer(listed.value) : errorAnswer(listed.error);
+    }
+    case "POST /_api/templates/copy": {
+      const done = await copyTemplate({ token, csrf, templateId: body.templateId, visibility: body.visibility, visitorsCanChange: body.visitorsCanChange }, context);
+      return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
+    }
     // Pins (T-0130): the person's own, the app's only. One write for both ways; `pinned` must be a boolean. The answers carry the core's own words.
     case "POST /_api/pages/pin": {
       if (typeof body.pinned !== "boolean") return refusal("invalid_request", 400, "pinned must be true or false");
@@ -489,8 +503,8 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
   }
 }
 
-/** The three screens, at the app's main addresses. */
-const SCREENS = new Set(["/pages", "/access", "/account"]);
+/** The screens, at the app's main addresses. */
+const SCREENS = new Set(["/pages", "/browse", "/access", "/account"]);
 /** The commenting view of one page (T-0119): the shell at its own address, so that it can be loaded and reloaded there. */
 export const COMMENT_VIEW = /^\/pages\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** Old addresses of a screen, each answered with a redirect to a fixed path of this origin. */

@@ -34,6 +34,10 @@ export {
   unpinMyPage,
   readMyPage,
   setMyPageVisibility,
+  listTemplates,
+  copyTemplate,
+  TEMPLATE_NEEDS_PUBLIC,
+  type ListedTemplate,
   readMyNewPages,
   setMyNewPages,
   CANNOT_MAKE_PUBLIC,
@@ -134,3 +138,5 @@ export { SHARE_METADATA_EXAMPLE } from "./share-metadata";
 export { STATE_PAGE_EXAMPLE } from "./state-example";
 export { sha256Hex, newLinkId, uuidv7 } from "./ids";
 export type * from "./store";
+
+export { TEMPLATES, type Template } from "./templates";

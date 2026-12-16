@@ -7,6 +7,7 @@ import { createBrowserRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import * as access from "./routes/access";
 import * as account from "./routes/account";
+import * as browse from "./routes/browse";
 import * as layout from "./routes/layout";
 import * as pageComments from "./routes/page-comments";
 import * as pages from "./routes/pages";
@@ -27,6 +28,7 @@ const router = createBrowserRouter(
       HydrateFallback: layout.Loading,
       children: [
         { path: "pages", loader: pages.loader, action: pages.action, Component: pages.Component },
+        { path: "browse", loader: browse.loader, action: browse.action, Component: browse.Component },
         { path: "pages/:artifactId", loader: pageComments.loader, action: pageComments.action, Component: pageComments.Component },
         { path: "access", loader: access.loader, action: access.action, Component: access.Component },
         { path: "account", loader: account.loader, action: account.action, Component: account.Component },
