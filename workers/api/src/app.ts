@@ -15,6 +15,7 @@ import {
   JOIN_QUESTION_SECONDS,
   answerJoin,
   readSession,
+  renewSession,
   same,
   signInOrAsk,
   signOut,
@@ -37,8 +38,9 @@ import { pictureRequest, finishAddWay, LINK, noLink, startAdd } from "./account"
 import { artifactStore } from "./store";
 import { keepPicture } from "./profile";
 import { imageFetcher } from "./fetch-image";
-import { handleReact } from "./app-react";
+import { COMMENT_VIEW, handleReact } from "./app-react";
 import { ICON_LINKS } from "./favicon";
+import { PLANET_SVG } from "./planet";
 
 export const SESSION = "__Host-session";
 export const STATE = "__Host-oauth-state";
@@ -82,7 +84,7 @@ function respond(body: string, status: number, type: string, extra: Record<strin
 export const SAME_ORIGIN_POSTS = `<meta name="referrer" content="same-origin">`;
 
 /** `medium` is the page that shows a key (no card around the whole page); the default is one narrow card. */
-export const html = (title: string, main: string, status = 200, cookies: string[] = [], head = "", layout: "narrow" | "medium" = "narrow") =>
+export const html = (title: string, main: string, status = 200, cookies: string[] = [], head = "", layout: "narrow" | "medium" | "wait" = "narrow") =>
   respond(
     `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${head}` +
       `<title>${esc(title)}</title>${ICON_LINKS}<link rel="stylesheet" href="/app.css"></head><body>\n<main${layout === "narrow" ? "" : ` class="${layout}"`}>\n${main}\n</main></body></html>\n`,
@@ -308,13 +310,7 @@ async function signedInPage(request: Request, env: Env, signedIn: SignedIn, extr
   // A5: after a join by address, the page landed on says so once; after rule 4, it offers to make the two accounts one.
   const landing = signedIn.joined ? "/pages?joined=1" : signedIn.offer !== null ? `/pages?offer=${signedIn.offer}` : "/pages";
   const target = resuming ? (resumeTarget(request) ?? landing) : landing;
-  return html(
-    "Signing you in",
-    `<h1>Signed in</h1>\n<p><a class="button" href="${esc(target)}">Continue</a></p>`,
-    200,
-    [noState(), ...extra, sessionCookie(signedIn.token), ...(resuming ? [noAuthorize()] : [])],
-    `<meta http-equiv="refresh" content="0;url=${esc(target)}">`,
-  );
+  return waitingPage("Signing you in", target, [noState(), ...extra, sessionCookie(signedIn.token), ...(resuming ? [noAuthorize()] : [])]);
 }
 
 /** The small page that asks before an identity joins an account with the same verified address (R-0012 Amendment 2). */
@@ -420,12 +416,55 @@ function whoAsks(details: ConsentDescription): string {
     : `<p>An agent that calls itself <strong>${name}</strong>. This name is not verified.</p>`;
 }
 
-/** The page that carries the session cookie across a cross-site hop: no script, one refresh to the same request. */
-export function hopPage(url: URL): Response {
+/**
+ * A page that waits for the browser's own refresh (T-0123): only the planet, spinning and wobbling by CSS (/app.css), no heading and no visible
+ * button at first. The link is in the page for a browser that ignores the refresh and for a screen reader, and shows itself after about three
+ * seconds (a CSS animation delay). No script, no timer, and the same security headers as every page of the app.
+ */
+export function waitingPage(title: string, target: string, cookies: string[] = [], label = "Continue"): Response {
+  const to = esc(target);
+  return html(
+    title,
+    `<div class="planet">${PLANET_SVG}</div>\n<p class="later"><a class="button" href="${to}">${esc(label)}</a></p>`,
+    200,
+    cookies,
+    `<meta http-equiv="refresh" content="0;url=${to}">`,
+    "wait",
+  );
+}
+
+/**
+ * The page that carries the session cookie across a cross-site hop: no script, one refresh to the same request. `mark` adds `_hop=1`
+ * (the /authorize and callback hops, for a browser that sends no `Sec-Fetch-Site`); the hop of a screen keeps the address as it came.
+ */
+export function hopPage(url: URL, mark = true): Response {
   const next = new URL(url);
-  next.searchParams.set(HOP, "1");
-  const to = esc(next.pathname + next.search);
-  return html("One moment", `<h1>One moment</h1>\n<p><a class="button" href="${to}">Continue</a></p>`, 200, [], `<meta http-equiv="refresh" content="0;url=${to}">`);
+  if (mark) next.searchParams.set(HOP, "1");
+  return waitingPage("One moment", next.pathname + next.search);
+}
+
+/**
+ * The hop of the screens (T-0123, one place: a later task adds an address to this list). A person who is signed in and follows a link from
+ * another site arrives without the `SameSite=Strict` session cookie, and would see the signed-out answer. For a top-level GET navigation to
+ * one of these addresses, with no session cookie, begun by another site, we answer a page that sends the browser to the same address again.
+ * That second navigation is begun by our own document, so it is `same-origin` and the browser sends the cookie; if there is still none it is
+ * answered exactly as before. These addresses answer differently with and without a session, and a GET of each changes nothing.
+ */
+export const HOP_ADDRESSES: RegExp[] = [/^\/$/, /^\/(?:pages|access|account|keys)$/, COMMENT_VIEW, /^\/next(?:\/.*)?$/];
+/**
+ * Which `Sec-Fetch-Site` values start a hop. `cross-site`: a chat, a mail or another site's page, where the cookie is surely held back. `same-site`:
+ * a page on a sibling host such as speck.page; browsers already send the cookie there, so it is a harmless extra step that does not rely on each
+ * browser's rule. `same-origin` is our own document (the second request; a loop otherwise) and `none` is a typed address or a bookmark, which carry
+ * the cookie. A request with no `Sec-Fetch-Site` (an old browser or a program) gets today's answer.
+ */
+const HOP_FROM = new Set(["cross-site", "same-site"]);
+
+function wantsHop(request: Request, url: URL): boolean {
+  if (request.method !== "GET" || cookieOf(request, SESSION) !== null) return false;
+  const headers = request.headers;
+  if (headers.get("sec-fetch-mode") !== "navigate" || headers.get("sec-fetch-dest") !== "document") return false;
+  if (!HOP_FROM.has(headers.get("sec-fetch-site") ?? "")) return false;
+  return HOP_ADDRESSES.some((address) => address.test(url.pathname));
 }
 
 async function authorize(request: Request, env: Env): Promise<Response> {
@@ -556,7 +595,35 @@ async function decide(request: Request, env: Env): Promise<Response> {
   }
 }
 
+/** Requests that are not the person using their session: files, the icon and the frame (which never carries or renews a session). */
+const NO_RENEWAL = /^\/(?:_app\/|_frame\/|favicon\.|app\.css$)/;
+
+/**
+ * Renewal (T-0123): a request that carries a session cookie and is not one of the above asks the core to renew it. If the store renewed it
+ * (its end was less than 29 days away), the same cookie is sent again with the full `Max-Age`. An answer that already sets the session cookie
+ * (sign-in, sign-out, a way removed) is left as it is, and a session those ended finds nothing to renew.
+ */
+async function renewed(request: Request, env: Env, pathname: string, response: Response): Promise<Response> {
+  const token = cookieOf(request, SESSION);
+  if (token === null || NO_RENEWAL.test(pathname) || response.headers.getSetCookie().some((c) => c.startsWith(`${SESSION}=`))) return response;
+  try {
+    const done = await renewSession({ token }, context(env));
+    if (!done.ok || !done.value.renewed) return response;
+  } catch {
+    return response;
+  }
+  const again = new Response(response.body, response);
+  again.headers.append("Set-Cookie", sessionCookie(token));
+  return again;
+}
+
 export async function handleApp(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  if (wantsHop(request, url)) return hopPage(url, false);
+  return await renewed(request, env, url.pathname, await answer(request, env));
+}
+
+async function answer(request: Request, env: Env): Promise<Response> {
   try {
     const { pathname } = new URL(request.url);
     const route = `${request.method} ${pathname}`;

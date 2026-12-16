@@ -430,8 +430,11 @@ describe("signing in with the query kept hands back to /authorize, and only ther
     }
   });
 
-  it("with no such cookie the sign-in page is exactly as before", async () => {
+  it("with no such cookie the sign-in page hands over to /pages, and shows the planet (T-0123)", async () => {
     const html = await (await callback([])).text();
-    expect(html).toBe(`<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="0;url=/pages"><title>Signing you in</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="48x48"><link rel="stylesheet" href="/app.css"></head><body>\n<main>\n<h1>Signed in</h1>\n<p><a class="button" href="/pages">Continue</a></p>\n</main></body></html>\n`);
+    expect(html).toContain(`<meta http-equiv="refresh" content="0;url=/pages"><title>Signing you in</title>`);
+    expect(html).toContain(`<main class="wait">\n<div class="planet"><svg `);
+    expect(html).toContain(`<p class="later"><a class="button" href="/pages">Continue</a></p>`);
+    expect(html).not.toMatch(/<h1|<script/i);
   });
 });

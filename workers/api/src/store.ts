@@ -1064,6 +1064,18 @@ export function artifactStore(env: Env): ArtifactStore {
       return row !== null;
     },
 
+    async extendSession(fingerprint, at, before, newEnd) {
+      const done = await env.DB.prepare(
+        `UPDATE sessions SET expires_at = ?4
+          WHERE fingerprint = ?1 AND expires_at > ?2 AND expires_at < ?3
+            AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = sessions.account_id AND a.suspended_at IS NULL)
+            AND EXISTS (SELECT 1 FROM identities WHERE account_id = sessions.account_id)`,
+      )
+        .bind(fingerprint, at, before, newEnd)
+        .run();
+      return (done.meta.changes ?? 0) > 0;
+    },
+
     async deleteSession(fingerprint) {
       await env.DB.prepare("DELETE FROM sessions WHERE fingerprint = ?").bind(fingerprint).run();
     },
