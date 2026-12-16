@@ -1,7 +1,7 @@
 ---
 id: T-0130
 title: Pin pages to a Pinned section at the top of Pages
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
