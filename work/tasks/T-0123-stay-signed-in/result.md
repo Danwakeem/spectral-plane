@@ -45,3 +45,5 @@ Signed in at app.speck.page, open the app from a link in a chat or a mail (for e
 ## Founder proof
 
 2026-12-16, the founder, after the deploy: "The sign-in fix works, I landed signed in".
+
+2026-12-16, the founder: "The spinning planet shows up after Google sign-in too".
