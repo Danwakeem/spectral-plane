@@ -198,6 +198,11 @@ export async function getLanding(search: URLSearchParams): Promise<LandingData |
 
 export type Change = { ok: true; body: Record<string, unknown> } | { ok: false; code: string; message: string | null };
 
+/** The server's bounds on a comment write (20,480 bytes of request, 4,000 characters of note), here only to say so before or after a refusal. */
+const MAX_COMMENT_REQUEST_BYTES = 20_480;
+const MAX_NOTE_CHARACTERS = 4_000;
+const NOTE_TOO_LONG = "That note is too long to save. Shorten it and save again; what you wrote is still here.";
+
 async function post(path: string, body: Record<string, unknown>): Promise<Change> {
   const response = await fetch(path, {
     method: "POST",
@@ -220,13 +225,20 @@ export const restorePage = (csrf: string, artifactId: string, takedownId: number
  * A new thread (on `version`, pinned to `anchor` or the whole page) or a reply (`threadId`). Only these fields go; the server stores the
  * comment as the person's own. The anchor goes as its own JSON text: its fractions are not plain whole numbers, which every write's body check refuses.
  */
-export const addComment = (csrf: string, artifactId: string, fields: { text: string; version?: number; anchor?: string | null; threadId?: string }) =>
-  post("/_api/pages/comments", {
+export const addComment = async (csrf: string, artifactId: string, fields: { text: string; version?: number; anchor?: string | null; threadId?: string }) => {
+  const body = {
     csrf,
     artifactId,
     text: fields.text,
     ...(fields.threadId === undefined ? { version: fields.version, ...(fields.anchor ? { anchor: fields.anchor } : {}) } : { threadId: fields.threadId }),
-  });
+  };
+  // A note past the size the server takes is refused with no words at all (a bare "refused"); say here what happened and what to do.
+  if (new TextEncoder().encode(JSON.stringify(body)).length > MAX_COMMENT_REQUEST_BYTES || Array.from(fields.text).length > MAX_NOTE_CHARACTERS) {
+    return { ok: false, code: "too_large", message: NOTE_TOO_LONG } satisfies Change;
+  }
+  const done = await post("/_api/pages/comments", body);
+  return !done.ok && done.code === "too_large" ? { ...done, message: NOTE_TOO_LONG } : done;
+};
 export const setCommentResolved = (csrf: string, artifactId: string, threadId: string, resolved: boolean) => post("/_api/pages/comments/resolve", { csrf, artifactId, threadId, resolved });
 
 /** Makes the page public (served at its link) or restricted (only in the app). Only the person's own session can: no key can. */

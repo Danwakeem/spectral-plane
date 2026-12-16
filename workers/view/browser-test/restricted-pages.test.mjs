@@ -2,11 +2,18 @@
 // gets an app address; it opens in the app for them, also when the address is clicked on another site (the session cookie is SameSite=Strict) and after
 // signing in from signed out; the public viewer answers it exactly as a link that never existed. Made public in the app, the link serves; made
 // private again, it is unknown at once. Account -> New pages changes what the next page starts as. Waits are on locators and events only.
+import { mkdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FOUNDER_KEY, startStack } from "./stack.mjs";
 
+const SHOTS = process.env.T0129_SHOTS;
+const shot = async (p, name) => {
+  if (!SHOTS) return;
+  await mkdir(SHOTS, { recursive: true });
+  await p.getByText("New pages", { exact: true }).locator("xpath=ancestor::*[@data-slot='card']").screenshot({ path: `${SHOTS}/${name}.png`, animations: "disabled" });
+};
 let stack, browser, context, page, github, otherSite, otherUrl;
 const who = { id: 78101, login: "restricted-person" };
 const tokens = new Map();
@@ -177,6 +184,8 @@ describe("a restricted page", () => {
     await page.goto(restricted.viewUrl);
     await page.getByRole("button", { name: "Make public…" }).click();
     await see(page.getByRole("alertdialog").getByText("Anyone with the link will see it."));
+    // Nobody else can edit a page yet, so the warning does not speak of editors.
+    expect(await page.getByRole("alertdialog").textContent()).not.toContain("let edit");
     await page.getByRole("alertdialog").getByRole("button", { name: "Make public" }).click();
     await see(page.getByRole("status").filter({ hasText: "The page is public" }));
     await see(page.locator('[data-visibility="public"]').getByText("Public"));
@@ -206,8 +215,24 @@ describe("a restricted page", () => {
   it("starts as what Account -> New pages says, and the screen changes it", async () => {
     await page.goto(`${stack.app}/account`);
     await see(page.getByText("New pages", { exact: true }));
-    expect(await page.getByRole("button", { name: "Only people with access" }).isDisabled()).toBe(true);
-    await page.getByRole("button", { name: "Anyone with the link" }).click();
+    // Two radios in one group: the current one is checked and the other is not, and neither looks unavailable.
+    const group = page.getByRole("radiogroup", { name: "Who can see new pages" });
+    const priv = group.getByRole("radio", { name: "Only people with access" });
+    const pub = group.getByRole("radio", { name: "Anyone with the link" });
+    expect(await priv.isChecked()).toBe(true);
+    expect(await pub.isChecked()).toBe(false);
+    expect(await priv.isDisabled()).toBe(false);
+    await shot(page, "new-pages-wide");
+    // Keyboard: focus the group, the arrow key moves the choice and writes it.
+    await priv.focus();
+    await page.keyboard.press("ArrowDown");
+    await see(page.getByRole("status").filter({ hasText: "New pages will be public" }));
+    await expect.poll(() => pub.isChecked()).toBe(true);
+    expect(await priv.isChecked()).toBe(false);
+    await page.keyboard.press("ArrowUp");
+    await see(page.getByRole("status").filter({ hasText: "New pages will be private" }));
+    await expect.poll(() => priv.isChecked()).toBe(true);
+    await pub.click();
     await see(page.getByRole("status").filter({ hasText: "New pages will be public" }));
     const open = await publish(key, "Open plan");
     expect(open.visibility).toBe("public");
@@ -216,9 +241,22 @@ describe("a restricted page", () => {
     // A key still cannot ask for public, whatever the setting.
     const asked = await fetch(`${stack.api}/v1/artifacts`, { method: "POST", headers: bearer(key), body: JSON.stringify({ title: "x", html: HTML("x"), visibility: "public" }) });
     expect(asked.status).toBe(400);
-    await page.getByRole("button", { name: "Only people with access" }).click();
+    await priv.click();
     await see(page.getByRole("status").filter({ hasText: "New pages will be private" }));
     expect((await publish(key, "Quiet again")).visibility).toBe("restricted");
+    // On a phone the choices are 40 px high and nothing scrolls sideways.
+    const small = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: "light" });
+    await small.addCookies(await context.cookies());
+    const phone = await small.newPage();
+    phone.setDefaultTimeout(8_000);
+    await phone.goto(`${stack.app}/account`);
+    const choices = phone.getByRole("radiogroup", { name: "Who can see new pages" });
+    await see(choices);
+    const heights = await choices.locator("label").evaluateAll((all) => all.map((e) => Math.round(e.getBoundingClientRect().height)));
+    expect(heights.every((h) => h >= 40)).toBe(true);
+    expect(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await shot(phone, "new-pages-phone");
+    await small.close();
     expect(violations).toEqual([]);
   });
 });

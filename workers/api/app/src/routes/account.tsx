@@ -243,13 +243,18 @@ export function Component() {
             Who can see a page your agents publish from now on: <strong>{account.newPages === "public" ? "Anyone with the link (public)" : "Only people with access"}</strong>. A private page opens only in this app and in the chat view, never at a public link; you can make any page public from its card. Pages with saved state need “Anyone with the link”, because a private page cannot save or read state. Pages you already have do not change.
           </CardDescription>
         </CardHeader>
-        <CardFooter className="flex-wrap gap-2">
-          <Button variant="outline" size="sm" className="max-md:h-10" aria-pressed={account.newPages === "restricted"} disabled={busy || account.newPages === "restricted"} onClick={() => send({ intent: "new-pages", newPages: "restricted" })}>
-            Only people with access
-          </Button>
-          <Button variant="outline" size="sm" className="max-md:h-10" aria-pressed={account.newPages === "public"} disabled={busy || account.newPages === "public"} onClick={() => send({ intent: "new-pages", newPages: "public" })}>
-            Anyone with the link
-          </Button>
+        <CardFooter>
+          <div role="radiogroup" aria-label="Who can see new pages" className="inline-flex flex-wrap gap-1 rounded-lg bg-muted p-1">
+            {([["restricted", "Only people with access"], ["public", "Anyone with the link"]] as const).map(([value, label]) => (
+              <label
+                key={value}
+                className="relative inline-flex min-h-8 cursor-pointer items-center rounded-md px-3 text-sm font-medium text-muted-foreground has-[:checked]:bg-background has-[:checked]:text-foreground has-[:checked]:shadow-sm has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50 max-md:min-h-10"
+              >
+                <input type="radio" name="new-pages" value={value} className="absolute inset-0 m-0 size-full cursor-pointer appearance-none opacity-0" checked={account.newPages === value} onChange={() => { if (!busy) send({ intent: "new-pages", newPages: value }); }} />
+                {label}
+              </label>
+            ))}
+          </div>
         </CardFooter>
       </Card>
 

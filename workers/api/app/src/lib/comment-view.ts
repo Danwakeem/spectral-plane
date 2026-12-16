@@ -280,6 +280,10 @@ export function createCommentStore(artifactId: string): CommentStore {
           const number = lib.acceptPress((data as { speckBubble: unknown }).speckBubble, drawn);
           if (number !== null) choose(number, false);
         } else if (Object.hasOwn(data, "speckPick") && state.mode === "picking") {
+          if ((data as { speckPick: unknown }).speckPick === "cancel") {
+            end({ note: "", tell: false, error: null });
+            return;
+          }
           const pick = lib.acceptPick((data as { speckPick: unknown }).speckPick, doc);
           if (pick === null) return;
           picked = { el: pick.el, at: pick.at, anchor: null };
