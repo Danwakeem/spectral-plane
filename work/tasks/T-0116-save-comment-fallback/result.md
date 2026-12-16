@@ -37,3 +37,6 @@ Not tried in the real ChatGPT. The cause (the host refuses the app-only call) is
 
 ## Founder steps
 In ChatGPT, open a page with the chat view, press Comment, pick a part, type a note and press Save with "Ask the agent to do this now" ticked, then again unticked. Each should show "Saved as comment #N." and the comment appears in the list; with it ticked the agent also gets the message. Reply to a thread too. The comments will show as written by the connection (agent label), not "typed", in that host.
+
+## Founder proof
+2026-12-15, the founder in ChatGPT after the deploy of #160: "The comment save works in ChatGPT now". This confirms the fix in the real host; the cause stays an inference (the host refuses the app-only tool).

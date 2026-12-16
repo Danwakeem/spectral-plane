@@ -112,3 +112,6 @@ Rebuilt on current main (T-0116 #160 and T-0117 #161 included): the round-1 diff
 | `scripts/work-check lint` | 113 tasks ok |
 
 An earlier browser run in this round failed once on `comments.test.mjs` (EADDRINUSE, a port taken by another process on this machine) and on the phone test (the theme fix above); the rerun is clean.
+
+## Founder proof
+2026-12-15 and 2026-12-16, the founder on production after the deploy of #163: "Folders work, I made one and dragged a page in" and "Bulk move works too".
