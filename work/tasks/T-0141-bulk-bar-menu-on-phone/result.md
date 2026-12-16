@@ -23,3 +23,6 @@ At 390 the bar is one row about 65 px tall ("2 selected", Actions, Clear); the m
 
 ## Not done / suggestions
 - Arcade theme and the 820 breakpoint edge not looked at by screenshot (the no-sideways test covers 390, 820, 1180 in both themes).
+
+## Founder proof (2026-12-16)
+- The founder tried the Actions menu on a phone: "Phone action menu looks great."

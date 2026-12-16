@@ -40,3 +40,7 @@ Nothing is required: the required check list already names `work-check (ubuntu-l
 
 - The times in criterion 1 and a real red-browser-job run were not possible from here.
 - Suggestion: if the run is still longer than wanted, `comments.test.mjs` (127 s) is the long pole of `browser-tests`; sharding it is out of scope here.
+
+## Measured on the pull request (executive, 2026-12-16)
+- First run of the new workflow, on pull request #205: `checks` 3 min 58 s and `browser-tests` 3 min 54 s at the same time, `work-check (ubuntu-latest)` 4 s after both; the whole run took 4 min 8 s. All three jobs passed. The run before this change (pull request #203) took 7 min 46 s.
+- The deploy of the merge passed its smoke.

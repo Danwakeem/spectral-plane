@@ -40,3 +40,6 @@ Report: `docs/research/R-0021-siri-ai.md`. No product code.
 ## Proposals
 
 - D1 to D5 in R-0021 §5.2. If an app is wanted, a Swift proposal under AP-012 is needed first.
+
+## Founder proof (2026-12-16)
+- The founder built the Shortcut and published a page with it: "The shortcut worked and it published a page." and "I think we can call the proof of concept for the Shortcuts app complete." A mobile app stays in the backlog.

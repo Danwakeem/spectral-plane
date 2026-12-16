@@ -27,3 +27,6 @@
 - CI on this pull request failed twice in `workers/api/smoke-test/smoke.test.mjs` at the 30-second per-test limit: 54 cases on a runner about 1.6 times slower than usual, then 3 cases on the re-run (the full pass and two late "fails on…" cases). The full pass took 23 s of the 30 s before this change; the root step adds five requests, and the cases run concurrently, so this change pushed a suite that was already near its limit over it.
 - Fix in this pull request: the `smoke` project's per-test limit in `vitest.config.ts` is 90 s, with the reason written beside it. No smoke step and no assertion changed. T-0149 measures the suite and settles the number; T-0150 audits what these cases cost.
 - The smoke step as shipped waits for three redirects in a row (a 404 resets the count; anything else is judged at once), which the Smoke section above describes as it was before review. The full header set is checked by the smoke on GET `/` only; the view tests check it on all three requests.
+
+## Founder proof (2026-12-16)
+- The founder opened the root address and was taken to the app: "spec.page loads to app.spec.page, so that one looks good."

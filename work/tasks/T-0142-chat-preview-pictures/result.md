@@ -30,3 +30,6 @@ Confirmed. With the new browser test written first and the old `compose` in plac
 ## After review (executive)
 - The worktree had no installed dependencies when the worker ran, which is why the app would not build above. After `npm ci` (and with the stub `app-dist` removed): `npm run check` passes, `npm run lint:react` passes, and the React browser tests pass (64 tests in 3 files). The three failures listed under Tests were this worktree's set-up, not the change.
 - Taken from the review: the comment-opening literal in `ownPictures` is written `"<!" + "--"`, so the library's own text never holds a comment opening when it is inlined in a page.
+
+## Founder proof (2026-12-16)
+- The founder checked the chat preview: "The picture shows up in the Claude app preview now".

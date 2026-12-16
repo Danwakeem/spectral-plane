@@ -18,3 +18,6 @@
 ## After review (executive)
 - The browser test now also turns the setting on through the mark (the press opens the confirmation), as the reviewer suggested.
 - Left as suggestions: the mark ignores `busy` as the pin button does (the request is idempotent); the tile mark's label is read as part of the tile's link name; "<title>'s" reads oddly for a title ending in "s".
+
+## Founder proof (2026-12-16)
+- The founder saw the mark in production: "The icon looks good."

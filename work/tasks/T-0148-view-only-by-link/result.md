@@ -89,3 +89,6 @@ Every existing page starts with the setting off (the column is NULL). From the d
 - `packages/core/src/store.ts`: the doc comments of `setVisibility` and `setVisitorEdits` sat in the wrong order; swapped. No behaviour changed.
 - Kept as it is, by the reviewer's judgement: put-back keeps the setting, and the flag-only answer on a taken-down page of the owner's says `visibility: "public"` (the page stays taken down and answers as an unknown link).
 - Merged with main after T-0143, T-0145, T-0147 and T-0149.
+
+## Founder proof (2026-12-16)
+- The founder tried view only by link in production: "That worked". They asked for a mark on cards showing the setting, built as T-0153.
