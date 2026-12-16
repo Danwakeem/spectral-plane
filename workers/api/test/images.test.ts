@@ -252,6 +252,21 @@ describe.each([
     expect(scan(served)).toBe(scan(withGps));
   });
 
+  it("stores a PNG the shrinker returned without its text and Exif chunks and without bytes after IEND (T-0137)", async () => {
+    const chunk = (type: string, data: number[]) => [0, 0, 0, data.length, ...ascii(type), ...data, 1, 2, 3, 4];
+    const IHDR = chunk("IHDR", [0, 0, 0, 2, 0, 0, 0, 2, 8, 2, 0, 0, 0]);
+    const IDAT = chunk("IDAT", [1, 2, 3]);
+    const IEND = chunk("IEND", []);
+    const withMeta = Uint8Array.from([...SIGNATURE, ...IHDR, ...chunk("eXIf", ascii("GPS")), ...chunk("tEXt", ascii("a\0b")), ...IDAT, ...IEND, ...ascii("second picture")]);
+    await images(() => withMeta);
+    const artifactId = await publish();
+    expect((await add(artifactId, base64(png(2_000_000))))[0]).toBe(true);
+    const row = (await lastRow())!;
+    const served = await storedBytes(row);
+    expect(served).toEqual(Uint8Array.from([...SIGNATURE, ...IHDR, ...IDAT, ...IEND]));
+    expect(row).toMatchObject({ content_type: "image/png", bytes: served.byteLength, sha256: await sha256Hex(served) });
+  });
+
   it("keeps a PNG a PNG when the result is small enough, in one transformation", async () => {
     const small = png(200_000);
     await images(() => small);

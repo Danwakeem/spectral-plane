@@ -185,7 +185,7 @@ export type ImageType = "image/png" | "image/jpeg";
 export interface ImageShrinker {
   /**
    * The picture inside `maxSide` x `maxSide` pixels (never enlarged), as `format`. JPEG at `quality`; a picture with
-   * transparency is flattened onto white. The core strips the metadata of a JPEG it gets back (T-0136), whatever this did.
+   * transparency is flattened onto white. The core strips the metadata of a JPEG or PNG it gets back (T-0136, T-0137), whatever this did.
    */
   shrink(bytes: Uint8Array, to: { format: ImageType; maxSide: number; quality: number }): Promise<Uint8Array>;
 }
