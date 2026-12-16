@@ -1,7 +1,7 @@
 ---
 id: T-0145
 title: Pages: the folder path always shows, with "Home" alone at the top level
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
