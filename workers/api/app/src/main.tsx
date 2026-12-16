@@ -8,6 +8,7 @@ import { RouterProvider } from "react-router/dom";
 import * as access from "./routes/access";
 import * as account from "./routes/account";
 import * as layout from "./routes/layout";
+import * as pageComments from "./routes/page-comments";
 import * as pages from "./routes/pages";
 
 // The shell carries a fresh nonce for this one answer. Radix's scroll lock adds a <style> element when a sheet or a modal menu
@@ -26,6 +27,7 @@ const router = createBrowserRouter(
       HydrateFallback: layout.Loading,
       children: [
         { path: "pages", loader: pages.loader, action: pages.action, Component: pages.Component },
+        { path: "pages/:artifactId", loader: pageComments.loader, action: pageComments.action, Component: pageComments.Component },
         { path: "access", loader: access.loader, action: access.action, Component: access.Component },
         { path: "account", loader: account.loader, action: account.action, Component: account.Component },
       ],

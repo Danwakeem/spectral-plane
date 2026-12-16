@@ -13,7 +13,7 @@ const APP = "https://app.speck.page";
 const JSON_POLICY = "default-src 'none'; frame-ancestors 'none'";
 const REDIRECT = "http://127.0.0.1:8123/callback";
 const AVATAR = "https://avatars.githubusercontent.com/u/4242?v=4";
-const SHELL = /^default-src 'none'; script-src 'self'; style-src 'self' 'nonce-[0-9a-f]{64}'; font-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'$/;
+const SHELL = /^default-src 'none'; script-src 'self'; style-src 'self' 'nonce-[0-9a-f]{64}'; font-src 'self'; img-src 'self'; connect-src 'self'; frame-src https:\/\/app\.speck\.page\/_frame\/; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'$/;
 const SECRET_HASH = "f".repeat(64);
 
 beforeAll(migrate);

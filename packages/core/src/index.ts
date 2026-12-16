@@ -38,6 +38,8 @@ export {
   MAX_ALLOWED_AGENTS,
   AGENT_NAME_MAX,
   takeDownMyPage,
+  previewMyPage,
+  listMyComments,
   putBackMyPage,
   listMyFolders,
   makeMyFolder,
@@ -110,6 +112,7 @@ export {
 export type * from "./capabilities";
 export { MAX_ANCHOR_BYTES, MAX_COMMENT_BYTES, MAX_COMMENT_CHARS } from "./comment-anchor";
 export { SDK_VERSIONS } from "./sdk";
+export { frameHeaders, framePolicy, previewPolicy } from "./preview-policy";
 export { MAX_PROFILE_PICTURE_BYTES, MAX_PROFILE_PICTURE_SIDE } from "./profile-picture";
 export { imageAddress, IMAGE_FETCH_TIMEOUT_MS, MAX_IMAGE_ADDRESS_LENGTH, MAX_IMAGE_REDIRECTS } from "./image-address";
 export { COMMENT_ASK_WORDS, ID_WORDS, LOOK_LINK, LOOK_PATH, LOOK_VERSIONS, LOOK_WORDS, LOOK_WORDS_FETCH, lookPath, REVISE_ID_WORDS } from "./look";

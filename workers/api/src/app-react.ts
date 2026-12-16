@@ -1,5 +1,6 @@
 // The React app (R-0018, T-0107, T-0113): the management screens of the app's host. It serves
-//   GET /pages, /access, /account   the shell: one HTML file written here, with a fresh style nonce (the policy of R-0018 §5.1)
+//   GET /pages, /access, /account, /pages/<id>   the shell: one HTML file written here, with a fresh style nonce (the policy of R-0018 §5.1)
+//   GET /_frame/pages/<id>?v=<n>    a page's document for the commenting view's frame, sandboxed by its own header (R-0019 §4.2, T-0119)
 //   GET /keys, /next/…              a redirect to the screen's main address, keeping the query; with no session, `/` as every screen does
 //   GET /_app/assets/…      the built files, from Static Assets (the binding ASSETS), under their own path only
 //   GET /favicon.svg, /favicon.ico  the planet, on the app's own origin (favicon.ts)
@@ -11,12 +12,15 @@ import {
   deleteMyFolder,
   dismissWayNotice,
   listMyFolders,
+  frameHeaders,
   listMyAgents,
+  listMyComments,
   listMyKeys,
   listMyPages,
   listMyWays,
   makeMyFolder,
   moveMyItems,
+  previewMyPage,
   PROVIDER_LABELS,
   putBackMyPage,
   readPagePicture,
@@ -38,6 +42,7 @@ import { cookieOf, noSession, personContext, randomHex, redirect, SESSION, sessi
 import type { Env } from "./env";
 import { FAVICON_ICO, FAVICON_SVG, ICON_LINKS } from "./favicon";
 import { agentGrants } from "./oauth";
+import { pageCommentsLib } from "./page-comments-lib.js";
 import { providers } from "./providers";
 import { isUnambiguousJson } from "./strict-json";
 
@@ -46,9 +51,13 @@ const MAX_JSON_BYTES = 2048;
 /** A move names up to 100 ids (T-0118): the one body that may be larger, and by a fixed amount. */
 const MAX_MOVE_BYTES = 8192;
 
-/** The policy of the shell, and only of the shell. `nonce` is fresh for every answer and admits `<style>` elements, never script. */
-export const shellPolicy = (nonce: string) =>
-  `default-src 'none'; script-src 'self'; style-src 'self' 'nonce-${nonce}'; font-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'`;
+/**
+ * The policy of the shell, and only of the shell. `nonce` is fresh for every answer and admits `<style>` elements, never script.
+ * `frame-src` (R-0019 §4.1, T-0119) lets the shell frame the app's own frame addresses and nothing else, and it is also what stops a
+ * framed page from moving its frame to any other address.
+ */
+export const shellPolicy = (nonce: string, appOrigin: string) =>
+  `default-src 'none'; script-src 'self'; style-src 'self' 'nonce-${nonce}'; font-src 'self'; img-src 'self'; connect-src 'self'; frame-src ${appOrigin}/_frame/; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'`;
 export const ASSET_POLICY = "default-src 'none'";
 export const JSON_POLICY = "default-src 'none'; frame-ancestors 'none'";
 
@@ -89,7 +98,7 @@ function errorAnswer(error: { code: string; message?: string }, words = false): 
 const entry = () => manifest["index.html"];
 
 /** The shell: no data in it at all, the hashed file names and the nonce. */
-function shell(): Response {
+function shell(env: Env): Response {
   const nonce = randomHex();
   const built = entry();
   if (!built) throw new Error("the app is not built");
@@ -99,7 +108,7 @@ function shell(): Response {
     `<meta name="referrer" content="same-origin"><meta name="style-nonce" content="${nonce}"><title>Spectral Plane</title>${ICON_LINKS}${styles}` +
     `<script type="module" src="/_app/${built.file}"></script></head><body><div id="root"></div></body></html>\n`;
   return new Response(html, {
-    headers: { ...COMMON, "Content-Security-Policy": shellPolicy(nonce), "Cache-Control": "no-store", "Content-Type": "text/html; charset=utf-8" },
+    headers: { ...COMMON, "Content-Security-Policy": shellPolicy(nonce, new URL(env.APP_ORIGIN!).origin), "Cache-Control": "no-store", "Content-Type": "text/html; charset=utf-8" },
   });
 }
 
@@ -232,10 +241,43 @@ async function pictureRoute(request: Request, env: Env, artifactId: string, sess
   });
 }
 
+/** The two reads of the commenting view (R-0019 §5): one page of the person's own, by its id. */
+const PAGE_READ = /^GET \/_api\/pages\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(preview|comments)$/;
+
+/** The frame address of a page (R-0019 §4.2, T-0119). */
+const FRAME_ROUTE = /^\/_frame\/pages\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+
+let library: ReturnType<typeof pageCommentsLib> | undefined;
+/** What the frame address says before the page: the shared library's own `compose`, with no look inlined (the page loads it from the viewer's /_sdk/ through our <base>, which the policy allows). */
+const composed = (html: string, policy: string, base: string): string => {
+  library ??= pageCommentsLib();
+  return library.compose(html, policy, { getElementsByTagName: () => [] }, base, {});
+};
+
+/**
+ * The page's frame document, or null, which the caller answers as an unknown route, byte for byte: every refusal below is that one answer,
+ * so a page that is archived, removed, unknown or another account's cannot be told apart. It answers only a frame of this app
+ * (`Sec-Fetch-Dest: iframe` and `Sec-Fetch-Site: same-origin`, each required: a request that sends neither is refused), only a GET with
+ * the session cookie and no `Authorization`, only the page's current version, and only the owner's live page (`previewMyPage`).
+ * The sandbox is in the answer's own policy header, so the page runs in an opaque origin wherever the address is opened.
+ */
+async function frameRoute(request: Request, env: Env, artifactId: string, search: string): Promise<Response | null> {
+  if (request.method !== "GET" || request.headers.has("authorization")) return null;
+  if (request.headers.get("sec-fetch-dest") !== "iframe" || request.headers.get("sec-fetch-site") !== "same-origin") return null;
+  const asked = /^\?v=([1-9][0-9]{0,8})$/.exec(search)?.[1];
+  const token = cookieOf(request, SESSION);
+  if (asked === undefined || token === null) return null;
+  const found = await previewMyPage({ token, artifactId }, personContext(env));
+  if (!found.ok || found.value.version !== Number(asked)) return null;
+  const origin = new URL(env.VIEW_BASE).origin;
+  return new Response(composed(found.value.html, found.value.policy, origin + "/"), { headers: frameHeaders(origin) });
+}
+
 async function apiRoute(request: Request, env: Env, route: string, session: Session | null): Promise<Response | null> {
   const picture = PICTURE_ROUTE.exec(route);
   if (picture) return await pictureRoute(request, env, picture[1]!, session);
-  if (!KNOWN.has(route)) return null;
+  const read = PAGE_READ.exec(route);
+  if (!KNOWN.has(route) && !read) return null;
   // The cookie routes never read `Authorization`: a request that carries one is refused, whatever else it says.
   if (request.headers.has("authorization")) return refusal("refused", 403);
   const token = cookieOf(request, SESSION);
@@ -249,6 +291,16 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
   if (token === null || session === null) return refusal("unauthorized", 401);
   const context = personContext(env);
   const csrf = body.csrf;
+  if (read) {
+    // What the commenting view loads: the page (no policy: the frame address carries it) and every thread, the person's own page only.
+    const input = { token, artifactId: read[1] };
+    if (read[2] === "preview") {
+      const found = await previewMyPage(input, context);
+      return found.ok ? jsonAnswer({ artifactId: found.value.artifactId, title: found.value.title, version: found.value.version, html: found.value.html }) : errorAnswer(found.error);
+    }
+    const listed = await listMyComments(input, context);
+    return listed.ok ? jsonAnswer(listed.value) : errorAnswer(listed.error);
+  }
   switch (route) {
     case "GET /_api/session":
       return jsonAnswer({ name: session.displayName ?? session.name, picture: session.picture === null ? null : `/account/picture/${session.picture.id}`, csrf: session.csrf });
@@ -371,6 +423,8 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
 
 /** The three screens, at the app's main addresses. */
 const SCREENS = new Set(["/pages", "/access", "/account"]);
+/** The commenting view of one page (T-0119): the shell at its own address, so that it can be loaded and reloaded there. */
+const COMMENT_VIEW = /^\/pages\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** Old addresses of a screen, each answered with a redirect to a fixed path of this origin. */
 const MOVED: Record<string, string> = { "/next/pages": "/pages", "/next/access": "/access", "/next/account": "/account", "/keys": "/access" };
 const isNext = (pathname: string) => pathname === "/next" || pathname.startsWith("/next/");
@@ -386,13 +440,15 @@ export async function handleReact(request: Request, env: Env): Promise<Response 
   if (pathname === "/favicon.svg" || pathname === "/favicon.ico") return favicon(request, pathname);
   if (isAsset(pathname)) return await asset(request, env, pathname);
   const api = isApi(pathname);
+  const frame = FRAME_ROUTE.exec(pathname);
+  if (frame) return await frameRoute(request, env, frame[1]!, search);
   // Only a GET of a screen or of an old address is the app's; a POST to /keys is the server-rendered "key shown once".
-  if (!api && (request.method !== "GET" || !(SCREENS.has(pathname) || pathname === "/keys" || isNext(pathname)))) return null;
+  if (!api && (request.method !== "GET" || !(SCREENS.has(pathname) || COMMENT_VIEW.test(pathname) || pathname === "/keys" || isNext(pathname)))) return null;
   const session = await sessionOf(request, env);
   if (api) return await apiRoute(request, env, `${request.method} ${pathname}`, session);
   // A visitor with no session is sent home from every one of these addresses, as `/pages` always did.
   if (session === null) return redirect("/");
-  if (SCREENS.has(pathname)) return shell();
+  if (SCREENS.has(pathname) || COMMENT_VIEW.test(pathname)) return shell(env);
   // An old address goes to the screen's main address with the query it came with (`?q=`, `?done=`); the target is never taken from the request.
   return redirect(Object.hasOwn(MOVED, pathname) ? `${MOVED[pathname]}${search}` : "/pages");
 }
