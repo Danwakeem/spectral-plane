@@ -1,7 +1,7 @@
 ---
 id: T-0157
 title: A page shown inside the app reads and writes its saved data for its owner
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
