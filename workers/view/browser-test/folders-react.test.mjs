@@ -245,7 +245,7 @@ describe("folders on the Pages screen", () => {
   });
 
   it("drags up onto a step of the path, and a folder onto a folder", async () => {
-    await drag(card("Alpha"), page.getByRole("navigation", { name: "Folder path" }).getByRole("link", { name: "Pages" }));
+    await drag(card("Alpha"), page.getByRole("navigation", { name: "Folder path" }).getByRole("link", { name: "Home", exact: true }));
     await count(card("Alpha"), 0);
     await goTop();
     await see(card("Alpha"));
@@ -321,7 +321,7 @@ describe("folders on the Pages screen", () => {
     // Drag one of two ticked cards onto the path: both go up, the third stays.
     await card("Gamma").getByLabel("Select the page Gamma").check();
     await card("Delta").getByLabel("Select the page Delta").check();
-    await drag(card("Gamma"), page.getByRole("navigation", { name: "Folder path" }).getByRole("link", { name: "Pages" }));
+    await drag(card("Gamma"), page.getByRole("navigation", { name: "Folder path" }).getByRole("link", { name: "Home", exact: true }));
     await count(card("Gamma"), 0);
     await count(card("Delta"), 0);
     await see(card("Alpha"));

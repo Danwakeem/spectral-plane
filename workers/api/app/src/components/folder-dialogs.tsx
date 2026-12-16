@@ -59,7 +59,7 @@ export function NameDialog({ title, description, initial, action, run, onClose }
 export function DeleteFolderDialog({ folder, folders, run, onClose }: { folder: FolderData; folders: FolderData[]; run: () => Promise<Change>; onClose: () => void }) {
   const [said, setSaid] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const up = folder.parentId === null ? "the top level of Pages" : `“${pathLabel(folders, folder.parentId)}”`;
+  const up = folder.parentId === null ? "Home" : `“${pathLabel(folders, folder.parentId)}”`;
   async function submit() {
     setBusy(true);
     const done = await run();
@@ -100,7 +100,7 @@ export function MoveDialog({ label, folders, folderIds, from, run, onClose }: { 
     <Frame title={`Move ${label}`} description={`Choose where it goes. Folders go at most ${DEPTH_MAX} levels deep.`} onClose={onClose}>
       <div role="group" aria-label="Folders" className="grid max-h-[50vh] gap-1 overflow-y-auto">
         <Button variant="ghost" disabled={busy} className={cn("justify-start max-md:h-10", from === null && "bg-muted")} onClick={() => void choose(null)}>
-          <HomeIcon />Pages (the top level){from === null && <span className="ml-auto text-xs text-muted-foreground">now here</span>}
+          <HomeIcon />Home (the top level){from === null && <span className="ml-auto text-xs text-muted-foreground">now here</span>}
         </Button>
         {rows.map(({ folder, depth }) => {
           const blocked = folderIds.some((id) => isWithin(folders, folder.id, id));

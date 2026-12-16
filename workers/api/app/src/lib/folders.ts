@@ -22,10 +22,10 @@ export function pathTo(folders: FolderData[], id: string | null): FolderData[] {
   return path;
 }
 
-/** "Work / Plans", or "Pages" for the top level. */
+/** "Work / Plans", or "Home" for the top level. */
 export const pathLabel = (folders: FolderData[], id: string | null) => {
   const path = pathTo(folders, id);
-  return path.length === 0 ? "Pages" : path.map((f) => f.name).join(" / ");
+  return path.length === 0 ? "Home" : path.map((f) => f.name).join(" / ");
 };
 
 /** Whether folder `id` is `ancestor` or sits anywhere inside it. */
