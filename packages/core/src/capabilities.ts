@@ -10,6 +10,7 @@ import { previewPolicy } from "./preview-policy";
 import { anchorOf, MAX_ANCHOR_BYTES, MAX_COMMENT_BYTES, MAX_COMMENT_CHARS, noteOf, utf8Bytes } from "./comment-anchor";
 import { checkProfilePicture, MAX_PROFILE_PICTURE_BYTES, pictureHostAllowed, sizedPictureAddress, type PictureProvider } from "./profile-picture";
 import { stripJpegMetadata } from "./jpeg";
+import { stripPngMetadata } from "./png";
 import type { ArtifactRecord, ArtifactStore, CommentGuard, CommentOutcome, FolderRow, ImageFetcher, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, MyListedPage, StoredComment, StoredPicture, StoredWay, WriteGuard } from "./store";
 
 export const MAX_HTML_BYTES = 1_048_576;
@@ -1403,11 +1404,11 @@ async function shrunk(
   const once = async (bytes: Uint8Array, format: ImageType) => {
     try {
       const out = await shrinker.shrink(bytes, { format, maxSide: MAX_IMAGE_SIDE, quality: IMAGE_JPEG_QUALITY });
-      // Whatever the shrinker did, a JPEG leaves here without Exif, XMP, IPTC or comments (T-0136): Cloudflare Images,
-      // asked through the Workers binding, was seen in production to return the photo's GPS values. Only a JPEG is
-      // walked; a PNG the shrinker returns is stored as it is (see the result of T-0136).
+      // Whatever the shrinker did, a JPEG leaves here without Exif, XMP, IPTC, comments, thumbnails or a second image
+      // after its end (T-0136, T-0137): Cloudflare Images, asked through the Workers binding, was seen in production to
+      // return the photo's GPS values. A PNG leaves with only the chunks needed to draw it (T-0137).
       if (!(out.byteLength > 0 && startsAs(out, format))) return null;
-      return { bytes: format === "image/jpeg" ? stripJpegMetadata(out) : out, contentType: format };
+      return { bytes: format === "image/jpeg" ? stripJpegMetadata(out) : stripPngMetadata(out), contentType: format };
     } catch {
       return null;
     }

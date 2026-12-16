@@ -11,8 +11,8 @@ import { imageFetcher } from "./fetch-image";
  * unique transformation. The binding's types have no `metadata` option, and in
  * production (2026-12-16) the JPEG it returned still held the photo's GPS values, so Cloudflare's default is not relied
  * on: the core strips the metadata of every JPEG this returns (`stripJpegMetadata`, T-0136) before it is stored.
- * Formats: the core asks for JPEG or PNG only; a PNG is not stripped (it can hold text and Exif chunks in principle,
- * production showed nothing about it). A rejection of any kind (the allowance used up, the product off, an input it cannot read) leaves
+ * Formats: the core asks for JPEG or PNG only; a PNG is cut down to its drawing chunks the same way
+ * (`stripPngMetadata`, T-0137). A rejection of any kind (the allowance used up, the product off, an input it cannot read) leaves
  * the caller to apply today's rule. No timer is set here: see the result's proposals.
  */
 export function imagesShrinker(images: ImagesBinding): ImageShrinker {

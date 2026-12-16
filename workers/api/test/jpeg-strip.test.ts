@@ -130,7 +130,8 @@ describe("stripJpegMetadata of what it cannot walk", () => {
   });
 
   it("returns a picture with nothing to take out as it came", () => {
-    const input = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 4, 1, 2, 0xff, 0xda, 0, 4, 1, 2, 9, 9]);
+    const jfif = [0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0];
+    const input = Uint8Array.from([0xff, 0xd8, ...jfif, 0xff, 0xda, 0, 4, 1, 2, 9, 9, 0xff, 0xd9]);
     expect(stripJpegMetadata(input)).toBe(input);
   });
 });
