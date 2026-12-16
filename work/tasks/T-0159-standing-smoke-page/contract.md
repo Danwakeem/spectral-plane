@@ -1,7 +1,7 @@
 ---
 id: T-0159
 title: The smoke checks a visitor's change on a standing page with the setting on
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
