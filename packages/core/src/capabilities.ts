@@ -84,7 +84,7 @@ export interface CommentContext extends ReviseContext {
 }
 export interface PublishContext extends ReviseContext {
   viewBase: URL;
-  /** Present only while pictures are made small (`IMAGE_SHRINK` in the adapter, off). Without it, a picture is stored as sent. */
+  /** Present only while pictures are made small (`IMAGE_SHRINK` in the adapter, on). Without it, a picture is stored as sent. */
   shrinker?: ImageShrinker;
   /** Set by the adapter for a caller with a valid key. Without it `imageUrl` is refused. */
   fetcher?: ImageFetcher;

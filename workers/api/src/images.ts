@@ -1,5 +1,5 @@
 // What both adapters call to add a picture: the capability (R-0005 §10 Task E, R-0014 §3). Making pictures small with
-// the Images binding is switched off here, by `IMAGE_SHRINK` below: whenever it is off, or Images does not answer, a
+// the Images binding is switched on here, by `IMAGE_SHRINK` below: whenever it is off, or Images does not answer, a
 // picture is stored as sent, up to 500,000 bytes. Taking a picture from an address (`imageUrl`, T-0088) is on for a
 // caller with a valid key; its guards (hosts, sizes, types, no private addresses, the daily limit) are the core's.
 import { addImage as addImageCapability, type AddedImage, type ImageShrinker, type PublishContext, type Result } from "@spectral/core";
@@ -27,11 +27,13 @@ export function imagesShrinker(images: ImagesBinding): ImageShrinker {
 }
 
 /**
- * Whether pictures are made small with Cloudflare Images. Off: Images can incur a charge and waits on the founder's check of the
- * dashboard (AP-025). To turn it on, change `on` to `true` here (the `IMAGES` binding must then exist) and say so in the README.
- * An object only so that the tests of the shrinking can switch it on; nothing else assigns to it.
+ * Whether pictures are made small with Cloudflare Images. On since T-0132, after the founder's check of 2026-12-16: the account
+ * is on Images Free, whose allowance is 5,000 unique transformations a month, and past it Images refuses without charge, so the
+ * picture is stored as sent. The paid plan ("Activate Cloudflare Images & Stream") is never activated without a founder decision
+ * (AP-025). To turn it off, change `on` to `false` here (a one-line PR). An object only so that the tests can set it; nothing else
+ * assigns to it.
  */
-export const IMAGE_SHRINK = { on: false };
+export const IMAGE_SHRINK = { on: true };
 
 export async function addImage(input: unknown, ctx: PublishContext, env: Env): Promise<Result<AddedImage>> {
   const shrink = IMAGE_SHRINK.on && ctx.principal && env.IMAGES;

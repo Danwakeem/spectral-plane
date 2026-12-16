@@ -12,7 +12,8 @@
 # and SMOKE_LOCAL_VERSION (the API version /healthz must report).
 # SMOKE_LOCAL_IMAGE_BYTES (tests only) shrinks the largest-image step.
 # SMOKE_EXPECT_IMAGE_SHRINK=1: the photo step fails, instead of saying "not checked", if nothing made the photo small.
-# Making a photo small is off in the product (IMAGE_SHRINK in workers/api/src/images.ts), so production runs without it.
+# Making a photo small is on in the product (IMAGE_SHRINK in workers/api/src/images.ts) since T-0132, but deploy.yml leaves this
+# unset: whether Images answers for an account that has not activated it is not known until a deploy, and a refusal must not roll one back.
 # SMOKE_LOCAL_APP_MANIFEST (tests only): where the app's build manifest is, in place of workers/api/app-dist/.vite/manifest.json.
 set -u
 
@@ -1090,9 +1091,9 @@ echo "smoke: image: largest allowed ($largest_bytes bytes), not judged: $outcome
 
 # A photo made small (T-0085, R-0014 task 3). A 4,000 x 3,000 pixel JPEG with GPS data, padded with comment
 # segments to about 2.5 MB, is added over HTTP. With Images answering and IMAGE_SHRINK on, the
-# viewer must serve at most 1,600 pixels a side, at most 500,000 bytes, and no GPS. With IMAGE_SHRINK off (as in the
-# product today), or Images not answering, the API refuses it as it always did, and this step says so and passes.
-# SMOKE_EXPECT_IMAGE_SHRINK=1 makes that refusal a failure, for a run after IMAGE_SHRINK is turned on.
+# viewer must serve at most 1,600 pixels a side, at most 500,000 bytes, and no GPS. With IMAGE_SHRINK off, or Images
+# not answering (as may be the case in production), the API refuses it as it always did, and this step says so and passes.
+# SMOKE_EXPECT_IMAGE_SHRINK=1 makes that refusal a failure, for a run that must see Images answer.
 # Its time is printed and not judged (R-0014 task 3: whether 3 MB fits the free CPU limit is the founder's call).
 photo_fixture=$(dirname "$0")/../workers/api/smoke-test/fixtures/photo-with-gps-4000x3000.jpg
 # The latitude's three rationals (47/1, 38/1, 59/1) as the fixture stores them, big- and little-endian: if the

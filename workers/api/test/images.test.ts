@@ -7,9 +7,11 @@ import { IMAGE_SHRINK } from "../src/images";
 import { call, E2E_KEY, env, headers, httpPublish, KEY, META, migrate, OTHER_KEY, tool } from "./helpers";
 
 beforeAll(migrate);
-// Shrinking is off (src/images.ts) unless a test turns it on.
+// Shrinking is on (src/images.ts); the tests of the rule with it off turn it off themselves.
+// The product's own value is kept and put back, so these tests fail if the default is turned off.
+const DEFAULT_SHRINK = IMAGE_SHRINK.on;
 afterEach(() => {
-  IMAGE_SHRINK.on = false;
+  IMAGE_SHRINK.on = DEFAULT_SHRINK;
   vi.restoreAllMocks();
 });
 
@@ -213,10 +215,7 @@ describe.each([
     return [!result.isError, result.structuredContent];
   }],
 ] as const)("a picture made small, over %s", (_name, add) => {
-  beforeEach(() => {
-    IMAGE_SHRINK.on = true;
-  });
-
+  // No switch is set here: this is the default configuration of the product.
   it("stores a large JPEG as the small JPEG Images gave, asked for 1,600 pixels, never enlarged, quality 80", async () => {
     const small = jpeg(300_000);
     await images(() => small);
@@ -341,6 +340,10 @@ describe.each([
 });
 
 describe("with shrinking off, Images is never asked", () => {
+  beforeEach(() => {
+    IMAGE_SHRINK.on = false;
+  });
+
   it("stores a 400,000-byte PNG as sent, refuses a 2 MB one with words that say to make it smaller, and asks nothing", async () => {
     await images(() => jpeg(1000));
     const artifactId = await publish();
@@ -399,7 +402,6 @@ describe("pictures on a page and in a day (R-0014 §4)", () => {
   });
 
   it("applies with shrinking on as with it off, before Images is asked", async () => {
-    IMAGE_SHRINK.on = true;
     await images(() => png(100));
     const account = await makeAccount();
     const page = await publish(account.key);
