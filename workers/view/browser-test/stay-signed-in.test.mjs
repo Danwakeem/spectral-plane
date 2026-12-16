@@ -176,12 +176,15 @@ describe("a link from elsewhere", () => {
       it(`the app's nav bar is where the skeleton's was, at ${name} size in ${scheme}: the page that waits, the shell before its script, the app's own loading state, the app`, async () => {
         await mkdir(scratch, { recursive: true });
         const ctx = await browser.newContext({ viewport, colorScheme: scheme, storageState: await context.storageState() });
+        // The pixel font arrives only after every measurement: where things are must not depend on when it does.
+        let releaseFont;
+        const fontHeld = new Promise((resolve) => (releaseFont = resolve));
+        await ctx.route(/pixelify-sans[^/]*\.woff2?$/, async (route) => { await fontHeld; await route.continue().catch(() => {}); });
         const p = await ctx.newPage();
         p.setDefaultTimeout(8_000);
         // 1. The page that waits.
         await hold(p, `${stack.app}/pages?held=3`);
         const waiting = { bar: await box(p.locator(".sk-top")), field: await box(p.locator(".sk-field")), card: await box(p.locator(".sk-card")), title: await box(p.locator(".sk-title")), link: await box(p.locator(".sk-link")) };
-        await p.screenshot({ path: join(scratch, `waiting-${name}-${scheme}.png`) });
         await p.close();
         // 2. The shell before its script has run (the script is held), 3. the app's loading state (the session is held), 4. the app.
         const q = await ctx.newPage();
@@ -195,17 +198,14 @@ describe("a link from elsewhere", () => {
         await see(q.locator(".sk-shell"));
         expect(await q.locator(".sk-shell").count()).toBe(1);
         const shell = { bar: await box(q.locator(".sk-top")), field: await box(q.locator(".sk-field")), card: await box(q.locator(".sk-card")), title: await box(q.locator(".sk-title")), link: await box(q.locator(".sk-link")) };
-        await q.screenshot({ path: join(scratch, `shell-${name}-${scheme}.png`) });
         releaseScript();
         await q.locator(".animate-pulse.flex-1").waitFor({ state: "visible" });
         expect(await q.locator(".sk-shell").count()).toBe(0);
         const loading = { bar: await box(q.locator("header")), field: await box(q.locator(".animate-pulse.flex-1")), card: await box(q.locator(".rounded-xl.border")), title: await box(q.locator(".animate-pulse.w-28")), link: await box(q.locator(".animate-pulse.w-\\[4\\.125rem\\]")) };
-        await q.screenshot({ path: join(scratch, `loading-${name}-${scheme}.png`) });
         releaseSession();
         await see(q.getByRole("heading", { name: "Pages", exact: true }));
         await q.locator(".animate-pulse").first().waitFor({ state: "detached" });
         const app = { bar: await box(q.locator("header")), field: await box(q.locator("#search")), card: await box(q.locator("[data-page-card]")), title: await box(q.getByRole("heading", { name: "Pages", exact: true })), link: await box(q.locator('header nav a[href="/pages"]')) };
-        await q.screenshot({ path: join(scratch, `app-${name}-${scheme}.png`) });
         // The nav bar: exactly the same place and size, in every state.
         expect(shell.bar).toEqual(waiting.bar);
         expect(loading.bar).toEqual(waiting.bar);
@@ -222,6 +222,41 @@ describe("a link from elsewhere", () => {
         expect(app.field.y).toBeCloseTo(waiting.field.y, 0);
         expect(app.card.y).toBeCloseTo(waiting.card.y, 0);
         expect(Math.abs(app.title.y - waiting.title.y)).toBeLessThanOrEqual(4); // the heading's line is 36 px, the shape 28 px inside it
+        expect(await q.evaluate(() => document.fonts.check("600 18px 'Pixelify Sans'"))).toBe(false); // still waiting: the measurements above were taken in the fallback
+        releaseFont();
+        await q.locator("header span.font-pixel").first().evaluate(async () => { await document.fonts.ready; });
+        await q.screenshot({ path: join(scratch, `app-${name}-${scheme}.png`) }); // a screenshot waits for fonts, so it is taken once the font may arrive
+        await ctx.close();
+      });
+    }
+  }
+
+  // T-0144: the brand's words take the same width in every font, so the nav links do not move when the pixel font arrives.
+  for (const scheme of ["light", "dark"]) {
+    for (const [fonts, abort] of [["blocked (the pixel font and the others never arrive, so the browser's own fallback draws the brand)", true], ["allowed", false]]) {
+      it(`the first nav link is where the skeleton's was, at wide size in ${scheme}, with the fonts ${fonts}`, async () => {
+        const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: scheme, storageState: await context.storageState() });
+        if (abort) await ctx.route(/\.woff2?$/, (route) => route.abort());
+        const h = await ctx.newPage();
+        h.setDefaultTimeout(8_000);
+        await hold(h, `${stack.app}/pages?held=4`);
+        const skeleton = await box(h.locator(".sk-link"));
+        const q = await ctx.newPage();
+        q.setDefaultTimeout(8_000);
+        await q.goto(`${stack.app}/pages`);
+        await see(q.getByRole("heading", { name: "Pages", exact: true }));
+        if (!abort) await q.evaluate(() => document.fonts.ready);
+        expect(await q.evaluate(() => document.fonts.check("600 18px 'Pixelify Sans'"))).toBe(!abort);
+        const app = await box(q.locator('header nav a[href="/pages"]'));
+        expect(Math.abs(app.x - skeleton.x)).toBeLessThanOrEqual(1);
+        // Whatever font draws the brand, even one much wider than the pixel font: the link does not move (a style set through the DOM, which the app's policy allows).
+        if (abort) {
+          await q.locator("header span.font-pixel").first().evaluate((e) => { e.style.fontFamily = "monospace"; e.style.fontSize = "20px"; });
+          expect((await q.locator("header span.font-pixel").first().evaluate((e) => e.scrollWidth))).toBeGreaterThan(140);
+          expect(Math.abs((await box(q.locator('header nav a[href="/pages"]'))).x - skeleton.x)).toBeLessThanOrEqual(1);
+        }
+        // The brand's words are never wrapped, whichever font draws them.
+        expect(await q.locator("header span.font-pixel").first().evaluate((e) => e.getBoundingClientRect().height)).toBeLessThan(30);
         await ctx.close();
       });
     }

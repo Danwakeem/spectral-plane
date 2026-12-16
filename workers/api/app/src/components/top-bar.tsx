@@ -24,7 +24,7 @@ export function Brand() {
   return (
     <span className="flex items-center gap-2.5">
       <Planet className="h-6 w-auto" />
-      <span className="min-w-[7.75rem] font-pixel text-lg leading-none font-semibold tracking-tight">Spectral Plane</span>
+      <span className="w-[7.8rem] shrink-0 whitespace-nowrap font-pixel text-lg leading-none font-semibold tracking-tight">Spectral Plane</span>
     </span>
   );
 }
