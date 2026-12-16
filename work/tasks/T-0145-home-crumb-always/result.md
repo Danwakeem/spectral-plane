@@ -28,3 +28,6 @@ Brand focus ring and no-underline are by classes, not asserted by a test. Not pu
 ## After review (executive)
 - `workers/api/DESIGN.md`: the folder-path note said the lone "Home" step was "still a drop target"; at the top level it is not (`blocked`), and the note no longer tells the history. No code changed.
 - Reviewer's suggestions kept for the backlog: the brand click keeps the Archived tab; the skeleton jumps 40 to 50 px on a cold load of a search; no keyboard or touch test of dropping onto "Home".
+
+## Founder proof (2026-12-16)
+- The founder tried both parts in production: "The crumbs look good now" and "The logo takes me to Pages too".

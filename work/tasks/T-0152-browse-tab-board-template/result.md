@@ -48,3 +48,6 @@ Browser (`workers/view/browser-test/browse-react.test.mjs`, 1280 wide, light): B
 - Pre-existing, not this task: opening any page that has its own `<style>` in the app's page view logs one blocked inline style of the app's own bundle; the browser test therefore watches the Browse screen only up to the click.
 - The smoke failing case is in today's `smoke.test.mjs` form; expect a rebase onto T-0151's table.
 - Nothing pushed.
+
+## Founder proof (2026-12-16)
+- The founder saw the screenshots of the Browse tab and the template before the merge ("Looks good"), asked for the agent-copyable prompt with a Copy button (built), and said the change "should count as the approve the board template ticket". Trying it in production is still open.
