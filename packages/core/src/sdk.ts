@@ -1,6 +1,9 @@
 // The UI SDK versions the artifact origin serves under /_sdk/ (R-0003 §4).
 //
-// Publishing normalises the HTML as a browser or CDN would read it, then:
+// Publishing keeps what may load or resolve an address (every tag, a script's and
+// a style's contents, comments, everything after an <svg> or <math>, ...) and drops
+// plain text outside them (loadingPositions below). What is kept is normalised as a
+// browser or CDN would read it, then:
 // - every "ui-sdk/web" must be followed by "@<served version>/";
 // - every "_sdk/" path, on any host, must resolve to exactly a vendored file
 //   (sdk-files.ts, the list the viewer serves), as the viewer reads a request:
@@ -210,8 +213,123 @@ export type SdkRefusal = "reference" | "decode_limit" | "old_origin";
 const OLD_ORIGIN_SDK = /spectral-view\.spectral-plane\.workers\.dev\.?(?::\d*)?\/_sdk\//i;
 export const SDK_DECODE_ROUNDS = MAX_ROUNDS;
 
+// --- loading positions (T-0162) ---
+
+// Elements whose content is kept (judged as a loading position): a script and a
+// style load, and the others hold raw text a browser does not tokenize as markup.
+// Their content is kept, not dropped, so that this scanner never has to be right
+// about how a browser treats them.
+const RAW_CONTENT = new Set(["script", "style", "title", "textarea", "xmp", "iframe", "noembed", "noframes", "noscript"]);
+const TAG_START = /<[A-Za-z/!?]/g;
+const ASCII_SPACE = /[\t\n\f\r ]/;
+const LETTER = /[A-Za-z]/;
+
+/**
+ * Where the construct opened at `at` ends: just after its closing ">". It fails
+ * closed: where it is not sure, it returns the length of the document, so the
+ * rest is kept and judged as a loading position.
+ * - A "<!--" comment ends only at "-->" or "--!>"; unterminated, it runs on.
+ * - Another "<!" or "<?" construct, or "</" without a letter, ends at its first ">".
+ * - A tag is read attribute by attribute as a browser's tokenizer does: a quote
+ *   opens a value only right after "=" (and spaces), an unquoted value ends at
+ *   a space or ">". An "=" that does not follow an attribute name (the start of
+ *   a name, in a browser) is not understood: the rest is kept.
+ */
+function tagEnd(html: string, at: number): number {
+  const length = html.length;
+  if (html.startsWith("<!--", at)) {
+    const a = html.indexOf("-->", at + 4);
+    const b = html.indexOf("--!>", at + 4);
+    if (a < 0 && b < 0) return length;
+    return a >= 0 && (b < 0 || a < b) ? a + 3 : b + 4;
+  }
+  let i = at + (html[at + 1] === "/" ? 2 : 1);
+  if (!LETTER.test(html[i] ?? "")) {
+    const end = html.indexOf(">", at);
+    return end < 0 ? length : end + 1;
+  }
+  while (i < length && !ASCII_SPACE.test(html[i]!) && html[i] !== "/" && html[i] !== ">") i++;
+  let named = false;
+  while (i < length) {
+    const c = html[i]!;
+    if (c === ">") return i + 1;
+    if (c === "=") {
+      if (!named) return length;
+      i++;
+      while (i < length && ASCII_SPACE.test(html[i]!)) i++;
+      const quote = html[i];
+      if (quote === '"' || quote === "'") {
+        const close = html.indexOf(quote, i + 1);
+        if (close < 0) return length;
+        i = close + 1;
+      } else {
+        while (i < length && !ASCII_SPACE.test(html[i]!) && html[i] !== ">") i++;
+      }
+      named = false;
+      continue;
+    }
+    if (ASCII_SPACE.test(c)) {
+      // A name may be followed by spaces and then its "=".
+      while (i < length && ASCII_SPACE.test(html[i]!)) i++;
+      if (html[i] !== "=") named = false;
+      continue;
+    }
+    named = c !== "/";
+    i++;
+  }
+  return length;
+}
+
+/**
+ * The HTML with the text a person reads taken out (each run of it becomes one
+ * space), so that what is left is what is judged: every tag with its attributes,
+ * every comment and declaration, and the content of script, style, title,
+ * textarea, xmp, iframe, noembed, noframes and noscript, each to its own end tag.
+ * Only a run of text outside all of these is dropped. The scanner builds no tree
+ * and does not claim to match every browser; it keeps more when it is unsure:
+ * from the first <svg> or <math> start tag, <plaintext>, an unterminated
+ * construct, an "=" it cannot place, or a script holding "<!--", the rest of the
+ * document is kept. This is a help to publishers; the viewer's CSP is the control.
+ */
+export function loadingPositions(html: string): string {
+  const parts: string[] = [];
+  let at = 0;
+  while (at < html.length) {
+    TAG_START.lastIndex = at;
+    const found = TAG_START.exec(html);
+    if (!found) {
+      parts.push(" ");
+      break;
+    }
+    if (found.index > at) parts.push(" ");
+    const name = /^<([A-Za-z][^\t\n\f\r />]*)/.exec(html.slice(found.index, found.index + 64))?.[1]?.toLowerCase();
+    if (name === "svg" || name === "math" || name === "plaintext") {
+      parts.push(html.slice(found.index));
+      break;
+    }
+    let end = tagEnd(html, found.index);
+    parts.push(html.slice(found.index, end));
+    if (name && RAW_CONTENT.has(name) && html[end - 1] === ">") {
+      const close = new RegExp(`</${name}(?=[\\t\\n\\f\\r />])`, "gi");
+      close.lastIndex = end;
+      const stop = close.exec(html)?.index ?? html.length;
+      const content = html.slice(end, stop);
+      // A script that opens a comment may hide its own end tag from a browser.
+      if (stop === html.length || (name === "script" && content.includes("<!--"))) {
+        parts.push(html.slice(end));
+        break;
+      }
+      parts.push(content);
+      end = stop;
+    }
+    at = end;
+  }
+  return parts.join("");
+}
+
 /** Why publishing must be refused for what the HTML says about the SDK, or null. */
-export function sdkRefusal(html: string): SdkRefusal | null {
+export function sdkRefusal(page: string): SdkRefusal | null {
+  const html = loadingPositions(page);
   const text = decoded(html);
   // Encoded too deeply to read: refused rather than guessed at.
   if (text === null) return "decode_limit";
