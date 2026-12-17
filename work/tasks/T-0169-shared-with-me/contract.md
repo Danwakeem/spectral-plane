@@ -1,7 +1,7 @@
 ---
 id: T-0169
 title: Shared with me: a tab on Pages and a scope for agents (invite build 3)
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
