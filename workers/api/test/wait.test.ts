@@ -247,12 +247,12 @@ describe("what one check costs", () => {
       for (const r of results) rowsRead += r.meta.rows_read;
       return results;
     });
-    // A page with one slot and nothing new: 5 rows.
+    // A page with one slot and nothing new: 6 rows (T-0166: one more, the owner's account row, which says whether the page is suspended).
     const first = (await wait({ artifactId: id, afterSeq: 1 })).result;
     expect(first.status).toBe("working");
     const firstRows = rowsRead;
     rowsRead = 0;
     await wait({ artifactId: id, afterSeq: 1 });
-    expect({ firstRows, rows: rowsRead }).toEqual({ firstRows: 5, rows: 5 });
+    expect({ firstRows, rows: rowsRead }).toEqual({ firstRows: 6, rows: 6 });
   });
 });

@@ -8,6 +8,7 @@ import type {
   LimitName,
   ListedArtifact,
   MyListedPage,
+  PageGrantRole,
   ScreenshotTarget,
   StoredChange,
   StoredComment,
@@ -27,6 +28,15 @@ import type { Env } from "./env";
  */
 const suspended = (artifactId: string) =>
   `EXISTS (SELECT 1 FROM artifacts sa JOIN accounts sc ON sc.id = sa.owner WHERE sa.id = ${artifactId} AND sc.suspended_at IS NOT NULL)`;
+
+/**
+ * The role of the caller's own grant on the page, as SQL: 'view' or 'edit', or NULL. `account` is an SQL expression (an account id or NULL);
+ * the row is read by its whole key, so one row at most (R-0024 I1, R-0020 §5.1). Only `grantee_kind = 'account'` is read.
+ */
+const grantOf = (artifactId: string, account: string) =>
+  `(SELECT pg.role FROM page_grants pg WHERE pg.artifact_id = ${artifactId} AND pg.grantee_kind = 'account' AND pg.grantee_id = ${account})`;
+/** A stored grant role as the core knows it; anything else (a role a later task writes) gives no access. */
+const grantRole = (value: unknown): PageGrantRole | null => (value === "view" || value === "edit" ? value : null);
 
 /** True (as SQL) when the page is public: `visibility` NULL (R-0020 §5.1). A restricted page is served only in the app and the chat view, never by the viewer. */
 const isPublic = (artifactId: string) => `(SELECT pv.visibility FROM artifacts pv WHERE pv.id = ${artifactId}) IS NULL`;
@@ -292,15 +302,16 @@ export function artifactStore(env: Env): ArtifactStore {
 
     breach,
 
-    async find(artifactId, versionLimit) {
+    async find(artifactId, versionLimit, account) {
       // One transaction, so the current version and the history agree.
       const [artifact, versions, takedowns] = await env.DB.batch<Record<string, string | number | null>>([
         env.DB.prepare(
           `SELECT a.id, a.title, a.current_version, a.created_at, a.created_by, a.owner, a.visibility,
-                  l.created_at AS link_created_at, l.revoked_at AS link_revoked_at
+                  l.created_at AS link_created_at, l.revoked_at AS link_revoked_at,
+                  ${suspended("a.id")} AS owner_suspended, ${grantOf("a.id", "?2")} AS grant_role
              FROM artifacts a LEFT JOIN links l ON l.artifact_id = a.id
-            WHERE a.id = ?`,
-        ).bind(artifactId),
+            WHERE a.id = ?1`,
+        ).bind(artifactId, account ?? null),
         env.DB.prepare(
           `SELECT v.version, COALESCE(v.title, a.title) AS title, v.created_at AS createdAt,
                   v.created_by AS createdBy, v.bytes, v.sha256
@@ -315,8 +326,10 @@ export function artifactStore(env: Env): ArtifactStore {
       ]);
       const row = artifact!.results[0];
       if (!row) return null;
-      const record: ArtifactRecord & { owner: string | null } = {
+      const record: ArtifactRecord & { owner: string | null; ownerSuspended: boolean; grant: PageGrantRole | null } = {
         owner: row.owner as string | null,
+        ownerSuspended: row.owner_suspended === 1,
+        grant: grantRole(row.grant_role),
         artifactId: row.id as string,
         title: row.title as string,
         version: row.current_version as number,
@@ -369,9 +382,9 @@ export function artifactStore(env: Env): ArtifactStore {
       return results.map((row) => ({ ...row, live: row.live === 1 }));
     },
 
-    async listMine({ owner, house, words, before, limit, only }) {
+    async listMine({ owner, house, words, before, limit, only, granted }) {
       // As in `list`: one `instr` test for each word, the word bound as a parameter (placeholders 7 and up).
-      const titleHas = words.map((_, i) => `AND instr(lower(COALESCE(v.title, a.title)), lower(?${7 + i})) > 0`).join(" ");
+      const titleHas = words.map((_, i) => `AND instr(lower(COALESCE(v.title, a.title)), lower(?${8 + i})) > 0`).join(" ");
       const { results } = await env.DB.prepare(
         `SELECT a.id AS artifactId, COALESCE(v.title, a.title) AS title, a.created_at AS createdAt,
                 v.created_at AS updatedAt,
@@ -389,13 +402,14 @@ export function artifactStore(env: Env): ArtifactStore {
            LEFT JOIN page_folders pf ON pf.artifact_id = a.id AND pf.owner = ?1
            LEFT JOIN folders pff ON pff.id = pf.folder_id AND pff.owner = ?1
            LEFT JOIN page_pins pin ON pin.artifact_id = a.id AND pin.owner = ?1
-          WHERE (a.owner = ?1 OR (?2 = 1 AND a.owner IS NULL AND a.created_by <> 'e2e'))
+          WHERE (a.owner = ?1 OR (?2 = 1 AND a.owner IS NULL AND a.created_by <> 'e2e')
+                 OR (?7 = 1 AND ?6 IS NOT NULL AND ${grantOf("a.id", "?1")} IS NOT NULL))
             AND (?3 IS NULL OR a.created_at < ?3 OR (a.created_at = ?3 AND a.id < ?4))
             AND (?6 IS NULL OR a.id = ?6)
             ${titleHas}
           ORDER BY a.created_at DESC, a.id DESC LIMIT ?5`,
       )
-        .bind(owner, house ? 1 : 0, before?.createdAt ?? null, before?.artifactId ?? null, limit, only ?? null, ...words)
+        .bind(owner, house ? 1 : 0, before?.createdAt ?? null, before?.artifactId ?? null, limit, only ?? null, granted ? 1 : 0, ...words)
         .all<{
           artifactId: string;
           title: string;
@@ -530,31 +544,46 @@ export function artifactStore(env: Env): ArtifactStore {
       }
     },
 
-    async stateOf(artifactId) {
+    async stateOf(artifactId, account) {
       const row = await env.DB.prepare(
         `SELECT a.created_by AS createdBy, a.owner, a.current_version AS currentVersion,
                 EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AS live,
-                EXISTS (SELECT 1 FROM takedowns f WHERE f.artifact_id = a.id AND f.created_by = 'founder' AND f.undone_at IS NULL) AS founderDown
-           FROM artifacts a WHERE a.id = ?`,
+                EXISTS (SELECT 1 FROM takedowns f WHERE f.artifact_id = a.id AND f.created_by = 'founder' AND f.undone_at IS NULL) AS founderDown,
+                ${suspended("a.id")} AS ownerSuspended,
+                ${grantOf("a.id", "?2")} AS grantRole
+           FROM artifacts a WHERE a.id = ?1`,
       )
-        .bind(artifactId)
-        .first<{ createdBy: string; owner: string | null; currentVersion: number; live: number; founderDown: number }>();
-      return row && { createdBy: row.createdBy, owner: row.owner, currentVersion: row.currentVersion, live: row.live === 1, takenDownByFounder: row.founderDown === 1 };
+        .bind(artifactId, account ?? null)
+        .first<{ createdBy: string; owner: string | null; currentVersion: number; live: number; founderDown: number; ownerSuspended: number; grantRole: string | null }>();
+      return (
+        row && {
+          createdBy: row.createdBy,
+          owner: row.owner,
+          currentVersion: row.currentVersion,
+          live: row.live === 1,
+          takenDownByFounder: row.founderDown === 1,
+          ownerSuspended: row.ownerSuspended === 1,
+          grant: grantRole(row.grantRole),
+        }
+      );
     },
 
-    async previewOf(artifactId) {
+    async previewOf(artifactId, account) {
       // What the viewer shows (readLinked), asked of one page by its id: the pinned version of a live link, else the current one.
       const row = await env.DB.prepare(
         `SELECT a.created_by AS createdBy, a.owner, v.version, COALESCE(v.title, a.title) AS title, v.r2_key AS fileKey,
-                (EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AND NOT ${suspended("a.id")}) AS shown
+                (EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AND NOT ${suspended("a.id")}) AS shown,
+                ${grantOf("a.id", "?2")} AS grantRole
            FROM artifacts a
            JOIN versions v ON v.artifact_id = a.id AND v.version = COALESCE(
                   (SELECT l.pinned_version FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL), a.current_version)
-          WHERE a.id = ?`,
+          WHERE a.id = ?1`,
       )
-        .bind(artifactId)
-        .first<{ createdBy: string; owner: string | null; version: number; title: string; fileKey: string; shown: number }>();
-      return row && { ...row, shown: row.shown === 1 };
+        .bind(artifactId, account ?? null)
+        .first<{ createdBy: string; owner: string | null; version: number; title: string; fileKey: string; shown: number; grantRole: string | null }>();
+      if (!row) return null;
+      const { grantRole: granted, ...rest } = row;
+      return { ...rest, shown: row.shown === 1, grant: grantRole(granted) };
     },
 
     async readFile(key) {
@@ -1026,6 +1055,13 @@ export function artifactStore(env: Env): ArtifactStore {
           env.DB.prepare(
             "UPDATE identities SET display_name = ?3, email_hash = ?4, email_hosted = ?5 WHERE provider = ?1 AND subject = ?2 AND account_id = ?6",
           ).bind(c.provider, c.subject, c.name, c.emailHash, c.emailHosted ? 1 : 0, survivor),
+          // 9. to 11. (T-0166, R-0020 §5.1) The grants the absorbed account held follow it to the survivor. Where the survivor already has a grant
+          // on that page, its own is kept and the absorbed one is deleted. Then no grant names the absorbed account, as grantee or as granter.
+          env.DB.prepare(
+            `UPDATE OR IGNORE page_grants SET grantee_id = ?1 WHERE grantee_kind = 'account' AND grantee_id = ?2 AND ${marked}`,
+          ).bind(survivor, absorbed),
+          env.DB.prepare(`DELETE FROM page_grants WHERE grantee_kind = 'account' AND grantee_id = ?2 AND ${marked}`).bind(survivor, absorbed),
+          env.DB.prepare(`UPDATE page_grants SET granted_by = ?1 WHERE granted_by = ?2 AND ${marked}`).bind(survivor, absorbed),
         ]);
       } catch {
         // A constraint (a GitHub number already on another account) rolls the whole batch back.
@@ -1289,17 +1325,21 @@ export function artifactStore(env: Env): ArtifactStore {
       return object ? { contentType: row.content_type, bytes: new Uint8Array(await object.arrayBuffer()) } : null;
     },
 
-    async screenshotTargetOf(artifactId) {
+    async screenshotTargetOf(artifactId, account) {
       const row = await env.DB.prepare(
         `SELECT a.created_by AS createdBy, a.owner, v.version, v.r2_key AS fileKey, v.screenshot_key AS screenshotKey, v.own_image AS ownImage,
                 (SELECT l.link_id FROM links l WHERE l.artifact_id = a.id AND l.link_id IS NOT NULL ORDER BY l.created_at LIMIT 1) AS linkId,
-                (EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AND a.visibility IS NULL AND NOT ${suspended("a.id")}) AS live
+                (EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AND a.visibility IS NULL AND NOT ${suspended("a.id")}) AS live,
+                (EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AND NOT ${suspended("a.id")}) AS shown,
+                ${grantOf("a.id", "?2")} AS grantRole
            FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.version = a.current_version
-          WHERE a.id = ?`,
+          WHERE a.id = ?1`,
       )
-        .bind(artifactId)
-        .first<Omit<ScreenshotTarget, "live"> & { live: number }>();
-      return row && { ...row, live: row.live === 1 };
+        .bind(artifactId, account ?? null)
+        .first<Omit<ScreenshotTarget, "live" | "shown" | "grant"> & { live: number; shown: number; grantRole: string | null }>();
+      if (!row) return null;
+      const { grantRole: granted, ...rest } = row;
+      return { ...rest, live: row.live === 1, shown: row.shown === 1, grant: grantRole(granted) };
     },
 
     async screenshotCandidates({ limit, maxTries, onlyUnshot }) {

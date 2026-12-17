@@ -28,6 +28,8 @@ export async function context(request: Request, env: Env): Promise<PublishContex
     store: artifactStore(env),
     now: new Date(),
     viewBase: viewBase(env),
+    // The opaque author keys that stand in for another person's account id in a label (R-0020 §5.4); both adapters build their context here.
+    authorKeySecret: env.EMAIL_MATCH_KEY ?? "",
     // The address of a restricted page (R-0020 §7.3). Without APP_ORIGIN there is no app, and a restricted page cannot be given an address.
     ...(env.APP_ORIGIN ? { appBase: new URL(env.APP_ORIGIN) } : {}),
   };
