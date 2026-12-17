@@ -436,6 +436,32 @@ export function artifactStore(env: Env): ArtifactStore {
       }));
     },
 
+    async listShared({ account, words, before, limit }) {
+      // As in `list`: one `instr` test for each word, the word bound as a parameter (placeholders 5 and up). The only account bound is the caller's own.
+      const titleHas = words.map((_, i) => `AND instr(lower(COALESCE(v.title, a.title)), lower(?${5 + i})) > 0`).join(" ");
+      const { results } = await env.DB.prepare(
+        `SELECT a.id AS artifactId, COALESCE(v.title, a.title) AS title, a.created_at AS createdAt, v.created_at AS updatedAt,
+                (SELECT COUNT(*) FROM versions n WHERE n.artifact_id = a.id) AS versions,
+                ${grantOf("a.id", "?1")} AS role,
+                oa.display_name AS ownerName
+           FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.version = a.current_version
+           JOIN accounts oa ON oa.id = a.owner
+          WHERE ${grantOf("a.id", "?1")} IN ('view', 'edit')
+            AND a.owner <> ?1 AND a.created_by <> 'e2e'
+            AND oa.suspended_at IS NULL
+            AND EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL)
+            AND (?2 IS NULL OR a.created_at < ?2 OR (a.created_at = ?2 AND a.id < ?3))
+            ${titleHas}
+          ORDER BY a.created_at DESC, a.id DESC LIMIT ?4`,
+      )
+        .bind(account, before?.createdAt ?? null, before?.artifactId ?? null, limit, ...words)
+        .all<{ artifactId: string; title: string; createdAt: string; updatedAt: string; versions: number; role: string; ownerName: string | null }>();
+      return results.flatMap(({ role, ...row }) => {
+        const granted = grantRole(role);
+        return granted === null ? [] : [{ ...row, role: granted }];
+      });
+    },
+
     async listFolders(owner) {
       const { results } = await env.DB.prepare(
         `SELECT f.id, f.name, f.parent_id AS parentId, f.created_at AS createdAt,

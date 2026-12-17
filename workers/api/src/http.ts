@@ -90,6 +90,7 @@ export async function handleHttp(request: Request, env: Env, execution?: Executi
           limit: limit === null ? undefined : /^[0-9]{1,9}$/.test(limit) ? Number(limit) : limit,
           before: searchParams.get("before") ?? undefined,
           query: searchParams.get("query") ?? undefined,
+          scope: searchParams.get("scope") ?? undefined,
           // Only the founder key may name either: the core answers anyone else as an unknown route.
           accountId: searchParams.get("accountId") ?? undefined,
           all: all === null ? undefined : all === "true" ? true : all,

@@ -176,6 +176,36 @@ export async function getPages(query: string | null): Promise<{ pages: PageData[
   return { pages: all, refused: false };
 }
 
+/** One page another person shared with this person (T-0169): the title, whose it is and the role. Nothing that opens or manages it; names are people's own text. */
+export interface SharedPageData {
+  artifactId: string;
+  title: string;
+  updatedAt: string;
+  versions: number;
+  role: "view" | "edit";
+  owner: { name: string | null };
+}
+
+/** The pages shared with the person (`?scope=shared`), newest first, following the cursor, filtered by the same title search. A failure is an empty list: the tab then does not show. */
+export async function getSharedPages(query: string | null): Promise<SharedPageData[]> {
+  const all: SharedPageData[] = [];
+  let before: string | null = null;
+  const searching = query !== null && query !== "";
+  for (let round = 0; round < 40; round++) {
+    const params = new URLSearchParams({ scope: "shared" });
+    if (searching) params.set("query", query);
+    if (before !== null) params.set("before", before);
+    const response = await fetch(`/_api/pages?${params}`, { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+    if (response.status === 401) return await signedOut();
+    if (!response.ok) return all;
+    const answer = (await response.json()) as { pages: SharedPageData[]; next: string | null };
+    all.push(...answer.pages);
+    if (answer.next === null) break;
+    before = answer.next;
+  }
+  return all;
+}
+
 /** One page of the person's, or null: it is not theirs, or there is none (the two are the same answer). */
 export async function getPage(artifactId: string): Promise<PageData | null> {
   const response = await fetch(`/_api/pages/${artifactId}`, { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });

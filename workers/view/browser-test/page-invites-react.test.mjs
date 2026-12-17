@@ -1,7 +1,7 @@
 // T-0168 (R-0024 I2): inviting a person to a private page, in Chromium against both Workers under local 'npm run dev' (the sign-in stand-in is as in
 // pins-react.test.mjs). The main path only, at one width, in light: the owner makes a view link from Sharing and copies the address off the page that
 // shows it once; a second person opens it from another site (the hop), signs in, comes back to the invite (the resume), chooses a name, accepts, sees the
-// page with its role, comments, and cannot resolve or share; the owner removes them and their next request is the unknown page. The rules are tested in
+// page with its role, finds it under Shared with me (T-0169), comments, and cannot resolve or share; the owner removes them and their next request is the unknown page. The rules are tested in
 // workers/api/test/page-invites.test.ts. Waits are on locators and events only (FDN-027).
 import { createServer } from "node:http";
 import { chromium } from "playwright";
@@ -145,6 +145,19 @@ describe("inviting a person to a private page", () => {
     const comments = await stack.query("SELECT label FROM comments WHERE artifact_id = ?", artifactId);
     expect(comments).toHaveLength(1);
 
+    // Shared with me (T-0169): a third tab on Pages, with the page, whose it is and the role; a reload stays on it; the card opens the page.
+    await guest.goto(`${stack.app}/pages`);
+    await guest.getByRole("tab", { name: /Shared with me/ }).click();
+    await guest.waitForURL(`${stack.app}/pages?tab=shared`);
+    const card = guest.locator(`[data-shared-card="${artifactId}"]`);
+    await see(card.getByText("Dana’s page"));
+    await see(card.getByText("Can view", { exact: true }));
+    await count(card.getByRole("button"), 0);
+    await guest.reload();
+    await see(guest.locator(`[data-shared-card="${artifactId}"]`));
+    await guest.locator(`[data-shared-card="${artifactId}"]`).getByRole("link", { name: "Plan" }).click();
+    await guest.waitForURL(`${stack.app}/pages/${artifactId}`);
+
     // The owner sees them, and Remove ends it on their next request.
     await owner.goto(`${stack.app}/pages/${artifactId}?sharing=1`);
     const people = owner.getByRole("dialog", { name: "Share this page" }).locator("[data-person]");
@@ -154,5 +167,9 @@ describe("inviting a person to a private page", () => {
     expect((await guest.request.get(`${stack.app}/_api/pages/${artifactId}`)).status()).toBe(404);
     await guest.reload();
     await count(guest.getByRole("heading", { name: "Plan", level: 1 }), 0);
+    // And it drops out of the list on the next load.
+    await guest.goto(`${stack.app}/pages?tab=shared`);
+    await see(guest.getByText("Nothing is shared with you"));
+    await count(guest.locator("[data-shared-card]"), 0);
   });
 });
