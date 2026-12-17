@@ -21,6 +21,12 @@ AP-009: validation stays in the core. AP-017: test what matters.
 - Update `workers/api/README.md` where it describes the refusal, and the refusal message if it now misleads.
 - Out: the viewer Worker and its policy, the look's files, the list of served SDK files, any new capability.
 
+## Threat model
+1. **A page loads an SDK file the viewer does not serve, or a version it should not.** Every reference in a position a browser loads from is still refused exactly as today, in every encoded form the current tests cover.
+2. **A reference is hidden so the check reads it as prose but a browser loads it** (entities, odd casing, comments, `<noscript>`, `<template>`, `<textarea>`/`<title>` raw text, unclosed tags, SVG and MathML attributes, `srcdoc`). When the check cannot tell, it refuses: an unsure case is treated as a loading position.
+3. **The check grows a parser that disagrees with browsers.** Keep the separation small and conservative; say in `result.md` which constructs are treated as text and why each is safe.
+4. **The viewer's own rules are weakened.** Nothing in `workers/view` or its header set changes; the viewer still serves only listed files.
+
 ## Acceptance criteria
 1. A page whose paragraphs say, for example, "served under /_sdk/" and "the @ui-sdk/web package" publishes and revises, over MCP and `/v1`, with no workaround. One workers test shows it.
 2. Every existing test of the check passes unchanged, apart from cases that assert a refusal for plain visible text: list each of those in `result.md` with why it is safe to accept now.
