@@ -445,6 +445,18 @@ describe("signing in with the query kept hands back to /authorize, and only ther
     expect(refreshTarget(await (await callback([authorizeCookie(encode(`page=${id}\n`))])).text())).toBe("/pages");
   });
 
+  it("brings the person back to an invite after sign-in (T-0168, R-0020 S12): exactly invite=<64 hex>, to exactly /invite/<64 hex>, and nothing else", async () => {
+    const secret = "ab".repeat(32);
+    const done = await callback([authorizeCookie(encode(`invite=${secret}`))]);
+    expect(refreshTarget(await done.text())).toBe(`/invite/${secret}`);
+    expect(done.headers.getSetCookie().some((c) => c.startsWith("__Host-authorize=;") && /Max-Age=0/.test(c))).toBe(true);
+    // Any other text that starts like it is a query for /authorize, as it always was: it never becomes an invite address.
+    for (const value of [`invite=${secret}&x=1`, `invite=${secret.toUpperCase()}`, `invite=${secret.slice(2)}`, `invite=${secret}0`, `invite=//evil.example/${secret}`, `xinvite=${secret}`, `invite=${secret}\n`]) {
+      const target = refreshTarget(await (await callback([authorizeCookie(encode(value))])).text())!;
+      expect(target.startsWith("/authorize?") || target === "/pages", value).toBe(true);
+    }
+  });
+
   it("an answer that sets a new session cookie is not given the old one again, though the old session is inside the renewal window (T-0123)", async () => {
     const old = await person();
     await baseEnv.DB.prepare("UPDATE sessions SET expires_at = ? WHERE account_id = ?").bind(new Date(Date.now() + 5 * 86_400_000).toISOString(), old.accountId).run();
