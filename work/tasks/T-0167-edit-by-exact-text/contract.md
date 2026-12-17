@@ -1,7 +1,7 @@
 ---
 id: T-0167
 title: Edit part of a page by exact text (edits on revise)
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
