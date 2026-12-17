@@ -213,7 +213,7 @@ describe("bulk actions", () => {
     await count(bar(), 0);
     await count(card("Alpha"), 0);
     await count(card("Beta"), 0);
-    expect(await status(pages.Alpha.viewUrl)).toBe(404);
+    await expect.poll(() => status(pages.Alpha.viewUrl), { timeout: 8_000 }).toBe(404);
     await page.getByRole("tab", { name: /^Archived/ }).click();
     await see(card("Alpha"));
     await see(card("Beta"));
