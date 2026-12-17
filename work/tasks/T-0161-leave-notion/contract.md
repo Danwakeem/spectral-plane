@@ -1,7 +1,7 @@
 ---
 id: T-0161
 title: Leave Notion: agents read the project's records from speck pages
-status: in-review
+status: done
 objective: INIT-003
 assignee: executive
 reviewer: founder
