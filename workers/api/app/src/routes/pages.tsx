@@ -16,7 +16,7 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core";
 import { ArchiveIcon, BotIcon, ChevronRightIcon, FolderPlusIcon, KeyRoundIcon, SearchIcon, SearchXIcon, XIcon } from "lucide-react";
-import { Form, Link, useFetcher, useLoaderData, useRevalidator, useRouteLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
+import { Form, Link, useFetcher, useLoaderData, useNavigate, useRevalidator, useRouteLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { keepInWindow } from "@/lib/drag";
 import { DeleteFolderDialog, MoveDialog, NameDialog, refusedWords } from "@/components/folder-dialogs";
 import { BulkBar } from "@/components/bulk-bar";
@@ -37,6 +37,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -47,6 +48,7 @@ import {
   getFolders,
   getLanding,
   getPages,
+  getSharedPages,
   makeFolder,
   moveItems,
   renameFolder,
@@ -58,6 +60,7 @@ import {
   type FolderData,
   type LandingData,
   type PageData,
+  type SharedPageData,
   type SessionData,
 } from "@/lib/api";
 import { idsOf, isWithin, itemKey, MOVE_MAX, pathLabel, pathTo } from "@/lib/folders";
@@ -77,17 +80,21 @@ interface Listed {
   refused: boolean;
   /** The notices for a person just signed in, or null. */
   landing: LandingData | null;
+  /** The pages other people shared with the person (T-0169), filtered by the same search; empty for most people. */
+  shared: SharedPageData[];
+  /** The address names the Shared with me tab (`?tab=shared`), so a reload and Back stay on it. */
+  onShared: boolean;
 }
 
 /** The search lives in the address (`?q=`), so it survives a reload and Back; the server filters by title. */
 export async function loader({ request }: LoaderFunctionArgs): Promise<Listed> {
   const search = new URL(request.url).searchParams;
   const q = search.get("q");
-  const [listed, folders, landing] = await Promise.all([getPages(q), getFolders(), getLanding(search)]);
+  const [listed, folders, landing, shared] = await Promise.all([getPages(q), getFolders(), getLanding(search), getSharedPages(q)]);
   // Where the person is is in the address, so reload, Back and a pasted address work. A folder that is not theirs is no folder.
   const asked = search.get("folder");
   const place = asked !== null && folders.some((f) => f.id === asked) ? asked : null;
-  return { q, ...listed, folders, place, placeMissing: asked !== null && place === null, landing };
+  return { q, ...listed, folders, place, placeMissing: asked !== null && place === null, landing, shared, onShared: search.get("tab") === "shared" };
 }
 
 /** What the screen says after a change: fixed words, chosen by a fixed key, never the server's text. */
@@ -147,7 +154,7 @@ function EmptyMark({ published }: { published: boolean }) {
   );
 }
 
-function NoMatch({ q }: { q: string }) {
+function NoMatch({ q, to = "/pages" }: { q: string; to?: string }) {
   return (
     <Card className="border-dashed bg-transparent shadow-none">
       <CardContent className="flex flex-col items-center gap-3 py-16 text-center">
@@ -159,7 +166,7 @@ function NoMatch({ q }: { q: string }) {
           <p className="mt-1 max-w-sm text-sm text-muted-foreground">Nothing here has every word of “{q}” in its title.</p>
         </div>
         <Button asChild size="sm" variant="outline" className="max-md:h-10">
-          <Link to="/pages"><XIcon />Clear search</Link>
+          <Link to={to}><XIcon />Clear search</Link>
         </Button>
       </CardContent>
     </Card>
@@ -233,7 +240,8 @@ export function Component() {
 }
 
 function Screen({ data }: { data: Listed }) {
-  const { folders, place, placeMissing, q, refused, landing } = data;
+  const { folders, place, placeMissing, q, refused, landing, shared, onShared } = data;
+  const navigate = useNavigate();
   const session = useRouteLoaderData("root") as SessionData;
   const fetcher = useFetcher<Outcome>();
   const revalidator = useRevalidator();
@@ -246,7 +254,21 @@ function Screen({ data }: { data: Listed }) {
   const [own, setOwn] = useState<{ ok: boolean; text: string } | null>(null);
   // A pin shows at once: what the person just chose, by page, until the list is read again (then the list has it, and its entry here is dropped).
   const [chosen, setChosen] = useState<ReadonlyMap<string, string | null>>(new Map());
-  const [tab, setTab] = useState("published");
+  // Published and Archived are this screen's own state, as they always were; the Shared with me tab is in the address (`?tab=shared`), so that a reload stays on it.
+  const [local, setLocal] = useState("published");
+  const tab = onShared ? "shared" : local;
+  const choose = (value: string) => {
+    const address = (shown: boolean) => {
+      const params = new URLSearchParams(shown ? { tab: "shared" } : {});
+      if (q !== null && q !== "") params.set("q", q);
+      return params.size === 0 ? "/pages" : `/pages?${params}`;
+    };
+    if (value === "shared") void navigate(address(true));
+    else {
+      setLocal(value);
+      if (onShared) void navigate(address(false));
+    }
+  };
   const [bulk, setBulk] = useState<{ kind: BulkKind; pages: PageData[] } | null>(null);
   const [working, setWorking] = useState(false);
   const [showing, setShowing] = useState<"fetcher" | "own">("fetcher");
@@ -273,7 +295,7 @@ function Screen({ data }: { data: Listed }) {
 
   // What is ticked, and only what is still on the screen.
   const onScreen = new Set([...here.map((p) => itemKey("page", p.id)), ...folderCards.map((f) => itemKey("folder", f.id))]);
-  const ticked = [...selected].filter((key) => onScreen.has(key));
+  const ticked = onShared ? [] : [...selected].filter((key) => onScreen.has(key));
   const tick = (key: string, checked: boolean) =>
     setSelected((now) => {
       const next = new Set(now);
@@ -428,7 +450,7 @@ function Screen({ data }: { data: Listed }) {
       onDragEnd={(event) => void onDragEnd(event)}
       onDragCancel={() => setDragging(null)}
     >
-      <Tabs value={tab} onValueChange={setTab}>
+      <Tabs value={tab} onValueChange={choose}>
         <div className="sky relative mb-6">
           <div>
             <h1 className="font-heading text-3xl font-bold tracking-tight">Pages</h1>
@@ -449,11 +471,12 @@ function Screen({ data }: { data: Listed }) {
             <Input id="search" name="q" type="search" defaultValue={q ?? ""} placeholder="Search by title" autoComplete="off" className="pl-9 max-md:h-10" />
           </div>
           {/* A search from inside a folder keeps the folder in the address, so Clear comes back to it. */}
-          {place !== null && <input type="hidden" name="folder" value={place} />}
+          {place !== null && !onShared && <input type="hidden" name="folder" value={place} />}
+          {onShared && <input type="hidden" name="tab" value="shared" />}
           <Button type="submit" variant="outline" className="max-md:h-10">Search</Button>
           {searching && (
             <Button asChild variant="ghost" className="max-md:h-10">
-              <Link to={place === null ? "/pages" : `/pages?folder=${place}`}><XIcon />Clear</Link>
+              <Link to={onShared ? "/pages?tab=shared" : place === null ? "/pages" : `/pages?folder=${place}`}><XIcon />Clear</Link>
             </Button>
           )}
         </Form>
@@ -464,20 +487,22 @@ function Screen({ data }: { data: Listed }) {
           </p>
         )}
 
-        {searching && <p className="mb-4 text-sm text-muted-foreground">Searching every folder.</p>}
+        {searching && !onShared && <p className="mb-4 text-sm text-muted-foreground">Searching every folder.</p>}
         <div className={`flex flex-wrap items-center justify-between gap-3 ${!searching ? "mb-3" : "mb-6"}`}>
           <TabsList className="max-md:group-data-[orientation=horizontal]/tabs:h-12">
             <TabsTrigger value="published">Published <span className="ml-1 text-muted-foreground">{published.length}</span></TabsTrigger>
             <TabsTrigger value="archived">Archived <span className="ml-1 text-muted-foreground">{archived.length}</span></TabsTrigger>
+            {/* Only for a person who has pages shared with them (or whose address names the tab): everyone else sees the two tabs as before. */}
+            {(shared.length > 0 || onShared) && <TabsTrigger value="shared">Shared with me <span className="ml-1 text-muted-foreground">{shared.length}</span></TabsTrigger>}
           </TabsList>
-          {!searching && (
+          {!searching && !onShared && (
             <Button variant="outline" className="max-md:h-10" onClick={() => setDialog({ kind: "new" })}>
               <FolderPlusIcon />New folder
             </Button>
           )}
         </div>
 
-        {!searching && (
+        {!searching && !onShared && (
           <nav aria-label="Folder path" className="mb-4">
             <ol className="flex flex-wrap items-center gap-0.5 text-sm">
               <Crumb id={null} name="Home" blocked={place === null} first current={place === null} />
@@ -501,7 +526,7 @@ function Screen({ data }: { data: Listed }) {
           </p>
         )}
 
-        {pinned.length > 0 && (
+        {pinned.length > 0 && !onShared && (
           <TabsContent value="published">
             <PinnedStrip
               pages={pinned}
@@ -511,7 +536,7 @@ function Screen({ data }: { data: Listed }) {
           </TabsContent>
         )}
 
-        {folderCards.length > 0 && (
+        {folderCards.length > 0 && !onShared && (
           <section aria-label="Folders" className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {folderCards.map((folder) => (
               <FolderCard
@@ -530,6 +555,15 @@ function Screen({ data }: { data: Listed }) {
 
         <TabsContent value="published">{grid(published, true)}</TabsContent>
         <TabsContent value="archived">{grid(archived, false)}</TabsContent>
+        <TabsContent value="shared">
+          {shared.length === 0 ? (
+            refused ? null : searching ? <NoMatch q={q} to="/pages?tab=shared" /> : <EmptyShared />
+          ) : (
+            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              {shared.map((page) => <SharedCard key={page.artifactId} page={page} />)}
+            </div>
+          )}
+        </TabsContent>
 
         {ticked.length > 0 && (
           <BulkBar
@@ -639,6 +673,35 @@ function Screen({ data }: { data: Listed }) {
         )}
       </DragOverlay>
     </DndContext>
+  );
+}
+
+/**
+ * One page shared with the person (T-0169): its title, whose page it is and the role, and nothing else. The whole card is the title's link to the page's view; a
+ * grant is not a place in the person's own space, so there is no tick, folder, pin, archive or visibility control. Names are people's own text, drawn as text.
+ */
+function SharedCard({ page }: { page: SharedPageData }) {
+  return (
+    <Card data-shared-card={page.artifactId} className="relative min-w-0 gap-0 p-4 focus-within:ring-2 focus-within:ring-ring hover:shadow-md">
+      <h3 className="truncate font-heading text-sm leading-snug font-medium">
+        <Link to={`/pages/${page.artifactId}`} className="outline-none after:absolute after:inset-0 after:z-0 after:content-['']">{page.title}</Link>
+      </h3>
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+        <span data-owner="">{page.owner.name ? `${page.owner.name}’s page` : "Shared with you"}</span>
+        <Badge variant="outline" data-role={page.role}>{page.role === "edit" ? "Can edit" : "Can view"}</Badge>
+      </div>
+    </Card>
+  );
+}
+
+function EmptyShared() {
+  return (
+    <Card className="border-dashed bg-transparent shadow-none">
+      <CardContent className="flex flex-col items-center gap-3 py-16 text-center">
+        <p className="font-medium">Nothing is shared with you</p>
+        <p className="max-w-sm text-sm text-muted-foreground">Pages other people invite you to appear here.</p>
+      </CardContent>
+    </Card>
   );
 }
 
