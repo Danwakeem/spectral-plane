@@ -829,6 +829,17 @@ request "revise: history" yes "/v1/artifacts/$id"
 want "revise: history" 200
 check "revise: history" '.version == 3 and (.versions | map(.version)) == [3, 2, 1]'
 
+# An edit by exact text (T-0167): one paragraph added to version 3 of this run's own page, read back byte for byte.
+edited_html="${http_html/smoke http é<\/p>/smoke http é</p><p>smoke edit é</p>}"
+[ "$edited_html" != "$http_html" ] || die "revise: edit: cannot build the edited page"
+printf '%s' "$edited_html" >"$tmp/want-edited"
+jq -n '{baseVersion: 3, edits: [{oldText: "smoke http é</p>", newText: "smoke http é</p><p>smoke edit é</p>"}]}' >"$tmp/edit-request" || die "revise: edit: no JSON"
+request "revise: edit" yes "/v1/artifacts/$id/versions" "${json[@]}" -X POST --data-binary "@$tmp/edit-request"
+want "revise: edit" 201
+one "revise: edit" "$(saved 4)"
+view_request "revise: view the edited page" "$http_path"
+judge_artifact "revise: view the edited page" "$tmp/want-edited"
+
 # --- showing a page in the chat (T-0092, R-0015 §8 task 1) ---
 # This block runs before the take-down steps below, which check that a taken-down page is not shown, and that a page
 # put back is.

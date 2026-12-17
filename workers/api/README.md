@@ -30,7 +30,7 @@ The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools
 | `GET /v1/artifacts/{artifactId}` | | `200 {"artifactId","title","version","createdAt","createdBy","link":{"createdAt","revokedAt"},"takedown":{"id","createdAt","createdBy"} or null,"versions":[…],"visibility","appUrl"}` |
 | `POST /v1/artifacts/lookup` | `{"link"}` | the same `200` |
 | `GET /v1/artifacts/{artifactId}/versions/{n}` | | `200 {"artifactId","version","title","html"}` |
-| `POST /v1/artifacts/{artifactId}/versions` | `{"baseVersion","html"}` or `{"baseVersion","fromVersion"}`, with an optional `"title"` | `201 {"artifactId","version","currentVersion","live"}` ([Updating a page](#updating-a-page)) |
+| `POST /v1/artifacts/{artifactId}/versions` | `{"baseVersion","html"}`, `{"baseVersion","fromVersion"}` or `{"baseVersion","edits":[{"oldText","newText"}, …]}`, with an optional `"title"` | `201 {"artifactId","version","currentVersion","live"}` ([Updating a page](#updating-a-page)) |
 | `POST /v1/artifacts/{artifactId}/take-down` | `{}` (anything else is ignored) | `201 {"artifactId","takedownId"}`; `409 conflict` if the page is already down ([Taking a page down](#taking-a-page-down-and-putting-it-back)) |
 | `POST /v1/artifacts/{artifactId}/put-back` | `{"takedownId"}` | `200 {"artifactId","takedownId"}` |
 | `POST /v1/artifacts/{artifactId}/images` | `{"imageBase64"}` or `{"imageUrl"}` (exactly one) | `201 {"imageUrl"}` ([Images](#images)) |
@@ -416,12 +416,13 @@ A new version at the same link (R-0005 §3 and §5). Everyone with the link sees
 
 1. `get_artifact {link}` gives the id and the current version.
 2. `read_artifact {artifactId, version}` gives its html.
-3. `revise_artifact {artifactId, baseVersion, html}`, or `POST /v1/artifacts/{artifactId}/versions`, saves the change.
+3. `revise_artifact {artifactId, baseVersion, html}` (or `edits`, below), or `POST /v1/artifacts/{artifactId}/versions`, saves the change.
 
 - **`baseVersion` is required:** the version you read. The update is saved only if the page is still at it; the check is part of the write, so no update can overwrite one it has not seen.
 - **`conflict` (409)** means the page has moved on, or `baseVersion` is beyond the page (refused at once). Nothing was saved. Read the version the message names, redo the change on it, and send that `baseVersion`.
 - **Sending it again is safe.** If you get no answer or a `500`, send exactly the same request. If it was saved the first time, you get `201` with that `version` and no version is added. If not, it is saved now, provided the page is still at `baseVersion`; if someone else saved meanwhile, you get `conflict`. "The same" means the same bytes, key label and resulting title. `currentVersion` and `live` describe the page now, so `currentVersion` can be higher than `version`.
-- **Exactly one of `html` or `fromVersion`.** `html` is the whole new document. `title` is optional: without it the title stays.
+- **Exactly one of `html`, `fromVersion` or `edits`.** `html` is the whole new document. `title` is optional: without it the title stays.
+- **Editing by exact text (T-0167, R-0025):** `edits` is 1 to 20 `{oldText, newText}`, for a small change (one log entry) without sending the whole page. They are applied in order to version `baseVersion`, read from the store: each `oldText` (non-empty) must be copied exactly from the text as it stands at that point and occur in it once; `newText` may be empty. The result is then checked and saved exactly as `html` would be (the page checks, the 1 MiB limit, the write limit, the retry rule: the same call sent twice saves one version), through the same code. A refusal is `invalid_request` and saves nothing: `edits[i].oldText is not in version N`, `edits[i].oldText occurs K times in version N; include more of the text around it`, a bad list or item, or any page check the result fails. A stale `baseVersion` is a `conflict`, as for `html`, and its message adds that the same edits may be sent again with the new `baseVersion` if they still apply. Edits are never applied to a newer version automatically. Over MCP the same input is `edits` on `revise_artifact`; the CLI is `scripts/agent-artifact edit ID --base N EDITS_FILE`, EDITS_FILE being the JSON array.
 - **Restoring:** `fromVersion` adds that version's content again as the newest, without a new file. The title is that version's unless you give one. The content rules are not applied again, so a page from before share metadata can be restored. A version that does not exist, or whose file was erased, is `not_found` and changes nothing.
 - **`live: false`** means the link is revoked: the version is saved but not shown.
 - **Who:** as for reading, above. `not_found` is one answer for unknown, malformed and not permitted.
@@ -632,6 +633,7 @@ scripts/agent-artifact whoami                              # which key this is: 
 scripts/agent-artifact show LINK_OR_ID                     # ID, title, current version, link state, versions
 scripts/agent-artifact read ID VERSION OUTPUT_FILE         # writes that version's bytes
 scripts/agent-artifact update ID --base N [--title T] FILE # saves FILE as version N+1
+scripts/agent-artifact edit ID --base N EDITS_FILE         # version N+1 = version N with the JSON array of {oldText,newText} applied
 scripts/agent-artifact restore ID --base N --from M        # saves version M again as N+1
 scripts/agent-artifact take-down ID                        # hides the page; prints the take-down's number
 scripts/agent-artifact put-back ID --takedown N            # shows it again, if N is the latest take-down

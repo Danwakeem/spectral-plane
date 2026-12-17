@@ -51,7 +51,7 @@ import { lookStylesLiteral } from "./look-css";
 // the core does all validation, so both adapters answer bad input the same way.
 // A field is a string unless its description comes with another type.
 const advertised = (
-  fields: Record<string, string | { type?: "integer"; description: string }>,
+  fields: Record<string, string | { type?: "integer" | "array"; items?: object; description: string }>,
   required: string[] = Object.keys(fields),
   /** Keys that are not named still reach the capability, which then answers them in its own words. */
   loose = false,
@@ -173,8 +173,10 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
         "Save a new version of an artifact; its link then shows it. First get_artifact and read_artifact, then " +
         "change that html. baseVersion is the version you read: if the artifact has moved on, you get a conflict " +
         "and must read the new version and redo your change. Give exactly one of html (the whole new document, " +
-        "with the same share metadata publish_artifact requires) or fromVersion (restore that version; no html " +
-        "needed). If you get no answer or an internal error, send exactly the same call again: it is saved once. " +
+        "with the same share metadata publish_artifact requires), edits (for a small change: a list of " +
+        "{ oldText, newText } applied in order to the version you read; each oldText must be copied exactly from " +
+        "that version and occur in it once, else include more text around it) or fromVersion (restore that version; " +
+        "no html needed). If you get no answer or an internal error, send exactly the same call again: it is saved once. " +
         "live false means the link is revoked, so the version is saved but not shown. " +
         "If the new html has no og:image or twitter:image, the preview's picture is the page's screenshot, once " +
         "it has one for this version." +
@@ -184,6 +186,17 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
           artifactId: "The id returned by get_artifact",
           baseVersion: { type: "integer", description: "The version your change is based on" },
           html: "The complete new HTML document, at most 1 MiB of UTF-8",
+          edits: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { oldText: { type: "string" }, newText: { type: "string" } },
+              required: ["oldText", "newText"],
+            },
+            description:
+              "Instead of html: 1 to 20 replacements { oldText, newText } applied in order to version baseVersion. " +
+              "oldText is copied exactly from that version and occurs in it once; newText may be empty",
+          },
           fromVersion: { type: "integer", description: "The version to restore, instead of html" },
           title: "1 to 200 characters. Left out, the title stays (or is the restored version's)",
         },

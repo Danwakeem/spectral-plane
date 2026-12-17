@@ -358,6 +358,17 @@ STUB_STATUS=201 STUB_BODY=$SAVED run update "$ID" --base 2 "$PAGES/hard.html"
 if jq -j .html <"$TMP/sent" | cmp -s - "$PAGES/hard.html" && [ "$(jq -c 'keys' "$TMP/sent")" = '["baseVersion","html"]' ]; then ok; else bad "update without title: $(head -c 200 "$TMP/sent")"; fi
 STUB_STATUS=201 STUB_BODY=$SAVED run update "$ID" --title "" --base 2 "$PAGES/large.html"
 if jq -j .html <"$TMP/sent" | cmp -s - "$PAGES/large.html" && [ "$(jq -r .title "$TMP/sent")" = "" ]; then ok; else bad "update: large page or an empty title was changed"; fi
+printf '%s' '[{"oldText":"</ol>","newText":"<li>é</li></ol>"},{"oldText":"x","newText":""}]' >"$TMP/edits.json"
+STUB_STATUS=201 STUB_BODY=$SAVED run edit "$ID" --base 2 "$TMP/edits.json"
+says "edit" 0 "$SAVED_OUT"
+sent_once "edit"
+expect_argv "edit" -X POST -w '\n%{http_code}' -H 'Content-Type: application/json' --data-binary @REQUEST "$API/$ID/versions"
+if [ "$(jq -c . "$TMP/sent")" = '{"baseVersion":2,"edits":[{"oldText":"</ol>","newText":"<li>é</li></ol>"},{"oldText":"x","newText":""}]}' ]; then ok; else bad "edit body: $(head -c 200 "$TMP/sent")"; fi
+STUB_STATUS=400 STUB_BODY=$(api_error invalid_request "edits[0].oldText is not in version 2") run edit "$ID" --base 2 "$TMP/edits.json"
+says "edit refused" 1 "agent-artifact: not saved (HTTP 400): invalid_request: edits[0].oldText is not in version 2"
+printf '%s' '{"oldText":"a","newText":"b"}' >"$TMP/not-array.json"
+run edit "$ID" --base 2 "$TMP/not-array.json"
+assert_run "edit: not an array" 1 "EDITS_FILE must hold one JSON array"
 STUB_STATUS=201 STUB_BODY=$SAVED run restore "$ID" --base 2 --from 1
 says "restore" 0 "$SAVED_OUT"
 expect_argv "restore" -X POST -w '\n%{http_code}' -H 'Content-Type: application/json' --data-binary @REQUEST "$API/$ID/versions"
