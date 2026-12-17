@@ -3700,3 +3700,176 @@ export async function readPagePicture(
   }
   return none();
 }
+
+// Inviting a person to a page by link (T-0168, R-0024 I2, R-0020 §10). Every capability here is the person's own session: `personOf` reads the cookie's
+// token, and every write also needs the form token. No key, connection, `/v1` route or tool carries either, so an agent cannot make, list, accept or
+// revoke an invite, whatever adapter it comes through. The secret of a link exists in the answer of `makePageInvite` and in the address the invited
+// person opens; the store has only its SHA-256.
+
+/** How long an invite lives (R-0020 §10). */
+export const INVITE_SECONDS = 7 * 86_400;
+/** The most live invites a page has at once. */
+export const MAX_LIVE_INVITES_PER_PAGE = 20;
+/** The most invites an account makes in one UTC day. */
+export const MAX_INVITES_PER_DAY = 50;
+/** The most people who hold a grant on one page. */
+export const MAX_GRANTS_PER_PAGE = 50;
+/** The one shape of a secret: 32 random bytes in hex. Every address and every field that names one is checked against it before anything is read. */
+export const INVITE_SECRET = /^[0-9a-f]{64}$/;
+
+const noSuchInvite = () => fail("not_found", "no such invite");
+
+/** The page the signed-in person owns and may invite to, or null. A grantee (view or edit), a stranger, an unknown id and a house page are all null. */
+async function pageToShare(person: { principal: AgentPrincipal }, artifactId: unknown, ctx: PersonContext): Promise<{ artifactId: string; state: ArtifactState } | null> {
+  if (typeof artifactId !== "string" || !ARTIFACT_ID.test(artifactId)) return null;
+  const account = person.principal.account!;
+  const state = await ctx.store.stateOf(artifactId, account);
+  if (!state || state.owner !== account || roleOfState(person.principal, state) !== "manage") return null;
+  return { artifactId, state };
+}
+
+/**
+ * Makes an invite to a page the person owns, view or edit (never more). The secret is in the answer and nowhere else. A page that is archived,
+ * taken down or whose owner is suspended cannot be shared (an invite to it could not be accepted). A session inside the hold of a join by address
+ * makes none, as it makes no key: the link outlives the session.
+ */
+export async function makePageInvite(input: unknown, ctx: PersonContext): Promise<Result<{ secret: string; artifactId: string; role: PageGrantRole; expiresAt: string }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const page = await pageToShare(person.value, field(input, "artifactId"), ctx);
+  if (!page) return noSuchArtifact();
+  const role = field(input, "role");
+  if (role !== "view" && role !== "edit") return fail("invalid_request", 'role must be "view" or "edit"');
+  if (person.value.session.held) return fail("held", "this session may not invite yet");
+  if (!page.state.live || page.state.takenDownByFounder) return fail("conflict", "this page is archived, so it cannot be shared. Put it back first.");
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const secret = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  const at = ctx.now.toISOString();
+  const expiresAt = new Date(ctx.now.getTime() + INVITE_SECONDS * 1000).toISOString();
+  const made = await ctx.store.makeInvite({
+    id: crypto.randomUUID(),
+    fingerprint: await sha256Hex(secret),
+    artifactId: page.artifactId,
+    role,
+    owner: person.value.principal.account!,
+    at,
+    expiresAt,
+    dayStart: `${at.slice(0, 10)}T00:00:00.000Z`,
+    maxLive: MAX_LIVE_INVITES_PER_PAGE,
+    maxGrants: MAX_GRANTS_PER_PAGE,
+    maxPerDay: MAX_INVITES_PER_DAY,
+  });
+  if (made === "none") return noSuchArtifact();
+  if (made === "page_full") return fail("limit_reached", `this page has ${MAX_LIVE_INVITES_PER_PAGE} live invites already. Revoke one, or wait for one to end, then try again.`);
+  if (made === "grants_full") return fail("limit_reached", `${MAX_GRANTS_PER_PAGE} people have access to this page, the most there can be. Remove someone first.`);
+  if (made === "day_full") return fail("limit_reached", `you made ${MAX_INVITES_PER_DAY} invites today, the most in a day. Try again tomorrow.`);
+  return { ok: true, value: { secret, artifactId: page.artifactId, role, expiresAt } };
+}
+
+/** Who has access to a page and its live invites. */
+export interface PageAccess {
+  /** Each person with a grant: a display name (null if they have none), the role, and `handle`, the opaque name Remove takes. Never an account id or an address. */
+  people: { handle: string; name: string | null; role: PageGrantRole; since: string }[];
+  /** Each live invite: its id (for Revoke), the role and when it ends. Never a secret. */
+  invites: { inviteId: string; role: PageGrantRole; createdAt: string; expiresAt: string }[];
+  max: { invites: number; people: number };
+}
+
+/** Who has access, for the person who owns the page. Anyone else (a grantee of either role, a stranger) is told the page is unknown. */
+export async function listPageAccess(input: unknown, ctx: PersonContext): Promise<Result<PageAccess>> {
+  const person = await personOf(input, ctx, false);
+  if (!person.ok) return person;
+  const page = await pageToShare(person.value, field(input, "artifactId"), ctx);
+  if (!page) return noSuchArtifact();
+  const grants = await ctx.store.pageGrants(page.artifactId);
+  const names = await ctx.store.displayNames(grants.map((g) => g.accountId));
+  const secret = ctx.authorKeySecret ?? "";
+  const people = await Promise.all(grants.map(async (g) => ({ handle: await authorKeyOf(page.artifactId, g.accountId, secret), name: names.get(g.accountId) ?? null, role: g.role, since: g.createdAt })));
+  const live = await ctx.store.liveInvites(page.artifactId, ctx.now.toISOString());
+  const invites = live.map((i) => ({ inviteId: i.id, role: i.role, createdAt: i.createdAt, expiresAt: i.expiresAt }));
+  return { ok: true, value: { people, invites, max: { invites: MAX_LIVE_INVITES_PER_PAGE, people: MAX_GRANTS_PER_PAGE } } };
+}
+
+/** Ends one live invite of a page the person owns: its link is then the one unusable page. Used, ended and unknown ids are "no such invite". */
+export async function revokePageInvite(input: unknown, ctx: PersonContext): Promise<Result<{ revoked: true }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const page = await pageToShare(person.value, field(input, "artifactId"), ctx);
+  if (!page) return noSuchArtifact();
+  const inviteId = field(input, "inviteId");
+  if (typeof inviteId !== "string" || !ARTIFACT_ID.test(inviteId)) return noSuchInvite();
+  const done = await ctx.store.revokeInvite({ artifactId: page.artifactId, inviteId, owner: person.value.principal.account!, at: ctx.now.toISOString() });
+  return done ? { ok: true, value: { revoked: true } } : noSuchInvite();
+}
+
+/** Removes one person's access. `person` is a `handle` from `listPageAccess`. The next request of that account, by app or agent, is the unknown-page answer. */
+export async function removePageGrant(input: unknown, ctx: PersonContext): Promise<Result<{ removed: true }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const page = await pageToShare(person.value, field(input, "artifactId"), ctx);
+  if (!page) return noSuchArtifact();
+  const handle = field(input, "person");
+  if (typeof handle !== "string" || !/^[0-9a-f]{32}$/.test(handle)) return fail("not_found", "no such person");
+  const secret = ctx.authorKeySecret ?? "";
+  for (const grant of await ctx.store.pageGrants(page.artifactId)) {
+    if ((await authorKeyOf(page.artifactId, grant.accountId, secret)) !== handle) continue;
+    const done = await ctx.store.removeGrant({ artifactId: page.artifactId, accountId: grant.accountId, owner: person.value.principal.account! });
+    if (done) return { ok: true, value: { removed: true } };
+  }
+  return fail("not_found", "no such person");
+}
+
+/** What the invite page may say to a signed-in person (R-0020 §10). Every invite that cannot be used is the one `unusable`, whatever the reason. */
+export type InviteView =
+  | { kind: "unusable" }
+  /** The person made it: spends nothing. */
+  | { kind: "own"; artifactId: string }
+  /** The person already has access to the page (any role): spends nothing. */
+  | { kind: "already"; artifactId: string }
+  | { kind: "offer"; role: PageGrantRole; title: string; inviterName: string | null; needsName: boolean };
+
+/**
+ * The invite the secret names, as the person who holds it may see it. A used, ended, revoked or unknown invite, an invite of a page that is archived or whose owner is
+ * suspended, and one whose maker no longer owns the page are all `unusable`. Reading changes nothing. A person who is signed out is the adapter's page, which never asks here.
+ */
+export async function readInvite(input: unknown, ctx: PersonContext): Promise<Result<InviteView>> {
+  const person = await personOf(input, ctx, false);
+  if (!person.ok) return person;
+  const secret = field(input, "secret");
+  if (typeof secret !== "string" || !INVITE_SECRET.test(secret)) return { ok: true, value: { kind: "unusable" } };
+  const account = person.value.session.accountId;
+  const facts = await ctx.store.inviteOf(await sha256Hex(secret), account, ctx.now.toISOString());
+  if (!facts || !facts.live || !facts.pageUsable) return { ok: true, value: { kind: "unusable" } };
+  if (facts.createdBy === account) return { ok: true, value: { kind: "own", artifactId: facts.artifactId } };
+  if (facts.hasGrant) return { ok: true, value: { kind: "already", artifactId: facts.artifactId } };
+  return { ok: true, value: { kind: "offer", role: facts.role, title: facts.title, inviterName: facts.makerName, needsName: person.value.session.displayName === null } };
+}
+
+/**
+ * Accepts the invite: one conditional batch in the store (S9), so two accepts at once make one grant and an invite is spent once. The role is the one stored at
+ * making. `accepted` carries the page to open; `own` and `already` spend nothing. Anything that cannot be used is "no such invite", the one answer.
+ */
+export async function acceptInvite(input: unknown, ctx: PersonContext): Promise<Result<{ outcome: "accepted" | "own" | "already"; artifactId: string }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const secret = field(input, "secret");
+  if (typeof secret !== "string" || !INVITE_SECRET.test(secret)) return noSuchInvite();
+  const account = person.value.session.accountId;
+  const fingerprint = await sha256Hex(secret);
+  const at = ctx.now.toISOString();
+  const spent = await ctx.store.acceptInvite({ fingerprint, account, at, maxGrants: MAX_GRANTS_PER_PAGE });
+  if (spent !== null) return { ok: true, value: { outcome: "accepted", artifactId: spent } };
+  // Nothing was changed. Say why only where saying it reveals nothing: the person's own invite, and a page they already have.
+  const view = await readInvite(input, ctx);
+  if (view.ok && (view.value.kind === "own" || view.value.kind === "already")) return { ok: true, value: { outcome: view.value.kind, artifactId: view.value.artifactId } };
+  return noSuchInvite();
+}
+
+/** "No thanks": checks the same things and changes nothing, so that a link is not spent or ended by someone who is not its person. The maker revokes. */
+export async function declineInvite(input: unknown, ctx: PersonContext): Promise<Result<{ declined: true }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const secret = field(input, "secret");
+  if (typeof secret !== "string" || !INVITE_SECRET.test(secret)) return noSuchInvite();
+  return { ok: true, value: { declined: true } };
+}
