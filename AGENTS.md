@@ -6,16 +6,16 @@ Spectral Plane is a personal software platform for durable, agent-agnostic AI ar
 
 | What | Where |
 | --- | --- |
-| Product vision, org decisions, architectural principles (AP-001…AP-025) | Notion (temporary; AP-020). Project home: https://app.notion.com/p/428104735d7f80db87d3dc6713335a09 |
-| AP records (canonical) | Notion data source `collection://42a10473-5d7f-8182-83c7-000b2ac3bd0d` — see skill `spectral-context` |
-| Executive log (initiatives, decisions, proposals, lessons) | Notion: https://app.notion.com/p/42a104735d7f814d8080cedd540aae46 (data source `collection://42a10473-5d7f-8180-bddb-000bfa18e423`) |
-| Org bootstrap, harness findings, prioritized plan | Notion: https://app.notion.com/p/42a104735d7f814eb035fde7d8b0e8ba |
+| Product vision, org decisions, architectural principles (AP-001…AP-025) | Restricted speck pages in the founder's account (since 2026-12-17, FDN-082; Notion is a read-only backup and is no longer consulted). Their artifact IDs are in skill `spectral-context`. |
+| AP records (canonical) | A speck page, artifact `01a2816d-fb88-7927-b93e-60b74541cc4a` — see skill `spectral-context` |
+| Executive log (initiatives, decisions, proposals, lessons) | A speck page, artifact `01a28171-adbf-7d91-a995-5bafef5baf6d` (current entries, next free IDs, and the list of archive pages) |
+| Org bootstrap, harness findings, prioritized plan | A speck page, artifact `01a2816e-0088-7182-9528-5bee08e2791b` |
 | **Executive handoff (current state; start new executive sessions with `/resume` in OpenCode, `/team-resume` in Claude Code)** | A speck page, artifact `01a2637f-241a-7ee7-bd72-9e59f2e74bb9` (since 2026-12-11). Read and update it with a publish key; its view link is kept out of this public repository. |
 | Task contracts, results, verification evidence | `work/tasks/` in this repo — see `work/README.md` and skill `work-contract` |
 | Research reports | `docs/research/` |
 | Implementation guidance | `AGENTS.md` files and docs next to the code |
 
-Reference principles by AP ID (e.g. "per AP-017"). Your task contract quotes the APs relevant to your task; fetch others from Notion only when you need them.
+Reference principles by AP ID (e.g. "per AP-017"). Your task contract quotes the APs relevant to your task; read others from the AP page (skill `spectral-context`) only when you need them. These pages are restricted: they are read through the Spectral Plane connector signed in as the founder, not with a publish key. If you cannot reach them, say so and work from your contract.
 
 ## What matters now
 
