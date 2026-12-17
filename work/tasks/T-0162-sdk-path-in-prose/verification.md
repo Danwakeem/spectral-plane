@@ -2,11 +2,13 @@
 task: T-0162
 reviewer: reviewer
 model: claude-opus-5-5
-reviewed_head: 659bd7ba88eec0a47699bd8dae3ac9376312c09b
+reviewed_head: 43c690fabee228af6d8fd5c2d1dac010d95a9cea
 verdict: pass-with-notes
 ---
 
 # T-0162 verification
+
+Two rounds. Round 2 (43c690f) is at the end; round 1 (659bd7b) follows as written then.
 
 One round, risk `boundary`. I reviewed `git diff origin/main...HEAD` at 659bd7b (branch `t-0162-sdk-prose`) and read the contract before `result.md`. I changed no tracked file except this one. Scratch: `$TMPDIR/spectral-plane/T-0162/review/`. There I bundled the branch's `packages/core/src/sdk.ts` and origin/main's copy with esbuild (`new.mjs`, `old.mjs`), ran the same inputs through both (`probe.mjs`), and loaded each input in headless Chromium through Playwright, recording every request under `/_sdk/` (`browser.cjs`).
 
@@ -59,3 +61,71 @@ None.
 1. **Make the docs and comments true, or make the scanner fail closed.** Either fix the three false claims named above, in `workers/view/README.md` ("Loading positions only"), the `tagEnd`/`loadingPositions` comments and `result.md` "threat 3", or close the gaps with small conservative rules. Possible rules: (a) a `<!--` comment ends at `-->` or `--!>`, as in a browser, and an unterminated one keeps the rest of the document; (b) from the first `<svg` or `<math` start tag, keep the rest of the document, or at least up to the matching `</svg>`/`</math>`; (c) when an `=` is not preceded by an attribute name, or a tag's quotes are ambiguous, keep the rest of the document. Each of the five inputs above would make a test case for this.
 2. **Two performance tests became vacuous.** In `sdk.test.mjs`, "judges a 1 MiB document built to repeat work" (`"b".repeat(500_000)` followed by `/x/../…`) and the third line of "judges 1 MiB of vendored and near-vendored references" (`${FILE} `.repeat(14_000)) pass bare text. That text is now dropped before any path is judged, so they no longer measure path resolution. Wrapping each in an attribute or a `<script>` would restore what they measured. They are tests of tests, so this does not block.
 3. The `sdk-prose.test.ts` name "and is stored unchanged" claims something the test does not check. Either read the stored html back or shorten the name.
+
+## Round 2 (43c690f): verdict pass-with-notes
+
+I read `git diff 0f00619..43c690f`. The round-1 suggestions are addressed:
+- `tagEnd` reads a tag attribute by attribute. An `=` that does not follow a name, an unterminated quote and an unterminated tag each keep the rest of the document.
+- A `<!--` comment ends at `-->` or `--!>`.
+- From the first `<svg`, `<math` or `<plaintext` start tag, the rest of the document is kept.
+- The two performance tests put their input in an attribute again: `<a href="…` and `<a href=FILE …`.
+- The criterion-1 test now reads each version back with `read_artifact` and compares it with what was sent.
+- `result.md`, both READMEs, the refusal message and the code comments no longer claim the scanner can only be stricter than a browser. They now say it is a help to publishers and that the CSP and the file list are the control. They also state the cost: text after an inline `<svg>` or `<math>`, and prose in `<title>`, `<textarea>`, `<noscript>` or a comment, is still refused.
+
+Commands, run in the worktree at 43c690f:
+- `npx tsc --noEmit -p .`: no output, exit 0.
+- `npx vitest run --project workers sdk-prose revise`: `Test Files 3 passed (3)`, `Tests 97 passed (97)`.
+- `npx vitest run --project view sdk.test`: `Test Files 1 passed (1)`, `Tests 282 passed (282)`.
+- `scripts/work-check lint`: `work-check: 158 task(s) ok`.
+
+### Adversarial checks, round 2
+
+`$TMPDIR/spectral-plane/T-0162/review/round2.mjs` runs 44 inputs through three readers: origin/main's `sdkRefusal`, the round-2 `sdkRefusal` (bundled from 43c690f) and Chromium, which records every `/_sdk/` request. `BAD` is `/_sdk/@ui-sdk/evil.js`.
+
+- **The five round-1 inputs are now refused**, and Chromium still loads each of them. Each is also a refusal test over both adapters in `sdk-prose.test.ts`.
+- **Checked as main does and as Chromium does (the check refuses wherever Chromium loads):**
+  - attribute names holding `"` or `<`;
+  - `/` between attributes, and `b/=`;
+  - `=` after a value or a quoted value;
+  - NUL, VT and CR around `=`;
+  - `<SVG>` in upper case;
+  - `<!--` inside a quoted attribute;
+  - a nested `<!--`;
+  - a bogus comment `<?`;
+  - end tags with attributes;
+  - a script in the double-escaped state;
+  - `</STYLE >`;
+  - a tab after the tag name.
+- **Accepted now, and Chromium loads nothing:**
+  - `b=="x>'`;
+  - `<!x …>`, `</ x=…>` and `</p x=" ' ">`;
+  - `<svg>` inside an attribute value, a comment or a `<textarea>` (so later prose is accepted);
+  - `<select>` holding `xmp`, `title`, `iframe`, `noembed` or `noscript` and then `</select>`;
+  - `<table><title>` and `<template><style>`.
+- **Still bypassed: the two empty-comment forms.**
+
+| Input (inside `<body>`) | main | round 2 | Chromium |
+| --- | --- | --- | --- |
+| `<!--> <img title="--> " src=BAD>` | reference | **null** | **requests BAD** |
+| `<!---> <img title="--> " src=BAD>` | reference | **null** | **requests BAD** |
+| `<!--> <img title="--!> " src=BAD>` | reference | **null** | **requests BAD** |
+
+A browser ends `<!-->` and `<!--->` at once (the abrupt closing of an empty comment). `tagEnd` searches for `-->` from `at + 4`, so its comment runs on to a `-->` inside the next tag's quoted value. The check then drops `" src=BAD>` as plain text.
+
+This does not block, for the same reason as in round 1:
+- The viewer is unchanged (no file in `workers/view/src` differs from origin/main). It still serves only the listed files under the same CSP, so this request gets a 404.
+- On main, a URL built by script already reaches an unlisted `/_sdk/` path.
+- No real agent writes `<!-->` followed by a quoted `-->`.
+
+The docs state what the code does ("a `<!--` comment ends only at `-->` or `--!>`") and no longer promise that the scanner matches a browser, so they are not false. They are only incomplete on this point.
+
+Honest pages: prose after an inline `<svg viewBox…><rect/></svg>` is refused, as on main. `result.md` and both READMEs say so.
+
+### Round 2 blocking issues
+
+None.
+
+### Round 2 suggestions
+
+1. In `tagEnd`, end a comment at `at + 5` when `<!-->` and at `at + 6` when `<!--->`, as a browser does. Add the three inputs above as refusal tests.
+2. The agent instructions tell agents to draw inline SVG charts. On such a page, prose that names `/_sdk/` after the chart is still refused, which limits how much of DIS-030 this fixes. If the problem is reported again, the next step is to end foreign content at the matching `</svg>`/`</math>` with the same fail-closed rules. That is not needed for criterion 1.
