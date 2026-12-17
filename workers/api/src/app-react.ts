@@ -338,7 +338,7 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
     const input = { token, artifactId: read[1] };
     if (read[2] === undefined) {
       const found = await readMyPage(input, context);
-      return found.ok ? jsonAnswer(pageOf(found.value)) : errorAnswer(found.error);
+      return found.ok ? jsonAnswer({ ...pageOf(found.value), role: found.value.role, ownerName: found.value.ownerName }) : errorAnswer(found.error);
     }
     if (read[2] === "preview") {
       const found = await previewMyPage(input, context);
