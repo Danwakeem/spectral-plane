@@ -15,3 +15,6 @@
 - `npm run test:browser -- browse-react`: 3 passed.
 - `scripts/work-check lint`: run after this file was written.
 - No new timer or effect; no header changed.
+
+## Founder proof (2026-12-16)
+- The founder made a public copy of the board from Browse and it opened at its public link (confirmed in the executive session; recorded from the handoff of 2026-12-17).
