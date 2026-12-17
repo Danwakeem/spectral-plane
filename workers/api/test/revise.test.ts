@@ -598,7 +598,7 @@ describe("refused", () => {
     ["empty html", { baseVersion: 1, html: "" }, 400, "invalid_request"],
     ["html that is not a string", { baseVersion: 1, html: 5 }, 400, "invalid_request"],
     ["a lone surrogate", { baseVersion: 1, html: `${html}\ud800` }, 400, "invalid_request"],
-    ["an unsupported SDK version", { baseVersion: 1, html: `${html}/_sdk/@ui-sdk/web@9.9.9/x.js` }, 400, "invalid_request"],
+    ["an unsupported SDK version", { baseVersion: 1, html: `${html}<script src="/_sdk/@ui-sdk/web@9.9.9/x.js"></script>` }, 400, "invalid_request"],
     ["no share metadata", { baseVersion: 1, html: "<p>bare</p>" }, 400, "invalid_request"],
     ["a blank title", { baseVersion: 1, html, title: "  " }, 400, "invalid_request"],
     ["a title of 201 characters", { baseVersion: 1, html, title: "a".repeat(201) }, 400, "invalid_request"],
@@ -614,7 +614,7 @@ describe("refused", () => {
   });
 
   it("holds new html to the publish checks, with publishing's own messages", async () => {
-    for (const bad of ["<p>bare</p>", `${html}@ui-sdk/web@9`, "", page("a".repeat(MAX_HTML_BYTES))]) {
+    for (const bad of ["<p>bare</p>", `${html}<script src="@ui-sdk/web@9"></script>`, "", page("a".repeat(MAX_HTML_BYTES))]) {
       const published = await httpPublish({ title: "t", html: bad });
       const update = await post(artifactId, { baseVersion: 1, html: bad });
       expect([update.status, await update.json()]).toEqual([published.status, await published.json()]);

@@ -1,6 +1,9 @@
 // The UI SDK versions the artifact origin serves under /_sdk/ (R-0003 §4).
 //
-// Publishing normalises the HTML as a browser or CDN would read it, then:
+// Publishing keeps only what a browser loads or resolves an address from (every
+// tag, a script's and a style's contents, comments, ...) and drops the text a
+// person reads (loadingPositions below). That is normalised as a browser or CDN
+// would read it, then:
 // - every "ui-sdk/web" must be followed by "@<served version>/";
 // - every "_sdk/" path, on any host, must resolve to exactly a vendored file
 //   (sdk-files.ts, the list the viewer serves), as the viewer reads a request:
@@ -210,8 +213,98 @@ export type SdkRefusal = "reference" | "decode_limit" | "old_origin";
 const OLD_ORIGIN_SDK = /spectral-view\.spectral-plane\.workers\.dev\.?(?::\d*)?\/_sdk\//i;
 export const SDK_DECODE_ROUNDS = MAX_ROUNDS;
 
+// --- loading positions (T-0162) ---
+
+// Elements whose content a browser reads as raw text, or (script) as script, not as
+// markup. Their content is kept: a script and a style load, and for the others, or
+// where the tree builder treats one differently (inside an SVG, <title> is markup),
+// a reader of this check cannot be sure what the browser does, so it refuses.
+const RAW_CONTENT = new Set(["script", "style", "title", "textarea", "xmp", "iframe", "noembed", "noframes", "noscript"]);
+const TAG_START = /<[A-Za-z/!?]/g;
+const ASCII_SPACE = /[\t\n\f\r ]/;
+
+/**
+ * Where the tag opened at `at` ends: just after its ">". Quotes count only after
+ * "=", as in a browser, but every "=" is taken to open a value, which can only
+ * make this later than a browser's end, never earlier. Kept text that is longer
+ * than needed is refused more, not less.
+ */
+function tagEnd(html: string, at: number): number {
+  let i = at + 1;
+  if (/[A-Za-z]/.test(html[i] ?? "") || (html[i] === "/" && /[A-Za-z]/.test(html[i + 1] ?? ""))) {
+    for (; i < html.length; i++) {
+      const c = html[i]!;
+      if (c === ">") return i + 1;
+      if (c !== "=") continue;
+      let j = i + 1;
+      while (j < html.length && ASCII_SPACE.test(html[j]!)) j++;
+      const quote = html[j];
+      if (quote === '"' || quote === "'") {
+        const close = html.indexOf(quote, j + 1);
+        if (close < 0) return html.length;
+        i = close;
+      } else {
+        i = j - 1;
+      }
+    }
+    return html.length;
+  }
+  // A comment, a declaration or a bogus comment: a browser ends one no earlier
+  // than its first ">" (a comment at "-->"), so the rest is read as markup.
+  const end = html.indexOf(">", at);
+  return end < 0 ? html.length : end + 1;
+}
+
+/**
+ * The HTML with the text a person reads taken out (each run of it becomes one
+ * space), so that what is left is what a browser loads or resolves an address
+ * from: tags with their attributes, comments, and the content of script, style
+ * and the other raw-text elements. Only text outside every tag is dropped, and
+ * only where no browser could read it as anything else: a "<" followed by a
+ * letter, "/", "!" or "?" always starts a tag or comment, a tag ends at a ">"
+ * outside a quoted value, raw content ends at its own end tag. When a construct
+ * is not understood (an end tag never found, a script that opens a comment,
+ * <plaintext>) the rest of the document is kept as it is.
+ */
+export function loadingPositions(html: string): string {
+  const parts: string[] = [];
+  let at = 0;
+  while (at < html.length) {
+    TAG_START.lastIndex = at;
+    const found = TAG_START.exec(html);
+    if (!found) {
+      parts.push(" ");
+      break;
+    }
+    if (found.index > at) parts.push(" ");
+    let end = tagEnd(html, found.index);
+    parts.push(html.slice(found.index, end));
+    const name = /^<([A-Za-z][^\t\n\f\r />]*)/.exec(html.slice(found.index, found.index + 64))?.[1]?.toLowerCase();
+    if (name === "plaintext") {
+      parts.push(html.slice(end));
+      break;
+    }
+    if (name && RAW_CONTENT.has(name) && html[end - 1] === ">") {
+      const close = new RegExp(`</${name}(?=[\\t\\n\\f\\r />])`, "gi");
+      close.lastIndex = end;
+      const stop = close.exec(html)?.index ?? html.length;
+      const content = html.slice(end, stop);
+      // A script that opens a comment may hide its own end tag from a browser.
+      if (stop === html.length || (name === "script" && content.includes("<!--"))) {
+        parts.push(html.slice(end));
+        break;
+      }
+      parts.push(content);
+      end = stop;
+    }
+    at = end;
+  }
+  return parts.join("");
+}
+
 /** Why publishing must be refused for what the HTML says about the SDK, or null. */
-export function sdkRefusal(html: string): SdkRefusal | null {
+export function sdkRefusal(page: string): SdkRefusal | null {
+  const html = loadingPositions(page);
   const text = decoded(html);
   // Encoded too deeply to read: refused rather than guessed at.
   if (text === null) return "decode_limit";

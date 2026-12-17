@@ -728,9 +728,10 @@ describe("publish allows under /_sdk/ only the vendored files", () => {
     const head = `${SDK.slice(1)}/browser/`;
     const room = 2048 - head.length - "web.js".length;
     const pad = room % 2 ? `x/../${"./".repeat((room - 5) / 2)}` : "./".repeat(room / 2);
-    const atLimit = `/${head}${pad}web.js`;
-    expect(atLimit).toHaveLength(2049);
-    expect(new URL(atLimit, VIEW_ORIGIN).pathname).toBe(FILE);
+    // An unquoted value with no tag end: the reference ends with the document.
+    const atLimit = `<a href=/${head}${pad}web.js`;
+    expect(atLimit).toHaveLength(2049 + "<a href=".length);
+    expect(new URL(atLimit.slice("<a href=".length), VIEW_ORIGIN).pathname).toBe(FILE);
     expect(usesUnservedSdk(atLimit)).toBe(false);
     expect(usesUnservedSdk(`${atLimit}x`)).toBe(true);
   });
@@ -738,7 +739,7 @@ describe("publish allows under /_sdk/ only the vendored files", () => {
   it("judges 1 MiB of vendored and near-vendored references in a few seconds", () => {
     const started = performance.now();
     expect(usesUnservedSdk(`<script src="${FILE}"></script>`.repeat(10_000))).toBe(false);
-    expect(usesUnservedSdk(`"${"/_sdk/".repeat(170_000)}`)).toBe(true);
+    expect(usesUnservedSdk(`<a href="${"/_sdk/".repeat(170_000)}`)).toBe(true);
     expect(usesUnservedSdk(`${FILE} `.repeat(14_000))).toBe(false);
     expect(performance.now() - started).toBeLessThan(10_000);
   }, 120_000);
@@ -768,8 +769,8 @@ describe("publish allows under /_sdk/ only the vendored files", () => {
 
   const DEEP = `%${"25".repeat(8)}41`;
   it.each([
-    ["percent-escapes", `<p>${DEEP}</p>`],
-    ["character references", `<p>&${"amp;".repeat(8)}</p>`],
+    ["percent-escapes", `<p title="${DEEP}">x</p>`],
+    ["character references", `<p title="&${"amp;".repeat(8)}">x</p>`],
     ["percent-escapes in an SDK path", script(`${FILE}?${DEEP}`)],
   ])("names the decode limit when %s are nested too deeply", async (_name, html) => {
     const [status, message, isError, mcpMessage] = await publish(html);

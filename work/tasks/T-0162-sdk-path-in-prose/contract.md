@@ -1,7 +1,7 @@
 ---
 id: T-0162
 title: Publishing accepts a page whose prose only mentions an SDK path
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
