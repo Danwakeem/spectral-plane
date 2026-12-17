@@ -163,6 +163,19 @@ export interface ListedArtifact {
   account?: string | null;
 }
 
+/** One row of a signed-in person's list of pages shared with them (T-0169). Nothing of the owner but a name; no link, no key, no account id. */
+export interface SharedListedPage {
+  artifactId: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  versions: number;
+  /** The caller's own grant on it. */
+  role: PageGrantRole;
+  /** The owner's display name, or null (none chosen). */
+  ownerName: string | null;
+}
+
 /** One row of the signed-in owner's list of pages (T-0064). `linkId` is for that list alone. */
 export interface MyListedPage {
   artifactId: string;
@@ -412,6 +425,12 @@ export interface ArtifactStore {
    * `granted` (only with `only`): the page named by `only` is also read when `owner` holds a grant on it. The caller has decided the role.
    */
   listMine(query: { owner: string; house: boolean; words: string[]; before: ListCursor | null; limit: number; only?: string; granted?: boolean }): Promise<MyListedPage[]>;
+  /**
+   * The pages `account` holds a grant on, newest first, after `before`, at most `limit`, whose title holds every one of `words` (as in `list`). Only the pages
+   * a grantee is shown (R-0024 I1, rule `roleOf`): not the account's own, not a house page or one `e2e` made, a live link, an owner who is not suspended.
+   * Read from the account's own grants alone, so a removed grant is gone on the next call.
+   */
+  listShared(query: { account: string; words: string[]; before: ListCursor | null; limit: number }): Promise<SharedListedPage[]>;
   /** Every folder of the account, with how many pages sit directly in each. */
   listFolders(owner: string): Promise<FolderRow[]>;
   /**

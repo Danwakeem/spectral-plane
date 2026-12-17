@@ -389,8 +389,11 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
       const query = new URL(request.url).searchParams;
       const before = query.get("before");
       const search = query.get("query");
-      const listed = await listMyPages({ token, ...(before === null ? {} : { before }), ...(search === null ? {} : { query: search }) }, context);
-      return listed.ok ? jsonAnswer({ pages: listed.value.pages.map(pageOf), next: listed.value.next }) : errorAnswer(listed.error, true);
+      // `?scope=shared`: the pages others shared with this person (T-0169). Any other value is the core's to refuse; the answer holds no link, key or account id.
+      const scope = query.get("scope");
+      const listed = await listMyPages({ token, ...(before === null ? {} : { before }), ...(search === null ? {} : { query: search }), ...(scope === null ? {} : { scope }) }, context);
+      if (!listed.ok) return errorAnswer(listed.error, true);
+      return jsonAnswer({ pages: "shared" in listed.value ? listed.value.pages : listed.value.pages.map(pageOf), next: listed.value.next });
     }
     case "POST /_api/pages/take-down":
     case "POST /_api/pages/put-back": {

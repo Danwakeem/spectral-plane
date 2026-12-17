@@ -12,7 +12,7 @@ import { anchorOf, MAX_ANCHOR_BYTES, MAX_COMMENT_BYTES, MAX_COMMENT_CHARS, noteO
 import { checkProfilePicture, MAX_PROFILE_PICTURE_BYTES, pictureHostAllowed, sizedPictureAddress, type PictureProvider } from "./profile-picture";
 import { stripJpegMetadata } from "./jpeg";
 import { stripPngMetadata } from "./png";
-import type { ArtifactRecord, ArtifactState, ArtifactStore, CommentGuard, CommentOutcome, FolderRow, ImageFetcher, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, MyListedPage, PageGrantRole, StoredComment, StoredPicture, StoredWay, WriteGuard } from "./store";
+import type { ArtifactRecord, ArtifactState, ArtifactStore, CommentGuard, CommentOutcome, FolderRow, ImageFetcher, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, MyListedPage, PageGrantRole, SharedListedPage, StoredComment, StoredPicture, StoredWay, WriteGuard } from "./store";
 
 export const MAX_HTML_BYTES = 1_048_576;
 export const MAX_TITLE_CODE_POINTS = 200;
@@ -509,6 +509,40 @@ export async function getArtifact(input: unknown, ctx: Context): Promise<Result<
   return { ok: true, value: ctx.appBase ? { ...meta, appUrl: appAddress(ctx.appBase, record.artifactId) } : meta };
 }
 
+/**
+ * One page shared with the caller (T-0169), in `list_artifacts` with `scope: "shared"`. What a view grantee's `get_artifact` already says, and the owner's name
+ * as they chose it: never an account id, a link, a key's label or the other people with access.
+ */
+export interface SharedArtifact {
+  artifactId: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  currentVersion: number;
+  role: PageGrantRole;
+  owner: { name: string | null };
+}
+export interface SharedArtifactList {
+  artifacts: SharedArtifact[];
+  next: string | null;
+}
+const sharedOf = (row: SharedListedPage): SharedArtifact => ({
+  artifactId: row.artifactId,
+  title: row.title,
+  createdAt: row.createdAt,
+  updatedAt: row.updatedAt,
+  currentVersion: row.versions,
+  role: row.role,
+  owner: { name: row.ownerName },
+});
+
+/** The `scope` of a list: "mine" (the default) or "shared" (T-0169). */
+function scopeOf(input: unknown): Result<"mine" | "shared"> {
+  const raw = field(input, "scope");
+  if (raw === undefined || raw === "mine" || raw === "shared") return { ok: true, value: raw ?? "mine" };
+  return fail("invalid_request", 'scope must be "mine" or "shared", or left out');
+}
+
 export interface ArtifactList {
   artifacts: ListedArtifact[];
   /** Give it as `before` for the next page; null at the end. */
@@ -546,8 +580,10 @@ function queryWords(rawQuery: unknown): Result<string[]> {
  * The pages the caller may act on, newest first. The cursor only says where to continue: who sees
  * what is decided here, on every call, from the caller's key. No link, key or fingerprint is listed.
  */
-export async function listArtifacts(input: unknown, ctx: Context): Promise<Result<ArtifactList>> {
+export async function listArtifacts(input: unknown, ctx: Context): Promise<Result<ArtifactList | SharedArtifactList>> {
   if (!ctx.principal) return unauthorized();
+  const scope = scopeOf(input);
+  if (!scope.ok) return scope;
   const rawLimit = field(input, "limit");
   const rawBefore = field(input, "before");
   const limit = rawLimit ?? DEFAULT_LIST_LIMIT;
@@ -567,6 +603,20 @@ export async function listArtifacts(input: unknown, ctx: Context): Promise<Resul
   // names either gets the answer an unknown route gets.
   const rawAccount = field(input, "accountId");
   const rawAll = field(input, "all");
+  if (scope.value === "shared") {
+    // Shared pages are the caller's own grants and nobody else's: no parameter names another account. The founder key's two options are refused with it.
+    if (rawAccount !== undefined || rawAll !== undefined) {
+      return isFounder(ctx) ? fail("invalid_request", 'accountId and all cannot be combined with scope "shared"') : noSuchRoute();
+    }
+    // A key that is not a person's has no grants: nothing is shared with it.
+    const account = ctx.principal.account;
+    if (account === undefined) return { ok: true, value: { artifacts: [], next: null } };
+    const shared = await ctx.store.listShared({ account, words, before, limit: limit + 1 });
+    const artifacts = shared.slice(0, limit).map(sharedOf);
+    const lastShared = shared[limit - 1];
+    const nextShared = shared.length > limit && lastShared ? encodeCursor({ createdAt: lastShared.createdAt, artifactId: lastShared.artifactId }) : null;
+    return { ok: true, value: { artifacts, next: nextShared } };
+  }
   let owner = ctx.principal.account ?? null;
   let all = false;
   if (rawAccount !== undefined || rawAll !== undefined) {
@@ -2565,6 +2615,22 @@ export interface MyPages {
   /** Give it as `before` for the next page; null at the end. */
   next: string | null;
 }
+/** One page shared with the signed-in person (T-0169): title, the person's role, the owner's chosen name. Nothing that opens or manages the page. */
+export interface MySharedPage {
+  artifactId: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  versions: number;
+  role: PageGrantRole;
+  owner: { name: string | null };
+}
+/** The answer of `listMyPages` with `scope: "shared"`; `shared` tells it from `MyPages`. */
+export interface MySharedPages {
+  shared: true;
+  pages: MySharedPage[];
+  next: string | null;
+}
 export interface PersonContext extends Pick<ReviseContext, "store" | "now"> {
   /** Takes a picture from the provider's own host (`setPictureFromProvider`). Without one that capability answers "unavailable". */
   fetcher?: ImageFetcher;
@@ -2771,9 +2837,11 @@ function myPageOf(row: MyListedPage, viewBase: URL): MyPage {
 }
 
 /** The signed-in person's pages, newest first, 50 a page. Whose pages is decided here, from the session alone. */
-export async function listMyPages(input: unknown, ctx: PersonContext): Promise<Result<MyPages>> {
+export async function listMyPages(input: unknown, ctx: PersonContext): Promise<Result<MyPages | MySharedPages>> {
   const person = await personOf(input, ctx, false);
   if (!person.ok) return person;
+  const scope = scopeOf(input);
+  if (!scope.ok) return scope;
   const rawBefore = field(input, "before");
   let before: ListCursor | null = null;
   if (rawBefore !== undefined) {
@@ -2783,6 +2851,22 @@ export async function listMyPages(input: unknown, ctx: PersonContext): Promise<R
   // The same search as `listArtifacts` (T-0106), on this person's own pages.
   const searched = queryWords(field(input, "query"));
   if (!searched.ok) return searched;
+  if (scope.value === "shared") {
+    // The pages others shared with this person: their own grants only, whoever else is in the request.
+    const shared = await ctx.store.listShared({ account: person.value.principal.account!, words: searched.value, before, limit: MY_PAGES_PER_PAGE + 1 });
+    const sharedPages: MySharedPage[] = shared.slice(0, MY_PAGES_PER_PAGE).map((row) => ({
+      artifactId: row.artifactId,
+      title: row.title,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      versions: row.versions,
+      role: row.role,
+      owner: { name: row.ownerName },
+    }));
+    const lastShared = sharedPages[MY_PAGES_PER_PAGE - 1];
+    const nextShared = shared.length > MY_PAGES_PER_PAGE && lastShared ? encodeCursor({ createdAt: lastShared.createdAt, artifactId: lastShared.artifactId }) : null;
+    return { ok: true, value: { shared: true, pages: sharedPages, next: nextShared } };
+  }
   const rows = await ctx.store.listMine({
     owner: person.value.principal.account!,
     house: person.value.principal.house === true,
