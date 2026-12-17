@@ -3,14 +3,15 @@
 // that comes from the page or from a note (titles, snapshots, quotes, notes, names) is drawn here as text, and no node of the stored
 // page is ever put into this document.
 import { useState, useSyncExternalStore } from "react";
-import { ArchiveRestoreIcon, ArrowLeftIcon, BotIcon, ClipboardCopyIcon, ExternalLinkIcon, GlobeIcon, LockIcon, MessageSquarePlusIcon, RefreshCwIcon } from "lucide-react";
-import { Link, useFetcher, useLoaderData, useRevalidator, useRouteLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
+import { ArchiveRestoreIcon, ArrowLeftIcon, BotIcon, ClipboardCopyIcon, ExternalLinkIcon, GlobeIcon, LockIcon, MessageSquarePlusIcon, RefreshCwIcon, UsersIcon } from "lucide-react";
+import { Link, useFetcher, useLoaderData, useRevalidator, useRouteLoaderData, useSearchParams, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { addComment, getComments, getPage, getPreview, restorePage, setCommentResolved, setVisibility, type Change, type CommentData, type PageData, type SessionData, type ThreadData } from "@/lib/api";
+import { addComment, getAccess, getComments, getPage, getPreview, removePerson, restorePage, revokeInvite, setCommentResolved, setVisibility, type AccessData, type Change, type CommentData, type PageData, type SessionData, type ThreadData } from "@/lib/api";
+import { SharingDialog } from "@/components/sharing";
 import { switchLabel, VisibilityBadge, VisibilityDialog } from "@/components/visibility";
 import { createCommentStore, type CommentStore, type ViewState } from "@/lib/comment-view";
 import { cn } from "@/lib/utils";
@@ -19,21 +20,26 @@ import { when } from "@/lib/when";
 interface Data {
   page: PageData;
   store: CommentStore;
+  /** Who has access, read only while the address asks for the Sharing dialog (`?sharing=1`) and the person owns the page. */
+  access: AccessData | null;
 }
 
 // One store for the page being viewed: the same one while the loader runs again (after Restore, Reload), a new one for another page.
 let held: CommentStore | null = null;
 const storeFor = (artifactId: string): CommentStore => (held !== null && held.getSnapshot().artifactId === artifactId ? held : (held = createCommentStore(artifactId)));
 
-export async function loader({ params }: LoaderFunctionArgs): Promise<Data> {
+export async function loader({ params, request }: LoaderFunctionArgs): Promise<Data> {
   const artifactId = params.artifactId ?? "";
+  const sharing = new URL(request.url).searchParams.get("sharing") === "1";
   // One page, read by its id (R-0020 §3.1), not the whole list. An id that is not the person's, and another person's, are the same: nothing at this address.
   const [page, comments, preview] = await Promise.all([getPage(artifactId), getComments(artifactId), getPreview(artifactId)]);
   if (page === null) throw new Response("Not found", { status: 404 });
   const store = storeFor(artifactId);
   store.setThreads(comments.threads);
   store.setPage(page.state === "published" ? preview : null);
-  return { page, store };
+  // The access list is the owner's: the server answers a grantee as it answers a stranger, so nothing is asked for a page the person does not manage.
+  const access = sharing && (page.role ?? "manage") === "manage" ? await getAccess(artifactId) : null;
+  return { page, store, access };
 }
 
 const FAILED: Record<string, string> = {
@@ -64,6 +70,12 @@ export async function action({ request }: ActionFunctionArgs): Promise<Outcome> 
       return { ok: true, message: visitors ? "The page is public. Anyone with its link can see it and change what it saves." : "The page is public. Anyone with its link can see it." };
     }
     return { ok: false, message: FAILED[switched.code] ?? "Nothing was changed. Please try again." };
+  }
+  // Sharing (T-0168): a person removed or a link revoked. The router reads the access list again after.
+  if (intent === "remove-person" || intent === "revoke-invite") {
+    const done = intent === "remove-person" ? await removePerson(csrf, artifactId, String(form.get("person") ?? "")) : await revokeInvite(csrf, artifactId, String(form.get("inviteId") ?? ""));
+    if (done.ok) return { ok: true, message: intent === "remove-person" ? "Removed. They no longer have access." : "Revoked. That link no longer works." };
+    return { ok: false, message: done.code === "not_found" ? "Nothing was changed: that is not there any more." : "Nothing was changed. Please try again." };
   }
   if (intent === "restore") {
     const done = await restorePage(csrf, artifactId, Number(form.get("putBackId")));
@@ -151,7 +163,7 @@ function Refusal({ message }: { message: string }) {
   );
 }
 
-function Thread({ thread, view, store, session, live, send }: { thread: ThreadData; view: ViewState; store: CommentStore; session: SessionData; live: boolean; send: (fields: Record<string, string>) => void }) {
+function Thread({ thread, view, store, session, live, canResolve, send }: { thread: ThreadData; view: ViewState; store: CommentStore; session: SessionData; live: boolean; canResolve: boolean; send: (fields: Record<string, string>) => void }) {
   const snapshot = typeof thread.anchor?.snapshot === "string" ? thread.anchor.snapshot : "The whole page";
   const replying = view.replyTo === thread.threadId;
   const writing = view.mode !== "idle" || view.replyTo !== null;
@@ -227,18 +239,20 @@ function Thread({ thread, view, store, session, live, send }: { thread: ThreadDa
             <ClipboardCopyIcon />
             Copy request
           </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="max-md:h-10"
-            disabled={view.pending}
-            onClick={() => {
-              if (store.beginResolve()) send({ intent: "resolve", threadId: thread.threadId, resolved: String(!thread.resolved) });
-            }}
-          >
-            {thread.resolved ? "Reopen" : "Resolve"}
-          </Button>
+          {canResolve && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="max-md:h-10"
+              disabled={view.pending}
+              onClick={() => {
+                if (store.beginResolve()) send({ intent: "resolve", threadId: thread.threadId, resolved: String(!thread.resolved) });
+              }}
+            >
+              {thread.resolved ? "Reopen" : "Resolve"}
+            </Button>
+          )}
         </div>
       )}
     </li>
@@ -282,7 +296,7 @@ function ComposeFields({ view, store, save }: { view: ViewState; store: CommentS
 }
 
 export function Component() {
-  const { page, store } = useLoaderData() as Data;
+  const { page, store, access } = useLoaderData() as Data;
   const session = useRouteLoaderData("root") as SessionData;
   const view = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const narrow = useNarrow();
@@ -290,6 +304,10 @@ export function Component() {
   const fetcher = useFetcher<Outcome>();
   const writer = useFetcher<Outcome>();
   const [switching, setSwitching] = useState<PageData | null>(null);
+  const [, setParams] = useSearchParams();
+  // What the person may do here (R-0020 §5.3). A view role comments but does not resolve; only the owner sees the switch, the public address and Sharing.
+  const role = page.role ?? "manage";
+  const manages = role === "manage";
   const shown = view.threads.filter((thread) => view.showResolved || !thread.resolved);
   const open = view.threads.filter((thread) => !thread.resolved).length;
   const framed = page.state === "published" && view.version !== null;
@@ -318,7 +336,16 @@ export function Component() {
         <div className="min-w-0 flex-1">
           <h1 className="font-heading text-2xl font-bold tracking-tight break-words">{page.title}</h1>
           <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
-            <VisibilityBadge page={page} />
+            {manages ? (
+              <VisibilityBadge page={page} />
+            ) : (
+              <>
+                <span data-owner="">{page.ownerName ? `${page.ownerName}’s page` : "Shared with you"}</span>
+                <Badge variant="outline" data-role={role}>
+                  {role === "edit" ? "Can edit" : "Can view and comment"}
+                </Badge>
+              </>
+            )}
             version {page.version} · {open} open{page.state !== "published" && " · " + (page.state === "archived" ? "archived" : "removed")}
           </p>
         </div>
@@ -351,14 +378,22 @@ export function Component() {
               Reload
             </Button>
           )}
-          {page.state === "published" && (
+          {manages && page.state === "published" && (
+            <Button asChild variant="outline" size="sm" className="max-md:h-10">
+              <Link to="?sharing=1">
+                <UsersIcon />
+                Sharing
+              </Link>
+            </Button>
+          )}
+          {manages && page.state === "published" && (
             <Button type="button" variant="outline" size="sm" className="max-md:h-10" disabled={fetcher.state !== "idle"} onClick={() => setSwitching(page)}>
               {page.visibility === "restricted" ? <GlobeIcon /> : <LockIcon />}
               {switchLabel(page)}
             </Button>
           )}
           {/* A restricted page has no public address: this view is where it opens, so there is nothing to open in a new tab. */}
-          {page.state === "published" && page.visibility === "public" && page.openUrl !== null && (
+          {manages && page.state === "published" && page.visibility === "public" && page.openUrl !== null && (
             <Button asChild variant="outline" size="sm" className="max-md:h-10">
               <a href={page.openUrl} target="_blank" rel="noopener noreferrer">
                 Open page
@@ -487,7 +522,7 @@ export function Component() {
           ) : (
             <ul className="space-y-3">
               {shown.map((thread) => (
-                <Thread key={thread.threadId} thread={thread} view={view} store={store} session={session} live={framed} send={send} />
+                <Thread key={thread.threadId} thread={thread} view={view} store={store} session={session} live={framed} canResolve={role !== "view"} send={send} />
               ))}
             </ul>
           )}
@@ -516,6 +551,7 @@ export function Component() {
           </div>
         </SheetContent>
       </Sheet>
+      {manages && <SharingDialog page={page} access={access} csrf={session.csrf} onClose={() => setParams({}, { replace: true })} />}
       <VisibilityDialog
         page={switching}
         onClose={() => setSwitching(null)}

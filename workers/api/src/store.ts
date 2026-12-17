@@ -544,6 +544,130 @@ export function artifactStore(env: Env): ArtifactStore {
       }
     },
 
+    async makeInvite(c) {
+      // One statement counts and writes (R-0020 §10): two requests at once cannot both pass a bound. Only the page's owner, on a live page.
+      const written = await env.DB.prepare(
+        `INSERT INTO invites (id, fingerprint, kind, target_id, role, created_by, created_at, expires_at)
+         SELECT ?1, ?2, 'page', a.id, ?3, ?4, ?5, ?6 FROM artifacts a
+          WHERE a.id = ?7 AND a.owner = ?4 AND a.created_by <> 'e2e'
+            AND EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL)
+            AND (SELECT COUNT(*) FROM invites i WHERE i.kind = 'page' AND i.target_id = a.id AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?5) < ?8
+            AND (SELECT COUNT(*) FROM page_grants g WHERE g.artifact_id = a.id AND g.grantee_kind = 'account') < ?9
+            AND (SELECT COUNT(*) FROM invites d WHERE d.kind = 'page' AND d.created_by = ?4 AND d.created_at >= ?10) < ?11`,
+      )
+        .bind(c.id, c.fingerprint, c.role, c.owner, c.at, c.expiresAt, c.artifactId, c.maxLive, c.maxGrants, c.dayStart, c.maxPerDay)
+        .run();
+      if (written.meta.changes === 1) return "made";
+      // Which bound stopped it is only for the words; the write itself has been decided.
+      const row = await env.DB.prepare(
+        `SELECT (SELECT COUNT(*) FROM invites i WHERE i.kind = 'page' AND i.target_id = ?1 AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?2) AS live,
+                (SELECT COUNT(*) FROM page_grants g WHERE g.artifact_id = ?1 AND g.grantee_kind = 'account') AS grants,
+                (SELECT COUNT(*) FROM invites d WHERE d.kind = 'page' AND d.created_by = ?3 AND d.created_at >= ?4) AS today,
+                EXISTS (SELECT 1 FROM artifacts a WHERE a.id = ?1 AND a.owner = ?3 AND a.created_by <> 'e2e'
+                          AND EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL)) AS ours`,
+      )
+        .bind(c.artifactId, c.at, c.owner, c.dayStart)
+        .first<{ live: number; grants: number; today: number; ours: number }>();
+      if (!row || row.ours !== 1) return "none";
+      if (row.live >= c.maxLive) return "page_full";
+      if (row.grants >= c.maxGrants) return "grants_full";
+      return row.today >= c.maxPerDay ? "day_full" : "none";
+    },
+
+    async inviteOf(fingerprint, account, at) {
+      const row = await env.DB.prepare(
+        `SELECT i.target_id AS artifactId, i.role, i.created_by AS createdBy,
+                (i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?3) AS live,
+                (a.owner = i.created_by AND a.created_by <> 'e2e'
+                  AND EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AND NOT ${suspended("a.id")}) AS pageUsable,
+                EXISTS (SELECT 1 FROM page_grants g WHERE g.artifact_id = a.id AND g.grantee_kind = 'account' AND g.grantee_id = ?2) AS hasGrant,
+                COALESCE((SELECT v.title FROM versions v WHERE v.artifact_id = a.id AND v.version = a.current_version), a.title, '') AS title,
+                (SELECT m.display_name FROM accounts m WHERE m.id = i.created_by) AS makerName
+           FROM invites i JOIN artifacts a ON a.id = i.target_id
+          WHERE i.fingerprint = ?1 AND i.kind = 'page'`,
+      )
+        .bind(fingerprint, account, at)
+        .first<{ artifactId: string; role: string; createdBy: string; live: number; pageUsable: number; hasGrant: number; title: string; makerName: string | null }>();
+      const role = grantRole(row?.role);
+      if (!row || role === null) return null;
+      return { artifactId: row.artifactId, role, createdBy: row.createdBy, live: row.live === 1, pageUsable: row.pageUsable === 1, hasGrant: row.hasGrant === 1, title: row.title, makerName: row.makerName };
+    },
+
+    async acceptInvite(c) {
+      // The whole of R-0020 §10 in one transaction. The first statement is the only one that spends the invite, and every condition is its own,
+      // read as it writes: two accepts at once cannot both find it unused. The grant is written only if that statement spent it for this person at this moment.
+      const [spent, granted, found] = await env.DB.batch([
+        env.DB
+          .prepare(
+            `UPDATE invites SET used_by = ?2, used_at = ?3
+              WHERE fingerprint = ?1 AND kind = 'page' AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?3
+                AND role IN ('view', 'edit') AND created_by <> ?2
+                AND EXISTS (SELECT 1 FROM accounts p WHERE p.id = ?2 AND p.suspended_at IS NULL AND p.absorbed_into IS NULL)
+                AND EXISTS (SELECT 1 FROM artifacts a WHERE a.id = invites.target_id AND a.owner = invites.created_by AND a.created_by <> 'e2e'
+                              AND EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AND NOT ${suspended("a.id")})
+                AND NOT EXISTS (SELECT 1 FROM page_grants g WHERE g.artifact_id = invites.target_id AND g.grantee_kind = 'account' AND g.grantee_id = ?2)
+                AND (SELECT COUNT(*) FROM page_grants n WHERE n.artifact_id = invites.target_id AND n.grantee_kind = 'account') < ?4`,
+          )
+          .bind(c.fingerprint, c.account, c.at, c.maxGrants),
+        env.DB
+          .prepare(
+            `INSERT OR IGNORE INTO page_grants (artifact_id, grantee_kind, grantee_id, role, granted_by, created_at)
+             SELECT target_id, 'account', ?2, role, created_by, ?3 FROM invites
+              WHERE fingerprint = ?1 AND kind = 'page' AND used_by = ?2 AND used_at = ?3`,
+          )
+          .bind(c.fingerprint, c.account, c.at),
+        env.DB.prepare("SELECT target_id AS artifactId FROM invites WHERE fingerprint = ?1 AND used_by = ?2 AND used_at = ?3").bind(c.fingerprint, c.account, c.at),
+      ]);
+      if (spent!.meta.changes !== 1 || granted!.meta.changes !== 1) return null;
+      return (found!.results[0] as { artifactId: string } | undefined)?.artifactId ?? null;
+    },
+
+    async revokeInvite(c) {
+      const done = await env.DB.prepare(
+        `UPDATE invites SET revoked_at = ?4
+          WHERE id = ?1 AND kind = 'page' AND target_id = ?2 AND used_at IS NULL AND revoked_at IS NULL
+            AND EXISTS (SELECT 1 FROM artifacts a WHERE a.id = ?2 AND a.owner = ?3)`,
+      )
+        .bind(c.inviteId, c.artifactId, c.owner, c.at)
+        .run();
+      return done.meta.changes === 1;
+    },
+
+    async liveInvites(artifactId, at) {
+      const { results } = await env.DB.prepare(
+        `SELECT id, role, created_at AS createdAt, expires_at AS expiresAt FROM invites
+          WHERE kind = 'page' AND target_id = ?1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?2 ORDER BY created_at, id`,
+      )
+        .bind(artifactId, at)
+        .all<{ id: string; role: string; createdAt: string; expiresAt: string }>();
+      return results.flatMap((r) => {
+        const role = grantRole(r.role);
+        return role === null ? [] : [{ id: r.id, role, createdAt: r.createdAt, expiresAt: r.expiresAt }];
+      });
+    },
+
+    async pageGrants(artifactId) {
+      const { results } = await env.DB.prepare(
+        "SELECT grantee_id AS accountId, role, created_at AS createdAt FROM page_grants WHERE artifact_id = ?1 AND grantee_kind = 'account' ORDER BY created_at, grantee_id",
+      )
+        .bind(artifactId)
+        .all<{ accountId: string; role: string; createdAt: string }>();
+      return results.flatMap((r) => {
+        const role = grantRole(r.role);
+        return role === null ? [] : [{ accountId: r.accountId, role, createdAt: r.createdAt }];
+      });
+    },
+
+    async removeGrant(c) {
+      const done = await env.DB.prepare(
+        `DELETE FROM page_grants WHERE artifact_id = ?1 AND grantee_kind = 'account' AND grantee_id = ?2
+            AND EXISTS (SELECT 1 FROM artifacts a WHERE a.id = ?1 AND a.owner = ?3)`,
+      )
+        .bind(c.artifactId, c.accountId, c.owner)
+        .run();
+      return done.meta.changes === 1;
+    },
+
     async stateOf(artifactId, account) {
       const row = await env.DB.prepare(
         `SELECT a.created_by AS createdBy, a.owner, a.current_version AS currentVersion,
@@ -1062,6 +1186,9 @@ export function artifactStore(env: Env): ArtifactStore {
           ).bind(survivor, absorbed),
           env.DB.prepare(`DELETE FROM page_grants WHERE grantee_kind = 'account' AND grantee_id = ?2 AND ${marked}`).bind(survivor, absorbed),
           env.DB.prepare(`UPDATE page_grants SET granted_by = ?1 WHERE granted_by = ?2 AND ${marked}`).bind(survivor, absorbed),
+          // 12 and 13. (T-0168, R-0020 §5.1) The invites the absorbed account made or used follow it too, so that none names it.
+          env.DB.prepare(`UPDATE invites SET created_by = ?1 WHERE created_by = ?2 AND ${marked}`).bind(survivor, absorbed),
+          env.DB.prepare(`UPDATE invites SET used_by = ?1 WHERE used_by = ?2 AND ${marked}`).bind(survivor, absorbed),
         ]);
       } catch {
         // A constraint (a GitHub number already on another account) rolls the whole batch back.

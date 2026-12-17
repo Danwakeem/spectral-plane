@@ -1,0 +1,158 @@
+// T-0168 (R-0024 I2): inviting a person to a private page, in Chromium against both Workers under local 'npm run dev' (the sign-in stand-in is as in
+// pins-react.test.mjs). The main path only, at one width, in light: the owner makes a view link from Sharing and copies the address off the page that
+// shows it once; a second person opens it from another site (the hop), signs in, comes back to the invite (the resume), chooses a name, accepts, sees the
+// page with its role, comments, and cannot resolve or share; the owner removes them and their next request is the unknown page. The rules are tested in
+// workers/api/test/page-invites.test.ts. Waits are on locators and events only (FDN-027).
+import { createServer } from "node:http";
+import { chromium } from "playwright";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { META } from "../test/workers.mjs";
+import { FOUNDER_KEY, startStack } from "./stack.mjs";
+
+let stack, browser, github, otherSite, otherUrl, owner, guest;
+let who = null;
+const tokens = new Map();
+let codes = 0;
+
+async function standIn() {
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, "http://stand-in");
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    if (request.method === "GET" && url.pathname === "/login/oauth/authorize") {
+      const code = `invite-code-${++codes}`;
+      tokens.set(`gho_${code}`, who);
+      const back = new URL(url.searchParams.get("redirect_uri"));
+      back.searchParams.set("code", code);
+      back.searchParams.set("state", url.searchParams.get("state"));
+      return response.writeHead(302, { Location: back.toString() }).end();
+    }
+    if (request.method === "POST" && url.pathname === "/login/oauth/access_token") {
+      const form = new URLSearchParams(body);
+      const right = form.get("client_secret") === "browser-test-client-secret" && tokens.has(`gho_${form.get("code")}`);
+      response.setHeader("Content-Type", "application/json");
+      return response.end(JSON.stringify(right ? { access_token: `gho_${form.get("code")}`, token_type: "bearer", scope: "" } : { error: "bad_verification_code" }));
+    }
+    if (request.method === "GET" && url.pathname === "/user") {
+      const person = tokens.get(/^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1]);
+      response.setHeader("Content-Type", "application/json");
+      return person ? response.end(JSON.stringify(person)) : response.writeHead(401).end("{}");
+    }
+    response.writeHead(404).end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return server;
+}
+
+const DANA = { id: 74001, login: "dana-owner" };
+const GUS = { id: 74002, login: "gus-guest" };
+let link = "";
+
+beforeAll(async () => {
+  github = await standIn();
+  stack = await startStack({ github: `http://127.0.0.1:${github.address().port}` });
+  // Another site, whose page holds the link a person was sent.
+  otherSite = createServer((request, response) => {
+    response.writeHead(200, { "Content-Type": "text/html" }).end(`<!doctype html><a id="go" href="${link}">the link in a chat</a>`);
+  });
+  await new Promise((resolve) => otherSite.listen(0, "127.0.0.1", resolve));
+  otherUrl = `http://127.0.0.1:${otherSite.address().port}/`;
+  browser = await chromium.launch();
+  owner = await (await browser.newContext({ viewport: { width: 1280, height: 1000 }, colorScheme: "light" })).newPage();
+  guest = await (await browser.newContext({ viewport: { width: 1280, height: 1000 }, colorScheme: "light" })).newPage();
+  owner.setDefaultTimeout(8_000);
+  guest.setDefaultTimeout(8_000);
+}, 180_000);
+
+afterAll(async () => {
+  await browser?.close();
+  github?.close();
+  otherSite?.close();
+  await stack?.stop();
+});
+
+const see = (locator) => locator.first().waitFor({ state: "visible" });
+const count = (locator, n) => expect.poll(() => locator.count(), { timeout: 8_000 }).toBe(n);
+const frameOf = (p) => p.frameLocator('iframe[title="Your page"]');
+const bearer = (key) => ({ Authorization: `Bearer ${key}`, "Content-Type": "application/json" });
+
+async function signIn(p, as) {
+  who = as;
+  await p.goto(`${stack.app}/`);
+  await p.getByRole("link", { name: "Continue with GitHub" }).click();
+  await p.waitForURL(`${stack.app}/pages`);
+}
+
+describe("inviting a person to a private page", () => {
+  it("the owner makes a view link; a second person comes from another site, signs in, is brought back, names themself, accepts, comments, and is removed", async () => {
+    // The owner, with a private page (the default) and a name.
+    await signIn(owner, DANA);
+    const [{ id: accountId }] = await stack.query("SELECT id FROM accounts WHERE github_id = ?", DANA.id);
+    await stack.query("UPDATE accounts SET display_name = 'Dana' WHERE id = ?", accountId);
+    const key = (await (await fetch(`${stack.api}/v1/accounts/${accountId}/keys`, { method: "POST", headers: bearer(FOUNDER_KEY), body: "{}" })).json()).key;
+    const html = `<!doctype html><html><head><meta charset="utf-8">${META}<title>Plan</title></head><body><h1 id="top">Plan</h1><p id="costs">Hosting stays under fifteen dollars a month.</p></body></html>`;
+    const made = await fetch(`${stack.api}/v1/artifacts`, { method: "POST", headers: bearer(key), body: JSON.stringify({ title: "Plan", html }) });
+    expect(made.status).toBe(201);
+    const { artifactId } = await made.json();
+
+    // Sharing: nobody yet; a view link is made by the plain form and shown once.
+    await owner.goto(`${stack.app}/pages/${artifactId}`);
+    await owner.getByRole("link", { name: "Sharing" }).click();
+    const dialog = owner.getByRole("dialog", { name: "Share this page" });
+    await see(dialog.getByText("Nobody else has access yet."));
+    await dialog.getByRole("button", { name: "Make a link" }).click();
+    await owner.waitForURL(`${stack.app}/pages/${artifactId}/invite`);
+    link = (await owner.locator("pre").first().textContent()).trim();
+    expect(link).toMatch(new RegExp(`^${stack.app}/invite/[0-9a-f]{64}$`));
+    // Only the hash is stored.
+    const rows = await stack.query("SELECT fingerprint, role FROM invites WHERE target_id = ?", artifactId);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].role).toBe("view");
+    expect(JSON.stringify(rows)).not.toContain(link.slice(-64));
+
+    // The guest, signed out, follows the link from another site: the hop, then the one sentence; sign-in brings them back to the invite.
+    await guest.goto(otherUrl);
+    await guest.locator("#go").click();
+    await see(guest.getByText("Sign in to see what it is."));
+    who = GUS;
+    await guest.getByRole("link", { name: "Continue with GitHub" }).click();
+    // Back on the invite, which asks for a name first, then offers Accept.
+    await guest.waitForURL(link);
+    await see(guest.getByRole("heading", { name: "Choose the name others will see" }));
+    await guest.getByLabel("Your name").fill("Gus");
+    await guest.getByRole("button", { name: "Continue" }).click();
+    await see(guest.getByRole("heading", { name: "Dana invited you to view the page Plan" }));
+    await guest.getByRole("button", { name: "Accept" }).click();
+
+    // The page, with whose it is and the role; its own content; no controls of an owner.
+    await guest.waitForURL(`${stack.app}/pages/${artifactId}`);
+    await see(guest.getByRole("heading", { name: "Plan", level: 1 }));
+    await see(guest.getByText("Dana’s page"));
+    await see(guest.getByText("Can view and comment", { exact: true }));
+    await see(frameOf(guest).locator("#costs"));
+    await count(guest.getByRole("link", { name: "Sharing" }), 0);
+    await count(guest.getByRole("button", { name: /Make (public|private)/ }), 0);
+
+    // It comments, and cannot resolve.
+    await guest.getByRole("button", { name: "Comment", exact: true }).click();
+    await see(guest.locator("[data-hint]"));
+    await frameOf(guest).locator("#costs").click();
+    await see(guest.locator("[data-compose]"));
+    await guest.locator("#compose-note").fill("Say what each line costs.");
+    await guest.getByRole("button", { name: "Save" }).click();
+    await see(guest.locator('li[data-thread="1"]').getByText("Say what each line costs."));
+    await count(guest.getByRole("button", { name: "Resolve" }), 0);
+    const comments = await stack.query("SELECT label FROM comments WHERE artifact_id = ?", artifactId);
+    expect(comments).toHaveLength(1);
+
+    // The owner sees them, and Remove ends it on their next request.
+    await owner.goto(`${stack.app}/pages/${artifactId}?sharing=1`);
+    const people = owner.getByRole("dialog", { name: "Share this page" }).locator("[data-person]");
+    await see(people.getByText("Gus"));
+    await people.getByRole("button", { name: "Remove" }).click();
+    await count(owner.getByRole("dialog").locator("[data-person]"), 0);
+    expect((await guest.request.get(`${stack.app}/_api/pages/${artifactId}`)).status()).toBe(404);
+    await guest.reload();
+    await count(guest.getByRole("heading", { name: "Plan", level: 1 }), 0);
+  });
+});

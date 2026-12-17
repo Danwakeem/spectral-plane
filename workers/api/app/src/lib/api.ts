@@ -28,6 +28,16 @@ export interface PageData {
   visibility: "public" | "restricted";
   /** Whether anyone with the link can change what a public page saves (its state). Off unless the owner turned it on; never on for a private page. */
   visitorsCanChange: boolean;
+  /** What the person may do on this page (R-0020 §5.3): only the one-page read says; a listed page is always the person's own (manage). */
+  role?: "manage" | "edit" | "view";
+  /** Whose page it is, as that person chose to be called (null: no name chosen). Never an account id. Only the one-page read says. */
+  ownerName?: string | null;
+}
+/** Who can open a page and its live invites, for the person who owns it (T-0168). Names are people's own text: draw them as text. Never a secret. */
+export interface AccessData {
+  people: { handle: string; name: string | null; role: "view" | "edit"; since: string }[];
+  invites: { inviteId: string; role: "view" | "edit"; createdAt: string; expiresAt: string }[];
+  max: { invites: number; people: number };
 }
 /** One template of the Browse screen (T-0152). The words are ours, from the repository, and are drawn as text. */
 export interface TemplateData {
@@ -175,6 +185,12 @@ export async function getPage(artifactId: string): Promise<PageData | null> {
   return (await response.json()) as PageData;
 }
 
+/** Who has access to a page, or null: the person does not own it (a grantee and a stranger get the same answer). */
+export async function getAccess(artifactId: string): Promise<AccessData | null> {
+  const response = await fetch(`/_api/pages/${artifactId}/access`, { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+  if (response.status === 401) return await signedOut();
+  return response.ok ? ((await response.json()) as AccessData) : null;
+}
 export const getTemplates = async () => (await get<{ templates: TemplateData[] }>("/_api/templates")).templates;
 export const getFolders = async () => (await get<{ folders: FolderData[] }>("/_api/folders")).folders;
 export const getComments = (artifactId: string) => get<CommentsData>(`/_api/pages/${artifactId}/comments`);
@@ -251,6 +267,11 @@ export const addComment = async (csrf: string, artifactId: string, fields: { tex
   return !done.ok && done.code === "too_large" ? { ...done, message: NOTE_TOO_LONG } : done;
 };
 export const setCommentResolved = (csrf: string, artifactId: string, threadId: string, resolved: boolean) => post("/_api/pages/comments/resolve", { csrf, artifactId, threadId, resolved });
+
+/** Ends one live invite: its link is then the one page that cannot be used. (Making an invite is a plain form post to /pages/<id>/invite: its link is shown once.) */
+export const revokeInvite = (csrf: string, artifactId: string, inviteId: string) => post("/_api/pages/access/revoke-invite", { csrf, artifactId, inviteId });
+/** Removes one person's access; `person` is the `handle` of the access list. Their next request is the unknown page. */
+export const removePerson = (csrf: string, artifactId: string, person: string) => post("/_api/pages/access/remove", { csrf, artifactId, person });
 
 /** Makes the page public (served at its link) or restricted (only in the app). Only the person's own session can: no key can. */
 /** Only the setting "visitors can change data", for a public page: no `visibility` is sent, so a page made private elsewhere stays private and the answer is `conflict` (T-0148). */

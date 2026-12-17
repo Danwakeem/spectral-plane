@@ -19,6 +19,7 @@ import {
   listMyAgents,
   listMyComments,
   listMyKeys,
+  listPageAccess,
   listMyPages,
   pinMyPage,
   unpinMyPage,
@@ -31,11 +32,13 @@ import {
   readMyNewPages,
   readMyPage,
   readPagePicture,
+  removePageGrant,
   removePicture,
   removeWay,
   renameMyFolder,
   revokeMyAgent,
   revokeMyKey,
+  revokePageInvite,
   setDisplayName,
   setMyCommentResolved,
   setMyNewPages,
@@ -234,6 +237,8 @@ const KNOWN = new Set([
   "POST /_api/pages/state",
   "POST /_api/pages/visibility",
   "POST /_api/pages/pin",
+  "POST /_api/pages/access/revoke-invite",
+  "POST /_api/pages/access/remove",
   "GET /_api/templates",
   "POST /_api/templates/copy",
   "GET /_api/folders",
@@ -284,7 +289,7 @@ async function pictureRoute(request: Request, env: Env, artifactId: string, sess
 }
 
 /** The reads of the commenting view (R-0019 §5): one page of the person's own, by its id, and its preview and comments. The page itself (`readMyPage`) is what the view's loader reads (R-0020 §3.1). */
-const PAGE_READ = /^GET \/_api\/pages\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/(preview|comments|state))?$/;
+const PAGE_READ = /^GET \/_api\/pages\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/(preview|comments|state|access))?$/;
 
 /** The frame address of a page (R-0019 §4.2, T-0119). */
 const FRAME_ROUTE = /^\/_frame\/pages\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
@@ -344,6 +349,11 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
       const found = await previewMyPage(input, context);
       return found.ok ? jsonAnswer({ artifactId: found.value.artifactId, title: found.value.title, version: found.value.version, html: found.value.html }) : errorAnswer(found.error);
     }
+    // Who has access and the live invites (T-0168): the owner's session only. Anyone else, a grantee included, gets the unknown-page answer, as a stranger does.
+    if (read[2] === "access") {
+      const found = await listPageAccess(input, context);
+      return found.ok ? jsonAnswer(found.value) : errorAnswer(found.error);
+    }
     if (read[2] === "state") {
       const found = await readMyPageState(input, context);
       return found.ok ? jsonAnswer(found.value) : stateError(found.error);
@@ -392,6 +402,15 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
     case "POST /_api/pages/visibility": {
       const done = await setMyPageVisibility({ token, csrf, artifactId: body.artifactId, visibility: body.visibility, visitorsCanChange: body.visitorsCanChange }, context);
       return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
+    }
+    // Sharing (T-0168): the person's own session and form token, never a key. Making an invite is not here: its secret is shown once by a plain form post (app.ts).
+    case "POST /_api/pages/access/revoke-invite": {
+      const done = await revokePageInvite({ token, csrf, artifactId: body.artifactId, inviteId: body.inviteId }, context);
+      return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error);
+    }
+    case "POST /_api/pages/access/remove": {
+      const done = await removePageGrant({ token, csrf, artifactId: body.artifactId, person: body.person }, context);
+      return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error);
     }
     // Browse (T-0152): the curated list, the same for everyone, and a copy of one template. The copy is the person's own session and form token, never a key, and nothing in the body
     // can name an owner: the capability makes the page for the session's account. The answers carry the core's own words.

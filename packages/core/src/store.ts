@@ -85,6 +85,24 @@ export interface PreviewState {
 /** What a row of `page_grants` gives its grantee (R-0020 §5.1). */
 export type PageGrantRole = "view" | "edit";
 
+/** What the store knows about an invite and its page, read in one statement (T-0168). */
+export interface InviteFacts {
+  artifactId: string;
+  role: PageGrantRole;
+  /** The inviter's account id. */
+  createdBy: string;
+  /** Neither used, revoked nor expired at the time asked. */
+  live: boolean;
+  /** The maker still owns the page, the page is shown (live link, owner not suspended) and `e2e` did not make it: the invite may be used. */
+  pageUsable: boolean;
+  /** The asking account already holds a grant on the page. */
+  hasGrant: boolean;
+  /** The page's title (untrusted text). */
+  title: string;
+  /** The maker's display name, or null. */
+  makerName: string | null;
+}
+
 export interface ArtifactState {
   createdBy: string;
   /** The account that owns the page; null for a house page. */
@@ -419,6 +437,28 @@ export interface ArtifactStore {
   deleteFolder(owner: string, id: string): Promise<"deleted" | "missing" | "exists">;
   /** The facts the rule needs about a page. With `account`, the caller's own grant on it, read in the same query. */
   stateOf(artifactId: string, account?: string | null): Promise<ArtifactState | null>;
+  /**
+   * Makes a page invite (T-0168, R-0020 §10), in one statement that counts what it limits, so that two requests at once cannot both pass:
+   * only if `owner` owns the live page, the page has fewer than `maxLive` live invites and `maxGrants` grants, and `owner` made fewer than
+   * `maxPerDay` since `dayStart`. `fingerprint` is the SHA-256 of the secret, which is never given here. "none": the page is not `owner`'s or not live.
+   */
+  makeInvite(invite: { id: string; fingerprint: string; artifactId: string; role: PageGrantRole; owner: string; at: string; expiresAt: string; dayStart: string; maxLive: number; maxGrants: number; maxPerDay: number }): Promise<"made" | "none" | "page_full" | "grants_full" | "day_full">;
+  /** The invite behind a secret's fingerprint as the invite page needs it, or null if none. The facts, not the verdict: the core decides. */
+  inviteOf(fingerprint: string, account: string, at: string): Promise<InviteFacts | null>;
+  /**
+   * Accepts the invite in one batch (R-0020 §10, review S9): its first statement spends the invite only if it is unused, not revoked, not expired, its
+   * maker still owns the page, the page is shown, the person is not its maker, has no grant on it and the page has fewer than `maxGrants`; the second
+   * writes the grant only if that statement spent it. Returns the page's id if this call spent it, else null (nothing was changed).
+   */
+  acceptInvite(accept: { fingerprint: string; account: string; at: string; maxGrants: number }): Promise<string | null>;
+  /** Revokes one live invite of a page `owner` owns. False if there is no such live invite. */
+  revokeInvite(revoke: { artifactId: string; inviteId: string; owner: string; at: string }): Promise<boolean>;
+  /** The live invites of a page: id, role, when made and when they end. Never a secret or its fingerprint. */
+  liveInvites(artifactId: string, at: string): Promise<{ id: string; role: PageGrantRole; createdAt: string; expiresAt: string }[]>;
+  /** The account grants of a page, oldest first. */
+  pageGrants(artifactId: string): Promise<{ accountId: string; role: PageGrantRole; createdAt: string }[]>;
+  /** Deletes one account's grant on a page `owner` owns. False if there was none. */
+  removeGrant(remove: { artifactId: string; accountId: string; owner: string }): Promise<boolean>;
   /** One read of what a preview needs; null if there is no such page, or it has no link or version. */
   previewOf(artifactId: string, account?: string | null): Promise<PreviewState | null>;
   /** The bytes of a stored file by its key; null if it was erased. */

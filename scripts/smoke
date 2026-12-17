@@ -1830,6 +1830,61 @@ want "app react: a key is no pin session" 403
 json_headers_are "app react: a key is no pin session"
 echo "smoke: ok: app react: the pin route refuses a person with no session, a stranger's Origin and a key, in fixed JSON"
 
+# Invites (T-0168, R-0020 §10): two boundaries. (1) Signed out, every address of the invite's shape is the one sentence: the same bytes whatever the link, nothing
+# about it, no cookie but the one that keeps the address for after sign-in. (2) The form that makes a link, the answer to one and the access routes need a
+# session: with none, from another origin, or with a key they are refused, in the app's own words. (Nothing is made: the smoke has no session. What a real invite
+# does is proved by workers/api/test/page-invites.test.ts.)
+invite_a=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+invite_b=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+signed_out_invite() { # LABEL SECRET
+  app_request "$1" "/invite/$2"
+  want "$1" 200
+  app_headers_are "$1"
+  { grep -q 'Sign in to see what it is' "$tmp/body" && ! grep -qiE 'be used|expired|revoked|invited you to (view|edit|join)' "$tmp/body"; } || die "$1: not the one signed-out sentence"
+  ! set_cookie_lines | grep -viE '^set-cookie:[[:space:]]*__Host-authorize=' | grep -q . || die "$1: sets a cookie other than the one that keeps the address"
+}
+signed_out_invite "app invite: a link with no session" "$invite_a"
+cp "$tmp/body" "$tmp/invite-first"
+signed_out_invite "app invite: another link with no session" "$invite_b"
+cmp -s "$tmp/body" "$tmp/invite-first" || die "app invite: another link with no session: answers differently from the first"
+echo "smoke: ok: app invite: a link with no session: one sentence, the same bytes for every link, header set, only the address-keeping cookie"
+refused_page() { # LABEL: the app's refusal page, no cookie
+  want "$1" 403
+  app_headers_are "$1"
+  grep -q 'Refused' "$tmp/body" || die "$1: not refused"
+  [ -z "$(set_cookie_lines)" ] || die "$1: sets a cookie"
+}
+app_request "app invite: making one without a session" "/pages/$restricted_id/invite" -X POST -H "Origin: $app_origin" -H 'Content-Type: application/x-www-form-urlencoded' --data 'role=view'
+refused_page "app invite: making one without a session"
+app_request "app invite: making one from elsewhere" "/pages/$restricted_id/invite" -X POST -H 'Origin: https://elsewhere.invalid' -H 'Content-Type: application/x-www-form-urlencoded' --data 'role=view'
+refused_page "app invite: making one from elsewhere"
+app_request "app invite: a key makes none" "/pages/$restricted_id/invite" -X POST -H "Origin: $app_origin" -H 'Content-Type: application/x-www-form-urlencoded' -H 'Authorization: Bearer x:y:z' --data 'role=view'
+refused_page "app invite: a key makes none"
+app_request "app invite: answering one without a session" "/invite/$invite_a" -X POST -H "Origin: $app_origin" -H 'Content-Type: application/x-www-form-urlencoded' --data 'decision=accept'
+refused_page "app invite: answering one without a session"
+app_request "app invite: answering one from elsewhere" "/invite/$invite_a" -X POST -H 'Origin: https://elsewhere.invalid' -H 'Content-Type: application/x-www-form-urlencoded' --data 'decision=accept'
+refused_page "app invite: answering one from elsewhere"
+echo "smoke: ok: app invite: making and answering one refuse a person with no session, a stranger's Origin and a key, in the app's words, no cookie"
+app_request "app invite: the access list without a session" "/_api/pages/$restricted_id/access"
+want "app invite: the access list without a session" 401
+json_headers_are "app invite: the access list without a session"
+check "app invite: the access list without a session: one fixed error and nothing else" '. == {"error": {"code": "unauthorized"}}'
+app_request "app invite: a key is no access session" "/_api/pages/$restricted_id/access" -H 'Authorization: Bearer x:y:z'
+want "app invite: a key is no access session" 403
+json_headers_are "app invite: a key is no access session"
+for path in /_api/pages/access/revoke-invite /_api/pages/access/remove; do
+  app_request "app invite: $path without a session" "$path" -X POST -H "Origin: $app_origin" -H 'Content-Type: application/json' --data '{}'
+  want "app invite: $path without a session" 401
+  json_headers_are "app invite: $path without a session"
+  app_request "app invite: $path from elsewhere" "$path" -X POST -H 'Origin: https://elsewhere.invalid' -H 'Content-Type: application/json' --data '{}'
+  want "app invite: $path from elsewhere" 403
+  json_headers_are "app invite: $path from elsewhere"
+  app_request "app invite: $path with a key" "$path" -X POST -H "Origin: $app_origin" -H 'Content-Type: application/json' -H 'Authorization: Bearer x:y:z' --data '{}'
+  want "app invite: $path with a key" 403
+  json_headers_are "app invite: $path with a key"
+done
+echo "smoke: ok: app invite: the access routes refuse a person with no session, a stranger's Origin and a key, in fixed JSON"
+
 # The built files: the one the shell loads is read from the build's manifest, as the Worker reads it.
 manifest=${SMOKE_LOCAL_APP_MANIFEST:-$(dirname "$0")/../workers/api/app-dist/.vite/manifest.json}
 entry_file=$(jq -er '.["index.html"].file' "$manifest" 2>/dev/null) || die "app react: no build manifest at $manifest (the app is built before the smoke)"

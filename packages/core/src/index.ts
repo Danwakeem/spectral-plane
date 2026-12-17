@@ -2,6 +2,18 @@
 // No transport types here; HTTP and MCP are adapters.
 export { authenticate, same, type AgentPrincipal, type KeyPath, type TokenLookup } from "./auth";
 export {
+  acceptInvite,
+  declineInvite,
+  INVITE_SECONDS,
+  INVITE_SECRET,
+  listPageAccess,
+  makePageInvite,
+  MAX_GRANTS_PER_PAGE,
+  MAX_INVITES_PER_DAY,
+  MAX_LIVE_INVITES_PER_PAGE,
+  readInvite,
+  removePageGrant,
+  revokePageInvite,
   addComment,
   addImage,
   addPreviewImage,

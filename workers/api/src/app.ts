@@ -7,8 +7,14 @@
 // access token, the session or the client secret.
 import { AuthorizationError, CimdFetchError, type AuthRequest, type ConsentDescription } from "@cloudflare/workers-oauth-provider";
 import {
+  acceptInvite,
   AGENT_NAME_MAX,
+  declineInvite,
+  INVITE_SECRET,
   makeMyKey,
+  makePageInvite,
+  readInvite,
+  setDisplayName,
   mayAllowAgent,
   readFormSession,
   PROVIDER_LABELS,
@@ -55,6 +61,9 @@ const MAX_AUTHORIZE_QUERY = 1500;
 /** Added to /authorize by the page that carries the session cookie across a cross-site hop; never given to the library. */
 export const HOP = "_hop";
 const MAX_FORM_BYTES = 2048;
+
+/** An invite's address: `/invite/` and the one secret shape (R-0020 §10). The hop, the pages and the resume all use this one pattern. */
+export const INVITE_ADDRESS = new RegExp(`^/invite/${INVITE_SECRET.source.slice(1, -1)}$`);
 
 /** The paths that belong to /v1, /mcp and /healthz on every host, whatever the host. */
 export const isApiPath = (pathname: string) => pathname === "/healthz" || pathname === "/mcp" || pathname.startsWith("/v1/") || pathname === "/v1";
@@ -252,6 +261,144 @@ async function makeKey(request: Request, env: Env): Promise<Response> {
   return shownKey(String(form.get("name")), made.value.key, session.value, env);
 }
 
+// --- Inviting a person to a page (T-0168, R-0020 §10, R-0024 I2) ----------------------------------------------------------------
+// The secret of a link is in the answer of the form post that makes it and in the address the invited person opens, and nowhere else: not a redirect (but the
+// resume to the address itself), not a log line, not a cookie other than the resume's. Every page here is `no-store`. The pages that carry the secret in their
+// address or their form send the origin and no path as the referrer (`INVITE_POSTS`), so a request they make never carries the secret in a `Referer`.
+
+/** The referrer policy of a page whose address or form holds a secret: the exact origin to this site (a form post must send its `Origin`), no path, nothing to others. */
+const INVITE_POSTS = `<meta name="referrer" content="strict-origin">`;
+
+const GONE_WORDS = "This invite link can't be used. Ask the person who sent it for a new one.";
+/** The one page for a link that cannot be used, whatever the reason: the same bytes every time. */
+const unusablePage = () => html("This invite link can't be used", `<h1>This invite link can't be used</h1>\n<p>${esc(GONE_WORDS)}</p>\n<p><a class="button outline" href="/pages">Go to your pages</a></p>`, 200, [], INVITE_POSTS);
+
+/** The answer to the invite form: the link, once, built on the app's own origin. The only place the secret is ever written out. */
+function shownInvite(secret: string, role: "view" | "edit", artifactId: string, session: Session, env: Env): Response {
+  const link = `${new URL(env.APP_ORIGIN!).origin}/invite/${secret}`;
+  const what = role === "edit" ? "view and change" : "view";
+  return html(
+    "Your invite link",
+    `${top(session)}
+<h1>Your invite link</h1>
+${alert("ok", `This link lets one person ${what} the page. Copy it now: it is shown this once and cannot be shown again. Do not reload this page.`)}
+<pre>${esc(link)}</pre>
+<p class="note">It works once, for 7 days. Send it only to the person you mean: whoever opens it first, signed in, can accept it. You can revoke it from Sharing on the page.</p>
+<p><a class="button outline" href="/pages/${esc(artifactId)}">Back to the page</a></p>`,
+    200,
+    [],
+    SAME_ORIGIN_POSTS,
+    "medium",
+  );
+}
+
+async function makeInvite(request: Request, env: Env, artifactId: string): Promise<Response> {
+  const form = await formOf(request, env);
+  const token = cookieOf(request, SESSION);
+  if (form === null || token === null) return refusedPage();
+  const context = personContext(env);
+  const session = await readSession({ token }, context);
+  const made = await makePageInvite({ token, csrf: form.get("csrf"), artifactId, role: form.get("role") }, context);
+  if (!made.ok) {
+    if (made.error.code === "unauthorized") return refusedPage();
+    // The core's own words (fixed text, never the request's), in the app's error page.
+    const said = made.error.code === "not_found" ? "That page can't be shared." : made.error.message;
+    return html("Not shared", `<h1>No invite was made</h1>\n${alert("error", esc(said))}\n<p><a class="button outline" href="/pages">Back to your pages</a></p>`, made.error.code === "not_found" ? 404 : 409);
+  }
+  if (!session.ok) return refusedPage();
+  return shownInvite(made.value.secret, made.value.role, made.value.artifactId, session.value, env);
+}
+
+/** The page of an invite for a signed-in person, from `readInvite`. `note` is one of our own sentences (an error of the name step). */
+function offerPage(view: Awaited<ReturnType<typeof readInvite>>, secret: string, session: Session, note = ""): Response {
+  if (!view.ok) return unusablePage();
+  const v = view.value;
+  const who = `<p class="note">Signed in as <strong>${esc(session.displayName ?? session.name)}</strong>.</p>`;
+  if (v.kind === "unusable") return unusablePage();
+  if (v.kind === "own") {
+    return html("Your own invite link", `<h1>This is your own invite link</h1>\n<p>You made it, so there is nothing to accept. Nothing was used: send the link to the person you mean.</p>\n<p><a class="button outline" href="/pages/${esc(v.artifactId)}">Open the page</a></p>`, 200, [], INVITE_POSTS);
+  }
+  if (v.kind === "already") {
+    return html("You already have access", `<h1>You already have access</h1>\n<p>This link would give you no more than you have. Nothing was used.</p>\n<p><a class="button outline" href="/pages/${esc(v.artifactId)}">Open the page</a></p>`, 200, [], INVITE_POSTS);
+  }
+  const inviter = v.inviterName === null ? "Someone" : esc(v.inviterName);
+  const title = v.title === "" ? "Untitled" : esc(cut(v.title, 200));
+  const what = v.role === "edit" ? "view and change" : "view";
+  const csrf = `<input type="hidden" name="csrf" value="${esc(session.csrf)}">`;
+  if (v.needsName) {
+    return html(
+      "Choose your name",
+      `<h1>Choose the name others will see</h1>\n<p>${inviter} invited you to ${what} a page. People with access to a page see each other's names, so choose yours first.</p>\n${note}<form method="post" action="/invite/${esc(secret)}" class="list">${csrf}<input type="hidden" name="decision" value="name">
+<label>Your name <input type="text" name="name" maxlength="200" required autocomplete="nickname"></label>
+<button type="submit">Continue</button></form>\n${who}`,
+      200,
+      [],
+      INVITE_POSTS,
+    );
+  }
+  return html(
+    "You are invited",
+    `<h1>${inviter} invited you to ${what} the page ${title}</h1>\n${note}<form method="post" action="/invite/${esc(secret)}" class="list">${csrf}
+<button type="submit" name="decision" value="accept">Accept</button>
+<button type="submit" name="decision" value="decline" class="outline">No thanks</button></form>\n${who}`,
+    200,
+    [],
+    INVITE_POSTS,
+  );
+}
+
+/**
+ * `GET /invite/<secret>` (the secret is already known to be 64 hex). Signed out, every such address is one page with one sentence: it names no title,
+ * person or role, does not touch the store, and keeps the address for after sign-in. Signed in, `readInvite` decides among the pages above. A GET changes nothing.
+ */
+async function invitePage(request: Request, env: Env, secret: string): Promise<Response> {
+  const token = cookieOf(request, SESSION);
+  const context = personContext(env);
+  const session = token === null ? null : await readSession({ token }, context);
+  if (token === null || session === null || !session.ok) {
+    return html(
+      "Sign in to continue",
+      `<h1>Sign in to continue</h1>\n<p>Someone invited you to something on Speck. Sign in to see what it is.</p>\n${await signInButtons(env)}`,
+      200,
+      [authorizeCookie(`invite=${secret}`)],
+    );
+  }
+  return offerPage(await readInvite({ token, secret }, context), secret, session.value);
+}
+
+/** `POST /invite/<secret>`: Accept, No thanks, or the name that comes first. A form post of this app with the form token; never silent, never a link. */
+async function inviteAnswer(request: Request, env: Env, secret: string): Promise<Response> {
+  const form = await formOf(request, env);
+  const token = cookieOf(request, SESSION);
+  if (form === null || token === null) return refusedPage();
+  const context = personContext(env);
+  const csrf = form.get("csrf");
+  const decision = form.get("decision");
+  const session = await readFormSession({ token, csrf }, context);
+  if (!session.ok) return refusedPage();
+  if (decision === "accept") {
+    const done = await acceptInvite({ token, csrf, secret }, context);
+    if (!done.ok) return done.error.code === "not_found" ? unusablePage() : refusedPage();
+    const to = `/pages/${done.value.artifactId}`;
+    if (done.value.outcome === "accepted") return redirect(to);
+    return offerPage(await readInvite({ token, secret }, context), secret, session.value);
+  }
+  if (decision === "decline") {
+    const done = await declineInvite({ token, csrf, secret }, context);
+    if (!done.ok) return done.error.code === "not_found" ? unusablePage() : refusedPage();
+    return html("No thanks", `<h1>Nothing was changed</h1>\n<p>You did not accept, and no access was given.</p>\n<p><a class="button outline" href="/pages">Go to your pages</a></p>`, 200, [], INVITE_POSTS);
+  }
+  if (decision === "name") {
+    const named = await setDisplayName({ token, csrf, name: form.get("name") }, context);
+    if (!named.ok && named.error.code === "unauthorized") return refusedPage();
+    // The core's own words for a name it refuses; the page is the same offer, drawn again with the new name (or the note) and no redirect: the secret stays out of any Location.
+    const fresh = await readFormSession({ token, csrf }, context);
+    const note = named.ok ? "" : `${alert("error", esc(named.error.message))}\n`;
+    return offerPage(await readInvite({ token, secret }, context), secret, fresh.ok ? fresh.value : session.value, note);
+  }
+  return refusedPage();
+}
+
 export const notSetUp = () => html("Sign-in is not set up", "<h1>Sign-in is not set up</h1>\n<p>Sign-in is not set up on this service yet.</p>", 503);
 export const notFound = () => html("Not found", "<h1>Not found</h1>\n<p>There is nothing at this address.</p>", 404);
 
@@ -394,7 +541,10 @@ const resumeTarget = (request: Request): string | null => {
   const query = resumeQuery(request);
   if (query === null) return null;
   const page = /^page=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(query)?.[1];
-  return page === undefined ? `/authorize?${query}` : `/pages/${page}`;
+  if (page !== undefined) return `/pages/${page}`;
+  // T-0168 (R-0020 S12): an invite's own address, exactly `invite=<64 hex>`. The pattern is INVITE_SECRET's: nothing else is ever a target.
+  const invite = /^invite=([0-9a-f]{64})$/.exec(query)?.[1];
+  return invite === undefined ? `/authorize?${query}` : `/invite/${invite}`;
 };
 
 const cut = (value: string, max: number) => (value.length > max ? `${value.slice(0, max)}...` : value);
@@ -457,7 +607,7 @@ export function hopPage(url: URL, mark = true): Response {
  * That second navigation is begun by our own document, so it is `same-origin` and the browser sends the cookie; if there is still none it is
  * answered exactly as before. These addresses answer differently with and without a session, and a GET of each changes nothing.
  */
-export const HOP_ADDRESSES: RegExp[] = [/^\/$/, /^\/(?:pages|access|account|keys)$/, COMMENT_VIEW, /^\/next(?:\/.*)?$/];
+export const HOP_ADDRESSES: RegExp[] = [/^\/$/, /^\/(?:pages|access|account|keys)$/, COMMENT_VIEW, /^\/next(?:\/.*)?$/, INVITE_ADDRESS];
 /**
  * Which `Sec-Fetch-Site` values start a hop. `cross-site`: a chat, a mail or another site's page, where the cookie is surely held back. `same-site`:
  * a page on a sibling host such as speck.page; browsers already send the cookie there, so it is a harmless extra step that does not rely on each
@@ -647,6 +797,12 @@ async function answer(request: Request, env: Env): Promise<Response> {
     const picture = /^GET \/account\/picture\/([0-9a-z]{1,64})$/.exec(route);
     if (picture) return await pictureRequest(request, env, picture[1]!);
     if (route === "POST /keys") return await makeKey(request, env);
+    const inviting = /^POST \/pages\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/invite$/.exec(route);
+    if (inviting) return await makeInvite(request, env, inviting[1]!);
+    if (INVITE_ADDRESS.test(pathname)) {
+      if (request.method === "GET") return await invitePage(request, env, pathname.slice("/invite/".length));
+      if (request.method === "POST") return await inviteAnswer(request, env, pathname.slice("/invite/".length));
+    }
     if (route === "POST /auth/sign-out") return await signOutRequest(request, env);
     if (route === "POST /auth/join") return await joinAnswer(request, env);
     // R-0011: the Allow page.
