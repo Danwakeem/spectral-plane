@@ -244,6 +244,14 @@ function ActionsMenu({ page, action, busy, onMove, onSwitch, onVisitors, onPin }
             {switchLabel(page)}
           </DropdownMenuItem>
         )}
+        {page.state === "published" && (
+          <DropdownMenuItem asChild>
+            <Link to={`/pages/${page.id}?sharing=1`}>
+              <UsersIcon />
+              Sharing…
+            </Link>
+          </DropdownMenuItem>
+        )}
         {page.state === "published" && page.visibility === "public" && (
           <DropdownMenuItem disabled={busy} onSelect={() => onVisitors(page)}>
             <UsersIcon />
