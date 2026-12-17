@@ -78,7 +78,12 @@ export interface PreviewState {
   shown: boolean;
   /** Where the version's bytes are: for `readFile`. */
   fileKey: string;
+  /** The caller's own grant on the page (R-0024 I1): "view" or "edit", or null (none, or no account was asked for). */
+  grant: PageGrantRole | null;
 }
+
+/** What a row of `page_grants` gives its grantee (R-0020 §5.1). */
+export type PageGrantRole = "view" | "edit";
 
 export interface ArtifactState {
   createdBy: string;
@@ -89,6 +94,10 @@ export interface ArtifactState {
   live: boolean;
   /** Whether a take-down by the `founder` key is still in force on the page. */
   takenDownByFounder: boolean;
+  /** Whether the page's owner is a suspended account. A page with no owner is never suspended. */
+  ownerSuspended: boolean;
+  /** The caller's own grant on the page (R-0024 I1), or null (none, or no account was asked for). */
+  grant: PageGrantRole | null;
 }
 
 /** One take-down of a page (R-0005 §6.2). Its id is the receipt for putting the page back. */
@@ -309,8 +318,12 @@ export interface ScreenshotTarget {
   version: number;
   /** The id of its link, if one was kept (pages published since T-0064); the public address is built on it. */
   linkId: string | null;
-  /** A link that is not revoked, and an owner who is not suspended: the page is shown at its public address. */
+  /** A link that is not revoked, an owner who is not suspended and a public page: the page is shown at its public address. */
   live: boolean;
+  /** A link that is not revoked and an owner who is not suspended, whatever the page's visibility (R-0020 §5.3 rule 5). */
+  shown: boolean;
+  /** The caller's own grant on the page (R-0024 I1), or null (none, or no account was asked for). */
+  grant: PageGrantRole | null;
   /** Where the current version's html is. */
   fileKey: string;
   /** Where its screenshot is, if it has one. */
@@ -349,8 +362,15 @@ export interface ArtifactStore {
   create(artifact: NewArtifact, guard?: WriteGuard): Promise<LimitName | null>;
   /** The first limit the write would pass, or null. Read only: it spares a file that would be refused. */
   breach(guard: WriteGuard): Promise<LimitName | null>;
-  /** The artifact with at most `versionLimit` versions. */
-  find(artifactId: string, versionLimit: number): Promise<(ArtifactRecord & { owner: string | null }) | null>;
+  /**
+   * The artifact with at most `versionLimit` versions. With `account`, also the caller's own grant on it, read in the same
+   * statements, and whether its link is live and its owner is not suspended (`shown`).
+   */
+  find(
+    artifactId: string,
+    versionLimit: number,
+    account?: string | null,
+  ): Promise<(ArtifactRecord & { owner: string | null; ownerSuspended: boolean; grant: PageGrantRole | null }) | null>;
   /** The id of the artifact a link was made for, revoked links included. */
   findByLink(linkHash: string): Promise<string | null>;
   /**
@@ -371,8 +391,9 @@ export interface ArtifactStore {
   /**
    * The pages of one signed-in person, newest first: those owned by account `owner` and, if `house`, also those with no
    * owner that `e2e` did not make; after `before`, at most `limit`. Only those whose title holds every one of `words`, as in `list`.
+   * `granted` (only with `only`): the page named by `only` is also read when `owner` holds a grant on it. The caller has decided the role.
    */
-  listMine(query: { owner: string; house: boolean; words: string[]; before: ListCursor | null; limit: number; only?: string }): Promise<MyListedPage[]>;
+  listMine(query: { owner: string; house: boolean; words: string[]; before: ListCursor | null; limit: number; only?: string; granted?: boolean }): Promise<MyListedPage[]>;
   /** Every folder of the account, with how many pages sit directly in each. */
   listFolders(owner: string): Promise<FolderRow[]>;
   /**
@@ -396,9 +417,10 @@ export interface ArtifactStore {
    * "exists": a folder in it has the name of one in the parent, nothing was changed. "missing": none of that id is the account's.
    */
   deleteFolder(owner: string, id: string): Promise<"deleted" | "missing" | "exists">;
-  stateOf(artifactId: string): Promise<ArtifactState | null>;
+  /** The facts the rule needs about a page. With `account`, the caller's own grant on it, read in the same query. */
+  stateOf(artifactId: string, account?: string | null): Promise<ArtifactState | null>;
   /** One read of what a preview needs; null if there is no such page, or it has no link or version. */
-  previewOf(artifactId: string): Promise<PreviewState | null>;
+  previewOf(artifactId: string, account?: string | null): Promise<PreviewState | null>;
   /** The bytes of a stored file by its key; null if it was erased. */
   readFile(key: string): Promise<Uint8Array | null>;
   versionOf(artifactId: string, version: number): Promise<StoredVersion | null>;
@@ -453,7 +475,7 @@ export interface ArtifactStore {
   /** The image's bytes and type, only while its artifact has a link that is not revoked. */
   readImage(idHash: string): Promise<{ contentType: string; bytes: Uint8Array } | null>;
   /** The screenshot facts of a page's current version, or null for no such page. */
-  screenshotTargetOf(artifactId: string): Promise<ScreenshotTarget | null>;
+  screenshotTargetOf(artifactId: string, account?: string | null): Promise<ScreenshotTarget | null>;
   /**
    * Pages whose current version still lacks a screenshot or a look at its own picture, newest first, at most
    * `limit`: only pages with a link kept and not made by `e2e`, and none whose version was already tried

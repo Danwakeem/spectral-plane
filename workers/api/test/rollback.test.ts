@@ -90,6 +90,7 @@ describe("migration 0002", () => {
       "0021_visibility.sql",
       "0022_page_pins.sql",
       "0023_visitor_edits.sql",
+      "0024_page_grants.sql",
     ]);
     // `title` (0002), the two nullable columns of 0018 (T-0110) and `preview_slot` of 0019 (T-0112): every later column is nullable and has no default.
     expect(after).toEqual([

@@ -12,7 +12,7 @@ import { anchorOf, MAX_ANCHOR_BYTES, MAX_COMMENT_BYTES, MAX_COMMENT_CHARS, noteO
 import { checkProfilePicture, MAX_PROFILE_PICTURE_BYTES, pictureHostAllowed, sizedPictureAddress, type PictureProvider } from "./profile-picture";
 import { stripJpegMetadata } from "./jpeg";
 import { stripPngMetadata } from "./png";
-import type { ArtifactRecord, ArtifactStore, CommentGuard, CommentOutcome, FolderRow, ImageFetcher, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, MyListedPage, StoredComment, StoredPicture, StoredWay, WriteGuard } from "./store";
+import type { ArtifactRecord, ArtifactState, ArtifactStore, CommentGuard, CommentOutcome, FolderRow, ImageFetcher, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, MyListedPage, PageGrantRole, StoredComment, StoredPicture, StoredWay, WriteGuard } from "./store";
 
 export const MAX_HTML_BYTES = 1_048_576;
 export const MAX_TITLE_CODE_POINTS = 200;
@@ -110,6 +110,8 @@ export interface Published {
 export type ArtifactMeta = ArtifactRecord & {
   /** The page's address in the app: an id, not a secret. It opens only for people with access. Absent when the service has no app. */
   appUrl?: string;
+  /** What the caller may do on the page (R-0020 §5.3). Only for a person's own key, connection or session: absent for the `founder` key and for house keys. A "view" answer holds no versions and no take-down. */
+  role?: Role;
 };
 export interface Revised {
   artifactId: string;
@@ -208,15 +210,60 @@ const mayActOn = (principal: AgentPrincipal, createdBy: string, owner: string | 
 const mayReach = (principal: AgentPrincipal, createdBy: string, owner: string | null) =>
   mayActOn(principal, createdBy, owner) || (principal.label === "founder" && createdBy !== "e2e");
 
-/** What a write of `addBytes` by this caller must stay within, or null for a caller that is not limited. */
+/** What a caller may do on one page (R-0020 §5.3): "manage" (the owner), "edit" (an edit grant), "view" (a view grant). */
+export type Role = "manage" | "edit" | "view";
+const ROLE_RANK: Record<Role, number> = { view: 1, edit: 2, manage: 3 };
+/** Whether the role is at least `need`. No role is none. */
+const atLeast = (role: Role | null, need: Role): boolean => role !== null && ROLE_RANK[role] >= ROLE_RANK[need];
+
+/**
+ * The one rule for who may do what on a page (R-0020 §5.3, R-0024 I1): the caller's role on it, or null. Every capability that names a page asks
+ * for the role its row of R-0020 §5.4 needs, and a caller without it gets the one unknown-page answer. In this order:
+ *   1. whoever may act on the page (`mayActOn`: its owner's key, connection or session; house pages for house keys) manages it;
+ *   2. a caller with no account (the `founder`, `e2e` and the other house keys) gets nothing more;
+ *   3. a house page, and a page `e2e` made, is never shared;
+ *   5. a page that is not shown (archived, taken down, or its owner suspended) gives nothing to anyone else;
+ *   7. the caller's grant, "edit" or "view" (a grant to an account only; organizations are not built).
+ * `shown`: a live link and an owner who is not suspended. `grant` is the caller's own row of `page_grants`, read with the page's other facts.
+ * `mayReach` stays beside it, for the `founder` key's reading and take-down: the founder has no role.
+ */
+const roleOf = (principal: AgentPrincipal, page: { createdBy: string; owner: string | null; shown: boolean; grant: PageGrantRole | null }): Role | null => {
+  if (mayActOn(principal, page.createdBy, page.owner)) return "manage";
+  if (principal.account === undefined) return null;
+  if (page.owner === null || page.createdBy === "e2e") return null;
+  if (!page.shown) return null;
+  return page.grant;
+};
+
+/** A page's state as `roleOf` reads it: shown is a live link and an owner who is not suspended. */
+const roleOfState = (principal: AgentPrincipal, state: ArtifactState): Role | null =>
+  roleOf(principal, { createdBy: state.createdBy, owner: state.owner, shown: state.live && !state.ownerSuspended, grant: state.grant });
+
+/**
+ * The owner's own labels are the caller's to see; nobody else's account id is (R-0020 §5.4, review S6). A `user:<id>` label that is not the
+ * caller's own becomes `person:<the opaque author key of that account on this page>`. The `founder` key keeps the ids (R-0024 Q3 a: it takes
+ * account ids in `suspend_account` and `list_artifacts`). Every other label (`agent:...`, `guest`) is not an account id and stays.
+ */
+async function seenLabel(label: string, viewer: AgentPrincipal, artifactId: string, secret: string | undefined): Promise<string> {
+  if (viewer.label === "founder") return label;
+  const id = USER_LABEL.exec(label)?.[1];
+  if (id === undefined || id === viewer.account) return label;
+  return `person:${await authorKeyOf(artifactId, id, secret ?? "")}`;
+}
+
+/**
+ * What a write of `addBytes` by this caller must stay within, or null for a caller that is not limited. It counts against the page's `owner`
+ * when the page has one (R-0020 §5.4: a grantee's writes are the owner's); a new page, and a page with no owner, count against the caller's account.
+ */
 function writeGuard(
   principal: AgentPrincipal,
   now: Date,
   add: { bytes: number; newPage: boolean; newVersion: boolean; pictureOf?: string },
+  pageOwner: string | null = null,
 ): WriteGuard | null {
   if (principal.account === undefined) return null;
   return {
-    owner: principal.account,
+    owner: pageOwner ?? principal.account,
     addBytes: add.bytes,
     newPage: add.newPage,
     newVersion: add.newVersion,
@@ -433,9 +480,31 @@ export async function getArtifact(input: unknown, ctx: Context): Promise<Result<
     return fail("invalid_request", "give exactly one of artifactId or link, as a string");
   }
   const id = artifactId === undefined ? await artifactIdByLink(given, ctx.store) : given;
-  const record = id !== null && ARTIFACT_ID.test(id) ? await ctx.store.find(id, MAX_LISTED_VERSIONS) : null;
-  if (!record || !mayReach(ctx.principal, record.createdBy, record.owner)) return noSuchArtifact();
-  const { owner: _owner, ...meta } = record;
+  const principal = ctx.principal;
+  const record = id !== null && ARTIFACT_ID.test(id) ? await ctx.store.find(id, MAX_LISTED_VERSIONS, principal.account ?? null) : null;
+  if (!record) return noSuchArtifact();
+  const role = roleOf(principal, {
+    createdBy: record.createdBy,
+    owner: record.owner,
+    shown: record.link !== null && record.link.revokedAt === null && !record.ownerSuspended,
+    grant: record.grant,
+  });
+  if (role === null && !mayReach(principal, record.createdBy, record.owner)) return noSuchArtifact();
+  const { owner: _owner, ownerSuspended: _suspended, grant: _grant, ...stored } = record;
+  const secret = ctx.authorKeySecret;
+  // Whoever is not the founder key sees no account id but their own (R-0020 §5.4). A viewer sees the page's title, version and whether it is live: no list of versions, no take-down.
+  const seen = async (label: string) => seenLabel(label, principal, record.artifactId, secret);
+  const meta: ArtifactMeta =
+    role === "view"
+      ? { ...stored, createdBy: await seen(stored.createdBy), takedown: null, versions: [] }
+      : {
+          ...stored,
+          createdBy: await seen(stored.createdBy),
+          takedown: stored.takedown && { ...stored.takedown, createdBy: await seen(stored.takedown.createdBy) },
+          versions: await Promise.all(stored.versions.map(async (v) => ({ ...v, createdBy: await seen(v.createdBy) }))),
+        };
+  // A person's role. A house key and the `founder` key have none to show (R-0020 §5.4 "F"), so their answers are as they were.
+  if (role !== null && principal.account !== undefined) meta.role = role;
   return { ok: true, value: ctx.appBase ? { ...meta, appUrl: appAddress(ctx.appBase, record.artifactId) } : meta };
 }
 
@@ -550,8 +619,15 @@ export async function readArtifact(input: unknown, ctx: Context): Promise<Result
   if (!isVersion(version)) {
     return fail("invalid_request", "version must be a whole number, 1 or more");
   }
-  const state = ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId) : null;
-  if (!state || !mayReach(ctx.principal, state.createdBy, state.owner)) return noSuchArtifact();
+  const state = ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId, ctx.principal.account ?? null) : null;
+  if (!state) return noSuchArtifact();
+  const role = roleOfState(ctx.principal, state);
+  if (role === null && !mayReach(ctx.principal, state.createdBy, state.owner)) return noSuchArtifact();
+  if (role === "view") {
+    // A viewer reads what the page shows now and no older version: any other number is the answer for a version that does not exist.
+    const shown = await ctx.store.previewOf(artifactId, ctx.principal.account ?? null);
+    if (!shown || !shown.shown || shown.version !== version) return noSuchVersion();
+  }
   const stored = await ctx.store.readVersion(artifactId, version);
   if (!stored) return noSuchVersion();
   // ignoreBOM keeps a leading byte order mark; the default would drop it.
@@ -599,8 +675,8 @@ export interface PreviewPerson {
 export const MAX_PREVIEW_PEOPLE = 20;
 
 /**
- * The page's html for the preview in the chat (R-0015 §5, §7; T-0092), to whoever may reach the page (`mayReach`:
- * the owner, and the founder's reach), and only what the viewer would show now: the version its link shows, while the
+ * The page's html for the preview in the chat (R-0015 §5, §7; T-0092), to whoever has a role on the page (`roleOf`: its owner, and
+ * a person it was shared with) or the founder's reach (`mayReach`), and only what the viewer would show now: the version its link shows, while the
  * link is live and the account is not suspended. Every other case, a page that is taken down and a page of another
  * account included, is the answer for a page that does not exist.
  */
@@ -608,8 +684,9 @@ export async function previewArtifact(input: unknown, ctx: PublishContext): Prom
   if (!ctx.principal) return unauthorized();
   const artifactId = field(input, "artifactId");
   if (typeof artifactId !== "string") return fail("invalid_request", "artifactId must be a string");
-  const state = ARTIFACT_ID.test(artifactId) ? await ctx.store.previewOf(artifactId) : null;
-  if (!state || !mayReach(ctx.principal, state.createdBy, state.owner) || !state.shown) return noSuchArtifact();
+  const state = ARTIFACT_ID.test(artifactId) ? await ctx.store.previewOf(artifactId, ctx.principal.account ?? null) : null;
+  if (!state || !state.shown) return noSuchArtifact();
+  if (roleOf(ctx.principal, state) === null && !mayReach(ctx.principal, state.createdBy, state.owner)) return noSuchArtifact();
   const bytes = await ctx.store.readFile(state.fileKey);
   if (!bytes) return noSuchArtifact();
   // ignoreBOM keeps a leading byte order mark; the default would drop it.
@@ -682,8 +759,8 @@ export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promis
   const checked = html === undefined ? null : await htmlBytesOf(html);
   if (checked && !checked.ok) return checked;
 
-  const state = ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId) : null;
-  if (!state || !mayActOn(ctx.principal, state.createdBy, state.owner)) return noSuchArtifact();
+  const state = ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId, ctx.principal.account ?? null) : null;
+  if (!state || !atLeast(roleOfState(ctx.principal, state), "edit")) return noSuchArtifact();
   // Nobody has read a version beyond the current one: it only ever grows, and every read is from the
   // primary database. So this is no retry, and the check for one below must not be reached: a
   // matching version saved meanwhile would be reported as this request's.
@@ -709,7 +786,7 @@ export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promis
   if (state.currentVersion === base) {
     if (source && !(await ctx.store.hasFile(source.key))) return noSuchVersion();
     // A restore counts its version's bytes again. Asked before the file is written; addVersion asks again.
-    const guard = writeGuard(ctx.principal, ctx.now, { bytes: content.bytes, newPage: false, newVersion: true });
+    const guard = writeGuard(ctx.principal, ctx.now, { bytes: content.bytes, newPage: false, newVersion: true }, state.owner);
     const over = guard && (await ctx.store.breach(guard));
     if (over) return limitRefusal(over, ctx.store, guard!.owner);
     // The file first, so that no row ever points at nothing. A restore shares its source's file.
@@ -757,14 +834,16 @@ export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promis
 }
 
 /**
- * The artifact a request is about, if this caller may act on it, or, for a take-down and a put-back
- * (`reach`), may reach it.
+ * The artifact a request is about, if this caller has at least the role `need` on it (`roleOf`), or, for a take-down and a put-back
+ * (`reach`), may reach it (`mayReach`).
  */
-async function actableState(artifactId: unknown, ctx: ReviseContext, reach = false) {
+async function actableState(artifactId: unknown, ctx: ReviseContext, need: Role | "reach") {
   const state =
-    typeof artifactId === "string" && ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId) : null;
-  const may = reach ? mayReach : mayActOn;
-  return state && ctx.principal && may(ctx.principal, state.createdBy, state.owner) ? state : null;
+    typeof artifactId === "string" && ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId, ctx.principal?.account ?? null) : null;
+  if (!state || !ctx.principal) return null;
+  // Take-down and put-back are the owner's and the founder key's reach, never a grant's; every other need is a role.
+  const may = need === "reach" ? mayReach(ctx.principal, state.createdBy, state.owner) : atLeast(roleOfState(ctx.principal, state), need);
+  return may ? state : null;
 }
 
 /**
@@ -777,7 +856,7 @@ export async function takeDownArtifact(input: unknown, ctx: ReviseContext): Prom
   if (!ctx.principal) return unauthorized();
   const artifactId = field(input, "artifactId");
   if (typeof artifactId !== "string") return fail("invalid_request", "artifactId must be a string");
-  if (!(await actableState(artifactId, ctx, true))) return noSuchArtifact();
+  if (!(await actableState(artifactId, ctx, "reach"))) return noSuchArtifact();
   // The number is the one the store's own write created, never one asked for afterwards.
   const takedownId = await ctx.store.takeDown({
     artifactId,
@@ -805,7 +884,7 @@ export async function putBackArtifact(input: unknown, ctx: ReviseContext): Promi
   if (!isVersion(takedownId)) {
     return fail("invalid_request", "takedownId must be a whole number, 1 or more: the number the take-down gave");
   }
-  if (!(await actableState(artifactId, ctx, true))) return noSuchArtifact();
+  if (!(await actableState(artifactId, ctx, "reach"))) return noSuchArtifact();
   const byFounder = ctx.principal.label === "founder";
   const done = await ctx.store.putBack({
     artifactId,
@@ -867,7 +946,7 @@ export async function setState(input: unknown, ctx: ReviseContext): Promise<Resu
     }
   }
 
-  if (!(await actableState(artifactId, ctx))) return noSuchArtifact();
+  if (!(await actableState(artifactId, ctx, "edit"))) return noSuchArtifact();
   const outcome = await ctx.store.changeSlot({
     artifactId,
     key,
@@ -905,22 +984,27 @@ export async function readState(input: unknown, ctx: Context): Promise<Result<Pa
   if (afterSeq !== null && !isCount(afterSeq)) {
     return fail("invalid_request", "afterSeq must be a whole number, 0 or more, or left out");
   }
-  const state = ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId) : null;
-  if (!state || !mayActOn(ctx.principal, state.createdBy, state.owner)) return noSuchArtifact();
+  const state = ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId, ctx.principal.account ?? null) : null;
+  if (!state || !atLeast(roleOfState(ctx.principal, state), "view")) return noSuchArtifact();
   const read = await ctx.store.readSlots(artifactId, afterSeq);
+  // Who wrote a slot is a label; another person's account id is not the caller's to see (R-0020 §5.4).
+  const principal = ctx.principal;
+  const seen = (label: string) => seenLabel(label, principal, artifactId, ctx.authorKeySecret);
   return {
     ok: true,
     value: {
       artifactId,
       seq: read.seq,
-      slots: read.slots.map((s) => ({ key: s.key, value: JSON.parse(s.value), seq: s.seq, at: s.at, by: s.by })),
-      changes: read.changes.map((c) => ({
-        seq: c.seq,
-        key: c.key,
-        value: c.value === null ? null : JSON.parse(c.value),
-        at: c.at,
-        by: c.by,
-      })),
+      slots: await Promise.all(read.slots.map(async (s) => ({ key: s.key, value: JSON.parse(s.value), seq: s.seq, at: s.at, by: await seen(s.by) }))),
+      changes: await Promise.all(
+        read.changes.map(async (c) => ({
+          seq: c.seq,
+          key: c.key,
+          value: c.value === null ? null : JSON.parse(c.value),
+          at: c.at,
+          by: await seen(c.by),
+        })),
+      ),
     },
   };
 }
@@ -1109,11 +1193,11 @@ function credentialOf(principal: AgentPrincipal): { via: CommentVia; viaName: st
   return { via, viaName: principal.name ?? (via === "oauth" ? "An agent" : "A key") };
 }
 
-/** What a comment write of `bytes` is counted against, or null for a caller that is not limited per account. */
-function commentGuard(principal: AgentPrincipal, now: Date): CommentGuard | null {
+/** What a comment write of `bytes` is counted against: the page's owner when it has one (R-0020 §5.4), else the caller's account; null for a caller that is not limited per account. */
+function commentGuard(principal: AgentPrincipal, now: Date, pageOwner: string | null = null): CommentGuard | null {
   if (principal.account === undefined) return null;
   return {
-    owner: principal.account,
+    owner: pageOwner ?? principal.account,
     since: `${now.toISOString().slice(0, 10)}T00:00:00.000Z`,
     maxBytes: ACCOUNT_LIMITS.storageBytes,
     maxWrites: COMMENT_LIMITS.writesPerDay,
@@ -1156,11 +1240,11 @@ async function authorKeyOf(artifactId: string, accountId: string, secret: string
   return Array.from(signed.subarray(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function toCommentView(c: StoredComment, names?: ReadonlyMap<string, string | null>, keys?: ReadonlyMap<string, string>): CommentView {
+function toCommentView(c: StoredComment, names?: ReadonlyMap<string, string | null>, keys?: ReadonlyMap<string, string>, label: string = c.label): CommentView {
   const view: CommentView = {
     commentId: c.commentId,
     body: c.body,
-    label: c.label,
+    label,
     via: c.via as CommentVia,
     viaName: c.viaName,
     version: c.version,
@@ -1181,7 +1265,7 @@ function toCommentView(c: StoredComment, names?: ReadonlyMap<string, string | nu
 /**
  * The comment threads of a page, oldest thread first, each with its comments oldest first. Open threads by default;
  * `include: "all"` adds the resolved ones; `afterSeq` keeps only the threads that changed after it. Who may reach the
- * page (`mayReach`: the owner, and the founder's reach). A page that is taken down can still be read.
+ * page (`roleOf`: at least view; and the founder's reach). A page that is taken down can still be read by whoever manages it.
  */
 export async function listComments(input: unknown, ctx: Context): Promise<Result<CommentList>> {
   if (!ctx.principal) return unauthorized();
@@ -1191,10 +1275,19 @@ export async function listComments(input: unknown, ctx: Context): Promise<Result
   if (typeof artifactId !== "string") return fail("invalid_request", "artifactId must be a string");
   if (include !== "open" && include !== "all") return fail("invalid_request", 'include must be "open" or "all"');
   if (afterSeq !== null && !isCount(afterSeq)) return fail("invalid_request", "afterSeq must be a whole number, 0 or more, or left out");
-  const state = ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId) : null;
-  if (!state || !mayReach(ctx.principal, state.createdBy, state.owner)) return noSuchArtifact();
+  const state = ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId, ctx.principal.account ?? null) : null;
+  if (!state) return noSuchArtifact();
+  if (!atLeast(roleOfState(ctx.principal, state), "view") && !mayReach(ctx.principal, state.createdBy, state.owner)) return noSuchArtifact();
   const read = await ctx.store.readComments(artifactId, afterSeq);
   if (!read) return noSuchArtifact();
+  // Each label as this caller may see it: no account id but their own (R-0020 §5.4), the founder key excepted.
+  const principal = ctx.principal;
+  const labels = new Map<string, string>();
+  for (const t of read.threads) {
+    for (const c of t.comments) {
+      if (!labels.has(c.label)) labels.set(c.label, await seenLabel(c.label, principal, artifactId, ctx.authorKeySecret));
+    }
+  }
   // One lookup for each distinct author, now: a rename shows on old comments (R-0017 §5.3).
   const names = ctx.profiles
     ? await ctx.store.displayNames([...new Set(read.threads.flatMap((t) => t.comments.map((c) => USER_LABEL.exec(c.label)?.[1]).filter((id): id is string => id !== undefined)))])
@@ -1223,7 +1316,7 @@ export async function listComments(input: unknown, ctx: Context): Promise<Result
           version: t.version,
           anchor: t.anchor === null ? null : (JSON.parse(t.anchor) as Record<string, unknown>),
           resolved: t.resolved,
-          comments: t.comments.map((c) => toCommentView(c, names, keys)),
+          comments: t.comments.map((c) => toCommentView(c, names, keys, labels.get(c.label))),
         })),
     },
   };
@@ -1244,7 +1337,7 @@ function commentRefusal(outcome: Exclude<CommentOutcome, { kind: "done" | "uncha
 /**
  * Leaves a comment: a new thread (no `threadId`; `version` is the page's current version, so that a comment is never
  * filed against a page its writer did not see; `anchor` names the part of the page, or is left out for the whole page),
- * or a reply (`threadId`). The note is plain text. Who may act on the page (`mayActOn`) and only while the page is live:
+ * or a reply (`threadId`). The note is plain text. Whoever has at least a view role on the page (`roleOf`) and only while the page is live:
  * every refusal for the page is one `not_found`. The credential's label, how it came and its name are recorded with it.
  */
 export async function addComment(input: unknown, ctx: CommentContext): Promise<Result<CommentAdded>> {
@@ -1269,7 +1362,7 @@ export async function addComment(input: unknown, ctx: CommentContext): Promise<R
     anchor = checked.value;
   }
 
-  const state = await actableState(artifactId, ctx);
+  const state = await actableState(artifactId, ctx, "view");
   if (!state || !state.live) return noSuchLivePage();
   const bytes = utf8Bytes(note.value) + (anchor === null ? 0 : utf8Bytes(anchor));
   const { via, viaName } = credentialOf(ctx.principal);
@@ -1292,7 +1385,7 @@ export async function addComment(input: unknown, ctx: CommentContext): Promise<R
     at: ctx.now.toISOString(),
     maxThreads: COMMENT_LIMITS.threadsPerPage,
     maxComments: COMMENT_LIMITS.commentsPerThread,
-    guard: commentGuard(ctx.principal, ctx.now),
+    guard: commentGuard(ctx.principal, ctx.now, state.owner),
   });
   if (outcome.kind !== "done") {
     if (outcome.kind === "unchanged") return noSuchLivePage();
@@ -1303,7 +1396,7 @@ export async function addComment(input: unknown, ctx: CommentContext): Promise<R
 
 /**
  * Resolves a thread, or reopens it (`resolved: false`): the same state again changes nothing and is answered as done.
- * Who may act on the page, and only while it is live. A resolve hides a thread and keeps it.
+ * Whoever has an edit role on the page, and only while it is live. A resolve hides a thread and keeps it.
  */
 export async function setCommentResolved(input: unknown, ctx: ReviseContext): Promise<Result<CommentResolved>> {
   if (!ctx.principal) return unauthorized();
@@ -1313,7 +1406,7 @@ export async function setCommentResolved(input: unknown, ctx: ReviseContext): Pr
   if (typeof artifactId !== "string") return fail("invalid_request", "artifactId must be a string");
   if (!idOfComment(threadId)) return fail("invalid_request", "threadId must be a thread id from list_comments");
   if (typeof resolved !== "boolean") return fail("invalid_request", "resolved must be true (resolve the thread) or false (reopen it)");
-  const state = await actableState(artifactId, ctx);
+  const state = await actableState(artifactId, ctx, "edit");
   if (!state || !state.live) return noSuchLivePage();
   const { via, viaName } = credentialOf(ctx.principal);
   const outcome = await ctx.store.writeComment({
@@ -1332,7 +1425,7 @@ export async function setCommentResolved(input: unknown, ctx: ReviseContext): Pr
     at: ctx.now.toISOString(),
     maxThreads: COMMENT_LIMITS.threadsPerPage,
     maxComments: COMMENT_LIMITS.commentsPerThread,
-    guard: commentGuard(ctx.principal, ctx.now),
+    guard: commentGuard(ctx.principal, ctx.now, state.owner),
   });
   if (outcome.kind === "done" || outcome.kind === "unchanged") {
     return { ok: true, value: { artifactId, threadId, resolved, seq: outcome.seq } };
@@ -1476,10 +1569,11 @@ export async function addImage(input: unknown, ctx: PublishContext): Promise<Res
     address = imageAddress(url, ctx.ownHosts);
     if (!address) return fail("invalid_request", ADDRESS_NOT_ALLOWED);
   }
-  if (!(await actableState(artifactId, ctx))) return noSuchArtifact();
+  const pageState = await actableState(artifactId, ctx, "edit");
+  if (!pageState) return noSuchArtifact();
 
   // The limits are looked at before anything is made small, so that a refused request costs no transformation.
-  const early = writeGuard(ctx.principal, ctx.now, { bytes: ctx.shrinker || !sent?.ok ? 0 : sent.value.bytes.byteLength, newPage: false, newVersion: false, pictureOf: artifactId });
+  const early = writeGuard(ctx.principal, ctx.now, { bytes: ctx.shrinker || !sent?.ok ? 0 : sent.value.bytes.byteLength, newPage: false, newVersion: false, pictureOf: artifactId }, pageState.owner);
   const over = early && (await ctx.store.breach(early));
   if (over) return limitRefusal(over, ctx.store, early!.owner);
 
@@ -1529,7 +1623,7 @@ export async function addImage(input: unknown, ctx: PublishContext): Promise<Res
   }
 
   image = stripped(image);
-  const guard = writeGuard(ctx.principal, ctx.now, { bytes: image.bytes.byteLength, newPage: false, newVersion: false, pictureOf: artifactId });
+  const guard = writeGuard(ctx.principal, ctx.now, { bytes: image.bytes.byteLength, newPage: false, newVersion: false, pictureOf: artifactId }, pageState.owner);
   const imageId = newLinkId();
   const refused = await ctx.store.addImage({
     idHash: await sha256Hex(imageId),
@@ -2397,6 +2491,12 @@ export interface MyPage {
   /** Whether the owner let visitors with the link change the page's data (T-0148). Always false on a restricted page. */
   visitorsCanChange: boolean;
 }
+/** `readMyPage`'s answer: the page as the list shows it, and what the caller may do on it (R-0020 §5.3) and whose page it is. */
+export interface MyPageRead extends MyPage {
+  role: Role;
+  /** The owner's display name, or null (the owner chose none, or the page has no owner). Never an account id. */
+  ownerName: string | null;
+}
 export interface MyPages {
   pages: MyPage[];
   /** Give it as `before` for the next page; null at the end. */
@@ -2637,13 +2737,23 @@ export async function listMyPages(input: unknown, ctx: PersonContext): Promise<R
  * One of the person's own pages, as the list shows it: the commenting view's loader (R-0020 §3.1), in place of reading the whole list. Whose page is
  * decided by the session alone; another person's page and an unknown id are the same answer.
  */
-export async function readMyPage(input: unknown, ctx: PersonContext): Promise<Result<MyPage>> {
+export async function readMyPage(input: unknown, ctx: PersonContext): Promise<Result<MyPageRead>> {
   const person = await personOf(input, ctx, false);
   if (!person.ok) return person;
   const artifactId = field(input, "artifactId");
   if (typeof artifactId !== "string" || !ARTIFACT_ID.test(artifactId)) return noSuchArtifact();
-  const [row] = await ctx.store.listMine({ owner: person.value.principal.account!, house: person.value.principal.house === true, words: [], before: null, limit: 1, only: artifactId });
-  return row ? { ok: true, value: myPageOf(row, ctx.viewBase) } : noSuchArtifact();
+  const principal = person.value.principal;
+  const state = await ctx.store.stateOf(artifactId, principal.account!);
+  const role = state ? roleOfState(principal, state) : null;
+  if (!state || role === null) return noSuchArtifact();
+  // The role is decided above; `granted` only lets the read return the row of a page this account holds a grant on.
+  const [row] = await ctx.store.listMine({ owner: principal.account!, house: principal.house === true, words: [], before: null, limit: 1, only: artifactId, granted: true });
+  if (!row) return noSuchArtifact();
+  const page = myPageOf(row, ctx.viewBase);
+  const ownerName = state.owner === null ? null : ((await ctx.store.displayNames([state.owner])).get(state.owner) ?? null);
+  // Only a person who manages the page holds its public address, its take-down numbers and its sharing of data with visitors; a grantee gets none of them.
+  const own: MyPage = role === "manage" ? page : { ...page, openUrl: null, putBackId: null, takenDownByFounder: false, visitorsCanChange: false };
+  return { ok: true, value: { ...own, role, ownerName } };
 }
 
 /**
@@ -2817,17 +2927,19 @@ export async function setMyNewPages(input: unknown, ctx: PersonContext): Promise
 }
 
 /**
- * The person's own live page whose state a request is about (T-0157), or the one "not found": no such page, another person's, and a page that is
- * archived or removed are the same answer. Any visibility. The session's token (and, for a change, the form token) is the only authority: no key.
+ * The live page whose state a request is about (T-0157) that the person's role allows (a view role reads, an edit role or their own page changes), or the one
+ * "not found": no such page, a page they have no role on, and a page that is archived or removed are the same answer. Any visibility. The session's token (and, for a change, the form token) is the only authority: no key.
  */
-async function myStatePage(input: unknown, ctx: PersonContext, needCsrf: boolean): Promise<Result<{ principal: AgentPrincipal; artifactId: string }>> {
+async function myStatePage(input: unknown, ctx: PersonContext, needCsrf: boolean): Promise<Result<{ principal: AgentPrincipal; artifactId: string; role: Role }>> {
   const person = await personOf(input, ctx, needCsrf);
   if (!person.ok) return person;
   const artifactId = field(input, "artifactId");
   const principal = person.value.principal;
-  const state = typeof artifactId === "string" && ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId) : null;
-  if (typeof artifactId !== "string" || !state || !state.live || !mayActOn(principal, state.createdBy, state.owner)) return noSuchArtifact();
-  return { ok: true, value: { principal, artifactId } };
+  const state = typeof artifactId === "string" && ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId, principal.account!) : null;
+  // Reading the data needs a view role, changing it an edit role (R-0020 §5.4).
+  const role = state ? roleOfState(principal, state) : null;
+  if (typeof artifactId !== "string" || !state || !state.live || role === null || !atLeast(role, needCsrf ? "edit" : "view")) return noSuchArtifact();
+  return { ok: true, value: { principal, artifactId, role } };
 }
 
 /**
@@ -2837,9 +2949,13 @@ async function myStatePage(input: unknown, ctx: PersonContext, needCsrf: boolean
 export async function readMyPageState(input: unknown, ctx: PersonContext): Promise<Result<GuestState>> {
   const page = await myStatePage(input, ctx, false);
   if (!page.ok) return page;
-  const read = await readState({ artifactId: page.value.artifactId }, { principal: page.value.principal, store: ctx.store });
+  const read = await readState({ artifactId: page.value.artifactId }, { principal: page.value.principal, store: ctx.store, authorKeySecret: ctx.authorKeySecret ?? "" });
   if (!read.ok) return read;
-  const [row] = await ctx.store.listMine({ owner: page.value.principal.account!, house: page.value.principal.house === true, words: [], before: null, limit: 1, only: page.value.artifactId });
+  // What the owner set for visitors is the owner's to see: a grantee's view of the page says false.
+  const [row] =
+    page.value.role === "manage"
+      ? await ctx.store.listMine({ owner: page.value.principal.account!, house: page.value.principal.house === true, words: [], before: null, limit: 1, only: page.value.artifactId })
+      : [];
   return {
     ok: true,
     value: {
@@ -3498,7 +3614,7 @@ export async function catchUpScreenshots(ctx: ScreenshotContext, limit = 100): P
 }
 
 /**
- * The picture of one of the signed-in person's own pages: our screenshot of its current version, else the page's own
+ * The picture of a page the signed-in person has a role on (their own, or one shared with them): our screenshot of its current version, else the page's own
  * preview picture. Anything else (no picture yet, another person's page, no such page) is one answer: not found.
  */
 export async function readPagePicture(
@@ -3508,9 +3624,9 @@ export async function readPagePicture(
   const person = await personOf(input, ctx, false);
   if (!person.ok) return person;
   const artifactId = field(input, "artifactId");
-  const target = typeof artifactId === "string" && ARTIFACT_ID.test(artifactId) ? await ctx.store.screenshotTargetOf(artifactId) : null;
+  const target = typeof artifactId === "string" && ARTIFACT_ID.test(artifactId) ? await ctx.store.screenshotTargetOf(artifactId, person.value.principal.account!) : null;
   const none = () => fail("not_found", "no such picture");
-  if (!target || typeof artifactId !== "string" || !mayActOn(person.value.principal, target.createdBy, target.owner)) return none();
+  if (!target || typeof artifactId !== "string" || !atLeast(roleOf(person.value.principal, target), "view")) return none();
   if (target.screenshotKey !== null) {
     const bytes = await ctx.store.readFile(target.screenshotKey);
     if (bytes) return { ok: true, value: { bytes, contentType: "image/jpeg", source: "screenshot" } };
