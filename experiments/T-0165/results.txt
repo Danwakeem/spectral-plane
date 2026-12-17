@@ -1,0 +1,17 @@
+Listening on http://127.0.0.1:8791
+{"name":"closed section, replace","in":"<main><section id=\"log\"><h2>Log</h2><p>a</p></section><p>after</p></main>","count":1,"out":"<main><section id=\"log\"><h2>Log</h2><p>b</p></section><p>after</p></main>"}
+{"name":"closed ol, append","in":"<ol id=\"log\"><li>a</li></ol><p>after</p>","count":1,"out":"<ol id=\"log\"><li>a</li><li>b</li></ol><p>after</p>"}
+{"name":"ol with no end tag, append","in":"<ol id=\"log\"><li>a</li><p>after</p>","count":1,"out":"<ol id=\"log\"><li>a</li><p>after</p>"}
+{"name":"li with no end tag, replace","in":"<ul><li id=\"x\">one<li>two</ul>","count":1,"out":"<ul><li>ONE"}
+{"name":"p closed by a div, replace","in":"<p id=\"x\">a<div>b</div><p>c</p>","count":1,"out":"<p id=\"x\">A</p>"}
+{"name":"p closed by a div, remove","in":"<p id=\"x\">a<div>b</div><p>c</p>","count":1,"out":""}
+{"name":"id only in a comment","in":"<!-- <div id=\"x\">c</div> --><p>t</p>","count":0,"out":"<!-- <div id=\"x\">c</div> --><p>t</p>"}
+{"name":"id only in script text","in":"<script>let s = \"<div id=x>c</div>\";</script>","count":0,"out":"<script>let s = \"<div id=x>c</div>\";</script>"}
+{"name":"id in template content","in":"<template><div id=\"x\">c</div></template>","count":1,"out":"<template></template>"}
+{"name":"duplicate id","in":"<div id=\"x\">1</div><div id=\"x\">2</div>","count":2,"out":""}
+{"name":"inside select","in":"<select><option id=\"x\">a</option></select><p>after</p>","count":1,"out":"<select></select><p>after</p>"}
+{"name":"void element","in":"<p>a<img id=\"x\" src=\"/i/a\" alt=\"\">b</p>","count":1,"out":"<p>ab</p>"}
+{"name":"svg element","in":"<svg><g id=\"x\"><rect/></g></svg><p>after</p>","count":1,"out":"<svg></svg><p>after</p>"}
+{"name":"1 MiB append","bytes":878768,"count":1,"wallMs":23}
+{"name":"1 MiB append","bytes":878768,"count":1,"wallMs":18}
+{"name":"1 MiB append","bytes":878768,"count":1,"wallMs":15}
