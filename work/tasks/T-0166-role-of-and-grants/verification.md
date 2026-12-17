@@ -2,7 +2,7 @@
 task: T-0166
 reviewer: reviewer
 model: claude-opus-5-5
-reviewed_head: f67f25102f7ce9112dc96d6bf43d80c1c221d5b4
+reviewed_head: 7b05e2a38ea6cb1c0ea7df975b371e929535c711
 verdict: pass-with-notes
 ---
 
@@ -79,3 +79,31 @@ None.
 - `scripts/work-check lint`: `work-check: 161 task(s) ok`.
 - The scratch probes (`npx vitest run --project workers workers/api/test/zz-review-t0166.test.ts`, then moved out): `Tests 10 passed (10)`.
 - Browser tests were not run (this session's Chromium is older than CI's). Nothing the viewer serves changed.
+
+## Merge re-check (7b05e2a38ea6cb1c0ea7df975b371e929535c711)
+
+Round 2 re-checks only the merge of `origin/main` (T-0167: `edits` on `reviseArtifact`) into this branch, `git diff 39910cd..7b05e2a -- packages/core/src/capabilities.ts workers/api/src`. In `workers/api/src`, only `mcp.ts` changed: the `revise_artifact` description and the `edits` schema. Neither touches access.
+
+1. **The order in `reviseArtifact` is safe.**
+   - **Before the role check:** only checks of the input's shape. These are "exactly one of html, fromVersion or edits", `editsOf`, the title and `htmlBytesOf`. Their answers do not depend on the page, so they are the same for an unknown id.
+   - **The role check comes next:** `stateOf(artifactId, account)` and `atLeast(roleOfState(...), "edit")`, else `noSuchArtifact()`. The base-version conflict and `editedHtml` both run only after it.
+   - **The write guard** still passes the page's owner: `writeGuard(..., state.owner)` at `capabilities.ts:852`.
+   - **The two later `ctx.store.stateOf(artifactId)` calls without an account do not matter.** One is in `saved()`, the other on the conflict path at the end. Both run after the role is decided. They read only `currentVersion` and `live`, and the grant they would return is never used.
+2. **What my probes showed.** The scratch file `zz-merge-t0166.test.ts` was run in the workers project, then moved to `$TMPDIR/spectral-plane/T-0166/review/`. It passed.
+   - **Viewer and stranger get the unknown answer.** Their `edits` were sent four ways: text present, absent, occurring many times, and text only in version 1. Each was sent with `baseVersion` 1 and 2:
+     - over HTTP by key: every answer equals the unknown id's whole answer (404, headers included);
+     - over MCP by key, and for the viewer also by connection: every answer equals the unknown id's whole answer, `isError: true`.
+     - Afterwards the page still has 2 versions.
+   - **The editor gets the version-naming refusal.** Their `edits` with absent text get "edits[0].oldText is not in version 2".
+   - **The editor's edits save.** A good `edits` saves version 3 over HTTP and version 4 over MCP, and version 4 holds the edit.
+   - **Limits are the owner's.** With the owner at `limit_per_day = 4`, the editor's next edit is `limit_reached`. With the owner unlimited and the editor at `limit_per_day = 0`, it saves.
+   - **Revocation applies to `edits`.** Once the grant row is deleted, the former editor's `edits` call gets the unknown id's answer.
+   - So the "is not in version N" and "occurs N times" refusals reach only a caller with at least edit.
+3. **`editedHtml` opens no other path.** It reads `ctx.store.readVersion(artifactId, base)` only after the edit check, and only for an editor or the owner, who may read any version (R-0020 §5.4). A viewer never reaches it. Nothing else calls it.
+4. **Commands (at 7b05e2a):**
+   - `npx tsc --noEmit -p .`: exit 0.
+   - `npx vitest run --project workers`: `Test Files 55 passed (55)`, `Tests 1424 passed (1424)`.
+   - `npx vitest run --project smoke`: `Test Files 1 passed (1)`, `Tests 55 passed (55)`.
+   - `scripts/work-check lint`: `work-check: 163 task(s) ok`.
+
+The merge introduces no blocking issue, so the verdict stays **pass-with-notes**. The suggestions of round 1 stand.
