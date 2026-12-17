@@ -1,9 +1,9 @@
 // The UI SDK versions the artifact origin serves under /_sdk/ (R-0003 §4).
 //
-// Publishing keeps only what a browser loads or resolves an address from (every
-// tag, a script's and a style's contents, comments, ...) and drops the text a
-// person reads (loadingPositions below). That is normalised as a browser or CDN
-// would read it, then:
+// Publishing keeps what may load or resolve an address (every tag, a script's and
+// a style's contents, comments, everything after an <svg> or <math>, ...) and drops
+// plain text outside them (loadingPositions below). What is kept is normalised as a
+// browser or CDN would read it, then:
 // - every "ui-sdk/web" must be followed by "@<served version>/";
 // - every "_sdk/" path, on any host, must resolve to exactly a vendored file
 //   (sdk-files.ts, the list the viewer serves), as the viewer reads a request:
@@ -215,56 +215,81 @@ export const SDK_DECODE_ROUNDS = MAX_ROUNDS;
 
 // --- loading positions (T-0162) ---
 
-// Elements whose content a browser reads as raw text, or (script) as script, not as
-// markup. Their content is kept: a script and a style load, and for the others, or
-// where the tree builder treats one differently (inside an SVG, <title> is markup),
-// a reader of this check cannot be sure what the browser does, so it refuses.
+// Elements whose content is kept (judged as a loading position): a script and a
+// style load, and the others hold raw text a browser does not tokenize as markup.
+// Their content is kept, not dropped, so that this scanner never has to be right
+// about how a browser treats them.
 const RAW_CONTENT = new Set(["script", "style", "title", "textarea", "xmp", "iframe", "noembed", "noframes", "noscript"]);
 const TAG_START = /<[A-Za-z/!?]/g;
 const ASCII_SPACE = /[\t\n\f\r ]/;
+const LETTER = /[A-Za-z]/;
 
 /**
- * Where the tag opened at `at` ends: just after its ">". Quotes count only after
- * "=", as in a browser, but every "=" is taken to open a value, which can only
- * make this later than a browser's end, never earlier. Kept text that is longer
- * than needed is refused more, not less.
+ * Where the construct opened at `at` ends: just after its closing ">". It fails
+ * closed: where it is not sure, it returns the length of the document, so the
+ * rest is kept and judged as a loading position.
+ * - A "<!--" comment ends only at "-->" or "--!>"; unterminated, it runs on.
+ * - Another "<!" or "<?" construct, or "</" without a letter, ends at its first ">".
+ * - A tag is read attribute by attribute as a browser's tokenizer does: a quote
+ *   opens a value only right after "=" (and spaces), an unquoted value ends at
+ *   a space or ">". An "=" that does not follow an attribute name (the start of
+ *   a name, in a browser) is not understood: the rest is kept.
  */
 function tagEnd(html: string, at: number): number {
-  let i = at + 1;
-  if (/[A-Za-z]/.test(html[i] ?? "") || (html[i] === "/" && /[A-Za-z]/.test(html[i + 1] ?? ""))) {
-    for (; i < html.length; i++) {
-      const c = html[i]!;
-      if (c === ">") return i + 1;
-      if (c !== "=") continue;
-      let j = i + 1;
-      while (j < html.length && ASCII_SPACE.test(html[j]!)) j++;
-      const quote = html[j];
-      if (quote === '"' || quote === "'") {
-        const close = html.indexOf(quote, j + 1);
-        if (close < 0) return html.length;
-        i = close;
-      } else {
-        i = j - 1;
-      }
-    }
-    return html.length;
+  const length = html.length;
+  if (html.startsWith("<!--", at)) {
+    const a = html.indexOf("-->", at + 4);
+    const b = html.indexOf("--!>", at + 4);
+    if (a < 0 && b < 0) return length;
+    return a >= 0 && (b < 0 || a < b) ? a + 3 : b + 4;
   }
-  // A comment, a declaration or a bogus comment: a browser ends one no earlier
-  // than its first ">" (a comment at "-->"), so the rest is read as markup.
-  const end = html.indexOf(">", at);
-  return end < 0 ? html.length : end + 1;
+  let i = at + (html[at + 1] === "/" ? 2 : 1);
+  if (!LETTER.test(html[i] ?? "")) {
+    const end = html.indexOf(">", at);
+    return end < 0 ? length : end + 1;
+  }
+  while (i < length && !ASCII_SPACE.test(html[i]!) && html[i] !== "/" && html[i] !== ">") i++;
+  let named = false;
+  while (i < length) {
+    const c = html[i]!;
+    if (c === ">") return i + 1;
+    if (c === "=") {
+      if (!named) return length;
+      i++;
+      while (i < length && ASCII_SPACE.test(html[i]!)) i++;
+      const quote = html[i];
+      if (quote === '"' || quote === "'") {
+        const close = html.indexOf(quote, i + 1);
+        if (close < 0) return length;
+        i = close + 1;
+      } else {
+        while (i < length && !ASCII_SPACE.test(html[i]!) && html[i] !== ">") i++;
+      }
+      named = false;
+      continue;
+    }
+    if (ASCII_SPACE.test(c)) {
+      // A name may be followed by spaces and then its "=".
+      while (i < length && ASCII_SPACE.test(html[i]!)) i++;
+      if (html[i] !== "=") named = false;
+      continue;
+    }
+    named = c !== "/";
+    i++;
+  }
+  return length;
 }
 
 /**
  * The HTML with the text a person reads taken out (each run of it becomes one
- * space), so that what is left is what a browser loads or resolves an address
- * from: tags with their attributes, comments, and the content of script, style
- * and the other raw-text elements. Only text outside every tag is dropped, and
- * only where no browser could read it as anything else: a "<" followed by a
- * letter, "/", "!" or "?" always starts a tag or comment, a tag ends at a ">"
- * outside a quoted value, raw content ends at its own end tag. When a construct
- * is not understood (an end tag never found, a script that opens a comment,
- * <plaintext>) the rest of the document is kept as it is.
+ * space), so that what is left is what is judged: every tag with its attributes,
+ * every comment and declaration, and the content of script, style, title,
+ * textarea, xmp, iframe, noembed, noframes and noscript, each to its own end tag.
+ * Only a run of text outside all of these is dropped. The scanner builds no tree
+ * and does not claim to match every browser; it keeps more when it is unsure:
+ * from the first <svg> or <math> start tag, <plaintext>, an unterminated
+ * construct, an "=" it cannot place, or a script holding "<!--", the rest of the
+ * document is kept. This is a help to publishers; the viewer's CSP is the control.
  */
 export function loadingPositions(html: string): string {
   const parts: string[] = [];
@@ -277,13 +302,13 @@ export function loadingPositions(html: string): string {
       break;
     }
     if (found.index > at) parts.push(" ");
-    let end = tagEnd(html, found.index);
-    parts.push(html.slice(found.index, end));
     const name = /^<([A-Za-z][^\t\n\f\r />]*)/.exec(html.slice(found.index, found.index + 64))?.[1]?.toLowerCase();
-    if (name === "plaintext") {
-      parts.push(html.slice(end));
+    if (name === "svg" || name === "math" || name === "plaintext") {
+      parts.push(html.slice(found.index));
       break;
     }
+    let end = tagEnd(html, found.index);
+    parts.push(html.slice(found.index, end));
     if (name && RAW_CONTENT.has(name) && html[end - 1] === ">") {
       const close = new RegExp(`</${name}(?=[\\t\\n\\f\\r />])`, "gi");
       close.lastIndex = end;

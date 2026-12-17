@@ -579,7 +579,7 @@ describe("dot segments after any segment content", () => {
 
   // Cost must stay linear in the document: a long segment before many short ones.
   it("judges a 1 MiB document built to repeat work in a few seconds", () => {
-    const html = `${"b".repeat(500_000)}/${"x/../".repeat(100_000)}`;
+    const html = `<a href="${"b".repeat(500_000)}/${"x/../".repeat(100_000)}`;
     const started = performance.now();
     expect(usesUnservedSdk(html)).toBe(false);
     expect(performance.now() - started).toBeLessThan(10_000);
@@ -740,7 +740,7 @@ describe("publish allows under /_sdk/ only the vendored files", () => {
     const started = performance.now();
     expect(usesUnservedSdk(`<script src="${FILE}"></script>`.repeat(10_000))).toBe(false);
     expect(usesUnservedSdk(`<a href="${"/_sdk/".repeat(170_000)}`)).toBe(true);
-    expect(usesUnservedSdk(`${FILE} `.repeat(14_000))).toBe(false);
+    expect(usesUnservedSdk(`<a href=${FILE} `.repeat(14_000))).toBe(false);
     expect(performance.now() - started).toBeLessThan(10_000);
   }, 120_000);
 

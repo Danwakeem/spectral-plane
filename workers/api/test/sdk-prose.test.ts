@@ -1,6 +1,6 @@
 // T-0162: the SDK check judges what a browser loads or resolves an address from, not the words a person reads.
 import { beforeAll, describe, expect, it } from "vitest";
-import { call, headers, httpPublish, KEY, linkIdOf, META, migrate, tool } from "./helpers";
+import { call, headers, httpPublish, KEY, META, migrate, tool } from "./helpers";
 
 beforeAll(migrate);
 
@@ -22,23 +22,26 @@ async function revise(artifactId: string, html: string) {
 }
 
 describe("a page that only names an SDK path in its text", () => {
-  it("publishes and revises over /v1 and MCP, and is stored unchanged", async () => {
+  it("publishes and revises over /v1 and MCP, and the html is read back as sent", async () => {
     const http = await httpPublish({ title: "Notes", html: prose });
     expect(http.status).toBe(201);
     const mcp = await tool("publish_artifact", { title: "Notes", html: prose });
     expect(mcp.isError).toBe(false);
 
-    const { artifactId } = await http.json<{ artifactId: string; viewUrl: string }>();
+    const { artifactId } = await http.json<{ artifactId: string }>();
     const next = page("<p>Now also /_sdk/ and @ui-sdk/web in a sentence.</p>");
     expect((await revise(artifactId, next)).status).toBe(201);
     const viaMcp = await tool("revise_artifact", { artifactId: mcp.structuredContent.artifactId, baseVersion: 1, html: next });
     expect(viaMcp.isError).toBe(false);
-    expect(linkIdOf(mcp.structuredContent.viewUrl)).toBeTruthy();
+    const read = async (id: string, version: number) => (await tool("read_artifact", { artifactId: id, version })).structuredContent.html;
+    expect(await read(artifactId, 1)).toBe(prose);
+    expect(await read(artifactId, 2)).toBe(next);
+    expect(await read(mcp.structuredContent.artifactId, 2)).toBe(next);
   });
 });
 
 describe("a reference in a place a browser loads from is still refused", () => {
-  const BAD = "/_sdk/@ui-sdk/web@9.9.9/browser/web.js";
+  const BAD = "/_sdk/@ui-sdk/evil.js";
   it.each([
     ["a script src", `<script type="module" src="${BAD}"></script>`],
     ["a stylesheet href", `<link rel="stylesheet" href="/_sdk/@ui-sdk/web@0.1.0-beta.23/browser/nope.css">`],
@@ -60,6 +63,13 @@ describe("a reference in a place a browser loads from is still refused", () => {
     ["a script that opens a comment", `<script><!--<script></script><p>${BAD}</p></script>`],
     ["a script text that only looks like an end tag", `<script>var a="</scripts>"; import "${BAD}";</script>`],
     ["upper case tags", `<SCRIPT SRC="${BAD}"></SCRIPT >`],
+    // Found in review: the scanner once read these as text, a browser loads them.
+    ["a comment holding > and quotes", `<!-- > <a title=" --> <img title='"> ' src=${BAD}>`],
+    ["an = at the start of an attribute name", `<a ="><img alt='">' src=${BAD}>`],
+    ["svg style content, which is markup", `<svg><style><a title="</style>"/>a{background:url(${BAD})}</style></svg><a>x</a>`],
+    ["svg style with CDATA", `<svg><style><![CDATA[ </style> {} a{background:url(${BAD})} ]]></style></svg>`],
+    ["svg script content, which is markup", `<svg><script><a title="</script>"></a>import('${BAD}')</script></svg>`],
+    ["math, then a reference", `<math><mi>x</mi></math><p>y</p><img src="${BAD}">`],
     ["a bare module name in a script", `<script type="importmap">{"imports":{"x":"@ui-sdk/web@9"}}</script>`],
   ])("%s, over /v1 and MCP", async (_name, body) => {
     const html = page(body);

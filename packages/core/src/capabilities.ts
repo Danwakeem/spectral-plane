@@ -316,10 +316,10 @@ async function htmlBytesOf(html: unknown): Promise<Result<Uint8Array>> {
         `For @ui-sdk/web the only supported one is ${supported}. ` +
         `For @speck/look the only supported address is the line ${LOOK_LINK} ` +
         "(its fonts are loaded by the stylesheet itself, not linked). " +
-        "In a script, stylesheet, attribute or any other place a browser loads from, " +
+        "In a script, stylesheet, attribute or any other markup (not in plain text), " +
         "every mention of @ui-sdk/web must name that version followed by a slash, " +
         "and every /_sdk/ path must be exactly one of the files served. " +
-        "Text a person reads is not checked. " +
+        "Plain text outside markup is not checked. " +
         "URLs built by script are not checked here: the viewer blocks other sources.",
     );
   }
