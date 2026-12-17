@@ -1,7 +1,7 @@
 ---
 id: T-0168
 title: Invite a person to a private page by link, view or edit (invite build 2)
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
