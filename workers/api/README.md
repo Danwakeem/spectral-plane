@@ -727,7 +727,7 @@ Every step has a time limit, and the guard keeps room for rollback inside the jo
 
 Migrations must be backward-compatible (expand, then contract in a later deploy): a rollback restores Worker code and config, not D1.
 
-The workflow needs the GitHub environment `production` (branch rule exactly `main`, no reviewers) with the secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `E2E_PUBLISH_KEY`, and the real `database_id` in `wrangler.jsonc`. That environment and every other hand-made resource are listed in [`infra/MANUAL.md`](../../infra/MANUAL.md); `scripts/infra-drift-github` checks the environment.
+The workflow needs the GitHub environment `production` (branch rule exactly `main`, no reviewers) with the secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `E2E_PUBLISH_KEY` (and, optionally, `SMOKE_STANDING_LINK`: the link id of a standing page with "visitors can change data" on, for the smoke's visitor-change step; steps in the manual), and the real `database_id` in `wrangler.jsonc`. That environment and every other hand-made resource are listed in [`infra/MANUAL.md`](../../infra/MANUAL.md); `scripts/infra-drift-github` checks the environment.
 
 ## Bulk actions on Pages (T-0135)
 
