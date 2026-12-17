@@ -183,10 +183,11 @@ const unauthorized = () => fail("unauthorized", "a valid publish key is required
 // One answer for unknown, malformed and not permitted, so that none tells the others apart.
 const noSuchArtifact = () => fail("not_found", "no such artifact");
 const noSuchVersion = () => fail("not_found", "no such version");
-const conflict = (at: number, base: number) =>
+const conflict = (at: number, base: number, edits = false) =>
   fail(
     "conflict",
-    `the page is at version ${at}, not ${base}. Read version ${at}, redo your change on it, and send baseVersion ${at}.`,
+    `the page is at version ${at}, not ${base}. Read version ${at}, redo your change on it, and send baseVersion ${at}.` +
+      (edits ? " If the same edits still apply to it, you may send them again with that baseVersion." : ""),
   );
 const isVersion = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
@@ -730,9 +731,62 @@ async function previewPeople(artifactId: string, ctx: Context): Promise<PreviewP
   );
 }
 
+/** The most edits one request may carry. */
+const MAX_EDITS = 20;
+
+/** The `edits` of a revise request, or why they are refused. */
+function editsOf(raw: unknown): Result<{ oldText: string; newText: string }[]> {
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > MAX_EDITS) {
+    return fail("invalid_request", `edits must be a list of 1 to ${MAX_EDITS} items, each { oldText, newText }`);
+  }
+  const edits: { oldText: string; newText: string }[] = [];
+  for (const [i, item] of raw.entries()) {
+    const oldText = field(item, "oldText");
+    const newText = field(item, "newText");
+    if (typeof oldText !== "string" || oldText === "" || !oldText.isWellFormed()) {
+      return fail("invalid_request", `edits[${i}].oldText must be a non-empty string`);
+    }
+    if (typeof newText !== "string" || !newText.isWellFormed()) {
+      return fail("invalid_request", `edits[${i}].newText must be a string (it may be empty)`);
+    }
+    edits.push({ oldText, newText });
+  }
+  return { ok: true, value: edits };
+}
+
 /**
- * Saves a new version of an artifact (R-0005 §3), from new `html` or by
- * restoring `fromVersion` (§5.2). `baseVersion` is the version the caller read:
+ * The page that version `base` becomes under `edits`, applied in order (T-0167, R-0025). Each `oldText` must occur
+ * exactly once in the text as it stands at that point. The result is then checked and sized as any new html is.
+ */
+async function editedHtml(
+  artifactId: string,
+  base: number,
+  edits: { oldText: string; newText: string }[],
+  ctx: ReviseContext,
+): Promise<Result<Uint8Array>> {
+  const stored = await ctx.store.readVersion(artifactId, base);
+  if (!stored) return noSuchVersion();
+  // ignoreBOM keeps a leading byte order mark; the default would drop it.
+  let text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.html);
+  for (const [i, { oldText, newText }] of edits.entries()) {
+    const first = text.indexOf(oldText);
+    if (first === -1) return fail("invalid_request", `edits[${i}].oldText is not in version ${base}`);
+    let times = 1;
+    for (let at = text.indexOf(oldText, first + 1); at !== -1; at = text.indexOf(oldText, at + 1)) times++;
+    if (times > 1) {
+      return fail(
+        "invalid_request",
+        `edits[${i}].oldText occurs ${times} times in version ${base}; include more of the text around it`,
+      );
+    }
+    text = text.slice(0, first) + newText + text.slice(first + oldText.length);
+  }
+  return htmlBytesOf(text);
+}
+
+/**
+ * Saves a new version of an artifact (R-0005 §3), from new `html`, by applying
+ * `edits` to the version read, or by restoring `fromVersion` (§5.2). `baseVersion` is the version the caller read:
  * the update is saved only if the artifact is still at it.
  */
 export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promise<Result<Revised>> {
@@ -741,22 +795,25 @@ export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promis
   const base = field(input, "baseVersion");
   const html = field(input, "html");
   const fromVersion = field(input, "fromVersion");
+  const rawEdits = field(input, "edits");
   const rawTitle = field(input, "title");
 
   if (typeof artifactId !== "string") return fail("invalid_request", "artifactId must be a string");
   if (!isVersion(base)) {
     return fail("invalid_request", "baseVersion must be a whole number, 1 or more: the version you read");
   }
-  if ((html === undefined) === (fromVersion === undefined)) {
-    return fail("invalid_request", "give exactly one of html or fromVersion");
+  if ([html, fromVersion, rawEdits].filter((given) => given !== undefined).length !== 1) {
+    return fail("invalid_request", "give exactly one of html, fromVersion or edits");
   }
+  const edits = rawEdits === undefined ? null : editsOf(rawEdits);
+  if (edits && !edits.ok) return edits;
   if (fromVersion !== undefined && !isVersion(fromVersion)) {
     return fail("invalid_request", "fromVersion must be a whole number, 1 or more");
   }
   const title = rawTitle === undefined ? null : titleOf(rawTitle);
   if (title && !title.ok) return title;
   // A restored page was accepted once, and may predate a rule, so it is not checked again.
-  const checked = html === undefined ? null : await htmlBytesOf(html);
+  let checked = html === undefined ? null : await htmlBytesOf(html);
   if (checked && !checked.ok) return checked;
 
   const state = ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId, ctx.principal.account ?? null) : null;
@@ -764,7 +821,13 @@ export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promis
   // Nobody has read a version beyond the current one: it only ever grows, and every read is from the
   // primary database. So this is no retry, and the check for one below must not be reached: a
   // matching version saved meanwhile would be reported as this request's.
-  if (base > state.currentVersion) return conflict(state.currentVersion, base);
+  if (base > state.currentVersion) return conflict(state.currentVersion, base, edits !== null);
+  // The edits are applied to the version the caller read, which is not always the current one: a stale base is
+  // refused by addVersion below, and a repeat of a saved call gets the same bytes again.
+  if (edits) {
+    checked = await editedHtml(artifactId, base, edits.value, ctx);
+    if (!checked.ok) return checked;
+  }
 
   const source = fromVersion === undefined ? null : await ctx.store.versionOf(artifactId, fromVersion);
   if (fromVersion !== undefined && !source) return noSuchVersion();
@@ -830,7 +893,7 @@ export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promis
     if (next.title === expected) return saved();
   }
   const now = await ctx.store.stateOf(artifactId);
-  return now ? conflict(now.currentVersion, base) : noSuchArtifact();
+  return now ? conflict(now.currentVersion, base, edits !== null) : noSuchArtifact();
 }
 
 /**
