@@ -1,7 +1,7 @@
 ---
 id: T-0166
 title: One rule for who may do what on a page, and the grants table (invite build 1)
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
