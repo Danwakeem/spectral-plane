@@ -24,3 +24,6 @@
 ## Deviations / notes
 - No smoke step, as the contract says (the frame cannot be driven from `scripts/smoke`).
 - Anything that runs in the owner's frame can change that page's own data (accepted, README states it). A page script's `fetch` of any `/s/…` address, on any host, reaches the page's own data.
+
+## Founder proof (2026-12-16)
+- The founder opened a board inside the app and it read and kept its cards (confirmed in the executive session; recorded from the handoff of 2026-12-17).

@@ -30,3 +30,6 @@ You are helping me keep a board up to date. The board is a page in my pages, tit
 ...
 Keep card details free of secrets, passwords, keys and private links.
 ```
+
+## Founder proof (2026-12-16)
+- The founder made a private copy of the board from Browse and it opened in the app (confirmed in the executive session; recorded from the handoff of 2026-12-17).
