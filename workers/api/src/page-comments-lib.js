@@ -248,9 +248,14 @@ function resolveExact(doc, from, steps) {
 function frameScript(sources) {
   const run = function () {
     let picking = false;
+    // The app asks for a described pick (T-0174): the frame says what the part is, from its own document, not only where it is.
+    let describing = false;
+    // Where each pinned thread's part is, from the last "speckPlace" (thread number -> element).
+    let placedParts = new Map();
     let marked = null;
-    const unmark = () => { if (marked) { marked.el.style.outline = marked.outline; marked = null; } };
-    const mark = (el) => { unmark(); if (el && el !== document.body && el.style) { marked = { el, outline: el.style.outline }; el.style.outline = "2px solid #2a7de1"; } };
+    // The mark is a style attribute on the page's own element; it is put back exactly as it was (no empty `style=""` left behind), so that a part's fingerprint is the page's own.
+    const unmark = () => { if (marked) { if (marked.style === null) marked.el.removeAttribute("style"); else marked.el.setAttribute("style", marked.style); marked = null; } };
+    const mark = (el) => { unmark(); if (el && el !== document.body && el.style) { marked = { el, style: el.getAttribute("style") }; el.style.outline = "2px solid #2a7de1"; } };
 
     // ---- bubbles
     let layer = null;       // { host, box }
@@ -356,8 +361,7 @@ function frameScript(sources) {
     };
     // "Show on page": bring the part into view and light it up with a CSS animation (a rule, no timer); the light stays in the
     // layer, faded out, until the next one.
-    const go = (m) => {
-      const el = where(m);
+    const goTo = (el) => {
       if (!el || el === document.documentElement) return;
       el.scrollIntoView({ block: "center", inline: "nearest" });
       if (flash) flash.node.remove();
@@ -369,20 +373,54 @@ function frameScript(sources) {
       watch();
       place();
     };
+    const go = (m) => goTo(where(m));
+
+    // "speckPlace" (T-0174): the app sends the anchors of this page's own comments and which bubbles to show; the frame finds each part
+    // in its own document, draws the bubbles, and says back only numbers: which threads were found, which were found only by their place,
+    // which bubbles were drawn. Nothing of the page's text or html goes back.
+    const placeThem = (m) => {
+      if (!m || typeof m !== "object" || !Number.isSafeInteger(m.seq) || !Array.isArray(m.threads)) return;
+      const threads = [];
+      const seen = new Set();
+      for (const t of m.threads.slice(0, 500)) {
+        if (!t || !Number.isSafeInteger(t.n) || t.n < 1 || seen.has(t.n) || !t.anchor || typeof t.anchor !== "object" || Array.isArray(t.anchor)) continue;
+        seen.add(t.n);
+        threads.push({ number: t.n, anchor: t.anchor, resolved: t.resolved === true });
+      }
+      const found = placeThreads(finderOf(document), threads);
+      placedParts = found.places;
+      const made = m.show === true ? bubbleItems(document, threads, found.places, found.changed, m.resolved === true) : { items: [], drawn: new Set() };
+      draw({ current: m.current, items: made.items });
+      const placed = [];
+      for (const [n, el] of found.places) if (el) placed.push(n);
+      window.parent.postMessage({ speckPlaced: { seq: m.seq, placed, changed: Array.from(found.changed), drawn: Array.from(made.drawn) } }, "*");
+    };
+    // A described pick: the clicked part and up to eleven parts above it (never the body), each as it would be recorded.
+    const describePick = (el, fx, fy) => {
+      unmark();
+      const finder = finderOf(document);
+      const chain = [];
+      for (let node = el, i = 0; node && i < 12 && node !== document.body && node !== document.documentElement && document.body.contains(node); node = node.parentElement, i++) {
+        chain.push(describe(document, finder, node, i === 0 ? { fx, fy } : null));
+      }
+      window.parent.postMessage({ speckPicked: { chain } }, "*");
+    };
     const setPicking = (on) => { picking = on; if (layer) layer.box.style.pointerEvents = on ? "none" : "auto"; };
 
     window.addEventListener("message", (event) => {
       if (event.source !== window.parent) return;
       const data = event.data;
       if (!data || typeof data !== "object") return;
-      if (data.speckPick === "on") { setPicking(true); document.documentElement.style.cursor = "crosshair"; }
-      else if (data.speckPick === "off") { setPicking(false); document.documentElement.style.cursor = ""; unmark(); }
+      if (data.speckPick === "on") { setPicking(true); describing = data.describe === true; document.documentElement.style.cursor = "crosshair"; }
+      else if (data.speckPick === "off") { setPicking(false); describing = false; document.documentElement.style.cursor = ""; unmark(); }
       else if (data.speckMark !== undefined) {
         const m = data.speckMark;
         mark(m && Array.isArray(m.steps) ? resolvePath(document, m.from, m.steps) : null);
       }
       else if (data.speckBubbles !== undefined) draw(data.speckBubbles);
       else if (data.speckGo !== undefined) go(data.speckGo);
+      else if (data.speckPlace !== undefined) placeThem(data.speckPlace);
+      else if (data.speckGoTo !== undefined) goTo(Number.isSafeInteger(data.speckGoTo) ? placedParts.get(data.speckGoTo) : null);
     });
     // Focus inside the frame keeps Escape from the app's own handler: tell the app, which cancels the pick.
     document.addEventListener("keydown", (event) => { if (picking && event.key === "Escape") window.parent.postMessage({ speckPick: "cancel" }, "*"); }, true);
@@ -395,6 +433,7 @@ function frameScript(sources) {
       if (!(el instanceof Element)) return;
       const box = el.getBoundingClientRect();
       const frac = (v, size) => (size > 0 ? Math.min(1, Math.max(0, v / size)) : 0.5);
+      if (describing) { describePick(el, frac(event.clientX - box.left, box.width), frac(event.clientY - box.top, box.height)); return; }
       const part = pathOf(document, el) || { from: null, steps: [] };
       window.parent.postMessage({ speckPick: { from: part.from, steps: part.steps, fx: frac(event.clientX - box.left, box.width), fy: frac(event.clientY - box.top, box.height) } }, "*");
     }, true);
@@ -415,7 +454,6 @@ function frameScript(sources) {
   };
   return "<script>(function(){" + sources.join("\n") + "(" + run.toString() + ")();})();<" + "/script>";
 }
-const FRAME_SCRIPT = frameScript([usableId, uniqueId, pathOf, resolvePath, resolveExact].map((f) => f.toString()));
 
 
 // The one message that asks the agent to act on one comment (T-0097, T-0098). The line that names the one thread to act on (number,
@@ -759,10 +797,73 @@ function acceptPick(raw, doc) {
   return { el: el === null || el === doc.body ? null : el, at: { fx: fractionOf(fx), fy: fractionOf(fy) } };
 }
 
+// The frame's answer to "speckPlace" (T-0174): believed only for the request just made (`seq`), and only numbers of the threads that
+// request named. `placed` are the parts found, `changed` and `drawn` are among them. Anything else, and the whole answer is refused.
+// Returns { placed, changed, drawn } as sets, or null.
+function acceptPlaced(raw, seq, asked) {
+  if (!raw || typeof raw !== "object" || raw.seq !== seq) return null;
+  const take = (list, among) => {
+    if (!Array.isArray(list) || list.length > 500) return null;
+    const out = new Set();
+    for (const n of list) {
+      if (!Number.isSafeInteger(n) || !among.has(n)) return null;
+      out.add(n);
+    }
+    return out;
+  };
+  const placed = take(raw.placed, asked);
+  if (placed === null) return null;
+  const changed = take(raw.changed, placed);
+  const drawn = take(raw.drawn, placed);
+  return changed === null || drawn === null ? null : { placed, changed, drawn };
+}
+
+// The frame's answer to a described pick (T-0174): the clicked part and the parts above it, each { text, anchor }, in order. The text
+// is shown as text and the anchor is only ever sent on, as JSON, to the core, which is the one that checks it (AP-009); here it must be
+// a plain object that fits what an anchor may be, or null for the whole page. Returns [{ text, anchor }] (possibly none), or null.
+function acceptPicked(raw) {
+  if (!raw || typeof raw !== "object" || !Array.isArray(raw.chain) || raw.chain.length > 16) return null;
+  const chain = [];
+  for (const item of raw.chain) {
+    if (!item || typeof item !== "object" || typeof item.text !== "string" || Array.from(item.text).length > 300) return null;
+    let anchor = null;
+    if (item.anchor !== null) {
+      if (!item.anchor || typeof item.anchor !== "object" || Array.isArray(item.anchor)) return null;
+      let json;
+      try { json = JSON.stringify(item.anchor); } catch (error) { return null; }
+      if (typeof json !== "string" || new TextEncoder().encode(json).length > ANCHOR_BYTES) return null;
+      anchor = JSON.parse(json);
+    }
+    chain.push({ text: item.text.toWellFormed(), anchor });
+  }
+  return chain;
+}
+
 // "Bubble N was pressed": believed only for a number that was drawn. Returns the number, or null.
 function acceptPress(n, drawn) {
   return Number.isSafeInteger(n) && drawn.has(n) ? n : null;
 }
 
-return { textOf, cut, cutEnd, usableId, uniqueId, pathOf, resolvePath, resolveExact, frameScript, FRAME_SCRIPT, sha256, attributesOf, lookOf, finderOf, describe, ANCHOR_BYTES, FITS, looksOf, compose, cutQuote, askText, fractionOf, placeThreads, bubbleItems, acceptPick, acceptPress };
+// The frame's script is made once, here, after everything it copies exists: the functions by their source text, and the constants and arrows
+// they need by name (an arrow's text has none). The frame has its own copy of the finder and of describe (T-0174), so that the stored page
+// never has to be parsed outside it.
+// A bundler may rename an inner name to keep it apart from another module's (it did: `cut` became `cut2`), and the copied text would then
+// call a name that is not there. The arrows are declared under the name they carry now; a constant is checked, so that a rename is a
+// failure at load (the deploy's smoke check) and not a silent hole in the frame.
+for (const [name, user] of [["SKIPPED", textOf], ["BLOCKS", textOf], ["FITS", describe], ["ANCHOR_BYTES", describe], ["SHA", sha256]]) {
+  if (!new RegExp("\\b" + name + "\\b").test(user.toString())) throw new Error("the frame script cannot copy " + name + ": it was renamed");
+}
+const FRAME_SCRIPT = frameScript([
+  "const SKIPPED=new Set(" + JSON.stringify([...SKIPPED]) + ");",
+  "const BLOCKS=new Set(" + JSON.stringify([...BLOCKS]) + ");",
+  "const FITS=" + JSON.stringify(FITS) + ";",
+  "const ANCHOR_BYTES=" + ANCHOR_BYTES + ";",
+  "let SHA=null;",
+  "const " + cut.name + "=" + cut.toString() + ";",
+  "const " + cutEnd.name + "=" + cutEnd.toString() + ";",
+  "const " + fractionOf.name + "=" + fractionOf.toString() + ";",
+  ...[usableId, uniqueId, pathOf, resolvePath, resolveExact, textOf, sha256, attributesOf, lookOf, finderOf, describe, placeThreads, bubbleItems].map((f) => f.toString()),
+]);
+
+return { textOf, cut, cutEnd, usableId, uniqueId, pathOf, resolvePath, resolveExact, frameScript, FRAME_SCRIPT, sha256, attributesOf, lookOf, finderOf, describe, ANCHOR_BYTES, FITS, looksOf, compose, cutQuote, askText, fractionOf, placeThreads, bubbleItems, acceptPick, acceptPlaced, acceptPicked, acceptPress };
 }
