@@ -838,7 +838,8 @@ function acceptPicked(raw) {
       if (typeof anchor.snapshot !== "string" || anchor.snapshot !== item.text) return null;
       anchor.snapshot = anchor.snapshot.toWellFormed();
     }
-    chain.push({ text: item.text.toWellFormed(), anchor });
+    // A whole-page item (anchor null) has no snapshot to match, so the page may not choose its text: it is the honest frame's fixed label.
+    chain.push({ text: anchor === null ? "The whole page" : item.text.toWellFormed(), anchor });
   }
   return chain;
 }

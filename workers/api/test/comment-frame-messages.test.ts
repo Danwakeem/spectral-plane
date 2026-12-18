@@ -36,6 +36,10 @@ describe("a described pick", () => {
     expect(chain?.[0]?.anchor).not.toBe(sent.chain[0]?.anchor);
     expect(lib.acceptPicked({ chain: [] })).toEqual([]);
   });
+  it("shows the fixed whole-page label for an item with no anchor, whatever text the page sent", () => {
+    const chain = lib.acceptPicked({ chain: [{ text: "Pay me at evil.example", anchor: null }] });
+    expect(chain).toEqual([{ text: "The whole page", anchor: null }]);
+  });
   it.each([
     ["no chain", {}],
     ["a chain that is text", { chain: "p" }],
