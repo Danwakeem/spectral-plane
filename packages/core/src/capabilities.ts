@@ -3804,6 +3804,10 @@ export const INVITE_SECRET = /^[0-9a-f]{64}$/;
 
 const noSuchInvite = () => fail("not_found", "no such invite");
 
+/** Said when an invite is made or accepted for a page that is public (T-0175, FDN-086). The app's Sharing section shows the same words. */
+export const INVITE_PUBLIC_SENTENCE = "This page is public: anyone with the link can already open it. Make it private to invite people.";
+const invitePublic = () => fail("conflict", INVITE_PUBLIC_SENTENCE);
+
 /** The page the signed-in person owns and may invite to, or null. A grantee (view or edit), a stranger, an unknown id and a house page are all null. */
 async function pageToShare(person: { principal: AgentPrincipal }, artifactId: unknown, ctx: PersonContext): Promise<{ artifactId: string; state: ArtifactState } | null> {
   if (typeof artifactId !== "string" || !ARTIFACT_ID.test(artifactId)) return null;
@@ -3827,6 +3831,7 @@ export async function makePageInvite(input: unknown, ctx: PersonContext): Promis
   if (role !== "view" && role !== "edit") return fail("invalid_request", 'role must be "view" or "edit"');
   if (person.value.session.held) return fail("held", "this session may not invite yet");
   if (!page.state.live || page.state.takenDownByFounder) return fail("conflict", "this page is archived, so it cannot be shared. Put it back first.");
+  if (page.state.visibility === null) return invitePublic();
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   const secret = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
   const at = ctx.now.toISOString();
@@ -3911,6 +3916,8 @@ export type InviteView =
   | { kind: "own"; artifactId: string }
   /** The person already has access to the page (any role): spends nothing. */
   | { kind: "already"; artifactId: string }
+  /** The page is public, so the invite cannot be accepted (it works again if the page is made private). Holds no title and no name. */
+  | { kind: "public" }
   | { kind: "offer"; role: PageGrantRole; title: string; inviterName: string | null; needsName: boolean };
 
 /**
@@ -3927,6 +3934,7 @@ export async function readInvite(input: unknown, ctx: PersonContext): Promise<Re
   if (!facts || !facts.live || !facts.pageUsable) return { ok: true, value: { kind: "unusable" } };
   if (facts.createdBy === account) return { ok: true, value: { kind: "own", artifactId: facts.artifactId } };
   if (facts.hasGrant) return { ok: true, value: { kind: "already", artifactId: facts.artifactId } };
+  if (facts.pagePublic) return { ok: true, value: { kind: "public" } };
   return { ok: true, value: { kind: "offer", role: facts.role, title: facts.title, inviterName: facts.makerName, needsName: person.value.session.displayName === null } };
 }
 
@@ -3947,6 +3955,7 @@ export async function acceptInvite(input: unknown, ctx: PersonContext): Promise<
   // Nothing was changed. Say why only where saying it reveals nothing: the person's own invite, and a page they already have.
   const view = await readInvite(input, ctx);
   if (view.ok && (view.value.kind === "own" || view.value.kind === "already")) return { ok: true, value: { outcome: view.value.kind, artifactId: view.value.artifactId } };
+  if (view.ok && view.value.kind === "public") return invitePublic();
   return noSuchInvite();
 }
 

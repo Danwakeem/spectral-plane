@@ -164,6 +164,13 @@ describe("inviting a person to a private page", () => {
     await see(people.getByText("Gus"));
     await people.getByRole("button", { name: "Remove" }).click();
     await count(owner.getByRole("dialog").locator("[data-person]"), 0);
+
+    // A public page (T-0175): Sharing says so in place of the invite form (the rules are in the workers project).
+    await stack.query("UPDATE artifacts SET visibility = NULL WHERE id = ?", artifactId);
+    await owner.reload();
+    const sharing = owner.getByRole("dialog", { name: "Share this page" });
+    await see(sharing.getByText("This page is public: anyone with the link can already open it. Make it private to invite people."));
+    await count(sharing.getByRole("button", { name: "Make a link" }), 0);
     expect((await guest.request.get(`${stack.app}/_api/pages/${artifactId}`)).status()).toBe(404);
     await guest.reload();
     await count(guest.getByRole("heading", { name: "Plan", level: 1 }), 0);

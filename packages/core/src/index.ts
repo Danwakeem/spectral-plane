@@ -5,6 +5,7 @@ export {
   acceptInvite,
   declineInvite,
   INVITE_SECONDS,
+  INVITE_PUBLIC_SENTENCE,
   INVITE_SECRET,
   listPageAccess,
   makePageInvite,
