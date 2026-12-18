@@ -11,6 +11,9 @@ import { when } from "@/lib/when";
 /** A date, for an end that is ahead of now (`when` words only the past). */
 const dayOf = (iso: string) => new Date(iso).toLocaleDateString("en", { month: "short", day: "numeric" });
 
+/** The same sentence as `INVITE_PUBLIC_SENTENCE` in the core, which refuses an invite to a public page (T-0175). */
+const PUBLIC_SENTENCE = "This page is public: anyone with the link can already open it. Make it private to invite people.";
+
 const ROLE_WORDS = { view: "Can view", edit: "Can edit" } as const;
 
 /** The dialog. `access` is null while closed; the page's loader reads it only for an address that asks for it. */
@@ -52,24 +55,32 @@ export function SharingDialog({ page, access, csrf, onClose }: { page: PageData;
             </section>
             <section aria-label="Invite with a link" className="space-y-2">
               <h3 className="text-sm font-medium">Invite with a link</h3>
-              {/* A plain form post, not a request of this app: the answer is a page of the server that shows the link this once. */}
-              <form method="post" action={`/pages/${page.id}/invite`} className="space-y-3">
-                <input type="hidden" name="csrf" value={csrf} />
-                <fieldset className="space-y-1">
-                  <legend className="sr-only">What the link allows</legend>
-                  <Label className="gap-2 font-normal">
-                    <input type="radio" name="role" value="view" defaultChecked className="size-4 accent-primary" />
-                    Can view and comment
-                  </Label>
-                  <Label className="gap-2 font-normal">
-                    <input type="radio" name="role" value="edit" className="size-4 accent-primary" />
-                    Can edit
-                  </Label>
-                </fieldset>
-                <Button type="submit" size="sm">
-                  Make a link
-                </Button>
-              </form>
+              {page.visibility === "public" ? (
+                <p data-public-invites="" className="text-sm text-muted-foreground">
+                  {PUBLIC_SENTENCE}
+                </p>
+              ) : (
+                <>
+                  {/* A plain form post, not a request of this app: the answer is a page of the server that shows the link this once. */}
+                  <form method="post" action={`/pages/${page.id}/invite`} className="space-y-3">
+                    <input type="hidden" name="csrf" value={csrf} />
+                    <fieldset className="space-y-1">
+                      <legend className="sr-only">What the link allows</legend>
+                      <Label className="gap-2 font-normal">
+                        <input type="radio" name="role" value="view" defaultChecked className="size-4 accent-primary" />
+                        Can view and comment
+                      </Label>
+                      <Label className="gap-2 font-normal">
+                        <input type="radio" name="role" value="edit" className="size-4 accent-primary" />
+                        Can edit
+                      </Label>
+                    </fieldset>
+                    <Button type="submit" size="sm">
+                      Make a link
+                    </Button>
+                  </form>
+                </>
+              )}
             </section>
             <section aria-label="Live invites" className="space-y-2">
               <h3 className="text-sm font-medium">Live invites</h3>

@@ -10,6 +10,7 @@ import {
   acceptInvite,
   AGENT_NAME_MAX,
   declineInvite,
+  INVITE_PUBLIC_SENTENCE,
   INVITE_SECRET,
   makeMyKey,
   makePageInvite,
@@ -273,6 +274,10 @@ const GONE_WORDS = "This invite link can't be used. Ask the person who sent it f
 /** The one page for a link that cannot be used, whatever the reason: the same bytes every time. */
 const unusablePage = () => html("This invite link can't be used", `<h1>This invite link can't be used</h1>\n<p>${esc(GONE_WORDS)}</p>\n<p><a class="button outline" href="/pages">Go to your pages</a></p>`, 200, [], INVITE_POSTS);
 
+/** An invite to a page that is public (T-0175): the sentence in place of Accept, no title, no name. Kept invite, works again once the page is private. */
+const publicInvitePage = () =>
+  html("This page is public", `<h1>This page is public</h1>\n<p>${esc(INVITE_PUBLIC_SENTENCE)}</p>\n<p><a class="button outline" href="/pages">Go to your pages</a></p>`, 200, [], INVITE_POSTS);
+
 /** The answer to the invite form: the link, once, built on the app's own origin. The only place the secret is ever written out. */
 function shownInvite(secret: string, role: "view" | "edit", artifactId: string, session: Session, env: Env): Response {
   const link = `${new URL(env.APP_ORIGIN!).origin}/invite/${secret}`;
@@ -315,6 +320,7 @@ function offerPage(view: Awaited<ReturnType<typeof readInvite>>, secret: string,
   const v = view.value;
   const who = `<p class="note">Signed in as <strong>${esc(session.displayName ?? session.name)}</strong>.</p>`;
   if (v.kind === "unusable") return unusablePage();
+  if (v.kind === "public") return publicInvitePage();
   if (v.kind === "own") {
     return html("Your own invite link", `<h1>This is your own invite link</h1>\n<p>You made it, so there is nothing to accept. Nothing was used: send the link to the person you mean.</p>\n<p><a class="button outline" href="/pages/${esc(v.artifactId)}">Open the page</a></p>`, 200, [], INVITE_POSTS);
   }
@@ -378,7 +384,7 @@ async function inviteAnswer(request: Request, env: Env, secret: string): Promise
   if (!session.ok) return refusedPage();
   if (decision === "accept") {
     const done = await acceptInvite({ token, csrf, secret }, context);
-    if (!done.ok) return done.error.code === "not_found" ? unusablePage() : refusedPage();
+    if (!done.ok) return done.error.code === "not_found" ? unusablePage() : done.error.code === "conflict" ? publicInvitePage() : refusedPage();
     const to = `/pages/${done.value.artifactId}`;
     if (done.value.outcome === "accepted") return redirect(to);
     return offerPage(await readInvite({ token, secret }, context), secret, session.value);

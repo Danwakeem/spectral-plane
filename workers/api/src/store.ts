@@ -607,6 +607,7 @@ export function artifactStore(env: Env): ArtifactStore {
                 (i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?3) AS live,
                 (a.owner = i.created_by AND a.created_by <> 'e2e'
                   AND EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AND NOT ${suspended("a.id")}) AS pageUsable,
+                (a.visibility IS NULL) AS pagePublic,
                 EXISTS (SELECT 1 FROM page_grants g WHERE g.artifact_id = a.id AND g.grantee_kind = 'account' AND g.grantee_id = ?2) AS hasGrant,
                 COALESCE((SELECT v.title FROM versions v WHERE v.artifact_id = a.id AND v.version = a.current_version), a.title, '') AS title,
                 (SELECT m.display_name FROM accounts m WHERE m.id = i.created_by) AS makerName
@@ -614,10 +615,10 @@ export function artifactStore(env: Env): ArtifactStore {
           WHERE i.fingerprint = ?1 AND i.kind = 'page'`,
       )
         .bind(fingerprint, account, at)
-        .first<{ artifactId: string; role: string; createdBy: string; live: number; pageUsable: number; hasGrant: number; title: string; makerName: string | null }>();
+        .first<{ artifactId: string; role: string; createdBy: string; live: number; pageUsable: number; pagePublic: number; hasGrant: number; title: string; makerName: string | null }>();
       const role = grantRole(row?.role);
       if (!row || role === null) return null;
-      return { artifactId: row.artifactId, role, createdBy: row.createdBy, live: row.live === 1, pageUsable: row.pageUsable === 1, hasGrant: row.hasGrant === 1, title: row.title, makerName: row.makerName };
+      return { artifactId: row.artifactId, role, createdBy: row.createdBy, live: row.live === 1, pageUsable: row.pageUsable === 1, pagePublic: row.pagePublic === 1, hasGrant: row.hasGrant === 1, title: row.title, makerName: row.makerName };
     },
 
     async acceptInvite(c) {
@@ -630,7 +631,7 @@ export function artifactStore(env: Env): ArtifactStore {
               WHERE fingerprint = ?1 AND kind = 'page' AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?3
                 AND role IN ('view', 'edit') AND created_by <> ?2
                 AND EXISTS (SELECT 1 FROM accounts p WHERE p.id = ?2 AND p.suspended_at IS NULL AND p.absorbed_into IS NULL)
-                AND EXISTS (SELECT 1 FROM artifacts a WHERE a.id = invites.target_id AND a.owner = invites.created_by AND a.created_by <> 'e2e'
+                AND EXISTS (SELECT 1 FROM artifacts a WHERE a.id = invites.target_id AND a.owner = invites.created_by AND a.created_by <> 'e2e' AND a.visibility IS NOT NULL
                               AND EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AND NOT ${suspended("a.id")})
                 AND NOT EXISTS (SELECT 1 FROM page_grants g WHERE g.artifact_id = invites.target_id AND g.grantee_kind = 'account' AND g.grantee_id = ?2)
                 AND (SELECT COUNT(*) FROM page_grants n WHERE n.artifact_id = invites.target_id AND n.grantee_kind = 'account') < ?4`,
@@ -701,11 +702,12 @@ export function artifactStore(env: Env): ArtifactStore {
                 EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AS live,
                 EXISTS (SELECT 1 FROM takedowns f WHERE f.artifact_id = a.id AND f.created_by = 'founder' AND f.undone_at IS NULL) AS founderDown,
                 ${suspended("a.id")} AS ownerSuspended,
+                a.visibility AS visibility,
                 ${grantOf("a.id", "?2")} AS grantRole
            FROM artifacts a WHERE a.id = ?1`,
       )
         .bind(artifactId, account ?? null)
-        .first<{ createdBy: string; owner: string | null; currentVersion: number; live: number; founderDown: number; ownerSuspended: number; grantRole: string | null }>();
+        .first<{ createdBy: string; owner: string | null; currentVersion: number; live: number; founderDown: number; ownerSuspended: number; visibility: string | null; grantRole: string | null }>();
       return (
         row && {
           createdBy: row.createdBy,
@@ -714,6 +716,7 @@ export function artifactStore(env: Env): ArtifactStore {
           live: row.live === 1,
           takenDownByFounder: row.founderDown === 1,
           ownerSuspended: row.ownerSuspended === 1,
+          visibility: row.visibility === "restricted" ? "restricted" : null,
           grant: grantRole(row.grantRole),
         }
       );

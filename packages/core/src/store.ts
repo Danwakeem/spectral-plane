@@ -95,6 +95,8 @@ export interface InviteFacts {
   live: boolean;
   /** The maker still owns the page, the page is shown (live link, owner not suspended) and `e2e` did not make it: the invite may be used. */
   pageUsable: boolean;
+  /** The page is public (T-0175): an invite to it cannot be accepted until it is private again. */
+  pagePublic: boolean;
   /** The asking account already holds a grant on the page. */
   hasGrant: boolean;
   /** The page's title (untrusted text). */
@@ -114,6 +116,8 @@ export interface ArtifactState {
   takenDownByFounder: boolean;
   /** Whether the page's owner is a suspended account. A page with no owner is never suspended. */
   ownerSuspended: boolean;
+  /** "restricted": a private page. null: public (R-0020 §5.1). */
+  visibility: "restricted" | null;
   /** The caller's own grant on the page (R-0024 I1), or null (none, or no account was asked for). */
   grant: PageGrantRole | null;
 }

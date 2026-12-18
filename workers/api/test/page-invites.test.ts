@@ -569,6 +569,82 @@ describe("who has access, and removing it (threats 4, 6, 7; acceptance 4)", () =
   });
 });
 
+const SENTENCE = "This page is public: anyone with the link can already open it. Make it private to invite people.";
+const setVisibility = async (owner: Person, id: string, visibility: "public" | "restricted") =>
+  expect((await json("/_api/pages/visibility", { token: owner.token, csrf: owner.csrf, body: { artifactId: id, visibility } })).status).toBe(200);
+
+describe("invites are for private pages only (T-0175, FDN-086)", () => {
+  it("a public page refuses the form post with the sentence and makes nothing; a private page works; a stranger's answer is the same as before (acceptance 1; threat 1)", async () => {
+    const owner = await person("Dana");
+    const stranger = await person("Sam");
+    const id = await publish(owner);
+    const strangerPrivate = await textOf(await form(`/pages/${id}/invite`, { token: stranger.token, csrf: stranger.csrf, fields: { role: "view" } }));
+    await setVisibility(owner, id, "public");
+    const refused = await textOf(await form(`/pages/${id}/invite`, { token: owner.token, csrf: owner.csrf, fields: { role: "view" } }));
+    expect(refused.status).toBe(409);
+    expect(refused.text).toContain(SENTENCE);
+    expect(await rows()).toEqual([]);
+    // The order of checks holds: a stranger (and an unknown page) are told what they were told before, whatever the visibility.
+    const strangerPublic = await textOf(await form(`/pages/${id}/invite`, { token: stranger.token, csrf: stranger.csrf, fields: { role: "view" } }));
+    const unknown = await textOf(await form(`/pages/${crypto.randomUUID()}/invite`, { token: stranger.token, csrf: stranger.csrf, fields: { role: "view" } }));
+    expect(strangerPublic).toEqual(strangerPrivate);
+    expect(strangerPublic).toEqual(unknown);
+    expect(strangerPublic.text).not.toContain("public");
+    // A bad role on a public page is still the role error, and an owner's wrong token still the refusal: the sentence is the last check.
+    expect((await form(`/pages/${id}/invite`, { token: owner.token, csrf: "wrong", fields: { role: "view" } })).status).not.toBe(409);
+    await setVisibility(owner, id, "restricted");
+    await invite(owner, id);
+    expect(await rows()).toHaveLength(1);
+  });
+
+  it("accepting while the page is public is refused with the sentence and makes no grant; the invite is kept and the same link works once the page is private again; No thanks still works (acceptance 2; threat 2)", async () => {
+    const owner = await person("Dana");
+    const guest = await person("Gus");
+    const id = await publish(owner, "Secret plans");
+    const secret = await invite(owner, id);
+    await setVisibility(owner, id, "public");
+    const offered = await textOf(await open(guest, secret));
+    expect(offered.status).toBe(200);
+    expect(offered.text).toContain(SENTENCE);
+    expect(offered.text).not.toContain('value="accept"');
+    expect(offered.text).not.toContain("Secret plans");
+    expect(offered.text).not.toContain("Dana");
+    const refused = await textOf(await accept(guest, secret));
+    expect(refused.text).toContain(SENTENCE);
+    expect(refused.text).not.toContain("Secret plans");
+    expect(await grants(id)).toEqual([]);
+    expect((await rows())[0]).toMatchObject({ used_at: null, used_by: null, revoked_at: null });
+    expect((await accept(guest, secret, { decision: "decline" })).status).toBe(200);
+    // A signed-out caller and an unknown link learn nothing new: the page is public, and the secret alone shows nothing.
+    expect((await textOf(await open(null, secret))).text).not.toContain(SENTENCE);
+    expect((await textOf(await open(guest, RANDOM))).text).toContain(UNUSABLE);
+    await setVisibility(owner, id, "restricted");
+    expect(await (await open(guest, secret)).text()).toContain("You are invited");
+    expect((await accept(guest, secret)).status).toBe(303);
+    expect(await grants(id)).toHaveLength(1);
+  });
+
+  it("an existing grant keeps working when the page is made public, and a pending invite and the people list stay (acceptance 3; threat 3)", async () => {
+    const owner = await person("Dana");
+    const viewer = await person("Vera");
+    const editor = await person("Eli");
+    const id = await publish(owner, "Shared plan");
+    for (const [who, role] of [[viewer, "view"], [editor, "edit"]] as const) expect((await accept(who, await invite(owner, id, role))).status).toBe(303);
+    const pending = await invite(owner, id);
+    await setVisibility(owner, id, "public");
+    expect(await grants(id)).toHaveLength(2);
+    const shared = await (await app("/_api/pages?scope=shared", { token: viewer.token })).json<{ pages: { artifactId: string; role: string }[] }>();
+    expect(shared.pages.map((p) => [p.artifactId, p.role])).toEqual([[id, "view"]]);
+    expect((await app(`/_api/pages/${id}`, { token: viewer.token })).status).toBe(200);
+    const revise = await call(`/v1/artifacts/${id}/versions`, { method: "POST", headers: headers(editor.key, { "Content-Type": "application/json" }), body: JSON.stringify({ baseVersion: 1, html: HTML("by the editor") }) });
+    expect(revise.status).toBe(201);
+    const access = await (await API(owner, `${id}/access`)).json<{ people: unknown[]; invites: unknown[] }>();
+    expect([access.people.length, access.invites.length]).toEqual([2, 1]);
+    expect((await rows()).filter((r) => r.used_at === null && r.revoked_at === null)).toHaveLength(1);
+    expect(pending).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
+
 describe("the secret stays out of everything else (threat 1)", () => {
   it("no log line, no answer of the access routes and no header other than the page that shows it holds the secret", async () => {
     const lines: string[] = [];
