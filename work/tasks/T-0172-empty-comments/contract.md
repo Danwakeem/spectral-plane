@@ -1,7 +1,7 @@
 ---
 id: T-0172
 title: The publish check handles empty comments the way a browser does
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

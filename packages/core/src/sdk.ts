@@ -228,7 +228,9 @@ const LETTER = /[A-Za-z]/;
  * Where the construct opened at `at` ends: just after its closing ">". It fails
  * closed: where it is not sure, it returns the length of the document, so the
  * rest is kept and judged as a loading position.
- * - A "<!--" comment ends only at "-->" or "--!>"; unterminated, it runs on.
+ * - A "<!--" comment ends at "-->" (counted from the second dash of "<!--", so
+ *   "<!-->" and "<!--->" are empty comments) or at "--!>"; a nested "<!--" changes
+ *   nothing; unterminated, it runs on.
  * - Another "<!" or "<?" construct, or "</" without a letter, ends at its first ">".
  * - A tag is read attribute by attribute as a browser's tokenizer does: a quote
  *   opens a value only right after "=" (and spaces), an unquoted value ends at
@@ -238,7 +240,10 @@ const LETTER = /[A-Za-z]/;
 function tagEnd(html: string, at: number): number {
   const length = html.length;
   if (html.startsWith("<!--", at)) {
-    const a = html.indexOf("-->", at + 4);
+    // "-->" is searched from at + 2, so "<!-->" and "<!--->" (a browser's abrupt
+    // closing of an empty comment) end at once. "--!>" only counts from at + 4:
+    // "<!---!>" does not end a comment in a browser.
+    const a = html.indexOf("-->", at + 2);
     const b = html.indexOf("--!>", at + 4);
     if (a < 0 && b < 0) return length;
     return a >= 0 && (b < 0 || a < b) ? a + 3 : b + 4;
