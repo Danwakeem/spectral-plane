@@ -52,9 +52,9 @@ describe("the comment library in the interface of a Worker built as production i
         const lib = new Function("return " + source)();
         const doc = new DOMParser().parseFromString(html, "text/html");
         const framed = lib.compose(html, "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'", doc, base, {});
-        const hasHelper = lib.FRAME_SCRIPT.includes("__name");
+        const hasHelper = lib.frameScriptText().includes("__name");
         document.getElementById("f").srcdoc = framed;
-        return { hasHelper, scripted: framed.includes(lib.FRAME_SCRIPT) };
+        return { hasHelper, scripted: framed.includes(lib.frameScriptText()) };
       },
       { source, html, base },
     );

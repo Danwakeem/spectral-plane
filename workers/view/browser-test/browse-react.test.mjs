@@ -51,9 +51,8 @@ beforeAll(async () => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "light" });
   page = await context.newPage();
   page.on("pageerror", (e) => violations.push(`pageerror ${e.message}`));
-  // The whole run. The private-copy test does not assert on this list after it opens the app's page view: there the shell parses the
-  // page's html with DOMParser to place comments, and newer Chromium logs "Applying inline style violates…" for the page's own <style>
-  // in that never-attached document (T-0163). The style is blocked, which is what is wanted; the message is the only effect.
+  // The whole run, including the private copy's page view in the app: that view's shell does not parse the page's html (T-0174), so the
+  // page's own <style> is never offered to the shell's policy, and nothing is logged (T-0163 found the message in CI's Chromium).
   page.on("console", (m) => /content security policy|refused to/i.test(m.text()) && violations.push(m.text()));
   page.setDefaultTimeout(10_000);
   // A visitor: another browser context, with no cookie of the app, watching for any policy violation of the copy's page.
@@ -158,5 +157,7 @@ describe("browse, and the board as a template", () => {
     expect(prompt).toContain(`with the page id ${id}`);
     expect(prompt).not.toMatch(/https?:|Anyone who has the link|paste this page|private page|Only I can see/);
     expect((await stack.query("SELECT visibility FROM artifacts WHERE id = ?", id))[0].visibility).toBe("restricted");
+    // The page view of a page with its own <style> logged a policy error here before the shell stopped parsing the page.
+    expect(violations).toEqual([]);
   });
 });

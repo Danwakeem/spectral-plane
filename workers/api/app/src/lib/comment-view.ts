@@ -1,7 +1,11 @@
 // The commenting view's store (R-0019 §7.2, T-0119): everything the view keeps outside React, read with useSyncExternalStore. One store per
-// open page and version. It holds the stored page (parsed, never run, never put into this document: S8), the threads, where each one is on
-// the page, what the frame was sent, and the view's switches. It keeps nothing that is more sensitive than the app already holds in memory
+// open page and version. It holds the stored page's text (compared, never parsed, never run, never put into this document: S8), the threads,
+// where each one is on the page, and the view's switches. It keeps nothing that is more sensitive than the app already holds in memory
 // (S5): the page's own html and its comments, never the session cookie, the form token or a key.
+//
+// Placing (T-0174): the shell does not parse the page. The frame holds the real document, so it finds the part each comment is pinned to,
+// draws the bubbles, and describes a picked part; the shell sends it the anchors of this page's own comments (never a note) and believes
+// only small, checked answers: numbers it asked about, and for a pick a text and an anchor that the core checks again when saved.
 //
 // No effect and no timer (FDN-027): the loader fills it, a ref callback attaches the frame and returns the cleanup, and the frame's own
 // `load` event and the person's clicks do the rest.
@@ -15,7 +19,7 @@ import { pageCommentsLib, type PageCommentsLib } from "../../../src/page-comment
 import type { PreviewData, ThreadData } from "@/lib/api";
 import { acceptStateAsk, answerStateAsk, type StateReply } from "@/lib/state-bridge";
 
-// The library is called once. It is used for what does not turn a function into text: the finder, the places, the bubbles and the paths.
+// The library is called once. It is used for what does not need a page: the words of a request and the checks of what the frame says.
 // The frame's script comes from the Worker's frame address, never from here (Vite renames the inner names the script's text needs).
 const lib: PageCommentsLib = pageCommentsLib();
 
@@ -67,7 +71,7 @@ export interface Draft {
 export interface CommentStore {
   subscribe: (listener: () => void) => () => void;
   getSnapshot: () => ViewState;
-  /** The page of this version, or null: nothing to draw. Parsed again only if the version or the text changed. */
+  /** The page of this version, or null: nothing to draw. Only its text is kept, to tell whether it changed. */
   setPage: (page: PreviewData | null) => void;
   setThreads: (threads: readonly ThreadData[]) => void;
   /** A ref callback for the frame: listens to it, and returns what stops listening. */
@@ -134,18 +138,17 @@ export function createCommentStore(artifactId: string): CommentStore {
     tab: "page",
   };
   const listeners = new Set<() => void>();
-  let doc: Document | null = null;
-  let finder: unknown = null;
   let html: string | null = null;
-  let places: Map<number, Element | null> = new Map();
-  let changed: Set<number> = new Set();
+  // The request the frame was last sent to place: its number, and the threads it named (an answer is believed only for these).
+  let seq = 0;
+  let asked: ReadonlySet<number> = new Set();
+  // The bubbles the frame drew: the only ones a press is believed for.
   let drawn: ReadonlySet<number> = new Set();
   let frame: HTMLIFrameElement | null = null;
   let ready = false;
-  let live = false;
   let title = "";
-  // The part picked: a part of the stored page (never of the live one), where in it, and what is recorded for it.
-  let picked: { el: Element | null; at: { fx: number; fy: number } | null; anchor: Record<string, unknown> | null } | null = null;
+  // The part picked, as the frame described it and the parts above it; `level` past the last is the whole page.
+  let picked: { chain: { text: string; anchor: Record<string, unknown> | null }[]; level: number } | null = null;
   // What a save was sent with (the words of the copied request come from it) and the clipboard's claim made in the click.
   let draft: Draft | null = null;
   let wanted: { resolve: (text: string) => void; reject: () => void; wrote: Promise<boolean> } | null = null;
@@ -158,57 +161,41 @@ export function createCommentStore(artifactId: string): CommentStore {
     for (const listener of [...listeners]) listener();
   };
 
-  // What the frame is sent to draw: paths, places in a part's box, numbers and flags, never a note. Nothing is said until there is
-  // something to draw, and what was drawn is taken away once.
-  const sendBubbles = () => {
-    let items: unknown[] = [];
-    drawn = new Set();
-    if (doc !== null && state.showBubbles) {
-      const made = lib.bubbleItems(doc, state.threads, places, changed, state.showResolved);
-      items = made.items;
-      drawn = made.drawn;
-    }
-    if (!ready || frame === null) return;
-    if (items.length === 0 && !live) return;
-    live = items.length > 0;
-    frame.contentWindow?.postMessage({ speckBubbles: { current: state.current !== null && drawn.has(state.current) ? state.current : null, items } }, "*");
-  };
-
-  const place = (threads: readonly ThreadData[]) => {
-    ({ places, changed } = lib.placeThreads(finder, threads));
-    const placed = new Set<number>();
-    const lost = new Set<number>();
-    for (const [number, el] of places) (el === null ? lost : placed).add(number);
-    return { placed, lost, changed: new Set(changed) };
+  // What the frame is sent to place and draw: the anchors of this page's threads, the numbers, a flag each and the view's switches, never a
+  // note or a thread id. It answers with numbers (see `onMessage`). Nothing is said until there is a frame that has loaded.
+  const sendPlace = () => {
+    if (!ready || frame === null || html === null) return;
+    const threads = state.threads.filter((thread) => thread.anchor !== null).map((thread) => ({ n: thread.number, anchor: thread.anchor, resolved: thread.resolved === true }));
+    seq += 1;
+    asked = new Set(threads.map((thread) => thread.n));
+    frame.contentWindow?.postMessage({ speckPlace: { seq, show: state.showBubbles, resolved: state.showResolved, current: state.current, threads } }, "*");
   };
 
   const choose = (number: number, goToPart: boolean) => {
     scroll = number;
     emit({ current: number, tab: goToPart ? "page" : "comments" });
-    sendBubbles();
-    const el = places.get(number);
-    const path = goToPart && doc !== null && el ? lib.pathOf(doc, el) : null;
-    if (path !== null && ready) frame?.contentWindow?.postMessage({ speckGo: { from: path.from, steps: path.steps } }, "*");
+    sendPlace();
+    if (goToPart && state.placed.has(number) && ready) frame?.contentWindow?.postMessage({ speckGoTo: number }, "*");
   };
 
   // The thread just written, shown as soon as there is a frame that has it.
   const settle = () => {
-    if (goTo === null || !ready || frame === null || !places.has(goTo)) return;
+    if (goTo === null || !ready || frame === null || !state.placed.has(goTo)) return;
     const number = goTo;
     goTo = null;
     choose(number, true);
   };
 
   const sendPick = (on: boolean) => {
-    if (ready) frame?.contentWindow?.postMessage({ speckPick: on ? "on" : "off" }, "*");
+    if (ready) frame?.contentWindow?.postMessage(on ? { speckPick: "on", describe: true } : { speckPick: "off" }, "*");
   };
 
-  const describePick = () => {
-    if (picked === null || doc === null) return;
-    const where = lib.describe(doc, finder, picked.el, picked.at);
-    picked.anchor = where.anchor;
-    emit({ mode: "composing", pick: { text: where.text, whole: picked.el === null } });
+  // What the picked level records: the frame's own description, or, past the parts it described, the whole page.
+  const recorded = (): { text: string; anchor: Record<string, unknown> | null; whole: boolean } => {
+    const part = picked === null ? undefined : picked.chain[picked.level];
+    return part === undefined ? { text: "The whole page", anchor: null, whole: true } : { ...part, whole: false };
   };
+  const describePick = () => emit({ mode: "composing", pick: { text: recorded().text, whole: recorded().whole } });
 
   const end = (patch: Partial<ViewState>) => {
     picked = null;
@@ -235,21 +222,16 @@ export function createCommentStore(artifactId: string): CommentStore {
     getSnapshot: () => state,
     setPage(page) {
       if (page === null) {
-        doc = null;
-        finder = null;
         html = null;
         picked = null;
         giveUpClipboard();
-        emit({ version: null, mode: "idle", pick: null, pending: false, ...place(state.threads) });
+        emit({ version: null, mode: "idle", pick: null, pending: false, placed: new Set(), lost: new Set(), changed: new Set() });
         return;
       }
       title = page.title;
       let stale = false;
       if (html !== page.html) {
-        // A parse that runs nothing; the document is never attached to this one.
         stale = html !== null && state.mode !== "idle";
-        doc = new DOMParser().parseFromString(page.html, "text/html");
-        finder = lib.finderOf(doc);
         html = page.html;
       }
       // A part picked on the page as it was is not a part of this one: the pick is dropped, the note is kept.
@@ -258,21 +240,22 @@ export function createCommentStore(artifactId: string): CommentStore {
         // A refusal the core just gave (it says which version the page is at) is the better words.
         end({ error: state.error ?? { kind: "comment", message: "The page was revised while you were writing. Nothing was saved. Pick the part again." } });
       }
-      emit({ version: page.version, ...place(state.threads) });
-      sendBubbles();
+      emit({ version: page.version });
+      sendPlace();
     },
     setThreads(threads) {
-      emit({ threads, ...place(threads) });
-      sendBubbles();
-      settle();
+      emit({ threads });
+      sendPlace();
     },
     attach(next) {
       if (next === null) return;
       frame = next;
       ready = false;
-      live = false;
-      // Only the frame's own window is believed. A bubble press only for a bubble that was drawn, and it only chooses that thread. A pick only
-      // while the person is picking, and only as far as the stored page agrees: it shows what would be recorded, and saves nothing.
+      drawn = new Set();
+      // Only the frame's own window is believed, and what it says is checked as data (the page in it is someone else's, and can send anything
+      // its window can). An answer to a placing only for the request just made and the threads named in it. A bubble press only for a bubble
+      // that was drawn, and it only chooses that thread. A pick only while the person is picking, and only if it is shaped as a described
+      // pick: it shows what would be recorded, and saves nothing (the core checks the anchor when the person saves).
       const onMessage = (event: MessageEvent) => {
         if (frame === null || event.source !== frame.contentWindow) return;
         const data: unknown = event.data;
@@ -288,14 +271,19 @@ export function createCommentStore(artifactId: string): CommentStore {
         } else if (Object.hasOwn(data, "speckBubble")) {
           const number = lib.acceptPress((data as { speckBubble: unknown }).speckBubble, drawn);
           if (number !== null) choose(number, false);
-        } else if (Object.hasOwn(data, "speckPick") && state.mode === "picking") {
-          if ((data as { speckPick: unknown }).speckPick === "cancel") {
-            end({ note: "", tell: false, error: null });
-            return;
-          }
-          const pick = lib.acceptPick((data as { speckPick: unknown }).speckPick, doc);
-          if (pick === null) return;
-          picked = { el: pick.el, at: pick.at, anchor: null };
+        } else if (Object.hasOwn(data, "speckPlaced")) {
+          const answer = lib.acceptPlaced((data as { speckPlaced: unknown }).speckPlaced, seq, asked);
+          if (answer === null) return;
+          drawn = answer.drawn;
+          const lost = new Set([...asked].filter((number) => !answer.placed.has(number)));
+          emit({ placed: answer.placed, lost, changed: answer.changed });
+          settle();
+        } else if (state.mode === "picking" && Object.hasOwn(data, "speckPick") && (data as { speckPick: unknown }).speckPick === "cancel") {
+          end({ note: "", tell: false, error: null });
+        } else if (state.mode === "picking" && Object.hasOwn(data, "speckPicked")) {
+          const chain = lib.acceptPicked((data as { speckPicked: unknown }).speckPicked);
+          if (chain === null) return;
+          picked = { chain, level: 0 };
           describePick();
         }
       };
@@ -310,37 +298,35 @@ export function createCommentStore(artifactId: string): CommentStore {
     },
     frameLoaded() {
       ready = true;
-      live = false;
-      sendBubbles();
+      drawn = new Set();
+      sendPlace();
       if (state.mode === "picking") sendPick(true);
-      settle();
     },
     setShowBubbles(on) {
       emit({ showBubbles: on });
-      sendBubbles();
+      sendPlace();
     },
     setShowResolved(on) {
       emit({ showResolved: on });
-      sendBubbles();
+      sendPlace();
     },
     choose,
     reload: () => emit({ frameKey: state.frameKey + 1 }),
     setTab: (tab) => emit({ tab }),
     startPick() {
-      if (doc === null || state.version === null || state.mode !== "idle" || state.replyTo !== null || state.pending) return;
+      if (html === null || state.version === null || state.mode !== "idle" || state.replyTo !== null || state.pending) return;
       picked = null;
       emit({ mode: "picking", pick: null, error: null, tab: "page" });
       sendPick(true);
     },
     wholePage() {
-      if (doc === null || state.mode === "idle") return;
-      picked = { el: null, at: null, anchor: null };
+      if (html === null || state.mode === "idle") return;
+      picked = { chain: [], level: 0 };
       describePick();
     },
     larger() {
-      if (picked?.el == null || doc === null || state.mode !== "composing") return;
-      const up = picked.el.parentElement;
-      picked = { el: up === null || up === doc.body || up === doc.documentElement ? null : up, at: null, anchor: null };
+      if (picked === null || state.mode !== "composing" || picked.level >= picked.chain.length) return;
+      picked = { chain: picked.chain, level: picked.level + 1 };
       describePick();
     },
     cancel() {
@@ -351,7 +337,7 @@ export function createCommentStore(artifactId: string): CommentStore {
     setTell: (tell) => emit({ tell }),
     beginSave() {
       if (state.mode !== "composing" || picked === null || state.version === null || state.pending || state.note.trim() === "") return null;
-      draft = { version: state.version, text: state.note, anchor: picked.anchor };
+      draft = { version: state.version, text: state.note, anchor: recorded().anchor };
       // The clipboard is claimed here, inside the click, with the words still to come: they are known once the comment has a number.
       wanted = null;
       if (state.tell) {

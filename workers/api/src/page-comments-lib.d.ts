@@ -37,10 +37,16 @@ export interface PageCommentsLib {
   describe(doc: Document, finder: unknown, el: Element | null, at: { fx: number; fy: number } | null): { text: string; anchor: Record<string, unknown> | null };
   /** A pick from the frame, believed only as far as the stored page agrees: the part (null for the whole page) and where in it. */
   acceptPick(raw: unknown, doc: Document | null): { el: Element | null; at: { fx: number; fy: number } } | null;
+  /** The frame's answer to "speckPlace": the numbers found, found by place only, and drawn; null unless it answers request `seq` and names only `asked` threads. */
+  acceptPlaced(raw: unknown, seq: number, asked: ReadonlySet<number>): { placed: Set<number>; changed: Set<number>; drawn: Set<number> } | null;
+  /** The frame's answer to a described pick: the part and the parts above it, each as it would be recorded; null if malformed. */
+  acceptPicked(raw: unknown): { text: string; anchor: Record<string, unknown> | null }[] | null;
   /** The one message that asks an agent to act on one comment (it quotes the title, the part and the note between « and »). */
   askText(title: string, artifactId: string, number: number, threadId: string, leftOn: number, current: number, part: string, note: string): string;
   /** The frame document's part before the page: the base, the policy as a <meta>, the referrer, the frame script, and the looks the page links. */
   compose(html: string, policy: string, doc: { getElementsByTagName(name: string): Iterable<Element> }, base: string, looks: Record<string, string>, extra?: string): string;
+  /** The frame's script, built on first use (never by the app's shell). */
+  frameScriptText(): string;
   [other: string]: any;
 }
 export function pageCommentsLib(): PageCommentsLib;
