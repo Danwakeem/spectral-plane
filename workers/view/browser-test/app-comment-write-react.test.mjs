@@ -378,22 +378,31 @@ describe("Copy request", () => {
 });
 
 // A page that tries what a page can try beside these controls (R-0019 §4.3, §6.2): forged bridge messages. `pick` is what it sends once picking has begun.
+// T-0174: the frame says what a pick is (`speckPicked`) and where the comments are (`speckPlaced`), so these are the messages a page forges.
 const FORGER = (pick) => `<script>
 const send = (m) => parent.postMessage(m, "*");
+const huge = { tag: "p", snapshot: "x", pad: "y".repeat(5000) };
 // Not picking yet: every one of these must change nothing.
-send({ speckPick: { from: null, steps: ["section[2]", "p[1]"], fx: 0.5, fy: 0.5 } });
+send({ speckPicked: { chain: [{ text: "forged before picking", anchor: null }] } });
+send({ speckPlaced: { seq: 1, placed: [1, 5], changed: [], drawn: [] } });
 send({ speckBubble: 1 }); send({ speckBubble: 9999 }); send({ speckBubble: "1" });
 send({ speckSave: { text: "forged", version: 1 } }); send({ speckReply: { text: "forged" } }); send({ speckResolve: 1 });
 send({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "add_comment", arguments: { text: "forged" } } });
 send({ type: "save", text: "forged" });
 window.addEventListener("message", (e) => {
   if (e.source !== parent || !e.data || e.data.speckPick !== "on") return;
-  // Picking has begun: picks that are not picks, then the one this page means to be believed, then things that are not picks.
-  send({ speckPick: { from: null, steps: Array(40).fill("p[1]"), fx: 0, fy: 0 } });
-  send({ speckPick: { from: "has a space", steps: [], fx: 0, fy: 0 } });
-  send({ speckPick: { from: 5, steps: [] } });
+  // Picking has begun: the old shape of a pick, picks that are not picks, then the one this page means to be believed, then things that are not picks.
+  send({ speckPick: { from: null, steps: ["section[2]", "p[1]"], fx: 0.5, fy: 0.5 } });
   send({ speckPick: "section[2]" });
-  send({ speckPick: ${JSON.stringify(pick)} });
+  send({ speckPicked: "section[2]" });
+  send({ speckPicked: { chain: "p" } });
+  send({ speckPicked: { chain: Array(17).fill({ text: "t", anchor: null }) } });
+  send({ speckPicked: { chain: [{ text: 5, anchor: null }] } });
+  send({ speckPicked: { chain: [{ text: "t", anchor: [1] }] } });
+  send({ speckPicked: { chain: [{ text: "t", anchor: huge }] } });
+  send({ speckPicked: { chain: [{ text: "ok", anchor: null }, { text: "bad", anchor: "p" }] } });
+  send({ speckPlaced: { seq: 0, placed: [], changed: [], drawn: [] } });
+  ${pick === null ? "" : `send({ speckPicked: ${JSON.stringify(pick)} });`}
   send({ speckSave: { text: "forged" } });
 });
 </script>`;
@@ -411,39 +420,35 @@ describe("a page that forges messages", () => {
     return { made, before };
   };
 
-  it("causes no write; while picking, a forged pick is resolved in the stored page and its snapshot is shown before Save, and nothing it says saves", async () => {
-    // The page names a real part (the paragraph of Risks) with out-of-range fractions: it is believed as far as the stored page agrees.
-    const { made, before } = await forged("Forger of a part", { from: null, steps: ["section[2]", "p[1]"], fx: 9, fy: -3 });
+  it("causes no write; every malformed message, the old shape of a pick and a pick or an answer that nobody asked for are ignored", async () => {
+    const { made, before } = await forged("Forger of nothing", null);
     await bar().click();
+    await see(page.locator("[data-hint]"));
+    // The page has said all it has: still picking, nothing to save, nothing written.
+    await frameOf().locator("#top").hover();
+    await count(page.locator("[data-compose]"), 0);
+    expect(await writes(made.artifactId)).toBe(before);
+    // The person's own click is believed, and is recorded from the frame's own description of the part clicked.
+    await frameOf().locator("#one-person").click();
     await see(page.locator("[data-compose]"));
     await text(page.locator("[data-snapshot]"), "One person runs all of it, so a bad week stops everything.");
-    // The first believed pick ends picking: what the page says after it is not believed, and nothing was written.
-    await see(page.locator("[data-frame-paused]"));
-    expect(await writes(made.artifactId)).toBe(before);
-    await page.locator("#compose-note").fill("my own words");
     await page.getByRole("button", { name: "Cancel" }).last().click();
     expect(await writes(made.artifactId)).toBe(before);
     expect(await rows(made.artifactId)).toEqual([]);
-    // Saved only by the person's own press, with the person's own words, on the part the page named, as recorded from the stored page.
-    await bar().click();
-    await see(page.locator("[data-compose]"));
-    await page.locator("#compose-note").fill("my own words");
-    await page.getByRole("button", { name: "Save" }).click();
-    await see(page.locator('li[data-thread="1"]'));
-    expect((await rows(made.artifactId)).map((r) => [r.body, r.via])).toEqual([["my own words", "session"]]);
-    const anchor = JSON.parse((await stack.query("SELECT anchor FROM comment_threads WHERE artifact_id = ?", made.artifactId))[0].anchor);
-    expect([anchor.tag, anchor.snapshot, anchor.at]).toEqual(["p", "One person runs all of it, so a bad week stops everything.", { fx: 1, fy: 0 }]);
   });
 
-  it("a forged pick of a part the stored page does not have is the whole page, shown as such before Save", async () => {
-    const { made, before } = await forged("Forger of nothing", { from: null, steps: ["div[7]", "p[1]"], fx: 0.5, fy: 0.5 });
+  it("a well-formed forged pick is what the page claims, shown as such before Save, and nothing it says saves", async () => {
+    // A page can claim what part it is: the person sees exactly what would be recorded before pressing Save, and the core checks the anchor.
+    const { made, before } = await forged("Forger of a part", { chain: [{ text: "What the page claims", anchor: { tag: "p", snapshot: "What the page claims", id: "no-such-part" } }] });
     await bar().click();
     await see(page.locator("[data-compose]"));
-    await text(page.locator("[data-snapshot]"), "The whole page");
-    await disabled(page.getByRole("button", { name: "Larger part" }));
+    await text(page.locator("[data-snapshot]"), "What the page claims");
+    // The first believed pick ends picking: what the page says after it is not believed, and nothing was written.
+    await see(page.locator("[data-frame-paused]"));
     expect(await writes(made.artifactId)).toBe(before);
     await page.getByRole("button", { name: "Cancel" }).last().click();
     expect(await writes(made.artifactId)).toBe(before);
+    expect(await rows(made.artifactId)).toEqual([]);
   });
 });
 
