@@ -119,7 +119,7 @@ function compose(html, policy, doc, base, looks, extra) {
   }
   return '<!DOCTYPE html><base href="' + attr(base) + '">' +
     '<meta http-equiv="Content-Security-Policy" content="' + attr(policy) + '">' +
-    '<meta name="referrer" content="no-referrer">' + FRAME_SCRIPT + (typeof extra === "string" ? extra : "") + styles + ownPictures(html, base);
+    '<meta name="referrer" content="no-referrer">' + frameScriptText() + (typeof extra === "string" ? extra : "") + styles + ownPictures(html, base);
 }
 
 // noscript left out, a space between block parts and at a line break, whitespace collapsed and refused characters
@@ -833,6 +833,10 @@ function acceptPicked(raw) {
       try { json = JSON.stringify(item.anchor); } catch (error) { return null; }
       if (typeof json !== "string" || new TextEncoder().encode(json).length > ANCHOR_BYTES) return null;
       anchor = JSON.parse(json);
+      // What the card shows is what is saved, by construction (S1): an item whose text is not its anchor's snapshot is refused, and the
+      // one string, made well-formed, is both. (The snapshot is still the page's own claim, taken from its live document.)
+      if (typeof anchor.snapshot !== "string" || anchor.snapshot !== item.text) return null;
+      anchor.snapshot = anchor.snapshot.toWellFormed();
     }
     chain.push({ text: item.text.toWellFormed(), anchor });
   }
@@ -844,26 +848,31 @@ function acceptPress(n, drawn) {
   return Number.isSafeInteger(n) && drawn.has(n) ? n : null;
 }
 
-// The frame's script is made once, here, after everything it copies exists: the functions by their source text, and the constants and arrows
-// they need by name (an arrow's text has none). The frame has its own copy of the finder and of describe (T-0174), so that the stored page
-// never has to be parsed outside it.
+// The frame's script is made on first use, by `compose`, after everything it copies exists: the functions by their source text, and the
+// constants and arrows they need by name (an arrow's text has none). The app's shell loads this library but never builds the script (it
+// is minified there, and the check below would fail on the renamed constants); only the code that serves the frame, in the Worker, does.
 // A bundler may rename an inner name to keep it apart from another module's (it did: `cut` became `cut2`), and the copied text would then
-// call a name that is not there. The arrows are declared under the name they carry now; a constant is checked, so that a rename is a
-// failure at load (the deploy's smoke check) and not a silent hole in the frame.
-for (const [name, user] of [["SKIPPED", textOf], ["BLOCKS", textOf], ["FITS", describe], ["ANCHOR_BYTES", describe], ["SHA", sha256]]) {
-  if (!new RegExp("\\b" + name + "\\b").test(user.toString())) throw new Error("the frame script cannot copy " + name + ": it was renamed");
+// call a name that is not there. The arrows are declared under the name they carry now; a constant is checked, so that a rename is an
+// error on the first frame request, which the browser tests (not the workers project or the smoke) show.
+let builtScript = null;
+function frameScriptText() {
+  if (builtScript !== null) return builtScript;
+  for (const [name, user] of [["SKIPPED", textOf], ["BLOCKS", textOf], ["FITS", describe], ["ANCHOR_BYTES", describe], ["SHA", sha256]]) {
+    if (!new RegExp("\\b" + name + "\\b").test(user.toString())) throw new Error("the frame script cannot copy " + name + ": it was renamed");
+  }
+  builtScript = frameScript([
+    "const SKIPPED=new Set(" + JSON.stringify([...SKIPPED]) + ");",
+    "const BLOCKS=new Set(" + JSON.stringify([...BLOCKS]) + ");",
+    "const FITS=" + JSON.stringify(FITS) + ";",
+    "const ANCHOR_BYTES=" + ANCHOR_BYTES + ";",
+    "let SHA=null;",
+    "const " + cut.name + "=" + cut.toString() + ";",
+    "const " + cutEnd.name + "=" + cutEnd.toString() + ";",
+    "const " + fractionOf.name + "=" + fractionOf.toString() + ";",
+    ...[usableId, uniqueId, pathOf, resolvePath, resolveExact, textOf, sha256, attributesOf, lookOf, finderOf, describe, placeThreads, bubbleItems].map((f) => f.toString()),
+  ]);
+  return builtScript;
 }
-const FRAME_SCRIPT = frameScript([
-  "const SKIPPED=new Set(" + JSON.stringify([...SKIPPED]) + ");",
-  "const BLOCKS=new Set(" + JSON.stringify([...BLOCKS]) + ");",
-  "const FITS=" + JSON.stringify(FITS) + ";",
-  "const ANCHOR_BYTES=" + ANCHOR_BYTES + ";",
-  "let SHA=null;",
-  "const " + cut.name + "=" + cut.toString() + ";",
-  "const " + cutEnd.name + "=" + cutEnd.toString() + ";",
-  "const " + fractionOf.name + "=" + fractionOf.toString() + ";",
-  ...[usableId, uniqueId, pathOf, resolvePath, resolveExact, textOf, sha256, attributesOf, lookOf, finderOf, describe, placeThreads, bubbleItems].map((f) => f.toString()),
-]);
 
-return { textOf, cut, cutEnd, usableId, uniqueId, pathOf, resolvePath, resolveExact, frameScript, FRAME_SCRIPT, sha256, attributesOf, lookOf, finderOf, describe, ANCHOR_BYTES, FITS, looksOf, compose, cutQuote, askText, fractionOf, placeThreads, bubbleItems, acceptPick, acceptPlaced, acceptPicked, acceptPress };
+return { textOf, cut, cutEnd, usableId, uniqueId, pathOf, resolvePath, resolveExact, frameScript, frameScriptText, sha256, attributesOf, lookOf, finderOf, describe, ANCHOR_BYTES, FITS, looksOf, compose, cutQuote, askText, fractionOf, placeThreads, bubbleItems, acceptPick, acceptPlaced, acceptPicked, acceptPress };
 }

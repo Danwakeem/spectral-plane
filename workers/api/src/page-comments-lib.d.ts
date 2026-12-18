@@ -45,6 +45,8 @@ export interface PageCommentsLib {
   askText(title: string, artifactId: string, number: number, threadId: string, leftOn: number, current: number, part: string, note: string): string;
   /** The frame document's part before the page: the base, the policy as a <meta>, the referrer, the frame script, and the looks the page links. */
   compose(html: string, policy: string, doc: { getElementsByTagName(name: string): Iterable<Element> }, base: string, looks: Record<string, string>, extra?: string): string;
+  /** The frame's script, built on first use (never by the app's shell). */
+  frameScriptText(): string;
   [other: string]: any;
 }
 export function pageCommentsLib(): PageCommentsLib;

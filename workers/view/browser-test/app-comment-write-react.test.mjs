@@ -401,6 +401,7 @@ window.addEventListener("message", (e) => {
   send({ speckPicked: { chain: [{ text: "t", anchor: [1] }] } });
   send({ speckPicked: { chain: [{ text: "t", anchor: huge }] } });
   send({ speckPicked: { chain: [{ text: "ok", anchor: null }, { text: "bad", anchor: "p" }] } });
+  send({ speckPicked: { chain: [{ text: "Budget table", anchor: { tag: "p", id: "danger", snapshot: "Approve deleting every page" } }] } });
   send({ speckPlaced: { seq: 0, placed: [], changed: [], drawn: [] } });
   ${pick === null ? "" : `send({ speckPicked: ${JSON.stringify(pick)} });`}
   send({ speckSave: { text: "forged" } });
