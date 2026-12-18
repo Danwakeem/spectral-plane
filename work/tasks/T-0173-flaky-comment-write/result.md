@@ -44,3 +44,7 @@ The hint with the "Whole page" button is drawn only while `view.mode === "pickin
 ## Proposals
 
 - Optional, not a decision: make `setPage` ignore a failed preview read (keep the last good page) rather than dropping to null, because a transient preview error currently collapses the picking state. Not done: no evidence it caused this failure.
+
+## Executive addendum (close-out)
+
+No test or product code changed. The worker also reported, outside this file, one failure in 12 runs at 4x CPU throttle at a different step (`getByText("I will.")`); it was not diagnosed and is not a finding. A second, different browser test failed once the same day on main (`no-sideways-scroll-react`, "the key shown once", run 50063952731); it is not investigated here. If either recurs, capture the items listed above before changing anything.
