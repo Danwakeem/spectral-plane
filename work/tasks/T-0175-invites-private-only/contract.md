@@ -1,7 +1,7 @@
 ---
 id: T-0175
 title: Invites are for private pages only
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
