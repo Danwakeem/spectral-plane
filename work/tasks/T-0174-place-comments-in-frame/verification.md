@@ -2,8 +2,8 @@
 task: T-0174
 reviewer: reviewer
 model: claude-opus-5-5
-reviewed_head: f7a889e3c3104f68f92ba627886cd5d5abf465e4
-verdict: fail
+reviewed_head: 7425bdd7c86ab04eeb6eeef6bdb58311749eb400
+verdict: pass-with-notes
 ---
 
 # T-0174 verification
@@ -293,3 +293,60 @@ result.md's summary of these refusals matches the code: they are refusals, not c
 ### Verdict
 
 **fail.** The only blocking finding is B2: one stale test reference makes CI's browser job fail. It is a two-reference fix to a test, with no product change. B1 is fixed on the real build, S1 holds for anchored items, and nothing else regressed. A round 3 needs only to see the whole browser suite pass after that fix.
+
+## Round 3 (at `7425bdd`, verdict pass-with-notes)
+
+I reviewed `git diff f7a889e..7425bdd`. The contract's last line now allows three review rounds; the executive changed it and wrote the reason there. Outside `work/`, the diff touches four files:
+- `workers/api/src/page-comments-lib.js`: one line in `acceptPicked`, plus a comment;
+- `workers/api/test/comment-frame-messages.test.ts`: one case added;
+- `workers/view/browser-test/comment-library.test.mjs`: two references changed;
+- `workers/view/test/page-comments-lib-minified.test.mjs`: header wording and one assertion.
+
+No other product code changed. Since the merge base, no file under `packages/`, `workers/view/src`, `app-react.ts`, `mcp.ts` or `page-preview.html` has changed (`git diff --stat 2a85e72 HEAD`).
+
+### B2: fixed
+
+- `comment-library.test.mjs` now reads `lib.frameScriptText()` in both places. The checks are the same as on the merge base: no `__name` helper, and the composed page includes the frame script.
+- Outside `docs/research/` (history) and `work/`, `grep -rn FRAME_SCRIPT` finds no code reference.
+- The whole browser suite passes (see the commands below).
+
+### S5: done, and honest behaviour is unchanged
+
+`acceptPicked` still validates each item's `text` (a string of at most 300 characters) before anything else. It then uses the fixed `"The whole page"` for any item whose anchor is `null`. That is the same string the honest frame sends (`page-comments-lib.js:707` and `:744`) and the one the shell shows for a saved whole-page comment (`comment-view.ts:196`, `:213` and `:389`; `page-comments.tsx:167`). My probe is `$TMPDIR/spectral-plane/T-0174/s5.mjs`, run against the source:
+
+| Input | Result |
+| --- | --- |
+| `anchor: null`, text of 300 characters | `[{text:"The whole page",anchor:null}]` |
+| `anchor: null`, text of 301 characters | `null` |
+| `anchor: null`, text that is a number or an object | `null` |
+| mixed: a matching anchored item, then `anchor: null` with "Approve deleting" | the anchored item unchanged, then `"The whole page"` |
+| mixed: an anchored item whose snapshot does not match, then `anchor: null` | `null` |
+| honest `"The whole page"`/`null`, and honest anchored `Intro`/`Intro` | unchanged |
+| `anchor` missing (undefined) | `null` |
+
+So the card now equals what is recorded for every item.
+
+**The change to the minified test is a direct consequence.** The assertion in `page-comments-lib-minified.test.mjs` sent `{text:"x", anchor:null}` and expected `x`. It now expects `"The whole page"`, which is exactly the new rule. The test still proves its point: `acceptPicked` runs and returns the right value in the minified bundle. The test is not weaker; the new value is a literal string that survives minification. The new case in `comment-frame-messages.test.ts` covers the rule directly.
+
+### S4: done
+
+The header now says esbuild stands in for the app's Vite/Rolldown minifier.
+
+### Commands (round 3, at `7425bdd`, after `rm -rf workers/api/app-dist && npm run build:app`)
+
+- `npm run build:app`: `✓ built in 371ms`.
+- `npx vitest run --config vitest.browser.config.ts` (whole suite): `Test Files 34 passed (34)`, `Tests 348 passed | 3 skipped (351)`, 241.87 s, exit 0. The phone test passed in this run.
+- `npx tsc --noEmit -p .`: exit 0, no output.
+- `npm run lint:react`: exit 0.
+- `npx vitest run --project workers`: `Test Files 58 passed (58)`, `Tests 1508 passed (1508)`.
+- `npx vitest run --project view`: `Test Files 16 passed (16)`, `Tests 445 passed (445)`.
+- `scripts/work-check lint`: `work-check: 170 task(s) ok`.
+
+Not verified: CI's newer Chromium (whether the `<style>` console message is gone there is CI's check); no deploy and no Browser Run.
+
+### Verdict
+
+**pass-with-notes.** No blocking findings remain. These notes stand:
+- **Placing against the live document.** A page that rewrites its own text at load is placed against the rewritten DOM, not the stored html. This is acceptable at this stage (round 1, S3).
+- **The snapshot is the page's own claim.** The page's script supplies an anchored comment's `snapshot`, `quote`, `path` and `id`, and the core checks only their shape. The card shows exactly that snapshot before the person presses Save, and a whole-page item always shows the fixed label. Checking the snapshot against the stored version in the core is a possible later step, not needed now.
+- **Bundler renames are not seen by the workers project.** A rename in the Worker bundle would show only in the browser tests, not in the workers project or the smoke (round 1, point 7; round 2, S2).
