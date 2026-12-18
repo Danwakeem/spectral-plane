@@ -32,4 +32,4 @@ Founder decision 2026-12-18 (FDN-085, closing DIS-031): get rid of the console e
 
 ## Budget / stopping condition
 About 120 tool steps. Stop and report if the frame cannot do the placing without a weaker policy or sandbox, or if it needs a new script the frame's policy does not already allow.
-Review rounds: 2
+Review rounds: 3 (raised from 2 by the executive on 2026-12-18: round 2 fixed the blocking finding but left one existing browser test reading a removed export; the remaining fix is two lines, so a third short round is cheaper than restarting the task)
