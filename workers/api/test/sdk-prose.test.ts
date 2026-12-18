@@ -81,6 +81,47 @@ describe("a reference in a place a browser loads from is still refused", () => {
     expect(viaMcp.structuredContent.error).toEqual(error);
   });
 
+  // T-0172: a browser ends <!--> and <!---> at once, so what follows is markup.
+  it.each([
+    ["<!-->", "<!-->"],
+    ["<!--->", "<!--->"],
+    ["<!--> then a --!> in a value", "<!-->"],
+    ["<!--> inside body text", "<p>a</p><!-->"],
+  ])("a loading element after %s, over /v1 and MCP", async (name, open) => {
+    const tail = name.includes("--!>") ? `<img title="--!> " src=${BAD}>` : `<img title="--> " src=${BAD}>`;
+    const html = page(`${open} ${tail}`);
+    const http = await httpPublish({ title: "bad", html });
+    expect(http.status).toBe(400);
+    const { error } = await http.json<any>();
+    expect(error.code).toBe("invalid_request");
+    expect((await tool("publish_artifact", { title: "bad", html })).structuredContent.error).toEqual(error);
+  });
+
+  it.each([
+    ["a nested <!-- inside a comment", `<!-- a <!-- b --><img src="${BAD}">`],
+    ["--!> ends a comment", `<!-- a --!><img src="${BAD}">`],
+    ["<!--!> does not end a comment, the next --> does", `<!--!> --><img src="${BAD}">`],
+    ["a bogus comment ends at its first >", `<!x><img src="${BAD}">`],
+  ])("%s", async (_name, body) => {
+    expect((await httpPublish({ title: "bad", html: page(body) })).status).toBe(400);
+  });
+
+  it("still judges the content of a real comment (as before), and fails closed on an unterminated one", async () => {
+    const hidden = page(`<!-- <script src="${BAD}"></script> --><p>ok</p>`);
+    expect((await httpPublish({ title: "ok", html: hidden })).status).toBe(400);
+    for (const body of [`<!--`, `<!--> <p>x</p><!-- <img src="${BAD}">`, `<!---`]) {
+      const res = await httpPublish({ title: "t", html: page(body + ` <img src="${BAD}">`) });
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it("publishes an empty comment followed only by allowed markup", async () => {
+    for (const open of ["<!-->", "<!--->"]) {
+      const html = page(`${open}<p>see /_sdk/ here</p><script type="module" src="${FILE}"></script>`);
+      expect((await httpPublish({ title: "ok", html })).status).toBe(201);
+    }
+  });
+
   it("accepts the served file in the same positions", async () => {
     const html = page(`<script type="module" src="${FILE}"></script><p>/_sdk/ and @ui-sdk/web</p>`);
     expect((await httpPublish({ title: "ok", html })).status).toBe(201);
