@@ -108,6 +108,21 @@ describe("edits", () => {
     expect(await versions(artifactId)).toBe(2);
   });
 
+  it("answer an edit that does not apply to an old base with the conflict a whole page gets, over HTTP and MCP", async () => {
+    const artifactId = await publish();
+    expect((await over.http(artifactId, { baseVersion: 1, edits: [ENTRY] }))[0]).toBe(201);
+    const [htmlStatus, html] = await over.http(artifactId, { baseVersion: 1, html: START });
+    const lost = [{ oldText: "<li>second 🙂</li>", newText: "" }];
+    const [status, body] = await over.http(artifactId, { baseVersion: 1, edits: lost });
+    const [isError, viaMcp] = await over.mcp(artifactId, { baseVersion: 1, edits: lost });
+    expect([htmlStatus, html.error.code]).toEqual([409, "conflict"]);
+    expect([status, body.error.code, isError, viaMcp.error]).toEqual([htmlStatus, html.error.code, true, body.error]);
+    // On the current base the same edit still works, and one that does not apply is still invalid_request.
+    expect((await over.http(artifactId, { baseVersion: 2, edits: lost }))[0]).toBe(201);
+    expect((await over.http(artifactId, { baseVersion: 3, edits: lost }))[1].error.code).toBe("invalid_request");
+    expect(await versions(artifactId)).toBe(3);
+  });
+
   it("save one version when the same call is sent twice, with the hash of the result", async () => {
     const artifactId = await publish();
     const first = await over.http(artifactId, { baseVersion: 1, edits: [ENTRY] });
