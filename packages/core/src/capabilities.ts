@@ -876,7 +876,8 @@ export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promis
   // refused by addVersion below, and a repeat of a saved call gets the same bytes again.
   if (edits) {
     checked = await editedHtml(artifactId, base, edits.value, ctx);
-    if (!checked.ok) return checked;
+    // On an old base the caller has read a version that is no longer the current one: whatever the edits meant, the answer is the conflict a whole page gets.
+    if (!checked.ok) return base === state.currentVersion ? checked : conflict(state.currentVersion, base, true);
   }
 
   const source = fromVersion === undefined ? null : await ctx.store.versionOf(artifactId, fromVersion);

@@ -1,7 +1,7 @@
 ---
 id: T-0171
 title: Two review follow-ups: the shared list starts from the grants, and an edit against an old version answers conflict
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

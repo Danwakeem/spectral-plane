@@ -437,16 +437,17 @@ export function artifactStore(env: Env): ArtifactStore {
     },
 
     async listShared({ account, words, before, limit }) {
-      // As in `list`: one `instr` test for each word, the word bound as a parameter (placeholders 5 and up). The only account bound is the caller's own.
+      // Starts from the caller's own grant rows (index page_grants_grantee), then the pages. As in `list`: one `instr` test for each word, the word bound as a parameter (placeholders 5 and up). The only account bound is the caller's own.
       const titleHas = words.map((_, i) => `AND instr(lower(COALESCE(v.title, a.title)), lower(?${5 + i})) > 0`).join(" ");
       const { results } = await env.DB.prepare(
         `SELECT a.id AS artifactId, COALESCE(v.title, a.title) AS title, a.created_at AS createdAt, v.created_at AS updatedAt,
                 (SELECT COUNT(*) FROM versions n WHERE n.artifact_id = a.id) AS versions,
-                ${grantOf("a.id", "?1")} AS role,
+                pg.role AS role,
                 oa.display_name AS ownerName
-           FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.version = a.current_version
+           FROM page_grants pg JOIN artifacts a ON a.id = pg.artifact_id
+           JOIN versions v ON v.artifact_id = a.id AND v.version = a.current_version
            JOIN accounts oa ON oa.id = a.owner
-          WHERE ${grantOf("a.id", "?1")} IN ('view', 'edit')
+          WHERE pg.grantee_kind = 'account' AND pg.grantee_id = ?1 AND pg.role IN ('view', 'edit')
             AND a.owner <> ?1 AND a.created_by <> 'e2e'
             AND oa.suspended_at IS NULL
             AND EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL)
