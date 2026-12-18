@@ -1,7 +1,7 @@
 ---
 id: T-0174
 title: The app's page view no longer logs a style error: comment placing moves into the page's frame
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
