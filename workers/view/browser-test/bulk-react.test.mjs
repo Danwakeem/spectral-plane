@@ -123,6 +123,9 @@ const bar = () => page.getByRole("region", { name: "Selected items" });
 const tick = async (...titles) => {
   for (const t of titles) await card(t).getByLabel(`Select the page ${t}`).check();
 };
+// A bulk action is finished only when its notice is shown: the list is read again first, and the bar is freed and the ticks
+// are cleared a moment after the cards change. A test that ticks before that loses its ticks to the clearing.
+const finished = (words) => page.getByRole("status").filter({ hasText: words }).waitFor();
 const visibility = (title) => card(title).locator("[data-visibility]").getAttribute("data-visibility");
 const states = async (titles) => Object.fromEntries(await Promise.all(titles.map(async (t) => [t, await visibility(t)])));
 const more = async (name) => {
@@ -151,6 +154,7 @@ describe("bulk actions", () => {
     await expect.poll(() => states(["Alpha", "Beta", "Gamma", "Delta"])).toEqual({ Alpha: "restricted", Beta: "restricted", Gamma: "restricted", Delta: "public" });
     expect(await status(pages.Alpha.viewUrl)).toBe(404);
     expect(await status(pages.Delta.viewUrl)).toBe(200);
+    await finished("3 pages made private.");
     // Public: the dialog says how many and lists them; Cancel changes nothing.
     await tick("Alpha", "Beta", "Gamma");
     await bar().getByRole("button", { name: "Make public…" }).click();
@@ -186,6 +190,7 @@ describe("bulk actions", () => {
     await expect.poll(() => visibility("Delta")).toBe("restricted");
     expect(await status(pages.Delta.viewUrl)).toBe(404);
     await see(folder);
+    await finished("1 page made private.");
   });
 
   it("pins and unpins ticked pages, offering only what would change", async () => {
@@ -195,12 +200,14 @@ describe("bulk actions", () => {
     await page.getByRole("menuitem", { name: "Pin", exact: true }).click();
     await count(bar(), 0);
     for (const t of ["Alpha", "Beta"]) await see(card(t).getByRole("button", { name: `Unpin ${t}` }));
+    await finished("2 pages pinned.");
     await tick("Alpha", "Beta");
     await bar().getByRole("button", { name: /^More actions/ }).click();
     expect(await page.getByRole("menuitem", { name: "Pin", exact: true }).getAttribute("aria-disabled")).toBe("true");
     await page.getByRole("menuitem", { name: "Unpin" }).click();
     await count(bar(), 0);
     for (const t of ["Alpha", "Beta"]) await see(card(t).getByRole("button", { name: `Pin ${t}` }));
+    await finished("2 pages unpinned.");
   });
 
   it("archives ticked pages after a confirmation, and restores them from the Archived tab", async () => {
@@ -214,6 +221,7 @@ describe("bulk actions", () => {
     await count(card("Alpha"), 0);
     await count(card("Beta"), 0);
     await expect.poll(() => status(pages.Alpha.viewUrl), { timeout: 8_000 }).toBe(404);
+    await finished("2 pages archived.");
     await page.getByRole("tab", { name: /^Archived/ }).click();
     await see(card("Alpha"));
     await see(card("Beta"));
@@ -229,6 +237,7 @@ describe("bulk actions", () => {
     await see(card("Alpha"));
     await see(card("Beta"));
     expect(await status(pages.Alpha.viewUrl)).toBe(200);
+    await finished("2 pages restored.");
   });
 
   it("when one page is refused, the others stay done and the refused one stays ticked, with words", async () => {
