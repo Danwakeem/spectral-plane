@@ -29,15 +29,6 @@ permissions:
   - action: notion_*
     resource: "*"
     effect: deny
-  - action: notion_notion-fetch
-    resource: "*"
-    effect: allow
-  - action: notion_notion-search
-    resource: "*"
-    effect: allow
-  - action: notion_notion-query-data-sources
-    resource: "*"
-    effect: allow
   - action: external_directory
     resource: "*"
     effect: deny

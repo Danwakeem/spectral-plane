@@ -6,12 +6,7 @@
       "Bash(git worktree list)",
       "Bash(scripts/work-check board)",
       "Bash(scripts/work-check lint)",
-      "Bash(gh api repos/Danwakeem/spectral-plane/pulls?state=open*)",
-      "mcp__Notion__notion-fetch",
-      "mcp__Notion__notion-search",
-      "mcp__Notion__notion-query-data-sources",
-      "mcp__Notion__notion-update-page",
-      "mcp__Notion__notion-create-pages"
+      "Bash(gh api repos/Danwakeem/spectral-plane/pulls?state=open*)"
     ]
   }
 }

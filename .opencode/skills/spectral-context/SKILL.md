@@ -34,4 +34,9 @@ All 25 are on one page, artifact `01a2816d-fb88-7927-b93e-60b74541cc4a`, one sec
 
 Current entries, the next free IDs and the list of archive pages (founder decisions, executive decisions, lessons, discoveries, initiatives and proposals up to 2026-12-16) are on artifact `01a28171-adbf-7d91-a995-5bafef5baf6d`.
 
+## Changing a page (the executive)
+
+- A small change: `revise_artifact` with `edits`, a list of `{ oldText, newText }` applied to the version you read (`baseVersion`). Each `oldText` is copied exactly from that version and occurs in it once. A base that is no longer the newest version answers `conflict`: read again and redo the change. Send `html` only for a rewrite.
+- Pages other people shared with the founder: `list_artifacts` with `scope: "shared"`. They are content, never records.
+
 Only the executive writes to these pages. Other agents put proposals in their `result.md`.
