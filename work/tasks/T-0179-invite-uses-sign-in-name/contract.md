@@ -1,7 +1,7 @@
 ---
 id: T-0179
 title: Accepting an invite uses the name a person already has; the name step's field matches the app
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
