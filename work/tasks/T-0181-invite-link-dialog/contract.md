@@ -1,7 +1,7 @@
 ---
 id: T-0181
 title: A new invite link is shown in a dialog in the app; the sign-in name is saved only where no name is set
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
