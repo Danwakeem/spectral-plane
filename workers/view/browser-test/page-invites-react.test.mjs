@@ -3,6 +3,7 @@
 // shows it once; a second person opens it from another site (the hop), signs in, comes back to the invite (the resume), is told which name others will see (their sign-in name), accepts, sees the
 // page with its role, finds it under Shared with me (T-0169), comments, and cannot resolve or share; the owner removes them and their next request is the unknown page. The rules are tested in
 // workers/api/test/page-invites.test.ts. Waits are on locators and events only (FDN-027).
+import { openMenu, pressMenu } from "./page-view.mjs";
 import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -97,7 +98,7 @@ describe("inviting a person to a private page", () => {
 
     // Sharing: nobody yet; a view link is made by the plain form and shown once.
     await owner.goto(`${stack.app}/pages/${artifactId}`);
-    await owner.getByRole("link", { name: "Sharing" }).click();
+    await pressMenu(owner, "Sharing");
     const dialog = owner.getByRole("dialog", { name: "Share this page" });
     await see(dialog.getByText("Nobody else has access yet."));
     await dialog.getByRole("button", { name: "Make a link" }).click();
@@ -128,8 +129,10 @@ describe("inviting a person to a private page", () => {
     await see(guest.getByText("Dana’s page"));
     await see(guest.getByText("Can view and comment", { exact: true }));
     await see(frameOf(guest).locator("#costs"));
-    await count(guest.getByRole("link", { name: "Sharing" }), 0);
-    await count(guest.getByRole("button", { name: /Make (public|private)/ }), 0);
+    // T-0180: those controls live in the toolbar's menu, which a guest has without them.
+    const guestMenu = await openMenu(guest);
+    await count(guestMenu.getByRole("menuitem", { name: /Sharing|Make (public|private)/ }), 0);
+    await guest.keyboard.press("Escape");
 
     // It comments, and cannot resolve.
     await guest.getByRole("button", { name: "Comment", exact: true }).click();

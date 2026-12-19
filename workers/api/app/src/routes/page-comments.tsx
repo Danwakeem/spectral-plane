@@ -2,13 +2,14 @@
 // (`/_frame/pages/<id>?v=<n>`): the frame's own header makes it a sandbox, and the app's policy lets it frame nothing else. Everything
 // that comes from the page or from a note (titles, snapshots, quotes, notes, names) is drawn here as text, and no node of the stored
 // page is ever put into this document.
-import { useState, useSyncExternalStore } from "react";
-import { ArchiveRestoreIcon, ArrowLeftIcon, BotIcon, ClipboardCopyIcon, ExternalLinkIcon, GlobeIcon, LockIcon, MessageSquarePlusIcon, RefreshCwIcon, UsersIcon } from "lucide-react";
+import { useCallback, useState, useSyncExternalStore } from "react";
+import { ArchiveRestoreIcon, ArrowLeftIcon, BotIcon, ClipboardCopyIcon, ExternalLinkIcon, GlobeIcon, LockIcon, MessageSquareIcon, MessageSquarePlusIcon, MoreHorizontalIcon, RefreshCwIcon, UsersIcon, XIcon } from "lucide-react";
 import { Link, useFetcher, useLoaderData, useRevalidator, useRouteLoaderData, useSearchParams, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { addComment, getAccess, getComments, getPage, getPreview, removePerson, restorePage, revokeInvite, setCommentResolved, setVisibility, type AccessData, type Change, type CommentData, type PageData, type SessionData, type ThreadData } from "@/lib/api";
 import { SharingDialog } from "@/components/sharing";
@@ -163,7 +164,7 @@ function Refusal({ message }: { message: string }) {
   );
 }
 
-function Thread({ thread, view, store, session, live, canResolve, send }: { thread: ThreadData; view: ViewState; store: CommentStore; session: SessionData; live: boolean; canResolve: boolean; send: (fields: Record<string, string>) => void }) {
+function Thread({ thread, view, store, session, live, canResolve, send, showOnPage }: { thread: ThreadData; view: ViewState; store: CommentStore; session: SessionData; live: boolean; canResolve: boolean; send: (fields: Record<string, string>) => void; showOnPage: (number: number) => void }) {
   const snapshot = typeof thread.anchor?.snapshot === "string" ? thread.anchor.snapshot : "The whole page";
   const replying = view.replyTo === thread.threadId;
   const writing = view.mode !== "idle" || view.replyTo !== null;
@@ -228,7 +229,7 @@ function Thread({ thread, view, store, session, live, canResolve, send }: { thre
       {live && !replying && (
         <div className="flex flex-wrap gap-2">
           {view.placed.has(thread.number) && (
-            <Button type="button" variant="outline" size="sm" className="max-md:h-10" disabled={writing} onClick={() => store.choose(thread.number, true)}>
+            <Button type="button" variant="outline" size="sm" className="max-md:h-10" disabled={writing} onClick={() => showOnPage(thread.number)}>
               Show on page
             </Button>
           )}
@@ -304,7 +305,11 @@ export function Component() {
   const fetcher = useFetcher<Outcome>();
   const writer = useFetcher<Outcome>();
   const [switching, setSwitching] = useState<PageData | null>(null);
+  // The copied-request notice the person closed: it stays closed until another request is copied (a new object).
+  const [closedNotice, setClosedNotice] = useState<object | null>(null);
   const [, setParams] = useSearchParams();
+  // The comments are closed on every visit (T-0180): leaving the screen closes them again, so the store held for the next visit starts shut.
+  const leave = useCallback((node: HTMLDivElement | null) => (node === null ? undefined : () => store.setTab("page")), [store]);
   // What the person may do here (R-0020 §5.3). A view role comments but does not resolve; only the owner sees the switch, the public address and Sharing.
   const role = page.role ?? "manage";
   const manages = role === "manage";
@@ -314,142 +319,218 @@ export function Component() {
   // While a note is being written the page is not in the document: a page can take keyboard focus whenever it likes, and nothing short
   // of its being gone keeps every keystroke in the app (see the store).
   const writing = view.mode === "composing" || view.replyTo !== null;
+  // The comments are a panel beside the page on a wide screen and a sheet over it on a phone. They are open when the person opened them
+  // (the store's tab, which a pin or a saved comment sets too), and on a wide screen also while a note is being written, because the
+  // note's card is in them. On a phone the note has a sheet of its own.
+  const panelOpen = framed && (view.tab === "comments" || (!narrow && view.mode === "composing"));
   const send = (fields: Record<string, string>) => void writer.submit({ ...fields, csrf: session.csrf, artifactId: page.id }, { method: "post" });
   const save = () => {
     const draft = store.beginSave();
     if (draft !== null) send({ intent: "comment", version: String(draft.version), text: draft.text, anchor: draft.anchor === null ? "" : JSON.stringify(draft.anchor) });
   };
+  const startComment = () => {
+    store.startPick();
+    // The page has to be in reach to pick a part of it: the phone's sheet is put away.
+    if (narrow) store.setTab("page");
+  };
+  const showOnPage = (number: number) => {
+    store.choose(number, true);
+    if (narrow) store.setTab("page");
+  };
+  const published = page.state === "published";
+
+  const comments = (
+    <section aria-label="Comments" className="min-w-0" data-comments="">
+      {page.state !== "published" && (
+        <Card className="mb-4">
+          <CardContent className="flex flex-wrap items-center gap-3">
+            <p className="min-w-0 flex-1 text-sm">
+              {page.state === "archived" ? "This page is archived. Restore it to see it and to comment." : "This page was removed by Spectral Plane. Its comments can still be read here."}
+            </p>
+            {page.state === "archived" && page.putBackId !== null && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="max-md:h-10"
+                disabled={fetcher.state !== "idle"}
+                onClick={() => void fetcher.submit({ csrf: session.csrf, artifactId: page.id, putBackId: String(page.putBackId) }, { method: "post" })}
+              >
+                <ArchiveRestoreIcon />
+                Restore
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+      )}
+      {view.error?.kind === "resolve" && <div className="mb-4"><Refusal message={view.error.message} /></div>}
+      {view.error?.kind === "comment" && view.mode !== "composing" && (
+        <div className="mb-4 space-y-2">
+          <Refusal message={view.error.message} />
+          {view.note.trim() !== "" && (
+            <blockquote className="border-l-2 pl-2 text-sm break-words whitespace-pre-wrap" data-kept-note="">
+              <span className="block text-xs text-muted-foreground">Your note, kept for when you pick the part again:</span>
+              {view.note}
+            </blockquote>
+          )}
+        </div>
+      )}
+      {view.mode === "composing" && !narrow && (
+        <Card className="mb-4">
+          <CardContent>
+            <ComposeFields view={view} store={store} save={save} />
+          </CardContent>
+        </Card>
+      )}
+      {shown.length === 0 ? (
+        <p className="rounded-md border border-dashed p-4 text-sm text-muted-foreground">
+          {view.threads.length === 0 ? "No comments on this page yet." : "Every comment is resolved. Turn on Show resolved to read them."}
+        </p>
+      ) : (
+        <ul className="space-y-3">
+          {shown.map((thread) => (
+            <Thread key={thread.threadId} thread={thread} view={view} store={store} session={session} live={framed} canResolve={role !== "view"} send={send} showOnPage={showOnPage} />
+          ))}
+        </ul>
+      )}
+      <p className="mt-3 text-xs text-muted-foreground">Last published {when(page.updatedAt)}.</p>
+    </section>
+  );
+
+  const status = fetcher.data;
+  const notice = view.copied !== null && view.copied !== closedNotice ? view.copied : null;
 
   return (
     <div
+      ref={leave}
+      className="flex h-dvh flex-col overflow-hidden bg-background text-foreground"
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         if (view.mode !== "idle") store.cancel();
         else if (view.replyTo !== null) store.cancelReply();
       }}
     >
-      <Link to={page.folderId === null ? "/pages" : `/pages?folder=${page.folderId}`} className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground max-md:min-h-10">
-        <ArrowLeftIcon className="size-4" aria-hidden="true" />
-        Pages
-      </Link>
-      <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="min-w-0 flex-1">
-          <h1 className="font-heading text-2xl font-bold tracking-tight break-words">{page.title}</h1>
-          <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
-            {manages ? (
-              <VisibilityBadge page={page} />
-            ) : (
-              <>
-                <span data-owner="">{page.ownerName ? `${page.ownerName}’s page` : "Shared with you"}</span>
-                <Badge variant="outline" data-role={role}>
-                  {role === "edit" ? "Can edit" : "Can view and comment"}
-                </Badge>
-              </>
-            )}
-            version {page.version} · {open} open{page.state !== "published" && " · " + (page.state === "archived" ? "archived" : "removed")}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <header className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b px-2 py-1.5 md:flex-nowrap md:px-3" data-toolbar="">
+        <Link to={page.folderId === null ? "/pages" : `/pages?folder=${page.folderId}`} className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 max-md:order-1 text-sm text-muted-foreground hover:bg-accent hover:text-foreground max-md:h-10">
+          <ArrowLeftIcon className="size-4" aria-hidden="true" />
+          <span className="max-md:sr-only">Pages</span>
+        </Link>
+        <h1 className="min-w-0 flex-1 truncate font-heading text-base font-semibold max-md:order-2 max-md:basis-1/2" title={page.title}>
+          {page.title}
+        </h1>
+        <p className="flex shrink-0 items-center gap-x-2 text-sm text-muted-foreground max-md:order-3 max-md:text-xs">
+          {manages ? (
+            <VisibilityBadge page={page} />
+          ) : (
+            <>
+              <span data-owner="" className="max-w-40 truncate">{page.ownerName ? `${page.ownerName}’s page` : "Shared with you"}</span>
+              <Badge variant="outline" data-role={role}>
+                {role === "edit" ? "Can edit" : "Can view and comment"}
+              </Badge>
+            </>
+          )}
+          <span className="whitespace-nowrap max-md:sr-only">
+            version {page.version}
+            {!published && " · " + (page.state === "archived" ? "archived" : "removed")}
+          </span>
+        </p>
+        <div className="flex shrink-0 items-center gap-1.5 max-md:order-5 max-md:ml-auto">
           {framed && (
-            <Button type="button" size="sm" className="max-md:h-10" disabled={view.mode !== "idle" || view.replyTo !== null || view.pending} onClick={() => store.startPick()}>
+            <Button type="button" size="sm" className="max-md:h-10" disabled={view.mode !== "idle" || view.replyTo !== null || view.pending} onClick={startComment}>
               <MessageSquarePlusIcon />
               Comment
             </Button>
           )}
-          <label className="flex items-center gap-2 text-sm max-md:min-h-10">
-            <input type="checkbox" className="size-4 accent-primary" checked={view.showBubbles} disabled={!framed} onChange={(event) => store.setShowBubbles(event.currentTarget.checked)} />
-            Show bubbles
-          </label>
-          <label className="flex items-center gap-2 text-sm max-md:min-h-10">
-            <input type="checkbox" className="size-4 accent-primary" checked={view.showResolved} onChange={(event) => store.setShowResolved(event.currentTarget.checked)} />
-            Show resolved
-          </label>
           {framed && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="max-md:h-10"
-              disabled={revalidator.state !== "idle" || writing}
-              // The page and the comments are read again (an agent may have revised), then the frame is made again from the parent.
-              onClick={() => void revalidator.revalidate().then(() => store.reload())}
-            >
-              <RefreshCwIcon />
-              Reload
-            </Button>
-          )}
-          {manages && page.state === "published" && (
-            <Button asChild variant="outline" size="sm" className="max-md:h-10">
-              <Link to="?sharing=1">
-                <UsersIcon />
-                Sharing
-              </Link>
-            </Button>
-          )}
-          {manages && page.state === "published" && (
-            <Button type="button" variant="outline" size="sm" className="max-md:h-10" disabled={fetcher.state !== "idle"} onClick={() => setSwitching(page)}>
-              {page.visibility === "restricted" ? <GlobeIcon /> : <LockIcon />}
-              {switchLabel(page)}
-            </Button>
-          )}
-          {/* A restricted page has no public address: this view is where it opens, so there is nothing to open in a new tab. */}
-          {manages && page.state === "published" && page.visibility === "public" && page.openUrl !== null && (
-            <Button asChild variant="outline" size="sm" className="max-md:h-10">
-              <a href={page.openUrl} target="_blank" rel="noopener noreferrer">
-                Open page
-                <ExternalLinkIcon />
-                <span className="sr-only"> (opens in a new tab)</span>
-              </a>
+            <Button id="comments-toggle" type="button" variant={panelOpen ? "secondary" : "outline"} size="sm" className="max-md:h-10" aria-expanded={panelOpen} onClick={() => store.setTab(panelOpen ? "page" : "comments")}>
+              <MessageSquareIcon />
+              Comments ({open})
             </Button>
           )}
         </div>
-      </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0 max-md:order-4 max-md:size-10" aria-label="More">
+              <MoreHorizontalIcon />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-56">
+            <DropdownMenuCheckboxItem checked={view.showBubbles} disabled={!framed} onSelect={(event) => event.preventDefault()} onCheckedChange={(on) => store.setShowBubbles(on === true)}>
+              Show bubbles
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuCheckboxItem checked={view.showResolved} onSelect={(event) => event.preventDefault()} onCheckedChange={(on) => store.setShowResolved(on === true)}>
+              Show resolved
+            </DropdownMenuCheckboxItem>
+            {framed && (
+              <DropdownMenuItem
+                disabled={revalidator.state !== "idle" || writing}
+                // The page and the comments are read again (an agent may have revised), then the frame is made again from the parent.
+                onSelect={() => void revalidator.revalidate().then(() => store.reload())}
+              >
+                <RefreshCwIcon />
+                Reload
+              </DropdownMenuItem>
+            )}
+            {manages && published && <DropdownMenuSeparator />}
+            {manages && published && (
+              <DropdownMenuItem asChild>
+                <Link to="?sharing=1">
+                  <UsersIcon />
+                  Sharing
+                </Link>
+              </DropdownMenuItem>
+            )}
+            {manages && published && (
+              <DropdownMenuItem disabled={fetcher.state !== "idle"} onSelect={() => setSwitching(page)}>
+                {page.visibility === "restricted" ? <GlobeIcon /> : <LockIcon />}
+                {switchLabel(page)}
+              </DropdownMenuItem>
+            )}
+            {/* A restricted page has no public address: this view is where it opens, so there is nothing to open in a new tab. */}
+            {manages && published && page.visibility === "public" && page.openUrl !== null && (
+              <DropdownMenuItem asChild>
+                <a href={page.openUrl} target="_blank" rel="noopener noreferrer">
+                  <ExternalLinkIcon />
+                  Open page
+                  <span className="sr-only"> (opens in a new tab)</span>
+                </a>
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </header>
 
-      {framed && (
-        <div role="tablist" aria-label="Page or comments" className="mb-4 grid grid-cols-2 gap-1 rounded-md bg-muted p-1 md:hidden">
-          {(["page", "comments"] as const).map((name) => (
-            <button
-              key={name}
-              type="button"
-              role="tab"
-              aria-selected={view.tab === name}
-              className={cn("h-10 rounded-sm text-sm font-medium", view.tab === name ? "bg-background shadow-xs" : "text-muted-foreground")}
-              onClick={() => store.setTab(name)}
-            >
-              {name === "page" ? "Page" : `Comments (${open})`}
-            </button>
-          ))}
-        </div>
+      {status && !status.ok && (
+        <p role="alert" className="border-b border-destructive px-3 py-1.5 text-sm text-destructive">
+          {status.message}
+        </p>
+      )}
+      {status?.ok === true && (
+        <p role="status" className="border-b bg-muted/50 px-3 py-1.5 text-sm [overflow-wrap:anywhere]">
+          {status.message}
+        </p>
       )}
 
-      {view.copied !== null && (
-        <div role="status" data-copied="" className="mb-4 space-y-1 rounded-md border bg-card px-3 py-2 text-sm text-card-foreground">
-          <p className="font-medium">
-            {view.copied.ok ? "Copied." : "It could not be copied here. Select it below and copy it yourself."} Paste it into your agent&rsquo;s chat before you click in the page: a page can replace what is on the clipboard when it is clicked. What was copied:
-          </p>
-          <blockquote className="border-l-2 pl-2 break-words whitespace-pre-wrap" data-copied-text="">
-            {view.copied.text}
-          </blockquote>
-        </div>
-      )}
-
-      <div className={cn("grid gap-6", framed && "lg:grid-cols-[minmax(0,1fr)_22.5rem]")}>
-        {framed && (
-          <section aria-label="Your page" className={cn("min-w-0", view.tab !== "page" && "max-md:hidden")}>
+      {framed ? (
+        <div className="flex min-h-0 flex-1">
+          <section aria-label="Your page" className="relative flex min-w-0 flex-1 flex-col">
             {view.mode === "picking" && (
-              <div role="status" data-hint="" className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border bg-card px-3 py-2 text-sm">
-                <span className="min-w-0 flex-1">Click the part of the page you mean, or comment on the whole page.</span>
-                <Button type="button" variant="outline" size="sm" className="max-md:h-10" onClick={() => store.wholePage()}>
+              <div role="status" data-hint="" className="flex items-center gap-x-2 border-b bg-card px-3 py-1.5 text-sm">
+                <span className="min-w-0 flex-1 truncate max-md:hidden" title="Click the part of the page you mean, or comment on the whole page.">
+                  Click the part of the page you mean, or comment on the whole page.
+                </span>
+                <span className="min-w-0 flex-1 md:hidden">Tap a part, or</span>
+                <Button type="button" variant="outline" size="sm" className="shrink-0 max-md:h-10" onClick={() => store.wholePage()}>
                   Whole page
                 </Button>
-                <Button type="button" variant="outline" size="sm" className="max-md:h-10" onClick={() => store.cancel()}>
+                <Button type="button" variant="outline" size="sm" className="shrink-0 max-md:h-10" onClick={() => store.cancel()}>
                   Cancel
                 </Button>
               </div>
             )}
-            <div className="overflow-hidden rounded-md border bg-card">
+            <div className="min-h-0 flex-1">
               {writing ? (
-                <div data-frame-paused="" className="flex h-[70vh] min-h-96 items-center justify-center p-6 text-center text-sm text-muted-foreground max-md:h-[calc(100dvh-16rem)] max-md:min-h-72">
+                <div data-frame-paused="" className="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground">
                   The page is put away while you write, so that it cannot take your typing. It comes back when you save or cancel.
                 </div>
               ) : (
@@ -463,73 +544,56 @@ export function Component() {
                   allow=""
                   referrerPolicy="no-referrer"
                   title="Your page"
-                  className="block h-[70vh] min-h-96 w-full max-md:h-[calc(100dvh-16rem)] max-md:min-h-72"
+                  className="block h-full w-full"
                 />
               )}
             </div>
-            <p className="mt-2 text-xs text-muted-foreground">
-              Your page as published. Anything inside this box is the page&rsquo;s own. If the box shows an error or &ldquo;Not found&rdquo;, press Reload.
-            </p>
-          </section>
-        )}
-
-        <section aria-label="Comments" className={cn("min-w-0", framed && view.tab !== "comments" && "max-md:hidden")}>
-          {page.state !== "published" && (
-            <Card className="mb-4">
-              <CardContent className="flex flex-wrap items-center gap-3">
-                <p className="min-w-0 flex-1 text-sm">
-                  {page.state === "archived" ? "This page is archived. Restore it to see it and to comment." : "This page was removed by Spectral Plane. Its comments can still be read here."}
-                </p>
-                {page.state === "archived" && page.putBackId !== null && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="max-md:h-10"
-                    disabled={fetcher.state !== "idle"}
-                    onClick={() => void fetcher.submit({ csrf: session.csrf, artifactId: page.id, putBackId: String(page.putBackId) }, { method: "post" })}
-                  >
-                    <ArchiveRestoreIcon />
-                    Restore
+            <p className="sr-only">Your page as published. Anything inside this box is the page&rsquo;s own. If the box shows an error or &ldquo;Not found&rdquo;, press Reload in the menu.</p>
+            {notice !== null && (
+              <div role="status" data-copied="" className="absolute inset-x-3 bottom-3 max-h-40 space-y-1 overflow-y-auto rounded-md border bg-card px-3 py-2 text-sm text-card-foreground shadow-lg">
+                <div className="flex items-start gap-2">
+                  <p className="min-w-0 flex-1 font-medium">
+                    {notice.ok ? "Copied." : "It could not be copied here. Select it below and copy it yourself."} Paste it into your agent&rsquo;s chat before you click in the page: a page can replace what is on the clipboard when it is clicked. What was copied:
+                  </p>
+                  <Button type="button" variant="ghost" size="icon" className="size-7 shrink-0" aria-label="Close this notice" onClick={() => setClosedNotice(notice)}>
+                    <XIcon />
                   </Button>
-                )}
-              </CardContent>
-            </Card>
-          )}
-          {fetcher.data && !fetcher.data.ok && (
-            <p role="alert" className="mb-4 rounded-md border border-destructive px-4 py-2.5 text-sm text-destructive">
-              {fetcher.data.message}
-            </p>
-          )}
-          {fetcher.data?.ok === true && (
-            <p role="status" className="mb-4 rounded-md border bg-muted/50 px-4 py-2.5 text-sm [overflow-wrap:anywhere]">
-              {fetcher.data.message}
-            </p>
-          )}
-          {view.error?.kind === "resolve" && <div className="mb-4"><Refusal message={view.error.message} /></div>}
-          {view.error?.kind === "comment" && view.mode !== "composing" && <div className="mb-4"><Refusal message={view.error.message} /></div>}
-          {view.mode === "composing" && !narrow && (
-            <Card className="mb-4">
-              <CardContent>
-                <ComposeFields view={view} store={store} save={save} />
-              </CardContent>
-            </Card>
-          )}
-          {shown.length === 0 ? (
-            <p className="rounded-md border border-dashed p-4 text-sm text-muted-foreground">
-              {view.threads.length === 0 ? "No comments on this page yet." : "Every comment is resolved. Turn on Show resolved to read them."}
-            </p>
-          ) : (
-            <ul className="space-y-3">
-              {shown.map((thread) => (
-                <Thread key={thread.threadId} thread={thread} view={view} store={store} session={session} live={framed} canResolve={role !== "view"} send={send} />
-              ))}
-            </ul>
-          )}
-          <p className="mt-3 text-xs text-muted-foreground">Last published {when(page.updatedAt)}.</p>
-        </section>
-      </div>
+                </div>
+                <blockquote className="border-l-2 pl-2 break-words whitespace-pre-wrap" data-copied-text="">
+                  {notice.text}
+                </blockquote>
+              </div>
+            )}
+          </section>
+          {!narrow && panelOpen && <aside className="w-[22.5rem] shrink-0 overflow-y-auto border-l p-3" data-panel="">{comments}</aside>}
+        </div>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto max-w-3xl px-4 py-6">{comments}</div>
+        </div>
+      )}
 
+      <Sheet open={narrow && framed && view.tab === "comments" && view.mode !== "composing"} onOpenChange={(next) => !next && store.setTab("page")}>
+        <SheetContent
+          side="bottom"
+          showCloseButton={false}
+          className="h-[85dvh] gap-0 rounded-t-lg"
+          // The sheet has no trigger of its own: the focus goes back to the Comments button.
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            document.getElementById("comments-toggle")?.focus();
+          }}
+        >
+          <SheetHeader className="flex-row items-center justify-between border-b py-2">
+            <SheetTitle>Comments ({open})</SheetTitle>
+            <SheetDescription className="sr-only">The comments on this page.</SheetDescription>
+            <Button type="button" variant="outline" size="sm" className="h-10" onClick={() => store.setTab("page")}>
+              Back to the page
+            </Button>
+          </SheetHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">{comments}</div>
+        </SheetContent>
+      </Sheet>
       <Sheet open={narrow && view.mode === "composing"} onOpenChange={(next) => !next && store.cancel()}>
         <SheetContent
           side="bottom"

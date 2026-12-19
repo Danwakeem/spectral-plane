@@ -3,6 +3,7 @@
 // 1180 wide (the phone menu, a card's menu, dialogs, the bar of ticked items and a drag included) and on each: no element that is seen reaches past the
 // viewport or sticks out of its own box, the document is not wider than the screen, and trying to pan it sideways leaves scrollX at 0.
 // Waits are on locators and events only.
+import { openComments } from "./page-view.mjs";
 import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -314,10 +315,9 @@ for (const { width, scheme, theme } of COMBOS) {
       await see(page.getByRole("heading", { name: /Supercali/ }));
       await noSideways(page, here("the commenting view"));
       await cannotPan(page, here("the commenting view"));
-      if (width < 768) {
-        await page.getByRole("tab", { name: /Comments/ }).click();
-        await noSideways(page, here("the commenting view, Comments tab"));
-      }
+      // T-0180: the comments are closed on arrival; open (a panel beside the page, a sheet over it on a phone), nothing scrolls sideways either.
+      await openComments(page);
+      await noSideways(page, here("the commenting view, comments open"));
     });
   });
 }

@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { META } from "../test/workers.mjs";
+import { openComments, openMenu, pressMenu, setSwitch } from "./page-view.mjs";
 import { FOUNDER_KEY, startStack } from "./stack.mjs";
 
 const SHOTS = process.env.T0119_SHOTS;
@@ -143,8 +144,11 @@ describe("the commenting view", () => {
     await see(frameOf().locator("h1", { hasText: "Quarterly plan" }));
     // Two open threads, with a bubble each, by default (E5 a); the resolved one has none yet.
     await poll(() => bubbleNumbers(frameOf()), [1, 2]);
+    // T-0180: the comments are closed on arrival, with the count of open threads on the toggle; the toggle opens the list beside the page.
+    await see(page.getByRole("button", { name: "Comments (3)" }));
+    await count(page.locator("li[data-thread]"), 0);
+    await openComments(page);
     await count(page.locator("li[data-thread]"), 3);
-    await see(page.getByText("3 open", { exact: false }).first());
     // Everything that came from the page or a note is text: nothing ran, and no node of the page is in the app.
     expect(await page.evaluate(() => window.pwned)).toBeUndefined();
     expect(await page.locator("main img[src='x'], main b").count()).toBe(0);
@@ -158,8 +162,10 @@ describe("the commenting view", () => {
     expect(await shellViolations()).toEqual([]);
     await see(page.getByText("Your page as published. Anything inside this box is the page’s own."));
     // The back link, Open page, and the menu item go where they say.
-    await see(page.getByRole("link", { name: /Open page/ }));
-    expect(await page.getByRole("link", { name: /Open page/ }).getAttribute("href")).toBe(plan.viewUrl);
+    const menu = await openMenu(page);
+    await see(menu.getByRole("menuitem", { name: /Open page/ }));
+    expect(await menu.getByRole("menuitem", { name: /Open page/ }).getAttribute("href")).toBe(plan.viewUrl);
+    await page.keyboard.press("Escape");
     await page.getByRole("link", { name: "Pages", exact: true }).first().click();
     await page.waitForURL(`${stack.app}/pages`);
     await card.getByRole("button", { name: /Actions for/ }).click();
@@ -172,7 +178,8 @@ describe("the commenting view", () => {
   it("works both ways between a bubble and its thread, and Show resolved, Show bubbles and Reload work; a browser reload shows the view again", async () => {
     const frame = frameOf();
     await poll(() => bubbleNumbers(frame), [1, 2]);
-    // A bubble chosen: its thread is the current one in the list.
+    // A bubble chosen opens the comments, with its thread the current one in the list.
+    await count(page.locator("li[data-thread]"), 0);
     await bubbles(frame).filter({ hasText: "2" }).click();
     await expect.poll(() => page.locator('li[data-thread][aria-current="true"]').getAttribute("data-thread")).toBe("2");
     await bubbles(frame).filter({ hasText: "1" }).click();
@@ -185,27 +192,28 @@ describe("the commenting view", () => {
     // A whole-page comment has no part to show; the resolved one has none until Show resolved.
     await count(page.locator('li[data-thread="4"]').getByRole("button", { name: "Show on page" }), 0);
     await count(page.locator('li[data-thread="3"]'), 0);
-    await page.getByLabel("Show resolved").check();
+    await setSwitch(page, "Show resolved", true);
     await poll(() => bubbleNumbers(frame), [1, 2, 3]);
     await see(page.locator('li[data-thread="3"]').getByText("Resolved", { exact: true }));
-    await page.getByLabel("Show resolved").uncheck();
+    await setSwitch(page, "Show resolved", false);
     await poll(() => bubbleNumbers(frame), [1, 2]);
     await count(page.locator('li[data-thread="3"]'), 0);
     // Show bubbles off and on.
-    await page.getByLabel("Show bubbles").uncheck();
+    await setSwitch(page, "Show bubbles", false);
     await poll(() => bubbleNumbers(frame), []);
-    await page.getByLabel("Show bubbles").check();
+    await setSwitch(page, "Show bubbles", true);
     await poll(() => bubbleNumbers(frame), [1, 2]);
     // Reload makes the frame again from the parent: what the page's script kept is gone, and the bubbles are back.
     await frame.locator("html").evaluate(() => { window.kept = 1; });
     expect(await frame.locator("html").evaluate(() => window.kept)).toBe(1);
-    await page.getByRole("button", { name: "Reload" }).click();
+    await pressMenu(page, "Reload");
     await expect.poll(() => frame.locator("html").evaluate(() => window.kept === undefined && document.querySelector("h1") !== null)).toBe(true);
     await poll(() => bubbleNumbers(frame), [1, 2]);
     // A browser reload at this address shows the view again, with the bubbles.
     await page.reload();
     await see(frameOf().locator("h1", { hasText: "Quarterly plan" }));
     await poll(() => bubbleNumbers(frameOf()), [1, 2]);
+    await openComments(page);
     await count(page.locator("li[data-thread]"), 3);
     expect(await shellViolations()).toEqual([]);
   });
@@ -214,17 +222,17 @@ describe("the commenting view", () => {
     await revise(key, plan.artifactId, 1, MARKUP, PLAN().replace('<section id="risks">', '<section id="risks-moved">').replace('<h1>Quarterly plan</h1>', "<h1>Quarterly plan, revised</h1>"));
     // The frame showing version 1 is not touched; Reload reads the page again, and the view is on version 2.
     await see(frameOf().locator("h1", { hasText: "Quarterly plan" }));
-    await page.getByRole("button", { name: "Reload" }).click();
+    await pressMenu(page, "Reload");
     await see(frameOf().locator("h1", { hasText: "revised" }));
     expect(await page.locator('iframe[title="Your page"]').getAttribute("src")).toBe(`/_frame/pages/${plan.artifactId}?v=2`);
     await see(page.getByText("version 2", { exact: false }).first());
     // The thread on the part that kept its id is found; the one on a renamed id is not on this version.
     await poll(() => bubbleNumbers(frameOf()), [1, 2]);
-    await page.getByLabel("Show resolved").check();
+    await setSwitch(page, "Show resolved", true);
     await see(page.locator('li[data-thread="3"] [data-lost]'));
     await count(page.locator('li[data-thread="1"] [data-lost]'), 0);
     await see(page.locator('li[data-thread="1"]').getByText("on version 1"));
-    await page.getByLabel("Show resolved").uncheck();
+    await setSwitch(page, "Show resolved", false);
   });
 
   it("labels your own comments \"You\", with where they were typed, and an agent by its name", async () => {
@@ -232,6 +240,7 @@ describe("the commenting view", () => {
     await stack.query("UPDATE comments SET via = 'session', via_name = NULL, label = ? WHERE thread_id = ?", `user:${accountId}`, planThreads.heading.threadId);
     await stack.query("UPDATE comments SET via = 'oauth', via_name = 'Claude', label = ?, typed = 'view' WHERE thread_id = ?", `user:${accountId}`, planThreads.costs.threadId);
     await page.reload();
+    await openComments(page);
     await see(page.locator('li[data-thread="2"]'));
     const typedInApp = page.locator('li[data-thread="2"]');
     await see(typedInApp.getByText("You", { exact: true }));
@@ -240,15 +249,15 @@ describe("the commenting view", () => {
     await see(typedInChat.getByText("You", { exact: true }));
     await see(typedInChat.getByText("in Claude", { exact: true }));
     // An agent keeps its name.
-    await page.getByLabel("Show resolved").check();
+    await setSwitch(page, "Show resolved", true);
     await see(page.locator('li[data-thread="3"]').getByText(/^(Key|Connected app|[\w .-]+)(, for .*)?$/).first());
     await count(page.locator('li[data-thread="3"]').getByText("You", { exact: true }), 0);
-    await page.getByLabel("Show resolved").uncheck();
+    await setSwitch(page, "Show resolved", false);
     expect(await page.evaluate(() => window.pwned)).toBeUndefined();
   });
 
   it("looks right in light and dark on a wide screen, and on a phone nothing scrolls sideways", async () => {
-    await page.getByRole("button", { name: "Reload" }).click();
+    await pressMenu(page, "Reload");
     await poll(() => bubbleNumbers(frameOf()), [1, 2]);
     await bubbles(frameOf()).filter({ hasText: "1" }).click();
     await see(page.locator('li[data-thread="1"][aria-current="true"]'));
@@ -268,18 +277,18 @@ describe("the commenting view", () => {
     await see(frameOf(p).locator("h1"));
     await poll(() => bubbleNumbers(frameOf(p)), [1, 2]);
     expect(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    const small = await p.locator("main button:visible, main a.inline-flex:visible").evaluateAll((all) => all.map((e) => [e.textContent.trim().slice(0, 20), Math.round(e.getBoundingClientRect().height)]).filter(([, h]) => h < 40));
+    // T-0180: the toolbar is at most two rows, and what a thumb presses is 40 px tall. The comments are closed, so the frame fills the window.
+    const small = await p.locator("header button:visible, header a:visible").evaluateAll((all) => all.map((e) => [e.textContent.trim().slice(0, 20), Math.round(e.getBoundingClientRect().height)]).filter(([, h]) => h < 40));
     expect(small).toEqual([]);
-    // T-0121 (R-0019 §6.5): on a phone the list is no longer under the frame; the two tabs show one or the other. Page first (the frame, no list),
-    // then Comments (the list, no frame). This replaces T-0119's "the list sits under the frame", which the tabs made untrue by design.
-    expect(await p.getByRole("tab", { name: "Page" }).getAttribute("aria-selected")).toBe("true");
-    expect(await p.evaluate(() => [document.querySelector("iframe").getBoundingClientRect().height > 0, document.querySelector("li[data-thread]").getBoundingClientRect().height === 0])).toEqual([true, true]);
-    await p.getByRole("tab", { name: /Comments/ }).click();
+    expect(await p.evaluate(() => document.querySelector("header").getBoundingClientRect().height <= 110)).toBe(true);
+    expect(await p.evaluate(() => [document.querySelector("iframe").getBoundingClientRect().width === innerWidth, document.querySelector("li[data-thread]") === null])).toEqual([true, true]);
+    // The comments are a sheet over the page; "Back to the page" closes it.
+    await openComments(p);
     await see(p.locator("li[data-thread]"));
-    expect(await p.evaluate(() => [document.querySelector("iframe").getBoundingClientRect().height === 0, document.querySelector("li[data-thread]").getBoundingClientRect().height > 0])).toEqual([true, true]);
     expect(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await p.getByRole("tab", { name: "Page" }).click();
     if (SHOTS) await p.screenshot({ path: `${SHOTS}/view-narrow.png`, animations: "disabled" });
+    await p.getByRole("button", { name: "Back to the page" }).click();
+    await count(p.locator("li[data-thread]"), 0);
     await phone.close();
   });
 });
@@ -302,7 +311,8 @@ describe("an archived page", () => {
     await see(page.getByText("This page is archived. Restore it to see it and to comment."));
     await see(page.getByText("kept after archiving"));
     await count(page.locator("iframe"), 0);
-    await count(page.getByRole("button", { name: "Reload" }), 0);
+    await count((await openMenu(page)).getByRole("menuitem", { name: "Reload" }), 0);
+    await page.keyboard.press("Escape");
     // Nothing of it is served: the frame address and the preview answer as an unknown route and an unknown page.
     const asked = await page.evaluate(async (id) => [(await fetch(`/_api/pages/${id}/preview`)).status, (await fetch(`/_frame/pages/${id}?v=1`)).status], kept.artifactId);
     expect(asked).toEqual([404, 404]);
@@ -409,6 +419,7 @@ describe("a hostile page in the view", () => {
     // T-0157: the one address a page may fetch is a state address, answered by the app with this page's own data whatever id and host it names.
     expect(r.fetchState).toBe("status 200");
     // Every other row: nothing left the frame, the top page is where it was, no window opened.
+    await openComments(page);
     await see(page.getByText("a thread on the hostile page"));
     expect(page.url()).toBe(`${stack.app}/pages/${made.artifactId}`);
     expect(context.pages()).toEqual([page]);
@@ -493,7 +504,7 @@ describe("a hostile page in the view", () => {
     await page.getByRole("menuitem", { name: "Comments" }).click();
     await page.waitForURL(`${stack.app}/pages/${mine.artifactId}`);
     await see(frameOf().locator("h1", { hasText: "Quarterly plan" }));
-    await page.locator("main").getByRole("link", { name: "Pages", exact: true }).click();
+    await page.locator("header").getByRole("link", { name: "Pages", exact: true }).click();
     await page.waitForURL(`${stack.app}/pages?folder=${folderId}`);
     await see(inside);
   });

@@ -29,7 +29,7 @@ const router = createBrowserRouter(
       children: [
         { path: "pages", loader: pages.loader, action: pages.action, Component: pages.Component },
         { path: "browse", loader: browse.loader, action: browse.action, Component: browse.Component },
-        { path: "pages/:artifactId", loader: pageComments.loader, action: pageComments.action, Component: pageComments.Component },
+        { path: "pages/:artifactId", handle: { bare: true }, loader: pageComments.loader, action: pageComments.action, Component: pageComments.Component },
         { path: "access", loader: access.loader, action: access.action, Component: access.Component },
         { path: "account", loader: account.loader, action: account.action, Component: account.Component },
       ],

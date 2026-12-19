@@ -57,7 +57,7 @@ export interface ViewState {
   error: { kind: WriteKind; message: string } | null;
   /** What was last put on the clipboard (or could not be): the words in full, so the person can compare what they paste. */
   copied: { text: string; ok: boolean } | null;
-  /** The phone's two tabs. */
+  /** Whether the comments are open ("comments") or put away ("page"): a panel beside the page, a sheet over it on a phone. Closed on every visit. */
   tab: "page" | "comments";
 }
 
@@ -173,7 +173,8 @@ export function createCommentStore(artifactId: string): CommentStore {
 
   const choose = (number: number, goToPart: boolean) => {
     scroll = number;
-    emit({ current: number, tab: goToPart ? "page" : "comments" });
+    // A thread chosen by its bubble opens the comments; one shown on the page leaves them as they are.
+    emit(goToPart ? { current: number } : { current: number, tab: "comments" });
     sendPlace();
     if (goToPart && state.placed.has(number) && ready) frame?.contentWindow?.postMessage({ speckGoTo: number }, "*");
   };
@@ -238,7 +239,8 @@ export function createCommentStore(artifactId: string): CommentStore {
       if (stale) {
         giveUpClipboard();
         // A refusal the core just gave (it says which version the page is at) is the better words.
-        end({ error: state.error ?? { kind: "comment", message: "The page was revised while you were writing. Nothing was saved. Pick the part again." } });
+        // The comments open on it, wherever the person is: the note is kept, so it is not typed again.
+        end({ error: state.error ?? { kind: "comment", message: "The page was revised while you were writing. Nothing was saved. Pick the part again." }, tab: "comments" });
       }
       emit({ version: page.version });
       sendPlace();
@@ -316,7 +318,7 @@ export function createCommentStore(artifactId: string): CommentStore {
     startPick() {
       if (html === null || state.version === null || state.mode !== "idle" || state.replyTo !== null || state.pending) return;
       picked = null;
-      emit({ mode: "picking", pick: null, error: null, tab: "page" });
+      emit({ mode: "picking", pick: null, error: null });
       sendPick(true);
     },
     wholePage() {
@@ -384,7 +386,8 @@ export function createCommentStore(artifactId: string): CommentStore {
       goTo = added.number;
       const claim = wanted;
       wanted = null;
-      end({ note: "", tell: false });
+      // The thread just written is shown in the comments, which open for it.
+      end({ note: "", tell: false, tab: "comments" });
       if (claim !== null && written !== null) {
         const part = typeof written.anchor?.snapshot === "string" ? written.anchor.snapshot : "The whole page";
         const text = lib.askText(title, artifactId, added.number, added.threadId, written.version, written.version, part, written.text);
@@ -400,7 +403,8 @@ export function createCommentStore(artifactId: string): CommentStore {
     resolvedDone: () => emit({ pending: false }),
     refused(kind, message) {
       giveUpClipboard();
-      emit({ pending: false, error: { kind, message } });
+      // A refusal is shown wherever the person is: the comments open on it.
+      emit({ pending: false, error: { kind, message }, tab: "comments" });
     },
     copyRequest(thread) {
       if (state.version === null || thread.comments.length === 0) return;
