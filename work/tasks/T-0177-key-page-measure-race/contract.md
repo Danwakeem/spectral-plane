@@ -1,7 +1,7 @@
 ---
 id: T-0177
 title: The key-page sideways-scroll test measures after the page has loaded
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
