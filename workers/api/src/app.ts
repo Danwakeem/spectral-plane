@@ -335,16 +335,17 @@ function offerPage(view: Awaited<ReturnType<typeof readInvite>>, secret: string,
     return html(
       "Choose your name",
       `<h1>Choose the name others will see</h1>\n<p>${inviter} invited you to ${what} a page. People with access to a page see each other's names, so choose yours first.</p>\n${note}<form method="post" action="/invite/${esc(secret)}" class="list">${csrf}<input type="hidden" name="decision" value="name">
-<label>Your name <input type="text" name="name" maxlength="200" required autocomplete="nickname"></label>
+<label for="name">Your name<input type="text" id="name" name="name" maxlength="200" required autocomplete="nickname"></label>
 <button type="submit">Continue</button></form>\n${who}`,
       200,
       [],
       INVITE_POSTS,
     );
   }
+  const sees = v.takesName === null ? "" : `<p>People with access to this page will see you as <strong>${esc(v.takesName)}</strong>. You can change it in your profile.</p>\n`;
   return html(
     "You are invited",
-    `<h1>${inviter} invited you to ${what} the page ${title}</h1>\n${note}<form method="post" action="/invite/${esc(secret)}" class="list">${csrf}
+    `<h1>${inviter} invited you to ${what} the page ${title}</h1>\n${sees}${note}<form method="post" action="/invite/${esc(secret)}" class="list">${csrf}
 <button type="submit" name="decision" value="accept">Accept</button>
 <button type="submit" name="decision" value="decline" class="outline">No thanks</button></form>\n${who}`,
     200,
