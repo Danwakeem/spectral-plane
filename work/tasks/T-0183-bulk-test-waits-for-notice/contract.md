@@ -1,7 +1,7 @@
 ---
 id: T-0183
 title: The bulk actions browser test waits for each action's notice before ticking again
-status: in-progress
+status: done
 objective: INIT-003
 assignee: executive
 reviewer: reviewer
