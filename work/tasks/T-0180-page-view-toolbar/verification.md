@@ -2,105 +2,94 @@
 task: T-0180
 reviewer: reviewer
 model: claude-opus-5-5
-reviewed_head: ad3256aef5db2549e983f0d29039e1e4fc2cd111
-verdict: fail
+reviewed_head: fe1be54b05c097138ade8d152d8a461c793d5e55
+verdict: pass-with-notes
 ---
 
 # T-0180 verification
 
-Round 1, risk `standard`. I read the contract before `result.md` and read the product diff (`git diff origin/main...HEAD`: `page-comments.tsx`, `layout.tsx`, `main.tsx`, `comment-view.ts`, the README paragraph) and every changed test. Then I ran the real Workers (`startStack` from the browser tests, with a GitHub sign-in stand-in) and drove them in Playwright's pre-installed Chromium from a scratch script under `$TMPDIR/spectral-plane/T-0180/`. The only file I changed is this one.
+## Round 2
 
-## Which code the tests ran
+Risk `standard`. I read the contract, `result.md` ("Round 2"), the round 1 findings below, the round 2 diff (`git diff daa51ca..fe1be54`: `comment-view.ts`, `page-comments.tsx`, `result.md`, the two phone PNGs) and the whole task diff (`git diff origin/main...HEAD`). Then I ran the real Workers (`startStack` with a GitHub sign-in stand-in) and drove them in Playwright's pre-installed Chromium from a scratch script under `$TMPDIR/spectral-plane/T-0180/drive/`. The only file I changed is this one.
 
-Before my runs the worktree's `node_modules/` held only stale `.vite`, `.vite-temp` and `.vitest-cache`, and no `@spectral/*`, so `@spectral/core` resolved up to the main checkout. I deleted those caches and created ignored symlinks `node_modules/@spectral/{api,app,core,view}` → this worktree (`readlink -f node_modules/@spectral/core` = `.worktrees/T-0180/packages/core`). `git status` shows nothing from that, and none of it is committed. `stack.mjs` takes its root from its own file location, so the stack ran this worktree's Workers. The proof that this branch's app was served is that my script saw its toolbar, `More` menu and sheet, which exist only here.
+### Which code ran
 
-## Order of checks (all after the merge head `ad3256a`)
+`readlink -f node_modules/@spectral/core` = `/home/user/spectral-plane/.worktrees/T-0180/packages/core` (the ignored symlinks from round 1 are still there; `api`, `app` and `view` also point into this worktree). Before the runs I deleted `node_modules/.vite`, `node_modules/.vite-temp` and `node_modules/.vitest-cache`. `git status` shows nothing from that; none of it is committed. The app served had round 2's `#comments-toggle`, "Tap a part, or" hint and kept-note block, which exist only at this head.
+
+### Checks, in order
 
 1. `npm run lint:react`: pass, no output.
 2. `npm run build:app`: built.
-3. `npx vitest run --project workers`: **58 files, 1517 passed, 0 failed.** That includes `page-invites.test.ts`, which the worker saw failing before the merge.
-4. `npx vitest run --config vitest.browser.config.ts`: **35 files, 34 passed, 1 failed. 348 tests passed, 1 failed, 3 skipped.** `page-invites-react` passes now. The one failure is `app-comment-write-react` › "shows the core's own words when a write is refused: a page revised under the note…" (B1 below).
-5. Reruns of `app-comment-write-react.test.mjs` alone, three times:
-   - The refused-write case failed twice and passed once.
-   - The phone case failed twice, both times at `signIn` (timeout waiting for "Continue with GitHub"). That is the known environment flake of this file. It is not in the changed layout, and it passed in the full run.
+3. `npx vitest run --project workers`: **58 files, 1517 passed, 0 failed.**
+4. `npx vitest run --config vitest.browser.config.ts`: **35 files passed, 349 tests passed, 3 skipped, 0 failed.** The refused-write test and the phone case of `app-comment-write-react` both passed in it.
+5. `app-comment-write-react.test.mjs` alone, three times (verbose): **10 passed, 1 failed each time.** The refused-write test ("shows the core's own words when a write is refused…") passed **3 of 3**. The failure each time was the phone case, at `signIn`: `locator.click` timed out after 8 s on "Continue with GitHub". That is the known environment flake of this file when it runs alone (it does so on main too); it is before any of the changed layout.
 
-## Criteria
+### B1: fixed
 
-1. **Met.** At 1280×800 with the comments closed, the frame is at left 0, width 1280, top 45 (under the 45 px toolbar) and bottom 800. The document scrolls neither down nor sideways, and the app's top bar is not drawn. The frame stays that size for:
-   - a long title (155 characters: one line, cut with an ellipsis, full text in `title` and in the h1's text),
-   - an invited viewer,
-   - a page with no comments,
-   - the status strip after a visibility change. That strip moves the frame top to 78, the bottom stays at 800 and the window still does not scroll.
-2. **Met.** At 390×844 the frame is 390 wide and its bottom is 844. Neither direction scrolls. The toolbar is 97 px: row 1 is back, title, More and the badge; row 2 is Comment and Comments (n). That is two rows, the same with the long title. The pick hint adds one row (frame top 97 → 150).
-3. **Partly met.** These work:
-   - Closed on arrival (`aria-expanded="false"`, no `li[data-thread]` in the DOM).
-   - The toggle opens and closes them by mouse and by Enter. The frame narrows by 360 px and keeps its full height.
-   - Comment from the closed state opens the panel with the compose card, and the focus is in the note.
-   - Save shows the new thread as the current one, with the panel open.
-   - A pin press with the panel closed opens it on that thread (`aria-current="true"`).
-   - On a phone, Save opens the sheet on the new thread (asserted by the updated test, which passed in the full run).
+The fix: `refused(...)` and the stale-pick `end(...)` in `setPage` also emit `tab: "comments"`, so the panel (wide) or the sheet (phone) opens on the refusal. The comments column now also shows the kept note under a comment refusal. No effect, no timer.
 
-   **But a refused Save after the page was revised under the note ends with nothing visible (B1).**
-4. **Met (the actions themselves).** I did each of these myself at desktop width: comment on a part and on the whole page, reply, resolve, Show resolved (by keyboard in the menu: Enter opens, ArrowDown, Space toggles, the menu stays open), reopen, Show bubbles off and on, Copy request, Sharing, Make public…, Open page, Pages, browser back. Results:
-   - **Copy request** put text starting "I am asking you to act on comment #1" on the clipboard. The notice is an overlay at the bottom of the page area (896×160) that does not move the frame, and "Close this notice" removes it.
-   - **Sharing** opens the dialog with `?sharing=1`, Escape closes it and clears the query, and focus returns to More.
-   - **Make public…** confirms and shows the status.
-   - **Open page** is the public `/a/<link>` and opens in a new tab.
-   - **Pages** goes to the folder.
+What I saw, at 1280×800 and at 390×844 each (Comment → pick `#risks` → type a note → revise the page through the API → Save):
+- The alert reads exactly the core's words for the same write through the API: "the page is at version 2, not 1. Read version 2, redo your change on it, and send baseVersion 2."
+- It is still visible 2.5 s after the reload brought version 2 in. The comments are open (`aria-expanded="true"`; on a phone, the sheet).
+- The note appears under it as "Your note, kept for when you pick the part again: my note …".
+- Neither direction scrolls. At desktop width the frame is 920 wide with the panel open and its bottom is 800; on a phone the sheet covers the page.
+- Close the comments (toggle; on a phone "Back to the page"), then Comment → pick: the note box holds the typed note again, and the old alert is gone. Save then succeeds: the thread is shown and no alert is left.
+- **A refused reply** (4,001 characters) shows its alert in the open thread: "That note is too long to save. Shorten it and save again; what you wrote is still here."
+- **A refused resolve** (I aborted that one `POST /_api/pages/comments/resolve` with Playwright's request routing, so this was a failed request rather than a core refusal) shows "Nothing was saved. Reload the page and try again."
 
-   Unchanged as before: a restricted page's menu has no Open page (the existing rule; checked by `restricted-pages`), and an archived page's Restore is in its comments column, which is the main content there.
-5. **Met.** `no-sideways-scroll-react` now opens the comments (panel or sheet) at every width instead of clicking the old tab. It passed in the full run. My own long-title phone run had `scrollWidth ≤ innerWidth`.
-6. **Met.** The tests are updated, not weakened. I read every changed line:
-   - Tab clicks became toggle or sheet steps.
-   - Checkbox labels became `menuitemcheckbox` items through `setSwitch`.
-   - Buttons and links became `menuitem`s.
-   - The phone assertions now check closed-by-default, the frame width and bottom, and the sheet.
-   - The guest's absent controls are checked as absent menu items.
-   - Nothing was deleted or skipped. The old "list height 0 on the Page tab" check became "no `li[data-thread]` at all", which is stricter.
-   - The new `page-view-react.test.mjs` covers the main path at 1280×800 and passed.
-7. **Met in the stated order** (see above). The known phone case of `app-comment-write-react` passed in the full run and failed twice at sign-in in isolated reruns, the same environment flake as on main.
-8. **Met.** The four PNGs are in the task folder (three threads). I looked at `phone-comments-open.png`: it shows the sheet with "Back to the page" and the threads.
+Both sizes. Screenshots: `$TMPDIR/spectral-plane/T-0180/drive/{desktop,phone}-refused.png` (scratch, not committed).
 
-Also confirmed:
-- No `useEffect`, `useLayoutEffect`, `useInsertionEffect`, `setTimeout` or `setInterval` in the changed product files (grep), and lint passes.
-- No change to `workers/api/app/src/lib/api.ts` or `workers/api/src/` (empty diff).
-- No line touching the iframe's `sandbox`, `src` or any `postMessage` in the diff. Only its `className` changed.
-- `comment-view.ts` changes only which `tab` is emitted.
-- No dependency change (`package.json` and lockfiles not in the diff).
+### Nothing opens that should not, and nothing leaks
 
-**The ref-callback reset is sound.** React is 19.3.1, so ref callbacks may return a cleanup. `useCallback(..., [store])` is stable for one store, so the cleanup runs only on unmount, or when the store changes, and then it closes the old store. It sets no state on mount, so it is not an effect in disguise. What I saw:
-- Open panel → Pages → browser back: the page arrives closed.
-- Another page arrives closed.
-- Back and forward work.
+At both sizes:
+- **Arrival:** closed on a fresh page, on a second page after the refusals on the first, and after browser back to the first.
+- **No leak to another page:** on the second page, opening the comments shows no alert and no kept note.
+- **An ordinary save:** an ordinary successful save opens the comments on the new thread with no alert. Criterion 3 asks for exactly that. Round 2 adds no other opener than a refusal.
 
-The worker's "follows a link to a thread" case does not apply: no such link exists in the app.
+The store is per page, and the round 1 ref-callback cleanup closes it on leaving, so nothing carries to another page.
 
-**Dark theme**, looked at once (desktop, panel open): the toolbar, panel and page are legible, and the panel's border separates it from the page.
+### S1, S2 and S3: done
 
-## Blocking findings
+- **S1 (focus):** on a phone, after "Back to the page" and after Escape, `document.activeElement.id` is `comments-toggle`.
+- **S2 (hint):** the phone hint is "Tap a part, or" plus the Whole page button. It is not cut (`scrollWidth ≤ clientWidth`), and the window does not scroll sideways.
+- **S3 (order):** the phone's row 1 x-positions are back 8, title 48–253, badge 261–334, More 342–382. That is the asked order.
 
-**B1. A refused Save after the page was revised under the note shows nothing on a wide screen, and an existing browser test of this screen fails because of it.**
-- **Steps** (1280×800): Comment → pick a part → type → an agent revises the page → Save.
-- **What happens:** the core refuses and the store sets `error`. The router then reads the page again and `setPage` sees new HTML while composing, so it calls `end({ error })`. The mode becomes `idle`, so the compose card leaves the panel (`panelOpen` is only forced while composing), and `tab` is still `"page"`. The refusal is drawn only inside the comments section, which is now closed.
-- **What the person sees:** the card and their note vanish, the toolbar says "version 2", and nothing says why (screenshot taken; `getByRole("alert")` finds nothing visible). Before this change the comments column was always visible at this width, so the core's words ("the page is at version 2, not 1…") were shown.
-- **Test:** `app-comment-write-react` › "shows the core's own words when a write is refused" waits for exactly that alert. It failed in the full run and in 2 of 3 isolated reruns. It passes only when the alert is caught in the short window before the reload ends composing.
-- **Why it blocks:** existing behaviour broke (AGENTS.md, "What matters now").
-- **Likely fix (one line):** have the stale-pick `end` in `setPage` (and perhaps `refused` for `kind: "comment"`) also emit `tab: "comments"`, so the panel (or the phone's sheet) opens on the refusal. Alternatively, draw a comment refusal outside the panel, for example in the one-row strip under the toolbar.
-- **On a phone:** the old tabs also hid the comments column after picking, so the phone loses nothing new. The same fix would improve it.
+### Round 1's results still hold
 
-## Suggestions (not blocking)
+- **Frame size:** with the comments closed, at 1280×800 the frame is left 0, width 1280, bottom 800, and the window does not scroll. At 390×844 it is width 390, bottom 844. Both were measured at arrival and again at the end of the run.
+- **Rules:**
+  - No `useEffect`, `useLayoutEffect`, `useInsertionEffect`, `setTimeout` or `setInterval` added (grep of the task diff), and lint passes.
+  - The task diff has no change to `workers/api/src/`, `workers/api/app/src/lib/api.ts`, `package.json` or the lockfiles.
+  - No added line touches the iframe's `sandbox` or `src`, or any `postMessage`.
+  - Round 2's `document.getElementById("comments-toggle")?.focus()` runs inside the sheet's close handler, the same pattern as the existing `compose-note` focus. It is an event handler, not an effect.
 
-- **S1. Focus is lost when the phone sheet closes.** After Escape or "Back to the page" the focus is on `body`, not on the Comments toggle, because the controlled sheet has no trigger. Opening the sheet puts the focus on "Back to the page", which is fine. Passing `onCloseAutoFocus` to focus the toggle would keep a keyboard or screen-reader user in place. On desktop the focus stays on the toggle, and after the menu or Sharing closes it returns to More.
-- **S2. The pick hint is cut on a phone.** It reads "Click the part of the page …", and the `title` attribute does not help on touch. A shorter phone wording such as "Tap a part, or:" would fit.
-- **S3. Phone toolbar order.** On row 1 the More button sits between the title and the visibility badge. Putting More last, or the badge on row 2 with the buttons, would read more naturally.
-- **S4. The note is gone from view after B1.** Once fixed, consider keeping the typed note visible with the refusal (it is still held in the store's `note`), so the person can pick the part again without retyping.
-- **S5. "version N" is screen-reader-only on a phone.** That is fine. The visibility badge stays visible, which is what matters most there.
+### Blocking findings
 
-## What I did not check
+None.
+
+### Suggestions (not blocking)
+
+- **S6.** `refused` now sets `tab: "comments"` for every refusal, and `cancel()` does not reset `tab`. I read this in the code; I did not drive it. After a refusal while composing (for example a note too long to save) followed by Cancel, the comments stay open: the panel on a wide screen, and on a phone the comments sheet comes up in place of the page. That is harmless, but it is one more open than the person asked for. If it bothers anyone, `cancel()` could restore `tab: "page"` on a phone.
+- **S7.** The revised-page refusal is the core's API wording ("…send baseVersion 2"), which reads oddly to a person. It was the same before this task. The kept-note line now says what to do, so this is cosmetic.
+- **S5** from round 1 is left as it was, as asked.
+
+### Not checked
 
 - Firefox and Safari.
-- Widths other than 1280 and 390, apart from what `no-sideways-scroll-react` covers.
-- Dark theme on a phone.
-- A removed (taken down by founder) page: I checked an archived one for the unframed layout.
-- Screen-reader announcement wording, beyond the accessible names of the toolbar (`Pages`, `Quarterly plan` h1 with `title`, `Comment`, `Comments (n)` with `aria-expanded`, `More`), the menu items (`menuitemcheckbox` Show bubbles and Show resolved, `menuitem` Reload, Sharing, Make public…, Open page with "(opens in a new tab)") and the sheet (`dialog` named "Comments (n)" with a description).
-- The tab order: Pages → Comment → Comments (n) → More → frame.
+- Other widths, and dark theme in round 2.
+- A screen reader's announcement of the alert when the panel opens.
+
+## Round 1 (summary)
+
+Reviewed head `ad3256a`, verdict **fail**.
+
+- Criteria 1, 2 and 4 to 8 were met: the frame filled the window at both sizes, the toolbar fit in at most two rows, every old action was reachable, the tests were updated rather than weakened, and the four screenshots were present.
+- **B1 (blocking):** at desktop width a Save refused after the page was revised under the note showed nothing. The reload ended composing, so the panel closed with the refusal inside it. `app-comment-write-react` › "shows the core's own words when a write is refused" failed in the full run and in 2 of 3 isolated reruns.
+- **Suggestions:**
+  - S1: return the focus to the toggle when the phone sheet closes.
+  - S2: the phone pick hint was cut off.
+  - S3: the phone row order.
+  - S4: keep the typed note visible with the refusal.
+  - S5: "version N" is screen-reader-only on a phone; fine as it is.
+
+Round 2 fixed B1 and did S1 to S4.
