@@ -1,4 +1,4 @@
-import { Outlet, useLoaderData, useRouteError, isRouteErrorResponse } from "react-router";
+import { Outlet, useLoaderData, useMatches, useRouteError, isRouteErrorResponse } from "react-router";
 import { TopBar } from "@/components/top-bar";
 import { getSession, type SessionData } from "@/lib/api";
 
@@ -6,6 +6,9 @@ export const loader = () => getSession();
 
 export function Component() {
   const session = useLoaderData() as SessionData;
+  // A screen that carries its own toolbar and fills the window (the page view, T-0180) is drawn without the bar and the padded column.
+  const bare = useMatches().some((match) => (match.handle as { bare?: boolean } | undefined)?.bare === true);
+  if (bare) return <Outlet />;
   return (
     <div className="min-h-screen bg-background text-foreground">
       <TopBar session={session} />

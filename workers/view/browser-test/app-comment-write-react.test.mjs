@@ -11,6 +11,7 @@ import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { pageCommentsLib } from "../../api/src/page-comments-lib.js";
 import { META } from "../test/workers.mjs";
+import { openComments, openMenu, pressMenu, setSwitch } from "./page-view.mjs";
 import { FOUNDER_KEY, freePort, startStack } from "./stack.mjs";
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
@@ -224,11 +225,11 @@ describe("writing from the view", () => {
     await first.getByRole("button", { name: "Resolve" }).click();
     await count(page.locator('li[data-thread="1"]'), 0);
     await poll(() => bubbleNumbers(frameOf()), []);
-    await page.getByLabel("Show resolved").check();
+    await setSwitch(page, "Show resolved", true);
     await see(page.locator('li[data-thread="1"]').getByText("Resolved", { exact: true }));
     await page.locator('li[data-thread="1"]').getByRole("button", { name: "Reopen" }).click();
     await count(page.locator('li[data-thread="1"]').getByText("Resolved", { exact: true }), 0);
-    await page.getByLabel("Show resolved").uncheck();
+    await setSwitch(page, "Show resolved", false);
     await poll(() => bubbleNumbers(frameOf()), [1]);
     expect((await rows(plan.artifactId)).map((r) => [r.number, r.via, r.typed])).toEqual([[1, "session", null], [2, "session", null], [1, "session", null]]);
     expect(await writes(plan.artifactId)).toBe(5);
@@ -337,6 +338,7 @@ await frame.locator("#focus-me").focus();
 describe("Copy request", () => {
   it("puts exactly the words askText builds on the clipboard, shows them in full, and says to paste before clicking in the page", async () => {
     await openView(page, plan.artifactId);
+    await openComments(page);
     const [thread] = (await (await fetch(`${stack.api}/v1/artifacts/${plan.artifactId}/comments`, { headers: bearer(key) })).json()).threads.filter((t) => t.number === 1);
     const expected = ask("Quarterly plan", plan.artifactId, 1, thread.threadId, thread.version, 1, thread.anchor.snapshot, thread.comments[0].body);
     await page.locator('li[data-thread="1"]').getByRole("button", { name: "Copy request" }).click();
@@ -502,25 +504,24 @@ async function comment(artifactId) {
 }
 
 describe("on a phone", () => {
-  it("has the Page and Comments tabs, the compose card in a bottom Sheet, 40 px buttons, and nothing scrolls sideways", async () => {
+  it("has the comments in a sheet over the page, the compose card in a bottom Sheet, 40 px buttons, and nothing scrolls sideways", async () => {
     const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: "light" });
     const p = await phone.newPage();
     p.setDefaultTimeout(8_000);
     await signIn(p);
     const made = await publishAs(key, "Phone plan", PLAN());
     const noSideways = () => p.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
-    const small = () => p.locator("main button:visible, main a.inline-flex:visible, [role=dialog] button:visible, [role=tab]:visible, main label:has(input[type=checkbox]):visible").evaluateAll((all) => all.map((e) => [e.textContent.trim().slice(0, 24), Math.round(e.getBoundingClientRect().height)]).filter(([, h]) => h < 40));
+    const small = () => p.locator("header button:visible, header a:visible, [role=dialog] button:visible, [role=dialog] label:has(input[type=checkbox]):visible").evaluateAll((all) => all.map((e) => [e.textContent.trim().slice(0, 24), Math.round(e.getBoundingClientRect().height)]).filter(([, h]) => h < 40));
+    const toggle = (n) => p.getByRole("button", { name: `Comments (${n})` });
+    const sheetOf = (n) => p.getByRole("dialog", { name: `Comments (${n})` });
     await openView(p, made.artifactId);
-    // Two tabs under the bar; Page is the one showing, and the frame scrolls inside a box that fits the screen.
-    const tabs = p.getByRole("tab");
-    await count(tabs, 2);
-    await attr(p.getByRole("tab", { name: "Page" }), "aria-selected", "true");
-    await see(p.getByRole("tab", { name: "Comments (0)" }));
+    // T-0180: the comments are closed on arrival and the frame fills the window; the toolbar is at most two rows.
+    await attr(toggle(0), "aria-expanded", "false");
     await count(p.locator("section[aria-label=Comments]:visible"), 0);
-    expect(await p.evaluate(() => document.querySelector("iframe").getBoundingClientRect().height <= innerHeight)).toBe(true);
+    expect(await p.evaluate(() => { const box = document.querySelector("iframe").getBoundingClientRect(); return [box.width === innerWidth, Math.round(box.bottom) === innerHeight]; })).toEqual([true, true]);
     expect(await noSideways()).toBe(true);
     expect(await small()).toEqual([]);
-    await shot(p, "phone-tabs");
+    await shot(p, "phone-closed");
     // Comment, then a tap on a part: the compose card opens in a Sheet from the bottom, over the page.
     await p.getByRole("button", { name: "Comment", exact: true }).click();
     await see(p.locator("[data-hint]"));
@@ -535,48 +536,52 @@ describe("on a phone", () => {
     expect(await small()).toEqual([]);
     await p.keyboard.type("Who covers a bad week?");
     await shot(p, "phone-sheet");
-    // Escape closes the Sheet and drops the note; the page is back.
+    // Escape closes the Sheet and drops the note; the page is back, and the comments are still closed.
     await p.keyboard.press("Escape");
     await count(p.getByRole("dialog"), 0);
     await see(frameOf(p).locator("h1"));
-    // Again, and Save.
+    // Again, and Save: the comments open on the new thread.
     await p.getByRole("button", { name: "Comment", exact: true }).click();
     await frameOf(p).locator("#risks h2").click();
     await see(p.getByRole("dialog"));
     await p.locator("#compose-note").fill("Who covers a bad week?");
     await p.getByRole("button", { name: "Save" }).click();
+    await see(sheetOf(1));
+    await see(p.locator('li[data-thread="1"]'));
+    // "Back to the page" closes the sheet; the bubble is there.
+    await p.getByRole("button", { name: "Back to the page" }).click();
     await count(p.getByRole("dialog"), 0);
-    await see(p.getByRole("tab", { name: "Comments (1)" }));
+    await attr(toggle(1), "aria-expanded", "false");
     await poll(() => bubbleNumbers(frameOf(p)), [1]);
-    // A bubble press switches to Comments with that thread chosen; Show on page switches back and lights the part.
+    // A bubble press opens the comments with that thread chosen; Show on page puts the sheet away and lights the part.
     await bubbles(frameOf(p)).first().click();
-    await attr(p.getByRole("tab", { name: /Comments/ }), "aria-selected", "true");
+    await see(sheetOf(1));
     await see(p.locator('li[data-thread="1"][aria-current="true"]'));
-    await count(p.locator("section[aria-label='Your page']:visible"), 0);
     expect(await noSideways()).toBe(true);
     expect(await small()).toEqual([]);
+    await shot(p, "phone-open");
     await p.getByRole("button", { name: "Show on page" }).click();
-    await attr(p.getByRole("tab", { name: "Page" }), "aria-selected", "true");
+    await count(p.getByRole("dialog"), 0);
     await see(frameOf(p).locator(".flash"));
     // A reply and a Resolve on the phone too, then the whole page in the Sheet.
-    await p.getByRole("tab", { name: /Comments/ }).click();
+    await toggle(1).click();
     await p.getByRole("button", { name: "Reply" }).click();
     await p.keyboard.type("I will.");
     expect(await small()).toEqual([]);
     await p.getByRole("button", { name: "Send reply" }).click();
     await see(p.getByText("I will."));
-    await p.getByRole("tab", { name: "Page" }).click();
+    await p.getByRole("button", { name: "Back to the page" }).click();
+    await count(p.getByRole("dialog"), 0);
     await p.getByRole("button", { name: "Comment", exact: true }).click();
     await p.getByRole("button", { name: "Whole page" }).click();
     await see(p.getByRole("dialog"));
     await text(p.getByRole("dialog").locator("[data-snapshot]"), "The whole page");
     await p.locator("#compose-note").fill("On the whole page.");
     await p.getByRole("button", { name: "Save" }).click();
-    await see(p.getByRole("tab", { name: "Comments (2)" }));
-    await p.getByRole("tab", { name: /Comments/ }).click();
+    await see(sheetOf(2));
     await see(p.locator('li[data-thread="2"]'));
     await p.locator('li[data-thread="2"]').getByRole("button", { name: "Resolve" }).click();
-    await see(p.getByRole("tab", { name: "Comments (1)" }));
+    await see(sheetOf(1));
     expect(await noSideways()).toBe(true);
     expect((await rows(made.artifactId)).map((r) => [r.body, r.via])).toEqual([["Who covers a bad week?", "session"], ["I will.", "session"], ["On the whole page.", "session"]]);
     await phone.close();

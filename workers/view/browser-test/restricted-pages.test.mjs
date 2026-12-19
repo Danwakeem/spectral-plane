@@ -6,6 +6,7 @@ import { mkdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { openMenu, pressMenu } from "./page-view.mjs";
 import { FOUNDER_KEY, startStack } from "./stack.mjs";
 
 const SHOTS = process.env.T0129_SHOTS;
@@ -133,8 +134,10 @@ describe("a restricted page", () => {
     const frame = page.frameLocator('iframe[src^="/_frame/pages/"]');
     await see(frame.locator("#hello"));
     // A restricted page has no public address to open in a new tab.
-    await count(page.getByRole("link", { name: /Open page/ }), 0);
-    await see(page.getByRole("button", { name: "Make public…" }));
+    const menu = await openMenu(page);
+    await count(menu.getByRole("menuitem", { name: /Open page/ }), 0);
+    await see(menu.getByRole("menuitem", { name: "Make public…" }));
+    await page.keyboard.press("Escape");
     expect(violations).toEqual([]);
   });
 
@@ -182,16 +185,17 @@ describe("a restricted page", () => {
 
   it("serves at its link once made public in the app, with the bytes of any page, and the link is unknown again the moment it is made private", async () => {
     await page.goto(restricted.viewUrl);
-    await page.getByRole("button", { name: "Make public…" }).click();
+    await pressMenu(page, "Make public…");
     await see(page.getByRole("alertdialog").getByText("Anyone with the link will see it."));
     // Nobody else can edit a page yet, so the warning does not speak of editors.
     expect(await page.getByRole("alertdialog").textContent()).not.toContain("let edit");
     await page.getByRole("alertdialog").getByRole("button", { name: "Make public" }).click();
     await see(page.getByRole("status").filter({ hasText: "The page is public" }));
     await see(page.locator('[data-visibility="public"]').getByText("Public"));
-    const open = page.getByRole("link", { name: /Open page/ });
+    const open = (await openMenu(page)).getByRole("menuitem", { name: /Open page/ });
     await see(open);
     expect(await open.getAttribute("href")).toBe(`${stack.view}/a/${link}`);
+    await page.keyboard.press("Escape");
     const served = await fetch(`${stack.view}/a/${link}`);
     expect(served.status).toBe(200);
     expect(await served.text()).toContain("hello Quiet plan");
