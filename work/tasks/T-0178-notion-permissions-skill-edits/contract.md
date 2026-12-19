@@ -1,7 +1,7 @@
 ---
 id: T-0178
 title: Agents may no longer call Notion; the context skill says how to change a page
-status: in-review
+status: done
 objective: INIT-003
 assignee: executive
 reviewer: founder
