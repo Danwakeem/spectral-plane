@@ -346,6 +346,8 @@ describe("the server-rendered pages at 390 wide", () => {
     await page.getByLabel("Name").fill("phone key");
     await page.getByRole("button", { name: "Make a key" }).click();
     await page.waitForSelector("pre");
+    // The key's block can be in the document before /app.css has arrived (T-0177); measure once this page has loaded, as a person sees it.
+    await page.waitForLoadState("load");
     expect(await sideways()).toBe(false);
     expect(await page.locator(".ok").textContent()).toContain("cannot be shown again");
   });
