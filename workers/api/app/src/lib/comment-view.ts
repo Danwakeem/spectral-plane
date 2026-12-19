@@ -239,7 +239,8 @@ export function createCommentStore(artifactId: string): CommentStore {
       if (stale) {
         giveUpClipboard();
         // A refusal the core just gave (it says which version the page is at) is the better words.
-        end({ error: state.error ?? { kind: "comment", message: "The page was revised while you were writing. Nothing was saved. Pick the part again." } });
+        // The comments open on it, wherever the person is: the note is kept, so it is not typed again.
+        end({ error: state.error ?? { kind: "comment", message: "The page was revised while you were writing. Nothing was saved. Pick the part again." }, tab: "comments" });
       }
       emit({ version: page.version });
       sendPlace();
@@ -402,7 +403,8 @@ export function createCommentStore(artifactId: string): CommentStore {
     resolvedDone: () => emit({ pending: false }),
     refused(kind, message) {
       giveUpClipboard();
-      emit({ pending: false, error: { kind, message } });
+      // A refusal is shown wherever the person is: the comments open on it.
+      emit({ pending: false, error: { kind, message }, tab: "comments" });
     },
     copyRequest(thread) {
       if (state.version === null || thread.comments.length === 0) return;

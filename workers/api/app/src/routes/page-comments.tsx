@@ -364,7 +364,17 @@ export function Component() {
         </Card>
       )}
       {view.error?.kind === "resolve" && <div className="mb-4"><Refusal message={view.error.message} /></div>}
-      {view.error?.kind === "comment" && view.mode !== "composing" && <div className="mb-4"><Refusal message={view.error.message} /></div>}
+      {view.error?.kind === "comment" && view.mode !== "composing" && (
+        <div className="mb-4 space-y-2">
+          <Refusal message={view.error.message} />
+          {view.note.trim() !== "" && (
+            <blockquote className="border-l-2 pl-2 text-sm break-words whitespace-pre-wrap" data-kept-note="">
+              <span className="block text-xs text-muted-foreground">Your note, kept for when you pick the part again:</span>
+              {view.note}
+            </blockquote>
+          )}
+        </div>
+      )}
       {view.mode === "composing" && !narrow && (
         <Card className="mb-4">
           <CardContent>
@@ -408,7 +418,7 @@ export function Component() {
         <h1 className="min-w-0 flex-1 truncate font-heading text-base font-semibold max-md:order-2 max-md:basis-1/2" title={page.title}>
           {page.title}
         </h1>
-        <p className="flex shrink-0 items-center gap-x-2 text-sm text-muted-foreground max-md:order-4 max-md:text-xs">
+        <p className="flex shrink-0 items-center gap-x-2 text-sm text-muted-foreground max-md:order-3 max-md:text-xs">
           {manages ? (
             <VisibilityBadge page={page} />
           ) : (
@@ -432,7 +442,7 @@ export function Component() {
             </Button>
           )}
           {framed && (
-            <Button type="button" variant={panelOpen ? "secondary" : "outline"} size="sm" className="max-md:h-10" aria-expanded={panelOpen} onClick={() => store.setTab(panelOpen ? "page" : "comments")}>
+            <Button id="comments-toggle" type="button" variant={panelOpen ? "secondary" : "outline"} size="sm" className="max-md:h-10" aria-expanded={panelOpen} onClick={() => store.setTab(panelOpen ? "page" : "comments")}>
               <MessageSquareIcon />
               Comments ({open})
             </Button>
@@ -440,7 +450,7 @@ export function Component() {
         </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0 max-md:order-3 max-md:size-10" aria-label="More">
+            <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0 max-md:order-4 max-md:size-10" aria-label="More">
               <MoreHorizontalIcon />
             </Button>
           </DropdownMenuTrigger>
@@ -506,9 +516,10 @@ export function Component() {
           <section aria-label="Your page" className="relative flex min-w-0 flex-1 flex-col">
             {view.mode === "picking" && (
               <div role="status" data-hint="" className="flex items-center gap-x-2 border-b bg-card px-3 py-1.5 text-sm">
-                <span className="min-w-0 flex-1 truncate" title="Click the part of the page you mean, or comment on the whole page.">
+                <span className="min-w-0 flex-1 truncate max-md:hidden" title="Click the part of the page you mean, or comment on the whole page.">
                   Click the part of the page you mean, or comment on the whole page.
                 </span>
+                <span className="min-w-0 flex-1 md:hidden">Tap a part, or</span>
                 <Button type="button" variant="outline" size="sm" className="shrink-0 max-md:h-10" onClick={() => store.wholePage()}>
                   Whole page
                 </Button>
@@ -563,7 +574,16 @@ export function Component() {
       )}
 
       <Sheet open={narrow && framed && view.tab === "comments" && view.mode !== "composing"} onOpenChange={(next) => !next && store.setTab("page")}>
-        <SheetContent side="bottom" showCloseButton={false} className="h-[85dvh] gap-0 rounded-t-lg">
+        <SheetContent
+          side="bottom"
+          showCloseButton={false}
+          className="h-[85dvh] gap-0 rounded-t-lg"
+          // The sheet has no trigger of its own: the focus goes back to the Comments button.
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            document.getElementById("comments-toggle")?.focus();
+          }}
+        >
           <SheetHeader className="flex-row items-center justify-between border-b py-2">
             <SheetTitle>Comments ({open})</SheetTitle>
             <SheetDescription className="sr-only">The comments on this page.</SheetDescription>

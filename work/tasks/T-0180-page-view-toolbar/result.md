@@ -50,3 +50,26 @@ The page view (`/pages/:artifactId`) is now one toolbar on top and the page's fr
 ## Notes for the reviewer
 - `choose(n, false)` (bubble) and `saved` set the tab; `choose(n, true)` does not. The sheet and the panel render the same `comments` element, one at a time.
 - The ref-callback reset runs on unmount only; a different artifact gets a new store anyway.
+
+## Round 2
+
+**B1 (fixed).** A refused write now opens the comments wherever the person is: `refused` and the stale-pick `end` in `workers/api/app/src/lib/comment-view.ts` also emit `tab: "comments"` (the panel at desktop width, the sheet on a phone). No effect, no timer. I checked it in a browser at 1280×800: revise the page under an open note, press Save, and after the reload has settled the core's words ("the page is at version 2, not 1…") are still visible in the panel.
+
+**S4 (done, small).** The store already kept the note after the refusal; the comments column now shows it under the refusal ("Your note, kept for when you pick the part again"), and it fills the note box again on the next Comment.
+
+**S1.** On a phone, Escape or "Back to the page" returns focus to the Comments toggle (`onCloseAutoFocus` on the sheet; the toggle has `id="comments-toggle"`). Checked in a browser, both ways.
+
+**S2.** At phone width the pick hint reads "Tap a part, or" next to the existing Whole page button; it is not cut off and the window does not scroll sideways. Desktop wording unchanged.
+
+**S3.** Phone row 1 is now back, title, visibility badge, More; row 2 stays Comment, Comments (n).
+
+S5 left as asked. Pictures: `phone-comments-closed.png` and `phone-comments-open.png` retaken at deviceScaleFactor 2; the desktop PNGs are unchanged in look.
+
+**Checks, in order, after the last source change:**
+1. `npm run lint:react`: pass.
+2. `npm run build:app`: built.
+3. `npx vitest run --project workers`: 58 files, 1517 passed.
+4. `app-comment-write-react.test.mjs` run on its own 5 more times (verbose): the refused-write test passed 5 of 5 (and 9 of 9 in earlier runs). The phone case of that file failed in isolation at `signIn`/`openView` timeouts each time, the known environment flake. With my changes taken out (baseline `ad3256a` sources) it fails the same way in isolation, and the refused-write test failed there once in 3, which was B1.
+5. `npx vitest run --config vitest.browser.config.ts` (whole suite): 35 files passed, 349 tests passed, 3 skipped, 0 failed (the phone case passed in it).
+
+Not done: no new automated test for S1–S4 (appearance and focus detail; the existing refused-write test covers B1).
