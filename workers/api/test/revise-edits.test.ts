@@ -69,6 +69,28 @@ describe("edits", () => {
     expect(await versions(artifactId)).toBe(1);
   });
 
+  it("count the places of oldText as before: none, one, two, three, overlapping, and a very long repetitive page in linear time (T-0176)", async () => {
+    const body = (text: string) => `<!doctype html>${META}<p>${text}</p>`;
+    const edit = async (page: string, oldText: string) => {
+      const artifactId = await publish(body(page));
+      return over.http(artifactId, { baseVersion: 1, edits: [{ oldText, newText: "Z" }] });
+    };
+    expect((await edit("abc", "zzz"))[1].error.message).toBe("edits[0].oldText is not in version 1");
+    expect((await edit("abc", "b"))[0]).toBe(201);
+    expect((await edit("a-b-b", "b"))[1].error.message).toBe("edits[0].oldText occurs 2 times in version 1; include more of the text around it");
+    expect((await edit("b b b", "b"))[1].error.message).toBe("edits[0].oldText occurs 3 times in version 1; include more of the text around it");
+    // Overlapping matches count: "aa" is in "aaa" twice, "aba" in "ababa" twice, and "aa" in "aa" once.
+    expect((await edit("aaa", "aa"))[1].error.message).toBe("edits[0].oldText occurs 2 times in version 1; include more of the text around it");
+    expect((await edit("ababa", "aba"))[1].error.message).toContain("occurs 2 times");
+    expect((await edit("xaax", "aa"))[0]).toBe(201);
+    // 500,000 characters of one letter, a 100,000-character oldText: 400,001 places; and a needle that is almost there but is not.
+    const long = "a".repeat(500_000);
+    const started = Date.now();
+    expect((await edit(long, "a".repeat(100_000)))[1].error.message).toBe("edits[0].oldText occurs 400001 times in version 1; include more of the text around it");
+    expect((await edit(long, `${"a".repeat(100_000)}b`))[1].error.message).toBe("edits[0].oldText is not in version 1");
+    expect(Date.now() - started).toBeLessThan(10_000);
+  });
+
   it("refuse an edit whose result fails a page check, and bad input, saving nothing", async () => {
     const artifactId = await publish();
     const cases: [object, RegExp][] = [

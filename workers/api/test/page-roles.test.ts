@@ -362,6 +362,25 @@ describe("limits count against the page's owner", () => {
     await env.DB.prepare("UPDATE accounts SET limit_bytes = 1 WHERE id = ?").bind(viewer.accountId).run();
     expect((await t.sendHttp(viewer.key, "add-comment")).ok).toBe(true);
   });
+
+  it("tells a grantee it is the owner's limit, with no account, login or number; the owner's own message is unchanged (T-0176)", async () => {
+    const t = await setup();
+    await grant(t.id, t.second, "edit", t.owner);
+    await env.DB.prepare("UPDATE accounts SET limit_per_day = 2 WHERE id = ?").bind(t.owner.accountId).run();
+    const grantee = await t.sendHttp(t.second.key, "revise");
+    const ownerOwn = await t.sendHttp(t.owner.key, "revise");
+    expect([grantee.ok, grantee.body.error?.code, ownerOwn.ok, ownerOwn.body.error?.code]).toEqual([false, "limit_reached", false, "limit_reached"]);
+    const said: string = grantee.body.error.message;
+    expect(said).toContain("the owner of this page has reached their limit");
+    for (const secret of [t.owner.accountId, t.owner.name, t.owner.key, "this account", "2"]) expect(said, secret).not.toContain(secret);
+    expect(said).not.toMatch(/\d/);
+    expect(ownerOwn.body.error.message).toBe("this account has reached its limit of 200 publishes and updates in a day (UTC), so nothing was saved. Try again tomorrow.");
+    // Storage: the owner's custom byte limit is not shown to the grantee either.
+    await env.DB.prepare("UPDATE accounts SET limit_per_day = NULL, limit_bytes = 1 WHERE id = ?").bind(t.owner.accountId).run();
+    const bytes = await t.sendHttp(t.second.key, "revise");
+    expect(bytes.body.error.message).toContain("the owner of this page");
+    expect(bytes.body.error.message).not.toMatch(/\d/);
+  });
 });
 
 describe("what a grantee reads holds no account id but their own", () => {
