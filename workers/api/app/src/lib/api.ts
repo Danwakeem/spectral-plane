@@ -298,7 +298,19 @@ export const addComment = async (csrf: string, artifactId: string, fields: { tex
 };
 export const setCommentResolved = (csrf: string, artifactId: string, threadId: string, resolved: boolean) => post("/_api/pages/comments/resolve", { csrf, artifactId, threadId, resolved });
 
-/** Ends one live invite: its link is then the one page that cannot be used. (Making an invite is a plain form post to /pages/<id>/invite: its link is shown once.) */
+/**
+ * Makes an invite link (T-0181, FDN-087). The answer's `link` is a bearer secret, shown once: the caller (the Sharing dialog) holds it in its own component
+ * state only and drops it when the dialog closes. It is never put in router data, the address, history or any storage, and this module keeps no copy.
+ */
+export async function makeInvite(csrf: string, artifactId: string, role: "view" | "edit"): Promise<{ ok: true; link: string; role: "view" | "edit"; expiresAt: string } | { ok: false; message: string }> {
+  const done = await post("/_api/pages/access/invite", { csrf, artifactId, role });
+  if (done.ok) {
+    const { link, expiresAt } = done.body;
+    return typeof link === "string" && typeof expiresAt === "string" ? { ok: true, link, role, expiresAt } : { ok: false, message: "No link was made. Please try again." };
+  }
+  return { ok: false, message: done.message ?? "No link was made. Reload the page and try again." };
+}
+/** Ends one live invite: its link is then the one page that cannot be used. */
 export const revokeInvite = (csrf: string, artifactId: string, inviteId: string) => post("/_api/pages/access/revoke-invite", { csrf, artifactId, inviteId });
 /** Removes one person's access; `person` is the `handle` of the access list. Their next request is the unknown page. */
 export const removePerson = (csrf: string, artifactId: string, person: string) => post("/_api/pages/access/remove", { csrf, artifactId, person });

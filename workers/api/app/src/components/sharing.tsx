@@ -1,11 +1,15 @@
-// Sharing a private page with a person (T-0168, R-0024 I2): who has access, a plain form that makes a link (shown once by the server), and the live links.
-// Every name here is a person's own text, drawn as text. The link is never in this app's data: the form posts to the server-rendered page that shows it once.
-import { useFetcher } from "react-router";
+// Sharing a private page with a person (T-0168, R-0024 I2): who has access, a link made in place (T-0181; shown once, in this dialog only), and the live links.
+// Every name here is a person's own text, drawn as text.
+// A new invite link is a bearer secret (T-0181, FDN-087). It is in the answer of one request, held here in this component's own state (never in router data,
+// the address, history, storage or a cookie), shown with Copy, and gone when the dialog closes or the person presses Done. The page's frame never sees it.
+import { useState } from "react";
+import { useFetcher, useRevalidator } from "react-router";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import type { AccessData, PageData } from "@/lib/api";
+import { makeInvite, type AccessData, type PageData } from "@/lib/api";
 import { when } from "@/lib/when";
 
 /** A date, for an end that is ahead of now (`when` words only the past). */
@@ -17,12 +21,62 @@ const PUBLIC_SENTENCE = "This page is public: anyone with the link can already o
 const ROLE_WORDS = { view: "Can view", edit: "Can edit" } as const;
 
 /** The dialog. `access` is null while closed; the page's loader reads it only for an address that asks for it. */
+/** The link just made, with the role it gives. Held only in the dialog's component state. */
+interface MadeLink {
+  link: string;
+  role: "view" | "edit";
+}
+
 export function SharingDialog({ page, access, csrf, onClose }: { page: PageData; access: AccessData | null; csrf: string; onClose: () => void }) {
   const fetcher = useFetcher<{ ok: boolean; message: string }>();
+  const revalidator = useRevalidator();
+  const [made, setMade] = useState<MadeLink | null>(null);
+  const [role, setRole] = useState<"view" | "edit">("view");
+  const [making, setMaking] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [copy, setCopy] = useState<"copied" | "by-hand" | null>(null);
+  // A dialog that is not open holds no link, however it was closed (a button, Escape, the browser's Back): reset during render, not in an effect.
+  if (access === null && (made !== null || problem !== null || copy !== null)) {
+    setMade(null);
+    setProblem(null);
+    setCopy(null);
+  }
+  const close = () => {
+    setMade(null);
+    setProblem(null);
+    setCopy(null);
+    onClose();
+  };
   const busy = fetcher.state !== "idle";
+  const make = async () => {
+    setMaking(true);
+    setProblem(null);
+    setCopy(null);
+    setMade(null);
+    try {
+      const done = await makeInvite(csrf, page.id, role);
+      if (done.ok) {
+        setMade({ link: done.link, role: done.role });
+        // The live-invites list is read again; the loader's data never holds the link.
+        void revalidator.revalidate();
+      } else setProblem(done.message);
+    } catch {
+      setProblem("No link was made. Please try again.");
+    } finally {
+      setMaking(false);
+    }
+  };
+  const copyLink = async (link: string) => {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopy("copied");
+    } catch {
+      setCopy("by-hand");
+    }
+  };
   const send = (fields: Record<string, string>) => void fetcher.submit({ ...fields, csrf, artifactId: page.id }, { method: "post" });
   return (
-    <Dialog open={access !== null} onOpenChange={(open) => !open && onClose()}>
+    <Dialog open={access !== null} onOpenChange={(open) => !open && close()}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Share this page</DialogTitle>
@@ -60,26 +114,52 @@ export function SharingDialog({ page, access, csrf, onClose }: { page: PageData;
                   {PUBLIC_SENTENCE}
                 </p>
               ) : (
-                <>
-                  {/* A plain form post, not a request of this app: the answer is a page of the server that shows the link this once. */}
-                  <form method="post" action={`/pages/${page.id}/invite`} className="space-y-3">
-                    <input type="hidden" name="csrf" value={csrf} />
-                    <fieldset className="space-y-1">
-                      <legend className="sr-only">What the link allows</legend>
-                      <Label className="gap-2 font-normal">
-                        <input type="radio" name="role" value="view" defaultChecked className="size-4 accent-primary" />
-                        Can view and comment
-                      </Label>
-                      <Label className="gap-2 font-normal">
-                        <input type="radio" name="role" value="edit" className="size-4 accent-primary" />
-                        Can edit
-                      </Label>
-                    </fieldset>
-                    <Button type="submit" size="sm">
-                      Make a link
-                    </Button>
-                  </form>
-                </>
+                <div className="space-y-3">
+                  <fieldset className="space-y-1">
+                    <legend className="sr-only">What the link allows</legend>
+                    <Label className="gap-2 font-normal">
+                      <input type="radio" name="role" value="view" checked={role === "view"} onChange={() => setRole("view")} className="size-4 accent-primary" />
+                      Can view and comment
+                    </Label>
+                    <Label className="gap-2 font-normal">
+                      <input type="radio" name="role" value="edit" checked={role === "edit"} onChange={() => setRole("edit")} className="size-4 accent-primary" />
+                      Can edit
+                    </Label>
+                  </fieldset>
+                  <Button type="button" size="sm" disabled={making} onClick={() => void make()}>
+                    Make a link
+                  </Button>
+                  {problem !== null && (
+                    <p role="alert" data-invite-problem="" className="rounded-md border border-destructive px-3 py-2 text-sm text-destructive">
+                      {problem}
+                    </p>
+                  )}
+                  {made !== null && (
+                    <div data-new-invite="" className="space-y-2 rounded-md border px-3 py-3">
+                      <p className="text-sm font-medium">Your invite link</p>
+                      <p className="text-sm text-muted-foreground">
+                        This link lets one person {made.role === "edit" ? "view and change" : "view"} the page. Copy it now: it is shown this once and cannot be shown again.
+                      </p>
+                      <div className="flex gap-2">
+                        <Input readOnly aria-label="Invite link" value={made.link} onFocus={(event) => event.currentTarget.select()} className="min-w-0 flex-1 font-mono text-xs" />
+                        <Button type="button" size="sm" onClick={() => void copyLink(made.link)}>
+                          {copy === "copied" ? "Copied" : "Copy"}
+                        </Button>
+                      </div>
+                      {copy === "by-hand" && (
+                        <p role="status" className="text-sm text-muted-foreground">
+                          Your browser did not let this page copy. Select the link above and copy it by hand.
+                        </p>
+                      )}
+                      <p className="text-sm text-muted-foreground">
+                        It works once, for 7 days. Send it only to the person you mean: whoever opens it first, signed in, can accept it. You can revoke it from Live invites below.
+                      </p>
+                      <Button type="button" variant="outline" size="sm" onClick={() => { setMade(null); setCopy(null); }}>
+                        Done
+                      </Button>
+                    </div>
+                  )}
+                </div>
               )}
             </section>
             <section aria-label="Live invites" className="space-y-2">

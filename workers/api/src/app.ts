@@ -13,7 +13,6 @@ import {
   INVITE_PUBLIC_SENTENCE,
   INVITE_SECRET,
   makeMyKey,
-  makePageInvite,
   readInvite,
   setDisplayName,
   mayAllowAgent,
@@ -263,7 +262,7 @@ async function makeKey(request: Request, env: Env): Promise<Response> {
 }
 
 // --- Inviting a person to a page (T-0168, R-0020 §10, R-0024 I2) ----------------------------------------------------------------
-// The secret of a link is in the answer of the form post that makes it and in the address the invited person opens, and nowhere else: not a redirect (but the
+// The secret of a link is in the one answer of `POST /_api/pages/access/invite` (app-react.ts, T-0181) and in the address the invited person opens, and nowhere else: not a redirect (but the
 // resume to the address itself), not a log line, not a cookie other than the resume's. Every page here is `no-store`. The pages that carry the secret in their
 // address or their form send the origin and no path as the referrer (`INVITE_POSTS`), so a request they make never carries the secret in a `Referer`.
 
@@ -277,42 +276,6 @@ const unusablePage = () => html("This invite link can't be used", `<h1>This invi
 /** An invite to a page that is public (T-0175): the sentence in place of Accept, no title, no name. Kept invite, works again once the page is private. */
 const publicInvitePage = () =>
   html("This page is public", `<h1>This page is public</h1>\n<p>${esc(INVITE_PUBLIC_SENTENCE)}</p>\n<p><a class="button outline" href="/pages">Go to your pages</a></p>`, 200, [], INVITE_POSTS);
-
-/** The answer to the invite form: the link, once, built on the app's own origin. The only place the secret is ever written out. */
-function shownInvite(secret: string, role: "view" | "edit", artifactId: string, session: Session, env: Env): Response {
-  const link = `${new URL(env.APP_ORIGIN!).origin}/invite/${secret}`;
-  const what = role === "edit" ? "view and change" : "view";
-  return html(
-    "Your invite link",
-    `${top(session)}
-<h1>Your invite link</h1>
-${alert("ok", `This link lets one person ${what} the page. Copy it now: it is shown this once and cannot be shown again. Do not reload this page.`)}
-<pre>${esc(link)}</pre>
-<p class="note">It works once, for 7 days. Send it only to the person you mean: whoever opens it first, signed in, can accept it. You can revoke it from Sharing on the page.</p>
-<p><a class="button outline" href="/pages/${esc(artifactId)}">Back to the page</a></p>`,
-    200,
-    [],
-    SAME_ORIGIN_POSTS,
-    "medium",
-  );
-}
-
-async function makeInvite(request: Request, env: Env, artifactId: string): Promise<Response> {
-  const form = await formOf(request, env);
-  const token = cookieOf(request, SESSION);
-  if (form === null || token === null) return refusedPage();
-  const context = personContext(env);
-  const session = await readSession({ token }, context);
-  const made = await makePageInvite({ token, csrf: form.get("csrf"), artifactId, role: form.get("role") }, context);
-  if (!made.ok) {
-    if (made.error.code === "unauthorized") return refusedPage();
-    // The core's own words (fixed text, never the request's), in the app's error page.
-    const said = made.error.code === "not_found" ? "That page can't be shared." : made.error.message;
-    return html("Not shared", `<h1>No invite was made</h1>\n${alert("error", esc(said))}\n<p><a class="button outline" href="/pages">Back to your pages</a></p>`, made.error.code === "not_found" ? 404 : 409);
-  }
-  if (!session.ok) return refusedPage();
-  return shownInvite(made.value.secret, made.value.role, made.value.artifactId, session.value, env);
-}
 
 /** The page of an invite for a signed-in person, from `readInvite`. `note` is one of our own sentences (an error of the name step). */
 function offerPage(view: Awaited<ReturnType<typeof readInvite>>, secret: string, session: Session, note = ""): Response {
@@ -806,8 +769,6 @@ async function answer(request: Request, env: Env): Promise<Response> {
     const picture = /^GET \/account\/picture\/([0-9a-z]{1,64})$/.exec(route);
     if (picture) return await pictureRequest(request, env, picture[1]!);
     if (route === "POST /keys") return await makeKey(request, env);
-    const inviting = /^POST \/pages\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/invite$/.exec(route);
-    if (inviting) return await makeInvite(request, env, inviting[1]!);
     if (INVITE_ADDRESS.test(pathname)) {
       if (request.method === "GET") return await invitePage(request, env, pathname.slice("/invite/".length));
       if (request.method === "POST") return await inviteAnswer(request, env, pathname.slice("/invite/".length));
