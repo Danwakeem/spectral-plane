@@ -1,7 +1,7 @@
 ---
 id: T-0180
 title: The in-app page view: one toolbar on top, the page fills the rest, comments open on request
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
