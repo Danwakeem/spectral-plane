@@ -385,6 +385,8 @@ async function inviteAnswer(request: Request, env: Env, secret: string): Promise
   if (decision === "accept") {
     const done = await acceptInvite({ token, csrf, secret }, context);
     if (!done.ok) return done.error.code === "not_found" ? unusablePage() : done.error.code === "conflict" ? publicInvitePage() : refusedPage();
+    // No display name yet: nothing was spent; the invite page asks for the name first, as when it was opened.
+    if (done.value.outcome === "needs_name") return offerPage(await readInvite({ token, secret }, context), secret, session.value);
     const to = `/pages/${done.value.artifactId}`;
     if (done.value.outcome === "accepted") return redirect(to);
     return offerPage(await readInvite({ token, secret }, context), secret, session.value);

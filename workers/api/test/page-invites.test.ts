@@ -271,6 +271,40 @@ describe("the invite address, signed out and signed in (threats 1, 2, 5; accepta
     expect(html).toContain("Dana invited you to view the page Plan");
     expect((await rows())[0]).toMatchObject({ used_at: null });
   });
+
+  it("an Accept posted by a person with no display name asks for the name and accepts nothing; after the name the same invite accepts, and the owner's list shows it (T-0176)", async () => {
+    const owner = await person("Dana");
+    const guest = await person("Gus", false);
+    const id = await publish(owner);
+    const secret = await invite(owner, id);
+    const early = await accept(guest, secret);
+    expect(early.status).toBe(200);
+    expect(early.headers.get("location")).toBeNull();
+    const asked = await early.text();
+    expect(asked).toContain('name="name"');
+    expect(asked).not.toContain('value="accept"');
+    expect(await grants(id)).toEqual([]);
+    expect((await rows())[0]).toMatchObject({ used_at: null, used_by: null });
+    // The detour answers an unusable link as ever, and reveals nothing more than the page does: the name step names the inviter, as when the page is opened.
+    expect(await textOf(await accept(guest, RANDOM))).toEqual(await textOf(await accept(await person("Named"), RANDOM)));
+    expect(asked).toBe(await (await open(guest, secret)).text());
+    await accept(guest, secret, { decision: "name", fields: { name: "Gus G" } });
+    const done = await accept(guest, secret);
+    expect(done.status).toBe(303);
+    expect(done.headers.get("location")).toBe(`/pages/${id}`);
+    expect((await grants(id)).map((g) => g.grantee_id)).toEqual([guest.accountId]);
+    expect((await (await API(owner, `${id}/access`)).json<any>()).people).toEqual([{ handle: expect.any(String), name: "Gus G", role: "view", since: expect.any(String) }]);
+  });
+
+  it("a person with no display name who declines needs no name, and a nameless person on a dead link gets the one page", async () => {
+    const owner = await person("Dana");
+    const guest = await person("Gus", false);
+    const id = await publish(owner);
+    const secret = await invite(owner, id);
+    expect((await accept(guest, secret, { decision: "decline" })).status).toBe(200);
+    expect(await grants(id)).toEqual([]);
+    expect((await (await accept(guest, RANDOM)).text())).toContain(UNUSABLE);
+  });
 });
 
 describe("accepting (acceptance 1, 3; threats 2, 3, 5)", () => {
