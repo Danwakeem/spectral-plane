@@ -1,7 +1,7 @@
 ---
 id: T-0176
 title: Follow-ups from review: a display name before accepting an invite, clearer limit wording, faster match counting, one README line
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
