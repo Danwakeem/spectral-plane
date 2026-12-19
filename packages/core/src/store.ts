@@ -471,9 +471,9 @@ export interface ArtifactStore {
   /**
    * Accepts the invite in one batch (R-0020 §10, review S9): its first statement spends the invite only if it is unused, not revoked, not expired, its
    * maker still owns the page, the page is shown, the person is not its maker, has no grant on it and the page has fewer than `maxGrants`; the second
-   * writes the grant only if that statement spent it. Returns the page's id if this call spent it, else null (nothing was changed).
+   * writes the grant only if that statement spent it; an extra one, only with `takeName`, sets the account's display name if it still has none (never over one set meanwhile). Returns the page's id if this call spent it, else null (nothing was changed).
    */
-  acceptInvite(accept: { fingerprint: string; account: string; at: string; maxGrants: number }): Promise<string | null>;
+  acceptInvite(accept: { fingerprint: string; account: string; at: string; maxGrants: number; takeName?: string | null }): Promise<string | null>;
   /** Revokes one live invite of a page `owner` owns. False if there is no such live invite. */
   revokeInvite(revoke: { artifactId: string; inviteId: string; owner: string; at: string }): Promise<boolean>;
   /** The live invites of a page: id, role, when made and when they end. Never a secret or its fingerprint. */

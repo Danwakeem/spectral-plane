@@ -38,6 +38,7 @@ import {
   renameMyFolder,
   revokeMyAgent,
   revokeMyKey,
+  makePageInvite,
   revokePageInvite,
   setDisplayName,
   setMyCommentResolved,
@@ -237,6 +238,7 @@ const KNOWN = new Set([
   "POST /_api/pages/state",
   "POST /_api/pages/visibility",
   "POST /_api/pages/pin",
+  "POST /_api/pages/access/invite",
   "POST /_api/pages/access/revoke-invite",
   "POST /_api/pages/access/remove",
   "GET /_api/templates",
@@ -406,7 +408,14 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
       const done = await setMyPageVisibility({ token, csrf, artifactId: body.artifactId, visibility: body.visibility, visitorsCanChange: body.visitorsCanChange }, context);
       return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
     }
-    // Sharing (T-0168): the person's own session and form token, never a key. Making an invite is not here: its secret is shown once by a plain form post (app.ts).
+    // Sharing (T-0168): the person's own session and form token, never a key.
+    // Making an invite (T-0181, FDN-087): the one place a link's secret is written into an answer for script. It is in this one answer (`no-store`, like every answer here),
+    // which the dialog holds in its own memory until it closes; no route returns an existing invite's secret. Only the link is built here, on the app's own origin.
+    case "POST /_api/pages/access/invite": {
+      const made = await makePageInvite({ token, csrf, artifactId: body.artifactId, role: body.role }, context);
+      if (!made.ok) return errorAnswer(made.error, true);
+      return jsonAnswer({ link: `${new URL(env.APP_ORIGIN!).origin}/invite/${made.value.secret}`, role: made.value.role, expiresAt: made.value.expiresAt });
+    }
     case "POST /_api/pages/access/revoke-invite": {
       const done = await revokePageInvite({ token, csrf, artifactId: body.artifactId, inviteId: body.inviteId }, context);
       return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error);

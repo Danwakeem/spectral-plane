@@ -1831,7 +1831,7 @@ json_headers_are "app react: a key is no pin session"
 echo "smoke: ok: app react: the pin route refuses a person with no session, a stranger's Origin and a key, in fixed JSON"
 
 # Invites (T-0168, R-0020 §10): two boundaries. (1) Signed out, every address of the invite's shape is the one sentence: the same bytes whatever the link, nothing
-# about it, no cookie but the one that keeps the address for after sign-in. (2) The form that makes a link, the answer to one and the access routes need a
+# about it, no cookie but the one that keeps the address for after sign-in. (2) The route that makes a link (T-0181: a JSON write of the app, the old form post is gone), the answer to one and the access routes need a
 # session: with none, from another origin, or with a key they are refused, in the app's own words. (Nothing is made: the smoke has no session. What a real invite
 # does is proved by workers/api/test/page-invites.test.ts.)
 invite_a=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
@@ -1854,17 +1854,11 @@ refused_page() { # LABEL: the app's refusal page, no cookie
   grep -q 'Refused' "$tmp/body" || die "$1: not refused"
   [ -z "$(set_cookie_lines)" ] || die "$1: sets a cookie"
 }
-app_request "app invite: making one without a session" "/pages/$restricted_id/invite" -X POST -H "Origin: $app_origin" -H 'Content-Type: application/x-www-form-urlencoded' --data 'role=view'
-refused_page "app invite: making one without a session"
-app_request "app invite: making one from elsewhere" "/pages/$restricted_id/invite" -X POST -H 'Origin: https://elsewhere.invalid' -H 'Content-Type: application/x-www-form-urlencoded' --data 'role=view'
-refused_page "app invite: making one from elsewhere"
-app_request "app invite: a key makes none" "/pages/$restricted_id/invite" -X POST -H "Origin: $app_origin" -H 'Content-Type: application/x-www-form-urlencoded' -H 'Authorization: Bearer x:y:z' --data 'role=view'
-refused_page "app invite: a key makes none"
 app_request "app invite: answering one without a session" "/invite/$invite_a" -X POST -H "Origin: $app_origin" -H 'Content-Type: application/x-www-form-urlencoded' --data 'decision=accept'
 refused_page "app invite: answering one without a session"
 app_request "app invite: answering one from elsewhere" "/invite/$invite_a" -X POST -H 'Origin: https://elsewhere.invalid' -H 'Content-Type: application/x-www-form-urlencoded' --data 'decision=accept'
 refused_page "app invite: answering one from elsewhere"
-echo "smoke: ok: app invite: making and answering one refuse a person with no session, a stranger's Origin and a key, in the app's words, no cookie"
+echo "smoke: ok: app invite: answering one refuses a person with no session and a stranger's Origin, in the app's words, no cookie"
 app_request "app invite: the access list without a session" "/_api/pages/$restricted_id/access"
 want "app invite: the access list without a session" 401
 json_headers_are "app invite: the access list without a session"
@@ -1872,7 +1866,7 @@ check "app invite: the access list without a session: one fixed error and nothin
 app_request "app invite: a key is no access session" "/_api/pages/$restricted_id/access" -H 'Authorization: Bearer x:y:z'
 want "app invite: a key is no access session" 403
 json_headers_are "app invite: a key is no access session"
-for path in /_api/pages/access/revoke-invite /_api/pages/access/remove; do
+for path in /_api/pages/access/invite /_api/pages/access/revoke-invite /_api/pages/access/remove; do
   app_request "app invite: $path without a session" "$path" -X POST -H "Origin: $app_origin" -H 'Content-Type: application/json' --data '{}'
   want "app invite: $path without a session" 401
   json_headers_are "app invite: $path without a session"

@@ -645,6 +645,19 @@ export function artifactStore(env: Env): ArtifactStore {
           )
           .bind(c.fingerprint, c.account, c.at),
         env.DB.prepare("SELECT target_id AS artifactId FROM invites WHERE fingerprint = ?1 AND used_by = ?2 AND used_at = ?3").bind(c.fingerprint, c.account, c.at),
+        // The sign-in name (T-0179, T-0181): written only if the account still has no display name, and only if this batch spent the invite for it, in the same
+        // transaction, so a name chosen in the meantime (another tab, another request) is never overwritten.
+        ...(c.takeName === undefined || c.takeName === null
+          ? []
+          : [
+              env.DB
+                .prepare(
+                  `UPDATE accounts SET display_name = ?4, profile_updated_at = ?3
+                    WHERE id = ?2 AND display_name IS NULL
+                      AND EXISTS (SELECT 1 FROM invites WHERE fingerprint = ?1 AND used_by = ?2 AND used_at = ?3)`,
+                )
+                .bind(c.fingerprint, c.account, c.at, c.takeName),
+            ]),
       ]);
       if (spent!.meta.changes !== 1 || granted!.meta.changes !== 1) return null;
       return (found!.results[0] as { artifactId: string } | undefined)?.artifactId ?? null;

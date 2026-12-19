@@ -1,6 +1,6 @@
 // T-0168 (R-0024 I2): inviting a person to a private page, in Chromium against both Workers under local 'npm run dev' (the sign-in stand-in is as in
-// pins-react.test.mjs). The main path only, at one width, in light: the owner makes a view link from Sharing and copies the address off the page that
-// shows it once; a second person opens it from another site (the hop), signs in, comes back to the invite (the resume), is told which name others will see (their sign-in name), accepts, sees the
+// pins-react.test.mjs). The main path only, at one width, in light: the owner makes a view link from Sharing, which shows it in the dialog once (T-0181): Copy puts it on the
+// clipboard, the Live invites list shows the new invite, and once the dialog is closed the secret is in no DOM, address, history or storage; a second person opens it from another site (the hop), signs in, comes back to the invite (the resume), is told which name others will see (their sign-in name), accepts, sees the
 // page with its role, finds it under Shared with me (T-0169), comments, and cannot resolve or share; the owner removes them and their next request is the unknown page. The rules are tested in
 // workers/api/test/page-invites.test.ts. Waits are on locators and events only (FDN-027).
 import { openMenu, pressMenu } from "./page-view.mjs";
@@ -59,7 +59,7 @@ beforeAll(async () => {
   await new Promise((resolve) => otherSite.listen(0, "127.0.0.1", resolve));
   otherUrl = `http://127.0.0.1:${otherSite.address().port}/`;
   browser = await chromium.launch();
-  owner = await (await browser.newContext({ viewport: { width: 1280, height: 1000 }, colorScheme: "light" })).newPage();
+  owner = await (await browser.newContext({ viewport: { width: 1280, height: 1000 }, colorScheme: "light", permissions: ["clipboard-read", "clipboard-write"] })).newPage();
   guest = await (await browser.newContext({ viewport: { width: 1280, height: 1000 }, colorScheme: "light" })).newPage();
   owner.setDefaultTimeout(8_000);
   guest.setDefaultTimeout(8_000);
@@ -96,15 +96,41 @@ describe("inviting a person to a private page", () => {
     expect(made.status).toBe(201);
     const { artifactId } = await made.json();
 
-    // Sharing: nobody yet; a view link is made by the plain form and shown once.
+    // Sharing: nobody yet; a view link is made in the dialog and shown there once.
     await owner.goto(`${stack.app}/pages/${artifactId}`);
     await pressMenu(owner, "Sharing");
     const dialog = owner.getByRole("dialog", { name: "Share this page" });
     await see(dialog.getByText("Nobody else has access yet."));
+    const before = owner.url();
     await dialog.getByRole("button", { name: "Make a link" }).click();
-    await owner.waitForURL(`${stack.app}/pages/${artifactId}/invite`);
-    link = (await owner.locator("pre").first().textContent()).trim();
+    link = await dialog.getByRole("textbox", { name: "Invite link" }).inputValue();
     expect(link).toMatch(new RegExp(`^${stack.app}/invite/[0-9a-f]{64}$`));
+    // The person never left the page view, and Copy puts exactly the link on the clipboard.
+    expect(owner.url()).toBe(before);
+    await dialog.getByRole("button", { name: "Copy", exact: true }).click();
+    await see(dialog.getByRole("button", { name: "Copied" }));
+    expect(await owner.evaluate(() => navigator.clipboard.readText())).toBe(link);
+    // The live list shows the new invite without a reload.
+    await count(dialog.locator("[data-invite]"), 1);
+    // Closing forgets the link: it is in no DOM, address, history or storage, and opening Sharing again does not show it.
+    await owner.keyboard.press("Escape");
+    await count(owner.getByRole("dialog"), 0);
+    const secret = link.slice(-64);
+    const kept = await owner.evaluate(() => ({
+      html: document.documentElement.outerHTML,
+      url: location.href,
+      state: JSON.stringify(history.state),
+      local: JSON.stringify({ ...localStorage }),
+      session: JSON.stringify({ ...sessionStorage }),
+      cookie: document.cookie,
+    }));
+    for (const [where, text] of Object.entries(kept)) expect(text, where).not.toContain(secret);
+    await pressMenu(owner, "Sharing");
+    await see(owner.getByRole("dialog", { name: "Share this page" }).locator("[data-invite]"));
+    await count(owner.getByRole("dialog").getByRole("textbox", { name: "Invite link" }), 0);
+    expect(await owner.evaluate(() => document.documentElement.outerHTML)).not.toContain(secret);
+    await owner.keyboard.press("Escape");
+    await count(owner.getByRole("dialog"), 0);
     // Only the hash is stored.
     const rows = await stack.query("SELECT fingerprint, role FROM invites WHERE target_id = ?", artifactId);
     expect(rows).toHaveLength(1);

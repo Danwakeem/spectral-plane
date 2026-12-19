@@ -1,6 +1,6 @@
 // Inviting a person to a private page by link (T-0168, R-0024 I2, R-0020 §10). One group per line of the task's threat model. People are made with the
-// core's own sign-in and have a key each (for the agent's side); the invite is made with the form post the app sends, and opened and answered at the
-// addresses a browser uses. The secret of a link is read only from the one page that shows it.
+// core's own sign-in and have a key each (for the agent's side); the invite is made with the app's JSON write, and opened and answered at the
+// addresses a browser uses. The secret of a link is read only from the one answer that carries it.
 import { readSession, setDisplayName, sha256Hex, signIn } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
@@ -69,12 +69,15 @@ const json = (path: string, p: { token: string | null; csrf?: string | null; ori
     body: JSON.stringify({ ...(p.csrf === null ? {} : { csrf: p.csrf }), ...p.body }),
   });
 
-/** Makes an invite as the app's form does, and returns the secret the one page shows. */
+/** The app's write that makes an invite (T-0181): the person's session and form token; the answer holds the link once. */
+const making = (artifactId: string, p: { token: string | null; csrf?: string | null; origin?: string | null; role?: string; auth?: string }) =>
+  json("/_api/pages/access/invite", { token: p.token, csrf: p.csrf, origin: p.origin, auth: p.auth, body: { artifactId, ...(p.role === undefined ? {} : { role: p.role }) } });
+/** Makes an invite as the app does, and returns the secret in the link of the answer. */
 async function invite(owner: Person, artifactId: string, role: "view" | "edit" = "view"): Promise<string> {
-  const response = await form(`/pages/${artifactId}/invite`, { token: owner.token, csrf: owner.csrf, fields: { role } });
+  const response = await making(artifactId, { token: owner.token, csrf: owner.csrf, role });
   expect(response.status).toBe(200);
-  const secret = /\/invite\/([0-9a-f]{64})<\/pre>/.exec(await response.text())?.[1];
-  if (secret === undefined) throw new Error("no link on the page");
+  const secret = /^https:\/\/app\.speck\.page\/invite\/([0-9a-f]{64})$/.exec((await response.json<{ link: string }>()).link)?.[1];
+  if (secret === undefined) throw new Error("no link in the answer");
   return secret;
 }
 const open = (who: Person | null, secret: string) => app(`/invite/${secret}`, { token: who?.token ?? null });
@@ -89,53 +92,71 @@ const textOf = async (r: Response) => ({ status: r.status, text: await r.text() 
 const RANDOM = "c0".repeat(32);
 
 describe("making an invite (threat 1, 3, 4, 5)", () => {
-  it("shows the link once on a no-store page, with no redirect and no cookie; the database holds the SHA-256 only (acceptance 5)", async () => {
+  it("answers the link once, no-store, with no redirect and no cookie; the database holds the SHA-256 only (acceptance 1, 3; threat 3, 5)", async () => {
     const owner = await person("Dana");
     const id = await publish(owner);
-    const response = await form(`/pages/${id}/invite`, { token: owner.token, csrf: owner.csrf, fields: { role: "view" } });
+    const response = await making(id, { token: owner.token, csrf: owner.csrf, role: "view" });
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("location")).toBeNull();
     expect(response.headers.getSetCookie()).toEqual([]);
-    const page = await response.text();
-    const secret = /<pre>https:\/\/app\.speck\.page\/invite\/([0-9a-f]{64})<\/pre>/.exec(page)?.[1]!;
+    const answer = await response.json<{ link: string; role: string; expiresAt: string }>();
+    const secret = /^https:\/\/app\.speck\.page\/invite\/([0-9a-f]{64})$/.exec(answer.link)?.[1]!;
     expect(secret).toBeDefined();
+    expect(answer.role).toBe("view");
+    expect(Object.keys(answer).sort()).toEqual(["expiresAt", "link", "role"]);
     expect([...response.headers.values()].join("\n")).not.toContain(secret);
     const [row] = await rows();
     expect(row).toMatchObject({ kind: "page", target_id: id, role: "view", created_by: owner.accountId, used_at: null, used_by: null, revoked_at: null, fingerprint: await sha256Hex(secret) });
     expect(JSON.stringify(row)).not.toContain(secret);
     expect(Date.parse(row!.expires_at as string) - Date.parse(row!.created_at as string)).toBe(7 * 86_400_000);
+    // The secret comes back from no other route: the access list names the invite by its id only.
+    const listed = await (await API(owner, `${id}/access`)).text();
+    expect(listed).not.toContain(secret);
+    expect(listed).toContain(row!.id as string);
   });
 
   it("only view or edit: any other role, or none, makes nothing; an edit link is stored as edit", async () => {
     const owner = await person("Dana");
     const id = await publish(owner);
     for (const role of ["manage", "owner", "", "VIEW", "view edit"]) {
-      const r = await form(`/pages/${id}/invite`, { token: owner.token, csrf: owner.csrf, fields: { role } });
-      expect(r.status, role).toBe(409);
+      const r = await making(id, { token: owner.token, csrf: owner.csrf, role });
+      expect(r.status, role).toBe(400);
     }
-    expect((await form(`/pages/${id}/invite`, { token: owner.token, csrf: owner.csrf })).status).toBe(409);
+    expect((await making(id, { token: owner.token, csrf: owner.csrf })).status).toBe(400);
     expect(await rows()).toEqual([]);
     await invite(owner, id, "edit");
     expect((await rows())[0]).toMatchObject({ role: "edit" });
   });
 
-  it("is a same-origin form post with the form token: no session, a wrong or missing token, a foreign or missing Origin and a key are each refused, and nothing is made", async () => {
+  it("is a same-origin write with the form token: no session, a wrong or missing token, a foreign or missing Origin and a key are each refused, and nothing is made (acceptance 3)", async () => {
     const owner = await person("Dana");
     const id = await publish(owner);
-    const path = `/pages/${id}/invite`;
-    const fields = { role: "view" };
+    const role = "view";
     const refused = [
-      await form(path, { token: null, csrf: owner.csrf, fields }),
-      await form(path, { token: owner.token, csrf: "wrong", fields }),
-      await form(path, { token: owner.token, csrf: null, fields }),
-      await form(path, { token: owner.token, csrf: owner.csrf, origin: "https://evil.example", fields }),
-      await form(path, { token: owner.token, csrf: owner.csrf, origin: "https://speck.page", fields }),
-      await form(path, { token: owner.token, csrf: owner.csrf, origin: null, fields }),
-      await form(path, { token: null, auth: owner.key, csrf: owner.csrf, fields }),
-      await form(path, { token: null, auth: owner.key, csrf: null, fields }),
+      await making(id, { token: null, csrf: owner.csrf, role }),
+      await making(id, { token: owner.token, csrf: "wrong", role }),
+      await making(id, { token: owner.token, csrf: null, role }),
+      await making(id, { token: owner.token, csrf: owner.csrf, origin: "https://evil.example", role }),
+      await making(id, { token: owner.token, csrf: owner.csrf, origin: "https://speck.page", role }),
+      await making(id, { token: owner.token, csrf: owner.csrf, origin: null, role }),
+      await making(id, { token: owner.token, csrf: owner.csrf, auth: owner.key, role }),
+      await making(id, { token: null, auth: owner.key, csrf: owner.csrf, role }),
+      await making(id, { token: null, auth: owner.key, csrf: null, role }),
     ];
-    expect(refused.map((r) => r.status)).toEqual(new Array(refused.length).fill(403));
+    expect(refused.map((r) => r.status)).toEqual([401, 403, 403, 403, 403, 403, 403, 403, 403]);
+    expect(await rows()).toEqual([]);
+    // A cross-site browser request (Sec-Fetch-Site) is refused whatever its Origin says.
+    const crossSite = await app("/_api/pages/access/invite", {
+      method: "POST",
+      token: owner.token,
+      headers: { "Content-Type": "application/json", Origin: APP, "Sec-Fetch-Site": "cross-site" },
+      body: JSON.stringify({ csrf: owner.csrf, artifactId: id, role }),
+    });
+    expect(crossSite.status).toBe(403);
+    // The old form post is gone: no page, no invite.
+    const old = await form(`/pages/${id}/invite`, { token: owner.token, csrf: owner.csrf, fields: { role } });
+    expect(old.status).toBe(404);
     expect(await rows()).toEqual([]);
     // No key, connection or /v1 route makes, lists or accepts one: no tool and no route of that kind exists.
     const tools = await worker.fetch(
@@ -166,8 +187,8 @@ describe("making an invite (threat 1, 3, 4, 5)", () => {
       ),
     );
     const answers = [];
-    for (const who of [viewer, editor, stranger]) answers.push(await textOf(await form(`/pages/${id}/invite`, { token: who.token, csrf: who.csrf, fields: { role: "view" } })));
-    answers.push(await textOf(await form(`/pages/${crypto.randomUUID()}/invite`, { token: owner.token, csrf: owner.csrf, fields: { role: "view" } })));
+    for (const who of [viewer, editor, stranger]) answers.push(await textOf(await making(id, { token: who.token, csrf: who.csrf, role: "view" })));
+    answers.push(await textOf(await making(crypto.randomUUID(), { token: owner.token, csrf: owner.csrf, role: "view" })));
     expect(answers.map((a) => a.status)).toEqual([404, 404, 404, 404]);
     expect(new Set(answers.map((a) => a.text)).size).toBe(1);
     expect(await rows()).toEqual([]);
@@ -190,7 +211,7 @@ describe("making an invite (threat 1, 3, 4, 5)", () => {
     const owner = await person("Dana");
     const id = await publish(owner);
     expect((await call(`/v1/artifacts/${id}/take-down`, { method: "POST", headers: headers(owner.key, { "Content-Type": "application/json" }), body: "{}" })).status).toBe(201);
-    expect((await form(`/pages/${id}/invite`, { token: owner.token, csrf: owner.csrf, fields: { role: "view" } })).status).toBe(409);
+    expect((await making(id, { token: owner.token, csrf: owner.csrf, role: "view" })).status).toBe(409);
     expect(await rows()).toEqual([]);
   });
 });
@@ -267,6 +288,29 @@ describe("the invite address, signed out and signed in (threats 1, 2, 5; accepta
     expect(done.headers.get("location")).toBe(`/pages/${id}`);
     expect((await grants(id)).map((g) => g.grantee_id)).toEqual([guest.accountId]);
     expect((await (await API(owner, `${id}/access`)).json<any>()).people).toEqual([{ handle: expect.any(String), name: "Gus-Gee", role: "view", since: expect.any(String) }]);
+  });
+
+  it("the sign-in name is written in the accept's own batch and only where no name is set: one chosen in the meantime is never overwritten (T-0181, acceptance 6)", async () => {
+    const owner = await person("Dana");
+    const late = await person("Gus-Late", false);
+    const early = await person("Gus-Early", false);
+    const id = await publish(owner);
+    const nameOf = async (p: Person) => (await env.DB.prepare("SELECT display_name FROM accounts WHERE id = ?").bind(p.accountId).first<{ display_name: string | null }>())?.display_name ?? null;
+    const at = new Date().toISOString();
+    // The capability read "no name" and offers to take the sign-in name; the person sets a name before the batch runs (another tab). The accept still happens, the name stays theirs.
+    await env.DB.prepare("UPDATE accounts SET display_name = 'Chosen Late' WHERE id = ?").bind(late.accountId).run();
+    const first = await sha256Hex(await invite(owner, id));
+    expect(await store().acceptInvite({ fingerprint: first, account: late.accountId, at, maxGrants: 50, takeName: "Gus-Late" })).toBe(id);
+    expect(await nameOf(late)).toBe("Chosen Late");
+    expect((await grants(id)).map((g) => g.grantee_id)).toEqual([late.accountId]);
+    // With no name set, the same call takes the sign-in name, with the accept.
+    const second = await sha256Hex(await invite(owner, id));
+    expect(await store().acceptInvite({ fingerprint: second, account: early.accountId, at, maxGrants: 50, takeName: "Gus-Early" })).toBe(id);
+    expect(await nameOf(early)).toBe("Gus-Early");
+    // A refused accept (the invite is spent) writes no name.
+    const third = await person("Gus-Third", false);
+    expect(await store().acceptInvite({ fingerprint: first, account: third.accountId, at, maxGrants: 50, takeName: "Gus-Third" })).toBeNull();
+    expect(await nameOf(third)).toBeNull();
   });
 
   it("a chosen display name is left alone, and an invite that cannot be accepted saves no name (T-0179)", async () => {
@@ -382,7 +426,7 @@ describe("accepting (acceptance 1, 3; threats 2, 3, 5)", () => {
     expect((await json("/_api/pages/comments/resolve", { token: guest.token, csrf: guest.csrf, body: { artifactId: id, threadId: thread, resolved: true } })).status).toBeGreaterThanOrEqual(400);
     const revise = await call(`/v1/artifacts/${id}/versions`, { method: "POST", headers: headers(guest.key, { "Content-Type": "application/json" }), body: JSON.stringify({ baseVersion: 1, html: HTML("changed") }) });
     expect(revise.status).toBe(404);
-    expect((await form(`/pages/${id}/invite`, { token: guest.token, csrf: guest.csrf, fields: { role: "view" } })).status).toBe(404);
+    expect((await making(id, { token: guest.token, csrf: guest.csrf, role: "view" })).status).toBe(404);
     expect((await API(guest, `${id}/access`)).status).toBe(404);
   });
 
@@ -541,8 +585,8 @@ describe("accepting (acceptance 1, 3; threats 2, 3, 5)", () => {
     expect(await (await accept(guest, secret)).text()).toContain(UNUSABLE);
     expect((await rows())[0]).toMatchObject({ used_at: null });
     expect(await grants(id)).toHaveLength(50);
-    const full = await form(`/pages/${id}/invite`, { token: owner.token, csrf: owner.csrf, fields: { role: "view" } });
-    expect(full.status).toBe(409);
+    const full = await making(id, { token: owner.token, csrf: owner.csrf, role: "view" });
+    expect(full.status).toBe(429);
     expect(await full.text()).toContain("50 people have access");
   });
 });
@@ -551,16 +595,16 @@ describe("the bounds hold, also at once (threat 8)", () => {
   it("at most 20 live invites a page, under 25 calls at once; a revoked one frees a place", async () => {
     const owner = await person("Dana");
     const id = await publish(owner);
-    const made = await Promise.all(Array.from({ length: 25 }, () => form(`/pages/${id}/invite`, { token: owner.token, csrf: owner.csrf, fields: { role: "view" } })));
+    const made = await Promise.all(Array.from({ length: 25 }, () => making(id, { token: owner.token, csrf: owner.csrf, role: "view" })));
     expect(made.filter((r) => r.status === 200)).toHaveLength(20);
-    expect(made.filter((r) => r.status === 409)).toHaveLength(5);
+    expect(made.filter((r) => r.status === 429)).toHaveLength(5);
     expect(await rows()).toHaveLength(20);
-    const refused = await textOf(made.find((r) => r.status === 409)!);
+    const refused = await textOf(made.find((r) => r.status === 429)!);
     expect(refused.text).toContain("20 live invites");
     const list = await (await API(owner, `${id}/access`)).json<any>();
     expect(list.invites).toHaveLength(20);
     await json("/_api/pages/access/revoke-invite", { token: owner.token, csrf: owner.csrf, body: { artifactId: id, inviteId: list.invites[0].inviteId } });
-    expect((await form(`/pages/${id}/invite`, { token: owner.token, csrf: owner.csrf, fields: { role: "view" } })).status).toBe(200);
+    expect((await making(id, { token: owner.token, csrf: owner.csrf, role: "view" })).status).toBe(200);
   });
 
   it("at most 50 made per account per UTC day, across pages, under calls at once; another account is not held back", async () => {
@@ -574,13 +618,13 @@ describe("the bounds hold, also at once (threat 8)", () => {
         env.DB.prepare("INSERT INTO invites (id, fingerprint, kind, target_id, role, created_by, created_at, expires_at, revoked_at) VALUES (?, ?, 'page', ?, 'view', ?, ?, ?, ?)").bind(crypto.randomUUID(), `old-${i}`, `gone-${i}`, owner.accountId, at, at, at),
       ),
     );
-    const made = await Promise.all(pages.map((id) => form(`/pages/${id}/invite`, { token: owner.token, csrf: owner.csrf, fields: { role: "view" } })));
-    expect(made.map((r) => r.status).sort()).toEqual([200, 200, 409]);
-    expect(await textOf(made.find((r) => r.status === 409)!)).toMatchObject({ text: expect.stringContaining("50 invites today") });
+    const made = await Promise.all(pages.map((id) => making(id, { token: owner.token, csrf: owner.csrf, role: "view" })));
+    expect(made.map((r) => r.status).sort()).toEqual([200, 200, 429]);
+    expect(await textOf(made.find((r) => r.status === 429)!)).toMatchObject({ text: expect.stringContaining("50 invites today") });
     // Yesterday's do not count.
     await env.DB.prepare("UPDATE invites SET created_at = '2020-01-01T00:00:00.000Z' WHERE fingerprint LIKE 'old-%'").run();
-    expect((await form(`/pages/${pages[0]}/invite`, { token: owner.token, csrf: owner.csrf, fields: { role: "view" } })).status).toBe(200);
-    expect((await form(`/pages/${await publish(other)}/invite`, { token: other.token, csrf: other.csrf, fields: { role: "view" } })).status).toBe(200);
+    expect((await making(pages[0]!, { token: owner.token, csrf: owner.csrf, role: "view" })).status).toBe(200);
+    expect((await making(await publish(other), { token: other.token, csrf: other.csrf, role: "view" })).status).toBe(200);
   });
 });
 
@@ -656,24 +700,24 @@ const setVisibility = async (owner: Person, id: string, visibility: "public" | "
   expect((await json("/_api/pages/visibility", { token: owner.token, csrf: owner.csrf, body: { artifactId: id, visibility } })).status).toBe(200);
 
 describe("invites are for private pages only (T-0175, FDN-086)", () => {
-  it("a public page refuses the form post with the sentence and makes nothing; a private page works; a stranger's answer is the same as before (acceptance 1; threat 1)", async () => {
+  it("a public page refuses the make with the sentence and makes nothing; a private page works; a stranger's answer is the same as before (acceptance 1; threat 1)", async () => {
     const owner = await person("Dana");
     const stranger = await person("Sam");
     const id = await publish(owner);
-    const strangerPrivate = await textOf(await form(`/pages/${id}/invite`, { token: stranger.token, csrf: stranger.csrf, fields: { role: "view" } }));
+    const strangerPrivate = await textOf(await making(id, { token: stranger.token, csrf: stranger.csrf, role: "view" }));
     await setVisibility(owner, id, "public");
-    const refused = await textOf(await form(`/pages/${id}/invite`, { token: owner.token, csrf: owner.csrf, fields: { role: "view" } }));
+    const refused = await textOf(await making(id, { token: owner.token, csrf: owner.csrf, role: "view" }));
     expect(refused.status).toBe(409);
     expect(refused.text).toContain(SENTENCE);
     expect(await rows()).toEqual([]);
     // The order of checks holds: a stranger (and an unknown page) are told what they were told before, whatever the visibility.
-    const strangerPublic = await textOf(await form(`/pages/${id}/invite`, { token: stranger.token, csrf: stranger.csrf, fields: { role: "view" } }));
-    const unknown = await textOf(await form(`/pages/${crypto.randomUUID()}/invite`, { token: stranger.token, csrf: stranger.csrf, fields: { role: "view" } }));
+    const strangerPublic = await textOf(await making(id, { token: stranger.token, csrf: stranger.csrf, role: "view" }));
+    const unknown = await textOf(await making(crypto.randomUUID(), { token: stranger.token, csrf: stranger.csrf, role: "view" }));
     expect(strangerPublic).toEqual(strangerPrivate);
     expect(strangerPublic).toEqual(unknown);
     expect(strangerPublic.text).not.toContain("public");
     // A bad role on a public page is still the role error, and an owner's wrong token still the refusal: the sentence is the last check.
-    expect((await form(`/pages/${id}/invite`, { token: owner.token, csrf: "wrong", fields: { role: "view" } })).status).not.toBe(409);
+    expect((await making(id, { token: owner.token, csrf: "wrong", role: "view" })).status).not.toBe(409);
     await setVisibility(owner, id, "restricted");
     await invite(owner, id);
     expect(await rows()).toHaveLength(1);

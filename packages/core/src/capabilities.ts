@@ -3992,8 +3992,8 @@ export async function acceptInvite(input: unknown, ctx: PersonContext): Promise<
   const secret = field(input, "secret");
   if (typeof secret !== "string" || !INVITE_SECRET.test(secret)) return noSuchInvite();
   const account = person.value.session.accountId;
-  // A person with no display name has one before the owner's list can show them (T-0176): the sign-in name when the rules accept it (saved below, only once
-  // the invite is accepted), else they choose one first. Decided on the same facts as the page, before anything is spent, so an unusable link answers as it
+  // A person with no display name has one before the owner's list can show them (T-0176): the sign-in name when the rules accept it (saved with the accept, only once
+  // the invite is accepted and only if no name is set by then), else they choose one first. Decided on the same facts as the page, before anything is spent, so an unusable link answers as it
   // does for a named person; only a link that would be offered answers `needs_name`.
   let takesName: string | null = null;
   if (person.value.session.displayName === null) {
@@ -4005,9 +4005,9 @@ export async function acceptInvite(input: unknown, ctx: PersonContext): Promise<
   }
   const fingerprint = await sha256Hex(secret);
   const at = ctx.now.toISOString();
-  const spent = await ctx.store.acceptInvite({ fingerprint, account, at, maxGrants: MAX_GRANTS_PER_PAGE });
+  // The sign-in name goes in the same batch as the accept, and only where the account still has no display name: one chosen meanwhile is never overwritten (T-0181).
+  const spent = await ctx.store.acceptInvite({ fingerprint, account, at, maxGrants: MAX_GRANTS_PER_PAGE, takeName: takesName });
   if (spent !== null) {
-    if (takesName !== null) await ctx.store.setDisplayName(account, takesName, at);
     return { ok: true, value: { outcome: "accepted", artifactId: spent } };
   }
   // Nothing was changed. Say why only where saying it reveals nothing: the person's own invite, and a page they already have.
