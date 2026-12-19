@@ -282,7 +282,22 @@ function writeGuard(
 const sizeText = (bytes: number) => (bytes >= 1_000_000 ? `${+(bytes / 1_000_000).toFixed(2)} MB` : `${bytes} bytes`);
 
 /** The refusal that names the limit reached, as this account has it. Nothing was stored. */
-async function limitRefusal(limit: LimitName, store: ArtifactStore, owner: string): Promise<Result<never>> {
+async function limitRefusal(limit: LimitName, store: ArtifactStore, owner: string, byGrantee = false): Promise<Result<never>> {
+  // A grantee's write counts against the page's owner (T-0176): say it is the owner's limit, with no account and no number of the owner's.
+  if (byGrantee) {
+    switch (limit) {
+      case "storage":
+        return fail("limit_reached", "the owner of this page has reached their limit of stored pages and images, so nothing was saved. Ask them to free space.");
+      case "pages":
+        return fail("limit_reached", "the owner of this page has reached their limit of pages, so nothing was published.");
+      case "writes":
+        return fail("limit_reached", "the owner of this page has reached their limit of publishes and updates in a day (UTC), so nothing was saved. Try again tomorrow.");
+      case "pagePictures":
+        return fail("limit_reached", "this page has reached its limit of pictures, so nothing was saved. Add the picture to another page, or use fewer.");
+      case "dayPictures":
+        return fail("limit_reached", "the owner of this page has reached their limit of pictures added in a day (UTC), so nothing was saved. Try again tomorrow.");
+    }
+  }
   switch (limit) {
     case "storage": {
       const own = await store.limitsOf(owner);
@@ -781,6 +796,33 @@ async function previewPeople(artifactId: string, ctx: Context): Promise<PreviewP
   );
 }
 
+/**
+ * Where `needle` first occurs in `text` (-1 if never) and how many times it occurs, overlapping matches counted (so "aa" occurs twice in "aaa"),
+ * in one pass over `text` (T-0176). Knuth-Morris-Pratt: the same answers as repeated `indexOf` from each match + 1, without the quadratic work
+ * of a long repetitive needle.
+ */
+function occurrences(text: string, needle: string): { first: number; times: number } {
+  const m = needle.length;
+  const fall = new Int32Array(m);
+  for (let i = 1, k = 0; i < m; i++) {
+    while (k > 0 && needle[i] !== needle[k]) k = fall[k - 1]!;
+    if (needle[i] === needle[k]) k++;
+    fall[i] = k;
+  }
+  let first = -1;
+  let times = 0;
+  for (let i = 0, k = 0; i < text.length; i++) {
+    while (k > 0 && text[i] !== needle[k]) k = fall[k - 1]!;
+    if (text[i] === needle[k]) k++;
+    if (k === m) {
+      if (first === -1) first = i - m + 1;
+      times++;
+      k = fall[k - 1]!;
+    }
+  }
+  return { first, times };
+}
+
 /** The most edits one request may carry. */
 const MAX_EDITS = 20;
 
@@ -819,10 +861,8 @@ async function editedHtml(
   // ignoreBOM keeps a leading byte order mark; the default would drop it.
   let text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stored.html);
   for (const [i, { oldText, newText }] of edits.entries()) {
-    const first = text.indexOf(oldText);
+    const { first, times } = occurrences(text, oldText);
     if (first === -1) return fail("invalid_request", `edits[${i}].oldText is not in version ${base}`);
-    let times = 1;
-    for (let at = text.indexOf(oldText, first + 1); at !== -1; at = text.indexOf(oldText, at + 1)) times++;
     if (times > 1) {
       return fail(
         "invalid_request",
@@ -902,7 +942,7 @@ export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promis
     // A restore counts its version's bytes again. Asked before the file is written; addVersion asks again.
     const guard = writeGuard(ctx.principal, ctx.now, { bytes: content.bytes, newPage: false, newVersion: true }, state.owner);
     const over = guard && (await ctx.store.breach(guard));
-    if (over) return limitRefusal(over, ctx.store, guard!.owner);
+    if (over) return limitRefusal(over, ctx.store, guard!.owner, guard!.owner !== ctx.principal.account);
     // The file first, so that no row ever points at nothing. A restore shares its source's file.
     const written = source ? null : await ctx.store.putFile(artifactId, base + 1, checked!.value);
     const key = written ?? source!.key;
@@ -934,7 +974,7 @@ export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promis
     if (added === true) return saved();
     // Not saved, for sure: no row names the file. A repeat of an update saved earlier has its own, earlier file.
     await removeOwnFile();
-    if (added !== false) return limitRefusal(added, ctx.store, guard!.owner);
+    if (added !== false) return limitRefusal(added, ctx.store, guard!.owner, guard!.owner !== ctx.principal.account);
   }
 
   // The artifact has moved on. If it was this very request that moved it, say so again (§3.4).
@@ -1689,7 +1729,7 @@ export async function addImage(input: unknown, ctx: PublishContext): Promise<Res
   // The limits are looked at before anything is made small, so that a refused request costs no transformation.
   const early = writeGuard(ctx.principal, ctx.now, { bytes: ctx.shrinker || !sent?.ok ? 0 : sent.value.bytes.byteLength, newPage: false, newVersion: false, pictureOf: artifactId }, pageState.owner);
   const over = early && (await ctx.store.breach(early));
-  if (over) return limitRefusal(over, ctx.store, early!.owner);
+  if (over) return limitRefusal(over, ctx.store, early!.owner, early!.owner !== ctx.principal.account);
 
   if (address) {
     // The day's count is taken before the fetch and is not given back: a fetch costs us whether or not a picture results.
@@ -1747,7 +1787,7 @@ export async function addImage(input: unknown, ctx: PublishContext): Promise<Res
     createdAt: ctx.now.toISOString(),
     createdBy: ctx.principal.label,
   }, guard ?? undefined);
-  if (refused) return limitRefusal(refused, ctx.store, guard!.owner);
+  if (refused) return limitRefusal(refused, ctx.store, guard!.owner, guard!.owner !== ctx.principal.account);
   return { ok: true, value: { imageUrl: new URL(`/i/${imageId}`, ctx.viewBase).href } };
 }
 export { addImage as addPreviewImage };
@@ -3942,12 +3982,18 @@ export async function readInvite(input: unknown, ctx: PersonContext): Promise<Re
  * Accepts the invite: one conditional batch in the store (S9), so two accepts at once make one grant and an invite is spent once. The role is the one stored at
  * making. `accepted` carries the page to open; `own` and `already` spend nothing. Anything that cannot be used is "no such invite", the one answer.
  */
-export async function acceptInvite(input: unknown, ctx: PersonContext): Promise<Result<{ outcome: "accepted" | "own" | "already"; artifactId: string }>> {
+export async function acceptInvite(input: unknown, ctx: PersonContext): Promise<Result<{ outcome: "accepted" | "own" | "already"; artifactId: string } | { outcome: "needs_name" }>> {
   const person = await personOf(input, ctx, true);
   if (!person.ok) return person;
   const secret = field(input, "secret");
   if (typeof secret !== "string" || !INVITE_SECRET.test(secret)) return noSuchInvite();
   const account = person.value.session.accountId;
+  // A person with no display name chooses one first (T-0176), so the owner's list never shows a person without a name. Decided on the same facts as the page,
+  // before anything is spent, so an unusable link answers as it does for a named person; only a link that would be offered answers `needs_name`.
+  if (person.value.session.displayName === null) {
+    const seen = await readInvite(input, ctx);
+    if (seen.ok && seen.value.kind === "offer") return { ok: true, value: { outcome: "needs_name" } };
+  }
   const fingerprint = await sha256Hex(secret);
   const at = ctx.now.toISOString();
   const spent = await ctx.store.acceptInvite({ fingerprint, account, at, maxGrants: MAX_GRANTS_PER_PAGE });
