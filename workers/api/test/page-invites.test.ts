@@ -252,9 +252,57 @@ describe("the invite address, signed out and signed in (threats 1, 2, 5; accepta
     expect((await rows())[0]).toMatchObject({ used_at: null });
   });
 
+  it("a sign-in name the rules refuse still gets the name step; with no display name and one the rules accept, no name step: the offer says the name, Accept saves it (T-0179)", async () => {
+    const owner = await person("Dana");
+    const guest = await person("Gus-Gee", false);
+    const id = await publish(owner);
+    const secret = await invite(owner, id);
+    const offer = await (await open(guest, secret)).text();
+    expect(offer).toContain('value="accept"');
+    expect(offer).not.toContain('name="name"');
+    expect(offer).toContain("People with access to this page will see you as <strong>Gus-Gee</strong>");
+    expect(await grants(id)).toEqual([]);
+    const done = await accept(guest, secret);
+    expect(done.status).toBe(303);
+    expect(done.headers.get("location")).toBe(`/pages/${id}`);
+    expect((await grants(id)).map((g) => g.grantee_id)).toEqual([guest.accountId]);
+    expect((await (await API(owner, `${id}/access`)).json<any>()).people).toEqual([{ handle: expect.any(String), name: "Gus-Gee", role: "view", since: expect.any(String) }]);
+  });
+
+  it("a chosen display name is left alone, and an invite that cannot be accepted saves no name (T-0179)", async () => {
+    const owner = await person("Dana");
+    const named = await person("Gus");
+    const nameOf = async (p: Person) => (await env.DB.prepare("SELECT display_name FROM accounts WHERE id = ?").bind(p.accountId).first<{ display_name: string | null }>())?.display_name ?? null;
+    // Named by choice: the page says nothing of taking a name, and Accept changes nothing about it.
+    await setDisplayName({ token: named.token, csrf: named.csrf, name: "Chosen" }, { store: store(), now: new Date(), viewBase: new URL(env.VIEW_BASE), houseGithubId: undefined });
+    const id = await publish(owner);
+    const secret = await invite(owner, id);
+    expect(await (await open(named, secret)).text()).not.toContain("will see you as");
+    expect((await accept(named, secret)).status).toBe(303);
+    expect(await nameOf(named)).toBe("Chosen");
+    // Nothing accepted, nothing saved: a dead link, the maker's own link, a held page, a public page.
+    const guest = await person("Gus-Two", false);
+    await accept(guest, RANDOM);
+    expect(await nameOf(guest)).toBeNull();
+    const maker = await person("Olga", false);
+    const makers = await publish(maker, "Mine");
+    await accept(maker, await invite(maker, makers));
+    expect(await nameOf(maker)).toBeNull();
+    const held = await person("Hal", false);
+    await env.DB.prepare("INSERT INTO page_grants (artifact_id, grantee_kind, grantee_id, role, granted_by, created_at) VALUES (?, 'account', ?, 'view', ?, ?)").bind(id, held.accountId, owner.accountId, new Date().toISOString()).run();
+    await accept(held, await invite(owner, id));
+    expect(await nameOf(held)).toBeNull();
+    const second = await publish(owner, "Second");
+    const later = await invite(owner, second);
+    await setVisibility(owner, second, "public");
+    const publicGuest = await person("Pia", false);
+    expect(await (await accept(publicGuest, later)).text()).toContain("This page is public");
+    expect(await nameOf(publicGuest)).toBeNull();
+  });
+
   it("with no display name, a name comes first; the answer draws the offer again, never a redirect", async () => {
     const owner = await person("Dana");
-    const guest = await person("Gus", false);
+    const guest = await person("Admin", false);
     const id = await publish(owner);
     const secret = await invite(owner, id);
     const first = await (await open(guest, secret)).text();
@@ -274,7 +322,7 @@ describe("the invite address, signed out and signed in (threats 1, 2, 5; accepta
 
   it("an Accept posted by a person with no display name asks for the name and accepts nothing; after the name the same invite accepts, and the owner's list shows it (T-0176)", async () => {
     const owner = await person("Dana");
-    const guest = await person("Gus", false);
+    const guest = await person("Admin", false);
     const id = await publish(owner);
     const secret = await invite(owner, id);
     const early = await accept(guest, secret);
@@ -296,9 +344,9 @@ describe("the invite address, signed out and signed in (threats 1, 2, 5; accepta
     expect((await (await API(owner, `${id}/access`)).json<any>()).people).toEqual([{ handle: expect.any(String), name: "Gus G", role: "view", since: expect.any(String) }]);
   });
 
-  it("a person with no display name who declines needs no name, and a nameless person on a dead link gets the one page", async () => {
+  it("a person whose sign-in name is refused who declines needs no name, and on a dead link gets the one page", async () => {
     const owner = await person("Dana");
-    const guest = await person("Gus", false);
+    const guest = await person("Admin", false);
     const id = await publish(owner);
     const secret = await invite(owner, id);
     expect((await accept(guest, secret, { decision: "decline" })).status).toBe(200);

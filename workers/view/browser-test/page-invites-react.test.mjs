@@ -1,6 +1,6 @@
 // T-0168 (R-0024 I2): inviting a person to a private page, in Chromium against both Workers under local 'npm run dev' (the sign-in stand-in is as in
 // pins-react.test.mjs). The main path only, at one width, in light: the owner makes a view link from Sharing and copies the address off the page that
-// shows it once; a second person opens it from another site (the hop), signs in, comes back to the invite (the resume), chooses a name, accepts, sees the
+// shows it once; a second person opens it from another site (the hop), signs in, comes back to the invite (the resume), is told which name others will see (their sign-in name), accepts, sees the
 // page with its role, finds it under Shared with me (T-0169), comments, and cannot resolve or share; the owner removes them and their next request is the unknown page. The rules are tested in
 // workers/api/test/page-invites.test.ts. Waits are on locators and events only (FDN-027).
 import { openMenu, pressMenu } from "./page-view.mjs";
@@ -85,7 +85,7 @@ async function signIn(p, as) {
 }
 
 describe("inviting a person to a private page", () => {
-  it("the owner makes a view link; a second person comes from another site, signs in, is brought back, names themself, accepts, comments, and is removed", async () => {
+  it("the owner makes a view link; a second person comes from another site, signs in, is brought back, accepts, comments, and is removed", async () => {
     // The owner, with a private page (the default) and a name.
     await signIn(owner, DANA);
     const [{ id: accountId }] = await stack.query("SELECT id FROM accounts WHERE github_id = ?", DANA.id);
@@ -117,12 +117,10 @@ describe("inviting a person to a private page", () => {
     await see(guest.getByText("Sign in to see what it is."));
     who = GUS;
     await guest.getByRole("link", { name: "Continue with GitHub" }).click();
-    // Back on the invite, which asks for a name first, then offers Accept.
+    // Back on the invite: the sign-in name is a good name, so no name is asked (T-0179); the offer says what others will see.
     await guest.waitForURL(link);
-    await see(guest.getByRole("heading", { name: "Choose the name others will see" }));
-    await guest.getByLabel("Your name").fill("Gus");
-    await guest.getByRole("button", { name: "Continue" }).click();
     await see(guest.getByRole("heading", { name: "Dana invited you to view the page Plan" }));
+    await see(guest.getByText("People with access to this page will see you as gus-guest."));
     await guest.getByRole("button", { name: "Accept" }).click();
 
     // The page, with whose it is and the role; its own content; no controls of an owner.
@@ -164,7 +162,7 @@ describe("inviting a person to a private page", () => {
     // The owner sees them, and Remove ends it on their next request.
     await owner.goto(`${stack.app}/pages/${artifactId}?sharing=1`);
     const people = owner.getByRole("dialog", { name: "Share this page" }).locator("[data-person]");
-    await see(people.getByText("Gus"));
+    await see(people.getByText("gus-guest"));
     await people.getByRole("button", { name: "Remove" }).click();
     await count(owner.getByRole("dialog").locator("[data-person]"), 0);
 
