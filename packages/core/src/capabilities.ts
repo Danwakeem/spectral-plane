@@ -3958,7 +3958,7 @@ export type InviteView =
   | { kind: "already"; artifactId: string }
   /** The page is public, so the invite cannot be accepted (it works again if the page is made private). Holds no title and no name. */
   | { kind: "public" }
-  | { kind: "offer"; role: PageGrantRole; title: string; inviterName: string | null; needsName: boolean };
+  | { kind: "offer"; role: PageGrantRole; title: string; inviterName: string | null; needsName: boolean; /** The sign-in name that accepting will save as the display name (T-0179); null when the person already has one, or must choose. */ takesName: string | null };
 
 /**
  * The invite the secret names, as the person who holds it may see it. A used, ended, revoked or unknown invite, an invite of a page that is archived or whose owner is
@@ -3975,7 +3975,11 @@ export async function readInvite(input: unknown, ctx: PersonContext): Promise<Re
   if (facts.createdBy === account) return { ok: true, value: { kind: "own", artifactId: facts.artifactId } };
   if (facts.hasGrant) return { ok: true, value: { kind: "already", artifactId: facts.artifactId } };
   if (facts.pagePublic) return { ok: true, value: { kind: "public" } };
-  return { ok: true, value: { kind: "offer", role: facts.role, title: facts.title, inviterName: facts.makerName, needsName: person.value.session.displayName === null } };
+  // No chosen name: the sign-in name is taken when the display-name rules accept it; only otherwise the person is asked (T-0179).
+  const takes = person.value.session.displayName === null ? displayNameOf(person.value.session.name) : null;
+  const takesName = takes !== null && takes.ok ? takes.value : null;
+  const needsName = person.value.session.displayName === null && takesName === null;
+  return { ok: true, value: { kind: "offer", role: facts.role, title: facts.title, inviterName: facts.makerName, needsName, takesName } };
 }
 
 /**
@@ -3988,16 +3992,24 @@ export async function acceptInvite(input: unknown, ctx: PersonContext): Promise<
   const secret = field(input, "secret");
   if (typeof secret !== "string" || !INVITE_SECRET.test(secret)) return noSuchInvite();
   const account = person.value.session.accountId;
-  // A person with no display name chooses one first (T-0176), so the owner's list never shows a person without a name. Decided on the same facts as the page,
-  // before anything is spent, so an unusable link answers as it does for a named person; only a link that would be offered answers `needs_name`.
+  // A person with no display name has one before the owner's list can show them (T-0176): the sign-in name when the rules accept it (saved below, only once
+  // the invite is accepted), else they choose one first. Decided on the same facts as the page, before anything is spent, so an unusable link answers as it
+  // does for a named person; only a link that would be offered answers `needs_name`.
+  let takesName: string | null = null;
   if (person.value.session.displayName === null) {
     const seen = await readInvite(input, ctx);
-    if (seen.ok && seen.value.kind === "offer") return { ok: true, value: { outcome: "needs_name" } };
+    if (seen.ok && seen.value.kind === "offer") {
+      if (seen.value.needsName) return { ok: true, value: { outcome: "needs_name" } };
+      takesName = seen.value.takesName;
+    }
   }
   const fingerprint = await sha256Hex(secret);
   const at = ctx.now.toISOString();
   const spent = await ctx.store.acceptInvite({ fingerprint, account, at, maxGrants: MAX_GRANTS_PER_PAGE });
-  if (spent !== null) return { ok: true, value: { outcome: "accepted", artifactId: spent } };
+  if (spent !== null) {
+    if (takesName !== null) await ctx.store.setDisplayName(account, takesName, at);
+    return { ok: true, value: { outcome: "accepted", artifactId: spent } };
+  }
   // Nothing was changed. Say why only where saying it reveals nothing: the person's own invite, and a page they already have.
   const view = await readInvite(input, ctx);
   if (view.ok && (view.value.kind === "own" || view.value.kind === "already")) return { ok: true, value: { outcome: view.value.kind, artifactId: view.value.artifactId } };
