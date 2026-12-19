@@ -2,7 +2,7 @@
 task: T-0181
 reviewer: reviewer
 model: claude-opus-5-5
-reviewed_head: 5411c0545082e162a6cddeee437c79525bee609d
+reviewed_head: 7df3be8aa2a543c9d25c97623f89849f682ef1a2
 verdict: pass-with-notes
 ---
 
@@ -59,3 +59,6 @@ One round, risk `boundary`. I read `AGENTS.md`, the contract (with its threat mo
 - S2. The smoke could also check that `POST /pages/<id>/invite` answers the unknown route, so a revert of the removal is caught in production. Not needed now.
 - S3. `docs/research/R-0020`/`R-0024` still describe the old form post (left as history, as the worker said); the AGENTS.md `app.ts` row needs the wording proposed in `result.md` (governance file, for the executive).
 - S4. Wrangler dev prints `/invite/<secret>` addresses in its local access log (pre-existing, local only; production has invocation logs off). Worth remembering if production request logging is ever turned on.
+
+## Note by the executive, 2026-12-19: the reviewed commit was replayed
+The reviewer reviewed `5411c0545082e162a6cddeee437c79525bee609d`. That commit sat on top of T-0180's commits from before #234 was squashed, so CI's review gate counted T-0180 as part of this pull request and failed. The executive replayed this task's commits onto main. `reviewed_head` above now names the replayed commit `7df3be8aa2a543c9d25c97623f89849f682ef1a2`, whose tree is identical to the reviewed one (`git diff 5411c05 7df3be8` is empty). Nothing the reviewer saw changed.
