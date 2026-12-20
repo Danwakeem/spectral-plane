@@ -2,11 +2,47 @@
 task: T-0200
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: b33614c1e1d5506aab2094e535e0771d184293ae
-verdict: fail
+reviewed_head: fb63c5f75577b7a681ad937320085b5a9832fc7d
+verdict: pass-with-notes
 ---
 
 # T-0200 independent review
+
+## Round 2
+
+Verdict: **pass-with-notes**. B1 is fixed and I found no new blockers. S2 and S3 from round 1 are still open suggestions.
+
+### What changed since round 1
+
+The branch was rebased, so I compared diff content, not hashes. The round-1 product and test diff (`be9fde3..b33614c` under `workers/`) is identical, line for line, to the rebased one (`3827fff..725d4c0`), apart from `index` lines and hunk headers. After that, only two commits come before HEAD `fb63c5f`:
+- `ec92fad` changes only `contract.md` and `verification.md`.
+- `fb63c5f` changes `result.md` (a Round 2 section, including S1) and one line in `workers/api/src/page-comments-lib.js`. In the `speckFocus` handler, the frame now focuses the bubble only when `document.hasFocus()` is true. This is exactly the fix proposed in B1.
+
+The test step round 1 named in `app-comments-react.test.mjs` (Escape, a forged `speckBubble` that opens another popover, then Escape) is unchanged, because no test file changed after round 1. The new condition only stops a focus change; it adds nothing a page could use, so the `speckFocus` security notes from round 1 still hold.
+
+### What I ran (round 2)
+
+| Command | Result |
+| --- | --- |
+| `npm run lint:react` | clean |
+| `npm run check` | clean |
+| `npm run build:app` | built |
+| `app-comments-react`, **6 runs in a row** (`vitest.browser.config.ts`) | **6 of 6 passed**, 12/12 tests each time. Load average was 2.4 to 3.3, lower than round 1's 5 to 9. |
+| `app-comment-write-react` / `page-view-react` / `page-invites-react` / `chat-preview` / `comment-library`, once each | 13 / 1 / 1 / 42 / 2 passed |
+| Round-1 probe `$TMPDIR/spectral-plane/T-0200-review/probe.mjs` on this HEAD | 18 of 19 checks passed, the same as round 1. The one check that fails is the S1 case: Escape with an empty reply box puts focus on the IFRAME, not on the bubble. That fallback is allowed and is now written in the result. **Race test: an Escape followed at once by a `speckBubble` lost focus to the frame 0 times in 20 (8 in 20 in round 1). With a 300 ms gap: 0 in 10.** |
+
+### The criteria still hold
+
+- **Escape after a popover opened from a bubble focuses that bubble.** The test asserts this for bubble 2. The probe confirms it for bubble 1 after Send reply, and that Enter on the focused bubble opens its popover again.
+- **Escape with a typed reply keeps the text.** The test checks this with "kept". The probe checks "my draft" through Escape, a second Escape and a press outside the popover, and checks that a typed reply keeps the popover open through a scroll.
+- **Focus after Send reply and after Cancel** stays in the popover.
+
+### Suggestions (not blocking)
+
+- **S2 and S3** from round 1 are unchanged and could be follow-ups. The probe still shows both: with a popover open, a sidebar reply survives Escape, and after Escape closes the sidebar reply box, focus falls to `<body>`.
+- **S4.** `document.hasFocus()` in a cross-origin frame that its parent has just focused was checked only in Chromium, by the tests and the probe. If a browser reported it as false, the cost is small: focus stays on the frame, which is the contract's fallback. Nothing breaks.
+
+## Round 1
 
 I reviewed `git diff origin/main...HEAD` in `.worktrees/T-0200`. The merge base is `origin/main`, `fa83ff7`. The feature works as the result says, and the security check of `speckFocus` is clean. One blocker: the new `speckFocus` message can arrive after the app has already moved focus elsewhere and take it back into the frame. This makes an existing step of `app-comments-react.test.mjs` fail about one run in three. The fix is one line (B1).
 
