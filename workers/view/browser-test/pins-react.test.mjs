@@ -261,6 +261,81 @@ describe("pinned pages", () => {
     await count(section(), 0);
   });
 
+  it("keeps every tile and every new pin on screen while pins are still being saved, also when a folder is opened meanwhile (T-0193)", async () => {
+    await goTop();
+    await newFolder("Hold");
+    const cards = await page.locator("[data-page-card]").count();
+    // Records the fewest tiles and cards that were on screen since it was armed (a tile that blinks out for one frame counts).
+    await page.evaluate(() => {
+      const w = window;
+      w.__low = { tiles: Infinity, cards: Infinity };
+      w.__watching = new MutationObserver(() => {
+        w.__low.tiles = Math.min(w.__low.tiles, document.querySelectorAll("[data-pin-tile]").length);
+        w.__low.cards = Math.min(w.__low.cards, document.querySelectorAll("[data-page-card]").length);
+      });
+      w.__watching.observe(document.body, { childList: true, subtree: true });
+    });
+    const arm = (floor) => page.evaluate((f) => (window.__low = { tiles: f, cards: Infinity }), floor);
+    const low = () => page.evaluate(() => window.__low);
+    // The pin requests are held until the test lets them go.
+    const held = [];
+    await page.route("**/_api/pages/pin", (route) => held.push(route));
+    const release = async (route) => {
+      const answered = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/_api/pages/pin");
+      await route.continue();
+      await answered;
+    };
+    const read = () => page.waitForResponse((r) => r.request().method() === "GET" && /\/_api\/pages(\?|$)/.test(r.url()));
+    // 1. Three pins with no pause between them: all three tiles are there at once, and stay while they are saved one after the other.
+    for (const t of ["Alpha", "Beta", "Gamma"]) await card(t).getByRole("button", { name: `Pin ${t}`, exact: true }).click();
+    await count(page.locator("[data-pin-tile]"), 3);
+    await expect.poll(() => held.length).toBe(3);
+    await arm(3);
+    // The list reads that follow each save are held too, so that each save lands while the read after the one before is still on its way.
+    const reads = [];
+    await page.route(/\/_api\/pages(\?|$)/, (route) => (route.request().method() === "GET" ? reads.push(route) : route.fallback()));
+    const wrote = held.map(() => page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/_api/pages/pin"));
+    for (const r of held.splice(0)) await r.continue();
+    await Promise.all(wrote);
+    await expect.poll(() => reads.length).toBeGreaterThan(0);
+    await page.unroute(/\/_api\/pages(\?|$)/);
+    const lastRead = read();
+    for (const r of reads.splice(0)) await r.continue();
+    await lastRead;
+    await count(page.locator("[data-pin-tile]"), 3);
+    expect(await titles(section())).toEqual(["Gamma", "Beta", "Alpha"]);
+    expect(await low()).toEqual({ tiles: 3, cards: cards });
+    await page.unroute("**/_api/pages/pin");
+    for (const t of ["Alpha", "Beta", "Gamma"]) await settled(page, () => tile(t).getByRole("button", { name: `Unpin ${t}` }).click());
+    await count(section(), 0);
+    // 2. A pin, then a folder is opened before the save lands: the strip has the new pin the whole time.
+    await page.route("**/_api/pages/pin", (route) => held.push(route));
+    await card("Alpha").getByRole("button", { name: "Pin Alpha", exact: true }).click();
+    await see(tile("Alpha"));
+    await expect.poll(() => held.length).toBe(1);
+    await arm(1);
+    await page.locator("[data-folder-card]").filter({ hasText: "Hold" }).getByRole("link").click();
+    await page.waitForURL(/\?folder=/);
+    await see(page.getByRole("navigation", { name: "Folder path" }).getByText("Hold", { exact: true }));
+    await see(tile("Alpha"));
+    expect((await low()).tiles).toBe(1);
+    const afterRead = read();
+    await release(held.shift());
+    await afterRead;
+    await see(tile("Alpha"));
+    expect((await low()).tiles).toBe(1);
+    // 3. A pin the server refuses goes back to unpinned, with the notice the screen already uses.
+    await page.unroute("**/_api/pages/pin");
+    await page.route("**/_api/pages/pin", (route) => route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: { code: "not_found" } }) }));
+    await goTop();
+    await card("Beta").getByRole("button", { name: "Pin Beta", exact: true }).click();
+    await page.getByText("Nothing was changed: that page is not among yours.").waitFor();
+    await count(tile("Beta"), 0);
+    await page.unroute("**/_api/pages/pin");
+    await settled(page, () => tile("Alpha").getByRole("button", { name: "Unpin Alpha" }).click());
+    await count(section(), 0);
+  });
+
   it("works on a phone: the strip, the always-visible pin button and targets of at least 40 px", async () => {
     // The folder the phone walk goes into (made here since the wide folder test was cut, T-0154).
     await goTop();

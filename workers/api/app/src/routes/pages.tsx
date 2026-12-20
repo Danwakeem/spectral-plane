@@ -1,4 +1,4 @@
-import { startTransition, useState } from "react";
+import { useState, type Dispatch, type SetStateAction } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -249,11 +249,28 @@ function Crumb({ id, name, blocked, first, current = false }: { id: string | nul
 
 export function Component() {
   const data = useLoaderData() as Listed;
+  // T-0193: the pins still being saved (or saved, but not yet in the list) live here, above the Screen that is keyed by place and search, so that opening
+  // a folder or searching does not forget them. An entry is dropped once the list itself says what it says (set while rendering, as React allows).
+  const [chosen, setChosen] = useState<ReadonlyMap<string, Choice>>(new Map());
+  const agreed = [...chosen].filter(([id, c]) => c.saved && data.pages.some((p) => p.id === id && (p.pinnedAt !== null) === (c.at !== null)));
+  if (agreed.length > 0) {
+    setChosen((now) => {
+      const next = new Map(now);
+      for (const [id, c] of agreed) if (next.get(id) === c) next.delete(id);
+      return next;
+    });
+  }
   // Selecting is reset by the key when the place or the search changes, never by an effect.
-  return <Screen key={`${data.place ?? "top"}|${data.q ?? ""}`} data={data} />;
+  return <Screen key={`${data.place ?? "top"}|${data.q ?? ""}`} data={data} chosen={chosen} setChosen={setChosen} />;
 }
 
-function Screen({ data }: { data: Listed }) {
+/** A pin or unpin the person made: when (null: unpinned), and whether the server has answered yes. It is applied on top of the list until the list agrees. */
+interface Choice {
+  at: string | null;
+  saved: boolean;
+}
+
+function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap<string, Choice>; setChosen: Dispatch<SetStateAction<ReadonlyMap<string, Choice>>> }) {
   const { folders, place, placeMissing, q, refused, landing, shared, onShared, sharing } = data;
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -267,8 +284,6 @@ function Screen({ data }: { data: Listed }) {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [dragging, setDragging] = useState<string[] | null>(null);
   const [own, setOwn] = useState<{ ok: boolean; text: string } | null>(null);
-  // A pin shows at once: what the person just chose, by page, until the list is read again (then the list has it, and its entry here is dropped).
-  const [chosen, setChosen] = useState<ReadonlyMap<string, string | null>>(new Map());
   // Published and Archived are this screen's own state, as they always were; the Shared with me tab is in the address (`?tab=shared`), so that a reload stays on it.
   const [local, setLocal] = useState("published");
   const tab = onShared ? "shared" : local;
@@ -309,7 +324,7 @@ function Screen({ data }: { data: Listed }) {
     setShowing("own");
   };
 
-  const pages = data.pages.map((p) => (chosen.has(p.id) ? { ...p, pinnedAt: chosen.get(p.id) ?? null } : p));
+  const pages = data.pages.map((p) => (chosen.has(p.id) ? { ...p, pinnedAt: chosen.get(p.id)?.at ?? null } : p));
   const searching = q !== null && q !== "";
   // Where the person is: a search looks at every folder, otherwise one place, with its folders first.
   const here = searching ? pages : pages.filter((p) => p.folderId === place);
@@ -341,25 +356,23 @@ function Screen({ data }: { data: Listed }) {
   };
 
   async function pin(page: PageData, pinning: boolean) {
-    const put = (value: string | null | undefined) =>
-      setChosen((now) => {
-        const next = new Map(now);
-        if (value === undefined) next.delete(page.id);
-        else next.set(page.id, value);
-        return next;
-      });
-    put(pinning ? new Date().toISOString() : null);
+    // A pin shows at once, on top of whatever the list says, and stays until the list agrees (also across a folder or a search).
+    const mine: Choice = { at: pinning ? new Date().toISOString() : null, saved: false };
+    setChosen((now) => new Map(now).set(page.id, mine));
     const done = await setPinned(session.csrf, page.id, pinning);
     if (done.ok) {
+      setChosen((now) => (now.get(page.id) === mine ? new Map(now).set(page.id, { ...mine, saved: true }) : now));
       say(true, pinning ? `Pinned “${page.title}”.` : `Unpinned “${page.title}”.`);
       await revalidator.revalidate();
-      // Only this page's choice goes: another pin made while the list was being read is not in that list yet, and stays shown until its own read.
-      // In a transition, as the router applies the new list in one: both land in the same render, so the old list never shows without the choice.
-      startTransition(() => put(undefined));
       return;
     }
     // Back to what the list says, and say so.
-    put(undefined);
+    setChosen((now) => {
+      if (now.get(page.id) !== mine) return now;
+      const next = new Map(now);
+      next.delete(page.id);
+      return next;
+    });
     say(false, FAILED[done.code] ?? "Nothing was changed. Please try again.");
   }
 
