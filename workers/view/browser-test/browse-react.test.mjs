@@ -131,11 +131,13 @@ describe("browse, and the board as a template", () => {
     const cards = chunk.value.c.map((c) => (c.i === "plan-the-week" ? { ...c, h: "Plan the month", l: "working" } : c));
     const write = (slot, value) => fetch(`${stack.api}/v1/artifacts/${id}/state`, { method: "POST", headers: bearer(key), body: JSON.stringify({ key: slot.key, value, baseSeq: slot.seq }) });
     expect((await write(chunk, { r: 2, c: cards })).status).toBe(200);
-    expect((await write(index, { ...index.value, rev: 2, k: [["c1", 2]] })).status).toBe(200);
+    expect((await write(index, { ...index.value, rev: 2, k: [["c1", 2]], at: "2099-01-01T00:00:00Z" })).status).toBe(200);
     await visitor.getByRole("button", { name: "Refresh" }).click();
     await see(visitor.getByRole("button", { name: "Plan the month" }));
     expect(await visitor.getByRole("button", { name: "Plan the week" }).count()).toBe(0);
     expect(await visitor.locator("#working article").count()).toBe(2);
+    // The time shown is the server's stamp of the slot (now), not the wrong time the agent wrote into the index (T-0189).
+    expect(await visitor.locator(".upd").textContent()).toMatch(/^Updated \d{1,2}:\d{2}/);
     expect((await stack.query("SELECT current_version AS v FROM artifacts WHERE id = ?", id))[0].v).toBe(1);
     expect(violations).toEqual([]);
     expect(await visitor.evaluate(() => window.__violations)).toEqual([]);
