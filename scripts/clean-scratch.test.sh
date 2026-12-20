@@ -79,7 +79,14 @@ check "the file keeps its mode" mode "$TMP/t/spectral-plane/T-0004" 400
 check "the file is kept" test -f "$TMP/t/spectral-plane/T-0004"
 
 fresh
-for arg in '' . .. / T-1 T-00011 t-0001 T-0001/ T-0001/.. ../T-0001 'T-*' '*' "$TMP/outside" "$TMP/t/spectral-plane/T-0001" $'T-0001\n/'; do
+mkdir "$TMP/t/spectral-plane/T-0001-review"
+touch "$TMP/t/spectral-plane/T-0001-review/file"
+check "removes a T-NNNN-review folder" run T-0001-review
+check "the review folder is gone" gone "$TMP/t/spectral-plane/T-0001-review"
+check "the task's own folder is kept beside it" test -f "$TMP/t/spectral-plane/T-0001/keep"
+
+fresh
+for arg in T-0001-reviews T-0001-review/ T-0001--review T-0001-Review '' . .. / T-1 T-00011 t-0001 T-0001/ T-0001/.. ../T-0001 'T-*' '*' "$TMP/outside" "$TMP/t/spectral-plane/T-0001" $'T-0001\n/'; do
   check "refuses the argument '$arg'" refused "$arg"
 done
 check "refuses no argument" refused

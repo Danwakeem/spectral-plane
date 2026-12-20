@@ -29,7 +29,7 @@ BS=$(printf '%b' '\0134') # one backslash, for the escape fixtures
 GATE="        if: steps.fresh.outputs.fresh == 'true'"
 ROLLBACK_IF="        if: failure() && steps.deploy_start.outputs.started == 'true'"
 # Raise or lower this with the cases: it fails a run that silently skips some.
-EXPECTED_CHECKS=583
+EXPECTED_CHECKS=587
 MAX_WORKERS=8
 
 passed=0
@@ -756,6 +756,16 @@ rejects "PAGE_CSP widened" "$C: $PAGE_POLICY the page policy (img-src"
 fixture
 replace "$C" 'export const PAGE_CSP = CSP.replace' 'export const PAGE_CSP = CSP.replaceAll("{sdk}", "*").replace'
 rejects "PAGE_CSP rewritten" "$C: $PAGE_POLICY the page policy (img-src"
+for expansion in 'SDK_SOURCE, artifactOrigin + "/_sdk/"|SDK_SOURCE, "*"|the sdk expansion' \
+  'STATE_SOURCE, artifactOrigin + "/s/"|STATE_SOURCE, "*"|the state expansion' \
+  'IMAGE_SOURCE, artifactOrigin + "/i/"|IMAGE_SOURCE, artifactOrigin + "/"|the image expansion'; do
+  fixture
+  replace workers/view/src/security-headers.ts "${expansion%%|*}" "$(cut -d'|' -f2 <<<"$expansion")"
+  rejects "$(cut -d'|' -f3 <<<"$expansion") widened" "$H: $PAGE_POLICY $(cut -d'|' -f3 <<<"$expansion")"
+done
+fixture
+replace "$C" 'export const IMAGE_SOURCE = "{images}";' 'export const IMAGE_SOURCE = "{images} *";'
+rejects "the image placeholder widened" "$C: $PAGE_POLICY the image placeholder"
 fixture
 replace workers/view/src/security-headers.ts 'return secure(response, artifactOrigin, PAGE_CSP);' 'return secure(response, artifactOrigin, CSP);'
 rejects "live-page function uses the plain policy" "$H: $PAGE_POLICY the live-page function"

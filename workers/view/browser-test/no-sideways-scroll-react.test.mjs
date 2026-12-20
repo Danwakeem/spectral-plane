@@ -11,7 +11,7 @@ import { FOUNDER_KEY, startStack } from "./stack.mjs";
 
 const LONG_TITLE = "Supercalifragilisticexpialidocious_unbroken_title_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const LONG_FOLDER = "Longfoldername_without_spaces_zzzzzzzzzzzzzzzz";
-let stack, browser, github, state;
+let stack, browser, github, state, publishKey;
 const who = { id: 74001, login: "sideways-person" };
 const tokens = new Map();
 let codes = 0;
@@ -134,6 +134,7 @@ beforeAll(async () => {
   const accountId = (await stack.query("SELECT id FROM accounts WHERE github_id = ?", who.id))[0].id;
   await stack.query("UPDATE accounts SET new_pages = 'public' WHERE id = ?", accountId);
   const key = (await (await fetch(`${stack.api}/v1/accounts/${accountId}/keys`, { method: "POST", headers: bearer(FOUNDER_KEY), body: "{}" })).json()).key;
+  publishKey = key;
   for (const title of ["Alpha with a title of ordinary words that is long enough to run to a second line", "Beta", LONG_TITLE, "Delta"]) {
     const response = await fetch(`${stack.api}/v1/artifacts`, {
       method: "POST",
@@ -321,6 +322,41 @@ for (const { width, scheme, theme } of COMBOS) {
     });
   });
 }
+
+// Many pins: more tiles than fit a phone's width. The strip scrolls inside itself; the page does not.
+describe("many pinned pages at 390 wide", () => {
+  const MANY = 8;
+  let context, page;
+  beforeAll(async () => {
+    for (let n = 1; n <= MANY; n++) {
+      const response = await fetch(`${stack.api}/v1/artifacts`, {
+        method: "POST",
+        headers: bearer(publishKey),
+        body: JSON.stringify({ title: `Many pins ${n}`, html: `<!doctype html><title>t</title><meta name="description" content="d"><meta property="og:title" content="t"><meta property="og:description" content="d"><p>hello</p>` }),
+      });
+      expect(response.status).toBe(201);
+    }
+    context = await browser.newContext({ viewport: { width: 390, height: 844 }, storageState: state, colorScheme: "dark" });
+    await context.addInitScript(() => localStorage.setItem("spectral-theme", "arcade"));
+    page = await context.newPage();
+    page.setDefaultTimeout(8_000);
+  }, 60_000);
+  afterAll(async () => {
+    await context?.close();
+  });
+
+  it("the strip runs past the screen inside itself, and the page does not scroll sideways", async () => {
+    await goTop(page, stack);
+    for (let n = 1; n <= MANY; n++) {
+      await card(page, `Many pins ${n}`).getByRole("button", { name: `Pin Many pins ${n}`, exact: true }).click();
+      await count(page.locator("[data-pin-tile]"), n + 1);
+    }
+    const strip = page.locator("[data-pinned-strip]");
+    expect(await strip.evaluate((e) => e.scrollWidth > e.clientWidth + 50), "the pins overflow the strip").toBe(true);
+    await noSideways(page, "Pages with many pins (390, dark, arcade)");
+    await cannotPan(page, "Pages with many pins (390, dark, arcade)");
+  });
+});
 
 // Moved here from app-design.test.mjs (T-0154, R-0023 C4): the server-rendered pages of the app, which have no script, do not scroll sideways at 390:
 // the home page, and the page that shows a new key once.

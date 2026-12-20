@@ -1156,9 +1156,9 @@ fi
 echo "smoke: image: largest allowed ($largest_bytes bytes), not judged: $outcome"
 
 # A photo made small (T-0085, R-0014 task 3). A 4,000 x 3,000 pixel JPEG with GPS data, padded with comment
-# segments to about 2.5 MB, is added over HTTP. With Images answering and IMAGE_SHRINK on, the
-# viewer must serve at most 1,600 pixels a side, at most 500,000 bytes, and no GPS. With IMAGE_SHRINK off, or Images
-# not answering (as may be the case in production), the API refuses it as it always did, and this step says so and passes.
+# segments to about 2.5 MB, is added over HTTP. With Images answering, the
+# viewer must serve at most 1,600 pixels a side, at most 500,000 bytes, and no GPS. If Images does not answer (IMAGE_SHRINK is on in the product since T-0132, so this is the only cause
+# today; as may be the case in production on an account that has not activated Images), the API refuses it as it always did, and this step says so and passes.
 # SMOKE_EXPECT_IMAGE_SHRINK=1 makes that refusal a failure, for a run that must see Images answer.
 # Its time is printed and not judged (R-0014 task 3: whether 3 MB fits the free CPU limit is the founder's call).
 photo_fixture=$(dirname "$0")/../workers/api/smoke-test/fixtures/photo-with-gps-4000x3000.jpg
@@ -1212,12 +1212,12 @@ fetch "image: add a photo of $photo_bytes bytes" "$api" "/v1/artifacts/$mcp_id/i
 photo_seconds=$elapsed
 if [ "$status" = none ] || [[ $status == 5?? ]]; then
   # A 5xx (a CPU-limit failure on the Free plan, say) or no answer must not roll a deploy back: it is reported, not
-  # judged, as the largest-allowed step does. With IMAGE_SHRINK on, SMOKE_EXPECT_IMAGE_SHRINK=1 makes it a failure.
+  # judged, as the largest-allowed step does. SMOKE_EXPECT_IMAGE_SHRINK=1 makes it a failure.
   [ "${SMOKE_EXPECT_IMAGE_SHRINK-}" != 1 ] || die "image: made small: adding the photo: status $status"
   echo "smoke: image: made small: not judged (adding the $photo_bytes-byte photo answered status $status)"
 elif [ "$status" = 413 ] && jq -e '.error.code == "too_large" and (.error.message | contains("make it smaller yourself"))' "$tmp/body" >/dev/null 2>&1; then
-  [ "${SMOKE_EXPECT_IMAGE_SHRINK-}" != 1 ] || die "image: made small: the photo was refused as too large, so nothing made it small (IMAGE_SHRINK is off or Images did not answer)"
-  echo "smoke: image: made small: not checked (the photo was refused as before: IMAGE_SHRINK is off, or Images did not answer)"
+  [ "${SMOKE_EXPECT_IMAGE_SHRINK-}" != 1 ] || die "image: made small: the photo was refused as too large, so nothing made it small (Images did not answer; IMAGE_SHRINK is on in the product)"
+  echo "smoke: image: made small: not checked (the photo was refused as before: Images did not answer, IMAGE_SHRINK being on in the product)"
 else
   want "image: add a photo" 201
   one "image: add a photo" 'keys == ["imageUrl"] and (.imageUrl | type == "string")'

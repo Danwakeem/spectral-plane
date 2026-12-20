@@ -387,7 +387,7 @@ describe("scripts/smoke", () => {
       "smoke: ok: comments: list_comments: this page has none yet",
       "smoke: ok: profiles: author on every entry: an agent called e2e, for no one, nothing else",
       "smoke: ok: profiles: save_comment: listed once, for the interface alone",
-      "smoke: image: made small: not checked (the photo was refused as before: IMAGE_SHRINK is off, or Images did not answer)",
+      "smoke: image: made small: not checked (the photo was refused as before: Images did not answer, IMAGE_SHRINK being on in the product)",
       "smoke: ok: app MCP publish with the key",
       "smoke: PASS",
     ]) {

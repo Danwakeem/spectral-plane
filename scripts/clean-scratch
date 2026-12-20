@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Remove one task's scratch folder, $TMPDIR/spectral-plane/T-NNNN, and nothing
+# Remove one task's scratch folder, $TMPDIR/spectral-plane/T-NNNN (or T-NNNN-review, a reviewer's), and nothing
 # else (FDN-025). It takes a task ID, never a path. Agents may not change
 # permissions recursively themselves: one such command once hit a home folder.
 set -euo pipefail
@@ -9,7 +9,7 @@ die() {
   exit 1
 }
 
-[ $# -eq 1 ] && [[ $1 =~ ^T-[0-9]{4}$ ]] || die "usage: clean-scratch T-NNNN (a task ID, not a path)"
+[ $# -eq 1 ] && [[ $1 =~ ^T-[0-9]{4}(-review)?$ ]] || die "usage: clean-scratch T-NNNN or T-NNNN-review (a task ID, not a path)"
 # Plain names only, and $PWD instead of $(pwd): $(...) strips a trailing newline,
 # which would name another folder.
 plain='^/[A-Za-z0-9._/+-]+$'
