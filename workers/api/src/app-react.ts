@@ -24,6 +24,7 @@ import {
   listMyPages,
   pinMyPage,
   unpinMyPage,
+  bulkMyPages,
   listMyWays,
   makeMyFolder,
   moveMyItems,
@@ -239,6 +240,7 @@ const KNOWN = new Set([
   "POST /_api/pages/state",
   "POST /_api/pages/visibility",
   "POST /_api/pages/pin",
+  "POST /_api/pages/bulk",
   "POST /_api/pages/access/invite",
   "POST /_api/pages/access/revoke-invite",
   "POST /_api/pages/access/remove",
@@ -338,7 +340,7 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
   const post = request.method === "POST";
   let body: Record<string, unknown> = {};
   if (post) {
-    const parsed = await jsonBody(request, env, route === "POST /_api/folders/move" ? MAX_MOVE_BYTES : route === "POST /_api/pages/comments" ? MAX_COMMENT_BYTES : route === "POST /_api/pages/state" ? MAX_STATE_WRITE_BYTES : MAX_JSON_BYTES);
+    const parsed = await jsonBody(request, env, route === "POST /_api/folders/move" || route === "POST /_api/pages/bulk" ? MAX_MOVE_BYTES : route === "POST /_api/pages/comments" ? MAX_COMMENT_BYTES : route === "POST /_api/pages/state" ? MAX_STATE_WRITE_BYTES : MAX_JSON_BYTES);
     if (parsed === null) return refusal("refused", 403);
     body = parsed;
   }
@@ -444,6 +446,11 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
       if (typeof body.pinned !== "boolean") return refusal("invalid_request", 400, "pinned must be true or false");
       const input = { token, csrf, artifactId: body.artifactId };
       const done = body.pinned ? await pinMyPage(input, context) : await unpinMyPage(input, context);
+      return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
+    }
+    // One action on the ticked pages of the bulk bar (T-0196): the app's own, no key or MCP tool. The capability does each page as the single route does and answers per page.
+    case "POST /_api/pages/bulk": {
+      const done = await bulkMyPages({ token, csrf, action: body.action, items: body.items }, context);
       return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
     }
     // Comments written from the commenting view (T-0121): the person's session, as `takeDownMyPage` is. Only these fields are read from the body: nothing in it can

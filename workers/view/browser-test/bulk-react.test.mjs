@@ -146,6 +146,10 @@ describe("bulk actions", () => {
     await see(card("Epsilon"));
     await tick("Alpha", "Beta", "Gamma");
     await text(bar(), "3 selected");
+    // T-0196: a bulk action over three pages is one request, and no one-page write.
+    const writes = [];
+    const note = (request) => request.method() === "POST" && new URL(request.url()).pathname.startsWith("/_api/pages/") && writes.push(new URL(request.url()).pathname);
+    page.on("request", note);
     // Nothing to make public: all three already are. Private needs no dialog.
     expect(await bar().getByRole("button", { name: "Make public…" }).isDisabled()).toBe(true);
     await shot("bulk-bar");
@@ -155,6 +159,8 @@ describe("bulk actions", () => {
     expect(await status(pages.Alpha.viewUrl)).toBe(404);
     expect(await status(pages.Delta.viewUrl)).toBe(200);
     await finished("3 pages made private.");
+    page.off("request", note);
+    expect(writes).toEqual(["/_api/pages/bulk"]);
     // Public: the dialog says how many and lists them; Cancel changes nothing.
     await tick("Alpha", "Beta", "Gamma");
     await bar().getByRole("button", { name: "Make public…" }).click();
@@ -241,11 +247,12 @@ describe("bulk actions", () => {
   });
 
   it("when one page is refused, the others stay done and the refused one stays ticked, with words", async () => {
-    // Epsilon's change is refused by the server (as if it were no longer the person's); the rest go through.
-    await page.route("**/_api/pages/visibility", async (route) => {
+    // Epsilon's change is refused by the server (as if it were no longer the person's): the one answer says so for that page, and the rest go through.
+    await page.route("**/_api/pages/bulk", async (route) => {
       const body = JSON.parse(route.request().postData() ?? "{}");
-      if (body.artifactId === pages.Epsilon.artifactId) return route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: { code: "not_found", message: "no" } }) });
-      return route.continue();
+      const response = await route.fetch({ postData: JSON.stringify({ ...body, items: body.items.filter((i) => i.artifactId !== pages.Epsilon.artifactId) }) });
+      const answer = await response.json();
+      return route.fulfill({ response, json: { results: [...answer.results, { artifactId: pages.Epsilon.artifactId, ok: false, code: "not_found" }] } });
     });
     await tick("Alpha", "Beta", "Epsilon");
     await bar().getByRole("button", { name: "Make private" }).click();
@@ -255,7 +262,7 @@ describe("bulk actions", () => {
     expect(await card("Epsilon").getByLabel("Select the page Epsilon").isChecked()).toBe(true);
     expect(await card("Alpha").getByLabel("Select the page Alpha").isChecked()).toBe(false);
     await shot("bulk-partial");
-    await page.unroute("**/_api/pages/visibility");
+    await page.unroute("**/_api/pages/bulk");
     await noViolations("bulk actions");
   });
 
@@ -315,5 +322,24 @@ describe("bulk actions", () => {
     await expect.poll(() => status(pages.Alpha.viewUrl), { timeout: 8_000 }).toBe(200);
     await page.setViewportSize({ width: 1280, height: 1200 });
     await noViolations("bulk actions on a phone");
+  });
+
+  // T-0196: a selection of more than 50 goes in requests of at most 50, one after the other, and reads as one action.
+  it("sends a selection of 51 pages in two requests and says it once", async () => {
+    await goTop();
+    await Promise.all(Array.from({ length: 51 }, (_, n) => publishAs(key, `Mass ${String(n).padStart(2, "0")}`)));
+    await page.reload();
+    await see(card("Mass 50"));
+    const sizes = [];
+    const note = (request) => request.method() === "POST" && new URL(request.url()).pathname === "/_api/pages/bulk" && sizes.push(JSON.parse(request.postData()).items.length);
+    page.on("request", note);
+    for (let n = 0; n <= 50; n++) await tick(`Mass ${String(n).padStart(2, "0")}`);
+    await text(bar(), "51 selected");
+    await bar().getByRole("button", { name: "Make private" }).click();
+    await finished("51 pages made private.");
+    page.off("request", note);
+    expect(sizes).toEqual([50, 1]);
+    await expect.poll(() => visibility("Mass 50")).toBe("restricted");
+    await noViolations("bulk of 51");
   });
 });

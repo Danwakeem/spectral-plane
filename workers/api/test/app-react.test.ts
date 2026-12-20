@@ -419,3 +419,173 @@ describe("POST /_api/pages/take-down and /_api/pages/put-back", () => {
     expect(JSON.stringify(r.body)).toBe('{"error":{"code":"not_found"}}');
   });
 });
+
+// T-0196: one request for the bulk bar. The core does each page by the single-page capability, so every group compares with what the single route answers.
+describe("POST /_api/pages/bulk", () => {
+  const bulk = (p: Person, action: unknown, items: unknown, over: Partial<Parameters<typeof change>[1]> = {}) =>
+    change("/_api/pages/bulk", { token: p.token, csrf: p.csrf, fields: { action, items }, ...over });
+  const ids = (list: { artifactId: string }[]) => list.map((x) => ({ artifactId: x.artifactId }));
+  const answers = (r: { body: any }) => r.body.results.map((x: any) => (x.ok ? "ok" : x.code));
+  const share = (artifactId: string, who: Person, role: "view" | "edit", by: Person) =>
+    env.DB.prepare("INSERT INTO page_grants (artifact_id, grantee_kind, grantee_id, role, granted_by, created_at) VALUES (?, 'account', ?, ?, ?, ?)").bind(artifactId, who.accountId, role, by.accountId, new Date().toISOString()).run();
+  const UNKNOWN = "11111111-2222-4333-8444-555555555555";
+
+  it("archives each page as the single action does: own done, another's, shared (viewer or editor), unknown and malformed answer not found, a duplicate once", async () => {
+    await env.DB.prepare("DELETE FROM page_grants").run();
+    const a = await person();
+    const b = await person();
+    const one = await publish("one", a.key);
+    const two = await publish("two", a.key);
+    const theirs = await publish("theirs", b.key);
+    const viewed = await publish("viewed", b.key);
+    const edited = await publish("edited", b.key);
+    await share(viewed.artifactId, a, "view", b);
+    await share(edited.artifactId, a, "edit", b);
+    const r = await bulk(a, "archive", [...ids([one, theirs, viewed, edited]), { artifactId: UNKNOWN }, { artifactId: "<x>" }, {}, ...ids([one, two])]);
+    expect(r.status).toBe(200);
+    expect(answers(r)).toEqual(["ok", "not_found", "not_found", "not_found", "not_found", "not_found", "invalid_request", "ok"]);
+    expect(r.body.results.map((x: any) => x.artifactId)).toEqual([one.artifactId, theirs.artifactId, viewed.artifactId, edited.artifactId, UNKNOWN, null, null, two.artifactId]);
+    // No text of the request comes back, and only what the single action says.
+    expect(JSON.stringify(r.body)).not.toContain("<x>");
+    expect([await live(one.artifactId), await live(two.artifactId)]).toEqual([false, false]);
+    for (const p of [theirs, viewed, edited]) expect(await live(p.artifactId)).toBe(true);
+    expect(await takedownRows()).toBe(2);
+    // What the single route answers for the same pages is what the list said.
+    for (const p of [theirs, viewed, edited]) expect((await archive(a, p.artifactId)).status).toBe(404);
+  });
+  it("restores as put-back does: never a founder's take-down, never a stale receipt, never another's page", async () => {
+    const a = await person();
+    const b = await person();
+    const mine = await publish("mine", a.key);
+    const founder = await publish("founder", a.key);
+    const stale = await publish("stale", a.key);
+    const theirs = await publish("theirs", b.key);
+    for (const p of [mine, stale]) expect((await archive(a, p.artifactId)).status).toBe(200);
+    expect((await archive(b, theirs.artifactId)).status).toBe(200);
+    expect((await post(`/v1/artifacts/${founder.artifactId}/take-down`, {}, FOUNDER)).status).toBe(201);
+    const receipt = async (id: string) => (await env.DB.prepare("SELECT id FROM takedowns WHERE artifact_id = ?").bind(id).first<{ id: number }>())!.id;
+    const r = await bulk(a, "restore", [
+      { artifactId: mine.artifactId, takedownId: await receipt(mine.artifactId) },
+      { artifactId: founder.artifactId, takedownId: await receipt(founder.artifactId) },
+      { artifactId: stale.artifactId, takedownId: (await receipt(stale.artifactId)) + 100 },
+      { artifactId: theirs.artifactId, takedownId: await receipt(theirs.artifactId) },
+      { artifactId: UNKNOWN, takedownId: 1 },
+    ]);
+    expect(answers(r)).toEqual(["ok", "taken_down_by_founder", "conflict", "not_found", "not_found"]);
+    expect([await live(mine.artifactId), await live(founder.artifactId), await live(stale.artifactId), await live(theirs.artifactId)]).toEqual([true, false, false, false]);
+    // A bulk restore that names a page's founder take-down by another page's receipt, or names none, does nothing either.
+    const none = await bulk(a, "restore", [{ artifactId: founder.artifactId }, { artifactId: stale.artifactId, takedownId: "x" }]);
+    expect(answers(none).every((x: string) => x !== "ok")).toBe(true);
+    expect(await live(founder.artifactId)).toBe(false);
+    expect(await live(stale.artifactId)).toBe(false);
+  });
+  it("makes public, private, pins and unpins as the single routes do, and exposes no taken-down or foreign page", async () => {
+    await env.DB.prepare("DELETE FROM page_grants").run();
+    const a = await person();
+    const b = await person();
+    const mine = await publish("mine", a.key);
+    const down = await publish("down", a.key);
+    const removed = await publish("removed", a.key);
+    const theirs = await publish("theirs", b.key);
+    const edited = await publish("edited", b.key);
+    await share(edited.artifactId, a, "edit", b);
+    expect((await archive(a, down.artifactId)).status).toBe(200);
+    expect((await post(`/v1/artifacts/${removed.artifactId}/take-down`, {}, FOUNDER)).status).toBe(201);
+    const list = [mine, down, removed, theirs, edited];
+    const stateOf = async (id: string) => (await api("/_api/pages", { token: (id === theirs.artifactId ? b : a).token })).body.pages.find((x: any) => x.id === id);
+    const priv = await bulk(a, "private", ids(list));
+    // What the single route answers for each of these pages now, on a copy of the same state, is the same answer.
+    const single = async (action: string, id: string) => {
+      const r = await change("/_api/pages/visibility", { token: a.token, csrf: a.csrf, fields: { artifactId: id, visibility: action } });
+      return r.status === 200 ? "ok" : r.body.error.code;
+    };
+    expect(answers(priv)).toEqual(await Promise.all(list.map((p) => single("restricted", p.artifactId))));
+    expect(answers(priv).slice(3)).toEqual(["not_found", "not_found"]);
+    const pub = await bulk(a, "public", ids(list));
+    expect(answers(pub)).toEqual(await Promise.all(list.map((p) => single("public", p.artifactId))));
+    expect(pub.body.results[3]).toMatchObject({ ok: false, code: "not_found" });
+    expect((await stateOf(theirs.artifactId)).visibility).toBe("public");
+    // Pages that are down stay unreachable at their links, whichever way the visibility answers.
+    expect(await live(down.artifactId)).toBe(false);
+    expect(await live(removed.artifactId)).toBe(false);
+    expect((await app(new URL(down.viewUrl).pathname)).status).toBe(404);
+    expect((await app(new URL(removed.viewUrl).pathname)).status).toBe(404);
+    const pinned = await bulk(a, "pin", ids(list));
+    expect(answers(pinned).slice(3)).toEqual(["not_found", "not_found"]);
+    expect((await stateOf(mine.artifactId)).pinnedAt).not.toBeNull();
+    expect((await stateOf(theirs.artifactId)).pinnedAt).toBeNull();
+    expect(answers(await bulk(a, "unpin", ids(list))).slice(0, 1)).toEqual(["ok"]);
+    expect((await stateOf(mine.artifactId)).pinnedAt).toBeNull();
+  });
+  it("refuses a list that is empty, too long or malformed, and an unknown action, before changing anything", async () => {
+    const a = await person();
+    const mine = await publish("mine", a.key);
+    const refused = async (action: unknown, items: unknown) => {
+      const r = await bulk(a, action, items);
+      expect({ status: r.status, code: r.body.error?.code }).toEqual({ status: 400, code: "invalid_request" });
+      expect(await live(mine.artifactId)).toBe(true);
+    };
+    await refused("archive", []);
+    await refused("archive", "x");
+    await refused("archive", { artifactId: mine.artifactId });
+    await refused("delete", [{ artifactId: mine.artifactId }]);
+    await refused(undefined, [{ artifactId: mine.artifactId }]);
+    // The limit is 50: 51 names, the real page among them, change nothing; 50 are answered one by one.
+    await refused("archive", [{ artifactId: mine.artifactId }, ...Array.from({ length: 50 }, () => ({ artifactId: UNKNOWN }))]);
+    const fifty = await bulk(a, "archive", Array.from({ length: 50 }, (_, n) => ({ artifactId: n === 0 ? mine.artifactId : `${UNKNOWN.slice(0, -2)}${String(n).padStart(2, "0")}` })));
+    expect(fifty.status).toBe(200);
+    expect(fifty.body.results).toHaveLength(50);
+    expect(answers(fifty)[0]).toBe("ok");
+  });
+  it("refuses every request that is not exactly the app's own, and changes nothing", async () => {
+    const a = await person();
+    const mine = await publish("mine", a.key);
+    const items = [{ artifactId: mine.artifactId }];
+    const refused = async (p: Parameters<typeof change>[1], status = 403, code = "refused") => {
+      expect(await change("/_api/pages/bulk", { fields: { action: "archive", items }, ...p })).toEqual({ status, body: { error: { code } } });
+      expect(await live(mine.artifactId)).toBe(true);
+      expect(await takedownRows()).toBe(0);
+    };
+    await refused({ token: null, csrf: a.csrf }, 401, "unauthorized");
+    await refused({ token: "0".repeat(64), csrf: a.csrf }, 401, "unauthorized");
+    await refused({ token: a.token, csrf: a.csrf, origin: null });
+    await refused({ token: a.token, csrf: a.csrf, origin: "https://speck.page" });
+    await refused({ token: a.token, csrf: a.csrf, origin: "null" });
+    await refused({ token: a.token, csrf: a.csrf, type: "text/plain", raw: JSON.stringify({ csrf: a.csrf, action: "archive", items }) });
+    await refused({ token: a.token, csrf: a.csrf, extra: { "Sec-Fetch-Site": "cross-site" } });
+    await refused({ token: a.token, csrf: a.csrf, extra: { Authorization: `Bearer ${a.key}` } });
+    await refused({ token: a.token, csrf: a.csrf, raw: "[]" });
+    await refused({ token: a.token, csrf: a.csrf, raw: JSON.stringify({ csrf: a.csrf, action: "archive", items, pad: "x".repeat(9000) }) });
+    await refused({ token: a.token });
+    await refused({ token: a.token, csrf: "0".repeat(64) });
+    // Another person's form token does not work on this session.
+    const b = await person();
+    await refused({ token: a.token, csrf: b.csrf });
+    // No key route and no MCP tool: a key cannot reach it.
+    expect((await api("/_api/pages/bulk", { method: "POST", headers: { Authorization: `Bearer ${a.key}`, "Content-Type": "application/json", Origin: APP }, body: JSON.stringify({ csrf: a.csrf, action: "archive", items }) })).status).toBe(403);
+  });
+  it("when storage fails on one page, that page says unavailable, the others are done, and no page is in a state a single action could not make", async () => {
+    const a = await person();
+    const [x, y, z] = [await publish("x", a.key), await publish("y", a.key), await publish("z", a.key)];
+    let writes = 0;
+    const db = new Proxy(env.DB, {
+      get: (target, name) =>
+        name === "prepare"
+          ? (sql: string) => {
+              if (sql.startsWith("INSERT INTO page_pins") && ++writes === 2) throw new Error("D1 is not answering");
+              return target.prepare(sql);
+            }
+          : (target as any)[name].bind(target),
+    });
+    const request = new Request(`${APP}/_api/pages/bulk`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP, Cookie: `__Host-session=${a.token}` },
+      body: JSON.stringify({ csrf: a.csrf, action: "pin", items: ids([x, y, z]) }),
+    });
+    const response = await worker.fetch(request as never, { ...env, DB: db } as never);
+    expect(response.status).toBe(200);
+    expect(answers({ body: await response.json() })).toEqual(["ok", "unavailable", "ok"]);
+    const pinned = (await api("/_api/pages", { token: a.token })).body.pages.filter((p: any) => p.pinnedAt !== null).map((p: any) => p.id).sort();
+    expect(pinned).toEqual([x.artifactId, z.artifactId].sort());
+  });
+});
