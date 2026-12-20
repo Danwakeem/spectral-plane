@@ -439,6 +439,11 @@ function frameScript(sources) {
         const b = shown.find((x) => x.n === data.speckWhere);
         window.parent.postMessage({ speckAt: { n: Number.isSafeInteger(data.speckWhere) ? data.speckWhere : 0, at: b && b.node.style.display !== "none" ? rectOf(b.node) : null, s: (document.scrollingElement || document.documentElement).scrollTop } }, "*");
       }
+      else if (data.speckFocus !== undefined) {
+        // Focus back on a bubble's own button (the app closed its popover with the keyboard); only a number, looked up among the bubbles drawn.
+        const b = shown.find((x) => x.n === data.speckFocus);
+        if (b && b.node.style.display !== "none") b.node.focus();
+      }
       else if (data.speckGoTo !== undefined) goTo(Number.isSafeInteger(data.speckGoTo) ? placedParts.get(data.speckGoTo) : null);
     });
     // A real press anywhere on the page but a bubble: the app closes a popover it has open. Nothing is sent but the word.

@@ -146,7 +146,7 @@ export interface CommentStore {
   /** Put the popover away (and a reply written in it). */
   closePopover: () => void;
   /** Put the keyboard focus on the page's frame (where a bubble is pressed): false when there is none in the document. */
-  focusFrame: () => boolean;
+  focusFrame: (bubble?: number) => boolean;
   /** True once for a thread that was chosen: its box scrolls into view (when it is drawn). */
   takeScroll: (number: number) => boolean;
   /** Where the live frame was last scrolled and how tall its document is, as checked numbers; null until it has said. Used only to place the still copy. */
@@ -447,9 +447,11 @@ export function createCommentStore(artifactId: string): CommentStore {
       // A reply being written in it goes with it (a sent one is on its way and is not undone).
       emit(state.replyTo !== null && !state.pending ? { popover: null, replyTo: null, replyText: "", error: null } : { popover: null });
     },
-    focusFrame() {
+    focusFrame(bubble) {
       if (frame === null || !frame.isConnected) return false;
       frame.focus();
+      // Inside the frame, focus goes to that bubble's own button (named by its number, which the app holds; the frame looks it up among its own).
+      if (bubble !== undefined && drawn.has(bubble)) frame.contentWindow?.postMessage({ speckFocus: bubble }, "*");
       return true;
     },
     setTab: (tab) => emit({ tab }),

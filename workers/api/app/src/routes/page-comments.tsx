@@ -210,6 +210,10 @@ function Thread({ thread, view, store, session, live, canResolve, send, showOnPa
   const snapshot = typeof thread.anchor?.snapshot === "string" ? thread.anchor.snapshot : "The whole page";
   const replying = view.replyTo === thread.threadId && (inPopover || view.popover?.number !== thread.number);
   const writing = view.mode !== "idle" || view.replyTo !== null;
+  // The button pressed is about to leave (the reply box goes): the focus moves to the popover itself first, so it never falls to <body>.
+  const keepFocus = (button: HTMLElement) => {
+    if (inPopover) button.closest<HTMLElement>("[data-popover]")?.focus();
+  };
   return (
     <li
       id={inPopover ? undefined : `thread-${thread.number}`}
@@ -255,14 +259,20 @@ function Thread({ thread, view, store, session, live, canResolve, send, showOnPa
               size="sm"
               className="max-md:h-10"
               disabled={view.pending || view.replyText.trim() === ""}
-              onClick={() => {
+              onClick={(event) => {
+                keepFocus(event.currentTarget);
                 const reply = store.beginReply();
                 if (reply !== null) send({ intent: "reply", threadId: reply.threadId, text: reply.text, number: String(thread.number) });
               }}
             >
               Send reply
             </Button>
-            <Button type="button" variant="outline" size="sm" className="max-md:h-10" disabled={view.pending} onClick={() => store.cancelReply()}>
+            <Button type="button" variant="outline" size="sm" className="max-md:h-10" disabled={view.pending}
+              onClick={(event) => {
+                keepFocus(event.currentTarget);
+                store.cancelReply();
+              }}
+            >
               Cancel
             </Button>
           </div>
@@ -456,7 +466,8 @@ export function Component() {
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         if (view.mode !== "idle") store.cancel();
-        else if (view.replyTo !== null) store.cancelReply();
+        // A reply with words in it, in the popover, is kept (the popover's own Escape rule); the list's reply and an empty one still end.
+        else if (view.replyTo !== null && !(view.popover !== null && view.replyText.trim() !== "")) store.cancelReply();
       }}
     >
       <header className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b px-2 py-1.5 md:flex-nowrap md:px-3" data-toolbar="">
@@ -615,8 +626,10 @@ export function Component() {
                       event.preventDefault();
                       const now = document.activeElement;
                       if (now !== null && now !== document.body) return;
-                      if (!store.focusFrame()) document.getElementById("comments-toggle")?.focus();
+                      if (!store.focusFrame(popped.number)) document.getElementById("comments-toggle")?.focus();
                     }}
+                    // A reply with words in it is not lost to Escape either: the first Escape leaves the popover open (Cancel or the close button end it).
+                    onEscapeKeyDown={(event) => view.replyTo !== null && view.replyText.trim() !== "" && event.preventDefault()}
                     // A reply being written is not lost to a stray press: the frame is a still copy while it is written.
                     onInteractOutside={(event) => view.replyTo !== null && event.preventDefault()}
                   >
