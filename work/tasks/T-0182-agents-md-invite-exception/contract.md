@@ -1,7 +1,7 @@
 ---
 id: T-0182
 title: AGENTS.md says the one exception to the secrets rule: a new invite link
-status: in-review
+status: done
 objective: INIT-003
 assignee: executive
 reviewer: founder
