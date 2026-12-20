@@ -765,32 +765,41 @@ export async function previewArtifact(input: unknown, ctx: PublishContext): Prom
 export const MAX_INLINE_PICTURE_BYTES = 2_000_000;
 /** The most picture ids one preview looks up, found or not, so that a page naming many ids cannot cost many reads. */
 const MAX_INLINE_LOOKUPS = 100;
+/** The types `/i/` serves, and so the only ones put into a page. */
+const INLINE_TYPES = new Set(["image/png", "image/jpeg"]);
 
 /**
  * The page's html with each picture of THIS page written as a `data:` address (R-0020 §9.1). Only the exact forms `/i/<id>` and
  * `<viewer origin>/i/<id>` are matched, never parsed; an id is looked up only among this artifact's pictures, so another page's id
  * or an unknown one is left as written. The type is the stored row's, and the bytes are base64 text: nothing of the page's text
- * reaches the address. Pictures are taken in order of first appearance until the next would pass the budget; a picture that is
+ * reaches the address. Each place a picture is named is charged against the budget (size from the row, before its bytes are read); pictures are taken in order of first appearance until the next would pass it; a picture that is
  * missing or whose read fails keeps its address. The stored page is never changed.
  */
 async function inlinePictures(html: string, artifactId: string, ctx: PublishContext): Promise<string> {
   const origin = ctx.viewBase.origin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   // The id may not run on into more id-like text, and the address may not be the tail of a longer one (`https://other.example/i/<id>`).
-  const form = new RegExp(`(?<![A-Za-z0-9._~%:/-])(?:${origin})?/i/([0-9a-hjkmnp-tv-z]{26})(?![A-Za-z0-9_-])`, "g");
-  const ids: string[] = [];
-  for (const match of html.matchAll(form)) if (!ids.includes(match[1]!) && ids.length < MAX_INLINE_LOOKUPS) ids.push(match[1]!);
+  const form = new RegExp(`(?<![A-Za-z0-9._~%:/-])(?:${origin})?/i/([0-9a-hjkmnp-tv-z]{26})(?![A-Za-z0-9_?.-])`, "g");
+  const places = new Map<string, number>();
+  for (const match of html.matchAll(form)) {
+    const id = match[1]!;
+    if (places.has(id) || places.size < MAX_INLINE_LOOKUPS) places.set(id, (places.get(id) ?? 0) + 1);
+  }
   const inline = new Map<string, string>();
   let used = 0;
-  for (const id of ids) {
+  // In order of first appearance. Each place a picture is named is charged, because each place is sent in full.
+  for (const [id, times] of places) {
     let image;
     try {
-      image = await ctx.store.readPageImage(artifactId, await sha256Hex(id));
+      const hash = await sha256Hex(id);
+      const known = await ctx.store.pageImageSize(artifactId, hash);
+      if (!known || !INLINE_TYPES.has(known.contentType)) continue;
+      if (used + known.bytes * times > MAX_INLINE_PICTURE_BYTES) break;
+      image = await ctx.store.readPageImage(artifactId, hash);
     } catch {
       continue;
     }
-    if (!image || !/^image\/[a-z0-9.+-]+$/.test(image.contentType)) continue;
-    if (used + image.bytes.byteLength > MAX_INLINE_PICTURE_BYTES) break;
-    used += image.bytes.byteLength;
+    if (!image || !INLINE_TYPES.has(image.contentType) || used + image.bytes.byteLength * times > MAX_INLINE_PICTURE_BYTES) continue;
+    used += image.bytes.byteLength * times;
     inline.set(id, `data:${image.contentType};base64,${base64Of(image.bytes)}`);
   }
   if (inline.size === 0) return html;

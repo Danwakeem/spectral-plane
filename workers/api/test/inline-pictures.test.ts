@@ -190,3 +190,30 @@ describe("a public page (criterion 5)", () => {
     expect(answer.body.html).not.toContain("data:image");
   });
 });
+
+describe("what is charged, and what is left alone (T-0208 round 2)", () => {
+  it("charges the budget for each place a picture is named", async () => {
+    const owner = await person();
+    // 400,000 bytes named 6 times is 2,400,000: over the budget, so every place keeps its address and the html stays small.
+    const many = await pageWith(owner, (ids) => `<img src="/i/${ids[0]}">`.repeat(6), [400_000]);
+    const answer = (await preview(many.artifactId, owner.key)).body.html as string;
+    expect(answer).not.toContain("data:");
+    expect(answer.length).toBeLessThan(2000);
+    expect(answer.split(`/i/${many.pictures[0]!.id}`)).toHaveLength(7);
+    // Named twice, 800,000 bytes is within it: inlined in both places.
+    const twice = await pageWith(owner, (ids) => `<img src="/i/${ids[0]}"><img src="https://speck.page/i/${ids[0]}">`, [400_000]);
+    const html = (await preview(twice.artifactId, owner.key)).body.html as string;
+    expect(html.split(dataOf(twice.pictures[0]!))).toHaveLength(3);
+    expect(html).not.toContain(`/i/${twice.pictures[0]!.id}`);
+  });
+
+  it("leaves an address followed by a query or a dot, and a type that /i/ does not serve", async () => {
+    const owner = await person();
+    const page = await pageWith(owner, (ids) => `<img src="/i/${ids[0]}?v=2"><img src="/i/${ids[0]}.png"><img src="/i/${ids[1]}">`, [30, 40]);
+    const [a, b] = page.pictures as [typeof page.pictures[0], typeof page.pictures[0]];
+    await env.DB.prepare("UPDATE images SET content_type = 'image/svg+xml' WHERE id_hash = ?").bind(await sha256Hex(b.id)).run();
+    const html = (await preview(page.artifactId, owner.key)).body.html as string;
+    expect(html).toContain(`<img src="/i/${a.id}?v=2"><img src="/i/${a.id}.png"><img src="/i/${b.id}">`);
+    expect(html).not.toContain("data:");
+  });
+});

@@ -1620,6 +1620,11 @@ export function artifactStore(env: Env): ArtifactStore {
       await env.DB.prepare("UPDATE versions SET own_image = ?3 WHERE artifact_id = ?1 AND version = ?2").bind(artifactId, version, idHash).run();
     },
 
+    async pageImageSize(artifactId, idHash) {
+      const row = await env.DB.prepare("SELECT content_type, bytes FROM images WHERE id_hash = ?1 AND artifact_id = ?2").bind(idHash, artifactId).first<{ content_type: string; bytes: number }>();
+      return row ? { contentType: row.content_type, bytes: row.bytes } : null;
+    },
+
     async readPageImage(artifactId, idHash) {
       const row = await env.DB.prepare("SELECT r2_key, content_type FROM images WHERE id_hash = ?1 AND artifact_id = ?2")
         .bind(idHash, artifactId)

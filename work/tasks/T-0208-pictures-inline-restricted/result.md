@@ -35,3 +35,11 @@ Candidates are found in the html by the exact forms `/i/<26-char id>` and `<view
 - No `scripts/smoke` step: a picture check needs a restricted page, a person key and a session, which smoke has no standing secret for.
 - workerd CPU for 2 MB of base64 is not measured (R-0020 §17); tests use 1.4 MB and 70 bytes.
 - Decision beyond the contract text: a candidate must not be preceded by a path/host character, so `https://other.example/i/<id>` is not touched.
+
+## Round 2
+- S1: the budget is charged per place a picture is named (`bytes x occurrences`). The size comes from the row (new store method `pageImageSize`, no migration), so a picture that would pass the budget is never read. Pictures are still considered in order of first appearance and read once; the first that does not fit stops the rest (all its places keep their address).
+- S2: an address followed by `?` or `.` is left as written.
+- S3: only `image/png` and `image/jpeg` are inlined.
+- S5: README cost sentence now says a picture is read twice per app view (preview route and frame).
+- Tests: two new in `inline-pictures.test.ts` (9 in the file): 400,000 bytes named 6 times keeps every address and the html stays under 2,000 characters; named twice, inlined twice; `?v=2`, `.png` and an `image/svg+xml` row left alone.
+- Commands: check, lint:react, build:app pass; workers project 59 files, 1541 tests pass; page-view-react 2 tests pass.

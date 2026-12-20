@@ -578,6 +578,8 @@ export interface ArtifactStore {
   setOwnImage(own: { artifactId: string; version: number; idHash: string }): Promise<void>;
   /** The bytes and type of one of this page's own pictures, whether or not the page is shown (the owner's own view). */
   readPageImage(artifactId: string, idHash: string): Promise<{ contentType: string; bytes: Uint8Array } | null>;
+  /** The stored type and size of one picture of this artifact, without reading its bytes; null if it has none (T-0208). */
+  pageImageSize(artifactId: string, idHash: string): Promise<{ contentType: string; bytes: number } | null>;
   /**
    * Records a new take-down and revokes every link of the artifact, in one
    * transaction. Returns the number of the row this request itself created, or null, with nothing written, if
