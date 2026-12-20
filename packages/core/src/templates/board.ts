@@ -282,14 +282,16 @@ function check(manual){
   var s=j&&j.slots,idx=s&&val(s.board);
   if(!idx||typeof idx.rev!=='number'||!Array.isArray(idx.k))throw 0;
   if(my!==gen)return;
-  if(idx.rev<=shown&&loaded){stamp(idx.at);if(manual)ack();return}
+  // The time shown is the server's stamp of the index slot when it has one; the at the agent writes inside the index is only the fallback.
+  var at=(s.board&&s.board.at)||idx.at;
+  if(idx.rev<=shown&&loaded){stamp(at);if(manual)ack();return}
   var cards=[];
   for(var n=0;n<idx.k.length;n++){var k=idx.k[n],ch=val(s[k[0]]);
    if(!ch||!Array.isArray(ch.c)||typeof ch.r!=='number')throw 0;
    // A reader between an agent's two writes (chunk, then index) sees a chunk newer than the index says: not there yet, so keep what is shown; the next refresh picks it up.
    if(ch.r!==k[1])return;
    ch.c.forEach(function(c){if(valid(c))cards.push(c)})}
-  draw(cards,idx.at,idx.done);shown=idx.rev;loaded=true;if(manual)ack()}).catch(function(){if(my!==gen)return;if(manual||!loaded){note.textContent=loaded?'Could not refresh':'Could not load the latest';note.classList.add('bad');if(manual)ack()}}).then(function(){if(my!==gen)return;busy=false;btn.disabled=false;btn.classList.remove('spin')})}
+  draw(cards,at,idx.done);shown=idx.rev;loaded=true;if(manual)ack()}).catch(function(){if(my!==gen)return;if(manual||!loaded){note.textContent=loaded?'Could not refresh':'Could not load the latest';note.classList.add('bad');if(manual)ack()}}).then(function(){if(my!==gen)return;busy=false;btn.disabled=false;btn.classList.remove('spin')})}
 var last=0;
 // Returning to the tab starts over: a load still in flight is ignored (its generation is old) and a busy flag that stuck is cleared.
 function back(){if(document.visibilityState!=='visible'||Date.now()-last<400)return;last=Date.now();gen++;busy=false;btn.disabled=false;btn.classList.remove('spin');check()}

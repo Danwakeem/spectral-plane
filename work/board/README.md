@@ -8,15 +8,16 @@ The executive keeps it up to date without being asked (`.opencode/agents/executi
 
 - The page's html changes rarely. The cards are the page's saved data (state), so a card change is a state write, never a new version of the page. An open board picks up a change on its own, when its refresh icon is pressed, and when its tab is shown again.
 - State layout: the slot `board` is the index (`rev`, `at`, the count of Done cards, and the list of chunk slots with their revisions); each chunk slot holds some of the cards, under 2,048 bytes as JSON. A writer changes a chunk, then the index.
+- The "Updated" time is the server's own stamp of the `board` slot (`slots.board.at` in the state answer), not the `at` an agent writes inside the index, which can be wrong (version 23, 2026-12-20: the board showed 9:05 PM at 8:54 PM). The index's `at` is only the fallback when the slot carries no stamp.
 - Done shows the last five cards and a count of all of them.
 
 ## Files here
 
-A reference copy of the page's source as of version 22 (2026-12-16). These are not repository tooling and nothing runs them in CI.
+A reference copy of the page's source as of version 23 (2026-12-20). These are not repository tooling and nothing runs them in CI.
 
 | File | What |
 | --- | --- |
-| `page.html` | The page as published (version 22), with its built-in snapshot. |
+| `page.html` | The page as published (version 23), with its built-in snapshot. |
 | `gen.js` | Builds `page.html` from `base.css`, `page.js` and a snapshot of the cards. |
 | `page.js` | The script inside the page: loads state, draws the lanes, the refresh icon. |
 | `base.css` | The page's styles. |
