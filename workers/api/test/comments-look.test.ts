@@ -16,7 +16,7 @@ function tokens(text: string, open: string): Record<string, string> {
 describe("the comments interface keeps the app's look", () => {
   it("has the app's tokens, light and dark, by value", () => {
     const light = tokens(STYLE, ":root {");
-    const dark = tokens(STYLE, "@media (prefers-color-scheme: dark) {\n  :root {");
+    const dark = tokens(STYLE, "@media (prefers-color-scheme: dark) {\n  :root:not([data-mode=\"light\"]) {");
     const COLOURS = Object.keys(light).filter((k) => !["--radius", "--mono"].includes(k));
     expect(COLOURS.length).toBeGreaterThan(15);
     expect(tokens(PAGE_PREVIEW_HTML, "  :root {")).toEqual(Object.fromEntries(COLOURS.map((k) => [k, light[k]])));

@@ -126,6 +126,20 @@ describe("the frame address", () => {
     for (const secret of [a.key, a.token, a.csrf, KEY, FOUNDER]) expect(body).not.toContain(secret);
   });
 
+  it("is not touched by the look cookie: the frame answer is byte-identical, with the same headers, and no Vary (T-0194)", async () => {
+    const a = await person();
+    const id = await publish("rooted", a.key, `<!doctype html><html lang="en"><head>${META}</head><body><p>hello</p></body></html>`);
+    const plain = await frame(id, 1, a.token);
+    expect(plain.status).toBe(200);
+    const plainText = await plain.text();
+    expect(plainText).toContain('<html lang="en">');
+    for (const look of ["dark.arcade", "light.normal", "system.normal"]) {
+      const r = await frame(id, 1, null, { ...FRAMED, Cookie: `__Host-session=${a.token}; spectral-look=${look}` });
+      expect(await r.text(), look).toBe(plainText);
+      expect([...r.headers].sort(), look).toEqual([...plain.headers].sort());
+      expect(r.headers.get("vary"), look).toBeNull();
+    }
+  });
   it("answers a revised page's new version, and refuses the stale one", async () => {
     const a = await person();
     const id = await publish("mine", a.key);

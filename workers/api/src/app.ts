@@ -69,6 +69,7 @@ export const INVITE_ADDRESS = new RegExp(`^/invite/${INVITE_SECRET.source.slice(
 export const isApiPath = (pathname: string) => pathname === "/healthz" || pathname === "/mcp" || pathname.startsWith("/v1/") || pathname === "/v1";
 
 export { isAppHost } from "./host";
+import { withLook } from "./look";
 
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 /** The one function every value put in a page goes through. */
@@ -749,7 +750,7 @@ async function renewed(request: Request, env: Env, pathname: string, response: R
 export async function handleApp(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   if (wantsHop(request, url)) return hopPage(url, false);
-  return await renewed(request, env, url.pathname, await answer(request, env));
+  return await renewed(request, env, url.pathname, await withLook(request, await answer(request, env)));
 }
 
 async function answer(request: Request, env: Env): Promise<Response> {

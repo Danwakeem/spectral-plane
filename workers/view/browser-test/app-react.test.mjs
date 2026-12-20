@@ -328,6 +328,8 @@ describe("appearance", () => {
     expect(await dark()).toBe(true);
     await page.reload();
     expect(await dark()).toBe(true);
+    // The look cookie lets the server paint it: the document itself, before any script, already says dark.
+    expect(await (await page.request.get(`${stack.app}/pages`)).text()).toMatch(/<html lang="en" class="dark" data-mode="dark" data-theme="normal">/);
     await page.emulateMedia({ colorScheme: "dark" });
     await menu();
     await page.getByRole("menuitemradio", { name: "Light" }).click();

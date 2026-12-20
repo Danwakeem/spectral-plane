@@ -121,6 +121,43 @@ describe("the shell and the built files", () => {
     expect(text).not.toContain(a.csrf);
     expect(text).not.toContain(a.accountId);
   });
+  it("paints the first frame in the look cookie's mode and theme, and ignores any other value (T-0194)", async () => {
+    const a = await person();
+    const html = async (path: string, look: string | null) => {
+      const request = new Request(APP + path, { redirect: "manual" });
+      request.headers.set("Cookie", [look === null ? "" : `spectral-look=${look}`, path === "/" ? "" : `__Host-session=${a.token}`].filter(Boolean).join("; "));
+      const out = await worker.fetch(request as never, env);
+      expect(out.status, look ?? "none").toBe(200);
+      expect(out.headers.get("cache-control")).toBe("no-store");
+      return { text: await out.text(), out };
+    };
+    const open = (text: string) => /<html [^>]*>/.exec(text)![0];
+    expect(open((await html("/pages", null)).text)).toBe('<html lang="en">');
+    expect(open((await html("/pages", "dark.normal")).text)).toBe('<html lang="en" class="dark" data-mode="dark" data-theme="normal">');
+    expect(open((await html("/pages", "light.arcade")).text)).toBe('<html lang="en" data-mode="light" data-theme="arcade">');
+    expect(open((await html("/pages", "dark.arcade")).text)).toBe('<html lang="en" class="dark" data-mode="dark" data-theme="arcade">');
+    // Follow the device: nothing forces a mode.
+    expect(open((await html("/pages", "system.normal")).text)).toBe('<html lang="en" data-mode="system" data-theme="normal">');
+    // The server-rendered pages follow the mode (and carry the theme's name, which their sheet does not use).
+    const home = await html("/", "dark.arcade");
+    expect(open(home.text)).toBe('<html lang="en" class="dark" data-mode="dark" data-theme="arcade">');
+    expect(home.out.headers.get("vary")).toBe("Cookie");
+    expect((await html("/pages", "dark.normal")).out.headers.get("content-security-policy")).toMatch(/^default-src 'none'; script-src 'self'/);
+    // A value outside the closed list changes nothing and is nowhere in the answer.
+    for (const hostile of ['"><script>alert(1)</script>', "dark.normal.x", "DARK.normal", "dark", "dark.normal" + "a".repeat(5000), "dark.normal; spectral-look=light.normal"]) {
+      for (const path of ["/pages", "/"]) {
+        const { text } = await html(path, hostile);
+        expect(open(text), hostile.slice(0, 20)).toBe('<html lang="en">');
+        expect(text).not.toContain("alert(1)");
+        expect(text).not.toContain("aaaaaaaa");
+      }
+    }
+    // Twice in one request is ambiguous, and so no cookie.
+    const twice = new Request(APP + "/", { headers: { Cookie: "spectral-look=dark.normal; spectral-look=light.normal" } });
+    expect(open(await (await worker.fetch(twice as never, env)).text())).toBe('<html lang="en">');
+    expect(SKELETON_CSS).toContain(':root[data-mode="dark"] .sk-shell');
+  });
+
   it("serves the files named by the shell under their own path, immutable, and nothing else", async () => {
     const a = await person();
     const text = await (await app("/pages", { token: a.token })).text();

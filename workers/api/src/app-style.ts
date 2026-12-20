@@ -5,9 +5,11 @@
  * and 64rem. Colours are the app's soft theme (app/src/app.css), light and dark from the device. No script and no inline style.
  */
 export const SKELETON_CSS = `.sk-shell { --background: #faf7ff; --foreground: #1b1736; --card: #ffffff; --muted: #efe8fb; --muted-foreground: #5f4f8a; --border: #ddd0f5; --primary: #664a9b; --primary-foreground: #ffffff; --ring: #7854ae; }
-@media (prefers-color-scheme: dark) { .sk-shell { --background: #100f25; --foreground: #f4eefc; --card: #1b1736; --muted: #291d45; --muted-foreground: #b4a3d9; --border: #3a3160; --primary: #d89cfa; --primary-foreground: #100f25; --ring: #bd80ee; } }
+@media (prefers-color-scheme: dark) { :root:not([data-mode="light"]) .sk-shell { --background: #100f25; --foreground: #f4eefc; --card: #1b1736; --muted: #291d45; --muted-foreground: #b4a3d9; --border: #3a3160; --primary: #d89cfa; --primary-foreground: #100f25; --ring: #bd80ee; } }
+:root[data-mode="dark"] .sk-shell { --background: #100f25; --foreground: #f4eefc; --card: #1b1736; --muted: #291d45; --muted-foreground: #b4a3d9; --border: #3a3160; --primary: #d89cfa; --primary-foreground: #100f25; --ring: #bd80ee; }
 :root:has(.sk-shell) { color-scheme: light; --background: #faf7ff; --foreground: #1b1736; --card: #ffffff; --muted: #efe8fb; --muted-foreground: #5f4f8a; --border: #ddd0f5; --primary: #664a9b; --primary-foreground: #ffffff; --ring: #7854ae; }
-@media (prefers-color-scheme: dark) { :root:has(.sk-shell) { color-scheme: dark; --background: #100f25; --foreground: #f4eefc; --card: #1b1736; --muted: #291d45; --muted-foreground: #b4a3d9; --border: #3a3160; --primary: #d89cfa; --primary-foreground: #100f25; --ring: #bd80ee; } }
+@media (prefers-color-scheme: dark) { :root:not([data-mode="light"]):has(.sk-shell) { color-scheme: dark; --background: #100f25; --foreground: #f4eefc; --card: #1b1736; --muted: #291d45; --muted-foreground: #b4a3d9; --border: #3a3160; --primary: #d89cfa; --primary-foreground: #100f25; --ring: #bd80ee; } }
+:root[data-mode="dark"]:has(.sk-shell) { color-scheme: dark; --background: #100f25; --foreground: #f4eefc; --card: #1b1736; --muted: #291d45; --muted-foreground: #b4a3d9; --border: #3a3160; --primary: #d89cfa; --primary-foreground: #100f25; --ring: #bd80ee; }
 html:has(.sk-shell) { background: var(--background); overscroll-behavior-x: none; }
 body:has(.sk-shell) { margin: 0; padding: 0; background: var(--background); overflow-x: clip; }
 #root:has(> .sk-shell) { overflow-x: clip; }
@@ -107,7 +109,7 @@ export const STYLE = `:root {
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-mode="light"]) {
     --background: #0a0a0a;
     --foreground: #fafafa;
     --card: #171717;
@@ -127,6 +129,27 @@ export const STYLE = `:root {
     --destructive-text: #ff7b7b;
   }
 }
+:root[data-mode="dark"] {
+  --background: #0a0a0a;
+  --foreground: #fafafa;
+  --card: #171717;
+  --card-foreground: #fafafa;
+  --muted: #262626;
+  --muted-foreground: #a3a3a3;
+  --border: #2e2e2e;
+  --input: #3a3a3a;
+  --field: #6e6e6e;
+  --ring: #a3a3a3;
+  --primary: #e5e5e5;
+  --primary-foreground: #171717;
+  --secondary: #262626;
+  --secondary-foreground: #fafafa;
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --destructive-text: #ff7b7b;
+}
+:root[data-mode="light"] { color-scheme: light; }
+:root[data-mode="dark"] { color-scheme: dark; }
 
 * { box-sizing: border-box; border-color: var(--border); }
 html { -webkit-text-size-adjust: 100%; }
@@ -169,15 +192,19 @@ code { font: 0.875em var(--mono); background: var(--muted); border-radius: var(-
 .icon { width: 1rem; height: 1rem; flex: none; vertical-align: -0.125em; }
 .mark { width: 1.25rem; height: 1.25rem; flex: none; }
 .mark-dark { display: none; }
-@media (prefers-color-scheme: dark) { .mark-light { display: none; } .mark-dark { display: block; } }
+@media (prefers-color-scheme: dark) { :root:not([data-mode="light"]) .mark-light { display: none; } :root:not([data-mode="light"]) .mark-dark { display: block; } }
+:root[data-mode="dark"] .mark-light { display: none; }
+:root[data-mode="dark"] .mark-dark { display: block; }
 .note > .icon:first-child { margin-right: 0.375rem; }
 /* The Google button, in the colours and spacing of Google's own button: 12px, the G at 20px, 10px, the words, 12px. */
 .button.google { gap: 10px; padding: 0 12px; border-radius: 4px; background: #ffffff; color: #1f1f1f; border-color: #747775; }
 .button.google:hover { background: color-mix(in srgb, #1f1f1f 8%, #ffffff); }
 @media (prefers-color-scheme: dark) {
-  .button.google { background: #131314; color: #e3e3e3; border-color: #8e918f; }
-  .button.google:hover { background: color-mix(in srgb, #e3e3e3 8%, #131314); }
+  :root:not([data-mode="light"]) .button.google { background: #131314; color: #e3e3e3; border-color: #8e918f; }
+  :root:not([data-mode="light"]) .button.google:hover { background: color-mix(in srgb, #e3e3e3 8%, #131314); }
 }
+:root[data-mode="dark"] .button.google { background: #131314; color: #e3e3e3; border-color: #8e918f; }
+:root[data-mode="dark"] .button.google:hover { background: color-mix(in srgb, #e3e3e3 8%, #131314); }
 
 /* Forms: a form is only a wrapper for its buttons. */
 form { margin: 0; }
@@ -208,7 +235,8 @@ input[type=text] { width: 100%; min-width: 0; height: 2.25rem; padding: 0.25rem 
 input[type=text]::placeholder { color: var(--muted-foreground); }
 input[type=text]:focus-visible { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 50%, transparent); }
 @media (min-width: 48rem) { input[type=text] { font-size: 0.875rem; } }
-@media (prefers-color-scheme: dark) { input[type=text] { background: color-mix(in srgb, var(--input) 30%, transparent); } }
+@media (prefers-color-scheme: dark) { :root:not([data-mode="light"]) input[type=text] { background: color-mix(in srgb, var(--input) 30%, transparent); } }
+:root[data-mode="dark"] input[type=text] { background: color-mix(in srgb, var(--input) 30%, transparent); }
 
 /* The key shown once, and commands to copy. */
 pre { margin: 0.75rem 0; padding: 0.875rem 1rem; background: var(--muted); color: var(--foreground); border: 1px solid var(--border); border-radius: var(--radius-lg); font: 0.8125rem/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
