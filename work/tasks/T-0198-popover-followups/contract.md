@@ -1,7 +1,7 @@
 ---
 id: T-0198
 title: Comment popover follow-ups: closes when the page scrolls, returns focus, ignores bubbles under a dialog, caps the reported box
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

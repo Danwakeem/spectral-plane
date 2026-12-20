@@ -2,7 +2,7 @@
 task: T-0198
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: 9e6dd167a8052907133744c46b51fc5076e570c9
+reviewed_head: 5ca2faa76c12aa3e8ab9365fe7545cb10f5b1f43
 verdict: pass-with-notes
 ---
 
@@ -59,3 +59,7 @@ None.
 - **N3. A keyboard user loses their place in the page.** After opening a bubble with Enter and closing with Escape, focus is on the `<iframe>`, but inside the frame it is on `<body>`, not on the bubble. Tab starts again from the top of the page. A `speckFocus: n` message to the frame could put focus back on the bubble.
 - **N4. Closing Sharing (Escape) leaves focus on `<body>`.** This predates this task: the dialog is opened from a menu through the URL.
 - **N5. The focus pull described under the attacks.** If wanted, move focus to the frame only when the close came from the person (Escape, the close button), and to the Comments toggle when a frame message closed the popover.
+
+## Note from the executive
+
+This task was reviewed on top of the then-open pull request #248 (T-0197). #248 and #249 have since merged, so the task's commits were replayed onto main without conflict. The reviewed commit `9e6dd167a8052907133744c46b51fc5076e570c9` is now `5ca2faa76c12aa3e8ab9365fe7545cb10f5b1f43`; the trees differ only by #249's change to the pins test file. Re-run on the replayed tree: `npm run check`, `npm run lint:react`, and after `npm run build:app` the `app-comments-react`, `app-comment-write-react`, `page-view-react` and `page-invites-react` browser files, 4 files and 27 tests passed. Suggestions N1 to N5 are not done here.
