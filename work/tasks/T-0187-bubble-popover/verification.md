@@ -2,7 +2,7 @@
 task: T-0187
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: 5e43f0974b433ed0a78c3bfed5921ab0084eb729
+reviewed_head: de61fe7a7cc6d32360dc2301a58fe23606163cc3
 verdict: pass-with-notes
 ---
 
@@ -95,3 +95,7 @@ None.
 - **S2.** Ignore `speckBubble` while a modal dialog of the app is open (or while one is open, don't move focus on a message-driven open). Then a page's message loop can't pull focus out of Sharing or Visibility.
 - **S3.** On close, return focus to the iframe (where the bubble is), or to the Comments toggle, rather than `<body>`. Also correct the focus sentence in `result.md`.
 - **S4.** Close or re-anchor the popover when the frame reports a scroll (`speckScroll`) while no reply is being written.
+
+## Note from the executive
+
+Main moved during this review (#246, T-0194, merged). The gate refuses a merge of main into the branch, so the task's commits were replayed onto main without conflict. The reviewed commit `5e43f0974b433ed0a78c3bfed5921ab0084eb729` is now `de61fe7a7cc6d32360dc2301a58fe23606163cc3`; the difference between the two trees is only what #246 brought to main. Re-run on the replayed tree: `npm run check`, `npm run lint:react`, and after `npm run build:app` the `app-comments-react`, `app-comment-write-react` and `app-react` browser files, 3 files and 37 tests passed. Suggestions S1 to S4 go to a follow-up task.

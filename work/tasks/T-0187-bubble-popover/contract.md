@@ -1,7 +1,7 @@
 ---
 id: T-0187
 title: A comment bubble opens its thread in a popover beside the bubble, not the sidebar
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
