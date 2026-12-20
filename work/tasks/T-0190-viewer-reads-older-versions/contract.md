@@ -1,7 +1,7 @@
 ---
 id: T-0190
 title: A person invited to view a page can read its older versions
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

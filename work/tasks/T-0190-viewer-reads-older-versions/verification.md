@@ -2,7 +2,7 @@
 task: T-0190
 reviewer: reviewer
 model: claude-opus-5-5
-reviewed_head: 559193d38624ab93a4e7194683dc1f39adcd7470
+reviewed_head: f2e52ed4ca3f1fa1dac3e4e926998b16056d5f16
 verdict: pass-with-notes
 ---
 
@@ -43,3 +43,6 @@ None.
 - S2. Contract scope asks for tool descriptions that "say what a viewer can read". `read_artifact` and `get_artifact` say nothing about roles, so nothing became wrong. A short line could be added later if agents need it.
 - S3. `images.test.ts` "refuses the 101st picture…" sits at the 5 s vitest timeout under the full parallel run. It may be worth a longer per-test timeout or less work in that test (pre-existing; not this task).
 - S4. HTTP and MCP version reads now differ from the app, which shows the current version only. That is expected by the contract (no version picker) and needs no change.
+
+## Note from the executive (2026-12-20)
+The review was of commit 559193d38624ab93a4e7194683dc1f39adcd7470. Main moved while it ran (#240, T-0189: the board template's updated time, in `packages/core/src/templates/board.ts`, `workers/view/browser-test/browse-react.test.mjs` and `work/board/`), so the reviewed commits were replayed onto main as f2e52ed4ca3f1fa1dac3e4e926998b16056d5f16. `git diff 559193d f2e52ed4ca3f1fa1dac3e4e926998b16056d5f16` shows only #240's files and T-0189's record. On the replayed tree `npm run check` passes and `workers/api/test/page-roles.test.ts` passes (22 tests). `reviewed_head` now names the replayed commit.
