@@ -216,10 +216,11 @@ describe("pinned pages", () => {
 
   it("opens a page from its tile and unpins from the tile's button; the strip goes when none is left; the page stays where it was", async () => {
     await goTop();
-    // A tile opens the page as a card's picture does: the title's link is the public address, in a new tab.
+    // A tile opens the page in the app's page view, as a card does, in this tab.
     const open = await tile("Alpha").getByRole("link").getAttribute("href");
     expect(open).toBe(await card("Alpha").getByRole("link").first().getAttribute("href"));
-    expect(await tile("Alpha").getByRole("link").getAttribute("target")).toBe("_blank");
+    expect(open).toMatch(/^\/pages\//);
+    expect(await tile("Alpha").getByRole("link").getAttribute("target")).toBeNull();
     await settled(page, () => tile("Beta").getByRole("button", { name: "Unpin Beta" }).click());
     await count(tile("Beta"), 0);
     expect(await titles(section())).toEqual(["Alpha"]);

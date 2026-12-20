@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useDraggable } from "@dnd-kit/core";
-import { ArchiveIcon, ArchiveRestoreIcon, FolderIcon, GlobeIcon, ImageOffIcon, LockIcon, MessageSquareIcon, MoreHorizontalIcon, PencilIcon, PencilOffIcon, PinIcon, PinOffIcon, UsersIcon } from "lucide-react";
+import { ArchiveIcon, ArchiveRestoreIcon, FolderIcon, LinkIcon, GlobeIcon, ImageOffIcon, LockIcon, MessageSquareIcon, MoreHorizontalIcon, PencilIcon, PencilOffIcon, PinIcon, PinOffIcon, UsersIcon } from "lucide-react";
 import { Link } from "react-router";
 import { DragHandle, Tick } from "@/components/drag-handle";
 import { Badge } from "@/components/ui/badge";
@@ -46,6 +46,7 @@ export function PageCard({
   onVisitors,
   onShare,
   onPin,
+  onCopyLink,
 }: {
   page: PageData;
   busy: boolean;
@@ -63,13 +64,13 @@ export function PageCard({
   onShare: (page: PageData) => void;
   /** Pins the page (`pinned` true) or unpins it. */
   onPin: (page: PageData, pinned: boolean) => void;
+  /** Copies the page's link (T-0188): the public address, or the app's address of the page for a private page. */
+  onCopyLink: (page: PageData) => void;
 }) {
   const drag = useDraggable({ id: `page:${page.id}`, data: { label: `the page ${page.title}` } });
   const archived = page.state !== "published";
-  const restricted = page.visibility === "restricted";
-  // A restricted page has no public address: Open goes to its view in the app (R-0020 §3.1), in this tab.
-  const link = page.state === "published" && !restricted ? page.openUrl : null;
-  const inApp = page.state === "published" && restricted;
+  // Every published page opens in the app's page view, in this tab, public or not (T-0188); its public address is a Copy link away.
+  const inApp = page.state === "published";
   // The picture is asked for by its address, which carries the version. An answer that is not a picture (none yet) leaves the
   // placeholder showing; it is remembered for this version only, so a later version is asked again.
   const [missing, setMissing] = useState<number | null>(null);
@@ -106,13 +107,8 @@ export function PageCard({
               <Link to={`/pages/${page.id}`} className="outline-none after:absolute after:inset-0 after:z-0 after:content-['']">
                 {page.title}
               </Link>
-            ) : link === null ? (
-              <span>{page.title}</span>
             ) : (
-              <a href={link} target="_blank" rel="noopener noreferrer" className="outline-none after:absolute after:inset-0 after:z-0 after:content-['']">
-                {page.title}
-                <span className="sr-only top-0 left-0"> (opens in a new tab)</span>
-              </a>
+              <span>{page.title}</span>
             )}
           </h3>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -151,6 +147,7 @@ export function PageCard({
           onSwitch={onSwitch}
           onVisitors={onVisitors}
           onShare={onShare}
+          onCopyLink={onCopyLink}
           action={
             page.state === "published"
               ? { label: "Archive", icon: <ArchiveIcon />, destructive: true, run: onArchive }
@@ -218,7 +215,7 @@ function VisitorsButton({ page, onVisitors }: { page: PageData; onVisitors: (pag
   );
 }
 
-function ActionsMenu({ page, action, busy, onMove, onSwitch, onVisitors, onShare, onPin }: { page: PageData; action: Action | null; busy: boolean; onMove: (page: PageData) => void; onSwitch: (page: PageData) => void; onVisitors: (page: PageData) => void; onShare: (page: PageData) => void; onPin: (page: PageData, pinned: boolean) => void }) {
+function ActionsMenu({ page, action, busy, onMove, onSwitch, onVisitors, onShare, onPin, onCopyLink }: { page: PageData; action: Action | null; busy: boolean; onMove: (page: PageData) => void; onSwitch: (page: PageData) => void; onVisitors: (page: PageData) => void; onShare: (page: PageData) => void; onPin: (page: PageData, pinned: boolean) => void; onCopyLink: (page: PageData) => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -251,6 +248,12 @@ function ActionsMenu({ page, action, busy, onMove, onSwitch, onVisitors, onShare
           <DropdownMenuItem onSelect={() => onShare(page)}>
             <UsersIcon />
             Sharing…
+          </DropdownMenuItem>
+        )}
+        {page.state === "published" && (
+          <DropdownMenuItem onSelect={() => onCopyLink(page)}>
+            <LinkIcon />
+            Copy link
           </DropdownMenuItem>
         )}
         {page.state === "published" && page.visibility === "public" && (

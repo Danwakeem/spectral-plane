@@ -247,11 +247,14 @@ describe("folders on the Pages screen", () => {
     // The page is still live at its link, and its comments, version and state are as they were.
     expect(await status(pages.Alpha.viewUrl)).toBe(200);
     await see(card("Alpha").getByText("v1"));
-    // A click on the card still opens the page, as before.
-    const [tab] = await Promise.all([context.waitForEvent("page"), card("Alpha").getByRole("link").click()]);
-    await tab.waitForURL(pages.Alpha.viewUrl);
-    await tab.close();
-    opened.length = 0;
+    // A click on the card still opens the page, now in the app's page view in this tab (T-0188).
+    const list = page.url();
+    await card("Alpha").getByRole("link").click();
+    await page.waitForURL(`**/pages/${pages.Alpha.artifactId}`);
+    await page.goBack();
+    await page.waitForURL(list);
+    await see(card("Alpha"));
+    expect(opened.map((p) => p.url())).toEqual([]);
     await noViolations("drag a page");
   });
 
