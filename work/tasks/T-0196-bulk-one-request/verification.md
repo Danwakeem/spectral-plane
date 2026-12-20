@@ -2,7 +2,7 @@
 task: T-0196
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: e9aaf5666eb0c9b371f8401932787867aa47d6b4
+reviewed_head: 7440deee8a283fa0c91bba66dc9d9ac64b9e0b3f
 verdict: pass-with-notes
 ---
 
@@ -101,3 +101,7 @@ In every case I compared the bulk answer with the single route's answer for the 
 - If the session ends partway through a bulk request (for example, the person signs out in another tab), the capability returns `unauthorized` for the whole request, even after some pages were already done. The screen then reports all of them as not changed. The next list read shows the truth. This is rare and harmless, but the result could return what was done before the session ended.
 - `WHY` has no wording for `unavailable` or `conflict`, so those show as "something went wrong". This was the same before the change.
 - The README's bulk paragraph could say how the screen handles more than 50 pages once the fix is in.
+
+## Note from the executive
+
+Main moved (#248, #249, #250) after the review, so the task's commits were replayed onto `origin/main` at `35ad116` with no conflict. The reviewed commit `e9aaf56` is `7440deee8a283fa0c91bba66dc9d9ac64b9e0b3f` here, and `reviewed_head` names it. Re-run on the replayed tree: `npm run check`, `npm run lint:react`, `npm run build:app`, the browser files `bulk-react`, `folders-react`, `app-react` and `pins-react` (4 files, 38 tests, all pass) and `workers/api/test/app-react.test.ts` in the workers project.

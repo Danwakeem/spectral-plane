@@ -1,7 +1,7 @@
 ---
 id: T-0196
 title: Bulk actions on the pages list send one request, not one per page
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
