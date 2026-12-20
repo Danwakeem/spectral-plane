@@ -32,4 +32,4 @@ From the founder's backlog (picked up on the founder's word, 2026-12-20): "The s
 
 ## Budget / stopping condition
 About 80 tool steps. Stop and report if this needs inline script, a weaker policy, or would make a signed-out response differ per person in a cache.
-Review rounds: 0
+Review rounds: 1
