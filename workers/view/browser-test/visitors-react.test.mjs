@@ -76,7 +76,9 @@ async function publishAs(key, title) {
 }
 const card = (title) => page.locator("[data-page-card]").filter({ has: page.getByRole("heading").filter({ hasText: title }) });
 const see = (locator) => locator.first().waitFor({ state: "visible" });
-const count = (locator, n) => expect.poll(() => locator.count(), { timeout: 10_000 }).toBe(n);
+// Writes land after the screen answers, so every poll waits as long as the file's other waits (vitest's default of 1 s fails under load).
+const settle = (read) => expect.poll(read, { timeout: 10_000 });
+const count = (locator, n) => settle(() => locator.count()).toBe(n);
 const openMenu = (title) => card(title).getByRole("button", { name: /^Actions for/ }).click();
 const column = async (id) => (await stack.query("SELECT visitor_edits AS v FROM artifacts WHERE id = ?", id))[0].v;
 const guestChanges = async (id) => (await stack.query("SELECT COUNT(*) AS n FROM state_changes WHERE artifact_id = ? AND created_by = 'guest'", id))[0].n;
@@ -138,30 +140,30 @@ describe("anyone with the link can change its data", () => {
     await page.getByRole("menuitem", { name: "Let visitors change data…" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Let visitors change data" }).click();
     await count(page.getByRole("alertdialog"), 0);
-    await expect.poll(() => column(id)).toBe("on");
+    await settle(() => column(id)).toBe("on");
     await visit(id);
     expect(await visitor.textContent("#view")).toBe("");
     await visitor.locator("#take").click();
     await visitor.waitForFunction(() => document.getElementById("out").textContent === "taken");
     expect(await guestChanges(id)).toBe(1);
     // The mark now says visitors can change data, and pressing it stops it at once, as the menu item does.
-    await expect.poll(() => mark.getAttribute("data-visitors-mark")).toBe("on");
+    await settle(() => mark.getAttribute("data-visitors-mark")).toBe("on");
     expect(await mark.getAttribute("aria-pressed")).toBe("true");
     expect(await mark.getAttribute("aria-label")).toBe("Visitors can change Votes's data. Stop them…");
     await mark.click();
-    await expect.poll(() => column(id)).toBeNull();
-    await expect.poll(() => mark.getAttribute("data-visitors-mark")).toBe("off");
+    await settle(() => column(id)).toBeNull();
+    await settle(() => mark.getAttribute("data-visitors-mark")).toBe("off");
     // Back on for the next test, through the mark: pressing it while off asks first, as the menu item does.
     await mark.click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Let visitors change data" }).click();
-    await expect.poll(() => column(id)).toBe("on");
+    await settle(() => column(id)).toBe("on");
   });
 
   it("is stopped from the menu at once; making the page private clears it, and making it public again does not reopen it", async () => {
     const [{ id }] = await stack.query("SELECT id FROM artifacts WHERE owner = ?", accountId);
     await openMenu("Votes");
     await page.getByRole("menuitem", { name: "Stop visitors changing data" }).click();
-    await expect.poll(() => column(id)).toBeNull();
+    await settle(() => column(id)).toBeNull();
     await visit(id);
     expect(await visitor.textContent("#view")).toBe("View only");
     expect(await visitor.locator("#take").isVisible()).toBe(false);
@@ -169,7 +171,7 @@ describe("anyone with the link can change its data", () => {
     await openMenu("Votes");
     await page.getByRole("menuitem", { name: "Let visitors change data…" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Let visitors change data" }).click();
-    await expect.poll(() => column(id)).toBe("on");
+    await settle(() => column(id)).toBe("on");
     await openMenu("Votes");
     await page.getByRole("menuitem", { name: "Make private…" }).click();
     // Switching to private shows no box.
@@ -194,7 +196,7 @@ describe("anyone with the link can change its data", () => {
     await dialog.getByRole("checkbox", { name: "Anyone with the link can change its data" }).click();
     await dialog.getByRole("button", { name: "Make public" }).click();
     await see(card("Ticked").locator('[data-visibility="public"]'));
-    await expect.poll(() => column(id)).toBe("on");
+    await settle(() => column(id)).toBe("on");
     await visit(id);
     await visitor.locator("#take").click();
     await visitor.waitForFunction(() => document.getElementById("out").textContent === "taken");
