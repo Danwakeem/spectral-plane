@@ -45,6 +45,8 @@ export {
   listMyPages,
   pinMyPage,
   unpinMyPage,
+  bulkMyPages,
+  BULK_PAGES_MAX,
   readMyPage,
   setMyPageVisibility,
   listTemplates,

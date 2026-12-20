@@ -47,6 +47,7 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   archivePage,
+  bulkPages,
   deleteFolder,
   getAccess,
   getFolders,
@@ -220,6 +221,9 @@ const WHY: Record<string, string> = {
   not_found: "it is not among your pages",
 };
 
+/** The most pages one bulk action may name (the core's BULK_PAGES_MAX): more is said before anything is sent. */
+const BULK_MAX = 50;
+
 const MOVE_REFUSED = "Nothing was moved. Please try again.";
 
 type Dialog =
@@ -384,19 +388,20 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
   const toUnpin = inTab.filter((p) => p.pinnedAt !== null);
   const toRestore = inTab.filter((p) => p.state === "archived" && p.putBackId !== null);
 
-  /** The one-page actions, once per page, one after another: each page is authorized by the server exactly as when done alone. */
+  /** One request for the whole selection: the server does each page by the one-page action's own rules and answers for each. */
   async function runBulk(kind: BulkAction, list: PageData[]) {
+    if (list.length > BULK_MAX) {
+      say(false, `Choose at most ${BULK_MAX} pages for one action. Nothing was changed.`);
+      return;
+    }
     setWorking(true);
     const failed = new Map<string, string>();
     const done = new Set<string>();
+    const answer = await bulkPages(session.csrf, kind, list);
     for (const p of list) {
-      const result =
-        kind === "archive" ? await archivePage(session.csrf, p.id)
-        : kind === "restore" ? await restorePage(session.csrf, p.id, Number(p.putBackId))
-        : kind === "pin" || kind === "unpin" ? await setPinned(session.csrf, p.id, kind === "pin")
-        : await setVisibility(session.csrf, p.id, kind === "public" ? "public" : "restricted");
-      if (result.ok) done.add(p.id);
-      else failed.set(p.id, WHY[result.code] ?? "something went wrong");
+      const code = answer.ok ? answer.failed.get(p.id) : answer.code;
+      if (code === undefined) done.add(p.id);
+      else failed.set(p.id, WHY[code] ?? "something went wrong");
     }
     // The list is read again before the bar is freed, so the cards never show the old state next to the notice.
     if (done.size > 0) await revalidator.revalidate();

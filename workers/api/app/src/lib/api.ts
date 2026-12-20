@@ -330,6 +330,17 @@ export const setNewPages = (csrf: string, newPages: "public" | "restricted") => 
 /** Pins the page (or unpins it). The person's own session only; the app is the only place that does it. */
 export const setPinned = (csrf: string, artifactId: string, pinned: boolean) => post("/_api/pages/pin", { csrf, artifactId, pinned });
 
+/** One bulk action on several pages in one request (T-0196): what was done, and for each page that was not, the one-page action's own refusal code. */
+export type BulkAnswer = { ok: true; failed: Map<string, string> } | { ok: false; code: string; message: string | null };
+export async function bulkPages(csrf: string, action: "archive" | "restore" | "pin" | "unpin" | "public" | "private", pages: { id: string; putBackId: number | null }[]): Promise<BulkAnswer> {
+  const done = await post("/_api/pages/bulk", { csrf, action, items: pages.map((p) => ({ artifactId: p.id, ...(action === "restore" ? { takedownId: Number(p.putBackId) } : {}) })) });
+  if (!done.ok) return done;
+  const failed = new Map<string, string>();
+  const results = Array.isArray(done.body.results) ? (done.body.results as { artifactId?: unknown; ok?: unknown; code?: unknown }[]) : [];
+  for (const r of results) if (r.ok !== true && typeof r.artifactId === "string") failed.set(r.artifactId, typeof r.code === "string" ? r.code : "failed");
+  return { ok: true, failed };
+}
+
 export const makeFolder = (csrf: string, name: string, parentId: string | null) => post("/_api/folders/make", { csrf, name, parentId });
 export const renameFolder = (csrf: string, folderId: string, name: string) => post("/_api/folders/rename", { csrf, folderId, name });
 export const deleteFolder = (csrf: string, folderId: string) => post("/_api/folders/delete", { csrf, folderId });

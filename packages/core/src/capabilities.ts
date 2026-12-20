@@ -3090,6 +3090,56 @@ async function setMyPin(input: unknown, ctx: PersonContext, pinned: boolean): Pr
 export const pinMyPage = (input: unknown, ctx: PersonContext) => setMyPin(input, ctx, true);
 export const unpinMyPage = (input: unknown, ctx: PersonContext) => setMyPin(input, ctx, false);
 
+/** The most pages one bulk action may name. Each is done in turn with its own checks, so the list is kept small. */
+export const BULK_PAGES_MAX = 50;
+export type BulkPagesAction = "archive" | "restore" | "pin" | "unpin" | "public" | "private";
+export type BulkPageAnswer = { artifactId: string | null; ok: true } | { artifactId: string | null; ok: false; code: string };
+
+/**
+ * One action on several of the person's own pages, for the app's bulk bar (T-0196). No rule is written here: each distinct page is done by the single-page capability
+ * (`takeDownMyPage`, `putBackMyPage`, `pinMyPage`, `unpinMyPage`, `setMyPageVisibility`) with the same session and form token, one after another, so a bulk action can
+ * never do what the single action refuses (a page that is not the person's, another's shared with them, unknown, or taken down by the founder). The answer is one entry per
+ * distinct page in the order first named: done, or the single action's own refusal code and nothing else about the page. A page named twice is done once. A list that is
+ * empty, longer than BULK_PAGES_MAX or not a list of `{artifactId, takedownId?}` is refused whole before anything changes. If storage fails on one page that page answers
+ * `unavailable` and the others still run; each page is on its own, so what is left is a mix the single actions could each have made. Session and form token only; no MCP tool or key route.
+ */
+export async function bulkMyPages(input: unknown, ctx: PersonContext): Promise<Result<{ results: BulkPageAnswer[] }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const action = field(input, "action");
+  const items = field(input, "items");
+  const actions: readonly unknown[] = ["archive", "restore", "pin", "unpin", "public", "private"];
+  if (!actions.includes(action)) return fail("invalid_request", "action must be archive, restore, pin, unpin, public or private");
+  if (!Array.isArray(items) || items.length === 0) return fail("invalid_request", "items must be a list of pages");
+  if (items.length > BULK_PAGES_MAX) return fail("invalid_request", `name at most ${BULK_PAGES_MAX} pages at once`);
+  const results: BulkPageAnswer[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    const id = field(item, "artifactId");
+    const artifactId = typeof id === "string" && ARTIFACT_ID.test(id) ? id : null;
+    if (artifactId !== null) {
+      if (seen.has(artifactId)) continue;
+      seen.add(artifactId);
+    }
+    const one = { token: field(input, "token"), csrf: field(input, "csrf"), artifactId: id };
+    let done: Result<unknown>;
+    try {
+      done =
+        action === "archive" ? await takeDownMyPage(one, ctx)
+        : action === "restore" ? await putBackMyPage({ ...one, takedownId: field(item, "takedownId") }, ctx)
+        : action === "pin" ? await pinMyPage(one, ctx)
+        : action === "unpin" ? await unpinMyPage(one, ctx)
+        : await setMyPageVisibility({ ...one, visibility: action === "public" ? "public" : "restricted" }, ctx);
+    } catch {
+      done = fail("unavailable", "storage failed");
+    }
+    // The session ended part way: nothing more is done, and the person is told they are signed out.
+    if (!done.ok && done.error.code === "unauthorized") return done;
+    results.push(done.ok ? { artifactId, ok: true } : { artifactId, ok: false, code: done.error.code });
+  }
+  return { ok: true, value: { results } };
+}
+
 /** What the person's new pages start as: "restricted" unless they chose "public" (R-0020 §7.1). */
 export async function readMyNewPages(input: unknown, ctx: PersonContext): Promise<Result<{ newPages: "public" | "restricted" }>> {
   const person = await personOf(input, ctx, false);
