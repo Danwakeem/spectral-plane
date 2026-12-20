@@ -1,7 +1,7 @@
 ---
 id: T-0203
 title: AGENTS.md says picture shrinking is on, as the code has been since T-0132
-status: in-progress
+status: done
 objective: INIT-003
 assignee: executive
 reviewer: founder
