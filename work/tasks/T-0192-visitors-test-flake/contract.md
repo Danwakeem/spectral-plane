@@ -1,7 +1,7 @@
 ---
 id: T-0192
 title: The visitors browser test does not fail under load
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

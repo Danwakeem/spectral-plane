@@ -2,7 +2,7 @@
 task: T-0192
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: 09b71450d74752469954e4cb5f3bd7bb86a23a1b
+reviewed_head: 8e20f79cfe9ea276d5d63caca10318dba25955a4
 verdict: pass-with-notes
 ---
 
@@ -49,3 +49,7 @@ None.
 
 - At a heavier load (avg ~22 on 4 cores, runs 4–5× slower) cases 2 and 3 can still exceed the browser config's 30 s `testTimeout`. Case 3 then fails too, either from the same overload or because a timed-out case 2 keeps driving the shared page. That is a separate, load-level limit, well beyond what made main fail. It is not a reason to change this task; note it if whole-suite runs in a crowded container keep failing.
 - The worker's result says it ran `git stash` in the worktree during a series. The voided series was redone, so the result stands. The AGENTS environment note forbids bare `git stash`, so this is worth a lesson entry.
+
+## Note from the executive
+
+Main moved (#246 to #252) after the review, so the task's commits were replayed onto `origin/main` at `4704dec` with no conflict. The reviewed commit `09b7145` is `8e20f79cfe9ea276d5d63caca10318dba25955a4` here, and `reviewed_head` names it. Re-run on the replayed tree: `npm run build:app`, then the browser file `visitors-react` (4 tests, all pass).
