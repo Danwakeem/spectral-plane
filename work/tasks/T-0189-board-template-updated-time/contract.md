@@ -1,7 +1,7 @@
 ---
 id: T-0189
 title: The board template shows when it was last changed from the server's stamp, not from a time the agent writes
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
