@@ -2,7 +2,7 @@
 task: T-0187
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: de61fe7a7cc6d32360dc2301a58fe23606163cc3
+reviewed_head: bbd169cc8edf1ecaaa85945d17e2b0932b15880e
 verdict: pass-with-notes
 ---
 
@@ -103,3 +103,14 @@ Main moved during this review (#246, T-0194, merged). The gate refuses a merge o
 ## Second note from the executive: CI failure on #247 and its fix
 
 CI's `browser-tests` failed on #247 in one test neither the worker nor the review ran: `page-invites-react.test.mjs` waited for an invited person's saved comment in the comments list (`li[data-thread="1"]`). Under this task a saved comment shows in the popover and the list stays closed (criterion 4), so the test's expectation was the old behaviour. The executive changed that one line to look in the popover (`[data-popover-thread="1"]`); the next line's check that an invited viewer has no Resolve button still holds and now covers the popover. No product code changed. Run after the change: `page-invites-react`, 1 of 1 passed. The rest of CI's browser suite had passed (34 files, 352 tests).
+
+## Re-review after the CI fix
+
+Reviewed head `bbd169cc8edf1ecaaa85945d17e2b0932b15880e`. `git diff de61fe7 HEAD -- . ':!work'` is one line in `workers/view/browser-test/page-invites-react.test.mjs` plus a comment: after an invited viewer saves a comment, the test waits for it in `[data-popover-thread="1"]` instead of `li[data-thread="1"]`. No product code changed.
+
+- **Judgment:** the new expectation is the right one. Criterion 4 says a saved comment shows in the popover and the list does not open; the old line waited for the list. The CI failure was the old expectation, not a break for an invited viewer: the viewer's comment shows in the popover, and the test still checks that one row was stored.
+- **The Resolve check still means something.** The popover renders the same `Thread` with `canResolve={role !== "view"}` as the list (`page-comments.tsx`, the list and the popover), and `count(Resolve, 0)` polls after the thread is visible, so it now checks that a viewer sees no Resolve in the popover. Before, it checked the list.
+- **Other stale expectations:** I grepped the browser tests for `li[data-thread` after a Save or a bubble press. None remain at desktop width with the list closed: `page-view-react` saves with the list already open, the `app-comment-write-react` phone case keeps the sheet (criterion 5), and the `app-comments-react` wide case at the "looks right" test presses a bubble with the list open. `comments.test.mjs` is the chat preview, out of scope.
+- **Ran:** `npm run build:app`, then `npx vitest run --config vitest.browser.config.ts` on `page-invites-react` and `app-comments-react`: 2 files, 13 tests passed, 0 failed.
+
+Verdict unchanged: pass-with-notes (S1 to S4 stand).
