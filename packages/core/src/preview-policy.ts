@@ -41,3 +41,19 @@ export function frameHeaders(origin: string): [string, string][] {
     ...SECURITY_HEADERS.filter(([name]) => name !== "Cross-Origin-Opener-Policy"),
   ];
 }
+
+/**
+ * The still form of the frame address (T-0185): the frame policy with `sandbox` bare (no `allow-scripts`, nothing else allowed) and
+ * `script-src 'none'`. The page is shown as it is before any script runs, and cannot take the keyboard focus.
+ */
+export function stillPolicy(origin: string): string {
+  return framePolicy(origin)
+    .split("; ")
+    .map((directive) => (directive.startsWith("sandbox") ? "sandbox" : directive.startsWith("script-src ") ? "script-src 'none'" : directive))
+    .join("; ");
+}
+
+/** The header set of the still form: the frame's, with the still policy. */
+export function stillHeaders(origin: string): [string, string][] {
+  return frameHeaders(origin).map(([name, value]): [string, string] => (name === "Content-Security-Policy" ? [name, stillPolicy(origin)] : [name, value]));
+}

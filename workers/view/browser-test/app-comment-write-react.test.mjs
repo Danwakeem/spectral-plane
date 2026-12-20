@@ -150,8 +150,8 @@ describe("writing from the view", () => {
     await text(page.locator("[data-snapshot]"), "Domain");
     expect(await writes(plan.artifactId)).toBe(0);
     // The page is put away while writing, and the note has the keyboard.
-    await see(page.locator("[data-frame-paused]"));
-    await count(page.locator("iframe"), 0);
+    await see(page.locator("[data-frame-still]"));
+    await count(page.locator('iframe[title="Your page"]'), 0);
     await focused(page.locator("#compose-note"));
     // Larger part: the parent, as recorded (the list, then the whole section). The tick box is off.
     await page.getByRole("button", { name: "Larger part" }).click();
@@ -207,7 +207,7 @@ describe("writing from the view", () => {
     // A reply: the page is put away while it is written, and comes back.
     await first.getByRole("button", { name: "Reply" }).click();
     await see(page.locator("[data-reply-box] textarea"));
-    await see(page.locator("[data-frame-paused]"));
+    await see(page.locator("[data-frame-still]"));
     await focused(page.locator("[data-reply-box] textarea"));
     await page.keyboard.type("Good point, I will add them.");
     await page.getByRole("button", { name: "Send reply" }).click();
@@ -447,7 +447,7 @@ describe("a page that forges messages", () => {
     await see(page.locator("[data-compose]"));
     await text(page.locator("[data-snapshot]"), "What the page claims");
     // The first believed pick ends picking: what the page says after it is not believed, and nothing was written.
-    await see(page.locator("[data-frame-paused]"));
+    await see(page.locator("[data-frame-still]"));
     expect(await writes(made.artifactId)).toBe(before);
     await page.getByRole("button", { name: "Cancel" }).last().click();
     expect(await writes(made.artifactId)).toBe(before);
@@ -456,7 +456,13 @@ describe("a page that forges messages", () => {
 });
 
 // A page that takes the keyboard focus as fast as it can, by every way a page has: timers, a message loop, `window.focus()` and an input of its own.
-const FOCUS = `<input id="grab" aria-label="the page's own field"><script>
+// T-0185 adds `autofocus`, a refresh aimed at the live frame address (in a <noscript>, so it only acts in the still frame, which runs no script; in the live
+// frame it would break the page being tested), and every other way to run script: an event handler, a javascript: link, a nested srcdoc frame, an <object>.
+const FOCUS = (live) => `<input id="grab" autofocus aria-label="the page's own field"><noscript><meta http-equiv="refresh" content="0;url=${live}"></noscript>
+<img src="x" onerror="document.documentElement.dataset.ran = 'onerror'"><body onload="document.documentElement.dataset.ran = 'onload'">
+<a id="js" href="javascript:document.documentElement.dataset.ran = 'js'">js</a>
+<iframe srcdoc="<script>parent.document.documentElement.dataset.ran = 'nested'</script>"></iframe>
+<object data="data:text/html,%3Cscript%3Eparent.document.documentElement.dataset.ran%3D%27object%27%3C%2Fscript%3E"></object><script>
 const grab = () => { try { window.focus(); document.getElementById("grab").focus(); } catch (e) {} };
 setInterval(grab, 0);
 const loop = new MessageChannel();
@@ -468,8 +474,13 @@ document.addEventListener("focusout", grab, true);
 
 describe("a page that takes the keyboard focus in a loop", () => {
   it("never gets a keystroke meant for a note or a reply: every character lands in the app", async () => {
-    const made = await publishAs(key, "Focus thief", PLAN(FOCUS));
-    await comment(made.artifactId);
+    const made = await publishAs(key, "Focus thief", PLAN());
+    // The refresh needs the page's own id, which is known only after publishing: revise it with it (the page is then at version 2).
+    const live = `${stack.app}/_frame/pages/${made.artifactId}?v=2`;
+    expect((await fetch(`${stack.api}/v1/artifacts/${made.artifactId}/versions`, { method: "POST", headers: bearer(key), body: JSON.stringify({ baseVersion: 1, html: PLAN(FOCUS(live)) }) })).status).toBe(201);
+    await comment(made.artifactId, 2);
+    const asked = [];
+    page.on("request", (r) => asked.push({ url: r.url(), dest: r.headers()["sec-fetch-dest"] }));
     await openView(page, made.artifactId);
     // The page is busy before anyone types, and holds the focus.
     await frameOf().locator("#grab").focus();
@@ -479,10 +490,23 @@ describe("a page that takes the keyboard focus in a loop", () => {
     await frameOf().locator("#risks h2").click();
     await see(page.locator("[data-compose]"));
     await focused(page.locator("#compose-note"));
-    // No click into the field: the keyboard is where it was left, and the page is gone from the document.
-    await page.keyboard.type(note, { delay: 0 });
+    // The still copy is in the document (so this cannot pass by the frame being absent), the live frame is not, and the still copy is shown.
+    await see(page.locator("[data-frame-still]"));
+    await count(page.locator('iframe[title="Your page"]'), 0);
+    await see(page.frameLocator("[data-frame-still]").locator("#grab"));
+    const mark = asked.length;
+    // No click into the field: the keyboard is where it was left. The page's field has `autofocus`, its refresh points at the live frame address.
+    await page.keyboard.type(note.slice(0, 200), { delay: 0 });
+    await page.keyboard.type(note.slice(200), { delay: 0 });
     await value(page.locator("#compose-note"), note);
     expect(await page.evaluate(() => document.activeElement.id)).toBe("compose-note");
+    // Nothing in the still copy ran: no handler, no javascript: link, no nested or object frame; and it asked for no live frame address.
+    const still = page.frames().find((f) => f !== page.mainFrame() && f.url().includes("still=1"));
+    expect(still, "the still frame is a frame of the page").toBeDefined();
+    expect(await still.evaluate(() => document.documentElement.dataset.ran ?? null)).toBeNull();
+    expect(await still.evaluate(() => document.querySelector("#grab") === document.activeElement)).toBe(false);
+    expect(asked.slice(mark).filter((r) => r.url.includes("/_frame/") && !r.url.includes("still=1"))).toEqual([]);
+    expect(page.frames().filter((f) => f.url().includes("still=1")).length).toBe(1);
     await page.getByRole("button", { name: "Save" }).click();
     await see(page.locator('li[data-thread="2"]'));
     // Back in the page, the thief is at work again; a reply, typed the same way.
@@ -498,8 +522,8 @@ describe("a page that takes the keyboard focus in a loop", () => {
   });
 });
 
-async function comment(artifactId) {
-  const response = await fetch(`${stack.api}/v1/artifacts/${artifactId}/comments`, { method: "POST", headers: bearer(key), body: JSON.stringify({ version: 1, text: "a thread to reply on" }) });
+async function comment(artifactId, version = 1) {
+  const response = await fetch(`${stack.api}/v1/artifacts/${artifactId}/comments`, { method: "POST", headers: bearer(key), body: JSON.stringify({ version, text: "a thread to reply on" }) });
   expect(response.status).toBe(201);
 }
 

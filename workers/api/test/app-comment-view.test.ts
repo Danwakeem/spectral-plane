@@ -180,6 +180,56 @@ describe("the frame address", () => {
     expect((await frame(id, 1, a.token)).status).toBe(200);
   });
 
+  it("answers the still form (T-0185) with a policy that runs no script, and refuses it in every way the live address refuses", async () => {
+    const a = await person();
+    const b = await person();
+    const id = await publish("mine", a.key);
+    const theirs = await publish("theirs", b.key);
+    const removed = await publish("removed", a.key);
+    expect((await post(`/v1/artifacts/${removed}/take-down`, {}, FOUNDER)).status).toBe(201);
+    const archived = await publish("archived", a.key);
+    expect((await post(`/v1/artifacts/${archived}/take-down`, {}, a.key)).status).toBe(201);
+    const still = (page: string, version: number | string, token: string | null, extra: Record<string, string> = FRAMED, host = APP) =>
+      request(host, `/_frame/pages/${page}?v=${version}&still=1`, { token, headers: extra });
+    const ok = await still(id, 1, a.token);
+    expect(ok.status).toBe(200);
+    const policy = ok.headers.get("content-security-policy")!;
+    const directives = policy.split("; ");
+    expect(directives).toContain("sandbox");
+    expect(policy).not.toContain("allow-");
+    expect(directives).toContain("script-src 'none'");
+    expect(directives).toContain("frame-ancestors 'self'");
+    expect(directives).toContain("frame-src 'none'");
+    // Every other header is the live frame's.
+    const live = await frame(id, 1, a.token);
+    for (const name of ["cache-control", "content-type", "permissions-policy", "referrer-policy", "x-content-type-options", "x-robots-tag"]) expect(ok.headers.get(name), name).toBe(live.headers.get(name));
+    // The document says the same in its own <meta>: no script by either.
+    const body = await ok.text();
+    expect(/<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(body)![1]).toContain("script-src 'none'");
+    expect(body.endsWith(HTML)).toBe(true);
+
+    const unknown = await shape(await app("/nothing-here", { token: a.token }));
+    const same = async (label: string, response: Response) => expect(await shape(response), label).toEqual(unknown);
+    for (const dest of ["document", "frame", "IFRAME", "embed", "object", "empty", ""]) await same(`dest ${dest}`, await still(id, 1, a.token, { ...FRAMED, "Sec-Fetch-Dest": dest }));
+    for (const site of ["cross-site", "same-site", "none", "SAME-ORIGIN", ""]) await same(`site ${site}`, await still(id, 1, a.token, { ...FRAMED, "Sec-Fetch-Site": site }));
+    await same("neither", await still(id, 1, a.token, {}));
+    for (const v of [0, 2, "01", "x", "", "1&v=1"]) await same(`v ${v}`, await still(id, v, a.token));
+    for (const q of ["?still=1", "?still=1&v=1", `?v=1&still=0`, `?v=1&still=`, `?v=1&still=1&x=1`, `?v=1&still=1&still=1`, `?v=1&STILL=1`]) await same(`query ${q}`, await app(`/_frame/pages/${id}${q}`, { token: a.token, headers: FRAMED }));
+    await same("no session", await still(id, 1, null));
+    await same("a session that is gone", await still(id, 1, "0".repeat(64)));
+    await same("a key alone", await still(id, 1, null, { ...FRAMED, Authorization: `Bearer ${a.key}` }));
+    await same("a key beside the session", await still(id, 1, a.token, { ...FRAMED, Authorization: `Bearer ${a.key}` }));
+    await same("another account's", await still(theirs, 1, a.token));
+    await same("archived", await still(archived, 1, a.token));
+    await same("removed", await still(removed, 1, a.token));
+    await same("unknown", await still("00000000-0000-7000-8000-000000000000", 1, a.token));
+    await same("POST", await app(`/_frame/pages/${id}?v=1&still=1`, { method: "POST", token: a.token, headers: { ...FRAMED, Origin: APP, "Content-Type": "application/json" }, body: "{}" }));
+    for (const host of ["https://spectral-api.example.workers.dev", VIEW, "https://elsewhere.example"]) {
+      const other = await shape(await request(host, "/nothing-here", { token: a.token, headers: FRAMED }));
+      expect((await shape(await still(id, 1, a.token, FRAMED, host))).body, host).toBe(other.body);
+    }
+  });
+
   it("is served on the app's host only: any other host gives that host's own unknown-route answer", async () => {
     const a = await person();
     const id = await publish("mine", a.key);
