@@ -2,7 +2,7 @@
 task: T-0197
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: 6c75e68a8f3843352233a5001edfb1d93d201b93
+reviewed_head: 6a7c78cd6db513e6229c150d6d3c3d738e35a53e
 verdict: pass-with-notes
 ---
 
@@ -61,3 +61,7 @@ None.
 1. **S1.** In the chat preview, `picking` stays true while a note is being written, so a `{speckPick:"cancel"}` from the frame also wipes a typed note. Any page script can post one at any time. The app accepts the frame's `cancel` only in mode `picking`, not `composing`. Matching that (accept the frame's cancel only while `picked === null`) would stop a page from erasing a note. It is a nuisance, not a boundary issue.
 2. **S2.** Escape (or Cancel, as before this change) during an in-flight save in the preview hides the card. If that save then fails, the error shows but the note is gone. This predates the change: Escape is only a new way to reach it.
 3. **S3.** A title may contain line breaks, which show in the `<pre>` prompt. If that ever matters, collapse whitespace in `say()` (only the author can set it today).
+
+## Note from the executive
+
+This task was reviewed on top of the open pull request #247 (T-0187). #247 has since merged (squashed, with one more test-line fix), so the task's commits were replayed onto main without conflict. The reviewed commit `6c75e68a8f3843352233a5001edfb1d93d201b93` is now `6a7c78cd6db513e6229c150d6d3c3d738e35a53e`; the trees differ only by what #247's later test fix brought to main. Re-run on the replayed tree: `npm run check`, `npm run lint:react`, and after `npm run build:app` the `comments`, `browse-react` and `app-comments-react` browser files, 3 files, 56 passed and 3 skipped. Suggestions S1 to S3 are not done here.

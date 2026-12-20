@@ -1,7 +1,7 @@
 ---
 id: T-0197
 title: Escape cancels picking in the chat preview; the board's in-app prompt uses the page's current title
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
