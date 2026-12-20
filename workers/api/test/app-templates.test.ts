@@ -176,10 +176,12 @@ describe("the board's prompt", () => {
     const html = TEMPLATES[0]!.html;
     expect(await sha(/<pre id="board-prompt"[^>]*>([\s\S]*?)<\/pre>/.exec(html)![1]!)).toBe("28ac3dfa31fbbb3c454dbc5e47137c88807a34e1aa183d05b82cb54bc86c1b45");
     // Only exactly /_frame/pages/<uuid> gives the neutral prompt, naming the page's real id and making no claim about who can see it.
-    const frame = /else if\(fid\)\{pre\.textContent=("[\s\S]*?")\.split\('PAGE_ID'\)\.join\(fid\[1\]\)\}/.exec(html)![1]!;
+    const frame = /else if\(fid\)\{var say=function\(t\)\{pre\.textContent=("[\s\S]*?")\.split\('PAGE_ID'\)\.join\(fid\[1\]\)\.split\('PAGE_TITLE'\)\.join\(t\)/.exec(html)![1]!;
     const text = JSON.parse(frame) as string;
     expect(html).toContain("/^\\/_frame\\/pages\\/([0-9a-fA-F-]{36})$/.exec(location.pathname)");
-    expect(text.replace("PAGE_ID", "0190a1b2-0000-7000-8000-000000000001")).toContain('a page in my pages, titled "Board", with the page id 0190a1b2-0000-7000-8000-000000000001');
+    expect(text.replace("PAGE_ID", "0190a1b2-0000-7000-8000-000000000001").replace("PAGE_TITLE", "Board")).toContain('a page in my pages, titled "Board", with the page id 0190a1b2-0000-7000-8000-000000000001');
+    // The title the app tells the frame is put in as text, last, so it is never read as a token (T-0197).
+    expect(html).toContain("d.speckTitle");
     expect(text).not.toMatch(/private page|Only I can see|https?:|PAGE_ADDRESS|Anyone who has the link|paste this page/);
     expect(text).toContain("Keep card details free of secrets, passwords, keys and private links.");
     // Anywhere else (a chat's preview), the earlier text: the page's address is for the person to paste.

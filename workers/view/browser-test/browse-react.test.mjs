@@ -157,6 +157,15 @@ describe("browse, and the board as a template", () => {
     await frame.getByRole("button", { name: "How it works" }).click();
     const prompt = await frame.locator("#board-prompt").textContent();
     expect(prompt).toContain(`with the page id ${id}`);
+    expect(prompt).toContain('titled "Board"');
+    // T-0197: renamed, the prompt names the new title, and a title with markup shows as text. The app tells the frame the title, so a reload shows it.
+    const odd = `Plan <b>"one"</b> $& PAGE_ID`;
+    await stack.query("UPDATE artifacts SET title = ? WHERE id = ?", odd, id);
+    await stack.query("UPDATE versions SET title = ? WHERE artifact_id = ?", odd, id);
+    await page.reload();
+    await frame.getByRole("button", { name: "How it works" }).click();
+    await frame.locator("#board-prompt").filter({ hasText: `titled "${odd}", with the page id ${id}` }).waitFor();
+    expect(await frame.locator("#board-prompt b").count()).toBe(0);
     expect(prompt).not.toMatch(/https?:|Anyone who has the link|paste this page|private page|Only I can see/);
     expect((await stack.query("SELECT visibility FROM artifacts WHERE id = ?", id))[0].visibility).toBe("restricted");
     // The page view of a page with its own <style> logged a policy error here before the shell stopped parsing the page.

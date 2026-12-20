@@ -256,6 +256,11 @@ export function createCommentStore(artifactId: string): CommentStore {
     sendPlace();
   };
 
+  // The page's current title, as text, for a page that shows it (the board's prompt). A page that does not listen ignores it.
+  const sendTitle = () => {
+    if (ready && title !== "") frame?.contentWindow?.postMessage({ speckTitle: title }, "*");
+  };
+
   const sendPick = (on: boolean) => {
     if (ready) frame?.contentWindow?.postMessage(on ? { speckPick: "on", describe: true } : { speckPick: "off" }, "*");
   };
@@ -313,6 +318,7 @@ export function createCommentStore(artifactId: string): CommentStore {
         end({ error: state.error ?? { kind: "comment", message: "The page was revised while you were writing. Nothing was saved. Pick the part again." }, tab: "comments" });
       }
       emit({ version: page.version });
+      sendTitle();
       sendPlace();
     },
     setThreads(threads) {
@@ -389,6 +395,7 @@ export function createCommentStore(artifactId: string): CommentStore {
       drawn = new Set();
       // The frame is drawn again (after a note was written): the popover's thread has its bubble somewhere new.
       wantAt = state.popover !== null && state.popover.at !== null ? state.popover.number : null;
+      sendTitle();
       sendPlace();
       if (state.mode === "picking") sendPick(true);
     },

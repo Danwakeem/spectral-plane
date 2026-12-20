@@ -199,6 +199,7 @@ article p{margin:0;font-size:.875rem;color:var(--muted-foreground);overflow-wrap
 /** The words that stand for the page's own address in the prompt; the page's script puts the page's own address (`location.origin` and `location.pathname`) in their place. */
 const ADDRESS_TOKEN = "PAGE_ADDRESS";
 const PAGE_ID_TOKEN = "PAGE_ID";
+const PAGE_TITLE_TOKEN = "PAGE_TITLE";
 
 /** The prompt a person pastes into their agent. Written to the agent, complete on its own, and readable by the person as how the board works. */
 const PROMPT_LINES = [
@@ -226,7 +227,7 @@ const FRAME_PROMPT = PROMPT_LINES.map((line, n) =>
   n === 0
     ? line.replace(
         `a page at ${ADDRESS_TOKEN} .`,
-        `a page in my pages, titled "Board", with the page id ${PAGE_ID_TOKEN} (look it up with get_artifact or list_artifacts, and pass that id as artifactId to the state tools).`,
+        `a page in my pages, titled "${PAGE_TITLE_TOKEN}", with the page id ${PAGE_ID_TOKEN} (look it up with get_artifact or list_artifacts, and pass that id as artifactId to the state tools).`,
       )
     : line.startsWith("Anyone who has the link")
       ? `Keep card details free of secrets, passwords, keys and private links.`
@@ -301,7 +302,9 @@ var pre=document.getElementById('board-prompt'),copy=document.getElementById('bo
 // On /a/ the page's own link is the address. In the app's frame (exactly /_frame/pages/<id>) the page is named by its id and says nothing about who can see it. Anywhere else (a chat's preview) there is no address to give.
 var fid=/^\\/_frame\\/pages\\/([0-9a-fA-F-]{36})$/.exec(location.pathname);
 if(pub){pre.textContent=pre.textContent.split('${ADDRESS_TOKEN}').join(location.origin+location.pathname)}
-else if(fid){pre.textContent=${JSON.stringify(FRAME_PROMPT)}.split('${PAGE_ID_TOKEN}').join(fid[1])}
+else if(fid){var say=function(t){pre.textContent=${JSON.stringify(FRAME_PROMPT)}.split('${PAGE_ID_TOKEN}').join(fid[1]).split('${PAGE_TITLE_TOKEN}').join(t)};say('Board');
+// The app tells its frame the page's current title (text only, set with textContent, and put in last so it is never read as a token): when the frame has loaded, and again if the page is renamed.
+window.addEventListener('message',function(e){if(e.source!==window.parent)return;var d=e.data;if(d&&typeof d==='object'&&typeof d.speckTitle==='string'&&d.speckTitle.length<=500)say(d.speckTitle)})}
 else{pre.textContent=pre.textContent.split('${ADDRESS_TOKEN}').join("(paste this page's public link here)")}
 function pick(){var r=document.createRange();r.selectNodeContents(pre);var g=getSelection();g.removeAllRanges();g.addRange(r)}
 // Copy: the clipboard API first; a sandboxed page may be refused it, so then the block is selected and the browser's own copy command runs in the same click. If that fails too the selection stays for the person to copy.

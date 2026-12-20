@@ -267,6 +267,14 @@ for (const mode of ["proxy", "direct"]) {
       await shown.view.locator("#larger").click();
       await shown.view.locator("#snapshot").filter({ hasText: "The whole page" }).waitFor();
       expect(await shown.view.locator("#larger").isDisabled()).toBe(true);
+      // Escape cancels picking (T-0197), from the frame and from the view: nothing stays picked and Comment works again.
+      await shown.pageFrame.locator("body").press("Escape");
+      await shown.view.locator("#hint").waitFor({ state: "hidden" });
+      expect(await shown.view.locator("#compose").isHidden()).toBe(true);
+      await shown.view.locator("#comment").click();
+      await shown.view.locator("#hint").waitFor({ state: "visible" });
+      await shown.view.locator("body").press("Escape");
+      await shown.view.locator("#hint").waitFor({ state: "hidden" });
       // Back down to one part, and save it without telling the agent.
       await pick(shown, "#costs p");
       await shown.view.locator("#note").fill("Please make this shorter");
