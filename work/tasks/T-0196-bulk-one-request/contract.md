@@ -33,4 +33,4 @@ Backlog note from the T-0183 review, which the founder asked on 2026-12-20 to ha
 
 ## Budget / stopping condition
 About 100 tool steps. Stop and report if one request cannot keep the single action's rules for every page.
-Review rounds: 0
+Review rounds: 1
