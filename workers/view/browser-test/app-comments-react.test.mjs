@@ -256,6 +256,17 @@ describe("the commenting view", () => {
     // Escape, a press on the page, and the close button.
     await page.keyboard.press("Escape");
     await count(pop, 0);
+    // T-0198: focus goes back to the page's frame, never to <body>.
+    const focused = () => page.evaluate(() => document.activeElement?.tagName);
+    await expect.poll(focused).toBe("IFRAME");
+    // T-0198: the page scrolling under an open popover closes it; another bubble then opens one again.
+    await frame.locator("html").evaluate(() => { document.body.style.minHeight = "3000px"; });
+    await press(1);
+    await see(pop);
+    await frame.locator("html").evaluate(() => window.scrollTo(0, 200));
+    await count(pop, 0);
+    await expect.poll(focused).toBe("IFRAME");
+    await frame.locator("html").evaluate(() => window.scrollTo(0, 0));
     await press(1);
     await see(pop);
     await frame.locator("h1").click();
@@ -289,6 +300,26 @@ describe("the commenting view", () => {
     expect(huge.x + huge.width).toBeLessThanOrEqual(inside.x + inside.width + 1);
     expect(huge.y).toBeGreaterThanOrEqual(inside.y - 1);
     expect(huge.y + huge.height).toBeLessThanOrEqual(inside.y + inside.height + 1);
+    // T-0198: a box as tall and wide as the frame is cut to a bubble's size: the popover is inside the window at its normal size.
+    await page.keyboard.press("Escape");
+    await count(pop, 0);
+    await frame.locator("html").evaluate(() => parent.postMessage({ speckBubble: 1, at: { x: 0, y: 0, w: 1e5, h: 1e5 } }, "*"));
+    await see(pop);
+    const tall = await pop.boundingBox();
+    expect(tall.y + tall.height).toBeLessThanOrEqual(900);
+    expect(tall.height).toBeGreaterThan(100);
+    await page.keyboard.press("Escape");
+    await count(pop, 0);
+    // T-0198: while the Sharing dialog is open a forged bubble opens nothing and the focus stays in the dialog.
+    await pressMenu(page, "Sharing");
+    const sharing = page.getByRole("dialog", { name: "Share this page" });
+    await see(sharing);
+    await frame.locator("html").evaluate(() => parent.postMessage({ speckBubble: 1, at: { x: 5, y: 5, w: 1, h: 1 } }, "*"));
+    await settle();
+    await count(pop, 0);
+    expect(await sharing.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    await page.keyboard.press("Escape");
+    await count(sharing, 0);
     await frame.locator("html").evaluate(() => parent.postMessage({ speckBubble: 2, at: { x: "1", y: NaN, w: -4, h: null } }, "*"));
     await see(pop.locator('[data-popover-thread="2"]'));
     expect(await page.evaluate(() => window.pwned)).toBeUndefined();
