@@ -259,6 +259,22 @@ describe("the commenting view", () => {
     // T-0198: focus goes back to the page's frame, never to <body>.
     const focused = () => page.evaluate(() => document.activeElement?.tagName);
     await expect.poll(focused).toBe("IFRAME");
+    // T-0200: and inside the frame it is the bubble that was pressed.
+    await expect.poll(() => frame.locator("html").evaluate(() => document.activeElement?.shadowRoot?.activeElement?.dataset?.n)).toBe("2");
+    // T-0200: words in a reply keep the popover through Escape; Cancel ends the reply and the focus stays in the popover, never <body>.
+    await press(1);
+    await see(pop.locator('[data-popover-thread="1"]'));
+    await pop.getByRole("button", { name: "Reply" }).click();
+    await page.keyboard.type("kept");
+    await page.keyboard.press("Escape");
+    await see(pop);
+    await expect.poll(() => page.locator("[data-reply-box] textarea").inputValue()).toBe("kept");
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await count(page.locator("[data-reply-box]"), 0);
+    await expect.poll(() => pop.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    await page.keyboard.press("Escape");
+    await count(pop, 0);
+    await expect.poll(focused).toBe("IFRAME");
     // T-0198: the page scrolling under an open popover closes it; another bubble then opens one again.
     await frame.locator("html").evaluate(() => { document.body.style.minHeight = "3000px"; });
     await press(1);

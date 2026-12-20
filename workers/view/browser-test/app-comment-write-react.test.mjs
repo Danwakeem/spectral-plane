@@ -219,12 +219,17 @@ describe("writing from the view", () => {
     await page.getByRole("button", { name: "Send reply" }).click();
     await see(first.getByText("Good point, I will add them."));
     await count(page.locator("[data-reply-box]"), 0);
+    // T-0200: after Send reply the focus is not on <body> (the popover has it).
+    expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe("BODY");
     await see(frameOf().locator("h1"));
     await count(first.getByText("You", { exact: true }), 2);
-    // Escape closes a reply box too, and the popover with it.
+    // T-0200: Escape with words in the reply box keeps the popover and the words; the close button then ends both.
     await first.getByRole("button", { name: "Reply" }).click();
     await page.keyboard.type("never sent");
     await page.keyboard.press("Escape");
+    await see(first);
+    await value(page.locator("[data-reply-box] textarea"), "never sent");
+    await page.getByRole("button", { name: "Close comment" }).click();
     await count(page.locator("[data-reply-box]"), 0);
     await count(first, 0);
     await see(frameOf().locator("h1"));
