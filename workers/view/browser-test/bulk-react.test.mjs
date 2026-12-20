@@ -323,4 +323,23 @@ describe("bulk actions", () => {
     await page.setViewportSize({ width: 1280, height: 1200 });
     await noViolations("bulk actions on a phone");
   });
+
+  // T-0196: a selection of more than 50 goes in requests of at most 50, one after the other, and reads as one action.
+  it("sends a selection of 51 pages in two requests and says it once", async () => {
+    await goTop();
+    await Promise.all(Array.from({ length: 51 }, (_, n) => publishAs(key, `Mass ${String(n).padStart(2, "0")}`)));
+    await page.reload();
+    await see(card("Mass 50"));
+    const sizes = [];
+    const note = (request) => request.method() === "POST" && new URL(request.url()).pathname === "/_api/pages/bulk" && sizes.push(JSON.parse(request.postData()).items.length);
+    page.on("request", note);
+    for (let n = 0; n <= 50; n++) await tick(`Mass ${String(n).padStart(2, "0")}`);
+    await text(bar(), "51 selected");
+    await bar().getByRole("button", { name: "Make private" }).click();
+    await finished("51 pages made private.");
+    page.off("request", note);
+    expect(sizes).toEqual([50, 1]);
+    await expect.poll(() => visibility("Mass 50")).toBe("restricted");
+    await noViolations("bulk of 51");
+  });
 });

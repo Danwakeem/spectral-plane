@@ -27,3 +27,14 @@
 
 ## Not done
 Nothing outstanding. The cost of one request is one session read per page (each single capability reads the session); fine at the 50 limit.
+
+## Round 2
+
+Blocker from the review: a selection of 51 or more was refused on screen, where any number worked before.
+
+- `workers/api/app/src/routes/pages.tsx`: `runBulk` no longer refuses. It sends the selection in requests of at most 50 (`BULK_MAX`, the server's limit unchanged), one after the other, in a plain async loop in the event handler (no effect, no timer), and merges the per-page answers into one `done` / `failed` so the notice reads as for one action. A selection of 50 or fewer is still exactly one request.
+- Partial failure: a request that fails as a whole (network, session ended) marks only its own pages as not changed (the reason is the answer's code, or "something went wrong"); pages done by earlier requests are reported and cleared as done (answers the review's first suggestion). The later requests are still tried.
+- Wording: `unavailable` now reads "it could not be reached just now" (one line in the `WHY` table; `conflict` already had its wording).
+- `workers/api/README.md`: the route paragraph and the T-0135 section (which still said "once per page") describe batching.
+- Test: `bulk-react.test.mjs` keeps the one-request assertion for three pages and adds one test: 51 pages published through the API, all ticked, Make private → exactly two bulk requests of 50 and 1 items, notice "51 pages made private.", the last page private. It costs about 12 s (51 publishes and ticks), slightly over the 10 s guide; I kept it because it is the only coverage of the blocker. No workers test (server unchanged). Partial failure across requests has no automated test beyond the existing single-request partial test.
+- Commands: `npm run check` clean; `npm run lint:react` clean; workers 58 files, 1531 tests pass (round 1 recorded 1529; I added no workers test and did not find why the count is 2 higher); `npm run build:app` after the last source change; `bulk-react` 7/7, `folders-react` + `app-react` pass (3 files, 31 tests).
