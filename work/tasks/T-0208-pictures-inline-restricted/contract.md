@@ -40,4 +40,4 @@ The boundaries are who may read a restricted page's content, and what the public
 
 ## Budget / stopping condition
 About 90 tool steps. If the design in §9 cannot be built as written (a policy must change, the store cannot list a page's pictures without a migration that is not add-only, CPU in workerd is clearly over what one request may use), stop and report with what you found. Do not use `git stash`. Never run `playwright install`; run browser files with `npx vitest run --config vitest.browser.config.ts <file>`, one run at a time.
-Review rounds: 0
+Review rounds: 1
