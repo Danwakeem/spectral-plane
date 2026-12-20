@@ -1,7 +1,7 @@
 ---
 id: T-0202
 title: Pinned pages: a mark that is clear on touch screens
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

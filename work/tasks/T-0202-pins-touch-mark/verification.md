@@ -2,7 +2,7 @@
 task: T-0202
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: 6a3a82c2b9da791b95bc39e25145347c492e2b46
+reviewed_head: a893c662340888ab8e9b000f9fae4bb396580d01
 verdict: pass
 ---
 
@@ -46,3 +46,7 @@ None. No security boundary is touched: this is markup in the management app only
 - At 390 px the new tag comes before Public/Private, so the visibility tag now wraps onto a second line on pinned cards. That makes pinned cards one line taller than unpinned ones. It is harmless. If it ever matters, putting "Pinned" after the visibility tag would keep the more important tag on the first line.
 - On a hybrid device (a touch laptop with a mouse, `hover: hover`) the mark doesn't show and the pressed pin button carries the signal, as on desktop. That is consistent with the contract and only noted.
 - `result.md` says dark mode was not screenshotted. I checked it (soft and Arcade, dark, 390 px) and it looks right.
+
+## Note from the executive
+
+Main moved (#252, #253) after the review, so the task's commits were replayed onto `origin/main` at `e1fb3dc` with no conflict. The reviewed commit `6a3a82c` is `a893c662340888ab8e9b000f9fae4bb396580d01` here, and `reviewed_head` names it. Re-run on the replayed tree: `npm run build:app`, `npm run check`, `npm run lint:react`, then the browser files `pins-react`, `no-sideways-scroll-react` and `app-react` (3 files, 43 tests, all pass).
