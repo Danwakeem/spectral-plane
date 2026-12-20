@@ -389,9 +389,19 @@ window.addEventListener("message", (event) => {
   if (event.source !== frame.contentWindow || event.source === null) return;
   const data = event.data;
   if (!data || typeof data !== "object") return;
-  if (data.speckPick !== undefined) onFramePick(data.speckPick);
+  if (data.speckPick === "cancel") cancelPick();
+  else if (data.speckPick !== undefined) onFramePick(data.speckPick);
   else if (data.speckBubble !== undefined) onFramePress(data.speckBubble);
 });
+
+// Escape cancels picking, as in the app's page view: from this page, or from the framed page (whose own script says "cancel").
+// What was picked or typed is dropped, and the Comment control has the focus again. It does nothing when no one is picking.
+function cancelPick() {
+  if (!picking) return;
+  endPick();
+  $("comment").focus();
+}
+document.addEventListener("keydown", (event) => { if (event.key === "Escape") cancelPick(); });
 
 function startPick() {
   picking = true;
