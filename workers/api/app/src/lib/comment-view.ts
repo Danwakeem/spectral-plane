@@ -60,6 +60,34 @@ export interface ViewState {
   copied: { text: string; ok: boolean } | null;
   /** Whether the comments are open ("comments") or put away ("page"): a panel beside the page, a sheet over it on a phone. Closed on every visit. */
   tab: "page" | "comments";
+  /** The thread shown in a popover beside its bubble (a wide screen), and where: the bubble's box inside the frame's box, or null for the top middle of the page. */
+  popover: { number: number; at: Rect | null } | null;
+}
+
+/** A box in the frame's own pixels: where a bubble is, clamped to the frame's box. */
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** The phone layout: under 768 px. */
+export const NARROW = "(max-width: 767px)";
+
+/**
+ * A bubble's box as the frame said it: four finite numbers, w and h not negative. Whatever the page's script sends, the box handed on lies inside
+ * the frame's own box (`width` by `height`), so a lie can only misplace the popover within the page area. Anything else: null.
+ */
+export function acceptRect(raw: unknown, width: number, height: number): Rect | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const { x, y, w, h } = raw as Record<string, unknown>;
+  if (typeof x !== "number" || typeof y !== "number" || typeof w !== "number" || typeof h !== "number") return null;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h) || w < 0 || h < 0) return null;
+  const box = { w: Math.max(0, width), h: Math.max(0, height) };
+  const left = Math.min(box.w, Math.max(0, x));
+  const top = Math.min(box.h, Math.max(0, y));
+  return { x: left, y: top, w: Math.min(w, box.w - left), h: Math.min(h, box.h - top) };
 }
 
 /** What a new comment is saved with. */
@@ -111,6 +139,8 @@ export interface CommentStore {
   refused: (kind: WriteKind, message: string) => void;
   /** Copy the request that asks the agent to act on this thread, inside the click. */
   copyRequest: (thread: ThreadData) => void;
+  /** Put the popover away (and a reply written in it). */
+  closePopover: () => void;
   /** True once for a thread that was chosen: its box scrolls into view (when it is drawn). */
   takeScroll: (number: number) => boolean;
   /** Where the live frame was last scrolled and how tall its document is, as checked numbers; null until it has said. Used only to place the still copy. */
@@ -156,6 +186,7 @@ export function createCommentStore(artifactId: string): CommentStore {
     error: null,
     copied: null,
     tab: "page",
+    popover: null,
   };
   const listeners = new Set<() => void>();
   let html: string | null = null;
@@ -175,6 +206,8 @@ export function createCommentStore(artifactId: string): CommentStore {
   // A thread to show once the frame has it: the one just written.
   let goTo: number | null = null;
   let scroll: number | null = null;
+  // A bubble whose place was asked of the frame: its answer opens the popover, and no other answer does.
+  let wantAt: number | null = null;
   // The live frame's last report of its scroll offset and document height (T-0185): read when the still copy is drawn.
   let pageScroll: PageScroll | null = null;
 
@@ -195,8 +228,8 @@ export function createCommentStore(artifactId: string): CommentStore {
 
   const choose = (number: number, goToPart: boolean) => {
     scroll = number;
-    // A thread chosen by its bubble opens the comments; one shown on the page leaves them as they are.
-    emit(goToPart ? { current: number } : { current: number, tab: "comments" });
+    // "Show on page" puts any popover away and leaves the comments as they are. A bubble pressed on a phone opens the comments (sheet).
+    emit(goToPart ? { current: number, popover: null } : { current: number, tab: "comments" });
     sendPlace();
     if (goToPart && state.placed.has(number) && ready) frame?.contentWindow?.postMessage({ speckGoTo: number }, "*");
   };
@@ -207,6 +240,20 @@ export function createCommentStore(artifactId: string): CommentStore {
     const number = goTo;
     goTo = null;
     choose(number, true);
+    // The thread just written is shown in a popover at its bubble (a wide screen); the frame says where the bubble is once it has scrolled there.
+    if (!matchMedia(NARROW).matches) {
+      wantAt = number;
+      frame?.contentWindow?.postMessage({ speckWhere: number }, "*");
+    }
+  };
+
+  // A bubble pressed: its thread opens in a popover beside it, and the comments stay as they are; on a phone, in the sheet as before.
+  const press = (number: number, rect: Rect | null) => {
+    if (matchMedia(NARROW).matches) return choose(number, false);
+    scroll = null;
+    wantAt = null;
+    emit({ current: number, popover: { number, at: rect } });
+    sendPlace();
   };
 
   const sendPick = (on: boolean) => {
@@ -246,9 +293,10 @@ export function createCommentStore(artifactId: string): CommentStore {
     setPage(page) {
       if (page === null) {
         html = null;
+        wantAt = null;
         picked = null;
         giveUpClipboard();
-        emit({ version: null, mode: "idle", pick: null, pending: false, placed: new Set(), lost: new Set(), changed: new Set() });
+        emit({ version: null, popover: null, mode: "idle", pick: null, pending: false, placed: new Set(), lost: new Set(), changed: new Set() });
         return;
       }
       title = page.title;
@@ -299,7 +347,17 @@ export function createCommentStore(artifactId: string): CommentStore {
           if (reported !== null) pageScroll = reported;
         } else if (Object.hasOwn(data, "speckBubble")) {
           const number = lib.acceptPress((data as { speckBubble: unknown }).speckBubble, drawn);
-          if (number !== null) choose(number, false);
+          if (number !== null) press(number, acceptRect((data as { at?: unknown }).at, frame.clientWidth, frame.clientHeight));
+        } else if (Object.hasOwn(data, "speckAt")) {
+          // The answer to "where is bubble N": believed once, for the bubble asked about.
+          const said = (data as { speckAt: unknown }).speckAt as { n?: unknown; at?: unknown } | null;
+          if (typeof said !== "object" || said === null || wantAt === null || said.n !== wantAt || !drawn.has(wantAt)) return;
+          const number = wantAt;
+          wantAt = null;
+          emit({ popover: { number, at: said.at === null ? null : acceptRect(said.at, frame.clientWidth, frame.clientHeight) } });
+        } else if (Object.hasOwn(data, "speckAway")) {
+          // A real press on the page, outside any bubble: a popover is put away (a reply being written is kept by the route).
+          if (state.popover !== null && state.replyTo === null) emit({ popover: null });
         } else if (Object.hasOwn(data, "speckPlaced")) {
           const answer = lib.acceptPlaced((data as { speckPlaced: unknown }).speckPlaced, seq, asked);
           if (answer === null) return;
@@ -307,6 +365,7 @@ export function createCommentStore(artifactId: string): CommentStore {
           const lost = new Set([...asked].filter((number) => !answer.placed.has(number)));
           emit({ placed: answer.placed, lost, changed: answer.changed });
           settle();
+          if (wantAt !== null && drawn.has(wantAt)) frame.contentWindow?.postMessage({ speckWhere: wantAt }, "*");
         } else if (state.mode === "picking" && Object.hasOwn(data, "speckPick") && (data as { speckPick: unknown }).speckPick === "cancel") {
           end({ note: "", tell: false, error: null });
         } else if (state.mode === "picking" && Object.hasOwn(data, "speckPicked")) {
@@ -328,6 +387,8 @@ export function createCommentStore(artifactId: string): CommentStore {
     frameLoaded() {
       ready = true;
       drawn = new Set();
+      // The frame is drawn again (after a note was written): the popover's thread has its bubble somewhere new.
+      wantAt = state.popover !== null && state.popover.at !== null ? state.popover.number : null;
       sendPlace();
       if (state.mode === "picking") sendPick(true);
     },
@@ -340,12 +401,19 @@ export function createCommentStore(artifactId: string): CommentStore {
       sendPlace();
     },
     choose,
-    reload: () => emit({ frameKey: state.frameKey + 1 }),
+    reload: () => emit({ frameKey: state.frameKey + 1, popover: null }),
+    closePopover() {
+      if (state.popover === null) return;
+      wantAt = null;
+      // A reply being written in it goes with it (a sent one is on its way and is not undone).
+      emit(state.replyTo !== null && !state.pending ? { popover: null, replyTo: null, replyText: "", error: null } : { popover: null });
+    },
     setTab: (tab) => emit({ tab }),
     startPick() {
       if (html === null || state.version === null || state.mode !== "idle" || state.replyTo !== null || state.pending) return;
       picked = null;
-      emit({ mode: "picking", pick: null, error: null });
+      wantAt = null;
+      emit({ mode: "picking", pick: null, error: null, popover: null });
       sendPick(true);
     },
     wholePage() {
@@ -413,8 +481,10 @@ export function createCommentStore(artifactId: string): CommentStore {
       goTo = added.number;
       const claim = wanted;
       wanted = null;
-      // The thread just written is shown in the comments, which open for it.
-      end({ note: "", tell: false, tab: "comments" });
+      // The thread just written is shown: on a phone in the comments, which open for it; on a wide screen in a popover (see `settle`),
+      // at once for a whole-page comment, which has no bubble.
+      const narrow = matchMedia(NARROW).matches;
+      end({ note: "", tell: false, ...(narrow ? { tab: "comments" as const } : written?.anchor === null ? { popover: { number: added.number, at: null } } : {}) });
       if (claim !== null && written !== null) {
         const part = typeof written.anchor?.snapshot === "string" ? written.anchor.snapshot : "The whole page";
         const text = lib.askText(title, artifactId, added.number, added.threadId, written.version, written.version, part, written.text);
@@ -425,13 +495,15 @@ export function createCommentStore(artifactId: string): CommentStore {
     },
     replied(number) {
       emit({ replyTo: null, replyText: "", pending: false });
-      if (number !== null) goTo = number;
+      if (number !== null && state.popover?.number !== number) goTo = number;
     },
     resolvedDone: () => emit({ pending: false }),
     refused(kind, message) {
       giveUpClipboard();
       // A refusal is shown wherever the person is: the comments open on it.
-      emit({ pending: false, error: { kind, message }, tab: "comments" });
+      // A refusal of a reply or a resolve made in the popover is shown in the popover.
+      const here = state.popover !== null && kind !== "comment" && !matchMedia(NARROW).matches;
+      emit({ pending: false, error: { kind, message }, ...(here ? {} : { tab: "comments" as const }) });
     },
     copyRequest(thread) {
       if (state.version === null || thread.comments.length === 0) return;

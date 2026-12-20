@@ -179,17 +179,19 @@ describe("writing from the view", () => {
     await page.locator("#compose-note").fill("Say what each line costs per month.");
     await shot(page, "compose-wide");
     await page.getByRole("button", { name: "Save" }).click();
-    // Saved: the page is back with bubble #1, the list has the thread, and it reads "You".
-    await see(page.locator('li[data-thread="1"]'));
+    // Saved (T-0187): the page is back with bubble #1 and the thread is in a popover beside it, which reads "You"; the comments stay closed.
+    await see(page.locator('[data-popover-thread="1"]'));
     await see(frameOf().locator("h1"));
     await poll(() => bubbleNumbers(frameOf()), [1]);
-    const first = page.locator('li[data-thread="1"]');
+    await attr(page.getByRole("button", { name: /^Comments \(/ }), "aria-expanded", "false");
+    await count(page.locator("li[data-thread]"), 0);
+    const first = page.locator('[data-popover-thread="1"]');
     await see(first.getByText("You", { exact: true }));
     await see(first.getByText("Say what each line costs per month."));
     await see(first.getByText("Domain Storage Workers"));
     await count(page.locator("[data-compose]"), 0);
     // It is the lit thread, and stored as the person's own: via session, no typed, their account's label.
-    await see(page.locator('li[data-thread="1"][aria-current="true"]'));
+    await poll(() => frameOf().locator("button[data-n].current").evaluateAll((all) => all.map((b) => Number(b.dataset.n))), [1]);
     expect(await rows(plan.artifactId)).toEqual([{ number: 1, body: "Say what each line costs per month.", via: "session", via_name: null, typed: null, label: `user:${accountId}` }]);
     // The whole page.
     await bar().click();
@@ -200,11 +202,15 @@ describe("writing from the view", () => {
     await disabled(page.getByRole("button", { name: "Larger part" }));
     await page.locator("#compose-note").fill("The page needs a summary at the top.");
     await page.getByRole("button", { name: "Save" }).click();
-    await see(page.locator('li[data-thread="2"]'));
-    await see(page.locator('li[data-thread="2"]').getByText("The whole page", { exact: true }));
+    await see(page.locator('[data-popover-thread="2"]'));
+    await see(page.locator('[data-popover-thread="2"]').getByText("The whole page", { exact: true }));
     await see(frameOf().locator("h1"));
     await poll(() => bubbleNumbers(frameOf()), [1]);
-    // A reply: the page is put away while it is written, and comes back.
+    // Another bubble pressed shows that thread in the popover instead.
+    await bubbles(frameOf()).first().click();
+    await see(first);
+    await count(page.locator('[data-popover-thread="2"]'), 0);
+    // A reply from the popover: the page is put away while it is written, and comes back.
     await first.getByRole("button", { name: "Reply" }).click();
     await see(page.locator("[data-reply-box] textarea"));
     await see(page.locator("[data-frame-still]"));
@@ -215,14 +221,27 @@ describe("writing from the view", () => {
     await count(page.locator("[data-reply-box]"), 0);
     await see(frameOf().locator("h1"));
     await count(first.getByText("You", { exact: true }), 2);
-    // Escape closes a reply box too.
+    // Escape closes a reply box too, and the popover with it.
     await first.getByRole("button", { name: "Reply" }).click();
     await page.keyboard.type("never sent");
     await page.keyboard.press("Escape");
     await count(page.locator("[data-reply-box]"), 0);
+    await count(first, 0);
     await see(frameOf().locator("h1"));
-    // Resolve and Reopen.
+    await bubbles(frameOf()).first().click();
+    await see(first);
+    // Resolve and Reopen, from the popover; the thread leaves the list and its bubble goes, and the popover keeps showing it.
     await first.getByRole("button", { name: "Resolve" }).click();
+    await see(first.getByText("Resolved", { exact: true }));
+    await poll(() => bubbleNumbers(frameOf()), []);
+    await first.getByRole("button", { name: "Reopen" }).click();
+    await count(first.getByText("Resolved", { exact: true }), 0);
+    await poll(() => bubbleNumbers(frameOf()), [1]);
+    // The list is as before: resolved threads are in it only with Show resolved.
+    await openComments(page);
+    await see(page.locator('li[data-thread="1"]'));
+    await count(first, 0); // the press on the toggle was a press outside the popover
+    await page.locator('li[data-thread="1"]').getByRole("button", { name: "Resolve" }).click();
     await count(page.locator('li[data-thread="1"]'), 0);
     await poll(() => bubbleNumbers(frameOf()), []);
     await setSwitch(page, "Show resolved", true);
@@ -232,7 +251,7 @@ describe("writing from the view", () => {
     await setSwitch(page, "Show resolved", false);
     await poll(() => bubbleNumbers(frameOf()), [1]);
     expect((await rows(plan.artifactId)).map((r) => [r.number, r.via, r.typed])).toEqual([[1, "session", null], [2, "session", null], [1, "session", null]]);
-    expect(await writes(plan.artifactId)).toBe(5);
+    expect(await writes(plan.artifactId)).toBe(7); // five as before, and the Resolve and Reopen made in the popover
   });
 
   it("Escape cancels picking from inside the page's frame too", async () => {
@@ -273,7 +292,7 @@ await frame.locator("#focus-me").focus();
     // Shortened, the same card saves.
     await page.locator("#compose-note").fill("Short enough.");
     await page.getByRole("button", { name: "Save" }).click();
-    await see(page.locator('li[data-thread="1"]').getByText("Short enough."));
+    await see(page.locator('[data-popover-thread="1"]').getByText("Short enough."));
   });
 
   it("shows the core's own words when a write is refused: a page revised under the note, and a page archived under it", async () => {
@@ -362,7 +381,7 @@ describe("Copy request", () => {
     await page.locator("#compose-note").fill("Name who covers a bad week.");
     await page.getByLabel("Copy a request for my agent").check();
     await page.getByRole("button", { name: "Save" }).click();
-    await see(page.locator('li[data-thread="3"]'));
+    await see(page.locator('[data-popover-thread="3"]'));
     const stored = (await (await fetch(`${stack.api}/v1/artifacts/${plan.artifactId}/comments`, { headers: bearer(key) })).json()).threads.find((t) => t.number === 3);
     const expected = ask("Quarterly plan", plan.artifactId, 3, stored.threadId, 1, 1, stored.anchor.snapshot, "Name who covers a bad week.");
     await see(page.locator("[data-copied]"));
@@ -373,7 +392,7 @@ describe("Copy request", () => {
     await pick(page, frameOf(), "#top");
     await page.locator("#compose-note").fill("No request this time.");
     await page.getByRole("button", { name: "Save" }).click();
-    await see(page.locator('li[data-thread="4"]'));
+    await see(page.locator('[data-popover-thread="4"]'));
     await count(page.locator("[data-copied]"), 0);
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("untouched");
   });
@@ -514,16 +533,16 @@ describe("a page that takes the keyboard focus in a loop", () => {
     expect(asked.slice(mark).filter((r) => r.url.includes("/_frame/") && !r.url.includes("still=1"))).toEqual([]);
     expect(page.frames().filter((f) => f.url().includes("still=1")).length).toBe(1);
     await page.getByRole("button", { name: "Save" }).click();
-    await see(page.locator('li[data-thread="2"]'));
+    await see(page.locator('[data-popover-thread="2"]'));
     // Back in the page, the thief is at work again; a reply, typed the same way.
     await see(frameOf().locator("#grab"));
     const reply = "A reply typed while the page grabs the focus. ".repeat(6).trim();
-    await page.locator('li[data-thread="2"]').getByRole("button", { name: "Reply" }).click();
+    await page.locator('[data-popover-thread="2"]').getByRole("button", { name: "Reply" }).click();
     await focused(page.locator("[data-reply-box] textarea"));
     await page.keyboard.type(reply, { delay: 0 });
     await value(page.locator("[data-reply-box] textarea"), reply);
     await page.getByRole("button", { name: "Send reply" }).click();
-    await see(page.locator('li[data-thread="2"]').getByText(reply));
+    await see(page.locator('[data-popover-thread="2"]').getByText(reply));
     expect((await rows(made.artifactId)).map((r) => r.body)).toEqual(["a thread to reply on", note, reply]);
   });
 });
