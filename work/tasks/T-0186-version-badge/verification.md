@@ -2,7 +2,7 @@
 task: T-0186
 reviewer: reviewer
 model: claude-opus-5-5
-reviewed_head: 486a4c36d3d4c085fcb2174b3770a4a36299284f
+reviewed_head: 7d50a232ae059a4b0c8d48434489809ea410c9ab
 verdict: pass
 ---
 
@@ -32,3 +32,6 @@ None.
 ## Suggestions
 
 - S1. Not rendered by me or the worker: a public page (secondary variant on both badges), the " · archived"/" · removed" suffix in a badge, and the Sharing dialog's badges in Arcade. All follow from the same code and CSS rule; no reason to expect a difference.
+
+## Note from the executive (2026-12-20)
+The review was of commit 486a4c36d3d4c085fcb2174b3770a4a36299284f. Main moved while it ran (#237, a record-only change under `work/tasks/T-0182-agents-md-invite-exception/`), so the two reviewed commits were replayed onto main as 7d50a232ae059a4b0c8d48434489809ea410c9ab. Apart from that task's two record files, the tree is the reviewed one (`git diff 486a4c3 7d50a232ae059a4b0c8d48434489809ea410c9ab` shows only those files). `reviewed_head` now names the replayed commit.

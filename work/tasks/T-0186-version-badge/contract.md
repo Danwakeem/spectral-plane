@@ -1,7 +1,7 @@
 ---
 id: T-0186
 title: The page view's version is a badge like Private; badges are square in Arcade
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
