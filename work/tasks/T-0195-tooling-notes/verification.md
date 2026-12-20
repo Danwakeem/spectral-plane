@@ -2,7 +2,7 @@
 task: T-0195
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: 2e99550cffad656039c50a75899c93e0efc28cc5
+reviewed_head: 18a83f034875341c94b505bffc06e940ad24f973
 verdict: pass-with-notes
 ---
 
@@ -67,3 +67,7 @@ None.
 - S1. The smoke's 413 wording asserts "IMAGE_SHRINK being on in the product". If the flag is turned off again (the comment in `images.ts` calls it a one-line PR), that sentence becomes false while the step still passes. Wording neutral to the flag ("not made small by Images; refused as too large") would not go stale.
 - S2. `need_line` checks that exactly one line equals the pinned one, not that nothing else rewrites the placeholder. On a scratch copy, adding `      .replaceAll("{sdk}", "*")` before the pinned sdk line passes the guard (the earlier call wins). The favicon pins had the same shape before this task; pinning the whole `secure()` body (as the guard already does for the handler's `return`s) would close it.
 - S3. If the chat preview's policy should be held too, the guard could pin the three `replaceAll` lines in `packages/core/src/preview-policy.ts` the same way.
+
+## Note from the executive
+
+Main moved (#249, #250, #251) after the review, so the task's commits were replayed onto `origin/main` at `fa83ff7` with no conflict. The reviewed commit `2e99550` is `18a83f034875341c94b505bffc06e940ad24f973` here, and `reviewed_head` names it. Re-run on the replayed tree: `npm run build:app`, `npm run check`, `scripts/deploy-guard` (ok), `deploy-guard.test.sh` (587 passed), the smoke project (55 passed), `workers/api/test/screenshots.test.ts` (26 passed) and the browser file `no-sideways-scroll-react` (24 passed).

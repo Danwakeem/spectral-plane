@@ -1,7 +1,7 @@
 ---
 id: T-0195
 title: Tooling notes from the backlog: smoke wording, deploy-guard expansions, screenshot rule test, many-pins scroll case, reviewer scratch
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
