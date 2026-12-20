@@ -305,6 +305,17 @@ function frameScript(sources) {
         flash.node.style.height = r.height + "px";
       }
     };
+    // Where the page is scrolled and how tall it is, said to the app (T-0185 round 2): the app draws a still copy of this page while a note
+    // is written, and puts it at the same place. Two numbers, from events and an observer (the browser fires each at most once a frame), never a timer or an animation frame; the app
+    // believes them for that and nothing else.
+    const reportScroll = () => {
+      const root = document.scrollingElement || document.documentElement;
+      window.parent.postMessage({ speckScroll: { y: root.scrollTop, h: root.scrollHeight } }, "*");
+    };
+    window.addEventListener("scroll", reportScroll);
+    window.addEventListener("resize", reportScroll);
+    window.addEventListener("load", reportScroll, true);
+    new ResizeObserver(reportScroll).observe(document.documentElement);
     const resizes = new ResizeObserver(place);
     const changes = new MutationObserver(place);
     const watch = () => {
@@ -403,6 +414,7 @@ function frameScript(sources) {
       for (let node = el, i = 0; node && i < 12 && node !== document.body && node !== document.documentElement && document.body.contains(node); node = node.parentElement, i++) {
         chain.push(describe(document, finder, node, i === 0 ? { fx, fy } : null));
       }
+      reportScroll();
       window.parent.postMessage({ speckPicked: { chain } }, "*");
     };
     const setPicking = (on) => { picking = on; if (layer) layer.box.style.pointerEvents = on ? "none" : "auto"; };
@@ -435,6 +447,7 @@ function frameScript(sources) {
       const frac = (v, size) => (size > 0 ? Math.min(1, Math.max(0, v / size)) : 0.5);
       if (describing) { describePick(el, frac(event.clientX - box.left, box.width), frac(event.clientY - box.top, box.height)); return; }
       const part = pathOf(document, el) || { from: null, steps: [] };
+      reportScroll();
       window.parent.postMessage({ speckPick: { from: part.from, steps: part.steps, fx: frac(event.clientX - box.left, box.width), fy: frac(event.clientY - box.top, box.height) } }, "*");
     }, true);
     // A link that leaves the page is never followed (R-0019 §6.6): the frame's policy would refuse it and the frame would be left on

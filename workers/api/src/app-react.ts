@@ -17,7 +17,6 @@ import {
   listMyFolders,
   frameHeaders,
   stillHeaders,
-  stillPolicy,
   listMyAgents,
   listMyComments,
   listMyKeys,
@@ -324,7 +323,7 @@ async function frameRoute(request: Request, env: Env, artifactId: string, search
   const found = await previewMyPage({ token, artifactId }, personContext(env));
   if (!found.ok || found.value.version !== Number(asked)) return null;
   const origin = new URL(env.VIEW_BASE).origin;
-  if (still) return new Response(composed(found.value.html, stillPolicy(origin), origin + "/"), { headers: stillHeaders(origin) });
+  if (still) return new Response(composed(found.value.html, found.value.policy.split("; ").map((d) => (d.startsWith("script-src ") ? "script-src 'none'" : d)).join("; "), origin + "/"), { headers: stillHeaders(origin) });
   return new Response(composed(found.value.html, found.value.policy, origin + "/"), { headers: frameHeaders(origin) });
 }
 

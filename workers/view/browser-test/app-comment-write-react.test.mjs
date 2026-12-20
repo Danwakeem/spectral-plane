@@ -459,10 +459,10 @@ describe("a page that forges messages", () => {
 // T-0185 adds `autofocus`, a refresh aimed at the live frame address (in a <noscript>, so it only acts in the still frame, which runs no script; in the live
 // frame it would break the page being tested), and every other way to run script: an event handler, a javascript: link, a nested srcdoc frame, an <object>.
 const FOCUS = (live) => `<input id="grab" autofocus aria-label="the page's own field"><noscript><meta http-equiv="refresh" content="0;url=${live}"></noscript>
-<img src="x" onerror="document.documentElement.dataset.ran = 'onerror'"><body onload="document.documentElement.dataset.ran = 'onload'">
-<a id="js" href="javascript:document.documentElement.dataset.ran = 'js'">js</a>
-<iframe srcdoc="<script>parent.document.documentElement.dataset.ran = 'nested'</script>"></iframe>
-<object data="data:text/html,%3Cscript%3Eparent.document.documentElement.dataset.ran%3D%27object%27%3C%2Fscript%3E"></object><script>
+<img src="x" onerror="document.documentElement.dataset.ran = 'onerror'; top.postMessage({ stillRan: 'onerror' }, '*')"><body onload="document.documentElement.dataset.ran = 'onload'; top.postMessage({ stillRan: 'onload' }, '*')">
+<a id="js" href="javascript:document.documentElement.dataset.ran = 'js'; top.postMessage({ stillRan: 'js' }, '*')">js</a>
+<iframe srcdoc="<script>top.postMessage({ stillRan: 'nested' }, '*')</script>"></iframe>
+<object data="data:text/html,${encodeURIComponent("<script>top.postMessage({ stillRan: 'object' }, '*')</script>")}"></object><script>
 const grab = () => { try { window.focus(); document.getElementById("grab").focus(); } catch (e) {} };
 setInterval(grab, 0);
 const loop = new MessageChannel();
@@ -494,6 +494,11 @@ describe("a page that takes the keyboard focus in a loop", () => {
     await see(page.locator("[data-frame-still]"));
     await count(page.locator('iframe[title="Your page"]'), 0);
     await see(page.frameLocator("[data-frame-still]").locator("#grab"));
+    // From here on only the still copy is in the document: a probe that runs in it (also nested, or in an object) tells the app's window.
+    await page.evaluate(() => {
+      window.stillRan = [];
+      window.addEventListener("message", (event) => { if (event.data && event.data.stillRan) window.stillRan.push(event.data.stillRan); });
+    });
     const mark = asked.length;
     // No click into the field: the keyboard is where it was left. The page's field has `autofocus`, its refresh points at the live frame address.
     await page.keyboard.type(note.slice(0, 200), { delay: 0 });
@@ -504,6 +509,7 @@ describe("a page that takes the keyboard focus in a loop", () => {
     const still = page.frames().find((f) => f !== page.mainFrame() && f.url().includes("still=1"));
     expect(still, "the still frame is a frame of the page").toBeDefined();
     expect(await still.evaluate(() => document.documentElement.dataset.ran ?? null)).toBeNull();
+    expect(await page.evaluate(() => window.stillRan)).toEqual([]);
     expect(await still.evaluate(() => document.querySelector("#grab") === document.activeElement)).toBe(false);
     expect(asked.slice(mark).filter((r) => r.url.includes("/_frame/") && !r.url.includes("still=1"))).toEqual([]);
     expect(page.frames().filter((f) => f.url().includes("still=1")).length).toBe(1);
@@ -519,6 +525,59 @@ describe("a page that takes the keyboard focus in a loop", () => {
     await page.getByRole("button", { name: "Send reply" }).click();
     await see(page.locator('li[data-thread="2"]').getByText(reply));
     expect((await rows(made.artifactId)).map((r) => r.body)).toEqual(["a thread to reply on", note, reply]);
+  });
+});
+
+describe("a page whose meta refresh is not in a noscript", () => {
+  it("is not navigated anywhere while the still copy is shown", async () => {
+    // A bare refresh would reload the live frame too, so it is slow enough for the pick; the still copy is then watched for longer than that.
+    const made = await publishAs(key, "Bare refresh", PLAN());
+    const live = `${stack.app}/_frame/pages/${made.artifactId}?v=2`;
+    expect((await fetch(`${stack.api}/v1/artifacts/${made.artifactId}/versions`, { method: "POST", headers: bearer(key), body: JSON.stringify({ baseVersion: 1, html: PLAN(`<meta http-equiv="refresh" content="3;url=${live}">`) }) })).status).toBe(201);
+    const asked = [];
+    page.on("request", (r) => asked.push({ url: r.url(), dest: r.headers()["sec-fetch-dest"] }));
+    await openView(page, made.artifactId);
+    await pick(page, frameOf(), "#risks h2");
+    await see(page.locator("[data-frame-still]"));
+    const mark = asked.length;
+    await page.waitForTimeout(4_500);
+    const still = page.frames().find((f) => f !== page.mainFrame() && f.url().includes("still=1"));
+    expect(still?.url()).toContain("still=1");
+    expect(asked.slice(mark).filter((r) => r.url.includes("/_frame/"))).toEqual([]);
+    await page.locator("[data-compose]").getByRole("button", { name: "Cancel" }).click();
+  });
+});
+
+describe("the still copy of a long page", () => {
+  it("opens where the live frame was scrolled and scrolls with the wheel, and a click on it keeps the focus in the note", async () => {
+    const filler = Array.from({ length: 40 }, (_, i) => `<p style="height:120px;margin:0">Paragraph ${i + 1}.</p>`).join("");
+    const made = await publishAs(key, "Long page", PLAN(`${filler}<section id="far"><h2>Far down</h2><p>The part the note is about.</p></section><div style="height:1500px"></div>`));
+    await openView(page, made.artifactId);
+    const live = frameOf();
+    await live.locator("#far").evaluate((el) => el.scrollIntoView({ block: "start" }));
+    const at = await live.locator("body").evaluate(() => window.scrollY);
+    expect(at).toBeGreaterThan(3_000);
+    await pick(page, live, "#far h2");
+    const box = page.locator("[data-frame-still-box]");
+    await see(box);
+    await focused(page.locator("#compose-note"));
+    // The still copy is scrolled to the same place (as near as layout allows), and the picked part is in view in it.
+    await expect.poll(async () => Math.abs((await box.evaluate((el) => el.scrollTop)) - at), { timeout: 8_000 }).toBeLessThan(60);
+    const inView = await page.frameLocator("[data-frame-still]").locator("#far h2").evaluate((el) => el.getBoundingClientRect().top);
+    const shown = await box.evaluate((el) => ({ top: el.scrollTop, height: el.clientHeight }));
+    expect(inView - shown.top).toBeGreaterThanOrEqual(-5);
+    expect(inView - shown.top).toBeLessThan(shown.height);
+    // The wheel over the still copy scrolls the box, and a click on it does not take the focus from the note.
+    const before = shown.top;
+    const rect = await box.boundingBox();
+    await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    await page.mouse.wheel(0, -400);
+    await expect.poll(() => box.evaluate((el) => el.scrollTop), { timeout: 8_000 }).toBeLessThan(before - 100);
+    await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    await focused(page.locator("#compose-note"));
+    await page.keyboard.type("still here", { delay: 0 });
+    await value(page.locator("#compose-note"), "still here");
+    await page.locator("[data-compose]").getByRole("button", { name: "Cancel" }).click();
   });
 });
 

@@ -12,9 +12,10 @@
 //
 // Writing (T-0121, R-0019 §4.3, §6.2): a pick from the frame is believed only while the person is picking, and only as far as the stored
 // page agrees; nothing the frame says saves, replies or resolves. Those are the person's own clicks, sent by the route's router action.
-// While a note is being written (a new comment or a reply) the frame is not in the document at all: a page can take keyboard focus
+// While a note is being written (a new comment or a reply) the live frame is not in the document at all: a page can take keyboard focus
 // whenever it likes (`window.focus()` works even in a frame that is hidden, inert or behind a dialog; tried in Chromium), so the only
-// way to keep every keystroke in the app is for the page not to be there. The view draws the frame again when writing ends.
+// way to keep every keystroke in the app is for the page not to be there. In its place is a still copy with no script (T-0185), put where
+// the live frame was scrolled from the two numbers the frame last reported. The view draws the frame again when writing ends.
 import { pageCommentsLib, type PageCommentsLib } from "../../../src/page-comments-lib.js";
 import type { PreviewData, ThreadData } from "@/lib/api";
 import { acceptStateAsk, answerStateAsk, type StateReply } from "@/lib/state-bridge";
@@ -112,6 +113,25 @@ export interface CommentStore {
   copyRequest: (thread: ThreadData) => void;
   /** True once for a thread that was chosen: its box scrolls into view (when it is drawn). */
   takeScroll: (number: number) => boolean;
+  /** Where the live frame was last scrolled and how tall its document is, as checked numbers; null until it has said. Used only to place the still copy. */
+  pageScroll: () => PageScroll | null;
+}
+
+/** The two numbers a frame reports about its scroll: the offset and the document height, in pixels. */
+export interface PageScroll {
+  y: number;
+  h: number;
+}
+/** The tallest document the still copy is drawn at. A frame is someone else's page: it can say anything, and a lie only misplaces its own still copy. */
+export const MAX_PAGE_HEIGHT = 100_000;
+
+/** A frame's report as numbers, or null: finite and not negative, the height cut to the maximum, the offset to the height. */
+export function acceptScroll(raw: unknown): PageScroll | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const { y, h } = raw as { y?: unknown; h?: unknown };
+  if (typeof y !== "number" || typeof h !== "number" || !Number.isFinite(y) || !Number.isFinite(h) || y < 0 || h < 0) return null;
+  const height = Math.min(h, MAX_PAGE_HEIGHT);
+  return { y: Math.min(y, height), h: height };
 }
 
 export function createCommentStore(artifactId: string): CommentStore {
@@ -155,6 +175,8 @@ export function createCommentStore(artifactId: string): CommentStore {
   // A thread to show once the frame has it: the one just written.
   let goTo: number | null = null;
   let scroll: number | null = null;
+  // The live frame's last report of its scroll offset and document height (T-0185): read when the still copy is drawn.
+  let pageScroll: PageScroll | null = null;
 
   const emit = (patch: Partial<ViewState>) => {
     state = { ...state, ...patch };
@@ -254,6 +276,7 @@ export function createCommentStore(artifactId: string): CommentStore {
       frame = next;
       ready = false;
       drawn = new Set();
+      pageScroll = null;
       // Only the frame's own window is believed, and what it says is checked as data (the page in it is someone else's, and can send anything
       // its window can). An answer to a placing only for the request just made and the threads named in it. A bubble press only for a bubble
       // that was drawn, and it only chooses that thread. A pick only while the person is picking, and only if it is shaped as a described
@@ -270,6 +293,10 @@ export function createCommentStore(artifactId: string): CommentStore {
           void answerStateAsk(artifactId, ask).catch((): StateReply => ({ id: ask.id, status: 500, body: null })).then((reply) => {
             if (frame === sender) sender.contentWindow?.postMessage({ speckState: reply }, "*");
           });
+        } else if (Object.hasOwn(data, "speckScroll")) {
+          // Kept outside the state: it changes with every scroll and only the still copy reads it, when it is drawn.
+          const reported = acceptScroll((data as { speckScroll: unknown }).speckScroll);
+          if (reported !== null) pageScroll = reported;
         } else if (Object.hasOwn(data, "speckBubble")) {
           const number = lib.acceptPress((data as { speckBubble: unknown }).speckBubble, drawn);
           if (number !== null) choose(number, false);
@@ -416,6 +443,7 @@ export function createCommentStore(artifactId: string): CommentStore {
         done(false);
       }
     },
+    pageScroll: () => pageScroll,
     takeScroll(number) {
       const mine = scroll === number;
       if (mine) scroll = null;
