@@ -2,7 +2,7 @@
 task: T-0193
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: 1647ea1f850a60ede7d3321e53025cedf4664722
+reviewed_head: e467de8f3730b3bb79e875cde62a4bc5c324cb3c
 verdict: pass-with-notes
 ---
 
@@ -53,3 +53,7 @@ None.
 - S1. An entry is dropped only when the list agrees with it. If two opposite presses on one page (pin, then unpin before the pin saves) reach the server in the other order, the server ends pinned while the saved entry says unpinned. The screen then keeps showing "unpinned" until a reload, where the old code corrected itself on the next read. A real person is unlikely to hit this, and the screen shows their last choice. One option is to drop a saved entry after the first list read that follows its save, whatever that read says, if it ever matters.
 - S2. The new test only passes when run with the tests before it in the same file (it uses their pages and the session). That is how the file is built already. A one-line comment would save the next reviewer a confusing `-t` failure.
 - S3. Part 1 does not fail on the old code, so it guards the criterion but not a reproduced bug. Keep it as it is (it is cheap). Note 1 can be closed as not reproduced with the guard in place.
+
+## Note from the executive
+
+Main moved after this review (#244, T-0185, merged). The gate refuses a merge of main into the branch, so the task's commits were replayed onto main without conflict. The reviewed commit `1647ea1f850a60ede7d3321e53025cedf4664722` is now `e467de8f3730b3bb79e875cde62a4bc5c324cb3c`; the difference between the two trees is only what #244 brought to main. Re-run on the replayed tree: `npm run check`, `npm run lint:react`, and after `npm run build:app` the `pins-react` and `folders-react` browser files, 2 files and 19 tests passed.

@@ -1,7 +1,7 @@
 ---
 id: T-0193
 title: Pins stay put while they save: quick pins drop no tile, the pinned strip keeps a new pin
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
