@@ -193,6 +193,26 @@ describe("after a publish or a revise", () => {
     expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM images WHERE artifact_id = ?").bind(artifactId).first<{ n: number }>())!.n).toBe(0);
   });
 
+  it("counts a revise's screenshot once, as its own version (one screenshot per published version)", async () => {
+    const a = await person();
+    const browser = standIn();
+    const { artifactId } = await publishAs(a, "v1", browser);
+    await unspace();
+    const revised = await viaWorker(
+      `/v1/artifacts/${artifactId}/versions`,
+      { method: "POST", headers: headers(a.key, { "Content-Type": "application/json" }), body: JSON.stringify({ baseVersion: 1, html: html("v2"), title: "v2" }) },
+      browser,
+    );
+    expect(revised.response.status).toBe(201);
+    await revised.settled();
+    expect((await rows()).map((r) => [r.version, r.outcome])).toEqual([[1, "stored"], [2, "stored"]]);
+    // Asking again for the version that has its picture makes no call and counts nothing.
+    await unspace();
+    await shoot(artifactId, browser);
+    expect(browser.calls).toHaveLength(2);
+    expect(await rows()).toHaveLength(2);
+  });
+
   it("never keeps the picture of a version the page has moved past, and only the newest is shot", async () => {
     const id = await pageBy("agent:test", "racing");
     // While the browser works on version 1, a revise saves version 2.

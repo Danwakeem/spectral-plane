@@ -560,6 +560,12 @@ check_page_policy() {
   [ "$(grep -c 'PAGE_CSP' "$c")" -eq 1 ] || fail "$c" "page policy: PAGE_CSP must be defined once and in no other way"
   need_line "$c" "the favicon placeholder" 'export const FAVICON_ICO_SOURCE = "{favicon-ico}";'
   need_line "$c" "the favicon placeholder" 'export const FAVICON_SVG_SOURCE = "{favicon-svg}";'
+  need_line "$c" "the sdk placeholder" 'export const SDK_SOURCE = "{sdk}";'
+  need_line "$c" "the state placeholder" 'export const STATE_SOURCE = "{state}";'
+  need_line "$c" "the image placeholder" 'export const IMAGE_SOURCE = "{images}";'
+  need_line "$h" "the sdk expansion" '      .replaceAll(SDK_SOURCE, artifactOrigin + "/_sdk/")'
+  need_line "$h" "the state expansion" '      .replaceAll(STATE_SOURCE, artifactOrigin + "/s/")'
+  need_line "$h" "the image expansion" '      .replaceAll(IMAGE_SOURCE, artifactOrigin + "/i/")'
   need_line "$h" "the favicon address" '      .replaceAll(FAVICON_ICO_SOURCE, artifactOrigin + "/favicon.ico")'
   need_line "$h" "the favicon address" '      .replaceAll(FAVICON_SVG_SOURCE, artifactOrigin + "/favicon.svg"),'
   need_line "$h" "the live-page function" 'export function withPageSecurityHeaders(response: Response, artifactOrigin: string): Response {'
