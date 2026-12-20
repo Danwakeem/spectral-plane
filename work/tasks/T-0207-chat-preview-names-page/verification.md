@@ -2,7 +2,7 @@
 task: T-0207
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: 5ae3443c2ece341f18260154d0cca96e9929ca29
+reviewed_head: 58bba9542352ea0c69afba8c136bd2f3ce68c812
 verdict: pass
 ---
 
@@ -55,3 +55,6 @@ None.
 3. **Shared code.** `FRAME_PROMPT` is inlined twice (~2.5 KB). A `say(id, title)` defined once before the branches would keep both prompts identical by construction; the worker's reason (keep the frame branch's text and its assertions untouched) is fair, so this is optional.
 4. **Template version.** `Template.version` is documented as "raised when the template's page … changes" and stays 1 here (T-0189 and T-0197 did not raise it either). Either raise it on page changes or change the comment.
 5. An empty title is accepted (`titled ""`). The preview only sends the stored title, which a publish requires to be 1 to 200 code points (`MAX_TITLE_CODE_POINTS`), so it does not arise; 200 code points are at most 400 UTF-16 units, so every real title passes the 500 check.
+
+## Note from the executive
+The branch was replayed onto `main` after T-0206 merged (no conflict); `reviewed_head` names the replayed commit, whose change is the one reviewed. The checks named below were run again on it. Suggestion 1 is taken to the founder: boards already published do not pick this up, and the reference copy of the founder's board has no prompt dialog. Suggestions 2 to 5 are left as notes.

@@ -1,7 +1,7 @@
 ---
 id: T-0207
 title: The board's prompt names its page when shown inside a chat
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
