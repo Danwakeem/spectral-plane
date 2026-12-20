@@ -2,7 +2,7 @@
 task: T-0199
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: 5adec528800f24acef58ffa77a8d1ab304e3bb3d
+reviewed_head: 4c15a8ee686a6edf77d292a6fddbedb697af7d9e
 verdict: pass-with-notes
 ---
 
@@ -38,3 +38,7 @@ None.
 
 - With the old `pages.tsx`, the hold test fails in part 2 (tile "Alpha" gone after the folder opens, line 324). It does not fail at part 1's `low()` assertion. So this run does not show that the part-1 tiles/cards minimum catches a regression in the old product. `result.md` says only "the hold test fails". Saying where it fails would be more precise.
 - Phone case: it is still coupled to the hold test finishing cleanly, as `result.md` says. A small follow-up could make it unpin whatever it finds first.
+
+## Note from the executive
+
+Main moved during this review (#248, T-0197, merged). The task's commits were replayed onto main without conflict. The reviewed commit `5adec52` is now `4c15a8ee686a6edf77d292a6fddbedb697af7d9e`; the trees differ only by what #248 brought to main, which does not touch this test file. Re-run on the replayed tree after `npm run build:app`: the whole `pins-react` file, 7 of 7 passed.

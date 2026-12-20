@@ -1,7 +1,7 @@
 ---
 id: T-0199
 title: The pins-hold browser test no longer fails when the screen makes no change
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
