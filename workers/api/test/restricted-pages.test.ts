@@ -190,7 +190,7 @@ describe("what the viewer serves for a link", () => {
     expect(await viewerSees(page.linkId)).toEqual(never);
   });
 
-  it("still serves a restricted page's pictures by their address (R-0020 B2 will inline them), and no other thing about it", async () => {
+  it("still serves a restricted page's pictures by their address (the fallback of T-0208), and no other thing about it", async () => {
     const p = await person();
     const page = await publishAs(p, "pictured");
     const added = await post(`/v1/artifacts/${page.artifactId}/images`, { imageBase64: btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array(40).fill(7))) }, p.key);

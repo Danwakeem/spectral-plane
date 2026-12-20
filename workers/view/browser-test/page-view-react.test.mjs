@@ -134,6 +134,31 @@ describe("the page view", () => {
       await phone.close();
     }
   });
+
+  // T-0208: a restricted page's picture is put into the page, so the frame shows it and asks the viewer for no `/i/` address.
+  it("shows a restricted page's picture in the frame without a request to the viewer's /i/", async () => {
+    const [{ id: accountId }] = await stack.query("SELECT id FROM accounts WHERE github_id = ?", who.id);
+    const key = (await (await fetch(`${stack.api}/v1/accounts/${accountId}/keys`, { method: "POST", headers: bearer(FOUNDER_KEY), body: "{}" })).json()).key;
+    const made = await (await fetch(`${stack.api}/v1/artifacts`, { method: "POST", headers: bearer(key), body: JSON.stringify({ title: "With a picture", html: PLAN }) })).json();
+    expect(made.visibility).toBe("restricted");
+    const added = await fetch(`${stack.api}/v1/artifacts/${made.artifactId}/images`, { method: "POST", headers: bearer(key), body: JSON.stringify({ imageBase64: ONE_PIXEL }) });
+    expect(added.status).toBe(201);
+    const { imageUrl } = await added.json();
+    const withPicture = PLAN.replace("<section id=\"risks\">", `<img id="logo" src="${imageUrl}" width="20" height="20" alt="logo"><section id="risks">`);
+    const revised = await fetch(`${stack.api}/v1/artifacts/${made.artifactId}/versions`, { method: "POST", headers: bearer(key), body: JSON.stringify({ baseVersion: 1, html: withPicture }) });
+    expect(revised.status).toBe(201);
+    const asked = [];
+    const watch = (request) => { if (new URL(request.url()).pathname.startsWith("/i/")) asked.push(request.url()); };
+    context.on("request", watch);
+    await page.goto(`${stack.app}/pages/${made.artifactId}`);
+    const logo = frameOf(page).locator("#logo");
+    await see(logo);
+    await expect.poll(() => logo.evaluate((img) => img.complete && img.naturalWidth), { timeout: 8_000 }).toBe(1);
+    expect(await logo.getAttribute("src")).toMatch(/^data:image\/png;base64,/);
+    context.off("request", watch);
+    expect(asked).toEqual([]);
+  });
 });
 
+const ONE_PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 const poll = (fn, wanted) => expect.poll(fn, { timeout: 8_000 }).toEqual(wanted);

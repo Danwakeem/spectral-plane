@@ -112,6 +112,7 @@ export {
   MAX_SCREENSHOT_BYTES,
   keepProviderPicture,
   MAX_PREVIEW_PEOPLE,
+  MAX_INLINE_PICTURE_BYTES,
   initialsOf,
   MAX_DISPLAY_NAME,
   setState,
