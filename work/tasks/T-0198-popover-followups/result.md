@@ -18,7 +18,7 @@ Added to the popover test: focus is the iframe after Escape; scroll closes the p
 
 ## Commands
 - `npm run lint:react` clean; `npm run check` clean; `npm run build:app` after the last source change.
-- `npx vitest run --project workers`: see final report counts below.
+- `npx vitest run --project workers`: 58 files; two full runs under load each had unrelated `images.test.ts` failures (timeout, byte compare); `images.test.ts` alone: 91 passed. Second full run: 1524 passed, 1 failed (images).
 - Browser: `app-comments-react`, `app-comment-write-react`, `page-view-react`: 3 files, 26 passed. Also `comment-library`, `comments`: 2 files, 42 passed, 3 skipped.
 
 ## Not done
