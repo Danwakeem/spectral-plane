@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { TEMPLATES } from "../../../packages/core/src/templates/index.ts";
 import { KEY, META, startWorkers } from "../test/workers.mjs";
 import { listenOnFreePort, onFreePort } from "./stack.mjs";
 
@@ -253,6 +254,29 @@ for (const mode of ["proxy", "direct"]) {
       expect(log.sizes).toBeGreaterThan(0);
       // The tool result the model got holds none of it.
       expect(JSON.stringify(shown.toolResult)).not.toContain("A plain page");
+      await shown.page.close();
+    });
+
+    // T-0207: the preview tells the frame which page it shows, so the board template's prompt names it (an odd title stays text).
+    it("tells a board its page id and title: the prompt names them, an odd title is text, and a bad message changes nothing", async () => {
+      const title = `Q"4" <b>PAGE_ID</b> PAGE_TITLE PAGE_ADDRESS`;
+      const { artifactId } = await publish(on, title, TEMPLATES[0].html);
+      const shown = await draw(mode, on, artifactId);
+      const prompt = shown.pageFrame.locator("#board-prompt");
+      await prompt.filter({ hasText: `titled "${title}", with the page id ${artifactId}` }).waitFor({ state: "attached" });
+      expect(await prompt.locator("b").count()).toBe(0);
+      expect(await prompt.textContent()).not.toContain("paste this page");
+      // From the parent, wrong shapes; from the page itself, a right one: none of them changes the prompt.
+      const before = await prompt.textContent();
+      await shown.view.locator("#frame").evaluate((frame, good) => {
+        for (const m of [{ speckPageId: "short", speckTitle: "X1" }, { speckPageId: good, speckTitle: 5 }, { speckPageId: good, speckTitle: "X3".repeat(300) }, { speckPageId: 7, speckTitle: "X4" }, { speckTitle: "X5" }]) frame.contentWindow.postMessage(m, "*");
+      }, artifactId);
+      await shown.pageFrame.locator("body").evaluate((_, good) => window.postMessage({ speckPageId: good, speckTitle: "Y1" }, "*"), artifactId);
+      // A message that is accepted comes after them in order: once it shows, the earlier ones have been read.
+      await shown.view.locator("#frame").evaluate((frame, good) => frame.contentWindow.postMessage({ speckPageId: good, speckTitle: "Fine" }, "*"), artifactId);
+      await prompt.filter({ hasText: `titled "Fine"` }).waitFor({ state: "attached" });
+      expect(before).toContain(`titled "${title}"`);
+      expect(await prompt.textContent()).not.toMatch(/X\d|Y1/);
       await shown.page.close();
     });
 

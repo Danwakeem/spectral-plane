@@ -669,7 +669,12 @@ function choose(number, goToPart) {
   const path = goToPart && el ? pathOf(stored.doc, el) : null;
   if (path && frame.contentWindow) frame.contentWindow.postMessage({ speckGo: { from: path.from, steps: path.steps } }, "*");
 }
-frame.addEventListener("load", () => { live = false; sendBubbles(); });
+// Once the page's frame has loaded (on every load of it: first, Reload, a newer version) it is told which page it shows, as plain text:
+// the board template uses it to name its page in its prompt. Nothing else (no link, no key, nothing about who can see the page).
+function tellPage() {
+  if (frame.contentWindow && stored && artifactId !== null) frame.contentWindow.postMessage({ speckPageId: String(artifactId), speckTitle: stored.title }, "*");
+}
+frame.addEventListener("load", () => { live = false; tellPage(); sendBubbles(); });
 $("show-bubbles").addEventListener("change", sendBubbles);
 
 // "Ask the agent" on a thread: the same message as for a new comment, from the thread as the server stores it (its number, thread id,
