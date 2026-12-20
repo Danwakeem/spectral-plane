@@ -99,3 +99,7 @@ None.
 ## Note from the executive
 
 Main moved during this review (#246, T-0194, merged). The gate refuses a merge of main into the branch, so the task's commits were replayed onto main without conflict. The reviewed commit `5e43f0974b433ed0a78c3bfed5921ab0084eb729` is now `de61fe7a7cc6d32360dc2301a58fe23606163cc3`; the difference between the two trees is only what #246 brought to main. Re-run on the replayed tree: `npm run check`, `npm run lint:react`, and after `npm run build:app` the `app-comments-react`, `app-comment-write-react` and `app-react` browser files, 3 files and 37 tests passed. Suggestions S1 to S4 go to a follow-up task.
+
+## Second note from the executive: CI failure on #247 and its fix
+
+CI's `browser-tests` failed on #247 in one test neither the worker nor the review ran: `page-invites-react.test.mjs` waited for an invited person's saved comment in the comments list (`li[data-thread="1"]`). Under this task a saved comment shows in the popover and the list stays closed (criterion 4), so the test's expectation was the old behaviour. The executive changed that one line to look in the popover (`[data-popover-thread="1"]`); the next line's check that an invited viewer has no Resolve button still holds and now covers the popover. No product code changed. Run after the change: `page-invites-react`, 1 of 1 passed. The rest of CI's browser suite had passed (34 files, 352 tests).

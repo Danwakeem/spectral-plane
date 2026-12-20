@@ -192,7 +192,8 @@ describe("inviting a person to a private page", () => {
     await see(guest.locator("[data-compose]"));
     await guest.locator("#compose-note").fill("Say what each line costs.");
     await guest.getByRole("button", { name: "Save" }).click();
-    await see(guest.locator('li[data-thread="1"]').getByText("Say what each line costs."));
+    // T-0187: the thread just written shows in a popover at its bubble; the comments list stays closed.
+    await see(guest.locator('[data-popover-thread="1"]').getByText("Say what each line costs."));
     await count(guest.getByRole("button", { name: "Resolve" }), 0);
     const comments = await stack.query("SELECT label FROM comments WHERE artifact_id = ?", artifactId);
     expect(comments).toHaveLength(1);
