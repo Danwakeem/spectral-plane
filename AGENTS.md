@@ -39,7 +39,7 @@ Read this before the long documents. `workers/api/README.md` and `workers/view/R
 | `workers/api/app/`, `workers/api/src/app-react.ts` | The React management app (Vite, React Router, Tailwind, shadcn/ui), built by `npm run build:app` into `workers/api/app-dist/`. `app-react.ts` serves its shell, `/_app/assets/` and the session-only `/_api/` routes, one case each over a capability. |
 | `workers/api/src/page-preview.html` | The page shown inside a chat (MCP Apps), with comments. |
 | `workers/api/src/screenshot.ts` | One screenshot per published version through Cloudflare Browser Run (the `BROWSER` binding), counted in D1 before each call. |
-| `workers/api/src/images.ts` | Pictures. `IMAGE_SHRINK` is off; turning it on uses Cloudflare Images and needs the founder's go-ahead. |
+| `workers/api/src/images.ts` | Pictures. They are made small with Cloudflare Images: `IMAGE_SHRINK` is on (since T-0132), on the Images Free allowance; past it, or when Images does not answer, a picture is stored as sent, with no charge. Activating the paid Images plan needs a founder decision (`infra/MANUAL.md`, "Cloudflare Images"). |
 | `workers/api/src/view.ts` | The RPC entrypoint the viewer calls. |
 | `workers/view/src/index.ts` | `speck.page`: serves `/a/<linkId>`, `/i/<imageId>`, `/_sdk/…` and `robots.txt` with a fixed security header set. No storage of its own. |
 | `scripts/smoke` | The post-deploy check of production, run by `deploy.yml`. A failure rolls the deploy back. |
