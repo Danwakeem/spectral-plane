@@ -1,7 +1,7 @@
 ---
 id: T-0194
 title: The first paint uses the theme and mode you chose
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
