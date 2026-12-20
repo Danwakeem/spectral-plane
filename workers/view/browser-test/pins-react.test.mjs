@@ -266,16 +266,20 @@ describe("pinned pages", () => {
     await newFolder("Hold");
     const cards = await page.locator("[data-page-card]").count();
     // Records the fewest tiles and cards that were on screen since it was armed (a tile that blinks out for one frame counts).
+    // Armed, it starts from what is on screen at that moment, so "fewest seen" is right also when no mutation fires.
     await page.evaluate(() => {
       const w = window;
-      w.__low = { tiles: Infinity, cards: Infinity };
+      const now = () => ({ tiles: document.querySelectorAll("[data-pin-tile]").length, cards: document.querySelectorAll("[data-page-card]").length });
+      w.__now = now;
+      w.__low = now();
       w.__watching = new MutationObserver(() => {
-        w.__low.tiles = Math.min(w.__low.tiles, document.querySelectorAll("[data-pin-tile]").length);
-        w.__low.cards = Math.min(w.__low.cards, document.querySelectorAll("[data-page-card]").length);
+        const n = now();
+        w.__low.tiles = Math.min(w.__low.tiles, n.tiles);
+        w.__low.cards = Math.min(w.__low.cards, n.cards);
       });
       w.__watching.observe(document.body, { childList: true, subtree: true });
     });
-    const arm = (floor) => page.evaluate((f) => (window.__low = { tiles: f, cards: Infinity }), floor);
+    const arm = (floor) => page.evaluate((f) => (window.__low = { ...window.__now(), tiles: f ?? window.__now().tiles }), floor);
     const low = () => page.evaluate(() => window.__low);
     // The pin requests are held until the test lets them go.
     const held = [];
