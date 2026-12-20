@@ -1,7 +1,7 @@
 ---
 id: T-0205
 title: Update wrangler and the Workers vitest plugin
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
