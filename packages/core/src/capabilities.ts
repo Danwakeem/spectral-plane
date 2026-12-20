@@ -749,7 +749,9 @@ export async function previewArtifact(input: unknown, ctx: PublishContext): Prom
   const bytes = await ctx.store.readFile(state.fileKey);
   if (!bytes) return noSuchArtifact();
   // ignoreBOM keeps a leading byte order mark; the default would drop it.
-  const html = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  const stored = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  // A restricted page's pictures are put into what is sent (R-0020 §9, T-0208); a public page's html is sent as stored.
+  const html = state.restricted ? await inlinePictures(stored, artifactId, ctx) : stored;
   const preview: Preview = { artifactId, title: state.title, version: state.version, html, policy: previewPolicy(ctx.viewBase.origin) };
   if (ctx.profiles && ctx.people) {
     // Left out when nobody wrote a comment on the page, so that the answer is then exactly what it was before.
@@ -757,6 +759,42 @@ export async function previewArtifact(input: unknown, ctx: PublishContext): Prom
     if (people.length > 0) preview.people = people;
   }
   return { ok: true, value: preview };
+}
+
+/** The most picture bytes put into one preview of a restricted page (R-0020 §9.2). Pictures past it keep their address. */
+export const MAX_INLINE_PICTURE_BYTES = 2_000_000;
+/** The most picture ids one preview looks up, found or not, so that a page naming many ids cannot cost many reads. */
+const MAX_INLINE_LOOKUPS = 100;
+
+/**
+ * The page's html with each picture of THIS page written as a `data:` address (R-0020 §9.1). Only the exact forms `/i/<id>` and
+ * `<viewer origin>/i/<id>` are matched, never parsed; an id is looked up only among this artifact's pictures, so another page's id
+ * or an unknown one is left as written. The type is the stored row's, and the bytes are base64 text: nothing of the page's text
+ * reaches the address. Pictures are taken in order of first appearance until the next would pass the budget; a picture that is
+ * missing or whose read fails keeps its address. The stored page is never changed.
+ */
+async function inlinePictures(html: string, artifactId: string, ctx: PublishContext): Promise<string> {
+  const origin = ctx.viewBase.origin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // The id may not run on into more id-like text, and the address may not be the tail of a longer one (`https://other.example/i/<id>`).
+  const form = new RegExp(`(?<![A-Za-z0-9._~%:/-])(?:${origin})?/i/([0-9a-hjkmnp-tv-z]{26})(?![A-Za-z0-9_-])`, "g");
+  const ids: string[] = [];
+  for (const match of html.matchAll(form)) if (!ids.includes(match[1]!) && ids.length < MAX_INLINE_LOOKUPS) ids.push(match[1]!);
+  const inline = new Map<string, string>();
+  let used = 0;
+  for (const id of ids) {
+    let image;
+    try {
+      image = await ctx.store.readPageImage(artifactId, await sha256Hex(id));
+    } catch {
+      continue;
+    }
+    if (!image || !/^image\/[a-z0-9.+-]+$/.test(image.contentType)) continue;
+    if (used + image.bytes.byteLength > MAX_INLINE_PICTURE_BYTES) break;
+    used += image.bytes.byteLength;
+    inline.set(id, `data:${image.contentType};base64,${base64Of(image.bytes)}`);
+  }
+  if (inline.size === 0) return html;
+  return html.replace(form, (whole, id: string) => inline.get(id) ?? whole);
 }
 
 /** The standard base64 text of bytes. Native in workerd and Node, but not yet in the ES2024 types. */

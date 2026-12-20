@@ -76,6 +76,8 @@ export interface PreviewState {
   title: string;
   /** Whether the viewer would show it now: a link that is not revoked, and an account that is not suspended. */
   shown: boolean;
+  /** Whether the page is restricted (not public): its pictures are put into the html a preview sends (R-0020 §9, T-0208). */
+  restricted: boolean;
   /** Where the version's bytes are: for `readFile`. */
   fileKey: string;
   /** The caller's own grant on the page (R-0024 I1): "view" or "edit", or null (none, or no account was asked for). */

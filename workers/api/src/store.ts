@@ -740,6 +740,7 @@ export function artifactStore(env: Env): ArtifactStore {
       const row = await env.DB.prepare(
         `SELECT a.created_by AS createdBy, a.owner, v.version, COALESCE(v.title, a.title) AS title, v.r2_key AS fileKey,
                 (EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AND NOT ${suspended("a.id")}) AS shown,
+                (a.visibility IS NOT NULL) AS restricted,
                 ${grantOf("a.id", "?2")} AS grantRole
            FROM artifacts a
            JOIN versions v ON v.artifact_id = a.id AND v.version = COALESCE(
@@ -747,10 +748,10 @@ export function artifactStore(env: Env): ArtifactStore {
           WHERE a.id = ?1`,
       )
         .bind(artifactId, account ?? null)
-        .first<{ createdBy: string; owner: string | null; version: number; title: string; fileKey: string; shown: number; grantRole: string | null }>();
+        .first<{ createdBy: string; owner: string | null; version: number; title: string; fileKey: string; shown: number; restricted: number; grantRole: string | null }>();
       if (!row) return null;
       const { grantRole: granted, ...rest } = row;
-      return { ...rest, shown: row.shown === 1, grant: grantRole(granted) };
+      return { ...rest, shown: row.shown === 1, restricted: row.restricted === 1, grant: grantRole(granted) };
     },
 
     async readFile(key) {
