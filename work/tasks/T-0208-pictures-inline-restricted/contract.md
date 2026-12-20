@@ -1,7 +1,7 @@
 ---
 id: T-0208
 title: Pictures inline for restricted pages
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

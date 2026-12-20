@@ -2,7 +2,7 @@
 task: T-0208
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: fe23dfd5b97607d47eedd54dd6eed6d08c4833f9
+reviewed_head: a78a197670a24829d9051666beac95c5c3ead255
 verdict: pass
 ---
 
@@ -156,3 +156,6 @@ None.
 - CPU time in production workerd for a normal page with 2 MB of pictures, against the Free plan's 10 ms (R-0020 §17). Local timings include I/O, and `Date.now()` does not measure CPU in workerd.
 - How real chat hosts (MCP Apps) handle a multi-megabyte `preview_page` result.
 - What production does past the memory limit in S1. My probe ran in local workerd, which completed the 267 MB response.
+
+## Note from the executive
+The branch was replayed onto `main` after T-0206 and T-0207 merged (no conflict); `reviewed_head` names the replayed round-2 commit, whose change is the one reviewed. Build, type check, lint, the full workers project and the `page-view-react` and `chat-preview` browser files were run again on it. Open notes, not done: S4 (a link to a picture and an id inside an unrelated address are also rewritten), S6 (`preview_page` can carry about 2.7 MB to a chat host; untested in a real chat app), CPU time in production is not measured, and there is no smoke step for this feature.
