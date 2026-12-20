@@ -281,6 +281,8 @@ function frameScript(sources) {
       layer = { host, box };
       return layer;
     };
+    // Where a bubble is in this frame's own window, four numbers: the app places a popover there (it checks them and keeps them inside the frame's box).
+    const rectOf = (node) => { const r = node.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
     const place = () => {
       if (!layer || (shown.length === 0 && !flash)) return;
       const origin = layer.host.getBoundingClientRect();
@@ -362,7 +364,7 @@ function frameScript(sources) {
         node.addEventListener("click", (event) => {
           event.preventDefault();
           event.stopPropagation();
-          if (event.isTrusted) window.parent.postMessage({ speckBubble: item.n }, "*");
+          if (event.isTrusted) window.parent.postMessage({ speckBubble: item.n, at: rectOf(node) }, "*");
         });
         ensureLayer().box.append(node);
         shown.push({ n: item.n, el, fx: fraction(item.fx), fy: fraction(item.fy), node });
@@ -432,8 +434,15 @@ function frameScript(sources) {
       else if (data.speckBubbles !== undefined) draw(data.speckBubbles);
       else if (data.speckGo !== undefined) go(data.speckGo);
       else if (data.speckPlace !== undefined) placeThem(data.speckPlace);
+      else if (data.speckWhere !== undefined) {
+        // The app asks where bubble N is now (after it was scrolled to); no bubble drawn for it: null.
+        const b = shown.find((x) => x.n === data.speckWhere);
+        window.parent.postMessage({ speckAt: { n: Number.isSafeInteger(data.speckWhere) ? data.speckWhere : 0, at: b && b.node.style.display !== "none" ? rectOf(b.node) : null } }, "*");
+      }
       else if (data.speckGoTo !== undefined) goTo(Number.isSafeInteger(data.speckGoTo) ? placedParts.get(data.speckGoTo) : null);
     });
+    // A real press anywhere on the page but a bubble: the app closes a popover it has open. Nothing is sent but the word.
+    window.addEventListener("pointerdown", (event) => { if (event.isTrusted && !(layer && event.target === layer.host)) window.parent.postMessage({ speckAway: 1 }, "*"); }, true);
     // Focus inside the frame keeps Escape from the app's own handler: tell the app, which cancels the pick.
     document.addEventListener("keydown", (event) => { if (picking && event.key === "Escape") window.parent.postMessage({ speckPick: "cancel" }, "*"); }, true);
     document.addEventListener("mouseover", (event) => { if (picking && event.target instanceof Element) mark(event.target); }, true);

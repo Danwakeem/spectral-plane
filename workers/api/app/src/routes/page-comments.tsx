@@ -16,7 +16,8 @@ import { copyLink } from "@/lib/copy-link";
 import { SharingDialog } from "@/components/sharing";
 import { sharingChange } from "@/lib/sharing-change";
 import { switchLabel, VisibilityBadge, VisibilityDialog } from "@/components/visibility";
-import { createCommentStore, type CommentStore, type ViewState } from "@/lib/comment-view";
+import { createCommentStore, NARROW, type CommentStore, type ViewState } from "@/lib/comment-view";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { when } from "@/lib/when";
 
@@ -141,7 +142,6 @@ function Writer({ comment, session }: { comment: CommentData; session: SessionDa
 
 const CHANGED_WORDS = "This part is in the same place as when the comment was written, but its text is not what the comment was written on. The recorded text below is.";
 
-const NARROW = "(max-width: 767px)";
 const subscribeNarrow = (listener: () => void) => {
   const query = matchMedia(NARROW);
   query.addEventListener("change", listener);
@@ -202,20 +202,24 @@ function StillCopy({ store, src }: { store: CommentStore; src: string }) {
   );
 }
 
-function Thread({ thread, view, store, session, live, canResolve, send, showOnPage }: { thread: ThreadData; view: ViewState; store: CommentStore; session: SessionData; live: boolean; canResolve: boolean; send: (fields: Record<string, string>) => void; showOnPage: (number: number) => void }) {
+/**
+ * One thread with its actions: the same component in the comments list and in the popover beside a bubble (`inPopover`), so the rules are one.
+ * A reply is written where the thread is shown: in the popover while it holds this thread, in the list otherwise.
+ */
+function Thread({ thread, view, store, session, live, canResolve, send, showOnPage, inPopover = false }: { thread: ThreadData; view: ViewState; store: CommentStore; session: SessionData; live: boolean; canResolve: boolean; send: (fields: Record<string, string>) => void; showOnPage: (number: number) => void; inPopover?: boolean }) {
   const snapshot = typeof thread.anchor?.snapshot === "string" ? thread.anchor.snapshot : "The whole page";
-  const replying = view.replyTo === thread.threadId;
+  const replying = view.replyTo === thread.threadId && (inPopover || view.popover?.number !== thread.number);
   const writing = view.mode !== "idle" || view.replyTo !== null;
   return (
     <li
-      id={`thread-${thread.number}`}
-      data-thread={thread.number}
-      aria-current={view.current === thread.number ? "true" : undefined}
+      id={inPopover ? undefined : `thread-${thread.number}`}
+      {...(inPopover ? { "data-popover-thread": thread.number } : { "data-thread": thread.number })}
+      aria-current={!inPopover && view.current === thread.number ? "true" : undefined}
       // A thread chosen by its bubble is brought into view once it is drawn (the phone's tab may have been hidden a moment ago).
       ref={(node) => {
-        if (node !== null && store.takeScroll(thread.number)) node.scrollIntoView({ block: "nearest" });
+        if (!inPopover && node !== null && store.takeScroll(thread.number)) node.scrollIntoView({ block: "nearest" });
       }}
-      className={cn("space-y-2 rounded-md border bg-card p-3 text-card-foreground", thread.resolved && "opacity-75", view.current === thread.number && "ring-2 ring-ring")}
+      className={cn("space-y-2 text-card-foreground", !inPopover && "rounded-md border bg-card p-3", thread.resolved && "opacity-75", !inPopover && view.current === thread.number && "ring-2 ring-ring")}
     >
       <div className="flex flex-wrap items-center gap-1.5">
         <Badge variant="outline">#{thread.number}</Badge>
@@ -264,9 +268,10 @@ function Thread({ thread, view, store, session, live, canResolve, send, showOnPa
           </div>
         </div>
       )}
+      {inPopover && view.error?.kind === "resolve" && <Refusal message={view.error.message} />}
       {live && !replying && (
         <div className="flex flex-wrap gap-2">
-          {view.placed.has(thread.number) && (
+          {!inPopover && view.placed.has(thread.number) && (
             <Button type="button" variant="outline" size="sm" className="max-md:h-10" disabled={writing} onClick={() => showOnPage(thread.number)}>
               Show on page
             </Button>
@@ -343,6 +348,8 @@ export function Component() {
   const fetcher = useFetcher<Outcome>();
   const writer = useFetcher<Outcome>();
   const [switching, setSwitching] = useState<PageData | null>(null);
+  // The box of the page area: the popover keeps inside it.
+  const [pageArea, setPageArea] = useState<HTMLDivElement | null>(null);
   // The copied-request notice the person closed: it stays closed until another request is copied (a new object).
   const [closedNotice, setClosedNotice] = useState<object | null>(null);
   // What Copy link just did (T-0188), said in a notice under the toolbar; set by the click.
@@ -378,6 +385,8 @@ export function Component() {
     if (narrow) store.setTab("page");
   };
   const published = page.state === "published";
+  // The thread of a bubble just pressed, in a popover beside it (a wide screen; a phone has the sheet). The thread is the app's own, by its number.
+  const popped = !narrow && framed && view.popover !== null ? (view.threads.find((thread) => thread.number === view.popover?.number) ?? null) : null;
 
   const comments = (
     <section aria-label="Comments" className="min-w-0" data-comments="">
@@ -585,7 +594,33 @@ export function Component() {
                 </Button>
               </div>
             )}
-            <div className="min-h-0 flex-1">
+            <div ref={setPageArea} className="relative min-h-0 flex-1">
+              {popped !== null && view.popover !== null && (
+                <Popover open onOpenChange={(next) => !next && store.closePopover()}>
+                  <PopoverAnchor
+                    aria-hidden="true"
+                    className="pointer-events-none absolute"
+                    style={view.popover.at === null ? { left: "50%", top: 0, width: 0, height: 0 } : { left: view.popover.at.x, top: view.popover.at.y, width: view.popover.at.w, height: view.popover.at.h }}
+                  />
+                  <PopoverContent
+                    key={popped.threadId}
+                    side="bottom"
+                    collisionBoundary={pageArea ?? undefined}
+                    collisionPadding={8}
+                    aria-label={`Comment ${popped.number}`}
+                    data-popover=""
+                    // A reply being written is not lost to a stray press: the frame is a still copy while it is written.
+                    onInteractOutside={(event) => view.replyTo !== null && event.preventDefault()}
+                  >
+                    <Button type="button" variant="ghost" size="icon" className="absolute top-1 right-1 size-7 max-md:size-10" aria-label="Close comment" onClick={() => store.closePopover()}>
+                      <XIcon />
+                    </Button>
+                    <ul className="pr-6">
+                      <Thread thread={popped} view={view} store={store} session={session} live={framed} canResolve={role !== "view"} send={send} showOnPage={showOnPage} inPopover />
+                    </ul>
+                  </PopoverContent>
+                </Popover>
+              )}
               {writing ? (
                 // While a note is written the page is a still copy (T-0185): the same document under a policy with no script, so it cannot take the keyboard.
                 // No ref and no load handler (nothing talks to it), not focusable, and clicks cannot land in it.

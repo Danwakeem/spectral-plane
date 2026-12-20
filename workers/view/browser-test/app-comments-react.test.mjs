@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { META } from "../test/workers.mjs";
-import { openComments, openMenu, pressMenu, setSwitch } from "./page-view.mjs";
+import { closeComments, openComments, openMenu, pressMenu, setSwitch } from "./page-view.mjs";
 import { FOUNDER_KEY, startStack } from "./stack.mjs";
 
 const SHOTS = process.env.T0119_SHOTS;
@@ -178,15 +178,25 @@ describe("the commenting view", () => {
   it("works both ways between a bubble and its thread, and Show resolved, Show bubbles and Reload work; a browser reload shows the view again", async () => {
     const frame = frameOf();
     await poll(() => bubbleNumbers(frame), [1, 2]);
-    // A bubble chosen opens the comments, with its thread the current one in the list.
+    // T-0187: a bubble pressed shows its thread in a popover beside it; the comments stay closed.
     await count(page.locator("li[data-thread]"), 0);
     await bubbles(frame).filter({ hasText: "2" }).click();
-    await expect.poll(() => page.locator('li[data-thread][aria-current="true"]').getAttribute("data-thread")).toBe("2");
+    await see(page.locator('[data-popover-thread="2"]'));
+    await count(page.locator("li[data-thread]"), 0);
     await bubbles(frame).filter({ hasText: "1" }).click();
-    await expect.poll(() => page.locator('li[data-thread][aria-current="true"]').getAttribute("data-thread")).toBe("1");
+    await see(page.locator('[data-popover-thread="1"]'));
+    await count(page.locator('[data-popover-thread="2"]'), 0);
+    // With the list open, a bubble leaves it open, and the popover shows too; the thread is the current one in the list.
+    await openComments(page);
+    await count(page.locator("li[data-thread]"), 3);
+    await bubbles(frame).filter({ hasText: "2" }).click();
+    await see(page.locator('[data-popover-thread="2"]'));
+    await expect.poll(() => page.locator('li[data-thread][aria-current="true"]').getAttribute("data-thread")).toBe("2");
+    await count(page.locator("li[data-thread]"), 3);
     // Show on page: the part is lit up in the frame, and the bubble is the current one.
     await page.locator('li[data-thread="2"]').getByRole("button", { name: "Show on page" }).click();
     await see(frame.locator(".flash"));
+    await count(page.locator("[data-popover-thread]"), 0);
     await expect.poll(() => page.locator('li[data-thread][aria-current="true"]').getAttribute("data-thread")).toBe("2");
     await poll(() => frame.locator("button[data-n].current").evaluateAll((all) => all.map((b) => Number(b.dataset.n))), [2]);
     // A whole-page comment has no part to show; the resolved one has none until Show resolved.
@@ -218,6 +228,75 @@ describe("the commenting view", () => {
     expect(await shellViolations()).toEqual([]);
   });
 
+  it("shows a bubble's thread in a popover beside it that closes on Escape, an outside press and its button; a message the frame forges moves nothing outside the frame (T-0187)", async () => {
+    const frame = frameOf();
+    await closeComments(page);
+    await poll(() => bubbleNumbers(frame), [1, 2]);
+    const pop = page.locator("[data-popover]");
+    const toggle = page.getByRole("button", { name: /^Comments \(\d+\)$/ });
+    const area = () => page.locator('iframe[title="Your page"]').boundingBox();
+    const press = (n) => bubbles(frame).filter({ hasText: String(n) }).click();
+    // Beside the bubble, inside the page area, the focus in it, and the comments left closed.
+    await press(1);
+    await see(pop.locator('[data-popover-thread="1"]'));
+    const [near, box, within] = [await bubbles(frame).filter({ hasText: "1" }).boundingBox(), await pop.boundingBox(), await area()];
+    const gap = Math.max(box.x - (near.x + near.width), near.x - (box.x + box.width), box.y - (near.y + near.height), near.y - (box.y + box.height));
+    expect(gap).toBeLessThan(40);
+    expect(box.x).toBeGreaterThanOrEqual(within.x - 1);
+    expect(box.x + box.width).toBeLessThanOrEqual(within.x + within.width + 1);
+    expect(box.y).toBeGreaterThanOrEqual(within.y - 1);
+    expect(box.y + box.height).toBeLessThanOrEqual(within.y + within.height + 1);
+    expect(await pop.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    await expect.poll(() => toggle.getAttribute("aria-expanded")).toBe("false");
+    await count(page.locator("li[data-thread]"), 0);
+    // Another bubble: that thread instead.
+    await press(2);
+    await see(pop.locator('[data-popover-thread="2"]'));
+    await count(pop.locator('[data-popover-thread="1"]'), 0);
+    // Escape, a press on the page, and the close button.
+    await page.keyboard.press("Escape");
+    await count(pop, 0);
+    await press(1);
+    await see(pop);
+    await frame.locator("h1").click();
+    await count(pop, 0);
+    await press(1);
+    await see(pop);
+    await pop.getByRole("button", { name: "Close comment" }).click();
+    await count(pop, 0);
+    // With the comments open they stay open, and the popover shows too.
+    await openComments(page);
+    await press(2);
+    await see(pop.locator('[data-popover-thread="2"]'));
+    await expect.poll(() => toggle.getAttribute("aria-expanded")).toBe("true");
+    await page.keyboard.press("Escape");
+    await count(pop, 0);
+    await closeComments(page);
+    // Forged: a press from this window, not the frame's; a thread nobody drew; a place nobody asked for; and a box of huge and negative numbers from the frame itself.
+    const settle = () => page.evaluate(() => new Promise((done) => setTimeout(done, 300)));
+    await page.evaluate(() => postMessage({ speckBubble: 1, at: { x: 5, y: 5, w: 1, h: 1 } }, "*"));
+    await frame.locator("html").evaluate(() => {
+      parent.postMessage({ speckBubble: 9999, at: { x: 5, y: 5, w: 1, h: 1 } }, "*");
+      parent.postMessage({ speckAt: { n: 1, at: { x: 5, y: 5, w: 1, h: 1 } } }, "*");
+      parent.postMessage({ speckAway: 1 }, "*");
+    });
+    await settle();
+    await count(pop, 0);
+    await frame.locator("html").evaluate(() => parent.postMessage({ speckBubble: 1, at: { x: 1e12, y: -1e9, w: 1e12, h: Infinity } }, "*"));
+    await see(pop);
+    const [huge, inside] = [await pop.boundingBox(), await area()];
+    expect(huge.x).toBeGreaterThanOrEqual(inside.x - 1);
+    expect(huge.x + huge.width).toBeLessThanOrEqual(inside.x + inside.width + 1);
+    expect(huge.y).toBeGreaterThanOrEqual(inside.y - 1);
+    expect(huge.y + huge.height).toBeLessThanOrEqual(inside.y + inside.height + 1);
+    await frame.locator("html").evaluate(() => parent.postMessage({ speckBubble: 2, at: { x: "1", y: NaN, w: -4, h: null } }, "*"));
+    await see(pop.locator('[data-popover-thread="2"]'));
+    expect(await page.evaluate(() => window.pwned)).toBeUndefined();
+    expect(await shellViolations()).toEqual([]);
+    await page.keyboard.press("Escape");
+    await count(pop, 0);
+  });
+
   it("follows a revised page with Reload, and finds a comment again, or says it is not on this version", async () => {
     await revise(key, plan.artifactId, 1, MARKUP, PLAN().replace('<section id="risks">', '<section id="risks-moved">').replace('<h1>Quarterly plan</h1>', "<h1>Quarterly plan, revised</h1>"));
     // The frame showing version 1 is not touched; Reload reads the page again, and the view is on version 2.
@@ -228,6 +307,7 @@ describe("the commenting view", () => {
     await see(page.getByText("version 2", { exact: false }).first());
     // The thread on the part that kept its id is found; the one on a renamed id is not on this version.
     await poll(() => bubbleNumbers(frameOf()), [1, 2]);
+    await openComments(page);
     await setSwitch(page, "Show resolved", true);
     await see(page.locator('li[data-thread="3"] [data-lost]'));
     await count(page.locator('li[data-thread="1"] [data-lost]'), 0);
