@@ -1,7 +1,7 @@
 ---
 id: T-0188
 title: Every page opens in the app's page view; Copy link on the page view and in a page's menu
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
