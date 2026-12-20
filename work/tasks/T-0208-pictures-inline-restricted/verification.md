@@ -2,9 +2,72 @@
 task: T-0208
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: 0d5c3c13e057d5c3ed2be37087a75b2c8563dfba
+reviewed_head: fe23dfd5b97607d47eedd54dd6eed6d08c4833f9
 verdict: pass
 ---
+
+## Round 2 (head `fe23dfd`, diff reviewed: `0d5c3c1..fe23dfd`)
+The fixes for S1, S2, S3 and S5 work as described. Every round-1 boundary result still holds. No blocking finding.
+
+### What I ran
+- `npm run check`, `npm run lint:react` and `npm run build:app`: all pass.
+- `npx vitest run --project workers`: 59 files, 1541 tests, all pass.
+- Browser files, one at a time, all pass: `page-view-react` 2/2, `chat-preview` 42/42, `restricted-pages` 7/7, `images` 7/7.
+- I re-ran my round-1 probes, with additions, from `/tmp/spectral-plane/T-0208-review/`. I copied them into `workers/api/test/` for the run and removed them afterwards; none is committed.
+
+### Results
+**(a) Budget (S1): fixed.** The frame response for one 500,000-byte picture named n times:
+
+| n | html bytes | frame response | inlined |
+| --- | --- | --- | --- |
+| 10 | 560 | 38.0 KB | none |
+| 40 | 1,790 | 39.8 KB | none |
+| 150 | 6,300 | 46.3 KB | none |
+| 400 | 16,550 | 61.0 KB | none |
+
+In round 1 the same pages gave 6.7 MB, 26.7 MB, 100 MB and 267 MB. The frame shell alone is about 37 KB.
+- **Several pictures, each named several times.** Eight distinct 300,000-byte pictures, each named 3 times: the first two are inlined (6 data addresses, 1.8 MB charged) and the third stops the rest. The response is 2.44 MB, within stored html plus about 2.7 MB.
+- **A row that understates its size.** I set `bytes = 10` on a 500,000-byte picture. After reading, the real `byteLength × places` is checked again before anything is used:
+
+  | Named | Result |
+  | --- | --- |
+  | 400 times | not inlined, 61 KB sent |
+  | 5 times | not inlined |
+  | 3 times | inlined, 1.5 MB, 2.04 MB sent |
+
+  So the bound holds on what is actually sent. Such a row reads one object (at most its real size) and then throws it away. Rows are written only by `addImage`, with the real `byteLength`, so this cannot arise without editing D1 directly.
+
+**(b) `pageImageSize`: pass.**
+- It is `SELECT content_type, bytes FROM images WHERE id_hash = ?1 AND artifact_id = ?2`, scoped to the page like `readPageImage`.
+- It is internal to `inlinePictures` and exposed by no route. A caller sees only whether its own page's ids are inlined, so it learns nothing about other pages' ids.
+- The lookup cap holds. A page naming one real id 51 times plus 150 fake ids causes 100 size lookups and 1 read, and all 51 places are replaced. New ids are added only while fewer than 100 are known.
+
+**(c) S2 and S3: pass.**
+- `/i/<id>?v=2` and `/i/<id>.png` keep their address, which is `main`'s behaviour (the viewer ignores the query), so the picture loads from `/i/` again. I did not repeat the Chromium check: the `data:` form that failed there is no longer produced.
+- A row typed `image/svg+xml` is left alone, by the worker's test and by my reading of `INLINE_TYPES`, which is checked on both the row and what was read.
+- All other forms are unchanged from round 1: the same 21-case probe gives the same output except `query` and `png`.
+
+**(d) Boundaries: pass, unchanged from round 1.**
+- A grantee gets inlined pictures over HTTP, MCP and the app preview. `show_page` still has no `data:`.
+- With the owner suspended, the grantee's answer is identical to the unknown-id answer, and the founder's preview and the frame are both 404 with no `data:`.
+- With the link revoked (archived or taken down), the app preview and the frame are both 404 with no `data:`.
+- A stranger and a removed grantee get the unknown-page answer (worker's tests, which pass).
+- A public page's html is equal to the stored text (worker's test). The public branch is untouched by this round's diff.
+- With the link pinned to v2, `?v=2` is inlined and `?v=3` is 404.
+- Still no change in `workers/view`, `/i/`, policies, migrations or bindings.
+
+**S5: fixed.** The README now says each picture is read twice per app view, plus one D1 size read per distinct id.
+
+### Findings
+- **Blocking:** none.
+- **Non-blocking:**
+  - S4 and S6 from round 1 stand as notes.
+  - If a picture's real size disagrees with its row and does not fit, `inlinePictures` continues to the next picture instead of stopping. That differs from "the first that does not fit stops the rest", but it is harmless, and such a row cannot occur in normal use.
+
+### Not verified
+- CPU time in production workerd, and chat hosts' size limits (as in round 1). With S1 fixed, output is now at most about 2.7 MB of pictures over the stored html.
+
+## Round 1 (head `0d5c3c1`)
 
 ## Summary
 The change does what the contract asks, and the boundaries hold. `previewArtifact` inlines a restricted page's pictures only after the reader checks it already made (`shown`, then `roleOf`/`mayReach`). It looks pictures up only through `readPageImage(artifactId, hash(id))`, so it reads only this page's `images` rows. The address is built only from the row's content type and base64 text. Public pages take the unchanged `stored` branch. `workers/view`, `/i/`, the policies, migrations and bindings are untouched. No Browser Run or Images call is added.
