@@ -2,7 +2,7 @@
 task: T-0184
 reviewer: reviewer
 model: claude-opus-5-5
-reviewed_head: 77a82c1028251e583e894e92953a5b80a72c95bf
+reviewed_head: 7818bae3c49ea31d8259633fc5a3a5bccee89362
 verdict: pass-with-notes
 ---
 
@@ -49,3 +49,6 @@ None.
 - S3. Closing unmounts `SharingDialog` (`sharingPage !== undefined && …`), so the close animation does not play, unlike the page view, which keeps the dialog mounted with `access` null. This is cosmetic only.
 - S4. In `pages.tsx` the action reads `const intent = form.get("intent")`, but the later branches still call `form.get("intent")` again. A small tidy-up.
 - S5. `visitors-react` timed out once under a loaded full run (`expect.poll` at line 152). It may be worth watching for flakiness.
+
+## Note from the executive (2026-12-20)
+The review was of commit 77a82c1028251e583e894e92953a5b80a72c95bf. Main moved while it ran (#237, record only, and #238, T-0186: the toolbar's version badge and one Arcade CSS rule), so the two reviewed commits were replayed onto main as 7818bae3c49ea31d8259633fc5a3a5bccee89362. `git diff 77a82c1 7818bae3c49ea31d8259633fc5a3a5bccee89362` shows only those two changes from main: T-0182's and T-0186's record files, one line of `app.css` and the version badge in `page-comments.tsx`. On the replayed tree I ran `npm run lint:react`, `npm run check`, `npm run build:app`, then the browser files `page-invites-react`, `page-view-react` and `visitors-react`: 3 files, 6 tests passed. `reviewed_head` now names the replayed commit.

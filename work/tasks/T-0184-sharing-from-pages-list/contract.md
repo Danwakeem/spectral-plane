@@ -1,7 +1,7 @@
 ---
 id: T-0184
 title: Sharing… in a page's menu opens the Sharing dialog on the pages list, not on the page
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
