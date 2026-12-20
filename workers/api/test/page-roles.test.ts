@@ -142,8 +142,8 @@ function calls(owner: Person, id: string, threadId: string) {
   return { sendHttp, sendMcp };
 }
 
-/** The roles' columns of R-0020 §5.4 for the calls above: true where the role may do it. "read-old" is refused to a viewer as a version that does not exist. */
-const VIEW: Record<string, boolean> = { get: true, "read-shown": true, "read-old": false, preview: true, "list-comments": true, "read-state": true, "add-comment": true, resolve: false, "set-state": false, revise: false, image: false, "take-down": false, "put-back": false };
+/** The roles' columns of R-0020 §5.4 for the calls above: true where the role may do it.  */
+const VIEW: Record<string, boolean> = { get: true, "read-shown": true, "read-old": true, preview: true, "list-comments": true, "read-state": true, "add-comment": true, resolve: false, "set-state": false, revise: false, image: false, "take-down": false, "put-back": false };
 const EDIT: Record<string, boolean> = { ...VIEW, "read-old": true, resolve: true, "set-state": true, revise: true, image: true };
 
 /** A page with two versions, a comment thread, a slot and a picture, all by its owner; and the second account, the stranger, and the unknown-page answer. */
@@ -180,8 +180,7 @@ describe("what a second account's key and connection may do with a grant", () =>
             expect(answered.ok, label).toBe(false);
             // The answer a stranger gets for the same call, and for a page that does not exist: the same words.
             const stranger = await strangerAsks(op);
-            if (op === "read-old") expect(answered.body, label).toEqual({ error: { code: "not_found", message: "no such version" } });
-            else expect(answered.body, label).toEqual(stranger.body);
+            expect(answered.body, label).toEqual(stranger.body);
           }
         }
       }
@@ -199,11 +198,11 @@ describe("what a second account's key and connection may do with a grant", () =>
     expect((await viaMcp({ key: t.stranger.key, at: "key" }, "get_artifact", { artifactId: t.id })).body).toEqual(http.body);
   });
 
-  it("gives a viewer title, version, live and role, and no list of versions; an editor the whole record; the owner theirs with role manage", async () => {
+  it("gives a viewer title, version, live and role, and the list of versions (no take-down); an editor the whole record; the owner theirs with role manage", async () => {
     const t = await setup();
     await grant(t.id, t.second, "view", t.owner);
     const seen = (await viaHttp(t.second.key, "GET", `/v1/artifacts/${t.id}`)).body;
-    expect(seen).toMatchObject({ artifactId: t.id, title: "Plan", version: 2, role: "view", versions: [], takedown: null, link: { revokedAt: null } });
+    expect(seen).toMatchObject({ artifactId: t.id, title: "Plan", version: 2, role: "view", takedown: null, link: { revokedAt: null } });
     expect((await viaMcp({ key: t.second.key, at: "key" }, "get_artifact", { artifactId: t.id })).body).toEqual(seen);
     expect((await viaMcp({ key: t.second.key, at: "key" }, "show_page", { artifactId: t.id })).body).toMatchObject({ artifactId: t.id, title: "Plan", version: 2, live: true });
     await grant(t.id, t.second, "edit", t.owner);
@@ -213,10 +212,10 @@ describe("what a second account's key and connection may do with a grant", () =>
     expect((await viaHttp(t.owner.key, "GET", `/v1/artifacts/${t.id}`)).body.role).toBe("manage");
   });
 
-  it("gives a viewer the shown version only, and no older version", async () => {
+  it("gives a viewer every version that exists (T-0190, FDN-089), and no version that does not", async () => {
     const t = await setup();
     await grant(t.id, t.second, "view", t.owner);
-    expect((await t.sendHttp(t.second.key, "read-old")).body.error.message).toBe("no such version");
+    expect((await t.sendHttp(t.second.key, "read-old")).ok).toBe(true);
     expect((await viaHttp(t.second.key, "GET", `/v1/artifacts/${t.id}/versions/2`)).ok).toBe(true);
     expect((await viaHttp(t.second.key, "GET", `/v1/artifacts/${t.id}/versions/9`)).body).toEqual({ error: { code: "not_found", message: "no such version" } });
   });
@@ -328,6 +327,95 @@ describe("a grant gives nothing once its reason is gone", () => {
     expect((await worker.fetch(new Request(`${APP}/_api/pages/${t.id}`, { headers: { Cookie: `__Host-session=${t.second.token}` } }) as never, env)).status).toBe(404);
     await env.DB.prepare("UPDATE accounts SET suspended_at = NULL WHERE id = ?").bind(t.owner.accountId).run();
     expect((await t.sendHttp(t.second.key, "get")).ok).toBe(true);
+  });
+
+  it("lets a viewer of a shown page read version 1 at version 3 and list the versions, over HTTP and MCP, as an editor's list is labelled (T-0190)", async () => {
+    const t = await setup();
+    expect((await viaHttp(t.owner.key, "POST", `/v1/artifacts/${t.id}/versions`, { baseVersion: 2, html: HTML("third") })).ok).toBe(true);
+    await grant(t.id, t.second, "view", t.owner);
+    const mcp = { key: t.second.key, at: "key" } as const;
+    const http = await viaHttp(t.second.key, "GET", `/v1/artifacts/${t.id}/versions/1`);
+    expect(http.ok).toBe(true);
+    expect(http.body.html).toContain("first");
+    const over = await viaMcp(mcp, "read_artifact", { artifactId: t.id, version: 1 });
+    expect(over.ok).toBe(true);
+    expect(over.body).toEqual(http.body);
+    for (const got of [(await viaHttp(t.second.key, "GET", `/v1/artifacts/${t.id}`)).body, (await viaMcp(mcp, "get_artifact", { artifactId: t.id })).body]) {
+      expect(got.role).toBe("view");
+      expect(got.takedown).toBeNull();
+      expect(got.versions.map((v: any) => v.version)).toEqual([3, 2, 1]);
+    }
+    // The list is the editor's list, labelled the same way: no account id (the owner's or anyone's) anywhere in what a viewer reads.
+    const asViewer = (await viaHttp(t.second.key, "GET", `/v1/artifacts/${t.id}`)).body;
+    await grant(t.id, t.second, "edit", t.owner);
+    const asEditor = (await viaHttp(t.second.key, "GET", `/v1/artifacts/${t.id}`)).body;
+    expect(asViewer.versions).toEqual(asEditor.versions);
+    expect(asViewer.createdBy).toBe(asEditor.createdBy);
+    expect(JSON.stringify(asViewer)).not.toContain(t.owner.accountId);
+    expect(JSON.stringify(asViewer)).not.toContain(t.second.accountId);
+  });
+
+  it("answers a stranger and a person whose grant was removed with the unknown-page answer for every version, old or current (T-0190)", async () => {
+    const t = await setup();
+    await grant(t.id, t.second, "view", t.owner);
+    expect((await viaHttp(t.second.key, "GET", `/v1/artifacts/${t.id}/versions/1`)).ok).toBe(true);
+    await ungrant(t.id, t.second);
+    const none = "0194f1a2-0000-7000-8000-000000000000";
+    for (const version of [1, 2, 9]) {
+      const unknown = await viaHttp(t.stranger.key, "GET", `/v1/artifacts/${none}/versions/${version}`);
+      expect(unknown.body).toEqual({ error: { code: "not_found", message: "no such artifact" } });
+      for (const who of [t.stranger, t.second]) {
+        expect(await viaHttp(who.key, "GET", `/v1/artifacts/${t.id}/versions/${version}`), `${who.name} ${version}`).toEqual(unknown);
+        const over = await viaMcp({ key: who.key, at: "key" }, "read_artifact", { artifactId: t.id, version });
+        expect(over.body, `${who.name} ${version} mcp`).toEqual(unknown.body);
+      }
+    }
+  });
+
+  it("gives a viewer no version and no list while the page is archived, taken down by the founder, or its owner is suspended, and again when put back (T-0190)", async () => {
+    const t = await setup();
+    await grant(t.id, t.second, "view", t.owner);
+    const reads = async () => {
+      const out = [];
+      for (const version of [1, 2]) out.push(await viaHttp(t.second.key, "GET", `/v1/artifacts/${t.id}/versions/${version}`), (await viaMcp({ key: t.second.key, at: "key" }, "read_artifact", { artifactId: t.id, version })));
+      out.push(await viaHttp(t.second.key, "GET", `/v1/artifacts/${t.id}`));
+      return out;
+    };
+    const unknownFor = async () => (await Promise.all([1, 2].flatMap((v) => [viaHttp(t.stranger.key, "GET", `/v1/artifacts/${t.id}/versions/${v}`), viaMcp({ key: t.stranger.key, at: "key" }, "read_artifact", { artifactId: t.id, version: v })]))).concat(await viaHttp(t.stranger.key, "GET", `/v1/artifacts/${t.id}`));
+    const expected = await unknownFor();
+    // Archived by the owner.
+    const down = await viaHttp(t.owner.key, "POST", `/v1/artifacts/${t.id}/take-down`, {});
+    expect(down.ok).toBe(true);
+    expect(await reads()).toEqual(expected);
+    expect((await reads()).every((r) => !r.ok)).toBe(true);
+    expect((await viaHttp(t.owner.key, "POST", `/v1/artifacts/${t.id}/put-back`, { takedownId: down.body.takedownId })).ok).toBe(true);
+    expect((await viaHttp(t.second.key, "GET", `/v1/artifacts/${t.id}/versions/1`)).ok).toBe(true);
+    // Taken down by the founder.
+    const founderDown = await viaHttp(FOUNDER, "POST", `/v1/artifacts/${t.id}/take-down`, {});
+    expect(founderDown.ok).toBe(true);
+    expect(await reads()).toEqual(expected);
+    expect((await viaHttp(FOUNDER, "POST", `/v1/artifacts/${t.id}/put-back`, { takedownId: founderDown.body.takedownId })).ok).toBe(true);
+    // Owner suspended.
+    await env.DB.prepare("UPDATE accounts SET suspended_at = ? WHERE id = ?").bind(new Date().toISOString(), t.owner.accountId).run();
+    expect(await reads()).toEqual(expected);
+    await env.DB.prepare("UPDATE accounts SET suspended_at = NULL WHERE id = ?").bind(t.owner.accountId).run();
+    expect((await viaHttp(t.second.key, "GET", `/v1/artifacts/${t.id}/versions/1`)).ok).toBe(true);
+  });
+
+  it("keeps an erased version 'no such version' for a viewer and an editor, and a viewer still cannot write or read the take-down record (T-0190)", async () => {
+    const t = await setup();
+    await grant(t.id, t.second, "view", t.owner);
+    const row = await env.DB.prepare("SELECT r2_key AS k FROM versions WHERE artifact_id = ? AND version = 1").bind(t.id).first<{ k: string }>();
+    await env.ARTIFACTS.delete(row!.k);
+    const gone = { error: { code: "not_found", message: "no such version" } };
+    expect((await viaHttp(t.second.key, "GET", `/v1/artifacts/${t.id}/versions/1`)).body).toEqual(gone);
+    expect((await viaMcp({ key: t.second.key, at: "key" }, "read_artifact", { artifactId: t.id, version: 1 })).body).toEqual(gone);
+    expect((await viaHttp(t.owner.key, "GET", `/v1/artifacts/${t.id}/versions/1`)).body).toEqual(gone);
+    for (const op of ["revise", "take-down", "put-back", "set-state", "image", "resolve"]) {
+      expect((await t.sendHttp(t.second.key, op)).ok, op).toBe(false);
+      expect((await t.sendMcp({ key: t.second.key, at: "key" }, op)).ok, `${op} mcp`).toBe(false);
+    }
+    expect((await viaHttp(t.owner.key, "GET", `/v1/artifacts/${t.id}`)).body).toMatchObject({ version: 2, link: { revokedAt: null } });
   });
 
   it("gives a grant to a house page or a page `e2e` made nothing", async () => {
