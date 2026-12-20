@@ -1,7 +1,7 @@
 ---
 id: T-0185
 title: The page stays visible while a comment is written, as a still copy that runs no script
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

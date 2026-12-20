@@ -2,7 +2,7 @@
 task: T-0185
 reviewer: reviewer
 model: claude-opus-5-5
-reviewed_head: 4c8ba0b6af10b2cfd7bd5bf7199b93c21228f73d
+reviewed_head: e8767917bab6cd163a63fa20b583fa9e49ac1215
 verdict: pass-with-notes
 ---
 
@@ -191,3 +191,7 @@ None.
 - **S3.** In the worker's browser test, the nested-frame and `<object>` probes write to `parent.document`. That access would throw across opaque origins even if their script ran, so those two checks cannot fail. `top.postMessage` with a listener in the app is a probe that can fail (that is what I used). They are blocked by `frame-src 'none'` and `object-src 'none'` anyway.
 - **S4.** The `<meta>` refresh in the worker's test sits inside `<noscript>`. A bare refresh, outside it, is the stronger case. I checked it by hand (above); the test could carry it too, with a delay long enough not to disturb the live frame.
 - **S5 (environment).** `workers/view/test/sdk.test.mjs` fails in a worktree whose `node_modules` lacks `@ui-sdk/web`. This is worth noting for the worktree set-up.
+
+## Note from the executive
+
+Main moved while this was in review (#242 T-0188 and #243 T-0191 merged). The gate refuses a merge of main into the branch, so the task's commits were replayed onto main without conflict. The reviewed commit `4c8ba0b6af10b2cfd7bd5bf7199b93c21228f73d` is now `e8767917bab6cd163a63fa20b583fa9e49ac1215`; the difference between the two trees is only what #242's squash and #243 brought to main. Re-run on the replayed tree: `npm run check`, `npm run lint:react`, and after `npm run build:app` the `app-comment-write-react` browser file, 13 of 13 passed. `visitors-react` failed in the same run; it fails the same way on plain `origin/main` in this container under load (load average 17) and passed in CI on #242 and #243; T-0192 is fixing that test. It is not from this task.
