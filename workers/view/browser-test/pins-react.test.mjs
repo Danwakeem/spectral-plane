@@ -361,6 +361,9 @@ describe("pinned pages", () => {
     await see(tile("Alpha", p));
     await see(tile("Beta", p));
     await count(p.locator("[data-pin-tile]"), 2);
+    // T-0202: with no hover, a pinned card says "Pinned" in words and an unpinned one does not.
+    await see(phoneCard("Alpha").getByText("Pinned", { exact: true }));
+    await count(phoneCard("Gamma").getByText("Pinned", { exact: true }), 0);
     expect(await p.evaluate(() => [innerWidth, document.documentElement.scrollWidth])).toEqual([390, 390]);
     // Measured once the tiles have their layout: poll until no button of the strip is under 40 px.
     await expect

@@ -115,6 +115,13 @@ export function PageCard({
             <span>v{page.version}</span>
             <span aria-hidden="true">·</span>
             <time dateTime={page.updatedAt} title={page.updatedAt}>Published {when(page.updatedAt)}</time>
+            {page.pinnedAt !== null && (
+              // T-0202: with no hover the pin button is always there, pinned or not, so the card says "Pinned" in words too; where there is a hover the pressed pin button already does.
+              <Badge variant="outline" data-pinned-mark className="hidden border-primary/50 text-primary [@media(hover:none)]:inline-flex">
+                <PinIcon className="fill-primary/30" aria-hidden="true" />
+                Pinned
+              </Badge>
+            )}
             <VisibilityBadge page={page} />
             {page.state === "archived" && <Badge variant="secondary">Archived</Badge>}
             {page.state === "removed" && <Badge variant="outline" className="border-destructive text-destructive">Removed by Spectral Plane</Badge>}
