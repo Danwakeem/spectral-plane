@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { KEY, META, startWorkers } from "../test/workers.mjs";
-import { freePort } from "./stack.mjs";
+import { listenOnFreePort, onFreePort } from "./stack.mjs";
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const LOOK = '<link rel="stylesheet" href="/_sdk/@speck/look@0.2.0/look.css">';
@@ -39,30 +39,26 @@ function hostPolicy(csp = {}) {
     "object-src 'none'",
   ].join("; ");
 }
-const serve = (port, host, handler) =>
-  new Promise((resolve) => {
-    const server = createServer(handler);
-    server.listen(port, host, () => resolve(server));
-  });
+const serve = (host, handler) => listenOnFreePort(createServer(handler), host);
 
 beforeAll(async () => {
-  const viewPort = await freePort();
-  viewOrigin = `http://127.0.0.1:${viewPort}`;
-  on = await startWorkers({
-    viewPort,
-    artifactOrigin: viewOrigin,
-    viewBase: viewOrigin,
+  on = await onFreePort((viewPort) => {
+    viewOrigin = `http://127.0.0.1:${viewPort}`;
+    return startWorkers({
+      viewPort,
+      artifactOrigin: viewOrigin,
+      viewBase: viewOrigin,
+    });
   });
   hostJs = (
     await build({ entryPoints: [here("chat-preview-host/host.js")], bundle: true, write: false, format: "esm", logLevel: "silent" })
   ).outputFiles[0].text;
-  [hostPort, sandboxPort] = [await freePort(), await freePort()];
   servers.push(
-    await serve(hostPort, "localhost", (request, response) => {
+    await serve("localhost", (request, response) => {
       if (request.url === "/host.js") return response.writeHead(200, { "content-type": "text/javascript" }).end(hostJs);
       response.writeHead(200, { "content-type": "text/html" }).end('<!DOCTYPE html><body><script type="module" src="/host.js"></script></body>');
     }),
-    await serve(sandboxPort, "127.0.0.1", (request, response) => {
+    await serve("127.0.0.1", (request, response) => {
       const url = new URL(request.url, "http://127.0.0.1");
       if (url.pathname === "/sandbox.js") {
         return response.writeHead(200, { "content-type": "text/javascript" }).end(readFileSync(here("chat-preview-host/sandbox.js")));
@@ -72,6 +68,7 @@ beforeAll(async () => {
         .end('<!DOCTYPE html><body style="margin:0"><script src="/sandbox.js"></script></body>');
     }),
   );
+  [hostPort, sandboxPort] = servers.map((server) => server.address().port);
   browser = await chromium.launch();
 }, 120_000);
 afterAll(async () => {

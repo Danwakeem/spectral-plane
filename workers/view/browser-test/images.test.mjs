@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { KEY, META, startWorkers } from "../test/workers.mjs";
-import { freePort } from "./stack.mjs";
+import { onFreePort } from "./stack.mjs";
 
 // A real 1×1 PNG, so that "it did not load" cannot mean "it is not a picture".
 const PIXEL = Buffer.from(
@@ -14,15 +14,13 @@ const PIXEL = Buffer.from(
   "base64",
 );
 
-let workers, browser, control, polyglot, picture, pictureOwner, sink;
+let view, workers, browser, control, polyglot, picture, pictureOwner, sink;
 const hits = [];
 
 beforeAll(async () => {
-  const port = await freePort();
-  const view = `http://127.0.0.1:${port}`;
-  workers = await startWorkers({
-    viewPort: port,
-    artifactOrigin: view,
+  workers = await onFreePort((port) => {
+    view = `http://127.0.0.1:${port}`;
+    return startWorkers({ viewPort: port, artifactOrigin: view });
   });
   // The control: the same bytes as a page of their own, without the viewer's headers.
   const served = new Map();

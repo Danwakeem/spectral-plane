@@ -3,7 +3,7 @@
 import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { KEY, META, startWorkers } from "../test/workers.mjs";
-import { freePort } from "./stack.mjs";
+import { onFreePort } from "./stack.mjs";
 
 const PIXEL = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWpl6QAAAABJRU5ErkJggg==",
@@ -14,18 +14,19 @@ const asked = [];
 let workers, browser;
 
 beforeAll(async () => {
-  const port = await freePort();
-  workers = await startWorkers({
-    viewPort: port,
-    artifactOrigin: `http://127.0.0.1:${port}`,
-    outbound: async (request) => {
-      if (request.url === FAR) {
-        asked.push(request.url);
-        return new Response(PIXEL, { headers: { "Content-Type": "application/octet-stream" } });
-      }
-      return new Response("no network", { status: 599 });
-    },
-  });
+  workers = await onFreePort((port) =>
+    startWorkers({
+      viewPort: port,
+      artifactOrigin: `http://127.0.0.1:${port}`,
+      outbound: async (request) => {
+        if (request.url === FAR) {
+          asked.push(request.url);
+          return new Response(PIXEL, { headers: { "Content-Type": "application/octet-stream" } });
+        }
+        return new Response("no network", { status: 599 });
+      },
+    }),
+  );
   browser = await chromium.launch();
 }, 60_000);
 afterAll(async () => {

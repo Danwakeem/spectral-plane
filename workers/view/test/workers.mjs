@@ -166,7 +166,13 @@ export async function startWorkers({
       ],
     }),
   );
-  await instance.ready;
+  try {
+    await instance.ready;
+  } catch (error) {
+    // A start that failed (a taken port) must not leave workerd running: the caller may try again.
+    await instance.dispose().catch(() => {});
+    throw error;
+  }
   const origin = async (name) => (await instance.unsafeGetDirectURL(name)).origin;
   const urls = { api: await origin("spectral-api"), view: await origin("spectral-view") };
 

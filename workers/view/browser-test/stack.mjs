@@ -25,6 +25,34 @@ export async function freePort() {
   return port;
 }
 
+/** A start-up failure that means the port was taken (Node's `listen`, or Miniflare's `ERR_ADDRESS_IN_USE`). */
+export const isPortTaken = (error) =>
+  ["EADDRINUSE", "ERR_ADDRESS_IN_USE"].includes(error?.code) || /address already in use/i.test(String(error?.message));
+
+/**
+ * Starts something that needs a port named beforehand (a viewer's origin goes into its own CSP): `start(port)` is called with a
+ * free port, and when it fails because that port was taken in the gap before it bound, again on a new one, up to three tries (T-0191).
+ * `pickPort`: how a port is chosen (a scratch harness may make the first choice a taken one).
+ */
+export async function onFreePort(start, { pickPort = freePort, tries = 3 } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await start(await pickPort());
+    } catch (error) {
+      if (!isPortTaken(error) || attempt >= tries) throw error;
+    }
+  }
+}
+
+/** A `node:http` server already listening on a port the system gave it: no gap between choosing and binding. */
+export async function listenOnFreePort(server, host = "127.0.0.1") {
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, host, resolve);
+  });
+  return server;
+}
+
 /** Creates the local D1 tables in the directory 'wrangler dev --persist-to' will read. */
 async function migrate(state) {
   const platform = await getPlatformProxy({
