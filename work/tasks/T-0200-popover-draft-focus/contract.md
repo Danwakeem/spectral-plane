@@ -1,7 +1,7 @@
 ---
 id: T-0200
 title: Comment popover: Escape keeps a typed reply, focus returns to the bubble or a control
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
