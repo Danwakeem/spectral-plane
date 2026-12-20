@@ -103,6 +103,19 @@ describe("a page in the app has its saved data", () => {
     expect(stored.value).toBe('"from the page"');
     expect(stored.updated_by).toBe(`user:${accountId}`);
 
+    // A looping page is refused at once past 120 asks in the view (T-0206): 120 answered, then a 429 rate_limited. It is told from the frame's own fetches.
+    await page.goto(`${stack.app}/pages/${artifactId}`);
+    await expect.poll(() => frameOf().locator("#v").textContent()).toBe("from the page");
+    const looped = await frameOf().locator("body").evaluate(async () => {
+      const id = location.pathname.split("/").pop();
+      return Promise.all(Array.from({ length: 121 }, () => fetch("/s/" + id).then(async (r) => ({ status: r.status, body: await r.text() }))));
+    });
+    // The page's own load used one ask of the 120, so of 121 more, 119 are answered and 2 refused.
+    const refused = looped.filter((a) => a.status === 429);
+    expect(looped.filter((a) => a.status === 200).length).toBe(119);
+    expect(refused.length).toBe(2);
+    expect(JSON.parse(refused[0].body).error.code).toBe("rate_limited");
+
     // The public side did not change: the restricted page has no viewer address and its /s/ is unknown.
     const links = await stack.query("SELECT link_id FROM links WHERE artifact_id = ?", artifactId);
     for (const row of links) {

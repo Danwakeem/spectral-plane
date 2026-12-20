@@ -2,6 +2,7 @@
 // address is turned into a message, and the app answers it here with the person's own session. Only these two routes are ever called, always for the
 // page the app is showing: the message names no page, route or method of the app, only what the page asked for, and it is checked before anything is sent.
 import { getSession, stateAnswer } from "@/lib/api";
+import type { StateAskCounter } from "@/lib/state-limit";
 
 /** The most bytes of a write the viewer takes (MAX_STATE_BODY_BYTES) and of one value (MAX_STATE_VALUE_BYTES). */
 const MAX_BODY_BYTES = 4096;
@@ -31,8 +32,9 @@ export function acceptStateAsk(raw: unknown): StateAsk | null {
 
 const failure = (id: number, status: number, code: string, message: string): StateReply => ({ id, status, body: JSON.stringify({ error: { code, message } }) });
 
-/** The answer to one ask for the page `artifactId`, in the status and shape /s/ gives. */
-export async function answerStateAsk(artifactId: string, ask: StateAsk): Promise<StateReply> {
+/** The answer to one ask for the page `artifactId`, in the status and shape /s/ gives. An ask over the page view's limit is refused here, with no request (T-0206). */
+export async function answerStateAsk(artifactId: string, ask: StateAsk, counter: StateAskCounter): Promise<StateReply> {
+  if (!counter.allow(performance.now())) return failure(ask.id, 429, "rate_limited", "this page asked for its data too often; wait a moment and try again");
   if (ask.method !== "POST") {
     const read = await stateAnswer(`/_api/pages/${artifactId}/state`, null);
     return { id: ask.id, status: read.status, body: ask.method === "HEAD" ? null : read.body };

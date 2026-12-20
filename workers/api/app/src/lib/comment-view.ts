@@ -19,6 +19,7 @@
 import { pageCommentsLib, type PageCommentsLib } from "../../../src/page-comments-lib.js";
 import type { PreviewData, ThreadData } from "@/lib/api";
 import { acceptStateAsk, answerStateAsk, type StateReply } from "@/lib/state-bridge";
+import { stateAskCounter } from "@/lib/state-limit";
 
 // The library is called once. It is used for what does not need a page: the words of a request and the checks of what the frame says.
 // The frame's script comes from the Worker's frame address, never from here (Vite renames the inner names the script's text needs).
@@ -178,6 +179,8 @@ function acceptOffset(raw: unknown): number | null {
 export function createCommentStore(artifactId: string): CommentStore {
   // The store's own object, so a message handler can call its methods.
   let store!: CommentStore;
+  // How many asks for saved data this page view has answered lately (T-0206): one per store, so it starts again with another page or a new view.
+  const askCounter = stateAskCounter();
   let state: ViewState = {
     artifactId,
     version: null,
@@ -363,7 +366,7 @@ export function createCommentStore(artifactId: string): CommentStore {
           const ask = acceptStateAsk((data as { speckState: unknown }).speckState);
           if (ask === null) return;
           const sender = frame;
-          void answerStateAsk(artifactId, ask).catch((): StateReply => ({ id: ask.id, status: 500, body: null })).then((reply) => {
+          void answerStateAsk(artifactId, ask, askCounter).catch((): StateReply => ({ id: ask.id, status: 500, body: null })).then((reply) => {
             if (frame === sender) sender.contentWindow?.postMessage({ speckState: reply }, "*");
           });
         } else if (Object.hasOwn(data, "speckScroll")) {
