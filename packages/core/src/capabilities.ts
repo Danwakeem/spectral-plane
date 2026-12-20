@@ -508,17 +508,14 @@ export async function getArtifact(input: unknown, ctx: Context): Promise<Result<
   if (role === null && !mayReach(principal, record.createdBy, record.owner)) return noSuchArtifact();
   const { owner: _owner, ownerSuspended: _suspended, grant: _grant, ...stored } = record;
   const secret = ctx.authorKeySecret;
-  // Whoever is not the founder key sees no account id but their own (R-0020 §5.4). A viewer sees the page's title, version and whether it is live: no list of versions, no take-down.
+  // Whoever is not the founder key sees no account id but their own (R-0020 §5.4). A viewer of a shown page sees the same list of versions an editor does (T-0190), labelled the same way; the take-down record stays hidden from them.
   const seen = async (label: string) => seenLabel(label, principal, record.artifactId, secret);
-  const meta: ArtifactMeta =
-    role === "view"
-      ? { ...stored, createdBy: await seen(stored.createdBy), takedown: null, versions: [] }
-      : {
-          ...stored,
-          createdBy: await seen(stored.createdBy),
-          takedown: stored.takedown && { ...stored.takedown, createdBy: await seen(stored.takedown.createdBy) },
-          versions: await Promise.all(stored.versions.map(async (v) => ({ ...v, createdBy: await seen(v.createdBy) }))),
-        };
+  const meta: ArtifactMeta = {
+    ...stored,
+    createdBy: await seen(stored.createdBy),
+    takedown: role === "view" ? null : stored.takedown && { ...stored.takedown, createdBy: await seen(stored.takedown.createdBy) },
+    versions: await Promise.all(stored.versions.map(async (v) => ({ ...v, createdBy: await seen(v.createdBy) }))),
+  };
   // A person's role. A house key and the `founder` key have none to show (R-0020 §5.4 "F"), so their answers are as they were.
   if (role !== null && principal.account !== undefined) meta.role = role;
   return { ok: true, value: ctx.appBase ? { ...meta, appUrl: appAddress(ctx.appBase, record.artifactId) } : meta };
@@ -689,11 +686,7 @@ export async function readArtifact(input: unknown, ctx: Context): Promise<Result
   if (!state) return noSuchArtifact();
   const role = roleOfState(ctx.principal, state);
   if (role === null && !mayReach(ctx.principal, state.createdBy, state.owner)) return noSuchArtifact();
-  if (role === "view") {
-    // A viewer reads what the page shows now and no older version: any other number is the answer for a version that does not exist.
-    const shown = await ctx.store.previewOf(artifactId, ctx.principal.account ?? null);
-    if (!shown || !shown.shown || shown.version !== version) return noSuchVersion();
-  }
+  // A viewer reads any version that exists (T-0190, FDN-089). `roleOfState` gives a role only for a page that is shown, so a page that is archived, taken down or whose owner is suspended gives a viewer the unknown-page answer above, old versions and current alike.
   const stored = await ctx.store.readVersion(artifactId, version);
   if (!stored) return noSuchVersion();
   // ignoreBOM keeps a leading byte order mark; the default would drop it.
