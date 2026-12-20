@@ -22,7 +22,7 @@ No, they need the template applied again. The preview now posts the message to e
 - `npm run build:app`: ok.
 - `npx vitest run --config vitest.browser.config.ts workers/view/browser-test/chat-preview.test.mjs`: 44 passed (first run of the new case failed on my test's wait for a hidden `<pre>`; fixed with `state: "attached"`).
 - `npx vitest run --config vitest.browser.config.ts workers/view/browser-test/browse-react.test.mjs`: 4 passed.
-- `npx vitest run --project workers`: all pass (see report for count).
+- `npx vitest run --project workers`: 58 files, 1532 tests pass.
 - `npm run check`, `npm run lint:react`: pass.
 
 ## Not done
