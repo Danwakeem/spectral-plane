@@ -13,6 +13,7 @@ import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMe
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { addComment, getAccess, getComments, getPage, getPreview, removePerson, restorePage, revokeInvite, setCommentResolved, setVisibility, type AccessData, type Change, type CommentData, type PageData, type SessionData, type ThreadData } from "@/lib/api";
 import { SharingDialog } from "@/components/sharing";
+import { sharingChange } from "@/lib/sharing-change";
 import { switchLabel, VisibilityBadge, VisibilityDialog } from "@/components/visibility";
 import { createCommentStore, type CommentStore, type ViewState } from "@/lib/comment-view";
 import { cn } from "@/lib/utils";
@@ -73,11 +74,7 @@ export async function action({ request }: ActionFunctionArgs): Promise<Outcome> 
     return { ok: false, message: FAILED[switched.code] ?? "Nothing was changed. Please try again." };
   }
   // Sharing (T-0168): a person removed or a link revoked. The router reads the access list again after.
-  if (intent === "remove-person" || intent === "revoke-invite") {
-    const done = intent === "remove-person" ? await removePerson(csrf, artifactId, String(form.get("person") ?? "")) : await revokeInvite(csrf, artifactId, String(form.get("inviteId") ?? ""));
-    if (done.ok) return { ok: true, message: intent === "remove-person" ? "Removed. They no longer have access." : "Revoked. That link no longer works." };
-    return { ok: false, message: done.code === "not_found" ? "Nothing was changed: that is not there any more." : "Nothing was changed. Please try again." };
-  }
+  if (intent === "remove-person" || intent === "revoke-invite") return await sharingChange(intent, csrf, artifactId, form);
   if (intent === "restore") {
     const done = await restorePage(csrf, artifactId, Number(form.get("putBackId")));
     return done.ok ? { ok: true, message: "The page is restored. Its link works again." } : { ok: false, message: FAILED[done.code] ?? "Nothing was changed. Please try again." };

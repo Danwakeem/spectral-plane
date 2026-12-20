@@ -44,6 +44,7 @@ export function PageCard({
   onRestore,
   onSwitch,
   onVisitors,
+  onShare,
   onPin,
 }: {
   page: PageData;
@@ -59,6 +60,7 @@ export function PageCard({
   onSwitch: (page: PageData) => void;
   /** Asks to let visitors with the link change the page's data, or stops them at once (a public page only). */
   onVisitors: (page: PageData) => void;
+  onShare: (page: PageData) => void;
   /** Pins the page (`pinned` true) or unpins it. */
   onPin: (page: PageData, pinned: boolean) => void;
 }) {
@@ -148,6 +150,7 @@ export function PageCard({
           onPin={onPin}
           onSwitch={onSwitch}
           onVisitors={onVisitors}
+          onShare={onShare}
           action={
             page.state === "published"
               ? { label: "Archive", icon: <ArchiveIcon />, destructive: true, run: onArchive }
@@ -215,7 +218,7 @@ function VisitorsButton({ page, onVisitors }: { page: PageData; onVisitors: (pag
   );
 }
 
-function ActionsMenu({ page, action, busy, onMove, onSwitch, onVisitors, onPin }: { page: PageData; action: Action | null; busy: boolean; onMove: (page: PageData) => void; onSwitch: (page: PageData) => void; onVisitors: (page: PageData) => void; onPin: (page: PageData, pinned: boolean) => void }) {
+function ActionsMenu({ page, action, busy, onMove, onSwitch, onVisitors, onShare, onPin }: { page: PageData; action: Action | null; busy: boolean; onMove: (page: PageData) => void; onSwitch: (page: PageData) => void; onVisitors: (page: PageData) => void; onShare: (page: PageData) => void; onPin: (page: PageData, pinned: boolean) => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -245,11 +248,9 @@ function ActionsMenu({ page, action, busy, onMove, onSwitch, onVisitors, onPin }
           </DropdownMenuItem>
         )}
         {page.state === "published" && (
-          <DropdownMenuItem asChild>
-            <Link to={`/pages/${page.id}?sharing=1`}>
-              <UsersIcon />
-              Sharing…
-            </Link>
+          <DropdownMenuItem onSelect={() => onShare(page)}>
+            <UsersIcon />
+            Sharing…
           </DropdownMenuItem>
         )}
         {page.state === "published" && page.visibility === "public" && (
