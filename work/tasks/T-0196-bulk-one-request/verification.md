@@ -2,9 +2,58 @@
 task: T-0196
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: c9e8d437975c6f2aa452e07451a45966b9ea6bf9
-verdict: fail
+reviewed_head: e9aaf5666eb0c9b371f8401932787867aa47d6b4
+verdict: pass-with-notes
 ---
+
+# T-0196 independent review
+
+## Round 2 (head `e9aaf56`, on `origin/main` `faa91a4`)
+
+### What I ran
+- `ls -la node_modules/@spectral`: `api`, `core` and `view` point into this worktree.
+- `npm run check`: clean. `npm run lint:react`: clean.
+- `npx vitest run --project workers`: the first run had 3 failures in 1 file, under load from other agents. I ran the whole project twice more, and both runs passed: 58 files, 1,531 tests. That is the same count as round 1, so 1,531 is correct, and the 1,529 that `result.md` gives for round 1 was wrong.
+- `npm run build:app`, then `npx vitest run --config vitest.browser.config.ts` on `bulk-react`, `folders-react` and `app-react`: 3 files, 31 tests, all pass. `bulk-react` alone, verbose: 7/7. The new 51-page test took 8.7 s here.
+- I wrote a scratch Playwright script against the real test stack (`startStack`, both Workers, with a GitHub stand-in). It is outside the tree, at `$TMPDIR/spectral-plane/T-0196/pw/partial.mjs`, and it changes nothing in the repository. It publishes 55 pages and ticks all of them. Results are below.
+
+### Server unchanged since round 1
+The `+`/`-` lines of `git diff 0663edc...c9e8d43 -- packages workers/api/src` (round 1) and of `git diff origin/main...HEAD -- packages workers/api/src` (round 2) are identical. `origin/main` changed nothing in `capabilities.ts`, `app-react.ts` or the core since round 1's base: its changes in that range are the comments view and its lib. So round 1's attacks on `bulkMyPages` and `POST /_api/pages/bulk` (foreign, viewer and editor pages, unknown ids, founder take-down, receipts, wrong types, the size limit, cross-site, the storage failure) still apply as written. I did not repeat them.
+
+### The blocker, re-tested as a person would use it
+- **55 ticked pages, Make private, no fault injected** (case A's retry, and case B's first request): requests of 50 and 5, and one notice. The bundled test covers 51: requests `[50, 1]`, the notice "51 pages made private.", and the last page restricted.
+- **Make public… with 55 ticked:** the dialog "Make 55 pages public?" appears once. One confirmation sends both requests, and no dialog is left open.
+- **Move to… with 55 ticked:** this is not the bulk path. It sends one `/_api/folders/move` (`MOVE_MAX` 100, unchanged). The notice is "Moved 55 items to Box.", and all 55 are filed on the server.
+- The on-screen refusal of more than 50 pages is gone. **The blocker is closed.**
+
+### Partial failure across requests (scratch script)
+- **A. The second request answers 503 `unavailable`.** Two requests (50, 5), each sent once, with no retry. The notice reads "50 of 55 pages made private. 5 pages were not changed because it could not be reached just now. They stay ticked." Screen and server agree: 50 restricted, 5 public. Exactly those 5 stay ticked. Pressing Make private again sends one request of 5, and all 55 end up restricted with the selection cleared.
+- **C. The session ends between requests** (the second request answers 401). The first 50 are changed on the server and the second request is not retried. The app goes to `/` through `signedOut()`, as every `/_api` write already does on a 401. In my run the session was still valid, so `/` sent it back to `/pages`, and the list read the server's state. This matches the per-page loop before the change, which would also have stopped at the first 401.
+- **B. The second request fails at the network** (`route.abort`). `fetch` rejects, and nothing in `runBulk` catches it. The result is an unhandled "Failed to fetch". The bar stays in its working state with its buttons disabled. No notice is shown and the list is not read again: the screen shows all 55 as before, while the server has 50 public. A reload shows the truth. The old per-page loop behaved the same way, because `post` throws on a network error there too. So this is **not a regression and not blocking**, but `result.md` and the README say that a network failure "leaves only its own pages not changed", which does not happen. See the suggestions.
+- Nothing loops. Each request is sent at most once per press, and a failed request does not stop the later ones (only a 401 stops everything).
+
+### Acceptance criteria
+1. **Met.** A selection of 50 or fewer is one request. A larger one is sent as consecutive requests of at most 50 with one merged notice, and the list ends as it did before the change (re-tested above). Archive and Make public confirm once.
+2. **Met.** The server is unchanged since round 1, and round 1's workers tests and attacks stand.
+3. **Met.** `bulk-react` 7/7: the one-request assertion stays, and the 51-page test was added.
+4. **Met.** See "What I ran".
+5. **Met.** The README documents the route and the batching. See the suggestions about its failure wording.
+
+### Boundaries and rules
+- Publish keys, take-down and what the viewer serves: the server is unchanged, so round 1's findings hold. The route is session-only, with no key and no MCP route.
+- FDN-027: the diff contains no effect hook and no timer. The loop is a plain `for` with `await` inside the event handler, and `lint:react` is clean.
+- CI time: the new browser test took 8.7 s here (the author measured about 12 s). That is under the 15 s that AGENTS.md asks a contract to justify. It is worth keeping, because it is the only automated coverage of the round-1 blocker.
+
+### Blockers
+None.
+
+### Suggestions (not blocking)
+- Make `runBulk` survive a request that throws, with a try/catch around `bulkPages` that marks that request's pages as failed with "something went wrong", then continues. Then a network failure would behave as the README says: a notice, the list read again, and the bar freed. Today it leaves the bar stuck and the screen stale until a reload. This was already the case before the change, and the person can recover by reloading.
+- Correct the README's sentence "A request that fails as a whole (network, session ended) leaves only its own pages not changed". It holds for an error answer (4xx or 5xx other than 401). A 401 sends the person to sign-in, and a network failure is as described above. The T-0135 "Result" bullet could also list `unavailable` among the codes that have their own reason.
+- `BULK_MAX` in `pages.tsx` restates the core's `BULK_PAGES_MAX`. If the server's limit is ever lowered, every batch would get 400 until both are changed. A comment already links them, which is enough at this stage.
+
+## Round 1 (history)
+
 
 # T-0196 independent review
 
