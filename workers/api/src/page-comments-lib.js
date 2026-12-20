@@ -442,7 +442,8 @@ function frameScript(sources) {
       else if (data.speckFocus !== undefined) {
         // Focus back on a bubble's own button (the app closed its popover with the keyboard); only a number, looked up among the bubbles drawn.
         const b = shown.find((x) => x.n === data.speckFocus);
-        if (b && b.node.style.display !== "none") b.node.focus();
+        // Only while the frame still has focus: the app may have moved it on (a new popover) before this message arrived.
+        if (b && b.node.style.display !== "none" && document.hasFocus()) b.node.focus();
       }
       else if (data.speckGoTo !== undefined) goTo(Number.isSafeInteger(data.speckGoTo) ? placedParts.get(data.speckGoTo) : null);
     });

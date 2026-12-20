@@ -24,3 +24,7 @@ After Escape (or close button) with focus on `<body>`, the app focuses the frame
 ## Limits
 - The popover's Escape with text needs the person to clear the box, Cancel, or press Close; a second Escape does not close it.
 - The new `speckFocus` path is asserted only in the popover test (bubble 2 focused after Escape).
+
+## Round 2
+- B1 fixed in `workers/api/src/page-comments-lib.js`: the `speckFocus` handler now focuses the bubble only when `document.hasFocus()`, so a message that arrives after the app moved focus on (a new popover opened) no longer pulls focus back into the frame. The test at `app-comments-react.test.mjs` (Escape, forged `speckBubble`, Escape) is unchanged. `speckFocus` is handled only in this file (the app side only posts it).
+- S1: when a reply box was open, focus after Escape goes to the frame rather than to the bubble, because the frame is redrawn without its bubbles at that moment, so there is no bubble to focus.
