@@ -75,9 +75,13 @@ export interface Rect {
 /** The phone layout: under 768 px. */
 export const NARROW = "(max-width: 767px)";
 
+/** The largest box taken for a bubble, in pixels (a real bubble is 22 by 22): a forged box as big as the frame cannot squash the popover or push it off the window. */
+export const MAX_BUBBLE = 64;
+
 /**
  * A bubble's box as the frame said it: four finite numbers, w and h not negative. Whatever the page's script sends, the box handed on lies inside
- * the frame's own box (`width` by `height`), so a lie can only misplace the popover within the page area. Anything else: null.
+ * the frame's own box (`width` by `height`) and is at most MAX_BUBBLE wide and high, so a lie can only misplace the popover within the page area.
+ * Anything else: null.
  */
 export function acceptRect(raw: unknown, width: number, height: number): Rect | null {
   if (typeof raw !== "object" || raw === null) return null;
@@ -87,7 +91,7 @@ export function acceptRect(raw: unknown, width: number, height: number): Rect | 
   const box = { w: Math.max(0, width), h: Math.max(0, height) };
   const left = Math.min(box.w, Math.max(0, x));
   const top = Math.min(box.h, Math.max(0, y));
-  return { x: left, y: top, w: Math.min(w, box.w - left), h: Math.min(h, box.h - top) };
+  return { x: left, y: top, w: Math.min(w, MAX_BUBBLE, box.w - left), h: Math.min(h, MAX_BUBBLE, box.h - top) };
 }
 
 /** What a new comment is saved with. */
@@ -141,6 +145,8 @@ export interface CommentStore {
   copyRequest: (thread: ThreadData) => void;
   /** Put the popover away (and a reply written in it). */
   closePopover: () => void;
+  /** Put the keyboard focus on the page's frame (where a bubble is pressed): false when there is none in the document. */
+  focusFrame: () => boolean;
   /** True once for a thread that was chosen: its box scrolls into view (when it is drawn). */
   takeScroll: (number: number) => boolean;
   /** Where the live frame was last scrolled and how tall its document is, as checked numbers; null until it has said. Used only to place the still copy. */
@@ -164,7 +170,14 @@ export function acceptScroll(raw: unknown): PageScroll | null {
   return { y: Math.min(y, height), h: height };
 }
 
+/** The scroll offset a frame said it had when it placed a bubble: a finite number not below 0, else null. */
+function acceptOffset(raw: unknown): number | null {
+  return typeof raw === "number" && Number.isFinite(raw) && raw >= 0 ? raw : null;
+}
+
 export function createCommentStore(artifactId: string): CommentStore {
+  // The store's own object, so a message handler can call its methods.
+  let store!: CommentStore;
   let state: ViewState = {
     artifactId,
     version: null,
@@ -210,6 +223,10 @@ export function createCommentStore(artifactId: string): CommentStore {
   let wantAt: number | null = null;
   // The live frame's last report of its scroll offset and document height (T-0185): read when the still copy is drawn.
   let pageScroll: PageScroll | null = null;
+  // Where the page was scrolled when the popover was placed at its bubble: a later report of another offset means the bubble has moved.
+  let anchorScroll: number | null = null;
+  // A modal dialog of the app is open (Sharing, a confirmation): its focus is not given up to a message from a page.
+  const modalOpen = () => document.querySelector('[role="dialog"]:not([data-popover])[data-state="open"], [role="alertdialog"][data-state="open"]') !== null;
 
   const emit = (patch: Partial<ViewState>) => {
     state = { ...state, ...patch };
@@ -248,10 +265,12 @@ export function createCommentStore(artifactId: string): CommentStore {
   };
 
   // A bubble pressed: its thread opens in a popover beside it, and the comments stay as they are; on a phone, in the sheet as before.
-  const press = (number: number, rect: Rect | null) => {
+  const press = (number: number, rect: Rect | null, at: number | null) => {
     if (matchMedia(NARROW).matches) return choose(number, false);
+    if (modalOpen()) return;
     scroll = null;
     wantAt = null;
+    anchorScroll = at;
     emit({ current: number, popover: { number, at: rect } });
     sendPlace();
   };
@@ -289,7 +308,7 @@ export function createCommentStore(artifactId: string): CommentStore {
     return lib.askText(title, artifactId, thread.number, thread.threadId, thread.version, state.version ?? thread.version, part, note);
   };
 
-  return {
+  store = {
     subscribe(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -350,16 +369,29 @@ export function createCommentStore(artifactId: string): CommentStore {
         } else if (Object.hasOwn(data, "speckScroll")) {
           // Kept outside the state: it changes with every scroll and only the still copy reads it, when it is drawn.
           const reported = acceptScroll((data as { speckScroll: unknown }).speckScroll);
-          if (reported !== null) pageScroll = reported;
+          if (reported !== null) {
+            pageScroll = reported;
+            // The page moved under an open popover, so it points at nothing: it goes, unless a reply with words in it is being written (then it stays, so
+            // the words are not lost; the live frame is out of the document while one is written, so this is rare).
+            if (state.popover !== null && state.replyText.trim() === "") {
+              if (anchorScroll === null) anchorScroll = reported.y;
+              else if (reported.y !== anchorScroll) store.closePopover();
+            }
+          }
         } else if (Object.hasOwn(data, "speckBubble")) {
           const number = lib.acceptPress((data as { speckBubble: unknown }).speckBubble, drawn);
-          if (number !== null) press(number, acceptRect((data as { at?: unknown }).at, frame.clientWidth, frame.clientHeight));
+          if (number !== null) press(number, acceptRect((data as { at?: unknown }).at, frame.clientWidth, frame.clientHeight), acceptOffset((data as { s?: unknown }).s));
         } else if (Object.hasOwn(data, "speckAt")) {
           // The answer to "where is bubble N": believed once, for the bubble asked about.
           const said = (data as { speckAt: unknown }).speckAt as { n?: unknown; at?: unknown } | null;
           if (typeof said !== "object" || said === null || wantAt === null || said.n !== wantAt || !drawn.has(wantAt)) return;
+          if (modalOpen()) {
+            wantAt = null;
+            return;
+          }
           const number = wantAt;
           wantAt = null;
+          anchorScroll = acceptOffset((said as { s?: unknown }).s);
           emit({ popover: { number, at: said.at === null ? null : acceptRect(said.at, frame.clientWidth, frame.clientHeight) } });
         } else if (Object.hasOwn(data, "speckAway")) {
           // A real press on the page, outside any bubble: a popover is put away (a reply being written is kept by the route).
@@ -414,6 +446,11 @@ export function createCommentStore(artifactId: string): CommentStore {
       wantAt = null;
       // A reply being written in it goes with it (a sent one is on its way and is not undone).
       emit(state.replyTo !== null && !state.pending ? { popover: null, replyTo: null, replyText: "", error: null } : { popover: null });
+    },
+    focusFrame() {
+      if (frame === null || !frame.isConnected) return false;
+      frame.focus();
+      return true;
     },
     setTab: (tab) => emit({ tab }),
     startPick() {
@@ -529,4 +566,5 @@ export function createCommentStore(artifactId: string): CommentStore {
       return mine;
     },
   };
+  return store;
 }

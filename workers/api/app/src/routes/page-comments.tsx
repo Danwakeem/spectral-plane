@@ -609,6 +609,14 @@ export function Component() {
                     collisionPadding={8}
                     aria-label={`Comment ${popped.number}`}
                     data-popover=""
+                    // No trigger to go back to: the focus goes to the page's frame (where the bubble was pressed), or the Comments button when there
+                    // is none. A press that put the focus on something else (a button, a field) keeps it.
+                    onCloseAutoFocus={(event) => {
+                      event.preventDefault();
+                      const now = document.activeElement;
+                      if (now !== null && now !== document.body) return;
+                      if (!store.focusFrame()) document.getElementById("comments-toggle")?.focus();
+                    }}
                     // A reply being written is not lost to a stray press: the frame is a still copy while it is written.
                     onInteractOutside={(event) => view.replyTo !== null && event.preventDefault()}
                   >

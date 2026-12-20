@@ -364,7 +364,7 @@ function frameScript(sources) {
         node.addEventListener("click", (event) => {
           event.preventDefault();
           event.stopPropagation();
-          if (event.isTrusted) window.parent.postMessage({ speckBubble: item.n, at: rectOf(node) }, "*");
+          if (event.isTrusted) window.parent.postMessage({ speckBubble: item.n, at: rectOf(node), s: (document.scrollingElement || document.documentElement).scrollTop }, "*");
         });
         ensureLayer().box.append(node);
         shown.push({ n: item.n, el, fx: fraction(item.fx), fy: fraction(item.fy), node });
@@ -437,7 +437,7 @@ function frameScript(sources) {
       else if (data.speckWhere !== undefined) {
         // The app asks where bubble N is now (after it was scrolled to); no bubble drawn for it: null.
         const b = shown.find((x) => x.n === data.speckWhere);
-        window.parent.postMessage({ speckAt: { n: Number.isSafeInteger(data.speckWhere) ? data.speckWhere : 0, at: b && b.node.style.display !== "none" ? rectOf(b.node) : null } }, "*");
+        window.parent.postMessage({ speckAt: { n: Number.isSafeInteger(data.speckWhere) ? data.speckWhere : 0, at: b && b.node.style.display !== "none" ? rectOf(b.node) : null, s: (document.scrollingElement || document.documentElement).scrollTop } }, "*");
       }
       else if (data.speckGoTo !== undefined) goTo(Number.isSafeInteger(data.speckGoTo) ? placedParts.get(data.speckGoTo) : null);
     });
