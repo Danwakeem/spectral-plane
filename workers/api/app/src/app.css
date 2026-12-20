@@ -120,6 +120,7 @@ button:not(:disabled), a[href], summary, label[for],
 /* ---- Arcade: square corners, 2px outlines, hard offset shadows, pixel-cut active items, a quiet starfield ---- */
 :root[data-theme="arcade"] { --radius: 0.125rem; --border: #b9a6e6; }
 .dark[data-theme="arcade"] { --border: #4b3f80; }
+[data-theme="arcade"] [data-slot="badge"] { border-radius: var(--radius); }
 [data-theme="arcade"] [data-slot="card"] { box-shadow: 0 0 0 2px var(--pixel-line), 4px 4px 0 2px var(--pixel-shadow); }
 [data-theme="arcade"] .page-card { transition: transform .12s steps(2), box-shadow .12s steps(2); }
 [data-theme="arcade"] .page-card:hover { transform: translate(-1px, -1px); box-shadow: 0 0 0 2px var(--pixel-line), 6px 6px 0 2px var(--pixel-shadow); }

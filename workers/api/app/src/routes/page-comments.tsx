@@ -429,10 +429,10 @@ export function Component() {
               </Badge>
             </>
           )}
-          <span className="whitespace-nowrap max-md:sr-only">
+          <Badge variant={manages && page.visibility !== "restricted" ? "secondary" : "outline"} data-version="" className="max-md:sr-only">
             version {page.version}
             {!published && " · " + (page.state === "archived" ? "archived" : "removed")}
-          </span>
+          </Badge>
         </p>
         <div className="flex shrink-0 items-center gap-1.5 max-md:order-5 max-md:ml-auto">
           {framed && (
