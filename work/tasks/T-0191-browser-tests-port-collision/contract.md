@@ -1,7 +1,7 @@
 ---
 id: T-0191
 title: Browser tests that start their own servers survive a taken port; the bulk test's phone case waits for its notice
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

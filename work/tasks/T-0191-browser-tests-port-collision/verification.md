@@ -2,7 +2,7 @@
 task: T-0191
 reviewer: reviewer
 model: claude-opus-5-5
-reviewed_head: 1fff3f84f854bbeca6fddad3e1c37c246841bdc9
+reviewed_head: 22b02c37088ec1c3bad4430a12d9694f3cc8cf59
 verdict: pass-with-notes
 ---
 
@@ -37,3 +37,7 @@ None.
 - S1. `bulk-react.test.mjs` phone case, archive step: after "Archive" it waits for the bar to go, the card to go and the link to answer 404, then switches to the Archived tab and re-ticks, without waiting for the archive notice. The tab switch and the 404 poll make losing the ticks unlikely, but it is the same shape T-0183 fixed; a `finished(...)` on the archive notice before the tab switch would close it. The restore step does not re-tick afterwards, so it has no race. Not a blocker: no acceptance criterion fails and nothing breaks.
 - S2. `visitors-react.test.mjs` failed under load in both this review's run 1 and the worker's run 1 (its `expect.poll(() => column(id))` calls use vitest's default 1 s timeout). Worth a look as its own flake task if it shows up in CI.
 - S3. `listenOnFreePort` leaves its `once("error", reject)` listener attached after success; harmless.
+
+## Note from the executive
+
+Main moved while this was in review (#242, T-0188, merged). The gate refuses a merge of main into the branch, so the three task commits were replayed onto main without conflict. The reviewed commit `1fff3f84f854bbeca6fddad3e1c37c246841bdc9` is now `22b02c37088ec1c3bad4430a12d9694f3cc8cf59`; `git diff 1fff3f8 22b02c3` shows only #242's own 13 files, none of which this task touches. Re-run on the replayed tree: `bulk-react`, `sizing` and `app-react` browser files, 3 files and 20 tests passed.
