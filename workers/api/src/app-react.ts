@@ -16,6 +16,7 @@ import {
   dismissWayNotice,
   listMyFolders,
   frameHeaders,
+  stillHeaders,
   listMyAgents,
   listMyComments,
   listMyKeys,
@@ -313,12 +314,16 @@ const composed = (html: string, policy: string, base: string): string => {
 async function frameRoute(request: Request, env: Env, artifactId: string, search: string): Promise<Response | null> {
   if (request.method !== "GET" || request.headers.has("authorization")) return null;
   if (request.headers.get("sec-fetch-dest") !== "iframe" || request.headers.get("sec-fetch-site") !== "same-origin") return null;
-  const asked = /^\?v=([1-9][0-9]{0,8})$/.exec(search)?.[1];
+  // `?v=<n>` is the live frame; `?v=<n>&still=1` is the same document under a policy that runs no script (T-0185). Nothing else is answered.
+  const form = /^\?v=([1-9][0-9]{0,8})(&still=1)?$/.exec(search);
+  const asked = form?.[1];
+  const still = form?.[2] !== undefined;
   const token = cookieOf(request, SESSION);
   if (asked === undefined || token === null) return null;
   const found = await previewMyPage({ token, artifactId }, personContext(env));
   if (!found.ok || found.value.version !== Number(asked)) return null;
   const origin = new URL(env.VIEW_BASE).origin;
+  if (still) return new Response(composed(found.value.html, found.value.policy.split("; ").map((d) => (d.startsWith("script-src ") ? "script-src 'none'" : d)).join("; "), origin + "/"), { headers: stillHeaders(origin) });
   return new Response(composed(found.value.html, found.value.policy, origin + "/"), { headers: frameHeaders(origin) });
 }
 

@@ -162,6 +162,46 @@ function Refusal({ message }: { message: string }) {
   );
 }
 
+/**
+ * The still copy of the page (T-0185): the page's own document under a policy with no script, drawn as tall as the live page was and put
+ * where the live frame was scrolled, inside a box that is ours. The box is what scrolls (wheel, touch, scrollbar); the frame in it
+ * cannot take a click or the keyboard. The two numbers come from the live frame (checked, and used for this and nothing else); with none
+ * the copy is as tall as the box and opens at the top.
+ */
+function StillCopy({ store, src }: { store: CommentStore; src: string }) {
+  const place = useCallback(
+    (node: HTMLDivElement | null) => {
+      const at = store.pageScroll();
+      if (node !== null && at !== null) node.scrollTop = at.y;
+    },
+    [store],
+  );
+  const size = store.pageScroll();
+  return (
+    <div
+      ref={place}
+      data-frame-still-box=""
+      tabIndex={-1}
+      // A click on the copy must not move the focus off the note.
+      onMouseDown={(event) => event.preventDefault()}
+      className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden"
+    >
+      <iframe
+        data-frame-still=""
+        src={src}
+        sandbox=""
+        allow=""
+        referrerPolicy="no-referrer"
+        tabIndex={-1}
+        aria-hidden="true"
+        title="Your page, shown still"
+        style={size === null ? undefined : { height: `${size.h}px` }}
+        className={cn("pointer-events-none block min-h-full w-full", size === null && "h-full")}
+      />
+    </div>
+  );
+}
+
 function Thread({ thread, view, store, session, live, canResolve, send, showOnPage }: { thread: ThreadData; view: ViewState; store: CommentStore; session: SessionData; live: boolean; canResolve: boolean; send: (fields: Record<string, string>) => void; showOnPage: (number: number) => void }) {
   const snapshot = typeof thread.anchor?.snapshot === "string" ? thread.anchor.snapshot : "The whole page";
   const replying = view.replyTo === thread.threadId;
@@ -547,8 +587,13 @@ export function Component() {
             )}
             <div className="min-h-0 flex-1">
               {writing ? (
-                <div data-frame-paused="" className="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground">
-                  The page is put away while you write, so that it cannot take your typing. It comes back when you save or cancel.
+                // While a note is written the page is a still copy (T-0185): the same document under a policy with no script, so it cannot take the keyboard.
+                // No ref and no load handler (nothing talks to it), not focusable, and clicks cannot land in it.
+                <div className="flex h-full flex-col">
+                  <p data-frame-still-note="" className="border-b bg-card px-3 py-1.5 text-sm text-muted-foreground">
+                    The page is shown without its scripts while you write.
+                  </p>
+                  <StillCopy key={`still-${view.version}-${view.frameKey}`} store={store} src={`/_frame/pages/${page.id}?v=${view.version}&still=1`} />
                 </div>
               ) : (
                 // A box of its own for the page: the page's own markup, never ours. The header of the frame's address is the sandbox; the attribute says it again.

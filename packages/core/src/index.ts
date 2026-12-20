@@ -142,7 +142,7 @@ export {
 export type * from "./capabilities";
 export { MAX_ANCHOR_BYTES, MAX_COMMENT_BYTES, MAX_COMMENT_CHARS } from "./comment-anchor";
 export { SDK_VERSIONS } from "./sdk";
-export { frameHeaders, framePolicy, previewPolicy } from "./preview-policy";
+export { frameHeaders, framePolicy, previewPolicy, stillHeaders, stillPolicy } from "./preview-policy";
 export { MAX_PROFILE_PICTURE_BYTES, MAX_PROFILE_PICTURE_SIDE } from "./profile-picture";
 export { stripJpegMetadata } from "./jpeg";
 export { stripPngMetadata } from "./png";
