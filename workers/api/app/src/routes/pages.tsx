@@ -25,6 +25,7 @@ import { FolderCard } from "@/components/folder-card";
 import { Notices, dismiss } from "@/components/notices";
 import { PageCard } from "@/components/page-card";
 import { PinnedStrip } from "@/components/pinned-strip";
+import { copyLink } from "@/lib/copy-link";
 import { Planet, Star } from "@/components/planet";
 import { SharingDialog } from "@/components/sharing";
 import { sharingChange } from "@/lib/sharing-change";
@@ -456,6 +457,7 @@ function Screen({ data }: { data: Listed }) {
             onSwitch={setSwitching}
             onVisitors={(p) => (p.visitorsCanChange ? send({ intent: "visitors", artifactId: p.id, allow: "no" }) : setAllowing(p))}
             onPin={(p, pinning) => void pin(p, pinning)}
+            onCopyLink={(p) => copyLink(p, say)}
             onRestore={(p) => send({ intent: "restore", artifactId: p.id, putBackId: String(p.putBackId) })}
           />
         ))}

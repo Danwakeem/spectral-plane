@@ -3,7 +3,7 @@
 // that comes from the page or from a note (titles, snapshots, quotes, notes, names) is drawn here as text, and no node of the stored
 // page is ever put into this document.
 import { useCallback, useState, useSyncExternalStore } from "react";
-import { ArchiveRestoreIcon, ArrowLeftIcon, BotIcon, ClipboardCopyIcon, ExternalLinkIcon, GlobeIcon, LockIcon, MessageSquareIcon, MessageSquarePlusIcon, MoreHorizontalIcon, RefreshCwIcon, UsersIcon, XIcon } from "lucide-react";
+import { ArchiveRestoreIcon, ArrowLeftIcon, BotIcon, ClipboardCopyIcon, ExternalLinkIcon, GlobeIcon, LinkIcon, LockIcon, MessageSquareIcon, MessageSquarePlusIcon, MoreHorizontalIcon, RefreshCwIcon, UsersIcon, XIcon } from "lucide-react";
 import { Link, useFetcher, useLoaderData, useRevalidator, useRouteLoaderData, useSearchParams, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -12,6 +12,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { addComment, getAccess, getComments, getPage, getPreview, removePerson, restorePage, revokeInvite, setCommentResolved, setVisibility, type AccessData, type Change, type CommentData, type PageData, type SessionData, type ThreadData } from "@/lib/api";
+import { copyLink } from "@/lib/copy-link";
 import { SharingDialog } from "@/components/sharing";
 import { sharingChange } from "@/lib/sharing-change";
 import { switchLabel, VisibilityBadge, VisibilityDialog } from "@/components/visibility";
@@ -304,6 +305,8 @@ export function Component() {
   const [switching, setSwitching] = useState<PageData | null>(null);
   // The copied-request notice the person closed: it stays closed until another request is copied (a new object).
   const [closedNotice, setClosedNotice] = useState<object | null>(null);
+  // What Copy link just did (T-0188), said in a notice under the toolbar; set by the click.
+  const [linkSaid, setLinkSaid] = useState<{ ok: boolean; text: string } | null>(null);
   const [, setParams] = useSearchParams();
   // The comments are closed on every visit (T-0180): leaving the screen closes them again, so the store held for the next visit starts shut.
   const leave = useCallback((node: HTMLDivElement | null) => (node === null ? undefined : () => store.setTab("page")), [store]);
@@ -432,6 +435,12 @@ export function Component() {
           </Badge>
         </p>
         <div className="flex shrink-0 items-center gap-1.5 max-md:order-5 max-md:ml-auto">
+          {published && (
+            <Button type="button" variant="outline" size="sm" className="max-md:hidden" onClick={() => copyLink(page, (ok, text) => setLinkSaid({ ok, text }))}>
+              <LinkIcon />
+              Copy link
+            </Button>
+          )}
           {framed && (
             <Button type="button" size="sm" className="max-md:h-10" disabled={view.mode !== "idle" || view.replyTo !== null || view.pending} onClick={startComment}>
               <MessageSquarePlusIcon />
@@ -468,6 +477,12 @@ export function Component() {
                 Reload
               </DropdownMenuItem>
             )}
+            {published && (
+              <DropdownMenuItem onSelect={() => copyLink(page, (ok, text) => setLinkSaid({ ok, text }))}>
+                <LinkIcon />
+                Copy link
+              </DropdownMenuItem>
+            )}
             {manages && published && <DropdownMenuSeparator />}
             {manages && published && (
               <DropdownMenuItem asChild>
@@ -500,6 +515,11 @@ export function Component() {
       {status && !status.ok && (
         <p role="alert" className="border-b border-destructive px-3 py-1.5 text-sm text-destructive">
           {status.message}
+        </p>
+      )}
+      {linkSaid !== null && (
+        <p role={linkSaid.ok ? "status" : "alert"} data-link-notice="" className="border-b bg-muted/50 px-3 py-1.5 text-sm [overflow-wrap:anywhere]">
+          {linkSaid.text}
         </p>
       )}
       {status?.ok === true && (

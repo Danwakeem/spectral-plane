@@ -13,7 +13,6 @@ import { Placeholder } from "./page-card";
  */
 function Tile({ page, where, onPin }: { page: PageData; where: { label: string; to: string } | null; onPin: (page: PageData, pinned: boolean) => void }) {
   const restricted = page.visibility === "restricted";
-  const link = !restricted ? page.openUrl : null;
   const [missing, setMissing] = useState<number | null>(null);
   const stretched = "outline-none after:absolute after:inset-0 after:z-0 after:content-['']";
   return (
@@ -63,19 +62,10 @@ function Tile({ page, where, onPin }: { page: PageData; where: { label: string; 
         <h3 className="flex items-center gap-1 font-heading text-[13px] leading-snug font-medium">
           {restricted && <LockIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />}
           <span className="min-w-0 truncate">
-            {restricted ? (
-              <Link to={`/pages/${page.id}`} className={stretched}>
-                {page.title}
-                <span className="sr-only top-0 left-0"> (private)</span>
-              </Link>
-            ) : link === null ? (
-              page.title
-            ) : (
-              <a href={link} target="_blank" rel="noopener noreferrer" className={stretched}>
-                {page.title}
-                <span className="sr-only top-0 left-0"> (opens in a new tab)</span>
-              </a>
-            )}
+            <Link to={`/pages/${page.id}`} className={stretched}>
+              {page.title}
+              {restricted && <span className="sr-only top-0 left-0"> (private)</span>}
+            </Link>
           </span>
         </h3>
         {where !== null && (

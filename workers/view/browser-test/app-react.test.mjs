@@ -171,17 +171,28 @@ describe("the Pages screen", () => {
     await shot("pages-desktop-light-normal");
   });
 
-  it("opens the public page in a new tab, with no opener, when the card is clicked anywhere on it, and by keyboard", async () => {
+  it("opens the public page in the app's page view, in the same tab, when the card is clicked anywhere on it, and by keyboard; Copy link puts its public address on the clipboard", async () => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(stack.app).origin });
+    const list = page.url();
     const link = card("Back garden plan").getByRole("link", { name: /Back garden plan/ });
-    expect(await link.getAttribute("href")).toBe(plain.viewUrl);
-    expect(await link.getAttribute("target")).toBe("_blank");
-    expect(await link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(await link.getAttribute("href")).toBe(`/pages/${plain.artifactId}`);
+    expect(await link.getAttribute("target")).toBeNull();
     // The picture area, not the title.
-    const [tab] = await Promise.all([context.waitForEvent("page"), card("Back garden plan").locator("div.aspect-\\[1200\\/630\\]").click({ force: true })]);
-    await tab.waitForURL(plain.viewUrl);
-    expect(await tab.evaluate(() => window.opener)).toBeNull();
-    expect(await tab.textContent("#hello")).toContain("hello");
-    await tab.close();
+    await card("Back garden plan").locator("div.aspect-\\[1200\\/630\\]").click({ force: true });
+    await page.waitForURL(`**/pages/${plain.artifactId}`);
+    await see(page.frameLocator('iframe[title="Your page"]').locator("#hello"));
+    // Copy link on the page view: the public address, said so.
+    await page.getByRole("button", { name: "Copy link" }).click();
+    await text(page.locator("[data-link-notice]"), "Public link copied. Anyone with it can open the page.");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(plain.viewUrl);
+    await page.goBack();
+    await page.waitForURL(list);
+    // The tile's menu has it too, without leaving the list.
+    await card("Back garden plan").getByRole("button", { name: "Actions for Back garden plan" }).click();
+    await page.getByRole("menuitem", { name: "Copy link" }).click();
+    await text(page.getByRole("status"), "Public link copied. Anyone with it can open the page.");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(plain.viewUrl);
+    expect(page.url()).toBe(list);
     // The menu button is not the link: it opens a menu and no tab.
     const opened = [];
     const record = (p) => opened.push(p);
@@ -199,13 +210,13 @@ describe("the Pages screen", () => {
     await focused(card("Back garden plan").getByRole("button", { name: "Actions for Back garden plan" }));
     context.off("page", record);
     expect(opened.map((p) => p.url())).toEqual([]);
-    // Keyboard: Tab reaches the title link, which names itself and says it opens a new tab; Enter opens the page.
+    // Keyboard: Tab reaches the title link; Enter opens the page view in this tab.
     await link.focus();
     await focused(link);
-    expect(await link.textContent()).toContain("(opens in a new tab)");
-    const [again] = await Promise.all([context.waitForEvent("page"), page.keyboard.press("Enter")]);
-    await again.waitForURL(plain.viewUrl);
-    await again.close();
+    await page.keyboard.press("Enter");
+    await page.waitForURL(`**/pages/${plain.artifactId}`);
+    await page.goBack();
+    await page.waitForURL(list);
     await noViolations("open");
   });
 

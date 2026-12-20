@@ -99,11 +99,11 @@ describe("browse, and the board as a template", () => {
     expect(page.url()).toBe(`${stack.view}/a/${link}`);
     await see(page.getByRole("heading", { name: "Backlog", level: 2 }));
     expect(violations).toEqual([]);
-    // Back in the app, the new page's card on Pages opens that same address.
+    // Back in the app, the new page's card on Pages opens it in the app's page view (T-0188), whose Copy link is that same public address.
     await page.goto(`${stack.app}/pages`);
     const card = page.locator("[data-page-card]").filter({ has: page.getByRole("heading", { name: "Board" }) });
     await see(card);
-    expect(await card.getByRole("link", { name: "Board" }).getAttribute("href")).toBe(`${stack.view}/a/${link}`);
+    expect(await card.getByRole("link", { name: "Board" }).getAttribute("href")).toMatch(/^\/pages\/[0-9a-f-]+$/);
   });
 
   it("shows a visitor the five lanes and the example cards under the viewer's policy, and refuses a keyless change", async () => {
