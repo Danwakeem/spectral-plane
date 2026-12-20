@@ -16,7 +16,7 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core";
 import { ArchiveIcon, BotIcon, ChevronRightIcon, FolderPlusIcon, KeyRoundIcon, SearchIcon, SearchXIcon, XIcon } from "lucide-react";
-import { Form, Link, useFetcher, useLoaderData, useNavigate, useRevalidator, useRouteLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
+import { Form, Link, useFetcher, useLoaderData, useNavigate, useRevalidator, useRouteLoaderData, useSearchParams, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { keepInWindow } from "@/lib/drag";
 import { DeleteFolderDialog, MoveDialog, NameDialog, refusedWords } from "@/components/folder-dialogs";
 import { BulkBar } from "@/components/bulk-bar";
@@ -26,6 +26,8 @@ import { Notices, dismiss } from "@/components/notices";
 import { PageCard } from "@/components/page-card";
 import { PinnedStrip } from "@/components/pinned-strip";
 import { Planet, Star } from "@/components/planet";
+import { SharingDialog } from "@/components/sharing";
+import { sharingChange } from "@/lib/sharing-change";
 import { VisibilityDialog, VisitorsDialog } from "@/components/visibility";
 import {
   AlertDialog,
@@ -45,6 +47,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   archivePage,
   deleteFolder,
+  getAccess,
   getFolders,
   getLanding,
   getPages,
@@ -57,6 +60,7 @@ import {
   setVisibility,
   setVisitorsCanChange,
   type Change,
+  type AccessData,
   type FolderData,
   type LandingData,
   type PageData,
@@ -84,6 +88,8 @@ interface Listed {
   shared: SharedPageData[];
   /** The address names the Shared with me tab (`?tab=shared`), so a reload and Back stay on it. */
   onShared: boolean;
+  /** The page whose Sharing dialog the address asks for (`?sharing=<id>`) and who has access to it; null when none, or the page is not one the person may share. */
+  sharing: { pageId: string; access: AccessData } | null;
 }
 
 /** The search lives in the address (`?q=`), so it survives a reload and Back; the server filters by title. */
@@ -94,7 +100,12 @@ export async function loader({ request }: LoaderFunctionArgs): Promise<Listed> {
   // Where the person is is in the address, so reload, Back and a pasted address work. A folder that is not theirs is no folder.
   const asked = search.get("folder");
   const place = asked !== null && folders.some((f) => f.id === asked) ? asked : null;
-  return { q, ...listed, folders, place, placeMissing: asked !== null && place === null, landing, shared, onShared: search.get("tab") === "shared" };
+  // The access list is read only for a published page among the person's own, and only when the address asks for it. It never holds an invite link.
+  const wanted = search.get("sharing");
+  const target = wanted === null ? undefined : listed.pages.find((p) => p.id === wanted && p.state === "published");
+  const access = target === undefined ? null : await getAccess(target.id);
+  const sharing = target !== undefined && access !== null ? { pageId: target.id, access } : null;
+  return { q, ...listed, folders, place, placeMissing: asked !== null && place === null, landing, shared, onShared: search.get("tab") === "shared", sharing };
 }
 
 /** What the screen says after a change: fixed words, chosen by a fixed key, never the server's text. */
@@ -113,6 +124,8 @@ export async function action({ request }: ActionFunctionArgs): Promise<Outcome> 
   const csrf = String(form.get("csrf") ?? "");
   if (form.get("intent") === "dismiss") return await dismiss(csrf, String(form.get("provider") ?? ""));
   const artifactId = String(form.get("artifactId") ?? "");
+  const intent = form.get("intent");
+  if (intent === "remove-person" || intent === "revoke-invite") return await sharingChange(intent, csrf, artifactId, form);
   if (form.get("intent") === "visibility") {
     const to = form.get("visibility") === "public" ? "public" : "restricted";
     // Only the ticked box of "Make public…" says anything about visitors: a switch to private clears it, whatever the form says.
@@ -240,7 +253,8 @@ export function Component() {
 }
 
 function Screen({ data }: { data: Listed }) {
-  const { folders, place, placeMissing, q, refused, landing, shared, onShared } = data;
+  const { folders, place, placeMissing, q, refused, landing, shared, onShared, sharing } = data;
+  const [params] = useSearchParams();
   const navigate = useNavigate();
   const session = useRouteLoaderData("root") as SessionData;
   const fetcher = useFetcher<Outcome>();
@@ -273,6 +287,18 @@ function Screen({ data }: { data: Listed }) {
   const [working, setWorking] = useState(false);
   const [showing, setShowing] = useState<"fetcher" | "own">("fetcher");
   const busy = fetcher.state !== "idle";
+  // Sharing is in the address (`?sharing=<id>`), so the list stays where it is behind the dialog; closing takes out only that parameter.
+  const openSharing = (page: PageData) => {
+    const next = new URLSearchParams(params);
+    next.set("sharing", page.id);
+    void navigate({ search: `?${next}` }, { preventScrollReset: true });
+  };
+  const closeSharing = () => {
+    const next = new URLSearchParams(params);
+    next.delete("sharing");
+    void navigate({ search: next.size === 0 ? "" : `?${next}` }, { replace: true, preventScrollReset: true });
+  };
+  const sharingPage = sharing === null ? undefined : data.pages.find((p) => p.id === sharing.pageId);
   const send = (fields: Record<string, string>) => {
     setShowing("fetcher");
     void fetcher.submit({ csrf: session.csrf, ...fields }, { method: "post" });
@@ -424,6 +450,7 @@ function Screen({ data }: { data: Listed }) {
             selected={ticked.includes(itemKey("page", page.id))}
             where={searching ? { label: pathLabel(folders, page.folderId), to: page.folderId === null ? "/pages" : `/pages?folder=${page.folderId}` } : null}
             onSelect={(p, checked) => tick(itemKey("page", p.id), checked)}
+            onShare={openSharing}
             onMove={(p) => setDialog({ kind: "move", keys: [itemKey("page", p.id)], label: `“${p.title}”`, from: p.folderId })}
             onArchive={setConfirming}
             onSwitch={setSwitching}
@@ -611,6 +638,7 @@ function Screen({ data }: { data: Listed }) {
         />
 
         <VisibilityDialog page={switching} onClose={() => setSwitching(null)} onConfirm={(p, to, visitors) => send({ intent: "visibility", artifactId: p.id, visibility: to, ...(visitors ? { visitors: "yes" } : {}) })} />
+        {sharingPage !== undefined && <SharingDialog page={sharingPage} access={sharing?.access ?? null} csrf={session.csrf} onClose={closeSharing} />}
         <VisitorsDialog page={allowing} onClose={() => setAllowing(null)} onConfirm={(p) => send({ intent: "visitors", artifactId: p.id, allow: "yes" })} />
 
         {dialog?.kind === "new" && (

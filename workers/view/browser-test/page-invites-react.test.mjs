@@ -137,6 +137,31 @@ describe("inviting a person to a private page", () => {
     expect(rows[0].role).toBe("view");
     expect(JSON.stringify(rows)).not.toContain(link.slice(-64));
 
+    // T-0184: Sharing… in a tile's menu on the list opens the dialog over the list, which stays as it was (path and search); a link is made there, and closing returns to the list.
+    await owner.goto(`${stack.app}/pages?q=Plan`);
+    await owner.getByRole("button", { name: "Actions for Plan" }).click();
+    await owner.getByRole("menuitem", { name: "Sharing…" }).click();
+    const onList = owner.getByRole("dialog", { name: "Share this page" });
+    await see(onList.locator("[data-invite]"));
+    expect(new URL(owner.url()).pathname).toBe("/pages");
+    expect(new URL(owner.url()).searchParams.get("q")).toBe("Plan");
+    await onList.getByRole("button", { name: "Make a link" }).click();
+    const listLink = await onList.getByRole("textbox", { name: "Invite link" }).inputValue();
+    expect(listLink).toMatch(new RegExp(`^${stack.app}/invite/[0-9a-f]{64}$`));
+    await count(onList.locator("[data-invite]"), 2);
+    expect(owner.url()).not.toContain(listLink.slice(-64));
+    await owner.keyboard.press("Escape");
+    await count(owner.getByRole("dialog"), 0);
+    expect(owner.url()).toBe(`${stack.app}/pages?q=Plan`);
+    await see(owner.locator(`[data-page-card="${artifactId}"]`));
+    await owner.getByRole("button", { name: "Actions for Plan" }).click();
+    await owner.getByRole("menuitem", { name: "Sharing…" }).click();
+    await count(owner.getByRole("dialog").getByRole("textbox", { name: "Invite link" }), 0);
+    expect(await owner.evaluate(() => document.documentElement.outerHTML)).not.toContain(listLink.slice(-64));
+    await owner.keyboard.press("Escape");
+    await count(owner.getByRole("dialog"), 0);
+    await stack.query("DELETE FROM invites WHERE target_id = ? AND fingerprint != ?", artifactId, rows[0].fingerprint);
+
     // The guest, signed out, follows the link from another site: the hop, then the one sentence; sign-in brings them back to the invite.
     await guest.goto(otherUrl);
     await guest.locator("#go").click();
