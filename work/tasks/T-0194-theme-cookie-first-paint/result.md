@@ -29,3 +29,19 @@ Follow the **mode** (light/dark/device) via `data-mode`; they do not follow Arca
 
 ## Not done
 - Arcade is not painted in the skeleton's own tokens (only the app's stylesheet keys on it); not run: the other browser files that touch arcade (unchanged by this task).
+
+## Round 2
+
+Fixes the review's blocker: the look cookie rewrote the commenting frame's answer, so a person's own page that began with `<html lang="en">` was painted dark in the commenting view while the viewer showed it light.
+
+**What changed**
+- `workers/api/src/look.ts`: `withLook` now returns the answer untouched when the request path starts with `/_frame/` (the frame, whatever its query), when the answer is not `text/html`, or when the body does not begin with the app's own exact start, `<!doctype html>\n<html lang="en">`. This is the start of both documents the app builds itself (the React shell and the server-rendered pages). The rewrite replaces that prefix only, so it can no longer touch anything later in a body. Nothing else in `handleApp` returns page content: previews and comments are JSON under `/_api/`.
+- `workers/api/README.md`: the hop paragraph now says the hop page follows the device only, because it is answered before the look is applied and is the same bytes for everyone.
+- Test: `workers/api/test/app-comment-view.test.ts`, one new test. A page that begins with `<html lang="en">` gets a frame answer that is byte-identical with and without the cookie (`dark.arcade`, `light.normal`, `system.normal`), with identical headers and no `Vary`. The branch has no `?still=1` copy of the frame, so only the frame address is tested; the path-prefix check would cover a copy as well.
+
+**Tests**
+- `npm run check` and `npm run lint:react`: pass.
+- `npx vitest run --project workers`: 58 files, 1524 tests, all pass. This is one more test than round 1.
+- `npm run build:app` ran after the last source change. Browser `app-react` and `app-comment-write-react`: 2 files, 23 tests, all pass.
+
+**Not done** (suggestions left alone, as asked): the `__Host-` cookie name, and the Arcade tokens on the HTML skeleton.
