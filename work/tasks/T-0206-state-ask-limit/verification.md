@@ -55,3 +55,6 @@ None.
 
 - The full workers project and the full browser suite (only the files above).
 - Behaviour in a real deployed app (not part of review).
+
+## Note from the executive
+Suggestion 1 is accepted as it stands: the count is kept per page while the app stays open, so it does not start again when the same page is opened again without a reload. A looping page can stay refused for up to 60 seconds after the person comes back to it; no acceptance criterion fails. Suggestions 2 and 3 are left as notes.

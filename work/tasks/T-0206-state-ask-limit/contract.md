@@ -1,7 +1,7 @@
 ---
 id: T-0206
 title: Slow down a page that asks the app for its data in a loop
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
