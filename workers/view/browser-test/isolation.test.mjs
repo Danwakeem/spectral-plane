@@ -6,7 +6,7 @@ import { createSocket } from "node:dgram";
 import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { freePort, startStack } from "./stack.mjs";
+import { listenOnFreePort, startStack } from "./stack.mjs";
 
 const PROBE_PATH = "/v1/artifacts/00000000-0000-7000-8000-000000000000";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -137,8 +137,6 @@ beforeAll(async () => {
 
   // Stands in front of the viewer for /s/ and records every request that arrives, with its headers.
   // The viewer's CSP names this origin, so that it is the address a page may call.
-  const statePort = await freePort();
-  stateProxy = `http://127.0.0.1:${statePort}`;
   const stateServer = createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
@@ -156,7 +154,8 @@ beforeAll(async () => {
     const answer = Object.fromEntries([...upstream.headers].filter(([name]) => !["content-encoding", "content-length", "transfer-encoding", "connection"].includes(name)));
     response.writeHead(upstream.status, answer).end(Buffer.from(await upstream.arrayBuffer()));
   });
-  await new Promise((resolve) => stateServer.listen(statePort, "127.0.0.1", resolve));
+  await listenOnFreePort(stateServer);
+  stateProxy = `http://127.0.0.1:${stateServer.address().port}`;
   servers.push(stateServer);
   stack = await startStack({ artifactOrigin: stateProxy });
 

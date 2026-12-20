@@ -288,6 +288,7 @@ describe("bulk actions", () => {
     const dialog = page.getByRole("alertdialog");
     await text(dialog, "Make 2 pages public?");
     await dialog.getByRole("button", { name: "Make public" }).click();
+    await finished("2 pages made public.");
     await count(bar(), 0);
     await expect.poll(() => states(["Alpha", "Beta"])).toEqual({ Alpha: "public", Beta: "public" });
     await expect.poll(() => status(pages.Alpha.viewUrl), { timeout: 8_000 }).toBe(200);

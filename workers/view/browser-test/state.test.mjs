@@ -5,7 +5,7 @@ import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { STATE_PAGE_EXAMPLE } from "../../../packages/core/src/state-example.ts";
 import { KEY, META, startWorkers } from "../test/workers.mjs";
-import { freePort } from "./stack.mjs";
+import { onFreePort } from "./stack.mjs";
 
 // The page is the example in the tool descriptions: it finds its address from its own path, shows a value
 // with textContent, and changes the slot with the seq it last saw. The URL fragment is what it writes.
@@ -58,9 +58,10 @@ async function published(on = true) {
 }
 
 beforeAll(async () => {
-  const port = await freePort();
-  view = `http://127.0.0.1:${port}`;
-  workers = await startWorkers({ viewPort: port, artifactOrigin: view });
+  workers = await onFreePort((port) => {
+    view = `http://127.0.0.1:${port}`;
+    return startWorkers({ viewPort: port, artifactOrigin: view });
+  });
   ({ artifactId, url } = await published());
   // Two browsers, so that "a second browser" is a separate process with nothing in common.
   browsers = [await chromium.launch(), await chromium.launch()];

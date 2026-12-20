@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { pageCommentsLib } from "../../api/src/page-comments-lib.js";
 import { META } from "../test/workers.mjs";
 import { openComments, openMenu, pressMenu, setSwitch } from "./page-view.mjs";
-import { FOUNDER_KEY, freePort, startStack } from "./stack.mjs";
+import { FOUNDER_KEY, listenOnFreePort, startStack } from "./stack.mjs";
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const SHOTS = process.env.T0121_SHOTS;
@@ -57,12 +57,12 @@ beforeAll(async () => {
   github = await standIn();
   stack = await startStack({ github: `http://127.0.0.1:${github.address().port}` });
   hostJs = (await build({ entryPoints: [here("chat-preview-host/host.js")], bundle: true, write: false, format: "esm", logLevel: "silent" })).outputFiles[0].text;
-  hostPort = await freePort();
   hostServer = createServer((request, response) => {
     if (request.url === "/host.js") return response.writeHead(200, { "content-type": "text/javascript" }).end(hostJs);
     response.writeHead(200, { "content-type": "text/html" }).end('<!DOCTYPE html><body><script type="module" src="/host.js"></script></body>');
   });
-  await new Promise((resolve) => hostServer.listen(hostPort, "localhost", resolve));
+  await listenOnFreePort(hostServer, "localhost");
+  hostPort = hostServer.address().port;
   browser = await chromium.launch();
   context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "light" });
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: stack.app });
