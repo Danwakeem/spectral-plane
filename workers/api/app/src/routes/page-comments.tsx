@@ -524,13 +524,23 @@ export function Component() {
             version {page.version}
             {!published && " · " + (page.state === "archived" ? "archived" : "removed")}
           </Badge>
+          {/* The same tag as the visibility one beside it (T-0222). The button is the touch area (40 px high on a phone, invisible); the tag drawn in it is the Badge itself. */}
           {framed && (
-            <Badge asChild variant="outline" className="aria-expanded:bg-accent aria-expanded:text-accent-foreground hover:bg-accent bar-tiny:hidden max-md:min-h-10">
-              <button id="comments-toggle" type="button" aria-expanded={panelOpen} onClick={() => store.setTab(panelOpen ? "page" : "comments")}>
+            <button
+              id="comments-toggle"
+              type="button"
+              aria-expanded={panelOpen}
+              onClick={() => store.setTab(panelOpen ? "page" : "comments")}
+              className="group inline-flex cursor-pointer items-center outline-none bar-tiny:hidden max-md:min-h-10"
+            >
+              <Badge
+                variant={manages && page.visibility !== "restricted" ? "secondary" : "outline"}
+                className="group-hover:bg-accent group-hover:text-accent-foreground group-focus-visible:border-ring group-focus-visible:ring-[3px] group-focus-visible:ring-ring/50 group-aria-expanded:bg-primary group-aria-expanded:text-primary-foreground"
+              >
                 <MessageSquareIcon />
                 Comments ({open})
-              </button>
-            </Badge>
+              </Badge>
+            </button>
           )}
         </div>
         {published && (
