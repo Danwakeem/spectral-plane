@@ -1,7 +1,7 @@
 ---
 id: T-0221
 title: "Spaces: rename a space, delete an empty space, change a member's role"
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

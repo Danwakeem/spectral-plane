@@ -1832,7 +1832,7 @@ app_request "app react: the members of a space without a session" '/_api/spaces/
 want "app react: the members of a space without a session" 401
 json_headers_are "app react: the members of a space without a session"
 check "app react: the members of a space without a session: one fixed error and nothing else" '. == {"error": {"code": "unauthorized"}}'
-for path in /_api/spaces/invite /_api/spaces/revoke-invite /_api/spaces/remove-member /_api/spaces/leave /_api/spaces/public-pages; do
+for path in /_api/spaces/invite /_api/spaces/revoke-invite /_api/spaces/remove-member /_api/spaces/leave /_api/spaces/public-pages /_api/spaces/rename /_api/spaces/member-role /_api/spaces/delete; do
   app_request "app react: $path without a session" "$path" -X POST -H "Origin: $app_origin" -H 'Content-Type: application/json' --data '{}'
   want "app react: $path without a session" 401
   json_headers_are "app react: $path without a session"

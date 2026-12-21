@@ -509,6 +509,9 @@ const resumeTarget = (request: Request): string | null => {
   if (query === null) return null;
   const page = /^page=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(query)?.[1];
   if (page !== undefined) return `/pages/${page}`;
+  // T-0221: a space's own screen, exactly `space=<uuid>`, to exactly `/spaces/<uuid>`.
+  const space = /^space=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(query)?.[1];
+  if (space !== undefined) return `/spaces/${space}`;
   // T-0168 (R-0020 S12): an invite's own address, exactly `invite=<64 hex>`. The pattern is INVITE_SECRET's: nothing else is ever a target.
   const invite = /^invite=([0-9a-f]{64})$/.exec(query)?.[1];
   return invite === undefined ? `/authorize?${query}` : `/invite/${invite}`;

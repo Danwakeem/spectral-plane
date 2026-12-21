@@ -445,6 +445,15 @@ describe("signing in with the query kept hands back to /authorize, and only ther
     expect(refreshTarget(await (await callback([authorizeCookie(encode(`page=${id}\n`))])).text())).toBe("/pages");
   });
 
+  it("brings the person back to a space's own screen after sign-in (T-0221): exactly space=<uuid>, to exactly /spaces/<uuid>, and nothing else", async () => {
+    const id = "01a27cc6-8a49-4681-adac-468b80dd13f5";
+    expect(refreshTarget(await (await callback([authorizeCookie(encode(`space=${id}`))])).text())).toBe(`/spaces/${id}`);
+    for (const value of [`space=${id}&x=1`, `space=${id.toUpperCase()}`, `space=../../${id}`, `space=//evil.example/${id}`]) {
+      const target = refreshTarget(await (await callback([authorizeCookie(encode(value))])).text())!;
+      expect(target.startsWith("/authorize?"), value).toBe(true);
+    }
+  });
+
   it("brings the person back to an invite after sign-in (T-0168, R-0020 S12): exactly invite=<64 hex>, to exactly /invite/<64 hex>, and nothing else", async () => {
     const secret = "ab".repeat(32);
     const done = await callback([authorizeCookie(encode(`invite=${secret}`))]);

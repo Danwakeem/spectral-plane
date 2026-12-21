@@ -49,6 +49,9 @@ import {
   listSpaceAccess,
   revokeSpaceInvite,
   removeSpaceMember,
+  renameSpace,
+  setSpaceMemberRole,
+  deleteSpace,
   leaveSpace,
   setSpacePublicPages,
   revokePageInvite,
@@ -268,6 +271,9 @@ const KNOWN = new Set([
   "POST /_api/spaces/remove-member",
   "POST /_api/spaces/leave",
   "POST /_api/spaces/public-pages",
+  "POST /_api/spaces/rename",
+  "POST /_api/spaces/member-role",
+  "POST /_api/spaces/delete",
   "GET /_api/folders",
   "POST /_api/folders/make",
   "POST /_api/folders/rename",
@@ -550,6 +556,19 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
       const done = await setSpacePublicPages({ token, csrf, space: spaceOf(body), publicPages: body.publicPages }, context);
       return done.ok ? jsonAnswer(done.value) : spaceError(done.error);
     }
+    // Renaming, changing a member's role and deleting a space (T-0221): an Admin's session and form token. The same answers as the routes above: a non-member gets the unknown-space answer, a member who is no Admin a 403.
+    case "POST /_api/spaces/rename": {
+      const done = await renameSpace({ token, csrf, space: spaceOf(body), name: body.name }, context);
+      return done.ok ? jsonAnswer({ space: done.value }) : spaceError(done.error);
+    }
+    case "POST /_api/spaces/member-role": {
+      const done = await setSpaceMemberRole({ token, csrf, space: spaceOf(body), person: body.person, role: body.role }, context);
+      return done.ok ? jsonAnswer(done.value) : spaceError(done.error);
+    }
+    case "POST /_api/spaces/delete": {
+      const done = await deleteSpace({ token, csrf, space: spaceOf(body) }, context);
+      return done.ok ? jsonAnswer(done.value) : spaceError(done.error);
+    }
     // Moving pages between spaces (T-0211): the person's own session and form token, never a key. `target` is a shared space's id; left out it is the person's own space. Answered per page.
     case "POST /_api/pages/move-space": {
       const done = await moveMyPagesToSpace({ token, csrf, artifactIds: body.artifactIds, target: body.target }, context);
@@ -681,7 +700,7 @@ export async function handleReact(request: Request, env: Env): Promise<Response 
   if (api) return await apiRoute(request, env, `${request.method} ${pathname}`, session);
   // A visitor with no session is sent home from every one of these addresses, as `/pages` always did.
   // A page's own address is kept while the person signs in, and they come back to it (R-0020 S12): exactly `/pages/<uuid>`, which `resumeTarget` checks again.
-  if (session === null) return COMMENT_VIEW.test(pathname) ? redirect("/", [authorizeCookie(`page=${pathname.slice("/pages/".length)}`)]) : redirect("/");
+  if (session === null) return COMMENT_VIEW.test(pathname) ? redirect("/", [authorizeCookie(`page=${pathname.slice("/pages/".length)}`)]) : SPACE_VIEW.test(pathname) ? redirect("/", [authorizeCookie(`space=${pathname.slice("/spaces/".length)}`)]) : redirect("/");
   if (SCREENS.has(pathname) || COMMENT_VIEW.test(pathname) || SPACE_VIEW.test(pathname)) return shell(env, pathname);
   // An old address goes to the screen's main address with the query it came with (`?q=`, `?done=`); the target is never taken from the request.
   return redirect(Object.hasOwn(MOVED, pathname) ? `${MOVED[pathname]}${search}` : "/pages");
