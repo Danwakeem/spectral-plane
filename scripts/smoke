@@ -1831,6 +1831,22 @@ json_headers_are "app react: a page move between spaces without a session"
 app_request "app react: a page move between spaces from elsewhere" /_api/pages/move-space -X POST -H 'Origin: https://elsewhere.invalid' -H 'Content-Type: application/json' --data '{}'
 want "app react: a page move between spaces from elsewhere" 403
 json_headers_are "app react: a page move between spaces from elsewhere"
+# T-0217: the invites, members and setting of a space are an Admin's session alone: with no session each refuses (a read in fixed JSON, a write with the form token's Origin check first), and a stranger's Origin is refused.
+app_request "app react: the members of a space without a session" '/_api/spaces/access?space=smoke'
+want "app react: the members of a space without a session" 401
+json_headers_are "app react: the members of a space without a session"
+check "app react: the members of a space without a session: one fixed error and nothing else" '. == {"error": {"code": "unauthorized"}}'
+for path in /_api/spaces/invite /_api/spaces/revoke-invite /_api/spaces/remove-member /_api/spaces/leave /_api/spaces/public-pages; do
+  app_request "app react: $path without a session" "$path" -X POST -H "Origin: $app_origin" -H 'Content-Type: application/json' --data '{}'
+  want "app react: $path without a session" 401
+  json_headers_are "app react: $path without a session"
+  app_request "app react: $path from elsewhere" "$path" -X POST -H 'Origin: https://elsewhere.invalid' -H 'Content-Type: application/json' --data '{}'
+  want "app react: $path from elsewhere" 403
+  json_headers_are "app react: $path from elsewhere"
+done
+app_request "app react: a key is no space-members session" '/_api/spaces/access?space=smoke' -H 'Authorization: Bearer x:y:z'
+want "app react: a key is no space-members session" 403
+json_headers_are "app react: a key is no space-members session"
 app_request "app react: a key is no space session" /_api/spaces -H 'Authorization: Bearer x:y:z'
 want "app react: a key is no space session" 403
 json_headers_are "app react: a key is no space session"

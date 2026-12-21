@@ -278,6 +278,16 @@ const unusablePage = () => html("This invite link can't be used", `<h1>This invi
 const publicInvitePage = () =>
   html("This page is public", `<h1>This page is public</h1>\n<p>${esc(INVITE_PUBLIC_SENTENCE)}</p>\n<p><a class="button outline" href="/pages">Go to your pages</a></p>`, 200, [], INVITE_POSTS);
 
+/** A link to a space that cannot be used yet because the space or the person is full (T-0217): said only to someone holding a live link its maker may still make. */
+const spaceFullPage = (why: "members" | "spaces") =>
+  html(
+    "This invite cannot be used yet",
+    `<h1>This invite can't be used yet</h1>\n<p>${esc(why === "members" ? "This space has 50 members, the most there can be. Ask an Admin of the space to make room, then use the link again." : "You belong to 20 spaces, the most there can be. Leave one, then use the link again.")}</p>\n<p><a class="button outline" href="/pages">Go to your pages</a></p>`,
+    200,
+    [],
+    INVITE_POSTS,
+  );
+
 /** The page of an invite for a signed-in person, from `readInvite`. `note` is one of our own sentences (an error of the name step). */
 function offerPage(view: Awaited<ReturnType<typeof readInvite>>, secret: string, session: Session, note = ""): Response {
   if (!view.ok) return unusablePage();
@@ -291,6 +301,42 @@ function offerPage(view: Awaited<ReturnType<typeof readInvite>>, secret: string,
   if (v.kind === "already") {
     return html("You already have access", `<h1>You already have access</h1>\n<p>This link would give you no more than you have. Nothing was used.</p>\n<p><a class="button outline" href="/pages/${esc(v.artifactId)}">Open the page</a></p>`, 200, [], INVITE_POSTS);
   }
+  if (v.kind === "space_own") {
+    return html("Your own invite link", `<h1>This is your own invite link</h1>\n<p>You made it, so there is nothing to accept. Nothing was used: send the link to the person you mean.</p>\n<p><a class="button outline" href="/pages?space=${esc(v.spaceId)}">Open the space</a></p>`, 200, [], INVITE_POSTS);
+  }
+  if (v.kind === "space_already") {
+    return html("You already belong", `<h1>You already belong to this space</h1>\n<p>This link would give you no more than you have in <strong>${esc(cut(v.spaceName, 100))}</strong>. Nothing was used.</p>\n<p><a class="button outline" href="/pages?space=${esc(v.spaceId)}">Open the space</a></p>`, 200, [], INVITE_POSTS);
+  }
+  if (v.kind === "space_full") return spaceFullPage(v.why);
+  if (v.kind === "space_offer") {
+    const who_ = v.inviterName === null ? "Someone" : esc(v.inviterName);
+    const space = esc(cut(v.spaceName, 100));
+    const can = v.role === "admin" ? "manage" : v.role === "contributor" ? "add and change pages in" : "view pages in";
+    const csrf_ = `<input type="hidden" name="csrf" value="${esc(session.csrf)}">`;
+    if (v.needsName) {
+      return html(
+        "Choose your name",
+        `<h1>Choose the name others will see</h1>\n<p>${who_} invited you to join a space. People in a space see each other's names, so choose yours first.</p>\n${note}<form method="post" action="/invite/${esc(secret)}" class="list">${csrf_}<input type="hidden" name="decision" value="name">
+<label for="name">Your name<input type="text" id="name" name="name" maxlength="200" required autocomplete="nickname"></label>
+<button type="submit">Continue</button></form>\n${who}`,
+        200,
+        [],
+        INVITE_POSTS,
+      );
+    }
+    const sees_ = v.takesName === null ? "" : `<p>People in this space will see you as <strong>${esc(v.takesName)}</strong>. You can change it in your profile.</p>\n`;
+    const raise = v.raises ? `<p>You already belong to this space. Accepting raises your role.</p>\n` : "";
+    return html(
+      "You are invited",
+      `<h1>${who_} invited you to ${can} the space ${space}</h1>\n<p>You would be ${v.role === "admin" ? "an Admin" : v.role === "contributor" ? "a Contributor" : "a Viewer"} of the space.</p>\n${raise}${sees_}${note}<form method="post" action="/invite/${esc(secret)}" class="list">${csrf_}
+<button type="submit" name="decision" value="accept">Accept</button>
+<button type="submit" name="decision" value="decline" class="outline">No thanks</button></form>\n${who}`,
+      200,
+      [],
+      INVITE_POSTS,
+    );
+  }
+  if (v.kind !== "offer") return unusablePage();
   const inviter = v.inviterName === null ? "Someone" : esc(v.inviterName);
   const title = v.title === "" ? "Untitled" : esc(cut(v.title, 200));
   const what = v.role === "edit" ? "view and change" : "view";
@@ -349,9 +395,14 @@ async function inviteAnswer(request: Request, env: Env, secret: string): Promise
   if (!session.ok) return refusedPage();
   if (decision === "accept") {
     const done = await acceptInvite({ token, csrf, secret }, context);
-    if (!done.ok) return done.error.code === "not_found" ? unusablePage() : done.error.code === "conflict" ? publicInvitePage() : refusedPage();
+    if (!done.ok) return done.error.code === "not_found" ? unusablePage() : done.error.code === "conflict" ? publicInvitePage() : done.error.code === "limit_reached" ? spaceFullPage(done.error.message.startsWith("You belong") ? "spaces" : "members") : refusedPage();
     // No display name yet: nothing was spent; the invite page asks for the name first, as when it was opened.
     if (done.value.outcome === "needs_name") return offerPage(await readInvite({ token, secret }, context), secret, session.value);
+    // A space's link: the person is in; the Location is the space's own address, never the secret.
+    if ("spaceId" in done.value) {
+      if (done.value.outcome === "joined") return redirect(`/pages?space=${done.value.spaceId}`);
+      return offerPage(await readInvite({ token, secret }, context), secret, session.value);
+    }
     const to = `/pages/${done.value.artifactId}`;
     if (done.value.outcome === "accepted") return redirect(to);
     return offerPage(await readInvite({ token, secret }, context), secret, session.value);

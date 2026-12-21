@@ -128,7 +128,7 @@ describe("a person makes a space and works in it", () => {
 
     expect(await spaces(a)).toEqual([]);
     const spaceId = await makeSpaceVia(a, "  Studio  ");
-    expect(await spaces(a)).toEqual([{ id: spaceId, name: "Studio", role: "admin" }]);
+    expect(await spaces(a)).toEqual([{ id: spaceId, name: "Studio", role: "admin", publicPages: true }]);
     expect((await env.DB.prepare("SELECT created_by, public_pages FROM spaces WHERE id = ?").bind(spaceId).first())).toEqual({ created_by: a.accountId, public_pages: 1 });
     expect(spaceId).not.toBe(a.accountId);
 
@@ -379,7 +379,7 @@ describe("role by role", () => {
       expect(one.body.role).toBe(who === w.ada || who === w.bea ? "manage" : who === w.cy ? "edit" : "view");
       expect(one.body.ownerName).toBeNull();
     }
-    expect((await get(`/_api/spaces`, w.vi)).body.spaces).toEqual([{ id: w.spaceId, name: "Team", role: "viewer" }]);
+    expect((await get(`/_api/spaces`, w.vi)).body.spaces).toEqual([{ id: w.spaceId, name: "Team", role: "viewer", publicPages: true }]);
     expect((await get(`/_api/spaces`, w.cy)).body.spaces[0].role).toBe("contributor");
     expect((await get(`/_api/spaces`, w.bea)).body.spaces[0].role).toBe("admin");
 

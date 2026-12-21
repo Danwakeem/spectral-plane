@@ -553,7 +553,7 @@ export async function whoami(ctx: Context): Promise<Result<WhoAmI>> {
   // The spaces of the person, read now (a membership removed a moment ago is gone). A house key has no person and no spaces.
   // Left out for a person in no space, so that their answer is exactly what it was.
   const spaces = principal.account !== undefined ? await ctx.store.listSpaces(principal.account) : [];
-  if (spaces.length > 0) base.spaces = spaces;
+  if (spaces.length > 0) base.spaces = spaces.map(({ id, name, role }) => ({ id, name, role }));
   if (!ctx.profiles) return { ok: true, value: base };
   const profile = await readProfile(ctx);
   return { ok: true, value: { ...base, name: profile.ok ? profile.value.name : null } };
@@ -3498,8 +3498,13 @@ export interface MySpace {
   role: SpaceRole;
 }
 
+/** A space in the person's own list: `publicPages` is false where the space forbids public pages (T-0217), so the app stops offering "Make public…". For every member, never for others. */
+export interface MyListedSpace extends MySpace {
+  publicPages: boolean;
+}
+
 /** The shared spaces the signed-in person belongs to, by name, each with their role. A space whose creator is suspended is listed only to its Admins. */
-export async function listMySpaces(input: unknown, ctx: PersonContext): Promise<Result<{ spaces: MySpace[] }>> {
+export async function listMySpaces(input: unknown, ctx: PersonContext): Promise<Result<{ spaces: MyListedSpace[] }>> {
   const person = await personOf(input, ctx, false);
   if (!person.ok) return person;
   return { ok: true, value: { spaces: await ctx.store.listSpaces(person.value.principal.account!) } };
@@ -3527,6 +3532,150 @@ export async function createMySpace(input: unknown, ctx: PersonContext): Promise
     case "refused":
       return fail("unavailable", "the space could not be made just now, so nothing was made. Please try again");
   }
+}
+
+// Inviting people to a shared space, its members, leaving and removing, and the public-pages setting (T-0217, R-0026 §2 and §3, FDN-091, FDN-094). Every capability here is the person's own
+// session (`personOf`) and every write also needs the form token: no key, connection, `/v1` route or tool carries either, so an agent never invites, removes or changes the setting. A person
+// who cannot see the space at all (not a member, or a Viewer or Contributor of a space that is not served) gets the one unknown-space answer, whatever they asked; a member who sees it but
+// is not an Admin gets a plain refusal. The space is judged before any other input, so the answer to a malformed field does not tell a stranger the space exists.
+
+/** The most members a space has (R-0026 §2). */
+export const SPACE_MEMBERS_MAX = 50;
+/** The most live invites a space has at once (R-0026 §2). */
+export const SPACE_INVITES_MAX = 50;
+/** The words for the last Admin who tries to leave or is removed (nothing is changed). */
+export const LAST_ADMIN_WORDS = "this is the last Admin of the space, and a space needs one. Invite someone as an Admin first.";
+const SPACE_FULL_WORDS = "This space has 50 members, the most there can be. Ask an Admin of the space to make room, then use the link again.";
+const SPACES_FULL_WORDS = "You belong to 20 spaces, the most there can be. Leave one, then use the link again.";
+const SPACE_ROLES = ["viewer", "contributor", "admin"] as const;
+const rankOfSpaceRole = (role: SpaceRole): number => (role === "admin" ? 3 : role === "contributor" ? 2 : 1);
+const noSuchPerson = () => fail("not_found", "no such person");
+
+/**
+ * A space the person may manage (an Admin, by the rule), or why not: the unknown-space answer where they cannot see it, a plain refusal (`refused`, with words) where they are a member who
+ * cannot manage it. `what` finishes "only an Admin of a space can …".
+ */
+async function spaceToManage(person: { principal: AgentPrincipal }, ctx: { store: ArtifactStore }, raw: unknown, what: string): Promise<Result<{ id: string }>> {
+  const seen = await spaceAccess(person, ctx, raw, "view");
+  if (!seen.ok) return seen;
+  if (seen.value.role !== "manage") return fail("refused", `only an Admin of a space can ${what}.`);
+  return { ok: true, value: { id: seen.value.id } };
+}
+
+/** The opaque name of a member of one space for Remove: an HMAC of the space and the account, so it is not the account id, differs in every space, and is no page's author key. */
+const memberHandle = (space: string, accountId: string, ctx: { authorKeySecret?: string }) => authorKeyOf(`space:${space}`, accountId, ctx.authorKeySecret ?? "");
+
+/**
+ * Makes an invite link to a space, for a role (viewer, contributor or admin), as one of its Admins. The secret is in the answer and nowhere else: a link is a secret that grants a role on every
+ * page of the space, stored as its SHA-256, single-use, and valid for as long as a page invite (`INVITE_SECONDS`). At most `SPACE_INVITES_MAX` live per space, counted in the writing statement. A
+ * session inside the hold of a join by address makes none.
+ */
+export async function makeSpaceInvite(input: unknown, ctx: PersonContext): Promise<Result<{ secret: string; spaceId: string; role: SpaceRole; expiresAt: string }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const space = await spaceToManage(person.value, ctx, field(input, "space"), "invite people");
+  if (!space.ok) return space;
+  const role = field(input, "role");
+  if (role !== "viewer" && role !== "contributor" && role !== "admin") return fail("invalid_request", 'role must be "viewer", "contributor" or "admin"');
+  if (person.value.session.held) return fail("held", "this session may not invite yet");
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const secret = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  const at = ctx.now.toISOString();
+  const expiresAt = new Date(ctx.now.getTime() + INVITE_SECONDS * 1000).toISOString();
+  const made = await ctx.store.makeSpaceInvite({ id: crypto.randomUUID(), fingerprint: await sha256Hex(secret), space: space.value.id, role, by: person.value.principal.account!, at, expiresAt, maxLive: SPACE_INVITES_MAX });
+  if (made === "full") return fail("limit_reached", `this space has ${SPACE_INVITES_MAX} live invites already. Revoke one, or wait for one to end, then try again.`);
+  if (made === "none") return fail("conflict", "this space cannot take an invite just now, so none was made.");
+  return { ok: true, value: { secret, spaceId: space.value.id, role, expiresAt } };
+}
+
+/** Who belongs to a space and its live invites, for its Admins. */
+export interface SpaceAccess {
+  /** Each member: `handle` (the opaque name Remove takes, not an account id and no use in another space), a display name (null if they have none; untrusted text, draw it as text), the role, and `you`. */
+  members: { handle: string; name: string | null; role: SpaceRole; since: string; you: boolean }[];
+  /** Each live invite: its id (for Revoke), the role and when it ends. Never a secret. */
+  invites: { inviteId: string; role: SpaceRole; createdAt: string; expiresAt: string }[];
+  publicPages: boolean;
+  max: { invites: number; members: number };
+}
+
+/** The members and live invites of a space, for its Admins. Never an account id, a sign-in name or an address. */
+export async function listSpaceAccess(input: unknown, ctx: PersonContext): Promise<Result<SpaceAccess>> {
+  const person = await personOf(input, ctx, false);
+  if (!person.ok) return person;
+  const space = await spaceToManage(person.value, ctx, field(input, "space"), "see who belongs to it");
+  if (!space.ok) return space;
+  const me = person.value.principal.account!;
+  const rows = await ctx.store.spaceMembers(space.value.id);
+  const names = await ctx.store.displayNames(rows.map((r) => r.accountId));
+  const members = await Promise.all(rows.map(async (r) => ({ handle: await memberHandle(space.value.id, r.accountId, ctx), name: names.get(r.accountId) ?? null, role: r.role, since: r.addedAt, you: r.accountId === me })));
+  const live = await ctx.store.liveSpaceInvites(space.value.id, ctx.now.toISOString());
+  const facts = await ctx.store.memberSpace(space.value.id, me);
+  return {
+    ok: true,
+    value: { members, invites: live.map((i) => ({ inviteId: i.id, role: i.role, createdAt: i.createdAt, expiresAt: i.expiresAt })), publicPages: facts?.publicPages ?? true, max: { invites: SPACE_INVITES_MAX, members: SPACE_MEMBERS_MAX } },
+  };
+}
+
+/** Ends one live invite of a space, for its Admins. Used, ended and unknown ids are "no such invite". */
+export async function revokeSpaceInvite(input: unknown, ctx: PersonContext): Promise<Result<{ revoked: true }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const space = await spaceToManage(person.value, ctx, field(input, "space"), "revoke an invite");
+  if (!space.ok) return space;
+  const inviteId = field(input, "inviteId");
+  if (typeof inviteId !== "string" || !ARTIFACT_ID.test(inviteId)) return noSuchInvite();
+  const done = await ctx.store.revokeSpaceInvite({ space: space.value.id, inviteId, by: person.value.principal.account!, at: ctx.now.toISOString() });
+  return done ? { ok: true, value: { revoked: true } } : noSuchInvite();
+}
+
+/**
+ * Removes a member (`person` is a `handle` from `listSpaceAccess`), for the space's Admins. The one write ends, in the same transaction, the person's live invites to the space and their page
+ * invites of its pages, their pins of its pages and their grants on them, so that at the next request they read nothing of it. The last Admin is never removed (`LAST_ADMIN_WORDS`).
+ * An Admin who names their own handle leaves.
+ */
+export async function removeSpaceMember(input: unknown, ctx: PersonContext): Promise<Result<{ removed: true }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const space = await spaceToManage(person.value, ctx, field(input, "space"), "remove a member");
+  if (!space.ok) return space;
+  const handle = field(input, "person");
+  if (typeof handle !== "string" || !/^[0-9a-f]{32}$/.test(handle)) return noSuchPerson();
+  for (const member of await ctx.store.spaceMembers(space.value.id)) {
+    if ((await memberHandle(space.value.id, member.accountId, ctx)) !== handle) continue;
+    const done = await ctx.store.removeSpaceMember({ space: space.value.id, account: member.accountId, by: person.value.principal.account!, at: ctx.now.toISOString() });
+    if (done === "last_admin") return fail("conflict", LAST_ADMIN_WORDS);
+    return done === "removed" ? { ok: true, value: { removed: true } } : noSuchPerson();
+  }
+  return noSuchPerson();
+}
+
+/** Any member leaves the space they see. The last Admin cannot (`LAST_ADMIN_WORDS`). The same ending as a removal. */
+export async function leaveSpace(input: unknown, ctx: PersonContext): Promise<Result<{ left: true }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const space = await spaceAccess(person.value, ctx, field(input, "space"), "view");
+  if (!space.ok) return space;
+  const me = person.value.principal.account!;
+  const done = await ctx.store.removeSpaceMember({ space: space.value.id, account: me, by: me, at: ctx.now.toISOString() });
+  if (done === "last_admin") return fail("conflict", LAST_ADMIN_WORDS);
+  return done === "removed" ? { ok: true, value: { left: true } } : noSuchSpace();
+}
+
+/**
+ * Allows or forbids public pages in a space (FDN-094), for its Admins. Forbidding makes every public page of the space private and clears the visitor edits of its pages in the same batch,
+ * and answers how many pages were made private; allowing changes no page. While it is off no route makes a page of the space public (`setMyPageVisibility`, `moveMyPagesToSpace` and the
+ * writing statements read the same column).
+ */
+export async function setSpacePublicPages(input: unknown, ctx: PersonContext): Promise<Result<{ publicPages: boolean; madePrivate: number }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const space = await spaceToManage(person.value, ctx, field(input, "space"), "change whether it allows public pages");
+  if (!space.ok) return space;
+  const allow = field(input, "publicPages");
+  if (typeof allow !== "boolean") return fail("invalid_request", "publicPages must be true or false");
+  const done = await ctx.store.setSpacePublicPages({ space: space.value.id, by: person.value.principal.account!, publicPages: allow });
+  if (done === null) return noSuchSpace();
+  return { ok: true, value: { publicPages: allow, madePrivate: done.madePrivate } };
 }
 
 /** What one page's move answered: done (`moved` false when the page was already in the target, so nothing changed), or the refusal's code and its fixed words. */
@@ -4358,7 +4507,15 @@ export type InviteView =
   | { kind: "already"; artifactId: string }
   /** The page is public, so the invite cannot be accepted (it works again if the page is made private). Holds no title and no name. */
   | { kind: "public" }
-  | { kind: "offer"; role: PageGrantRole; title: string; inviterName: string | null; needsName: boolean; /** The sign-in name that accepting will save as the display name (T-0179); null when the person already has one, or must choose. */ takesName: string | null };
+  | { kind: "offer"; role: PageGrantRole; title: string; inviterName: string | null; needsName: boolean; /** The sign-in name that accepting will save as the display name (T-0179); null when the person already has one, or must choose. */ takesName: string | null }
+  // A link to a shared space (T-0217). Only a person holding a live link that its maker may still make is told the space's name (untrusted text: draw it as text).
+  /** The person made it: spends nothing. */
+  | { kind: "space_own"; spaceId: string; spaceName: string }
+  /** The person is a member with this role or a higher one: spends nothing. */
+  | { kind: "space_already"; spaceId: string; spaceName: string }
+  /** The link would be accepted if the space had room or the person belonged to fewer spaces: `why` says which. */
+  | { kind: "space_full"; why: "members" | "spaces"; spaceName: string }
+  | { kind: "space_offer"; role: SpaceRole; spaceName: string; inviterName: string | null; needsName: boolean; takesName: string | null; /** The person is a member already and the link raises their role. */ raises: boolean };
 
 /**
  * The invite the secret names, as the person who holds it may see it. A used, ended, revoked or unknown invite, an invite of a page that is archived or whose owner is
@@ -4370,23 +4527,45 @@ export async function readInvite(input: unknown, ctx: PersonContext): Promise<Re
   const secret = field(input, "secret");
   if (typeof secret !== "string" || !INVITE_SECRET.test(secret)) return { ok: true, value: { kind: "unusable" } };
   const account = person.value.session.accountId;
-  const facts = await ctx.store.inviteOf(await sha256Hex(secret), account, ctx.now.toISOString());
-  if (!facts || !facts.live || !facts.pageUsable) return { ok: true, value: { kind: "unusable" } };
+  const fingerprint = await sha256Hex(secret);
+  const facts = await ctx.store.inviteOf(fingerprint, account, ctx.now.toISOString());
+  // Not a page's link: it may be a space's (T-0217). A secret that is neither is the one `unusable`.
+  if (!facts) return readSpaceInvite(fingerprint, account, person.value.session, ctx);
+  if (!facts.live || !facts.pageUsable) return { ok: true, value: { kind: "unusable" } };
   if (facts.createdBy === account) return { ok: true, value: { kind: "own", artifactId: facts.artifactId } };
   if (facts.hasGrant) return { ok: true, value: { kind: "already", artifactId: facts.artifactId } };
   if (facts.pagePublic) return { ok: true, value: { kind: "public" } };
-  // No chosen name: the sign-in name is taken when the display-name rules accept it; only otherwise the person is asked (T-0179).
-  const takes = person.value.session.displayName === null ? displayNameOf(person.value.session.name) : null;
-  const takesName = takes !== null && takes.ok ? takes.value : null;
-  const needsName = person.value.session.displayName === null && takesName === null;
+  const { takesName, needsName } = nameStep(person.value.session);
   return { ok: true, value: { kind: "offer", role: facts.role, title: facts.title, inviterName: facts.makerName, needsName, takesName } };
+}
+
+/** No chosen name: the sign-in name is taken when the display-name rules accept it; only otherwise the person is asked (T-0179). */
+function nameStep(session: Session): { takesName: string | null; needsName: boolean } {
+  const takes = session.displayName === null ? displayNameOf(session.name) : null;
+  const takesName = takes !== null && takes.ok ? takes.value : null;
+  return { takesName, needsName: session.displayName === null && takesName === null };
+}
+
+/** What a link to a space says to the person who holds it, by the rule of `acceptSpaceInvite`; every link that cannot be used is the one `unusable`. */
+async function readSpaceInvite(fingerprint: string, account: string, session: Session, ctx: PersonContext): Promise<Result<InviteView>> {
+  const facts = await ctx.store.spaceInviteOf(fingerprint, account, ctx.now.toISOString());
+  if (!facts || !facts.live || !facts.usable) return { ok: true, value: { kind: "unusable" } };
+  if (facts.createdBy === account) return { ok: true, value: { kind: "space_own", spaceId: facts.spaceId, spaceName: facts.name } };
+  if (facts.memberRole !== null && rankOfSpaceRole(facts.memberRole) >= rankOfSpaceRole(facts.role)) return { ok: true, value: { kind: "space_already", spaceId: facts.spaceId, spaceName: facts.name } };
+  if (facts.memberRole === null && facts.members >= SPACE_MEMBERS_MAX) return { ok: true, value: { kind: "space_full", why: "members", spaceName: facts.name } };
+  if (facts.memberRole === null && facts.memberships >= SPACES_MEMBER_MAX) return { ok: true, value: { kind: "space_full", why: "spaces", spaceName: facts.name } };
+  const { takesName, needsName } = nameStep(session);
+  return { ok: true, value: { kind: "space_offer", role: facts.role, spaceName: facts.name, inviterName: facts.makerName, needsName, takesName, raises: facts.memberRole !== null } };
 }
 
 /**
  * Accepts the invite: one conditional batch in the store (S9), so two accepts at once make one grant and an invite is spent once. The role is the one stored at
  * making. `accepted` carries the page to open; `own` and `already` spend nothing. Anything that cannot be used is "no such invite", the one answer.
  */
-export async function acceptInvite(input: unknown, ctx: PersonContext): Promise<Result<{ outcome: "accepted" | "own" | "already"; artifactId: string } | { outcome: "needs_name" }>> {
+export async function acceptInvite(
+  input: unknown,
+  ctx: PersonContext,
+): Promise<Result<{ outcome: "accepted" | "own" | "already"; artifactId: string } | { outcome: "joined" | "space_own" | "space_already"; spaceId: string } | { outcome: "needs_name" }>> {
   const person = await personOf(input, ctx, true);
   if (!person.ok) return person;
   const secret = field(input, "secret");
@@ -4398,7 +4577,7 @@ export async function acceptInvite(input: unknown, ctx: PersonContext): Promise<
   let takesName: string | null = null;
   if (person.value.session.displayName === null) {
     const seen = await readInvite(input, ctx);
-    if (seen.ok && seen.value.kind === "offer") {
+    if (seen.ok && (seen.value.kind === "offer" || seen.value.kind === "space_offer")) {
       if (seen.value.needsName) return { ok: true, value: { outcome: "needs_name" } };
       takesName = seen.value.takesName;
     }
@@ -4410,10 +4589,15 @@ export async function acceptInvite(input: unknown, ctx: PersonContext): Promise<
   if (spent !== null) {
     return { ok: true, value: { outcome: "accepted", artifactId: spent } };
   }
+  // Not a page's link, or not one that could be spent: a space's link is tried in its own batch (T-0217), which spends only a link of kind "space".
+  const joined = await ctx.store.acceptSpaceInvite({ fingerprint, account, at, maxMembers: SPACE_MEMBERS_MAX, maxSpaces: SPACES_MEMBER_MAX, takeName: takesName });
+  if (joined !== null) return { ok: true, value: { outcome: "joined", spaceId: joined } };
   // Nothing was changed. Say why only where saying it reveals nothing: the person's own invite, and a page they already have.
   const view = await readInvite(input, ctx);
   if (view.ok && (view.value.kind === "own" || view.value.kind === "already")) return { ok: true, value: { outcome: view.value.kind, artifactId: view.value.artifactId } };
   if (view.ok && view.value.kind === "public") return invitePublic();
+  if (view.ok && (view.value.kind === "space_own" || view.value.kind === "space_already")) return { ok: true, value: { outcome: view.value.kind, spaceId: view.value.spaceId } };
+  if (view.ok && view.value.kind === "space_full") return fail("limit_reached", view.value.why === "members" ? SPACE_FULL_WORDS : SPACES_FULL_WORDS);
   return noSuchInvite();
 }
 
