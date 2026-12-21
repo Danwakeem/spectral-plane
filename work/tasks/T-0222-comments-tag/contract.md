@@ -1,7 +1,7 @@
 ---
 id: T-0222
 title: "Page view: the Comments tag looks like the Public tag"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
