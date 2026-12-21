@@ -14,7 +14,7 @@ The founder, 2026-12-21, with a phone screenshot of a page card's ⋯ menu on Pa
 
 ## Scope
 1. The page card's menu (`workers/api/app/src/components/page-card.tsx`) keeps every item it has today, with the same wording, icons, conditions and behaviour, in this order and grouping, built the same way as the page view's menu:
-   - On top, no label: Comments, Copy link.
+   - On top, no label: Copy link. The founder, the same day, after seeing this plan: "we should get rid of the comments menu item, because simply clicking on the tile brings you to a place where you can add comments." So Comments is removed from the menu wherever the card's tile opens the page view, and kept only on a card whose tile does not (an archived or removed page). Tests that opened the comments through that item click the tile instead and keep what they assert.
    - A group labelled "Organize": Pin or Unpin, Move to… (a folder), Move to a space….
    - A group labelled "Access": Sharing…, Make private… or Make public…, Let visitors change data… (or its other wording).
    - Last, after a separator, no label: the state actions as today (Archive, and the others the card shows for an archived or removed page).
