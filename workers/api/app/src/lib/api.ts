@@ -92,6 +92,8 @@ export interface SpaceData {
   id: string;
   name: string;
   role: "viewer" | "contributor" | "admin";
+  /** False where the space forbids public pages (T-0217): the app then does not offer "Make public…" there. The server refuses it anyway. */
+  publicPages: boolean;
 }
 interface PagesAnswer {
   pages: PageData[];
@@ -296,6 +298,42 @@ export async function makeSpace(csrf: string, name: string): Promise<{ ok: true;
   if (!done.ok) return { ok: false, message: done.message };
   const space = done.body.space as Partial<SpaceData> | undefined;
   return typeof space?.id === "string" && typeof space.name === "string" ? { ok: true, space: space as SpaceData } : { ok: false, message: null };
+}
+
+/** The Admin's view of a space (`GET /_api/spaces/access`, T-0217): members and live invites, never a link. Names are people's own text: draw them as text. */
+export interface SpaceAccessData {
+  members: { handle: string; name: string | null; role: SpaceData["role"]; since: string; you: boolean }[];
+  invites: { inviteId: string; role: SpaceData["role"]; createdAt: string; expiresAt: string }[];
+  publicPages: boolean;
+  max: { invites: number; members: number };
+}
+/** The access list of a space, or null: the person is not an Admin of it (or it is not among theirs), and the server says nothing more. */
+export async function getSpaceAccess(space: string): Promise<SpaceAccessData | null> {
+  const response = await fetch(`/_api/spaces/access?${new URLSearchParams({ space })}`, { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+  if (response.status === 401) return await signedOut();
+  return response.ok ? ((await response.json()) as SpaceAccessData) : null;
+}
+/**
+ * Makes an invite link to a space (T-0220, FDN-095). The answer's `link` is a bearer secret, shown once: the caller (the invite dialog) holds it in its own component
+ * state only and drops it when the dialog closes. It is never put in router data, the address, history or any storage, and this module keeps no copy.
+ */
+export async function makeSpaceInvite(csrf: string, space: string, role: SpaceData["role"]): Promise<{ ok: true; link: string; role: SpaceData["role"]; expiresAt: string } | { ok: false; message: string | null }> {
+  const done = await post("/_api/spaces/invite", { csrf, space, role });
+  if (done.ok) {
+    const { link, expiresAt } = done.body;
+    return typeof link === "string" && typeof expiresAt === "string" ? { ok: true, link, role, expiresAt } : { ok: false, message: null };
+  }
+  return { ok: false, message: done.message };
+}
+export const revokeSpaceInvite = (csrf: string, space: string, inviteId: string) => post("/_api/spaces/revoke-invite", { csrf, space, inviteId });
+/** `person` is the `handle` of the access list. The last Admin is refused, in the server's words. */
+export const removeSpaceMember = (csrf: string, space: string, person: string) => post("/_api/spaces/remove-member", { csrf, space, person });
+export const leaveSpace = (csrf: string, space: string) => post("/_api/spaces/leave", { csrf, space });
+/** Turning it off makes the space's public pages private; the answer's `madePrivate` says how many. */
+export async function setSpacePublicPages(csrf: string, space: string, publicPages: boolean): Promise<{ ok: true; publicPages: boolean; madePrivate: number } | { ok: false; message: string | null }> {
+  const done = await post("/_api/spaces/public-pages", { csrf, space, publicPages });
+  if (!done.ok) return { ok: false, message: done.message };
+  return { ok: true, publicPages: done.body.publicPages === true, madePrivate: typeof done.body.madePrivate === "number" ? done.body.madePrivate : 0 };
 }
 
 /** What one page's move came to, as the server answered for it: `message` is the server's own words for a refusal. */
