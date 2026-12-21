@@ -22,6 +22,8 @@ export type BarAction = {
 export type BarInput = {
   tab: "published" | "archived";
   working: boolean;
+  /** What the person's role allows (a shared space): an action it does not allow is not in the bar at all. */
+  can: { file: boolean; visibility: boolean; archive: boolean };
   counts: { toPublic: number; toPrivate: number; inTab: number; toPin: number; toUnpin: number; toRestore: number };
   onMove: () => void;
   onPublic: () => void;
@@ -35,8 +37,8 @@ export type BarInput = {
 /** Every action the bar offers in this view, in order, with the label, the rule for being disabled and what it runs. */
 export function barActions(i: BarInput): BarAction[] {
   const { counts: c, working } = i;
-  const list: BarAction[] = [{ id: "move", label: "Move to…", icon: <FolderInputIcon />, group: "move", disabled: false, run: i.onMove }];
-  if (i.tab === "published") {
+  const list: BarAction[] = i.can.file ? [{ id: "move", label: "Move to…", icon: <FolderInputIcon />, group: "move", disabled: false, run: i.onMove }] : [];
+  if (i.tab === "published" && i.can.visibility) {
     list.push(
       { id: "public", label: "Make public…", icon: <EyeIcon />, group: "visibility", disabled: working || c.toPublic === 0, run: i.onPublic },
       { id: "private", label: "Make private", icon: <EyeOffIcon />, group: "visibility", disabled: working || c.toPrivate === 0, run: i.onPrivate },
@@ -46,6 +48,7 @@ export function barActions(i: BarInput): BarAction[] {
     { id: "pin", label: "Pin", icon: <PinIcon />, group: "pin", more: true, disabled: working || c.toPin === 0, run: i.onPin },
     { id: "unpin", label: "Unpin", icon: <PinOffIcon />, group: "pin", more: true, disabled: working || c.toUnpin === 0, run: i.onUnpin },
   );
+  if (!i.can.archive) return list;
   if (i.tab === "published") list.push({ id: "archive", label: "Archive…", icon: <ArchiveIcon />, group: "archive", destructive: true, disabled: working || c.inTab === 0, run: i.onArchive });
   else list.push({ id: "restore", label: "Restore", icon: <RotateCcwIcon />, group: "archive", disabled: working || c.toRestore === 0, run: i.onRestore });
   return list;

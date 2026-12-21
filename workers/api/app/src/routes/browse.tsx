@@ -2,16 +2,30 @@
 // A copy is made by the person's own session and form token through the router's action; on success the router sends the person to the new page.
 import { useState } from "react";
 import { GlobeIcon, LockIcon } from "lucide-react";
-import { redirect, useFetcher, useLoaderData, useRouteLoaderData, type ActionFunctionArgs } from "react-router";
+import { Link, redirect, useFetcher, useLoaderData, useRouteLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { copyTemplate, getTemplates, type SessionData, type TemplateData } from "@/lib/api";
+import { copyTemplate, getSpaces, getTemplates, type SessionData, type SpaceData, type TemplateData } from "@/lib/api";
+import { canIn, pagesAddress } from "@/lib/spaces";
 
-export const loader = () => getTemplates();
+interface Listed {
+  templates: TemplateData[];
+  /** The shared space a copy is made in (`?space=`), or null for the person's own. */
+  space: SpaceData | null;
+  /** The address names a space the person may not make pages in (not theirs, or a Viewer): nothing is offered. */
+  spaceMissing: boolean;
+}
+
+export async function loader({ request }: LoaderFunctionArgs): Promise<Listed> {
+  const named = new URL(request.url).searchParams.get("space");
+  const [templates, spaces] = await Promise.all([getTemplates(), named === null ? [] : getSpaces()]);
+  const space = named === null ? null : (spaces.find((s) => s.id === named && canIn(s).template) ?? null);
+  return { templates, space, spaceMissing: named !== null && space === null };
+}
 
 export interface Outcome {
   ok: boolean;
@@ -39,8 +53,10 @@ export async function action({ request }: ActionFunctionArgs): Promise<Outcome |
   const form = await request.formData();
   const visibility = form.get("visibility") === "restricted" ? "restricted" : "public";
   // Only a ticked box on a public copy says anything about visitors; a private copy never carries it.
-  const visitors = visibility === "public" && form.get("visitors") === "yes";
-  const done = await copyTemplate(String(form.get("csrf") ?? ""), String(form.get("templateId") ?? ""), visibility, visitors);
+  const visitors = visibility === "public" && form.get("visitors") === "yes" && form.get("space") === null;
+  // A copy in a shared space is private to the space whatever is sent; the space is named in the form, never left empty.
+  const space = form.get("space") === null || form.get("space") === "" ? null : String(form.get("space"));
+  const done = await copyTemplate(String(form.get("csrf") ?? ""), String(form.get("templateId") ?? ""), space === null ? visibility : "restricted", visitors, space);
   if (done.ok && typeof done.body.artifactId === "string") {
     // A public copy goes to the public link the server answered with (where its card on Pages leads); the address is the answer's own, checked to be a viewer page link.
     const link = typeof done.body.viewUrl === "string" ? viewerLink(done.body.viewUrl) : null;
@@ -71,14 +87,14 @@ function Mark({ template }: { template: TemplateData }) {
 }
 
 /** The dialog's inside: mounted only while it is open, so the choices start at Public, unticked, every time. */
-function CopyBody({ template, onClose }: { template: TemplateData; onClose: () => void }) {
+function CopyBody({ template, space, onClose }: { template: TemplateData; space: SpaceData | null; onClose: () => void }) {
   const session = useRouteLoaderData("root") as SessionData;
   const fetcher = useFetcher<Outcome>();
-  const [visibility, setVisibility] = useState<"public" | "restricted">("public");
+  const [visibility, setVisibility] = useState<"public" | "restricted">(space === null ? "public" : "restricted");
   const [visitors, setVisitors] = useState(false);
   const busy = fetcher.state !== "idle";
   const said = fetcher.data && "message" in fetcher.data ? fetcher.data : undefined;
-  const make = () => void fetcher.submit({ csrf: session.csrf, templateId: template.id, visibility, ...(visibility === "public" && visitors ? { visitors: "yes" } : {}) }, { method: "post" });
+  const make = () => void fetcher.submit({ csrf: session.csrf, templateId: template.id, visibility, ...(visibility === "public" && visitors ? { visitors: "yes" } : {}), ...(space === null ? {} : { space: space.id }) }, { method: "post" });
   return (
     <>
       <DialogHeader>
@@ -86,7 +102,7 @@ function CopyBody({ template, onClose }: { template: TemplateData; onClose: () =
         <DialogDescription>{template.description}</DialogDescription>
       </DialogHeader>
       <RadioGroup value={visibility} onValueChange={(next) => setVisibility(next === "restricted" ? "restricted" : "public")} aria-label="Who can see your copy" className="gap-4">
-        <div className="flex items-start gap-3">
+        {space === null && <div className="flex items-start gap-3">
           <RadioGroupItem value="public" id="copy-public" className="mt-0.5" />
           <div className="grid flex-1 gap-1">
             <Label htmlFor="copy-public" className="gap-1.5"><GlobeIcon className="size-4" aria-hidden="true" />Public</Label>
@@ -101,12 +117,12 @@ function CopyBody({ template, onClose }: { template: TemplateData; onClose: () =
               </div>
             )}
           </div>
-        </div>
+        </div>}
         <div className="flex items-start gap-3">
           <RadioGroupItem value="restricted" id="copy-private" className="mt-0.5" />
           <div className="grid flex-1 gap-1">
             <Label htmlFor="copy-private" className="gap-1.5"><LockIcon className="size-4" aria-hidden="true" />Private</Label>
-            <p className="text-sm text-muted-foreground">Only you, signed in to this app.</p>
+            <p className="text-sm text-muted-foreground">{space === null ? "Only you, signed in to this app." : "Only the people in this space, signed in to this app. It can be made public afterwards, where the space allows it."}</p>
           </div>
         </div>
       </RadioGroup>
@@ -120,14 +136,20 @@ function CopyBody({ template, onClose }: { template: TemplateData; onClose: () =
 }
 
 export function Component() {
-  const templates = useLoaderData() as TemplateData[];
+  const { templates, space, spaceMissing } = useLoaderData() as Listed;
   const [picked, setPicked] = useState<TemplateData | null>(null);
   return (
     <div className="space-y-6">
       <div className="sky relative">
         <h1 className="font-heading text-3xl font-bold tracking-tight">Browse</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Start a page of your own from a template. It is yours to change, with your agent.</p>
+        <p className="mt-1 text-sm text-muted-foreground">{space === null ? "Start a page of your own from a template. It is yours to change, with your agent." : "Start a page in this space from a template."}</p>
+        {space !== null && <p className="mt-2 text-sm">In the space <strong data-space-name="">{space.name}</strong>. <Link to={pagesAddress(space.id)} className="underline">Back to its pages</Link></p>}
       </div>
+      {spaceMissing && (
+        <p role="alert" className="rounded-md border border-destructive px-4 py-2.5 text-sm text-destructive">
+          You cannot make pages in that space. <Link to="/browse" className="underline">Make one of your own</Link>
+        </p>
+      )}
 
       <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {templates.map((template) => (
@@ -146,7 +168,7 @@ export function Component() {
       </ul>
 
       <Dialog open={picked !== null} onOpenChange={(open) => !open && setPicked(null)}>
-        <DialogContent>{picked && <CopyBody template={picked} onClose={() => setPicked(null)} />}</DialogContent>
+        <DialogContent>{picked && <CopyBody template={picked} space={space} onClose={() => setPicked(null)} />}</DialogContent>
       </Dialog>
     </div>
   );

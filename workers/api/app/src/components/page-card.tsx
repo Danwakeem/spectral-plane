@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { PageData } from "@/lib/api";
+import type { Can } from "@/lib/spaces";
 import { when } from "@/lib/when";
 import { cn } from "@/lib/utils";
 import { Planet, Star } from "./planet";
@@ -36,6 +37,7 @@ export function Placeholder({ compact = false }: { compact?: boolean }) {
 export function PageCard({
   page,
   busy,
+  can,
   selected,
   where,
   onSelect,
@@ -50,6 +52,8 @@ export function PageCard({
 }: {
   page: PageData;
   busy: boolean;
+  /** What the person may do here: everything in the personal space, by role in a shared one. An action not allowed is not offered. */
+  can: Can;
   selected: boolean;
   /** In a search: the folder the page lives in, as a path, and its address. Null at the top level or outside a search. */
   where: { label: string; to: string } | null;
@@ -67,7 +71,7 @@ export function PageCard({
   /** Copies the page's link (T-0188): the public address, or the app's address of the page for a private page. */
   onCopyLink: (page: PageData) => void;
 }) {
-  const drag = useDraggable({ id: `page:${page.id}`, data: { label: `the page ${page.title}` } });
+  const drag = useDraggable({ id: `page:${page.id}`, data: { label: `the page ${page.title}` }, disabled: !can.file });
   const archived = page.state !== "published";
   // Every published page opens in the app's page view, in this tab, public or not (T-0188); its public address is a Copy link away.
   const inApp = page.state === "published";
@@ -85,7 +89,7 @@ export function PageCard({
         <Placeholder />
         <div className="absolute inset-x-1 top-1 z-10 flex items-start justify-between">
           <Tick label={`the page ${page.title}`} checked={selected} onChange={(checked) => onSelect(page, checked)} className="rounded-md bg-background/80" />
-          <DragHandle label={`the page ${page.title}`} attributes={drag.attributes} setRef={drag.setActivatorNodeRef} className="bg-background/80" />
+          {can.file && <DragHandle label={`the page ${page.title}`} attributes={drag.attributes} setRef={drag.setActivatorNodeRef} className="bg-background/80" />}
         </div>
         {missing !== page.version && (
           <img
@@ -144,11 +148,12 @@ export function PageCard({
             </p>
           )}
         </div>
-        <VisitorsButton page={page} onVisitors={onVisitors} />
+        {can.visibility && <VisitorsButton page={page} onVisitors={onVisitors} />}
         <PinButton page={page} onPin={onPin} />
         <ActionsMenu
           page={page}
           busy={busy}
+          can={can}
           onMove={onMove}
           onPin={onPin}
           onSwitch={onSwitch}
@@ -156,7 +161,9 @@ export function PageCard({
           onShare={onShare}
           onCopyLink={onCopyLink}
           action={
-            page.state === "published"
+            !can.archive
+              ? null
+              : page.state === "published"
               ? { label: "Archive", icon: <ArchiveIcon />, destructive: true, run: onArchive }
               : page.state === "archived" && page.putBackId !== null
                 ? { label: "Restore", icon: <ArchiveRestoreIcon />, destructive: false, run: onRestore }
@@ -222,7 +229,7 @@ function VisitorsButton({ page, onVisitors }: { page: PageData; onVisitors: (pag
   );
 }
 
-function ActionsMenu({ page, action, busy, onMove, onSwitch, onVisitors, onShare, onPin, onCopyLink }: { page: PageData; action: Action | null; busy: boolean; onMove: (page: PageData) => void; onSwitch: (page: PageData) => void; onVisitors: (page: PageData) => void; onShare: (page: PageData) => void; onPin: (page: PageData, pinned: boolean) => void; onCopyLink: (page: PageData) => void }) {
+function ActionsMenu({ page, action, busy, can, onMove, onSwitch, onVisitors, onShare, onPin, onCopyLink }: { page: PageData; action: Action | null; busy: boolean; can: Can; onMove: (page: PageData) => void; onSwitch: (page: PageData) => void; onVisitors: (page: PageData) => void; onShare: (page: PageData) => void; onPin: (page: PageData, pinned: boolean) => void; onCopyLink: (page: PageData) => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -241,17 +248,19 @@ function ActionsMenu({ page, action, busy, onMove, onSwitch, onVisitors, onShare
           {page.pinnedAt === null ? <PinIcon /> : <PinOffIcon />}
           {page.pinnedAt === null ? "Pin" : "Unpin"}
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => onMove(page)}>
-          <FolderIcon />
-          Move to…
-        </DropdownMenuItem>
-        {page.state === "published" && (
+        {can.file && (
+          <DropdownMenuItem onSelect={() => onMove(page)}>
+            <FolderIcon />
+            Move to…
+          </DropdownMenuItem>
+        )}
+        {can.visibility && page.state === "published" && (
           <DropdownMenuItem disabled={busy} onSelect={() => onSwitch(page)}>
             {page.visibility === "restricted" ? <GlobeIcon /> : <LockIcon />}
             {switchLabel(page)}
           </DropdownMenuItem>
         )}
-        {page.state === "published" && (
+        {can.share && page.state === "published" && (
           <DropdownMenuItem onSelect={() => onShare(page)}>
             <UsersIcon />
             Sharing…
@@ -263,7 +272,7 @@ function ActionsMenu({ page, action, busy, onMove, onSwitch, onVisitors, onShare
             Copy link
           </DropdownMenuItem>
         )}
-        {page.state === "published" && page.visibility === "public" && (
+        {can.visibility && page.state === "published" && page.visibility === "public" && (
           <DropdownMenuItem disabled={busy} onSelect={() => onVisitors(page)}>
             <UsersIcon />
             {visitorsLabel(page)}
