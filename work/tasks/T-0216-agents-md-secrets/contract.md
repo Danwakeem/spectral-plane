@@ -1,7 +1,7 @@
 ---
 id: T-0216
 title: "AGENTS.md: a secret shown once may be shown in the app, the standard way"
-status: in-review
+status: done
 objective: INIT-003
 assignee: executive
 reviewer: founder
