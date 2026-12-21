@@ -448,7 +448,19 @@ export interface ArtifactStore {
    * owner that `e2e` did not make; after `before`, at most `limit`. Only those whose title holds every one of `words`, as in `list`.
    * `granted` (only with `only`): the page named by `only` is also read when `owner` holds a grant on it. The caller has decided the role.
    */
-  listMine(query: { owner: string; house: boolean; words: string[]; before: ListCursor | null; limit: number; only?: string; granted?: boolean }): Promise<MyListedPage[]>;
+  listMine(query: {
+    owner: string;
+    house: boolean;
+    words: string[];
+    before: ListCursor | null;
+    limit: number;
+    only?: string;
+    granted?: boolean;
+    /** The person whose pins show (T-0210): `owner` unless the list is a shared space's, whose pages are the space's and whose pins are the person's own. */
+    viewer?: string;
+    /** Only the pages that are shown (a live link and an owner, or space creator, who is not suspended): what a space's Viewer or Contributor may see. An Admin sees all. */
+    shownOnly?: boolean;
+  }): Promise<MyListedPage[]>;
   /**
    * The pages `account` holds a grant on, newest first, after `before`, at most `limit`, whose title holds every one of `words` (as in `list`). Only the pages
    * a grantee is shown (R-0024 I1, rule `roleOf`): not the account's own, not a house page or one `e2e` made, a live link, an owner who is not suspended.
@@ -456,7 +468,7 @@ export interface ArtifactStore {
    */
   listShared(query: { account: string; words: string[]; before: ListCursor | null; limit: number }): Promise<SharedListedPage[]>;
   /** Every folder of the account, with how many pages sit directly in each. */
-  listFolders(owner: string): Promise<FolderRow[]>;
+  listFolders(owner: string, shownOnly?: boolean): Promise<FolderRow[]>;
   /**
    * Makes a folder, in one statement that also checks that the account has fewer than `max` folders and that `parentId`, if given, is its own.
    * False: it was not made (the checks failed, or a folder of that name is in that place already).
@@ -473,6 +485,19 @@ export interface ArtifactStore {
   setPin(owner: string, artifactId: string, at: string | null): Promise<void>;
   /** The ids among `ids` that are pages `owner` may list (`house` as in `listMine`), taken down or not. */
   ownedPages(owner: string, house: boolean, ids: string[]): Promise<string[]>;
+  /**
+   * The shared spaces `account` belongs to, by name (T-0210), with the account's role in each. A space whose creator is suspended is left out unless the role is admin.
+   * A `spaces` row whose id is also an account's is ignored (the same rule as everywhere).
+   */
+  listSpaces(account: string): Promise<{ id: string; name: string; role: SpaceRole }[]>;
+  /** What the caller's own row says about shared space `id`: their role (null: not a member) and the facts the rule needs. Null: no such shared space. */
+  memberSpace(id: string, account: string): Promise<{ role: SpaceRole | null; publicPages: boolean; creatorSuspended: boolean } | null>;
+  /**
+   * Makes a shared space and its creator its admin, in one batch whose first statement checks, as it writes, that the creator made fewer than `max.created` spaces
+   * (`accounts.limit_spaces` of the creator, else `max.created`) and belongs to fewer than `max.member`, and that `id` is not an account's. Two requests at once cannot both pass.
+   * "created_limit" carries the number the person may make.
+   */
+  createSpace(space: { id: string; name: string; createdBy: string; at: string; max: { created: number; member: number } }): Promise<{ kind: "created" } | { kind: "created_limit"; max: number } | { kind: "member_limit" } | { kind: "refused" }>;
   /**
    * Deletes the folder and, in the same transaction, moves the pages and folders in it up to its parent (the top level if none).
    * "exists": a folder in it has the name of one in the parent, nothing was changed. "missing": none of that id is the account's.

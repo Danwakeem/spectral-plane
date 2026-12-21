@@ -12,7 +12,7 @@ import { anchorOf, MAX_ANCHOR_BYTES, MAX_COMMENT_BYTES, MAX_COMMENT_CHARS, noteO
 import { checkProfilePicture, MAX_PROFILE_PICTURE_BYTES, pictureHostAllowed, sizedPictureAddress, type PictureProvider } from "./profile-picture";
 import { stripJpegMetadata } from "./jpeg";
 import { stripPngMetadata } from "./png";
-import type { ArtifactRecord, ArtifactState, ArtifactStore, CommentGuard, CommentOutcome, FolderRow, ImageFetcher, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, MyListedPage, PageGrantRole, PageSpace, SharedListedPage, StoredComment, StoredPicture, StoredWay, WriteGuard } from "./store";
+import type { ArtifactRecord, ArtifactState, ArtifactStore, CommentGuard, CommentOutcome, FolderRow, ImageFetcher, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, MyListedPage, PageGrantRole, PageSpace, SharedListedPage, SpaceRole, StoredComment, StoredPicture, StoredWay, WriteGuard } from "./store";
 
 export const MAX_HTML_BYTES = 1_048_576;
 export const MAX_TITLE_CODE_POINTS = 200;
@@ -246,6 +246,36 @@ const better = (a: Role | null, b: Role | null): Role | null => (a === null ? b 
 /** A page's state as `roleOf` reads it: shown is a live link and an owner who is not suspended. */
 const roleOfState = (principal: AgentPrincipal, state: ArtifactState): Role | null =>
   roleOf(principal, { createdBy: state.createdBy, owner: state.owner, shown: state.live && !state.ownerSuspended, grant: state.grant, space: state.space });
+
+/** The one answer for a shared space that is not the caller's to see: no such space, a space the caller is not a member of, a role that is too low, and a space that is not served. */
+const noSuchSpace = () => fail("not_found", "no such space");
+
+/**
+ * A shared space named in a request (T-0210), as the caller may use it, or the one unknown answer. The caller's role in it is read as `roleOf` reads it for a page the space
+ * owns (owner = the space's id, shown unless the space's creator is suspended), so the space's lists and folders follow the same rule as its pages: an Admin manages, a Contributor
+ * edits, a Viewer views, a non-member and a role below `need` get nothing, and a Viewer or Contributor gets nothing of a space that is not served. A `spaces` row with an account's id is no space.
+ * `role` is the page vocabulary of `roleOf`: "manage" (Admin), "edit" (Contributor), "view" (Viewer).
+ */
+async function spaceAccess(person: { principal: AgentPrincipal }, ctx: { store: ArtifactStore }, raw: unknown, need: Role): Promise<Result<{ id: string; role: Role }>> {
+  if (typeof raw !== "string" || !FOLDER_ID.test(raw)) return noSuchSpace();
+  const facts = await ctx.store.memberSpace(raw, person.principal.account!);
+  if (!facts || facts.role === null) return noSuchSpace();
+  const role = roleOf(person.principal, { createdBy: "space", owner: raw, shown: !facts.creatorSuspended, grant: null, space: { role: facts.role, publicPages: facts.publicPages } });
+  return atLeast(role, need) && role !== null ? { ok: true, value: { id: raw, role } } : noSuchSpace();
+}
+
+/**
+ * What a person sees of a page they hold a role on but do not own: the address of its public link, a put-back number and the founder's mark are the owner's (and a space Admin's) alone, and
+ * the setting "visitors can change data" is a grantee's to read only where they may change it (a space's Contributor may).
+ */
+const seenWith = (page: MyPage, role: Role, inSpace: boolean): MyPage =>
+  role === "manage" ? page : { ...page, openUrl: null, putBackId: null, takenDownByFounder: false, visitorsCanChange: inSpace && role === "edit" ? page.visitorsCanChange : false };
+
+/**
+ * A request that names a space with a page: the page must be in that space. With no space named it returns true (the page's own owner decides, by the rule). A personal page, a page
+ * of another space and an unknown page all fail it, so naming a space can never reach a page of another.
+ */
+const inNamedSpace = (state: ArtifactState | null, space: unknown): boolean => space === undefined || (state !== null && state.space !== null && typeof space === "string" && state.owner === space);
 
 /**
  * The owner's own labels are the caller's to see; nobody else's account id is (R-0020 §5.4, review S6). A `user:<id>` label that is not the
@@ -2960,6 +2990,18 @@ export async function listMyPages(input: unknown, ctx: PersonContext): Promise<R
   // The same search as `listArtifacts` (T-0106), on this person's own pages.
   const searched = queryWords(field(input, "query"));
   if (!searched.ok) return searched;
+  const space = field(input, "space");
+  if (space !== undefined) {
+    // A shared space's pages (T-0210): the space is named, and the person must be a member who sees it. Pages the person may not see (archived, taken down, a creator suspended) are not
+    // listed for a Viewer or a Contributor; an Admin sees all. Pins are the person's own, filing is the space's.
+    if (scope.value === "shared") return fail("invalid_request", "scope shared has no space");
+    const access = await spaceAccess(person.value, ctx, space, "view");
+    if (!access.ok) return access;
+    const inRows = await ctx.store.listMine({ owner: access.value.id, house: false, words: searched.value, before, limit: MY_PAGES_PER_PAGE + 1, viewer: person.value.principal.account!, shownOnly: access.value.role !== "manage" });
+    const inPages = inRows.slice(0, MY_PAGES_PER_PAGE).map((row) => seenWith(myPageOf(row, ctx.viewBase), access.value.role, true));
+    const inLast = inPages[MY_PAGES_PER_PAGE - 1];
+    return { ok: true, value: { pages: inPages, next: inRows.length > MY_PAGES_PER_PAGE && inLast ? encodeCursor({ createdAt: inLast.createdAt, artifactId: inLast.artifactId }) : null } };
+  }
   if (scope.value === "shared") {
     // The pages others shared with this person: their own grants only, whoever else is in the request.
     const shared = await ctx.store.listShared({ account: person.value.principal.account!, words: searched.value, before, limit: MY_PAGES_PER_PAGE + 1 });
@@ -3001,15 +3043,35 @@ export async function readMyPage(input: unknown, ctx: PersonContext): Promise<Re
   const principal = person.value.principal;
   const state = await ctx.store.stateOf(artifactId, principal.account!);
   const role = state ? roleOfState(principal, state) : null;
-  if (!state || role === null) return noSuchArtifact();
+  if (!state || role === null || !inNamedSpace(state, field(input, "space"))) return noSuchArtifact();
+  // A page of a shared space the person belongs to is read as the space's (T-0210): the space's folder, the person's own pin. The role is decided above, by the rule.
+  const inSpace = state.space !== null && state.space.role !== null && state.owner !== null && state.owner !== principal.account;
   // The role is decided above; `granted` only lets the read return the row of a page this account holds a grant on.
-  const [row] = await ctx.store.listMine({ owner: principal.account!, house: principal.house === true, words: [], before: null, limit: 1, only: artifactId, granted: true });
+  const [row] = inSpace
+    ? await ctx.store.listMine({ owner: state.owner!, house: false, words: [], before: null, limit: 1, only: artifactId, viewer: principal.account!, shownOnly: role !== "manage" })
+    : await ctx.store.listMine({ owner: principal.account!, house: principal.house === true, words: [], before: null, limit: 1, only: artifactId, granted: true });
   if (!row) return noSuchArtifact();
   const page = myPageOf(row, ctx.viewBase);
-  const ownerName = state.owner === null ? null : ((await ctx.store.displayNames([state.owner])).get(state.owner) ?? null);
+  // A space's pages name no person: the owner is the space.
+  const ownerName = state.owner === null || state.space !== null ? null : ((await ctx.store.displayNames([state.owner])).get(state.owner) ?? null);
   // Only a person who manages the page holds its public address, its take-down numbers and its sharing of data with visitors; a grantee gets none of them.
-  const own: MyPage = role === "manage" ? page : { ...page, openUrl: null, putBackId: null, takenDownByFounder: false, visitorsCanChange: false };
-  return { ok: true, value: { ...own, role, ownerName } };
+  return { ok: true, value: { ...seenWith(page, role, inSpace), role, ownerName } };
+}
+
+/**
+ * Where a page whose visibility a request changes lives (T-0209, T-0210): null for the person's own page (or one that does not exist, which the store's own owner check then refuses), or the
+ * shared space that owns it. A page of a shared space is changed by a Contributor or an Admin who is a member, by the rule, not by the raw role: a page that is not shown gives a
+ * Contributor nothing, an Admin still manages it (R-0026 §3); a role from a grant alone is no space role. Everyone else, and a request that names a space the page is not in, gets
+ * the unknown-page answer.
+ */
+async function spacePageOf(principal: AgentPrincipal, artifactId: string, space: unknown, ctx: { store: ArtifactStore }): Promise<Result<{ owner: string; publicPages: boolean } | null>> {
+  const account = principal.account!;
+  const state = await ctx.store.stateOf(artifactId, account);
+  if (!inNamedSpace(state, space)) return noSuchArtifact();
+  if (!state || state.space === null || state.owner === null || state.owner === account) return { ok: true, value: null };
+  const spaceRole = state.space.role;
+  if ((spaceRole !== "contributor" && spaceRole !== "admin") || !atLeast(roleOfState(principal, state), "edit")) return noSuchArtifact();
+  return { ok: true, value: { owner: state.owner, publicPages: state.space.publicPages } };
 }
 
 /**
@@ -3030,7 +3092,9 @@ export async function setMyPageVisibility(
   if (visibility === undefined) {
     if (typeof asked !== "boolean") return fail("invalid_request", 'send visibility ("public" or "restricted"), or visitorsCanChange (true or false) to change only that setting');
     if (typeof artifactId !== "string" || !ARTIFACT_ID.test(artifactId)) return noSuchArtifact();
-    const outcome = await ctx.store.setVisitorEdits({ artifactId, owner: person.value.principal.account!, house: person.value.principal.house === true, on: asked });
+    const placed = await spacePageOf(person.value.principal, artifactId, field(input, "space"), ctx);
+    if (!placed.ok) return placed;
+    const outcome = await ctx.store.setVisitorEdits({ artifactId, owner: placed.value?.owner ?? person.value.principal.account!, house: placed.value === null && person.value.principal.house === true, on: asked });
     if (outcome === "none") return noSuchArtifact();
     if (outcome === "restricted") return fail("conflict", "this page is private now, so nothing was changed. Reload the list.");
     return { ok: true, value: { artifactId, visibility: "public", visitorsCanChange: asked } };
@@ -3043,13 +3107,11 @@ export async function setMyPageVisibility(
   // A page of a shared space (R-0026 §3, T-0209): a Contributor or an Admin of the space changes it, a Viewer and everyone else get the unknown-page answer; making it public also
   // needs the space to allow public pages (the store's statement checks that again as it writes). A person's own page is as it was: no read of a space is made for it.
   let owner = person.value.principal.account!;
-  const state = await ctx.store.stateOf(artifactId, owner);
-  if (state && state.space !== null && state.owner !== null && state.owner !== owner) {
-    // By the rule, not by the raw role: a page that is not shown gives a Contributor nothing, an Admin still manages it (R-0026 §3). A role from a grant alone is no space role.
-    const spaceRole = state.space.role;
-    if ((spaceRole !== "contributor" && spaceRole !== "admin") || !atLeast(roleOfState(person.value.principal, state), "edit")) return noSuchArtifact();
-    if (visibility === "public" && !state.space.publicPages) return fail("conflict", "this space does not allow public pages, so nothing was changed.");
-    owner = state.owner;
+  const placed = await spacePageOf(person.value.principal, artifactId, field(input, "space"), ctx);
+  if (!placed.ok) return placed;
+  if (placed.value !== null) {
+    if (visibility === "public" && !placed.value.publicPages) return fail("conflict", "this space does not allow public pages, so nothing was changed.");
+    owner = placed.value.owner;
   }
   const done = await ctx.store.setVisibility({
     artifactId,
@@ -3101,11 +3163,20 @@ export async function listTemplates(input: unknown, ctx: PersonContext): Promise
 export async function copyTemplate(input: unknown, ctx: PersonContext): Promise<Result<{ artifactId: string; templateId: string; templateVersion: number; visibility: "public" | "restricted"; visitorsCanChange: boolean; viewUrl: string | null }>> {
   const person = await personOf(input, ctx, true);
   if (!person.ok) return person;
+  // Into a shared space (T-0210): a Contributor or an Admin of it. The page is the space's, starts private to the space whatever the person's own "new pages" setting is, and counts against the space.
+  const named = field(input, "space");
+  let into: string | null = null;
+  if (named !== undefined) {
+    const access = await spaceAccess(person.value, ctx, named, "edit");
+    if (!access.ok) return access;
+    into = access.value.id;
+  }
   const templateId = field(input, "templateId");
   const template = typeof templateId === "string" ? TEMPLATES.find((t) => t.id === templateId) : undefined;
   if (!template) return fail("not_found", "there is no such template");
-  const visibility = field(input, "visibility");
+  const visibility = into !== null && field(input, "visibility") === undefined ? "restricted" : field(input, "visibility");
   if (visibility !== "public" && visibility !== "restricted") return fail("invalid_request", 'visibility must be "public" or "restricted"');
+  if (into !== null && visibility === "public") return fail("invalid_request", "a new page in a space starts private to the space. Make it public afterwards, if the space allows public pages");
   const asked = field(input, "visitorsCanChange");
   if (asked !== undefined && typeof asked !== "boolean") return fail("invalid_request", "visitorsCanChange must be true or false, or left out");
   if (asked === true && visibility === "restricted") return fail("invalid_request", "visitorsCanChange needs a public page");
@@ -3120,9 +3191,9 @@ export async function copyTemplate(input: unknown, ctx: PersonContext): Promise<
   // Every starting slot is checked before anything is written, so a template whose slot is too large writes nothing at all.
   const texts = slots.map((slot) => JSON.stringify(slot.value));
   if (texts.some((text) => new TextEncoder().encode(text).byteLength > MAX_STATE_VALUE_BYTES)) return fail("unavailable", "this template could not be copied, and nothing was made");
-  const guard = writeGuard(principal, ctx.now, { bytes: bytes.byteLength, newPage: true, newVersion: true });
+  const guard = writeGuard(principal, ctx.now, { bytes: bytes.byteLength, newPage: true, newVersion: true }, into);
   const over = guard && (await ctx.store.breach(guard));
-  if (over) return limitRefusal(over, ctx.store, guard!.owner);
+  if (over) return limitRefusal(over, ctx.store, guard!.owner, false, into !== null);
 
   const artifactId = uuidv7(ctx.now);
   const linkId = newLinkId();
@@ -3133,7 +3204,7 @@ export async function copyTemplate(input: unknown, ctx: PersonContext): Promise<
       version: 1,
       createdAt: ctx.now.toISOString(),
       createdBy: principal.label,
-      owner: principal.account ?? null,
+      owner: into ?? principal.account ?? null,
       html: bytes,
       sha256: await sha256Hex(bytes),
       linkHash: await sha256Hex(linkId),
@@ -3143,7 +3214,7 @@ export async function copyTemplate(input: unknown, ctx: PersonContext): Promise<
     },
     guard ?? undefined,
   );
-  if (refused) return limitRefusal(refused, ctx.store, guard!.owner);
+  if (refused) return limitRefusal(refused, ctx.store, guard!.owner, false, into !== null);
 
   const incomplete = () => fail("unavailable", "your copy was made, but it could not be filled in. It is in your Pages: archive it and try again.");
   if (visitors) {
@@ -3168,8 +3239,13 @@ async function setMyPin(input: unknown, ctx: PersonContext, pinned: boolean): Pr
   const artifactId = field(input, "artifactId");
   if (typeof artifactId !== "string" || !ARTIFACT_ID.test(artifactId)) return noSuchArtifact();
   const owner = person.value.principal.account!;
-  const owned = await ctx.store.ownedPages(owner, person.value.principal.house === true, [artifactId]);
-  if (owned.length !== 1) return noSuchArtifact();
+  const named = field(input, "space");
+  // The person's own page, as ever. A page of a shared space the person belongs to is pinned by the rule (T-0210): a Viewer, a Contributor or an Admin who is shown the page. The pin is the person's own.
+  const owned = named === undefined ? await ctx.store.ownedPages(owner, person.value.principal.house === true, [artifactId]) : [];
+  if (owned.length !== 1) {
+    const state = await ctx.store.stateOf(artifactId, owner);
+    if (!state || !inNamedSpace(state, named) || state.space === null || state.space.role === null || state.owner === owner || !atLeast(roleOfState(person.value.principal, state), "view")) return noSuchArtifact();
+  }
   await ctx.store.setPin(owner, artifactId, pinned ? ctx.now.toISOString() : null);
   return { ok: true, value: { artifactId, pinned } };
 }
@@ -3207,7 +3283,7 @@ export async function bulkMyPages(input: unknown, ctx: PersonContext): Promise<R
       if (seen.has(artifactId)) continue;
       seen.add(artifactId);
     }
-    const one = { token: field(input, "token"), csrf: field(input, "csrf"), artifactId: id };
+    const one = { token: field(input, "token"), csrf: field(input, "csrf"), artifactId: id, space: field(input, "space") };
     let done: Result<unknown>;
     try {
       done =
@@ -3296,10 +3372,19 @@ export async function writeMyPageState(input: unknown, ctx: PersonContext): Prom
   return done.ok ? { ok: true, value: { key: done.value.key, seq: done.value.seq } } : done;
 }
 
+/** With a space named, the page must be in it (the rule still decides what the person may do there); with none, nothing is read. A mismatch is the unknown-page answer. */
+async function pageInNamedSpace(principal: AgentPrincipal, artifactId: unknown, space: unknown, ctx: { store: ArtifactStore }): Promise<Result<true>> {
+  if (space === undefined) return { ok: true, value: true };
+  const state = typeof artifactId === "string" && ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId, principal.account!) : null;
+  return inNamedSpace(state, space) ? { ok: true, value: true } : noSuchArtifact();
+}
+
 /** Takes down one of the person's own pages: the existing take-down, as this person. Another's page is not found. */
 export async function takeDownMyPage(input: unknown, ctx: PersonContext): Promise<Result<TakenDown>> {
   const person = await personOf(input, ctx, true);
   if (!person.ok) return person;
+  const named = await pageInNamedSpace(person.value.principal, field(input, "artifactId"), field(input, "space"), ctx);
+  if (!named.ok) return named;
   return takeDownArtifact({ artifactId: field(input, "artifactId") }, { principal: person.value.principal, store: ctx.store, now: ctx.now });
 }
 
@@ -3349,10 +3434,57 @@ export async function putBackMyPage(input: unknown, ctx: PersonContext): Promise
   if (!person.ok) return person;
   const raw = field(input, "takedownId");
   const takedownId = typeof raw === "string" && /^[1-9][0-9]{0,15}$/.test(raw) ? Number(raw) : raw;
+  const named = await pageInNamedSpace(person.value.principal, field(input, "artifactId"), field(input, "space"), ctx);
+  if (!named.ok) return named;
   return putBackArtifact(
     { artifactId: field(input, "artifactId"), takedownId },
     { principal: person.value.principal, store: ctx.store, now: ctx.now },
   );
+}
+
+// Shared spaces (T-0210, R-0026 §2). A person's own space is implicit and is not listed here: the app shows it itself. Session capabilities only: no key, tool or `/v1` call lists or makes a space.
+/** How many spaces a person may create unless `accounts.limit_spaces` says otherwise (FDN-092: more than this is meant to be part of a paid package later). */
+export const SPACES_CREATED_DEFAULT = 3;
+/** The most spaces a person belongs to (R-0026 §2). */
+export const SPACES_MEMBER_MAX = 20;
+
+/** What a person sees of a space they belong to: never another member's account or sign-in name. */
+export interface MySpace {
+  id: string;
+  /** Written by the person who made it: untrusted text, a screen must draw it as text. */
+  name: string;
+  role: SpaceRole;
+}
+
+/** The shared spaces the signed-in person belongs to, by name, each with their role. A space whose creator is suspended is listed only to its Admins. */
+export async function listMySpaces(input: unknown, ctx: PersonContext): Promise<Result<{ spaces: MySpace[] }>> {
+  const person = await personOf(input, ctx, false);
+  if (!person.ok) return person;
+  return { ok: true, value: { spaces: await ctx.store.listSpaces(person.value.principal.account!) } };
+}
+
+/**
+ * Makes a shared space with the signed-in person as its Admin. The name follows the rules of a folder's (1 to 60 characters, no control or invisible character; names of spaces need not
+ * be unique). At most `SPACES_CREATED_DEFAULT` spaces per person unless their account row says more (`accounts.limit_spaces`), and at most `SPACES_MEMBER_MAX` memberships; both are
+ * counted in the statement that writes. The id is fresh and is checked, as it is written, not to be an account's.
+ */
+export async function createMySpace(input: unknown, ctx: PersonContext): Promise<Result<MySpace>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const name = folderName(field(input, "name"), "space");
+  if (!name.ok) return name;
+  const id = crypto.randomUUID();
+  const made = await ctx.store.createSpace({ id, name: name.value, createdBy: person.value.principal.account!, at: ctx.now.toISOString(), max: { created: SPACES_CREATED_DEFAULT, member: SPACES_MEMBER_MAX } });
+  switch (made.kind) {
+    case "created":
+      return { ok: true, value: { id, name: name.value, role: "admin" } };
+    case "created_limit":
+      return fail("limit_reached", `you have made ${made.max === 1 ? "the one space" : `${made.max} spaces`} your account may make, so nothing was made`);
+    case "member_limit":
+      return fail("limit_reached", `you belong to ${SPACES_MEMBER_MAX} spaces, the most there can be, so nothing was made`);
+    case "refused":
+      return fail("unavailable", "the space could not be made just now, so nothing was made. Please try again");
+  }
 }
 
 // Folders of the Pages screen (T-0118, FDN-065). A person's own, nested, in the app only: no key and no agent sees or changes one. Every
@@ -3384,13 +3516,24 @@ const noSuchFolder = () => fail("not_found", "no such folder");
 const noSuchPageOrFolder = () => fail("not_found", "no such page or folder");
 
 /** The name as it is kept, or why not: trimmed, 1 to FOLDER_NAME_MAX code points, no control, format or line characters. */
-function folderName(raw: unknown): Result<string> {
+function folderName(raw: unknown, what = "folder"): Result<string> {
   if (typeof raw !== "string") return fail("invalid_request", "name must be text");
   const name = raw.trim();
   const length = [...name].length;
-  if (length < 1 || length > FOLDER_NAME_MAX) return fail("invalid_request", `a folder name is 1 to ${FOLDER_NAME_MAX} characters`);
-  if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\p{Co}]/u.test(name)) return fail("invalid_request", "a folder name may not hold control or invisible characters");
+  if (length < 1 || length > FOLDER_NAME_MAX) return fail("invalid_request", `a ${what} name is 1 to ${FOLDER_NAME_MAX} characters`);
+  if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\p{Co}]/u.test(name)) return fail("invalid_request", `a ${what} name may not hold control or invisible characters`);
   return { ok: true, value: name };
+}
+
+/**
+ * Whose folders a request is about (T-0210): the person's own when no space is named, else a shared space they may use at the role `need` (the one unknown answer otherwise).
+ * `shownOnly`: the person sees only what the space shows them (a Viewer or Contributor does not count an archived page).
+ */
+async function foldersOf(person: { session: Session; principal: AgentPrincipal }, ctx: PersonContext, input: unknown, need: Role): Promise<Result<{ owner: string; inSpace: boolean; shownOnly: boolean }>> {
+  const named = field(input, "space");
+  if (named === undefined) return { ok: true, value: { owner: person.session.accountId, inSpace: false, shownOnly: false } };
+  const access = await spaceAccess(person, ctx, named, need);
+  return access.ok ? { ok: true, value: { owner: access.value.id, inSpace: true, shownOnly: access.value.role !== "manage" } } : access;
 }
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -3447,7 +3590,9 @@ const clash = (names: string[], taken: string[]) => names.some((name, i) => take
 export async function listMyFolders(input: unknown, ctx: PersonContext): Promise<Result<{ folders: MyFolder[] }>> {
   const person = await personOf(input, ctx, false);
   if (!person.ok) return person;
-  const tree = new FolderTree(await ctx.store.listFolders(person.value.session.accountId));
+  const whose = await foldersOf(person.value, ctx, input, "view");
+  if (!whose.ok) return whose;
+  const tree = new FolderTree(await ctx.store.listFolders(whose.value.owner, whose.value.shownOnly));
   const folders = tree.rows.map((row) => myFolder(tree, row)).sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id.localeCompare(b.id));
   return { ok: true, value: { folders } };
 }
@@ -3458,14 +3603,16 @@ export async function makeMyFolder(input: unknown, ctx: PersonContext): Promise<
   if (!person.ok) return person;
   const name = folderName(field(input, "name"));
   if (!name.ok) return name;
+  const whose = await foldersOf(person.value, ctx, input, "edit");
+  if (!whose.ok) return whose;
   const rawParent = field(input, "parentId");
   if (rawParent !== undefined && rawParent !== null && (typeof rawParent !== "string" || !FOLDER_ID.test(rawParent))) return noSuchFolder();
   const parentId = typeof rawParent === "string" ? rawParent : null;
-  const owner = person.value.session.accountId;
+  const owner = whose.value.owner;
   const tree = new FolderTree(await ctx.store.listFolders(owner));
   if (parentId !== null && !tree.byId.has(parentId)) return noSuchFolder();
   if (tree.depthOf(parentId) + 1 > FOLDER_DEPTH_MAX) return fail("limit_reached", `folders go at most ${FOLDER_DEPTH_MAX} levels deep, so nothing was made`);
-  if (tree.rows.length >= FOLDERS_PER_ACCOUNT_MAX) return fail("limit_reached", `an account may have ${FOLDERS_PER_ACCOUNT_MAX} folders, so nothing was made`);
+  if (tree.rows.length >= FOLDERS_PER_ACCOUNT_MAX) return fail("limit_reached", `${whose.value.inSpace ? "a space" : "an account"} may have ${FOLDERS_PER_ACCOUNT_MAX} folders, so nothing was made`);
   if (clash([name.value], tree.childrenOf(parentId).map((f) => f.name))) return fail("conflict", NAME_TAKEN);
   const id = crypto.randomUUID();
   const createdAt = ctx.now.toISOString();
@@ -3480,9 +3627,11 @@ export async function renameMyFolder(input: unknown, ctx: PersonContext): Promis
   if (!person.ok) return person;
   const name = folderName(field(input, "name"));
   if (!name.ok) return name;
+  const whose = await foldersOf(person.value, ctx, input, "edit");
+  if (!whose.ok) return whose;
   const id = field(input, "folderId");
   if (typeof id !== "string" || !FOLDER_ID.test(id)) return noSuchFolder();
-  const owner = person.value.session.accountId;
+  const owner = whose.value.owner;
   const tree = new FolderTree(await ctx.store.listFolders(owner));
   const folder = tree.byId.get(id);
   if (!folder) return noSuchFolder();
@@ -3499,9 +3648,11 @@ export async function renameMyFolder(input: unknown, ctx: PersonContext): Promis
 export async function deleteMyFolder(input: unknown, ctx: PersonContext): Promise<Result<{ id: string; movedUp: { pages: number; folders: number } }>> {
   const person = await personOf(input, ctx, true);
   if (!person.ok) return person;
+  const whose = await foldersOf(person.value, ctx, input, "edit");
+  if (!whose.ok) return whose;
   const id = field(input, "folderId");
   if (typeof id !== "string" || !FOLDER_ID.test(id)) return noSuchFolder();
-  const owner = person.value.session.accountId;
+  const owner = whose.value.owner;
   const tree = new FolderTree(await ctx.store.listFolders(owner));
   const folder = tree.byId.get(id);
   if (!folder) return noSuchFolder();
@@ -3528,6 +3679,8 @@ export async function deleteMyFolder(input: unknown, ctx: PersonContext): Promis
 export async function moveMyItems(input: unknown, ctx: PersonContext): Promise<Result<{ moved: { pages: number; folders: number } }>> {
   const person = await personOf(input, ctx, true);
   if (!person.ok) return person;
+  const whose = await foldersOf(person.value, ctx, input, "edit");
+  if (!whose.ok) return whose;
   const lists: string[][] = [];
   for (const key of ["pageIds", "folderIds"]) {
     const raw = field(input, key);
@@ -3547,12 +3700,18 @@ export async function moveMyItems(input: unknown, ctx: PersonContext): Promise<R
   const rawTo = field(input, "to");
   if (rawTo !== null && (typeof rawTo !== "string" || !FOLDER_ID.test(rawTo))) return rawTo === undefined ? fail("invalid_request", "to must be a folder, or null for the top level") : noSuchFolder();
   const to = rawTo as string | null;
-  const owner = person.value.session.accountId;
+  const owner = whose.value.owner;
+  const house = !whose.value.inSpace && person.value.principal.house === true;
   const tree = new FolderTree(await ctx.store.listFolders(owner));
   if (to !== null && !tree.byId.has(to)) return noSuchFolder();
   if (folderIds.some((id) => !tree.byId.has(id))) return noSuchPageOrFolder();
-  const owned = await ctx.store.ownedPages(owner, person.value.principal.house === true, pageIds);
+  const owned = await ctx.store.ownedPages(owner, house, pageIds);
   if (owned.length !== pageIds.length) return noSuchPageOrFolder();
+  // In a shared space each page is filed by the rule, one by one (T-0210): a page that is not shown (archived, taken down, a creator suspended) is the unknown answer to a Contributor, an Admin still files it.
+  if (whose.value.inSpace) {
+    const states = await Promise.all(pageIds.map((id) => ctx.store.stateOf(id, person.value.principal.account!)));
+    if (states.some((state) => !state || state.owner !== owner || !atLeast(roleOfState(person.value.principal, state), "edit"))) return noSuchPageOrFolder();
+  }
   // Never into itself or anything inside it, and never deeper than the limit.
   if (folderIds.some((id) => tree.isWithin(to, id))) return fail("invalid_request", "a folder cannot be moved into itself or into a folder inside it");
   const depthTo = tree.depthOf(to);
@@ -3564,7 +3723,7 @@ export async function moveMyItems(input: unknown, ctx: PersonContext): Promise<R
   }
   let done: Awaited<ReturnType<typeof ctx.store.moveItems>>;
   try {
-    done = await ctx.store.moveItems({ owner, house: person.value.principal.house === true, folderIds, pageIds, to });
+    done = await ctx.store.moveItems({ owner, house, folderIds, pageIds, to });
   } catch {
     return fail("unavailable", "the folders could not be changed just now, so nothing was moved. Please try again");
   }
@@ -3982,7 +4141,8 @@ async function pageToShare(person: { principal: AgentPrincipal }, artifactId: un
   if (typeof artifactId !== "string" || !ARTIFACT_ID.test(artifactId)) return null;
   const account = person.principal.account!;
   const state = await ctx.store.stateOf(artifactId, account);
-  if (!state || state.owner !== account || roleOfState(person.principal, state) !== "manage") return null;
+  // By the rule: the owner manages, and so does an Admin of the shared space that owns the page (T-0210). A Contributor and a Viewer have no "manage"; a house page has no owner here.
+  if (!state || state.owner === null || (state.owner !== account && state.space === null) || roleOfState(person.principal, state) !== "manage") return null;
   return { artifactId, state };
 }
 
@@ -3999,7 +4159,7 @@ export async function makePageInvite(input: unknown, ctx: PersonContext): Promis
   const role = field(input, "role");
   if (role !== "view" && role !== "edit") return fail("invalid_request", 'role must be "view" or "edit"');
   if (person.value.session.held) return fail("held", "this session may not invite yet");
-  if (!page.state.live || page.state.takenDownByFounder) return fail("conflict", "this page is archived, so it cannot be shared. Put it back first.");
+  if (!page.state.live || page.state.takenDownByFounder || page.state.ownerSuspended) return fail("conflict", "this page is archived, so it cannot be shared. Put it back first.");
   if (page.state.visibility === null) return invitePublic();
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   const secret = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");

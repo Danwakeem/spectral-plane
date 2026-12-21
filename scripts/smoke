@@ -1800,6 +1800,25 @@ want "app react: a key is no folder session" 403
 json_headers_are "app react: a key is no folder session"
 echo "smoke: ok: app react: the folder routes refuse a person with no session, a stranger's Origin and a key, in fixed JSON"
 
+# Spaces (T-0210): listing and making a shared space, and naming a space on the pages and folders routes, are the app's own. With no session each refuses in fixed JSON, a
+# stranger's Origin is refused, and a key is no session. (Nothing is created: the smoke has no session.)
+for path in /_api/spaces '/_api/pages?space=smoke' '/_api/folders?space=smoke'; do
+  app_request "app react: $path without a session" "$path"
+  want "app react: $path without a session" 401
+  json_headers_are "app react: $path without a session"
+  check "app react: $path without a session: one fixed error and nothing else" '. == {"error": {"code": "unauthorized"}}'
+done
+app_request "app react: a space make without a session" /_api/spaces/make -X POST -H "Origin: $app_origin" -H 'Content-Type: application/json' --data '{}'
+want "app react: a space make without a session" 401
+json_headers_are "app react: a space make without a session"
+app_request "app react: a space make from elsewhere" /_api/spaces/make -X POST -H 'Origin: https://elsewhere.invalid' -H 'Content-Type: application/json' --data '{}'
+want "app react: a space make from elsewhere" 403
+json_headers_are "app react: a space make from elsewhere"
+app_request "app react: a key is no space session" /_api/spaces -H 'Authorization: Bearer x:y:z'
+want "app react: a key is no space session" 403
+json_headers_are "app react: a key is no space session"
+echo "smoke: ok: app react: the space routes refuse a person with no session, a stranger's Origin and a key, in fixed JSON"
+
 # Browse (T-0152): the list and the copy of a template are the app's own. With no session both refuse in fixed JSON, a stranger's Origin is refused, and a key is no
 # session, so no key makes a page from a template. (Nothing is created: the smoke has no session.)
 app_request "app react: /_api/templates without a session" /_api/templates

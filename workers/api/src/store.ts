@@ -34,6 +34,13 @@ const suspended = (artifactId: string) =>
   ` OR EXISTS (SELECT 1 FROM artifacts sb JOIN spaces sp ON sp.id = sb.owner JOIN accounts sd ON sd.id = sp.created_by WHERE sb.id = ${artifactId} AND sd.suspended_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = sp.id)))`;
 
 /**
+ * Whether account `by` (an SQL expression) may share the page `a` (an alias of `artifacts`) with a person (T-0210): it owns the page, or the page belongs to a shared space `by` is an admin
+ * of. Read in the statement that writes. Never a Contributor or a Viewer, and a `spaces` row that is also an account's id counts for nothing.
+ */
+const mayShare = (a: string, by: string) =>
+  `(${a}.owner = ${by} OR EXISTS (SELECT 1 FROM space_members sm WHERE sm.space_id = ${a}.owner AND sm.account_id = ${by} AND sm.role = 'admin' AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = sm.space_id)))`;
+
+/**
  * The role of the caller's own grant on the page, as SQL: 'view' or 'edit', or NULL. `account` is an SQL expression (an account id or NULL);
  * the row is read by its whole key, so one row at most (R-0024 I1, R-0020 §5.1). Only `grantee_kind = 'account'` is read.
  */
@@ -48,6 +55,8 @@ const spaceOf = (a: string, account: string) =>
   `(SELECT sp.public_pages FROM spaces sp WHERE sp.id = ${a}.owner AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = sp.id)) AS space_public,
                 (SELECT sm.role FROM space_members sm WHERE sm.space_id = ${a}.owner AND sm.account_id = ${account}
                     AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = sm.space_id)) AS space_role`;
+/** A space role's rank as SQL (`role` is an SQL expression): admin 3, contributor 2, viewer 1, anything else 0. */
+const roleRank = (role: string) => `(CASE ${role} WHEN 'admin' THEN 3 WHEN 'contributor' THEN 2 WHEN 'viewer' THEN 1 ELSE 0 END)`;
 const spaceRole = (value: unknown): SpaceRole | null => (value === "viewer" || value === "contributor" || value === "admin" ? value : null);
 /** The columns of `spaceOf` as the core knows them. A role this code does not know gives no access. */
 const spaceFacts = (row: { space_public?: unknown; space_role?: unknown }): PageSpace | null =>
@@ -402,9 +411,9 @@ export function artifactStore(env: Env): ArtifactStore {
       return results.map((row) => ({ ...row, live: row.live === 1 }));
     },
 
-    async listMine({ owner, house, words, before, limit, only, granted }) {
-      // As in `list`: one `instr` test for each word, the word bound as a parameter (placeholders 7 and up).
-      const titleHas = words.map((_, i) => `AND instr(lower(COALESCE(v.title, a.title)), lower(?${8 + i})) > 0`).join(" ");
+    async listMine({ owner, house, words, before, limit, only, granted, viewer, shownOnly }) {
+      // As in `list`: one `instr` test for each word, the word bound as a parameter (placeholders 10 and up). ?8 is the person whose pins show (the owner, unless it is a space's list), ?9 whether only shown pages are listed.
+      const titleHas = words.map((_, i) => `AND instr(lower(COALESCE(v.title, a.title)), lower(?${10 + i})) > 0`).join(" ");
       const { results } = await env.DB.prepare(
         `SELECT a.id AS artifactId, COALESCE(v.title, a.title) AS title, a.created_at AS createdAt,
                 v.created_at AS updatedAt,
@@ -421,15 +430,16 @@ export function artifactStore(env: Env): ArtifactStore {
            FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.version = a.current_version
            LEFT JOIN page_folders pf ON pf.artifact_id = a.id AND pf.owner = ?1
            LEFT JOIN folders pff ON pff.id = pf.folder_id AND pff.owner = ?1
-           LEFT JOIN page_pins pin ON pin.artifact_id = a.id AND pin.owner = ?1
-          WHERE (a.owner = ?1 OR (?2 = 1 AND a.owner IS NULL AND a.created_by <> 'e2e')
+           LEFT JOIN page_pins pin ON pin.artifact_id = a.id AND pin.owner = ?8
+          WHERE (?9 = 0 OR (EXISTS (SELECT 1 FROM links sl WHERE sl.artifact_id = a.id AND sl.revoked_at IS NULL) AND NOT ${suspended("a.id")}))
+            AND (a.owner = ?1 OR (?2 = 1 AND a.owner IS NULL AND a.created_by <> 'e2e')
                  OR (?7 = 1 AND ?6 IS NOT NULL AND ${grantOf("a.id", "?1")} IS NOT NULL))
             AND (?3 IS NULL OR a.created_at < ?3 OR (a.created_at = ?3 AND a.id < ?4))
             AND (?6 IS NULL OR a.id = ?6)
             ${titleHas}
           ORDER BY a.created_at DESC, a.id DESC LIMIT ?5`,
       )
-        .bind(owner, house ? 1 : 0, before?.createdAt ?? null, before?.artifactId ?? null, limit, only ?? null, granted ? 1 : 0, ...words)
+        .bind(owner, house ? 1 : 0, before?.createdAt ?? null, before?.artifactId ?? null, limit, only ?? null, granted ? 1 : 0, viewer ?? owner, shownOnly ? 1 : 0, ...words)
         .all<{
           artifactId: string;
           title: string;
@@ -485,15 +495,74 @@ export function artifactStore(env: Env): ArtifactStore {
       });
     },
 
-    async listFolders(owner) {
+    async listFolders(owner, shownOnly) {
+      // A space's Viewer or Contributor counts only the pages they are shown: an archived page is not told by a number.
       const { results } = await env.DB.prepare(
         `SELECT f.id, f.name, f.parent_id AS parentId, f.created_at AS createdAt,
-                (SELECT COUNT(*) FROM page_folders p WHERE p.folder_id = f.id AND p.owner = f.owner) AS pages
-           FROM folders f WHERE f.owner = ? ORDER BY f.created_at, f.id`,
+                (SELECT COUNT(*) FROM page_folders p WHERE p.folder_id = f.id AND p.owner = f.owner
+                    AND (?2 = 0 OR (EXISTS (SELECT 1 FROM links sl WHERE sl.artifact_id = p.artifact_id AND sl.revoked_at IS NULL) AND NOT ${suspended("p.artifact_id")}))) AS pages
+           FROM folders f WHERE f.owner = ?1 ORDER BY f.created_at, f.id`,
       )
-        .bind(owner)
+        .bind(owner, shownOnly ? 1 : 0)
         .all<FolderRow>();
       return results;
+    },
+
+    async listSpaces(account) {
+      const { results } = await env.DB.prepare(
+        `SELECT sp.id AS id, sp.name AS name, sm.role AS role FROM space_members sm JOIN spaces sp ON sp.id = sm.space_id
+          WHERE sm.account_id = ?1 AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = sp.id)
+            AND (sm.role = 'admin' OR NOT EXISTS (SELECT 1 FROM accounts cr WHERE cr.id = sp.created_by AND cr.suspended_at IS NOT NULL))
+          ORDER BY lower(sp.name), sp.id`,
+      )
+        .bind(account)
+        .all<{ id: string; name: string; role: string }>();
+      return results.flatMap((row) => {
+        const role = spaceRole(row.role);
+        return role === null ? [] : [{ id: row.id, name: row.name, role }];
+      });
+    },
+
+    async memberSpace(id, account) {
+      const row = await env.DB.prepare(
+        `SELECT sp.public_pages AS publicPages,
+                (SELECT sm.role FROM space_members sm WHERE sm.space_id = sp.id AND sm.account_id = ?2) AS role,
+                EXISTS (SELECT 1 FROM accounts cr WHERE cr.id = sp.created_by AND cr.suspended_at IS NOT NULL) AS creatorSuspended
+           FROM spaces sp WHERE sp.id = ?1 AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = sp.id)`,
+      )
+        .bind(id, account)
+        .first<{ publicPages: number; role: string | null; creatorSuspended: number }>();
+      return row ? { role: spaceRole(row.role), publicPages: row.publicPages === 1, creatorSuspended: row.creatorSuspended === 1 } : null;
+    },
+
+    async createSpace({ id, name, createdBy, at, max }) {
+      // Both statements run in one batch (one transaction; D1 runs batches one after another), so two creates at once cannot both pass a cap. The first writes only if the
+      // creator is a live account under both caps and the fresh id is no account's; the second makes the creator its admin only if the first wrote the space.
+      const [made, member] = await env.DB.batch([
+        env.DB.prepare(
+          `INSERT INTO spaces (id, name, created_by, created_at)
+           SELECT ?1, ?2, ?3, ?4
+            WHERE EXISTS (SELECT 1 FROM accounts c WHERE c.id = ?3 AND c.suspended_at IS NULL AND c.absorbed_into IS NULL)
+              AND NOT EXISTS (SELECT 1 FROM accounts x WHERE x.id = ?1)
+              AND (SELECT COUNT(*) FROM spaces WHERE created_by = ?3) < COALESCE((SELECT limit_spaces FROM accounts WHERE id = ?3), ?5)
+              AND (SELECT COUNT(*) FROM space_members WHERE account_id = ?3) < ?6`,
+        ).bind(id, name, createdBy, at, max.created, max.member),
+        env.DB.prepare(
+          `INSERT INTO space_members (space_id, account_id, role, added_at)
+           SELECT ?1, ?2, 'admin', ?3 WHERE EXISTS (SELECT 1 FROM spaces WHERE id = ?1 AND created_by = ?2 AND created_at = ?3)
+              AND NOT EXISTS (SELECT 1 FROM space_members WHERE space_id = ?1)`,
+        ).bind(id, createdBy, at),
+      ]);
+      if (made!.meta.changes === 1 && member!.meta.changes === 1) return { kind: "created" } as const;
+      const row = await env.DB.prepare(
+        `SELECT (SELECT COUNT(*) FROM spaces WHERE created_by = ?1) AS made, (SELECT COUNT(*) FROM space_members WHERE account_id = ?1) AS member,
+                COALESCE((SELECT limit_spaces FROM accounts WHERE id = ?1), ?2) AS cap`,
+      )
+        .bind(createdBy, max.created)
+        .first<{ made: number; member: number; cap: number }>();
+      if (row && row.made >= row.cap) return { kind: "created_limit", max: row.cap } as const;
+      if (row && row.member >= max.member) return { kind: "member_limit" } as const;
+      return { kind: "refused" } as const;
     },
 
     async createFolder(f) {
@@ -598,7 +667,7 @@ export function artifactStore(env: Env): ArtifactStore {
       const written = await env.DB.prepare(
         `INSERT INTO invites (id, fingerprint, kind, target_id, role, created_by, created_at, expires_at)
          SELECT ?1, ?2, 'page', a.id, ?3, ?4, ?5, ?6 FROM artifacts a
-          WHERE a.id = ?7 AND a.owner = ?4 AND a.created_by <> 'e2e'
+          WHERE a.id = ?7 AND ${mayShare("a", "?4")} AND a.created_by <> 'e2e'
             AND EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL)
             AND (SELECT COUNT(*) FROM invites i WHERE i.kind = 'page' AND i.target_id = a.id AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?5) < ?8
             AND (SELECT COUNT(*) FROM page_grants g WHERE g.artifact_id = a.id AND g.grantee_kind = 'account') < ?9
@@ -612,7 +681,7 @@ export function artifactStore(env: Env): ArtifactStore {
         `SELECT (SELECT COUNT(*) FROM invites i WHERE i.kind = 'page' AND i.target_id = ?1 AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?2) AS live,
                 (SELECT COUNT(*) FROM page_grants g WHERE g.artifact_id = ?1 AND g.grantee_kind = 'account') AS grants,
                 (SELECT COUNT(*) FROM invites d WHERE d.kind = 'page' AND d.created_by = ?3 AND d.created_at >= ?4) AS today,
-                EXISTS (SELECT 1 FROM artifacts a WHERE a.id = ?1 AND a.owner = ?3 AND a.created_by <> 'e2e'
+                EXISTS (SELECT 1 FROM artifacts a WHERE a.id = ?1 AND ${mayShare("a", "?3")} AND a.created_by <> 'e2e'
                           AND EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL)) AS ours`,
       )
         .bind(c.artifactId, c.at, c.owner, c.dayStart)
@@ -627,7 +696,7 @@ export function artifactStore(env: Env): ArtifactStore {
       const row = await env.DB.prepare(
         `SELECT i.target_id AS artifactId, i.role, i.created_by AS createdBy,
                 (i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?3) AS live,
-                (a.owner = i.created_by AND a.created_by <> 'e2e'
+                (${mayShare("a", "i.created_by")} AND a.created_by <> 'e2e'
                   AND EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AND NOT ${suspended("a.id")}) AS pageUsable,
                 (a.visibility IS NULL) AS pagePublic,
                 EXISTS (SELECT 1 FROM page_grants g WHERE g.artifact_id = a.id AND g.grantee_kind = 'account' AND g.grantee_id = ?2) AS hasGrant,
@@ -653,7 +722,7 @@ export function artifactStore(env: Env): ArtifactStore {
               WHERE fingerprint = ?1 AND kind = 'page' AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?3
                 AND role IN ('view', 'edit') AND created_by <> ?2
                 AND EXISTS (SELECT 1 FROM accounts p WHERE p.id = ?2 AND p.suspended_at IS NULL AND p.absorbed_into IS NULL)
-                AND EXISTS (SELECT 1 FROM artifacts a WHERE a.id = invites.target_id AND a.owner = invites.created_by AND a.created_by <> 'e2e' AND a.visibility IS NOT NULL
+                AND EXISTS (SELECT 1 FROM artifacts a WHERE a.id = invites.target_id AND ${mayShare("a", "invites.created_by")} AND a.created_by <> 'e2e' AND a.visibility IS NOT NULL
                               AND EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AND NOT ${suspended("a.id")})
                 AND NOT EXISTS (SELECT 1 FROM page_grants g WHERE g.artifact_id = invites.target_id AND g.grantee_kind = 'account' AND g.grantee_id = ?2)
                 AND (SELECT COUNT(*) FROM page_grants n WHERE n.artifact_id = invites.target_id AND n.grantee_kind = 'account') < ?4`,
@@ -689,7 +758,7 @@ export function artifactStore(env: Env): ArtifactStore {
       const done = await env.DB.prepare(
         `UPDATE invites SET revoked_at = ?4
           WHERE id = ?1 AND kind = 'page' AND target_id = ?2 AND used_at IS NULL AND revoked_at IS NULL
-            AND EXISTS (SELECT 1 FROM artifacts a WHERE a.id = ?2 AND a.owner = ?3)`,
+            AND EXISTS (SELECT 1 FROM artifacts a WHERE a.id = ?2 AND ${mayShare("a", "?3")})`,
       )
         .bind(c.inviteId, c.artifactId, c.owner, c.at)
         .run();
@@ -724,7 +793,7 @@ export function artifactStore(env: Env): ArtifactStore {
     async removeGrant(c) {
       const done = await env.DB.prepare(
         `DELETE FROM page_grants WHERE artifact_id = ?1 AND grantee_kind = 'account' AND grantee_id = ?2
-            AND EXISTS (SELECT 1 FROM artifacts a WHERE a.id = ?1 AND a.owner = ?3)`,
+            AND EXISTS (SELECT 1 FROM artifacts a WHERE a.id = ?1 AND ${mayShare("a", "?3")})`,
       )
         .bind(c.artifactId, c.accountId, c.owner)
         .run();
@@ -1257,6 +1326,17 @@ export function artifactStore(env: Env): ArtifactStore {
           // 12 and 13. (T-0168, R-0020 §5.1) The invites the absorbed account made or used follow it too, so that none names it.
           env.DB.prepare(`UPDATE invites SET created_by = ?1 WHERE created_by = ?2 AND ${marked}`).bind(survivor, absorbed),
           env.DB.prepare(`UPDATE invites SET used_by = ?1 WHERE used_by = ?2 AND ${marked}`).bind(survivor, absorbed),
+          // 14 to 17. (T-0210, R-0026 §2) The spaces the absorbed account belonged to follow it. Where the survivor is a member of the same space already, it keeps the higher of the
+          // two roles (an unknown role counts for nothing), so the join gives no role the two accounts did not hold between them; then the rows left behind go, and the spaces it made
+          // are the survivor's (a space is not served while its creator is suspended: that is the survivor now).
+          env.DB.prepare(
+            `UPDATE space_members SET role = (SELECT CASE WHEN ${roleRank("o.role")} > ${roleRank("space_members.role")} THEN o.role ELSE space_members.role END
+                                                FROM space_members o WHERE o.space_id = space_members.space_id AND o.account_id = ?2)
+              WHERE account_id = ?1 AND ${marked} AND EXISTS (SELECT 1 FROM space_members o WHERE o.space_id = space_members.space_id AND o.account_id = ?2)`,
+          ).bind(survivor, absorbed),
+          env.DB.prepare(`UPDATE OR IGNORE space_members SET account_id = ?1 WHERE account_id = ?2 AND ${marked}`).bind(survivor, absorbed),
+          env.DB.prepare(`DELETE FROM space_members WHERE account_id = ?2 AND ${marked}`).bind(survivor, absorbed),
+          env.DB.prepare(`UPDATE spaces SET created_by = ?1 WHERE created_by = ?2 AND ${marked}`).bind(survivor, absorbed),
         ]);
       } catch {
         // A constraint (a GitHub number already on another account) rolls the whole batch back.
