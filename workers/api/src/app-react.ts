@@ -44,6 +44,12 @@ import {
   revokeMyAgent,
   revokeMyKey,
   makePageInvite,
+  makeSpaceInvite,
+  listSpaceAccess,
+  revokeSpaceInvite,
+  removeSpaceMember,
+  leaveSpace,
+  setSpacePublicPages,
   revokePageInvite,
   setDisplayName,
   setMyCommentResolved,
@@ -99,6 +105,9 @@ const jsonAnswer = (body: unknown, status = 200, cookies: string[] = []) => {
 };
 /** A refusal says a fixed code, and only where the screen can show it, the core's own words (never the request's text). */
 const refusal = (code: string, status: number, message?: string) => jsonAnswer({ error: { code, ...(message === undefined ? {} : { message }) } }, status);
+
+/** The answers of the space routes (T-0217): the core's own words, and for a member who is no Admin a plain 403 `refused` that says so. */
+const spaceError = (error: { code: string; message?: string }): Response => (error.code === "refused" ? refusal("refused", 403, error.message) : errorAnswer(error, true));
 
 /** The words an answer may carry for a capability's refusal: fixed, never the request's text. */
 function errorAnswer(error: { code: string; message?: string }, words = false): Response {
@@ -252,6 +261,12 @@ const KNOWN = new Set([
   "POST /_api/templates/copy",
   "GET /_api/spaces",
   "POST /_api/spaces/make",
+  "GET /_api/spaces/access",
+  "POST /_api/spaces/invite",
+  "POST /_api/spaces/revoke-invite",
+  "POST /_api/spaces/remove-member",
+  "POST /_api/spaces/leave",
+  "POST /_api/spaces/public-pages",
   "GET /_api/folders",
   "POST /_api/folders/make",
   "POST /_api/folders/rename",
@@ -503,6 +518,35 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
     case "POST /_api/spaces/make": {
       const done = await createMySpace({ token, csrf, name: body.name }, context);
       return done.ok ? jsonAnswer({ space: done.value }) : errorAnswer(done.error, true);
+    }
+    // Who belongs to a space and its live invites (T-0217): an Admin's session only. A person who cannot see the space gets the unknown-space answer; a member who is not an Admin, a plain refusal.
+    // Members are named by display name, role and an opaque handle that is no account id and works in this space only.
+    case "GET /_api/spaces/access": {
+      const listed = await listSpaceAccess({ token, ...spaceIn(new URL(request.url).searchParams) }, context);
+      return listed.ok ? jsonAnswer(listed.value) : spaceError(listed.error);
+    }
+    // Making a space invite (T-0217, FDN-095): the one place such a link's secret is written into an answer. It is in this one answer (`no-store`, like every answer here), which the screen holds
+    // in memory only until it closes; no route returns an existing invite's secret and none puts it in an address. Only the link is built here, on the app's own origin.
+    case "POST /_api/spaces/invite": {
+      const made = await makeSpaceInvite({ token, csrf, space: spaceOf(body), role: body.role }, context);
+      if (!made.ok) return spaceError(made.error);
+      return jsonAnswer({ link: `${new URL(env.APP_ORIGIN!).origin}/invite/${made.value.secret}`, role: made.value.role, expiresAt: made.value.expiresAt });
+    }
+    case "POST /_api/spaces/revoke-invite": {
+      const done = await revokeSpaceInvite({ token, csrf, space: spaceOf(body), inviteId: body.inviteId }, context);
+      return done.ok ? jsonAnswer(done.value) : spaceError(done.error);
+    }
+    case "POST /_api/spaces/remove-member": {
+      const done = await removeSpaceMember({ token, csrf, space: spaceOf(body), person: body.person }, context);
+      return done.ok ? jsonAnswer(done.value) : spaceError(done.error);
+    }
+    case "POST /_api/spaces/leave": {
+      const done = await leaveSpace({ token, csrf, space: spaceOf(body) }, context);
+      return done.ok ? jsonAnswer(done.value) : spaceError(done.error);
+    }
+    case "POST /_api/spaces/public-pages": {
+      const done = await setSpacePublicPages({ token, csrf, space: spaceOf(body), publicPages: body.publicPages }, context);
+      return done.ok ? jsonAnswer(done.value) : spaceError(done.error);
     }
     // Moving pages between spaces (T-0211): the person's own session and form token, never a key. `target` is a shared space's id; left out it is the person's own space. Answered per page.
     case "POST /_api/pages/move-space": {

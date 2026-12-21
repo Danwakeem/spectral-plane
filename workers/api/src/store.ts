@@ -55,6 +55,17 @@ const spaceOf = (a: string, account: string) =>
   `(SELECT sp.public_pages FROM spaces sp WHERE sp.id = ${a}.owner AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = sp.id)) AS space_public,
                 (SELECT sm.role FROM space_members sm WHERE sm.space_id = ${a}.owner AND sm.account_id = ${account}
                     AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = sm.space_id)) AS space_role`;
+/**
+ * True (as SQL) when `account` is a live account (not suspended, not absorbed) with an admin row in shared space `space` (T-0217): a `spaces` row whose id is no account's. Both are SQL
+ * expressions. Read in the statement that writes, so a member removed a moment ago can no longer invite, remove, or change the setting.
+ */
+const spaceAdminSql = (space: string, account: string) =>
+  `(EXISTS (SELECT 1 FROM space_members am JOIN spaces asp ON asp.id = am.space_id
+             WHERE am.space_id = ${space} AND am.account_id = ${account} AND am.role = 'admin'
+               AND NOT EXISTS (SELECT 1 FROM accounts aa WHERE aa.id = asp.id)
+               AND EXISTS (SELECT 1 FROM accounts me WHERE me.id = am.account_id AND me.suspended_at IS NULL AND me.absorbed_into IS NULL)))`;
+/** True (as SQL) when the creator of shared space `space` is suspended: the space is not served, so nothing joins it. */
+const creatorSuspendedSql = (space: string) => `EXISTS (SELECT 1 FROM spaces cs JOIN accounts cc ON cc.id = cs.created_by WHERE cs.id = ${space} AND cc.suspended_at IS NOT NULL)`;
 /** A space role's rank as SQL (`role` is an SQL expression): admin 3, contributor 2, viewer 1, anything else 0. */
 const roleRank = (role: string) => `(CASE ${role} WHEN 'admin' THEN 3 WHEN 'contributor' THEN 2 WHEN 'viewer' THEN 1 ELSE 0 END)`;
 const spaceRole = (value: unknown): SpaceRole | null => (value === "viewer" || value === "contributor" || value === "admin" ? value : null);
@@ -530,16 +541,16 @@ export function artifactStore(env: Env): ArtifactStore {
 
     async listSpaces(account) {
       const { results } = await env.DB.prepare(
-        `SELECT sp.id AS id, sp.name AS name, sm.role AS role FROM space_members sm JOIN spaces sp ON sp.id = sm.space_id
+        `SELECT sp.id AS id, sp.name AS name, sm.role AS role, sp.public_pages AS publicPages FROM space_members sm JOIN spaces sp ON sp.id = sm.space_id
           WHERE sm.account_id = ?1 AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = sp.id)
             AND (sm.role = 'admin' OR NOT EXISTS (SELECT 1 FROM accounts cr WHERE cr.id = sp.created_by AND cr.suspended_at IS NOT NULL))
           ORDER BY lower(sp.name), sp.id`,
       )
         .bind(account)
-        .all<{ id: string; name: string; role: string }>();
+        .all<{ id: string; name: string; role: string; publicPages: number }>();
       return results.flatMap((row) => {
         const role = spaceRole(row.role);
-        return role === null ? [] : [{ id: row.id, name: row.name, role }];
+        return role === null ? [] : [{ id: row.id, name: row.name, role, publicPages: row.publicPages === 1 }];
       });
     },
 
@@ -814,6 +825,178 @@ export function artifactStore(env: Env): ArtifactStore {
       ]);
       if (spent!.meta.changes !== 1 || granted!.meta.changes !== 1) return null;
       return (found!.results[0] as { artifactId: string } | undefined)?.artifactId ?? null;
+    },
+
+    async makeSpaceInvite(c) {
+      // One statement counts and writes (T-0217): two requests at once cannot both pass the bound, and a member removed a moment ago cannot make one.
+      const written = await env.DB.prepare(
+        `INSERT INTO invites (id, fingerprint, kind, target_id, role, created_by, created_at, expires_at)
+         SELECT ?1, ?2, 'space', sp.id, ?3, ?4, ?5, ?6 FROM spaces sp
+          WHERE sp.id = ?7 AND ${spaceAdminSql("sp.id", "?4")} AND NOT ${creatorSuspendedSql("sp.id")}
+            AND (SELECT COUNT(*) FROM invites i WHERE i.kind = 'space' AND i.target_id = sp.id AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?5) < ?8`,
+      )
+        .bind(c.id, c.fingerprint, c.role, c.by, c.at, c.expiresAt, c.space, c.maxLive)
+        .run();
+      if (written.meta.changes === 1) return "made";
+      const row = await env.DB.prepare(
+        `SELECT (SELECT COUNT(*) FROM invites i WHERE i.kind = 'space' AND i.target_id = ?1 AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?2) AS live,
+                (${spaceAdminSql("?1", "?3")} AND NOT ${creatorSuspendedSql("?1")}) AS ours`,
+      )
+        .bind(c.space, c.at, c.by)
+        .first<{ live: number; ours: number }>();
+      return row && row.ours === 1 && row.live >= c.maxLive ? "full" : "none";
+    },
+
+    async spaceInviteOf(fingerprint, account, at) {
+      const row = await env.DB.prepare(
+        `SELECT sp.id AS spaceId, sp.name, i.role, i.created_by AS createdBy,
+                (i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?3) AS live,
+                (${spaceAdminSql("sp.id", "i.created_by")} AND NOT ${creatorSuspendedSql("sp.id")}) AS usable,
+                (SELECT sm.role FROM space_members sm WHERE sm.space_id = sp.id AND sm.account_id = ?2) AS memberRole,
+                (SELECT COUNT(*) FROM space_members n WHERE n.space_id = sp.id) AS members,
+                (SELECT COUNT(*) FROM space_members k WHERE k.account_id = ?2) AS memberships,
+                (SELECT m.display_name FROM accounts m WHERE m.id = i.created_by) AS makerName
+           FROM invites i JOIN spaces sp ON sp.id = i.target_id AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = sp.id)
+          WHERE i.fingerprint = ?1 AND i.kind = 'space'`,
+      )
+        .bind(fingerprint, account, at)
+        .first<{ spaceId: string; name: string; role: string; createdBy: string; live: number; usable: number; memberRole: string | null; members: number; memberships: number; makerName: string | null }>();
+      const role = spaceRole(row?.role);
+      if (!row || role === null) return null;
+      return { spaceId: row.spaceId, name: row.name, role, createdBy: row.createdBy, live: row.live === 1, usable: row.usable === 1, memberRole: spaceRole(row.memberRole), members: row.members, memberships: row.memberships, makerName: row.makerName };
+    },
+
+    async acceptSpaceInvite(c) {
+      // The whole of T-0217 in one transaction. The first statement is the only one that spends the invite, and every condition is its own, read as it writes: two accepts at once cannot both find
+      // it unused, and the two caps are counted here, so two invites accepted at once cannot both take the last place.
+      const [spent, joined, found] = await env.DB.batch([
+        env.DB
+          .prepare(
+            `UPDATE invites SET used_by = ?2, used_at = ?3
+              WHERE fingerprint = ?1 AND kind = 'space' AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?3
+                AND role IN ('viewer', 'contributor', 'admin') AND created_by <> ?2
+                AND EXISTS (SELECT 1 FROM accounts p WHERE p.id = ?2 AND p.suspended_at IS NULL AND p.absorbed_into IS NULL)
+                AND EXISTS (SELECT 1 FROM spaces sp WHERE sp.id = invites.target_id AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = sp.id)
+                              AND ${spaceAdminSql("sp.id", "invites.created_by")} AND NOT ${creatorSuspendedSql("sp.id")})
+                AND (
+                  (NOT EXISTS (SELECT 1 FROM space_members m WHERE m.space_id = invites.target_id AND m.account_id = ?2)
+                    AND (SELECT COUNT(*) FROM space_members n WHERE n.space_id = invites.target_id) < ?4
+                    AND (SELECT COUNT(*) FROM space_members k WHERE k.account_id = ?2) < ?5)
+                  OR EXISTS (SELECT 1 FROM space_members m WHERE m.space_id = invites.target_id AND m.account_id = ?2 AND ${roleRank("m.role")} < ${roleRank("invites.role")})
+                )`,
+          )
+          .bind(c.fingerprint, c.account, c.at, c.maxMembers, c.maxSpaces),
+        env.DB
+          .prepare(
+            `INSERT INTO space_members (space_id, account_id, role, added_at)
+             SELECT target_id, ?2, role, ?3 FROM invites WHERE fingerprint = ?1 AND kind = 'space' AND used_by = ?2 AND used_at = ?3
+             ON CONFLICT (space_id, account_id) DO UPDATE SET role = excluded.role WHERE ${roleRank("excluded.role")} > ${roleRank("space_members.role")}`,
+          )
+          .bind(c.fingerprint, c.account, c.at),
+        env.DB.prepare("SELECT target_id AS spaceId FROM invites WHERE fingerprint = ?1 AND kind = 'space' AND used_by = ?2 AND used_at = ?3").bind(c.fingerprint, c.account, c.at),
+        ...(c.takeName === undefined || c.takeName === null
+          ? []
+          : [
+              env.DB
+                .prepare(
+                  `UPDATE accounts SET display_name = ?4, profile_updated_at = ?3
+                    WHERE id = ?2 AND display_name IS NULL
+                      AND EXISTS (SELECT 1 FROM invites WHERE fingerprint = ?1 AND kind = 'space' AND used_by = ?2 AND used_at = ?3)`,
+                )
+                .bind(c.fingerprint, c.account, c.at, c.takeName),
+            ]),
+      ]);
+      if (spent!.meta.changes !== 1 || joined!.meta.changes !== 1) return null;
+      return (found!.results[0] as { spaceId: string } | undefined)?.spaceId ?? null;
+    },
+
+    async revokeSpaceInvite(c) {
+      const done = await env.DB.prepare(
+        `UPDATE invites SET revoked_at = ?4
+          WHERE id = ?1 AND kind = 'space' AND target_id = ?2 AND used_at IS NULL AND revoked_at IS NULL AND ${spaceAdminSql("?2", "?3")}`,
+      )
+        .bind(c.inviteId, c.space, c.by, c.at)
+        .run();
+      return done.meta.changes === 1;
+    },
+
+    async liveSpaceInvites(space, at) {
+      const { results } = await env.DB.prepare(
+        `SELECT id, role, created_at AS createdAt, expires_at AS expiresAt FROM invites
+          WHERE kind = 'space' AND target_id = ?1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?2 ORDER BY created_at, id`,
+      )
+        .bind(space, at)
+        .all<{ id: string; role: string; createdAt: string; expiresAt: string }>();
+      return results.flatMap((r) => {
+        const role = spaceRole(r.role);
+        return role === null ? [] : [{ id: r.id, role, createdAt: r.createdAt, expiresAt: r.expiresAt }];
+      });
+    },
+
+    async spaceMembers(space) {
+      const { results } = await env.DB.prepare(
+        `SELECT sm.account_id AS accountId, sm.role, sm.added_at AS addedAt FROM space_members sm
+          WHERE sm.space_id = ?1 AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = sm.space_id) ORDER BY sm.added_at, sm.account_id`,
+      )
+        .bind(space)
+        .all<{ accountId: string; role: string; addedAt: string }>();
+      return results.flatMap((r) => {
+        const role = spaceRole(r.role);
+        return role === null ? [] : [{ accountId: r.accountId, role, addedAt: r.addedAt }];
+      });
+    },
+
+    async removeSpaceMember(c) {
+      // ?1 space, ?2 the person leaving or removed, ?3 who asks, ?4 at. The first statement is the only one that decides; the others run only if the row is gone, which is read in the same
+      // transaction (a person who was no member has nothing to end, and one who stayed because a check failed keeps everything).
+      const gone = `NOT EXISTS (SELECT 1 FROM space_members g WHERE g.space_id = ?1 AND g.account_id = ?2)`;
+      const results = await env.DB.batch([
+        env.DB
+          .prepare(
+            `DELETE FROM space_members WHERE space_id = ?1 AND account_id = ?2
+                AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = space_members.space_id)
+                AND (?2 = ?3 OR ${spaceAdminSql("?1", "?3")})
+                AND NOT (role = 'admin' AND (SELECT COUNT(*) FROM space_members a WHERE a.space_id = ?1 AND a.role = 'admin') <= 1)`,
+          )
+          .bind(c.space, c.account, c.by),
+        env.DB
+          .prepare(`UPDATE invites SET revoked_at = ?4 WHERE kind = 'space' AND target_id = ?1 AND created_by = ?2 AND used_at IS NULL AND revoked_at IS NULL AND ${gone}`)
+          .bind(c.space, c.account, c.by, c.at),
+        env.DB
+          .prepare(
+            `UPDATE invites SET revoked_at = ?4 WHERE kind = 'page' AND created_by = ?2 AND used_at IS NULL AND revoked_at IS NULL AND ${gone}
+                AND target_id IN (SELECT a.id FROM artifacts a WHERE a.owner = ?1)`,
+          )
+          .bind(c.space, c.account, c.by, c.at),
+        env.DB
+          .prepare(`DELETE FROM page_pins WHERE owner = ?2 AND ${gone} AND artifact_id IN (SELECT a.id FROM artifacts a WHERE a.owner = ?1)`)
+          .bind(c.space, c.account),
+        env.DB
+          .prepare(`DELETE FROM page_grants WHERE grantee_kind = 'account' AND grantee_id = ?2 AND ${gone} AND artifact_id IN (SELECT a.id FROM artifacts a WHERE a.owner = ?1)`)
+          .bind(c.space, c.account),
+      ]);
+      if (results[0]!.meta.changes === 1) return "removed";
+      const row = await env.DB.prepare(
+        `SELECT (SELECT role FROM space_members WHERE space_id = ?1 AND account_id = ?2) AS role, (SELECT COUNT(*) FROM space_members WHERE space_id = ?1 AND role = 'admin') AS admins,
+                (?2 = ?3 OR ${spaceAdminSql("?1", "?3")}) AS mayAsk`,
+      )
+        .bind(c.space, c.account, c.by)
+        .first<{ role: string | null; admins: number; mayAsk: number }>();
+      return row && row.role === "admin" && row.admins <= 1 && row.mayAsk === 1 ? "last_admin" : "refused";
+    },
+
+    async setSpacePublicPages(c) {
+      // ?1 space, ?2 by, ?3 the new value. The first statement is the only one that decides (an admin of the space, read as it writes); the others run only after it, in the same transaction,
+      // and read the space's own row, so a page cannot slip through between the setting and the pages: a page made public later is refused by `setVisibility` reading the same column.
+      const off = `?3 = 0 AND EXISTS (SELECT 1 FROM spaces s WHERE s.id = ?1 AND s.public_pages = 0 AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = s.id)) AND ${spaceAdminSql("?1", "?2")}`;
+      const results = await env.DB.batch([
+        env.DB
+          .prepare(`UPDATE spaces SET public_pages = ?3 WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = spaces.id) AND ${spaceAdminSql("?1", "?2")}`)
+          .bind(c.space, c.by, c.publicPages ? 1 : 0),
+        env.DB.prepare(`UPDATE artifacts SET visibility = 'restricted', visitor_edits = NULL WHERE owner = ?1 AND visibility IS NULL AND ${off}`).bind(c.space, c.by, c.publicPages ? 1 : 0),
+        env.DB.prepare(`UPDATE artifacts SET visitor_edits = NULL WHERE owner = ?1 AND visitor_edits IS NOT NULL AND ${off}`).bind(c.space, c.by, c.publicPages ? 1 : 0),
+      ]);
+      return results[0]!.meta.changes === 1 ? { madePrivate: results[1]!.meta.changes } : null;
     },
 
     async revokeInvite(c) {

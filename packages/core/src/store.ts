@@ -126,6 +126,27 @@ export interface InviteFacts {
   makerName: string | null;
 }
 
+/** What the store knows about a space invite, the asking account and the space, read in one statement (T-0217). */
+export interface SpaceInviteFacts {
+  spaceId: string;
+  /** The space's name (untrusted text). */
+  name: string;
+  role: SpaceRole;
+  /** The inviter's account id. */
+  createdBy: string;
+  /** Neither used, revoked nor expired at the time asked. */
+  live: boolean;
+  /** The maker is still a live admin of the space and its creator is not suspended: the invite may be used. */
+  usable: boolean;
+  /** The asking account's role in the space now, or null. */
+  memberRole: SpaceRole | null;
+  /** How many members the space has, and how many spaces the asking account belongs to. */
+  members: number;
+  memberships: number;
+  /** The maker's display name, or null. */
+  makerName: string | null;
+}
+
 export interface ArtifactState {
   createdBy: string;
   /** The account that owns the page; null for a house page. */
@@ -496,7 +517,7 @@ export interface ArtifactStore {
    * The shared spaces `account` belongs to, by name (T-0210), with the account's role in each. A space whose creator is suspended is left out unless the role is admin.
    * A `spaces` row whose id is also an account's is ignored (the same rule as everywhere).
    */
-  listSpaces(account: string): Promise<{ id: string; name: string; role: SpaceRole }[]>;
+  listSpaces(account: string): Promise<{ id: string; name: string; role: SpaceRole; publicPages: boolean }[]>;
   /** What the caller's own row says about shared space `id`: their role (null: not a member) and the facts the rule needs. Null: no such shared space. */
   memberSpace(id: string, account: string): Promise<{ role: SpaceRole | null; publicPages: boolean; creatorSuspended: boolean } | null>;
   /**
@@ -534,6 +555,38 @@ export interface ArtifactStore {
    * writes the grant only if that statement spent it; an extra one, only with `takeName`, sets the account's display name if it still has none (never over one set meanwhile). Returns the page's id if this call spent it, else null (nothing was changed).
    */
   acceptInvite(accept: { fingerprint: string; account: string; at: string; maxGrants: number; takeName?: string | null }): Promise<string | null>;
+  /**
+   * Makes an invite to a shared space (T-0217, R-0026 §2), in one statement that counts what it limits: only if `by` is a live account and an admin of the space (a `spaces` row whose id is
+   * no account's), the space's creator is not suspended, and the space has fewer than `maxLive` live invites. `fingerprint` is the SHA-256 of the secret, which is never given here.
+   * "full": the bound stopped it. "none": the person is not an admin of the space (any more).
+   */
+  makeSpaceInvite(invite: { id: string; fingerprint: string; space: string; role: SpaceRole; by: string; at: string; expiresAt: string; maxLive: number }): Promise<"made" | "none" | "full">;
+  /** The space invite behind a secret's fingerprint, as the invite page needs it, or null if none. The facts, not the verdict: the core decides. */
+  spaceInviteOf(fingerprint: string, account: string, at: string): Promise<SpaceInviteFacts | null>;
+  /**
+   * Accepts a space invite in one batch (T-0217): its first statement spends the invite only if it is unused, not revoked, not expired, its maker is still a live admin of the space, the space's
+   * creator is not suspended, the person is a live account and not the maker, and either the person is not yet a member and the space has fewer than `maxMembers` members and the person belongs to
+   * fewer than `maxSpaces`, or is a member with a lower role than the invite gives; the second writes the membership (the higher of the two roles) only if the first spent it; an extra one, only with
+   * `takeName`, sets the display name as `acceptInvite` does. Returns the space's id if this call spent the invite, else null (nothing was changed).
+   */
+  acceptSpaceInvite(accept: { fingerprint: string; account: string; at: string; maxMembers: number; maxSpaces: number; takeName?: string | null }): Promise<string | null>;
+  /** Revokes one live invite of a space `by` is an admin of. False if there is no such live invite or `by` is no admin. */
+  revokeSpaceInvite(revoke: { space: string; inviteId: string; by: string; at: string }): Promise<boolean>;
+  /** The live invites of a space: id, role, when made and when they end. Never a secret or its fingerprint. */
+  liveSpaceInvites(space: string, at: string): Promise<{ id: string; role: SpaceRole; createdAt: string; expiresAt: string }[]>;
+  /** The members of a space, oldest first. A role this code does not know is left out. */
+  spaceMembers(space: string): Promise<{ accountId: string; role: SpaceRole; addedAt: string }[]>;
+  /**
+   * Removes `account` from a space, or lets it leave (`by` = `account`), in one batch whose first statement re-checks, as it writes, that `by` is the person leaving or a live admin of the space, and
+   * that the person is not the last admin. The same batch ends, only if the row was deleted, the person's live space invites and their page invites of the space's pages, deletes their pins of the
+   * space's pages and their grants on them. "last_admin": nothing changed because the space would have no admin. "refused": nothing changed (not a member, or `by` may not).
+   */
+  removeSpaceMember(remove: { space: string; account: string; by: string; at: string }): Promise<"removed" | "last_admin" | "refused">;
+  /**
+   * Sets whether a space allows public pages, for `by` as a live admin of it, in one batch. Turning it off makes the space's public pages private and clears the visitor edits of all its pages
+   * in the same batch, and answers how many pages were made private. Null: `by` is no admin of the space, nothing changed.
+   */
+  setSpacePublicPages(change: { space: string; by: string; publicPages: boolean }): Promise<{ madePrivate: number } | null>;
   /** Revokes one live invite of a page `owner` owns. False if there is no such live invite. */
   revokeInvite(revoke: { artifactId: string; inviteId: string; owner: string; at: string }): Promise<boolean>;
   /** The live invites of a page: id, role, when made and when they end. Never a secret or its fingerprint. */
