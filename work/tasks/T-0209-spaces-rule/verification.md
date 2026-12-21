@@ -2,9 +2,71 @@
 task: T-0209
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: 1499134b2c13a54ef0e258bbc08689959456063b
-verdict: fail
+reviewed_head: b1d757e4ba9682f90cf1a5db78697e7160ecd9e6
+verdict: pass
 ---
+
+# T-0209 verification, round 2
+
+Reviewed `git diff 1499134..b1d757e` (code: `capabilities.ts` and `workers/api/src/store.ts`; tests: two new describes in `space-roles.test.ts`). I re-ran all of my round-1 probes, extended for round 2: 16 cases in a temporary test file, removed after the run, with a copy kept outside the repository.
+
+## What I ran (at `b1d757e`)
+
+| Command | Result |
+| --- | --- |
+| `npm run check`, `npm run lint:react`, `npm run build:app` | pass |
+| `npx vitest run --project workers` (full) | 61 files, 1574 tests, all pass |
+| `npx vitest run --project view` | 444 pass; 1 failure `sdk.test.mjs` (`@ui-sdk/web` missing in a worktree, the known environment matter) |
+| `npx vitest run --project smoke` | 55 pass |
+| `scripts/deploy-guard` | ok |
+| browser, one file at a time: `restricted-pages`, `page-invites-react`, `app-react`, `folders-react` | 7, 1, 12, 12 pass |
+| reviewer probes | all pass, except the one informational assertion of P5 that also "failed" in round 1: `/i/` of a *restricted* page is served by its unguessable id, which is `main`'s behaviour and not this task's |
+
+## Round-1 findings
+
+- **B1: fixed, pass.** For a space page, `setMyPageVisibility` now requires a Contributor or Admin row **and** `atLeast(roleOfState(...), "edit")`. Probes P1a–P1d: a Contributor's single and bulk `public` request on a page that is archived, taken down by the founder, or whose creator is suspended now gets a byte-for-byte copy of the stranger's answer (404 `not_found` / the bulk result), and `visibility` stays `restricted`. P1g: an Admin on an archived page changes it (single, and bulk `private`), as an owner does today. P1f: a Viewer, a Viewer who also has an edit grant, a person with only an edit grant, and a non-member each get the stranger's answer, single and bulk, and nothing is written. A Contributor on a shown page still may change it. The extra raw-row test only narrows access: a grant alone never changes a space page's visibility, which matches R-0026 §3.
+- **S-1: fixed, pass.** Every SQL that reads a space now ignores a `spaces` row whose id is also an `accounts` id: the space fact (`space_public` and `space_role`), `suspended()`, `guardSql`, `commentLimitsSql`, `limitsOf`, and the public check in `setVisibility`. In `listShared`, member exclusion applies only when the owner has no account row. P2b, with a colliding row: the colliding space's Admin gets the stranger's answer on Bob's personal page and cannot take it down. Bob's revise is not limited by the row's `limit_per_day = 1` (it succeeds). Bob's public page stays served when the space's "creator" is suspended, and Bob keeps `manage`. The worker's new test also covers `limitsOf` and `setVisibility`.
+- **S-5: fixed.** `roleOf`'s `space` is required; `npm run check` passes, so every caller passes it.
+- S-2, S-3 and S-4 are unchanged and remain non-blocking suggestions (see round 1).
+
+## Query plans and empty tables
+
+- `EXPLAIN QUERY PLAN` (P8) with the new conditions: the viewer's `suspended()` is `SEARCH sb (artifacts pk) | SEARCH sp (spaces pk) | SEARCH ac USING COVERING INDEX (accounts pk) | SEARCH sd (accounts pk)`. The space fact is `SEARCH sp (spaces pk) | SEARCH ac covering | SEARCH sm (space_members pk) | SEARCH ac covering`. There is no scan. The new `NOT EXISTS` is correlated to a matched `spaces` / `space_members` row, so with empty tables it is never evaluated.
+- With empty tables every answer is unchanged: the whole existing suite passes, and the only edit to an existing test is still the one line in `rollback.test.ts`.
+
+## Direct reads of the space role (grep of `origin/main..HEAD`)
+
+`space.role` / `spaceRole` is read in two places only:
+- `roleOf` itself.
+- `setMyPageVisibility`, where it is joined with `&& atLeast(roleOfState(...), "edit")`. It can only narrow access.
+
+In `workers/api/src/store.ts`, `spaceRole` is only the parser of the stored string. There is no other authorization on the raw role.
+
+## Findings
+
+- Blocking: none.
+- Non-blocking: S-2, S-3 and S-4 from round 1. Also, the visibility answer for a space page reads `listMine` with the space id as owner. That is fine now, but S2 should keep it under the rule when listing by space arrives.
+
+## What S2 must not forget (updated)
+
+- Space ids must stay distinct from account ids. S1's SQL now ignores a colliding row, but generate fresh UUIDs and check against `accounts` anyway, so that a space is never silently disabled.
+- Every remaining `owner = account` check must go through `roleOfState`, never a raw `space.role` alone: `listMine`/`readMyPage` (404 to members today), `pageToShare` (an Admin cannot share yet; a Contributor must still be refused), pins, folders, `setVisitorEdits` (404 to every member today), `listMyPages` by space.
+- Publishing into a space (`limit_pages` by a real publish); new pages start restricted.
+- Turning `public_pages` off makes the space's public pages private in the same action.
+- The account join (T-0094) must move `space_members` rows and `spaces.created_by`.
+- Decide whether a suspended creator also silences other Admins. Today they keep `manage`, and nothing is served.
+- No code rollback past T-0209 once a space exists, without re-checking suspensions (S-4).
+
+## What I could not verify
+
+- Production and the Cloudflare account (not reached).
+- No Browser Run call was made.
+- `sdk.test.mjs` in the worktree.
+- Browser files beyond the four named.
+
+---
+
+# Round 1 (head `1499134b2c13a54ef0e258bbc08689959456063b`, verdict fail)
 
 # T-0209 verification (independent review, `risk: boundary`)
 
