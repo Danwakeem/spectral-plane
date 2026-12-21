@@ -169,7 +169,7 @@ export { MAX_PROFILE_PICTURE_BYTES, MAX_PROFILE_PICTURE_SIDE } from "./profile-p
 export { stripJpegMetadata } from "./jpeg";
 export { stripPngMetadata } from "./png";
 export { imageAddress, IMAGE_FETCH_TIMEOUT_MS, MAX_IMAGE_ADDRESS_LENGTH, MAX_IMAGE_REDIRECTS } from "./image-address";
-export { COMMENT_ASK_WORDS, ID_WORDS, LOOK_LINK, LOOK_PATH, LOOK_VERSIONS, LOOK_WORDS, LOOK_WORDS_FETCH, lookPath, RESTRICTED_STATE_WORDS, REVISE_ID_WORDS, VIEW_URL_WORDS } from "./look";
+export { COMMENT_ASK_WORDS, ID_WORDS, LOOK_LINK, LOOK_PATH, LOOK_VERSIONS, LOOK_WORDS, LOOK_WORDS_FETCH, lookPath, RESTRICTED_STATE_WORDS, REVISE_ID_WORDS, SPACE_TOOL_WORDS, SPACE_WORDS, VIEW_URL_WORDS } from "./look";
 export { SHARE_METADATA_EXAMPLE } from "./share-metadata";
 export { STATE_PAGE_EXAMPLE } from "./state-example";
 export { sha256Hex, newLinkId, uuidv7 } from "./ids";
