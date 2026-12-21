@@ -137,7 +137,7 @@ describe("making a key", () => {
     expect(rows).not.toContain(key);
     for (const path of ["/keys", "/pages", "/access", "/access?done=full", "/account", "/_api/keys", "/_api/pages", "/_api/agents", "/_api/account", "/_api/session"]) expect(await (await app(path, { token: a.token })).text(), path).not.toContain(key);
     const listed = await keysList(a);
-    expect(listed.keys).toEqual([{ id: expect.any(String), name: "laptop", createdAt: expect.stringMatching(/^\d{4}-/), inUse: true }]);
+    expect(listed.keys).toEqual([{ id: expect.any(String), name: "laptop", createdAt: expect.stringMatching(/^\d{4}-/), inUse: true, defaultSpace: null }]);
     expect(JSON.stringify(listed)).not.toContain(key);
   });
 
@@ -195,7 +195,7 @@ describe("revoking a key", () => {
     expect((await publishVia(`${APP}/mcp`, key, "after")).status).toBe(401);
     const v1 = await call("/v1/artifacts", { method: "POST", headers: headers(key, { "Content-Type": "application/json" }), body: "{}" });
     expect(v1.status).toBe(401);
-    expect((await keysList(a)).keys).toEqual([{ id, name: "laptop", createdAt: expect.stringMatching(/^\d{4}-/), inUse: false }]);
+    expect((await keysList(a)).keys).toEqual([{ id, name: "laptop", createdAt: expect.stringMatching(/^\d{4}-/), inUse: false, defaultSpace: null }]);
     // Revoking again is harmless.
     expect((await revoke(a, id!)).location).toBe("/access?done=revoked");
   });

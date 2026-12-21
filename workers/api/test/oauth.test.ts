@@ -125,7 +125,7 @@ describe("a token is the caller its account's key is, at /mcp on the app's host"
     expect(said(listed).body.artifacts.map((a: any) => a.title)).toEqual(["by token"]);
 
     const who = await tool(APP, grant.access_token, "whoami", {});
-    expect(said(who).body).toEqual({ label: `user:${account.accountId}`, via: "oauth", name: null });
+    expect(said(who).body).toEqual({ label: `user:${account.accountId}`, via: "oauth", name: null, defaultSpace: null });
     // O3: the Allow lasts 30 days from now and moves on with each refresh.
     const [stored] = (await grant.api.listUserGrants(account.accountId)).items;
     // The library stamps the two times a moment apart, so a second may tick over between them.
@@ -133,7 +133,7 @@ describe("a token is the caller its account's key is, at /mcp on the app's host"
     expect([30 * 24 * 3600, 30 * 24 * 3600 + 1]).toContain(lasts);
     expect(stored!.scope).toEqual([]);
     // The key says what it said before.
-    expect(said(await tool(APP, account.key, "whoami", {})).body).toEqual({ label: `user:${account.accountId}`, via: "account-key", name: null });
+    expect(said(await tool(APP, account.key, "whoami", {})).body).toEqual({ label: `user:${account.accountId}`, via: "account-key", name: null, defaultSpace: null });
   });
 
   it("refreshes with a rotating refresh token, and the new access token works at /mcp", async () => {

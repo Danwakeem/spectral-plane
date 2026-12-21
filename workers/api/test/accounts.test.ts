@@ -75,8 +75,8 @@ describe("a person's key", () => {
     await publish("house page", KEY);
     const mine = await publish("mine", key);
 
-    expect(await (await call("/v1/whoami", { headers: headers(key) })).json()).toEqual({ label: `user:${accountId}`, via: "account-key", name: null });
-    expect((await tool("whoami", {}, key)).structuredContent).toEqual({ label: `user:${accountId}`, via: "account-key", name: null });
+    expect(await (await call("/v1/whoami", { headers: headers(key) })).json()).toEqual({ label: `user:${accountId}`, via: "account-key", name: null, defaultSpace: null });
+    expect((await tool("whoami", {}, key)).structuredContent).toEqual({ label: `user:${accountId}`, via: "account-key", name: null, defaultSpace: null });
 
     expect(await listIds(key)).toEqual([mine.artifactId]);
     expect((await tool("list_artifacts", {}, key)).structuredContent.artifacts.map((a: any) => a.artifactId)).toEqual([mine.artifactId]);

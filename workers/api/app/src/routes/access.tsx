@@ -8,20 +8,23 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { getAgents, getKeys, getLanding, revokeAgent, revokeKey, type AgentData, type KeysData, type LandingData, type SessionData } from "@/lib/api";
+import { DefaultSpace } from "@/components/default-space";
+import { getAgents, getKeys, getLanding, getSpaces, heldWords, revokeAgent, revokeKey, setDefaultSpace, type AgentData, type KeysData, type LandingData, type SessionData, type SpaceData } from "@/lib/api";
 import { when } from "@/lib/when";
 
 interface Data {
   keys: KeysData;
   /** null: the agents could not be read just now. */
   agents: AgentData[] | null;
+  /** The spaces the person belongs to: the choices of "Publishes to". */
+  spaces: SpaceData[];
   /** The notice of a way added by address, or null. */
   landing: LandingData | null;
 }
 
 export const loader = async (_: LoaderFunctionArgs): Promise<Data> => {
-  const [keys, agents, landing] = await Promise.all([getKeys(), getAgents(), getLanding(new URLSearchParams())]);
-  return { keys, agents, landing };
+  const [keys, agents, landing, spaces] = await Promise.all([getKeys(), getAgents(), getLanding(new URLSearchParams()), getSpaces()]);
+  return { keys, agents, landing, spaces };
 };
 
 /** The words after a change: fixed, chosen by the code, never the server's. */
@@ -34,6 +37,13 @@ export async function action({ request }: ActionFunctionArgs): Promise<Outcome> 
   const form = await request.formData();
   const csrf = String(form.get("csrf") ?? "");
   if (form.get("intent") === "dismiss") return await dismiss(csrf, String(form.get("provider") ?? ""));
+  if (form.get("intent") === "default-space") {
+    const kind = form.get("kind") === "agent" ? "agent" : "key";
+    const space = String(form.get("space") ?? "");
+    const set = await setDefaultSpace(csrf, kind, String(form.get("id") ?? ""), space === "" ? null : space);
+    if (set.ok) return { ok: true, message: `Done. From now on, a publish with no space named goes to ${space === "" ? "their own pages" : "that space"}.` };
+    return { ok: false, message: set.code === "held" ? heldWords("Nothing was changed", "change where a key or agent publishes") : set.code === "not_found" ? "Nothing was changed: that key, agent or space is not available to you." : (FAILED[set.code] ?? "Nothing was changed. Please try again.") };
+  }
   const agent = form.get("intent") === "revoke-agent";
   const done = agent ? await revokeAgent(csrf, String(form.get("agentId") ?? "")) : await revokeKey(csrf, String(form.get("keyId") ?? ""));
   if (done.ok) {
@@ -46,7 +56,7 @@ export async function action({ request }: ActionFunctionArgs): Promise<Outcome> 
 }
 
 export function Component() {
-  const { keys, agents, landing } = useLoaderData() as Data;
+  const { keys, agents, landing, spaces } = useLoaderData() as Data;
   const session = useRouteLoaderData("root") as SessionData;
   const fetcher = useFetcher<Outcome>();
   const busy = fetcher.state !== "idle";
@@ -93,6 +103,8 @@ export function Component() {
                   meta={<>Made {when(key.createdAt)}</>}
                   action={
                     key.inUse ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                      <DefaultSpace current={key.defaultSpace} spaces={spaces} disabled={busy} onChoose={(space) => send({ intent: "default-space", kind: "key", id: key.id, space: space ?? "" })} />
                       <ConfirmButton
                         label="Revoke"
                         icon={<BanIcon />}
@@ -102,6 +114,7 @@ export function Component() {
                         disabled={busy}
                         onConfirm={() => send({ intent: "revoke-key", keyId: key.id })}
                       />
+                      </div>
                     ) : undefined
                   }
                 />
@@ -134,6 +147,8 @@ export function Component() {
                   badge={<Badge variant="outline">Allowed</Badge>}
                   meta={<>Allowed {when(agent.allowedAt)}</>}
                   action={
+                    <div className="flex flex-wrap items-center gap-2">
+                    <DefaultSpace current={agent.defaultSpace} spaces={spaces} disabled={busy} onChoose={(space) => send({ intent: "default-space", kind: "agent", id: agent.id, space: space ?? "" })} />
                     <ConfirmButton
                       label="Revoke"
                       icon={<BanIcon />}
@@ -143,6 +158,7 @@ export function Component() {
                       disabled={busy}
                       onConfirm={() => send({ intent: "revoke-agent", agentId: agent.id })}
                     />
+                    </div>
                   }
                 />
               ))}

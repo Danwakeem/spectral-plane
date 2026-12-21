@@ -19,6 +19,7 @@ describe("one capability core behind HTTP and MCP", () => {
       version: 1,
       viewUrl: expect.stringMatching(VIEW_URL),
       visibility: "public",
+      space: null,
     });
     const meta = await tool("get_artifact", { artifactId: published.artifactId });
     expect(meta.isError).toBe(false);
@@ -65,6 +66,7 @@ describe("one capability core behind HTTP and MCP", () => {
       "revoke_account_key",
       "suspend_account",
       "restore_account",
+      "set_default_space",
       "whoami",
       "add_preview_image",
       "show_page",

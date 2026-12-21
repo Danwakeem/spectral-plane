@@ -99,11 +99,18 @@ interface PagesAnswer {
   pages: PageData[];
   next: string | null;
 }
+/** Where a key's or an agent's pages go when a publish names no space (T-0229). Null (the field): the person's own pages. `name` is null once the person no longer belongs to the space; `usable` is false where a publish there would be refused. Text written by people: draw it as text. */
+export interface DefaultSpaceData {
+  id: string;
+  name: string | null;
+  usable: boolean;
+}
 export interface KeyData {
   id: string;
   name: string;
   createdAt: string;
   inUse: boolean;
+  defaultSpace: DefaultSpaceData | null;
 }
 export interface KeysData {
   keys: KeyData[];
@@ -114,6 +121,7 @@ export interface AgentData {
   id: string;
   name: string;
   allowedAt: string;
+  defaultSpace: DefaultSpaceData | null;
 }
 export interface WayData {
   provider: string;
@@ -441,6 +449,8 @@ export async function makeKey(csrf: string, name: string): Promise<{ ok: true; k
   return typeof done.body.key === "string" ? { ok: true, key: done.body.key } : { ok: false, code: "failed" };
 }
 export const revokeKey = (csrf: string, keyId: string) => post("/_api/keys/revoke", { csrf, keyId });
+/** Sets (or with `space` null clears) where a key's or an agent's pages go when a publish names no space. The server answers `held` for a held session. */
+export const setDefaultSpace = (csrf: string, kind: "key" | "agent", id: string, space: string | null) => post("/_api/default-space", { csrf, kind, id, space });
 export const revokeAgent = (csrf: string, agentId: string) => post("/_api/agents/revoke", { csrf, agentId });
 export const saveName = (csrf: string, name: string) => post("/_api/account/name", { csrf, name });
 export const pictureFrom = (csrf: string, provider: string) => post("/_api/account/picture", { csrf, provider });

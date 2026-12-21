@@ -262,10 +262,10 @@ describe("author on list_comments, and name on whoami", () => {
       http: await (await call("/v1/whoami", { headers: headers(key) })).json<any>(),
       mcp: (await tool("whoami", {}, key)).structuredContent,
     });
-    expect(await who(p.key)).toEqual({ http: { label: `user:${p.accountId}`, via: "account-key", name: null }, mcp: { label: `user:${p.accountId}`, via: "account-key", name: null } });
+    expect(await who(p.key)).toEqual({ http: { label: `user:${p.accountId}`, via: "account-key", name: null, defaultSpace: null }, mcp: { label: `user:${p.accountId}`, via: "account-key", name: null, defaultSpace: null } });
     expect((await saveName(p.jar, "Dana Whit")).status).toBe(200);
     const named = await who(p.key);
-    expect(named.http).toEqual({ label: `user:${p.accountId}`, via: "account-key", name: "Dana Whit" });
+    expect(named.http).toEqual({ label: `user:${p.accountId}`, via: "account-key", name: "Dana Whit", defaultSpace: null });
     expect(named.mcp).toEqual(named.http);
     const house = await who("test-publish-key");
     expect(house.http).toEqual({ label: "agent:test", via: "legacy-list" });

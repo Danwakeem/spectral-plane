@@ -444,7 +444,7 @@ describe("the tools an agent uses on a page of a space, by role (scope item 2, c
     expect(await rowOf(t.id)).toMatchObject({ owner: t.spaceId, visibility: "restricted" });
     const listed = await (await call("/mcp", { method: "POST", headers: headers(t.cy.key, { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }), body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) })).text();
     const names: string[] = JSON.parse(listed.startsWith("{") ? listed : /^data: ([^\r\n]*)/m.exec(listed)![1]!).result.tools.map((x: any) => x.name);
-    expect(names.filter((name) => /space|invite|move|member|visib|public|share/.test(name))).toEqual([]);
+    expect(names.filter((name) => name !== "set_default_space" && /space|invite|move|member|visib|public|share/.test(name))).toEqual([]);
     // The app's routes take no key, so a key cannot move a page there either.
     for (const path of ["/_api/pages/move-space", "/_api/spaces/make", "/_api/pages/visibility"]) {
       const response = await worker.fetch(new Request(`https://app.speck.page${path}`, { method: "POST", headers: headers(t.cy.key, { "Content-Type": "application/json", Origin: "https://app.speck.page" }), body: JSON.stringify({ artifactIds: [t.id], target: t.otherSpace }) }) as never, env);
@@ -576,7 +576,7 @@ describe("nothing changes for a caller that never names a space", () => {
     expect(body.visibility).toBe("public");
     expect(body.viewUrl).toContain("/a/");
     expect((await listHttp(sam.key)).body.artifacts).toHaveLength(1);
-    expect((await whoHttp(sam.key)).body).toEqual({ label: `user:${sam.accountId}`, via: "account-key", name: null });
+    expect((await whoHttp(sam.key)).body).toEqual({ label: `user:${sam.accountId}`, via: "account-key", name: null, defaultSpace: null });
     // A house key's answers have no spaces field at all.
     expect((await whoHttp(KEY)).body.spaces).toBeUndefined();
   });

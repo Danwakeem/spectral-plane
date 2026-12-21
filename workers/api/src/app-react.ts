@@ -42,6 +42,9 @@ import {
   removeWay,
   renameMyFolder,
   revokeMyAgent,
+  setMyCredentialDefaultSpace,
+  listMyDefaultSpaces,
+  type MyDefaultSpace,
   makeMyKey,
   revokeMyKey,
   makePageInvite,
@@ -285,6 +288,7 @@ const KNOWN = new Set([
   "POST /_api/keys/revoke",
   "GET /_api/agents",
   "POST /_api/agents/revoke",
+  "POST /_api/default-space",
   "GET /_api/account",
   "POST /_api/account/name",
   "POST /_api/account/picture",
@@ -294,6 +298,9 @@ const KNOWN = new Set([
   "POST /_api/account/new-pages",
   "POST /_api/account/notice/dismiss",
 ]);
+
+/** The stored default space of one key or agent, as the Access screen shows it: null for none (the person's own pages). `name` is null where the person no longer belongs to the space. */
+const defaultOf = (defaults: MyDefaultSpace[], kind: "key" | "agent", id: string) => defaults.find((d) => d.kind === kind && d.credentialId === id)?.space ?? null;
 
 /** A key is only ever named by its handle here: never the key, its hash or its fingerprint. */
 const keyOf = (key: { keyId: string; name: string; createdAt: string; inUse: boolean }) => ({ id: key.keyId, name: key.name, createdAt: key.createdAt, inUse: key.inUse });
@@ -598,7 +605,10 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
     }
     case "GET /_api/keys": {
       const listed = await listMyKeys({ token }, context);
-      return listed.ok ? jsonAnswer({ keys: listed.value.keys.map(keyOf), inUse: listed.value.inUse, max: listed.value.max, held: session.held }) : errorAnswer(listed.error);
+      if (!listed.ok) return errorAnswer(listed.error);
+      const defaults = await listMyDefaultSpaces({ token }, context);
+      if (!defaults.ok) return errorAnswer(defaults.error);
+      return jsonAnswer({ keys: listed.value.keys.map((k) => ({ ...keyOf(k), defaultSpace: k.inUse ? defaultOf(defaults.value.defaults, "key", k.keyId) : null })), inUse: listed.value.inUse, max: listed.value.max, held: session.held });
     }
     // Making a key (T-0219, FDN-095): the one place a new key is written into an answer for script. It is in this one answer (`no-store`), which the Make a key dialog holds
     // in its own memory until it closes; no route returns an existing key. The capability is `makeMyKey`, with its own rules (name, five in use, a held session).
@@ -613,7 +623,15 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
     }
     case "GET /_api/agents": {
       const listed = await listMyAgents({ token }, { ...context, grants: agentGrants(env) });
-      return listed.ok ? jsonAnswer({ agents: listed.value.agents.map((a) => ({ id: a.agentId, name: a.name, allowedAt: a.allowedAt })) }) : errorAnswer(listed.error);
+      if (!listed.ok) return errorAnswer(listed.error);
+      const defaults = await listMyDefaultSpaces({ token }, context);
+      if (!defaults.ok) return errorAnswer(defaults.error);
+      return jsonAnswer({ agents: listed.value.agents.map((a) => ({ id: a.agentId, name: a.name, allowedAt: a.allowedAt, defaultSpace: defaultOf(defaults.value.defaults, "agent", a.agentId) })) });
+    }
+    // Where a key's or an agent's pages go when a publish names no space (T-0229, FDN-097): the person sets one of their own, or clears it with `space: null`. Never from a held session.
+    case "POST /_api/default-space": {
+      const done = await setMyCredentialDefaultSpace({ token, csrf, kind: body.kind, id: body.id, space: body.space }, { ...context, grants: agentGrants(env) });
+      return done.ok ? jsonAnswer({ space: done.value.space }) : spaceError(done.error);
     }
     case "POST /_api/agents/revoke": {
       const done = await revokeMyAgent({ token, csrf, agentId: body.agentId }, { ...context, grants: agentGrants(env) });

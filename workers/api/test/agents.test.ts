@@ -195,7 +195,7 @@ describe("a client's name is text from a stranger", () => {
     await allow(a.accountId, await client(), "Mine");
     const [grant] = await grantsOf(a.accountId);
     const shown = await agentsList(a);
-    expect(shown.agents).toEqual([{ id: grant!.grantId, name: "Mine", allowedAt: expect.any(String) }]);
+    expect(shown.agents).toEqual([{ id: grant!.grantId, name: "Mine", allowedAt: expect.any(String), defaultSpace: null }]);
     expect(shown.text).not.toMatch(/[0-9a-f-]{36}:[A-Za-z0-9_-]{16}:/);
     expect(JSON.stringify(await listMyAgents({ token: a.token }, coreContext()))).not.toMatch(/clientId|userId|encrypted/i);
   });
