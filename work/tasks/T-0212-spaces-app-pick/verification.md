@@ -61,3 +61,6 @@ None.
 - Drag and drop as a Viewer: I checked by reading only. The drag handles are not rendered, and `useDraggable` and `useDroppable` are disabled when `!can.file`. I did not try a drag.
 - What the page view (`/pages/<id>`) offers a space Viewer or Contributor. That screen was not changed and is out of scope.
 - The time the new test adds to CI. My batch ran seven files side by side; I did not time `spaces-react` alone.
+
+## Note from the executive
+The branch was replayed onto `main` after T-0210 merged, before this review; the reviewed head is the replayed one. S-1 goes into the contract of the build that adds the public-pages setting. S-2 (the page view's "Pages" link leaves out the space) and S-4 go into the next app build for Spaces (the Move dialog). S-3 is not done. Phone width and the arcade and dark themes were not looked at.
