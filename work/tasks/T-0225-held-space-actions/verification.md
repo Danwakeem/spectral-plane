@@ -2,7 +2,7 @@
 task: T-0225
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: 48280d4d3dcfa896a2f205ede95d2dd2e6d296c4
+reviewed_head: d9b4cd7778a8f50c9b8e03ba62c4861a256c77bc
 verdict: pass-with-notes
 ---
 
@@ -70,3 +70,7 @@ None. Every acceptance criterion holds, nothing that worked before breaks except
 - S-2: when an old cached app meets the new server, the invite dialog shows "No link was made. Please try again." for `held` (the old code read only `message`). This lasts only until the shell reloads. No action is needed.
 - S-3: a held Admin can still rename a space, for example to mislead its members. That is cosmetic and an older way can undo it. If S-1 becomes a contract, rename could be reconsidered with it.
 - S-4: the byte-equality test compares status and body. Adding `content-type` and `cache-control` to the comparison would match the contract's "status, body, headers" literally. By reading the code, the headers are already the same.
+
+## Note from the executive
+
+After this review the branch was replayed onto `origin/main` (T-0226 #281 and T-0224 #282, which change two React menu files and the browser test harness); no conflict and no file of this task changed. `reviewed_head` now names the replayed commit (d9b4cd7778a8f50c9b8e03ba62c4861a256c77bc; it was 48280d4). The checks were run again on the replayed branch. S-1 (a held session can accept a space invite and move the account's pages into that space) is being closed by T-0227.
