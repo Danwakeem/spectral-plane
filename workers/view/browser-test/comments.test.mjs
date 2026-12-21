@@ -830,7 +830,8 @@ for (const mode of ["proxy", "direct"]) {
       expect({ refused: log.refused, other: log.other }).toEqual({ refused: [], other: [] });
       expect((await stored(artifactId)).map((t) => [t.resolved, t.comments.length])).toEqual([[false, 1]]);
       // What the frame was sent, in full: paths, places, numbers, flags, and nothing of the thread.
-      const got = await shown.pageFrame.locator("html").getAttribute("data-got");
+      // The page's own id is sent on purpose (T-0207). It is random hex, so it is taken out before the search: a short label such as "e2e" can occur inside it by chance.
+      const got = (await shown.pageFrame.locator("html").getAttribute("data-got")).split(artifactId).join("");
       const thread = (await stored(artifactId))[0];
       for (const secret of [note, thread.threadId, thread.comments[0].commentId, thread.comments[0].label, "viaName", "threadId", "comments", "body"]) expect(got, secret).not.toContain(secret);
       const messages = got.split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((m) => m && (m.speckBubbles || m.speckGo));
