@@ -310,8 +310,7 @@ for (const { width, scheme, theme } of COMBOS) {
 
     it("the commenting view", async () => {
       await goTop(page, stack);
-      await card(page, "Supercali").first().getByRole("button", { name: /^Actions for/ }).click();
-      await page.getByRole("menuitem", { name: "Comments" }).click();
+      await card(page, "Supercali").first().getByRole("link", { name: /Supercali/ }).click();
       await page.waitForURL(/\/pages\/[0-9a-f-]{36}/);
       await see(page.getByRole("heading", { name: /Supercali/ }));
       await noSideways(page, here("the commenting view"));

@@ -215,7 +215,7 @@ describe("spaces on the Pages screen", () => {
     await see(card("Mine alone"));
     const menuOf = async (title) => {
       await page.getByRole("button", { name: `Actions for ${title}` }).click();
-      await see(page.getByRole("menuitem", { name: "Comments" }));
+      await see(page.getByRole("menuitem", { name: "Copy link" }));
     };
     const dialog = page.getByRole("alertdialog");
 
