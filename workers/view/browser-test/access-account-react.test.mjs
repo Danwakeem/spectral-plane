@@ -525,3 +525,27 @@ describe("both themes and modes", () => {
     await page.emulateMedia({ colorScheme: "light" });
   });
 });
+
+describe("Access: where a key publishes (T-0229)", () => {
+  it("sets a key's default space from its row, and a publish with that key and no space lands in the space and says so", async () => {
+    const spaceId = "01a29f00-0000-7000-8000-0000000000d1";
+    await stack.query("INSERT INTO spaces (id, name, created_by, created_at) VALUES (?, 'Design <b>team</b>', ?, '2026-12-01T00:00:00.000Z')", spaceId, accountId);
+    await stack.query("INSERT INTO space_members (space_id, account_id, role, added_at) VALUES (?, ?, 'admin', '2026-12-01T00:00:00.000Z')", spaceId, accountId);
+    // Five keys are in use by now: one is ended, and a key is made for the account the way the founder makes one.
+    await stack.query("UPDATE account_keys SET revoked_at = '2026-12-02T00:00:00.000Z' WHERE account_id = ? AND name = 'five'", accountId);
+    const made = await fetch(`${stack.api}/v1/accounts/${accountId}/keys`, { method: "POST", headers: bearer(FOUNDER_KEY), body: JSON.stringify({ name: "space key" }) });
+    expect(made.status).toBe(201);
+    const spaceKey = (await made.json()).key;
+    await page.goto(`${stack.app}/access`);
+    const here = row("space key");
+    await text(here.locator("[data-default-space]"), "Personal");
+    expect((await (await publishAs(spaceKey, "before")).space)).toBeNull();
+    await here.locator("[data-default-space]").click();
+    await page.getByRole("menuitem", { name: "Design <b>team</b>" }).click();
+    await text(page.getByRole("status"), "Done.");
+    await text(here.locator("[data-default-space]"), "Design <b>team</b>");
+    expect(await page.locator("main b").count()).toBe(0);
+    expect((await publishAs(spaceKey, "after")).space).toEqual({ id: spaceId, name: "Design <b>team</b>" });
+    await noViolations("default space");
+  });
+});
