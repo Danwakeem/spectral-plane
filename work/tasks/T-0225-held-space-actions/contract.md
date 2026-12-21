@@ -1,7 +1,7 @@
 ---
 id: T-0225
 title: "Spaces: a held session cannot manage a space"
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
