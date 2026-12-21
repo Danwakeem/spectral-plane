@@ -9,7 +9,9 @@ import type {
   ListedArtifact,
   MyListedPage,
   PageGrantRole,
+  PageSpace,
   ScreenshotTarget,
+  SpaceRole,
   StoredChange,
   StoredComment,
   StoredCommentThread,
@@ -27,7 +29,9 @@ import type { Env } from "./env";
  * `artifactId` is an SQL expression. A page with no owner is never suspended.
  */
 const suspended = (artifactId: string) =>
-  `EXISTS (SELECT 1 FROM artifacts sa JOIN accounts sc ON sc.id = sa.owner WHERE sa.id = ${artifactId} AND sc.suspended_at IS NOT NULL)`;
+  `(EXISTS (SELECT 1 FROM artifacts sa JOIN accounts sc ON sc.id = sa.owner WHERE sa.id = ${artifactId} AND sc.suspended_at IS NOT NULL)` +
+  // A page of a shared space is not served while the space's creator is suspended (R-0026 §3, T-0209); a suspended member's pages in another person's space stay.
+  ` OR EXISTS (SELECT 1 FROM artifacts sb JOIN spaces sp ON sp.id = sb.owner JOIN accounts sd ON sd.id = sp.created_by WHERE sb.id = ${artifactId} AND sd.suspended_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = sp.id)))`;
 
 /**
  * The role of the caller's own grant on the page, as SQL: 'view' or 'edit', or NULL. `account` is an SQL expression (an account id or NULL);
@@ -35,6 +39,19 @@ const suspended = (artifactId: string) =>
  */
 const grantOf = (artifactId: string, account: string) =>
   `(SELECT pg.role FROM page_grants pg WHERE pg.artifact_id = ${artifactId} AND pg.grantee_kind = 'account' AND pg.grantee_id = ${account})`;
+/**
+ * The shared space that owns the page, as two SQL columns (R-0026 §2, T-0209): `space_public` (NULL: the page's owner is not a shared space; else its `public_pages`) and
+ * `space_role` (the caller's own row of `space_members` for that space, or NULL). Read by the space's own key, so the role is never one of another space. `a` is the artifacts
+ * alias, `account` an SQL expression (an account id or NULL).
+ */
+const spaceOf = (a: string, account: string) =>
+  `(SELECT sp.public_pages FROM spaces sp WHERE sp.id = ${a}.owner AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = sp.id)) AS space_public,
+                (SELECT sm.role FROM space_members sm WHERE sm.space_id = ${a}.owner AND sm.account_id = ${account}
+                    AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = sm.space_id)) AS space_role`;
+const spaceRole = (value: unknown): SpaceRole | null => (value === "viewer" || value === "contributor" || value === "admin" ? value : null);
+/** The columns of `spaceOf` as the core knows them. A role this code does not know gives no access. */
+const spaceFacts = (row: { space_public?: unknown; space_role?: unknown }): PageSpace | null =>
+  row.space_public === null || row.space_public === undefined ? null : { role: spaceRole(row.space_role), publicPages: row.space_public === 1 };
 /** A stored grant role as the core knows it; anything else (a role a later task writes) gives no access. */
 const grantRole = (value: unknown): PageGrantRole | null => (value === "view" || value === "edit" ? value : null);
 
@@ -61,7 +78,9 @@ function guardSql(at: number) {
   const at_ = (n: number) => `?${at + n}`;
   const [owner, add, since, maxBytes, maxPages, maxWrites, newPage, newVersion] = [at_(1), at_(2), at_(3), at_(4), at_(5), at_(6), at_(7), at_(8)];
   const [picture, pictureOf, maxOnPage, maxInDay] = [at_(9), at_(10), at_(11), at_(12)];
-  const own = (column: string, fallback: string) => `COALESCE((SELECT ${column} FROM accounts WHERE id = ${owner}), ${fallback})`;
+  // The owner's own limit: an account's row, or a shared space's (T-0209), else the default. A page's owner is one or the other.
+  const own = (column: string, fallback: string) =>
+    `COALESCE((SELECT ${column} FROM accounts WHERE id = ${owner}), (SELECT ${column} FROM spaces WHERE id = ${owner} AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = spaces.id)), ${fallback})`;
   const storage =
     `((SELECT COALESCE(SUM(v.bytes), 0) FROM versions v JOIN artifacts x ON x.id = v.artifact_id WHERE x.owner = ${owner})` +
     ` + (SELECT COALESCE(SUM(i.bytes), 0) FROM images i JOIN artifacts x ON x.id = i.artifact_id WHERE x.owner = ${owner})` +
@@ -114,7 +133,7 @@ const commentLimitsSql = (o: string, s: string, m: string, w: string, b: string,
   `(SELECT COUNT(*) FROM comment_changes cw JOIN artifacts xw ON xw.id = cw.artifact_id WHERE xw.owner = ${o} AND cw.created_at >= ${s}) < ${w}` +
   ` AND (SELECT COALESCE(SUM(v.bytes), 0) FROM versions v JOIN artifacts x ON x.id = v.artifact_id WHERE x.owner = ${o})` +
   ` + (SELECT COALESCE(SUM(i.bytes), 0) FROM images i JOIN artifacts x ON x.id = i.artifact_id WHERE x.owner = ${o})` +
-  ` + ${commentBytes(o)} + ${b} <= COALESCE((SELECT limit_bytes FROM accounts WHERE id = ${o}), ${m})))`;
+  ` + ${commentBytes(o)} + ${b} <= COALESCE((SELECT limit_bytes FROM accounts WHERE id = ${o}), (SELECT limit_bytes FROM spaces WHERE id = ${o} AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = spaces.id)), ${m})))`;
 
 async function writeComment(env: Env, w: CommentWrite): Promise<CommentOutcome> {
   const g = w.guard;
@@ -308,7 +327,7 @@ export function artifactStore(env: Env): ArtifactStore {
         env.DB.prepare(
           `SELECT a.id, a.title, a.current_version, a.created_at, a.created_by, a.owner, a.visibility,
                   l.created_at AS link_created_at, l.revoked_at AS link_revoked_at,
-                  ${suspended("a.id")} AS owner_suspended, ${grantOf("a.id", "?2")} AS grant_role
+                  ${suspended("a.id")} AS owner_suspended, ${grantOf("a.id", "?2")} AS grant_role, ${spaceOf("a", "?2")}
              FROM artifacts a LEFT JOIN links l ON l.artifact_id = a.id
             WHERE a.id = ?1`,
         ).bind(artifactId, account ?? null),
@@ -326,10 +345,11 @@ export function artifactStore(env: Env): ArtifactStore {
       ]);
       const row = artifact!.results[0];
       if (!row) return null;
-      const record: ArtifactRecord & { owner: string | null; ownerSuspended: boolean; grant: PageGrantRole | null } = {
+      const record: ArtifactRecord & { owner: string | null; ownerSuspended: boolean; grant: PageGrantRole | null; space: PageSpace | null } = {
         owner: row.owner as string | null,
         ownerSuspended: row.owner_suspended === 1,
         grant: grantRole(row.grant_role),
+        space: spaceFacts(row),
         artifactId: row.id as string,
         title: row.title as string,
         version: row.current_version as number,
@@ -446,10 +466,12 @@ export function artifactStore(env: Env): ArtifactStore {
                 oa.display_name AS ownerName
            FROM page_grants pg JOIN artifacts a ON a.id = pg.artifact_id
            JOIN versions v ON v.artifact_id = a.id AND v.version = a.current_version
-           JOIN accounts oa ON oa.id = a.owner
+           LEFT JOIN accounts oa ON oa.id = a.owner
           WHERE pg.grantee_kind = 'account' AND pg.grantee_id = ?1 AND pg.role IN ('view', 'edit')
             AND a.owner <> ?1 AND a.created_by <> 'e2e'
-            AND oa.suspended_at IS NULL
+            AND (oa.id IS NOT NULL OR EXISTS (SELECT 1 FROM spaces sp WHERE sp.id = a.owner))
+            AND NOT ${suspended("a.id")}
+            AND NOT EXISTS (SELECT 1 FROM space_members sm WHERE sm.space_id = a.owner AND sm.account_id = ?1 AND oa.id IS NULL)
             AND EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL)
             AND (?2 IS NULL OR a.created_at < ?2 OR (a.created_at = ?2 AND a.id < ?3))
             ${titleHas}
@@ -716,11 +738,11 @@ export function artifactStore(env: Env): ArtifactStore {
                 EXISTS (SELECT 1 FROM takedowns f WHERE f.artifact_id = a.id AND f.created_by = 'founder' AND f.undone_at IS NULL) AS founderDown,
                 ${suspended("a.id")} AS ownerSuspended,
                 a.visibility AS visibility,
-                ${grantOf("a.id", "?2")} AS grantRole
+                ${grantOf("a.id", "?2")} AS grantRole, ${spaceOf("a", "?2")}
            FROM artifacts a WHERE a.id = ?1`,
       )
         .bind(artifactId, account ?? null)
-        .first<{ createdBy: string; owner: string | null; currentVersion: number; live: number; founderDown: number; ownerSuspended: number; visibility: string | null; grantRole: string | null }>();
+        .first<{ createdBy: string; owner: string | null; currentVersion: number; live: number; founderDown: number; ownerSuspended: number; visibility: string | null; grantRole: string | null; space_public: number | null; space_role: string | null }>();
       return (
         row && {
           createdBy: row.createdBy,
@@ -731,6 +753,7 @@ export function artifactStore(env: Env): ArtifactStore {
           ownerSuspended: row.ownerSuspended === 1,
           visibility: row.visibility === "restricted" ? "restricted" : null,
           grant: grantRole(row.grantRole),
+          space: spaceFacts(row),
         }
       );
     },
@@ -741,17 +764,17 @@ export function artifactStore(env: Env): ArtifactStore {
         `SELECT a.created_by AS createdBy, a.owner, v.version, COALESCE(v.title, a.title) AS title, v.r2_key AS fileKey,
                 (EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AND NOT ${suspended("a.id")}) AS shown,
                 (a.visibility IS NOT NULL) AS restricted,
-                ${grantOf("a.id", "?2")} AS grantRole
+                ${grantOf("a.id", "?2")} AS grantRole, ${spaceOf("a", "?2")}
            FROM artifacts a
            JOIN versions v ON v.artifact_id = a.id AND v.version = COALESCE(
                   (SELECT l.pinned_version FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL), a.current_version)
           WHERE a.id = ?1`,
       )
         .bind(artifactId, account ?? null)
-        .first<{ createdBy: string; owner: string | null; version: number; title: string; fileKey: string; shown: number; restricted: number; grantRole: string | null }>();
+        .first<{ createdBy: string; owner: string | null; version: number; title: string; fileKey: string; shown: number; restricted: number; grantRole: string | null; space_public: number | null; space_role: string | null }>();
       if (!row) return null;
-      const { grantRole: granted, ...rest } = row;
-      return { ...rest, shown: row.shown === 1, restricted: row.restricted === 1, grant: grantRole(granted) };
+      const { grantRole: granted, space_public, space_role, ...rest } = row;
+      return { ...rest, shown: row.shown === 1, restricted: row.restricted === 1, grant: grantRole(granted), space: spaceFacts({ space_public, space_role }) };
     },
 
     async readFile(key) {
@@ -1022,7 +1045,8 @@ export function artifactStore(env: Env): ArtifactStore {
       const done = await env.DB.prepare(
         `UPDATE artifacts SET visibility = ?2,
                 visitor_edits = CASE WHEN ?2 IS NOT NULL THEN NULL WHEN ?5 = 1 THEN 'on' WHEN ?5 = 0 THEN NULL ELSE visitor_edits END
-          WHERE id = ?1 AND (owner = ?3 OR (?4 = 1 AND owner IS NULL AND created_by <> 'e2e'))`,
+          WHERE id = ?1 AND (owner = ?3 OR (?4 = 1 AND owner IS NULL AND created_by <> 'e2e'))
+            AND (?2 IS NOT NULL OR NOT EXISTS (SELECT 1 FROM spaces sp WHERE sp.id = artifacts.owner AND sp.public_pages = 0 AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = sp.id)))`,
       )
         .bind(artifactId, visibility, owner, house ? 1 : 0, visitorEdits === undefined ? null : visitorEdits ? 1 : 0)
         .run();
@@ -1411,7 +1435,7 @@ export function artifactStore(env: Env): ArtifactStore {
 
     async limitsOf(accountId) {
       const row = await env.DB.prepare(
-        "SELECT limit_bytes AS bytes, limit_pages AS pages, limit_per_day AS perDay FROM accounts WHERE id = ?",
+        "SELECT limit_bytes AS bytes, limit_pages AS pages, limit_per_day AS perDay FROM accounts WHERE id = ?1 UNION ALL SELECT limit_bytes, limit_pages, limit_per_day FROM spaces WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = spaces.id)",
       )
         .bind(accountId)
         .first<{ bytes: number | null; pages: number | null; perDay: number | null }>();
@@ -1502,15 +1526,15 @@ export function artifactStore(env: Env): ArtifactStore {
                 (SELECT l.link_id FROM links l WHERE l.artifact_id = a.id AND l.link_id IS NOT NULL ORDER BY l.created_at LIMIT 1) AS linkId,
                 (EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AND a.visibility IS NULL AND NOT ${suspended("a.id")}) AS live,
                 (EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL) AND NOT ${suspended("a.id")}) AS shown,
-                ${grantOf("a.id", "?2")} AS grantRole
+                ${grantOf("a.id", "?2")} AS grantRole, ${spaceOf("a", "?2")}
            FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.version = a.current_version
           WHERE a.id = ?1`,
       )
         .bind(artifactId, account ?? null)
-        .first<Omit<ScreenshotTarget, "live" | "shown" | "grant"> & { live: number; shown: number; grantRole: string | null }>();
+        .first<Omit<ScreenshotTarget, "live" | "shown" | "grant" | "space"> & { live: number; shown: number; grantRole: string | null; space_public: number | null; space_role: string | null }>();
       if (!row) return null;
-      const { grantRole: granted, ...rest } = row;
-      return { ...rest, live: row.live === 1, shown: row.shown === 1, grant: grantRole(granted) };
+      const { grantRole: granted, space_public, space_role, ...rest } = row;
+      return { ...rest, live: row.live === 1, shown: row.shown === 1, grant: grantRole(granted), space: spaceFacts({ space_public, space_role }) };
     },
 
     async screenshotCandidates({ limit, maxTries, onlyUnshot }) {
