@@ -3638,6 +3638,7 @@ export async function removeSpaceMember(input: unknown, ctx: PersonContext): Pro
   if (!person.ok) return person;
   const space = await spaceToManage(person.value, ctx, field(input, "space"), "remove a member");
   if (!space.ok) return space;
+  if (person.value.session.held) return fail("held", "this session may not remove people yet");
   const handle = field(input, "person");
   if (typeof handle !== "string" || !/^[0-9a-f]{32}$/.test(handle)) return noSuchPerson();
   for (const member of await ctx.store.spaceMembers(space.value.id)) {
@@ -3671,6 +3672,7 @@ export async function setSpacePublicPages(input: unknown, ctx: PersonContext): P
   if (!person.ok) return person;
   const space = await spaceToManage(person.value, ctx, field(input, "space"), "change whether it allows public pages");
   if (!space.ok) return space;
+  if (field(input, "publicPages") === false && person.value.session.held) return fail("held", "this session may not turn public pages off yet");
   const allow = field(input, "publicPages");
   if (typeof allow !== "boolean") return fail("invalid_request", "publicPages must be true or false");
   const done = await ctx.store.setSpacePublicPages({ space: space.value.id, by: person.value.principal.account!, publicPages: allow });
@@ -3700,6 +3702,7 @@ export async function setSpaceMemberRole(input: unknown, ctx: PersonContext): Pr
   if (!person.ok) return person;
   const space = await spaceToManage(person.value, ctx, field(input, "space"), "change a member's role");
   if (!space.ok) return space;
+  if (person.value.session.held) return fail("held", "this session may not change roles yet");
   const role = field(input, "role");
   if (role !== "viewer" && role !== "contributor" && role !== "admin") return fail("invalid_request", 'role must be "viewer", "contributor" or "admin"');
   const handle = field(input, "person");
@@ -3722,6 +3725,7 @@ export async function deleteSpace(input: unknown, ctx: PersonContext): Promise<R
   if (!person.ok) return person;
   const space = await spaceToManage(person.value, ctx, field(input, "space"), "delete it");
   if (!space.ok) return space;
+  if (person.value.session.held) return fail("held", "this session may not delete a space yet");
   const done = await ctx.store.deleteSpace({ space: space.value.id, by: person.value.principal.account! });
   if (done === "has_pages") return fail("conflict", "this space still has pages, shown, archived or taken down. Move them to another space or delete them first, then delete the space.");
   return done === "deleted" ? { ok: true, value: { deleted: true } } : noSuchSpace();

@@ -12,7 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { deleteSpace, getSpaceAccess, getSpaces, leaveSpace, removeSpaceMember, renameSpace, revokeSpaceInvite, setSpaceMemberRole, setSpacePublicPages, type Change, type SessionData, type SpaceAccessData, type SpaceData } from "@/lib/api";
+import { deleteSpace, heldWords, getSpaceAccess, getSpaces, leaveSpace, removeSpaceMember, renameSpace, revokeSpaceInvite, setSpaceMemberRole, setSpacePublicPages, type Change, type SessionData, type SpaceAccessData, type SpaceData } from "@/lib/api";
 import { pagesAddress } from "@/lib/spaces";
 import { cn } from "@/lib/utils";
 import { when } from "@/lib/when";
@@ -32,7 +32,7 @@ export async function loader({ params }: LoaderFunctionArgs): Promise<Data> {
 
 const dayOf = (iso: string) => new Date(iso).toLocaleDateString("en", { month: "short", day: "numeric" });
 const FAILED = "Nothing was changed. Please try again.";
-const said = (done: Change) => (done.ok ? null : (done.message ?? FAILED));
+const said = (done: Change, what = "manage this space") => (done.ok ? null : done.code === "held" ? heldWords("Nothing was changed", what) : (done.message ?? FAILED));
 
 type Dialog = { kind: "invite" } | { kind: "rename" } | { kind: "delete" } | { kind: "remove"; handle: string; name: string | null } | { kind: "leave" } | { kind: "public-off" };
 

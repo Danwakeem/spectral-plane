@@ -111,7 +111,8 @@ const jsonAnswer = (body: unknown, status = 200, cookies: string[] = []) => {
 const refusal = (code: string, status: number, message?: string) => jsonAnswer({ error: { code, ...(message === undefined ? {} : { message }) } }, status);
 
 /** The answers of the space routes (T-0217): the core's own words, and for a member who is no Admin a plain 403 `refused` that says so. */
-const spaceError = (error: { code: string; message?: string }): Response => (error.code === "refused" ? refusal("refused", 403, error.message) : errorAnswer(error, true));
+const spaceError = (error: { code: string; message?: string }): Response =>
+  error.code === "refused" ? refusal("refused", 403, error.message) : error.code === "held" ? refusal("held", 403) : errorAnswer(error, true);
 
 /** The words an answer may carry for a capability's refusal: fixed, never the request's text. */
 function errorAnswer(error: { code: string; message?: string }, words = false): Response {

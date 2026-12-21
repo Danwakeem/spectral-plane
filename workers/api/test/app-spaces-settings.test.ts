@@ -491,3 +491,82 @@ describe("deleting a space", () => {
     }
   });
 });
+
+// ===== 5. a session inside the hold of a join by address manages nothing (T-0225, FDN-096) ========================================================================
+const REMOVE = "/_api/spaces/remove-member";
+const PUBLIC_PAGES = "/_api/spaces/public-pages";
+/** Puts the account inside the hold of a join by address, and its one way (the session's) as newer than the join (`held`), or older than it (the owner's side). */
+async function hold(who: Person, held: boolean) {
+  await env.DB.prepare("UPDATE accounts SET email_joined_at = ? WHERE id = ?").bind(new Date(Date.now() - 60_000).toISOString(), who.accountId).run();
+  await env.DB.prepare("UPDATE identities SET created_at = ? WHERE account_id = ?").bind(held ? new Date().toISOString() : new Date(Date.now() - 86_400_000).toISOString(), who.accountId).run();
+}
+const publicPageState = async (spaceId: string) => (await env.DB.prepare("SELECT public_pages FROM spaces WHERE id = ?").bind(spaceId).first<{ public_pages: number }>())!.public_pages;
+
+describe("a held session manages nothing (T-0225)", () => {
+  // Each action, with a state that shows whether it was written, and the same request made again after the hold ends.
+  const actions = (s: { cy: Person; spaceId: string }, cyHandle: string) =>
+    [
+      { name: "role change", path: ROLE, fields: { space: s.spaceId, person: cyHandle, role: "viewer" }, read: () => roleIn(s.spaceId, s.cy), unchanged: "contributor" },
+      { name: "raise to Admin", path: ROLE, fields: { space: s.spaceId, person: cyHandle, role: "admin" }, read: () => roleIn(s.spaceId, s.cy), unchanged: "contributor" },
+      { name: "remove a member", path: REMOVE, fields: { space: s.spaceId, person: cyHandle }, read: () => roleIn(s.spaceId, s.cy), unchanged: "contributor" },
+      { name: "public pages off", path: PUBLIC_PAGES, fields: { space: s.spaceId, publicPages: false }, read: () => publicPageState(s.spaceId), unchanged: 1 },
+      { name: "delete", path: DELETE, fields: { space: s.spaceId }, read: () => nameOf(s.spaceId), unchanged: "Team" },
+    ] as const;
+
+  it("refuses a held Admin with 403 held and writes nothing; the same account by the older way succeeds", async () => {
+    const { ada, cy, spaceId } = await setup();
+    const cyHandle = await handleOf(ada, spaceId, "Cy");
+    const pageId = await page(cy, spaceId, true);
+    for (const a of actions({ cy, spaceId }, cyHandle)) {
+      await hold(ada, true);
+      const before = await snapshot();
+      const r = await post(a.path, ada, a.fields);
+      expect(r.status, a.name).toBe(403);
+      expect(r.body, a.name).toEqual({ error: { code: "held" } });
+      expect(await snapshot(), a.name).toBe(before);
+      expect(await a.read(), a.name).toBe(a.unchanged);
+      expect(await visibilityOf(pageId), a.name).toBeNull();
+      // The same account, the same request, from a session that came in by the way that was here before the join.
+      await hold(ada, false);
+      // A space with a page is not deleted (409): the page leaves for the older-way attempt.
+      if (a.name === "delete") await env.DB.prepare("UPDATE artifacts SET owner = ? WHERE id = ?").bind(cy.accountId, pageId).run();
+      expect((await post(a.path, ada, a.fields)).status, a.name).toBe(200);
+      expect(await a.read(), a.name).not.toBe(a.unchanged);
+      // Put everything back for the next action.
+      await env.DB.prepare("DELETE FROM spaces WHERE id = ?").bind(spaceId).run();
+      await env.DB.prepare("DELETE FROM space_members WHERE space_id = ?").bind(spaceId).run();
+      await env.DB.prepare("INSERT INTO spaces (id, name, created_by, created_at, public_pages) VALUES (?, 'Team', ?, ?, 1)").bind(spaceId, ada.accountId, new Date().toISOString()).run();
+      await member(spaceId, ada, "admin");
+      await member(spaceId, cy, "contributor");
+      await env.DB.prepare("UPDATE artifacts SET visibility = NULL, owner = ? WHERE id = ?").bind(spaceId, pageId).run();
+    }
+  });
+
+  it("turning public pages back on is not refused for a held Admin", async () => {
+    const { ada, spaceId } = await setup(0);
+    await hold(ada, true);
+    const r = await post(PUBLIC_PAGES, ada, { space: spaceId, publicPages: true });
+    expect(r.status).toBe(200);
+    expect(await publicPageState(spaceId)).toBe(1);
+  });
+
+  it("gives a held non-member, Viewer and Contributor exactly the bytes an unheld one gets", async () => {
+    const { ada, cy, vi, sam, spaceId } = await setup();
+    const cyHandle = await handleOf(ada, spaceId, "Cy");
+    const stranger = missingSpace();
+    for (const a of actions({ cy, spaceId }, cyHandle)) {
+      for (const who of [sam, vi, cy]) {
+        await hold(who, false);
+        const plain = await post(a.path, who, a.fields);
+        const absent = who === sam ? await post(a.path, who, { ...a.fields, space: stranger }) : null;
+        await hold(who, true);
+        const held = await post(a.path, who, a.fields);
+        expect(held.status, `${a.name} ${who.name}`).toBe(who === sam ? 404 : 403);
+        expect(held.text, `${a.name} ${who.name}`).toBe(plain.text);
+        if (absent) expect(held.text, `${a.name} ${who.name} absent`).toBe(absent.text);
+        await hold(who, false);
+      }
+    }
+    expect(await roleIn(spaceId, cy)).toBe("contributor");
+  });
+});
