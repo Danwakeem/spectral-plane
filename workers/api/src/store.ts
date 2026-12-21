@@ -565,6 +565,48 @@ export function artifactStore(env: Env): ArtifactStore {
       return { kind: "refused" } as const;
     },
 
+    async movePage({ artifactId, from, to, caller, at, defaults }) {
+      // ?1 page, ?2 from, ?3 to, ?4 caller, ?5 at, ?6 default bytes, ?7 default pages. Every condition is read in the statement that writes (the move changes who owns the page).
+      const own = (column: string, fallback: string) =>
+        `COALESCE((SELECT ${column} FROM accounts WHERE id = ?3), (SELECT ${column} FROM spaces WHERE id = ?3 AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = spaces.id)), ${fallback})`;
+      const forbids = `EXISTS (SELECT 1 FROM spaces sp WHERE sp.id = ?3 AND sp.public_pages = 0 AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = sp.id))`;
+      const pageBytes =
+        `((SELECT COALESCE(SUM(v.bytes), 0) FROM versions v WHERE v.artifact_id = ?1) + (SELECT COALESCE(SUM(i.bytes), 0) FROM images i WHERE i.artifact_id = ?1)` +
+        ` + (SELECT COALESCE(SUM(cc.bytes), 0) FROM comment_changes cc WHERE cc.artifact_id = ?1))`;
+      const used = `((SELECT COALESCE(SUM(v.bytes), 0) FROM versions v JOIN artifacts x ON x.id = v.artifact_id WHERE x.owner = ?3)
+                      + (SELECT COALESCE(SUM(i.bytes), 0) FROM images i JOIN artifacts x ON x.id = i.artifact_id WHERE x.owner = ?3) + ${commentBytes("?3")})`;
+      const roomForPage = `(SELECT COUNT(*) FROM artifacts WHERE owner = ?3) < ${own("limit_pages", "?7")}`;
+      const roomForBytes = `${used} + ${pageBytes} <= ${own("limit_bytes", "?6")}`;
+      const into = `(?3 = ?4 OR EXISTS (SELECT 1 FROM space_members tm JOIN spaces ts ON ts.id = tm.space_id
+                      WHERE tm.space_id = ?3 AND tm.account_id = ?4 AND tm.role IN ('contributor', 'admin') AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = ts.id)
+                        AND NOT EXISTS (SELECT 1 FROM accounts cr WHERE cr.id = ts.created_by AND cr.suspended_at IS NOT NULL)))`;
+      const results = await env.DB.batch([
+        env.DB.prepare(
+          `UPDATE artifacts SET owner = ?3,
+                  visibility = CASE WHEN ${forbids} THEN 'restricted' ELSE visibility END,
+                  visitor_edits = CASE WHEN ${forbids} THEN NULL ELSE visitor_edits END
+            WHERE id = ?1 AND owner = ?2 AND ?2 <> ?3 AND created_by <> 'e2e' AND ${mayShare("artifacts", "?4")}
+              AND EXISTS (SELECT 1 FROM accounts me WHERE me.id = ?4 AND me.suspended_at IS NULL AND me.absorbed_into IS NULL)
+              AND EXISTS (SELECT 1 FROM links lk WHERE lk.artifact_id = artifacts.id AND lk.revoked_at IS NULL) AND NOT ${suspended("artifacts.id")}
+              AND ${into} AND ${roomForPage} AND ${roomForBytes}`,
+        ).bind(artifactId, from, to, caller, at, defaults.bytes, defaults.pages),
+        // The filing is in the old owner's folders: whatever folder row of another owner than the page's now ties it is dropped (nothing is filed into the new owner's folders).
+        env.DB.prepare(`DELETE FROM page_folders WHERE artifact_id = ?1 AND EXISTS (SELECT 1 FROM artifacts a WHERE a.id = ?1 AND a.owner <> page_folders.owner)`).bind(artifactId),
+        // Links made under the old owner's authority end. A person who accepted one earlier keeps their grant.
+        env.DB.prepare(
+          `UPDATE invites SET revoked_at = ?5 WHERE kind = 'page' AND target_id = ?1 AND used_at IS NULL AND revoked_at IS NULL
+              AND EXISTS (SELECT 1 FROM artifacts a WHERE a.id = ?1 AND a.owner = ?3)`,
+        ).bind(artifactId, from, to, caller, at),
+      ]);
+      if (results[0]!.meta.changes === 1) return "moved";
+      const why = await env.DB.prepare(`SELECT (${roomForPage}) AS pageRoom, (${roomForBytes}) AS byteRoom FROM artifacts WHERE id = ?1`)
+        .bind(artifactId, from, to, caller, at, defaults.bytes, defaults.pages)
+        .first<{ pageRoom: number; byteRoom: number }>();
+      if (why && why.pageRoom === 0) return "limit_pages";
+      if (why && why.byteRoom === 0) return "limit_bytes";
+      return "refused";
+    },
+
     async createFolder(f) {
       try {
         // One statement: the count, the parent's owner and the insert cannot be split by another request. The unique index refuses a name taken in the place.

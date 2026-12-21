@@ -10,6 +10,7 @@
 import {
   addMyComment,
   createMySpace,
+  moveMyPagesToSpace,
   listMySpaces,
   checkOffer,
   copyTemplate,
@@ -243,6 +244,7 @@ const KNOWN = new Set([
   "POST /_api/pages/visibility",
   "POST /_api/pages/pin",
   "POST /_api/pages/bulk",
+  "POST /_api/pages/move-space",
   "POST /_api/pages/access/invite",
   "POST /_api/pages/access/revoke-invite",
   "POST /_api/pages/access/remove",
@@ -348,7 +350,7 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
   const post = request.method === "POST";
   let body: Record<string, unknown> = {};
   if (post) {
-    const parsed = await jsonBody(request, env, route === "POST /_api/folders/move" || route === "POST /_api/pages/bulk" ? MAX_MOVE_BYTES : route === "POST /_api/pages/comments" ? MAX_COMMENT_BYTES : route === "POST /_api/pages/state" ? MAX_STATE_WRITE_BYTES : MAX_JSON_BYTES);
+    const parsed = await jsonBody(request, env, route === "POST /_api/folders/move" || route === "POST /_api/pages/bulk" || route === "POST /_api/pages/move-space" ? MAX_MOVE_BYTES : route === "POST /_api/pages/comments" ? MAX_COMMENT_BYTES : route === "POST /_api/pages/state" ? MAX_STATE_WRITE_BYTES : MAX_JSON_BYTES);
     if (parsed === null) return refusal("refused", 403);
     body = parsed;
   }
@@ -501,6 +503,11 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
     case "POST /_api/spaces/make": {
       const done = await createMySpace({ token, csrf, name: body.name }, context);
       return done.ok ? jsonAnswer({ space: done.value }) : errorAnswer(done.error, true);
+    }
+    // Moving pages between spaces (T-0211): the person's own session and form token, never a key. `target` is a shared space's id; left out it is the person's own space. Answered per page.
+    case "POST /_api/pages/move-space": {
+      const done = await moveMyPagesToSpace({ token, csrf, artifactIds: body.artifactIds, target: body.target }, context);
+      return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
     }
     // Folders (T-0118): the app's own. Each answer's words are the core's, fixed, and never carry the request's text.
     case "GET /_api/folders": {
