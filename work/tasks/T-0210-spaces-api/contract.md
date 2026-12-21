@@ -1,7 +1,7 @@
 ---
 id: T-0210
 title: "Spaces S2: create and list spaces, a space's pages and folders, through the app's routes"
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

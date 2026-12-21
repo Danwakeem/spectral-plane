@@ -108,3 +108,6 @@ The role is read (`memberSpace`, `stateOf`) in one statement and the write runs 
 - Production and the Cloudflare account (not reached, by rule). No Browser Run call was made.
 - `sdk.test.mjs` in the worktree (environment matter).
 - True concurrency on D1 in production: the probes run in Miniflare, where statements are serialized; the cap logic is in one `INSERT … SELECT … WHERE` inside a batch, which holds the same way on D1.
+
+## Note from the executive
+The branch was rebased onto `main` after T-0209 merged, before this review; the reviewed head is the rebased one. The worker's addition beyond the scope (`mayShare`, so that a page invite made by a space's Admin can be accepted) is kept: the review found it equivalent to the old statements for personal pages. Suggestions S-1 to S-10 are not done here; the reviewer's list for the next builds goes into their contracts. Whether a suspended creator also silences a space's other Admins is still open with the founder.
