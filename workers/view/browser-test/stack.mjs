@@ -95,6 +95,8 @@ async function startStackOnce({ entries = {}, artifactOrigin, github, google, pi
   const children = [];
   const logs = [];
   let taken = false;
+  /** Dev servers (by script) that have said "Ready on" for the port they were given: only then is an answer on that port theirs. */
+  const bound = new Set();
   const env = {
     PATH: process.env.PATH,
     HOME: `${dir}/home`,
@@ -129,8 +131,11 @@ async function startStackOnce({ entries = {}, artifactOrigin, github, google, pi
     );
     children.push(child);
     for (const stream of [child.stdout, child.stderr]) {
+      let tail = "";
       stream.on("data", (chunk) => {
         logs.push(`[${script}] ${chunk}`);
+        tail = (tail + chunk).slice(-300);
+        if (tail.includes(`Ready on http://127.0.0.1:${port}`)) bound.add(script);
         if (/address already in use|EADDRINUSE/i.test(String(chunk))) taken = true;
       });
     }
@@ -140,13 +145,14 @@ async function startStackOnce({ entries = {}, artifactOrigin, github, google, pi
     });
   }
 
-  async function ready(url, ok) {
+  /** `script`: the dev server whose answer is wanted. Another stack may have taken the port in the gap after `freePort` and answer the same, so its own "Ready on" line is required too. */
+  async function ready(url, ok, script) {
     const deadline = Date.now() + 55_000;
     while (Date.now() < deadline) {
       if (taken) throw new PortTaken(`a dev server did not start (address in use, or it exited): ${url}\n${logs.join("")}`);
       try {
         // A dev server whose build failed accepts the request and never answers.
-        if (ok(await fetch(url, { signal: AbortSignal.timeout(10_000) }))) return;
+        if (bound.has(script) && ok(await fetch(url, { signal: AbortSignal.timeout(10_000) }))) return;
       } catch {
         // Not listening yet.
       }
@@ -189,7 +195,7 @@ async function startStackOnce({ entries = {}, artifactOrigin, github, google, pi
           ]
         : []),
     ]);
-    await ready(`${api}/healthz`, (r) => r.ok);
+    await ready(`${api}/healthz`, (r) => r.ok, "dev");
     // The viewer stores nothing, but its dev server still opens local storage: one
     // directory per stack, so that test files can run side by side.
     await dev("dev:view", viewPort, [
@@ -198,7 +204,7 @@ async function startStackOnce({ entries = {}, artifactOrigin, github, google, pi
       "--var", `ARTIFACT_ORIGIN:${artifactOrigin ?? view}`,
     ]);
     // A 404 (not 500) for a well-formed id means the binding reaches the API.
-    await ready(`${view}/a/${"0".repeat(26)}`, (r) => r.status === 404);
+    await ready(`${view}/a/${"0".repeat(26)}`, (r) => r.status === 404, "dev:view");
 
     async function publish(html) {
       const response = await fetch(`${api}/v1/artifacts`, {
