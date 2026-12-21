@@ -2,11 +2,55 @@
 task: T-0213
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: ca6613efeb3570dad447cbdab779268a8b5b855b
+reviewed_head: 8c169aa4f321720cb6ddfe90eb3efbf2646ea44c
 verdict: pass-with-notes
 ---
 
 # T-0213 verification: agents publish into a space and see the spaces of their person
+
+## Round 2: the smoke step (commit `8c169aa`)
+
+In CI, two cases of `smoke.test.mjs` failed with "space: nothing was published: unexpected response body". The step compared the e2e key's page count before and after its publish. Other smoke runs against the same stand-in published pages in between, so the count moved. This was round 1's S-1 in a sharper form, and in production it could have rolled a deploy back.
+
+The executive's fix:
+
+- The step now publishes with the title `[e2e] smoke unknownspace-zq9x7` into the made-up space `01a29f00-0000-7000-8000-000000000000`.
+- It expects `404` and exactly `{"error":{"code":"not_found","message":"no such space"}}`.
+- It then lists `/v1/artifacts?query=unknownspace-zq9x7` and expects `.artifacts == [] and .next == null`.
+
+I reviewed only that commit, in the main checkout on branch `clanker/practical-clarke-it48ap`. HEAD is `8c169aa`. The commit touches `scripts/smoke` only.
+
+**(1) The step still proves its claim, and it fails when a page was published.** I tried two local mutations of `publishArtifact` in `packages/core/src/capabilities.ts`, each restored with `git checkout --`. Afterwards `git status` was clean. I ran the whole `scripts/smoke` against both Workers in local workerd, set up the way the passing case of `smoke.test.mjs` sets them up.
+
+- **Mutation A.** A `space` named by a key with no person is ignored. The page is published personally as e2e, with the same title, but the answer is still the exact 404 "no such space". The 404 check passed, and the new check caught the page: `smoke: FAIL: space: nothing was published: unexpected response body`. The passing case of `smoke.test.mjs` also failed under this mutation, because its "smoke: ok: space: …" line was missing.
+- **Mutation B.** The same publish is accepted with `201`. The step fails at its first check: `smoke: FAIL: space: publish into an unknown space: status 201, want 404`.
+
+The list searches every page of the e2e key with no shown-only filter, so it finds a published page whether it is restricted, public, or taken down. A publish into a space would need a person, which e2e never has. A publish ignoring `space` lands in e2e's own list, which the search covers.
+
+**(2) Other runs cannot fail the step, and neither can earlier leftovers, as long as nothing has gone wrong.** The word `unknownspace-zq9x7` appears nowhere in the repository except this step (`grep -r` over the checkout, `.worktrees/` excluded). No other step or test publishes it. A search matches a page only if its title contains the word (`instr`, any letter case).
+
+A page with that title is left behind only if a deployed version actually published it. That is exactly the boundary failure the step exists to catch, and the step then fails and rolls that deploy back. Such a page would stay in e2e's list until the nightly clean-up of e2e pages, because a take-down does not hide it from this search. Until then, every later smoke run would fail too, including the deploy of the fix (see S-7). Concurrent CI runs share one stand-in, but none of them uses the title. The count race that caused the CI failure is gone.
+
+**(3) Commands, at `8c169aa`.**
+
+| Command | Result |
+| --- | --- |
+| `bash -n scripts/smoke` | ok |
+| `scripts/deploy-guard` | `ok (2 wrangler config(s))` |
+| `npx vitest run --project smoke`, run 1 | **55 passed** |
+| `npx vitest run --project smoke`, run 2 | **55 passed** (322 s) |
+
+**(4) The tests are intact.** `8c169aa` does not change `smoke.test.mjs`. On this branch its only change against `main` is still the one expected line, "smoke: ok: space: publishing into an unknown space is refused as unknown, nothing published", which the script still prints unchanged. No fault row and no check was removed or loosened. The fault rows that rewrite `/v1/artifacts?` answers either empty the list, which leaves this step passing, or match other queries only (`query=%5BE2E%5D`, `query=no-such-title`). Both runs passed every fault case.
+
+**Blocking findings, round 2:** none.
+
+**New suggestion:**
+
+- **S-7.** If a regression ever publishes the step's page, the page stays until the nightly clean-up. Until then every smoke run fails, including the deploy of the fix, which would then be rolled back. A per-run suffix in the title would keep the step independent of earlier runs, for example `unknownspace-zq9x7-$RANDOM$RANDOM` searched by that word. It is not blocking: it only matters after the boundary failure has already been caught, and the founder or the nightly clean-up clears it.
+
+S-1 (round 1) is resolved by this commit.
+
+## Round 1
 
 I reviewed `origin/main..ab69dea`. That range has the contract commit and `T-0213: agents publish into a space and see the spaces of their person`. Before the diff I read `AGENTS.md`, the contract, R-0026, the worker's `result.md`, the "What the next builds must not forget" sections of T-0210 and T-0211, and T-0209's B1. The code I read:
 
