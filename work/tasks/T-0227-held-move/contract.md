@@ -1,7 +1,7 @@
 ---
 id: T-0227
 title: "Spaces: a held session cannot move pages between spaces"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

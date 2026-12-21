@@ -2,7 +2,7 @@
 task: T-0227
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: 7d5d30f2ccd6db5811bf17ffc1efe34cdb2fbb79
+reviewed_head: 4dda1950de4fbb4feddb8b820868cb0322ac8e39
 verdict: pass
 ---
 
@@ -62,3 +62,7 @@ None. Every acceptance criterion holds. In every direction I tried, a held sessi
 - S-1: in the bulk bar, a `held` answer is repeated as one entry per ticked page, each with the full held sentence. It is correct but wordy for 50 pages. The dialog could show the held sentence once when every entry carries the same whole-call message. This is cosmetic.
 - S-2: the worker's byte-equality test passes with or without the check, by design: it guards the order of the checks. Adding a case with a movable page mixed in with unknown or foreign ids, held vs. unheld, would pin down that `held` carries no per-page data. My probe did this, and it passed.
 - S-3 (carried from T-0225's S-3): a held Admin can still rename a space. This is cosmetic and can be undone, and it is outside this contract.
+
+## Note from the executive
+
+This task was built and reviewed on top of T-0225's reviewed branch. After T-0225 merged (#283) the branch was replayed onto `origin/main`; no conflict and no file of this task changed. `reviewed_head` now names the replayed commit (4dda1950de4fbb4feddb8b820868cb0322ac8e39; it was 7d5d30f). The checks were run again on the replayed branch.
