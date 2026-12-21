@@ -25,7 +25,7 @@ The answer of a publish names no space. `publishArtifact` knows only the space i
 `look.test.ts` "are in initialize and in publish_artifact's description on the key endpoint" pinned the instructions as exactly `LOOK_WORDS + LOOK_WORDS_FETCH + VIEW_URL_WORDS`; it now adds `SPACE_WORDS`. Nothing weakened or deleted.
 
 ## Acceptance criteria
-1. `npx vitest run --project workers look`: the new test runs a fresh `initialize` and `tools/list` against the local MCP endpoint (the `rpc` helper) and passed (file: 55 tests passed in the run that included it). I did not print the raw JSON lines separately; the test asserts the phrases.
+1. `npx vitest run --project workers look`: the new test runs a fresh `initialize` and `tools/list` against the local MCP endpoint (the `rpc` helper) and passed (look.test.ts: 20 tests passed). I did not print the raw JSON lines separately; the test asserts the phrases.
 2. `npm run check`: passed (no errors). `scripts/deploy-guard`: "ok (2 wrangler config(s))". `npx vitest run --project workers`: 66 files, 1682 tests passed. `npx vitest run --project smoke` alone: 1 file passed, 55 tests (the output of that run was read from a background task; its summary line showed all passing).
 3. The words and lengths are above.
 
