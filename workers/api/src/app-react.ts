@@ -9,6 +9,8 @@
 // Never reads `Authorization` for anything but to refuse a request that carries one. No CORS header, ever. Nothing is logged.
 import {
   addMyComment,
+  createMySpace,
+  listMySpaces,
   checkOffer,
   copyTemplate,
   listTemplates,
@@ -246,6 +248,8 @@ const KNOWN = new Set([
   "POST /_api/pages/access/remove",
   "GET /_api/templates",
   "POST /_api/templates/copy",
+  "GET /_api/spaces",
+  "POST /_api/spaces/make",
   "GET /_api/folders",
   "POST /_api/folders/make",
   "POST /_api/folders/rename",
@@ -292,6 +296,10 @@ async function pictureRoute(request: Request, env: Env, artifactId: string, sess
     },
   });
 }
+
+/** The space a request names (T-0210): the `space` of the address, or of the body. Left out, the person's own space; the capability decides what a named one is. */
+const spaceIn = (query: URLSearchParams): { space?: string } => (query.has("space") ? { space: query.get("space")! } : {});
+const spaceOf = (body: Record<string, unknown>) => body.space;
 
 /** The reads of the commenting view (R-0019 §5): one page of the person's own, by its id, and its preview and comments. The page itself (`readMyPage`) is what the view's loader reads (R-0020 §3.1). */
 const PAGE_READ = /^GET \/_api\/pages\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/(preview|comments|state|access))?$/;
@@ -349,7 +357,7 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
   const csrf = body.csrf;
   if (read) {
     // What the commenting view loads: the page (no policy: the frame address carries it) and every thread, the person's own page only.
-    const input = { token, artifactId: read[1] };
+    const input = { token, artifactId: read[1], ...spaceIn(new URL(request.url).searchParams) };
     if (read[2] === undefined) {
       const found = await readMyPage(input, context);
       return found.ok ? jsonAnswer({ ...pageOf(found.value), role: found.value.role, ownerName: found.value.ownerName }) : errorAnswer(found.error);
@@ -400,19 +408,19 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
       const search = query.get("query");
       // `?scope=shared`: the pages others shared with this person (T-0169). Any other value is the core's to refuse; the answer holds no link, key or account id.
       const scope = query.get("scope");
-      const listed = await listMyPages({ token, ...(before === null ? {} : { before }), ...(search === null ? {} : { query: search }), ...(scope === null ? {} : { scope }) }, context);
+      const listed = await listMyPages({ token, ...(before === null ? {} : { before }), ...(search === null ? {} : { query: search }), ...(scope === null ? {} : { scope }), ...spaceIn(query) }, context);
       if (!listed.ok) return errorAnswer(listed.error, true);
       return jsonAnswer({ pages: "shared" in listed.value ? listed.value.pages : listed.value.pages.map(pageOf), next: listed.value.next });
     }
     case "POST /_api/pages/take-down":
     case "POST /_api/pages/put-back": {
-      const input = { token, csrf, artifactId: body.artifactId, takedownId: body.takedownId };
+      const input = { token, csrf, artifactId: body.artifactId, takedownId: body.takedownId, space: spaceOf(body) };
       const done: Result<unknown> = route === "POST /_api/pages/put-back" ? await putBackMyPage(input, context) : await takeDownMyPage(input, context);
       return done.ok ? jsonAnswer({ ok: true }) : errorAnswer(done.error);
     }
     // Who can see a page (R-0020 §8.4): the person's own session and form token, never a key. A write behind jsonBody's origin and Sec-Fetch-Site rules like every other.
     case "POST /_api/pages/visibility": {
-      const done = await setMyPageVisibility({ token, csrf, artifactId: body.artifactId, visibility: body.visibility, visitorsCanChange: body.visitorsCanChange }, context);
+      const done = await setMyPageVisibility({ token, csrf, artifactId: body.artifactId, visibility: body.visibility, visitorsCanChange: body.visitorsCanChange, space: spaceOf(body) }, context);
       return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
     }
     // Sharing (T-0168): the person's own session and form token, never a key.
@@ -438,19 +446,19 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
       return listed.ok ? jsonAnswer(listed.value) : errorAnswer(listed.error);
     }
     case "POST /_api/templates/copy": {
-      const done = await copyTemplate({ token, csrf, templateId: body.templateId, visibility: body.visibility, visitorsCanChange: body.visitorsCanChange }, context);
+      const done = await copyTemplate({ token, csrf, templateId: body.templateId, visibility: body.visibility, visitorsCanChange: body.visitorsCanChange, space: spaceOf(body) }, context);
       return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
     }
     // Pins (T-0130): the person's own, the app's only. One write for both ways; `pinned` must be a boolean. The answers carry the core's own words.
     case "POST /_api/pages/pin": {
       if (typeof body.pinned !== "boolean") return refusal("invalid_request", 400, "pinned must be true or false");
-      const input = { token, csrf, artifactId: body.artifactId };
+      const input = { token, csrf, artifactId: body.artifactId, space: spaceOf(body) };
       const done = body.pinned ? await pinMyPage(input, context) : await unpinMyPage(input, context);
       return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
     }
     // One action on the ticked pages of the bulk bar (T-0196): the app's own, no key or MCP tool. The capability does each page as the single route does and answers per page.
     case "POST /_api/pages/bulk": {
-      const done = await bulkMyPages({ token, csrf, action: body.action, items: body.items }, context);
+      const done = await bulkMyPages({ token, csrf, action: body.action, items: body.items, space: spaceOf(body) }, context);
       return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
     }
     // Comments written from the commenting view (T-0121): the person's session, as `takeDownMyPage` is. Only these fields are read from the body: nothing in it can
@@ -485,25 +493,34 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
       const done = await writeMyPageState({ token, csrf, artifactId: body.artifactId, key: body.key, baseSeq: body.baseSeq, value }, context);
       return done.ok ? jsonAnswer(done.value) : stateError(done.error);
     }
+    // Spaces (T-0210): the shared spaces the person belongs to, and making one. The answers carry the space's id, name and the person's own role: never another member.
+    case "GET /_api/spaces": {
+      const listed = await listMySpaces({ token }, context);
+      return listed.ok ? jsonAnswer({ spaces: listed.value.spaces }) : errorAnswer(listed.error);
+    }
+    case "POST /_api/spaces/make": {
+      const done = await createMySpace({ token, csrf, name: body.name }, context);
+      return done.ok ? jsonAnswer({ space: done.value }) : errorAnswer(done.error, true);
+    }
     // Folders (T-0118): the app's own. Each answer's words are the core's, fixed, and never carry the request's text.
     case "GET /_api/folders": {
-      const listed = await listMyFolders({ token }, context);
+      const listed = await listMyFolders({ token, ...spaceIn(new URL(request.url).searchParams) }, context);
       return listed.ok ? jsonAnswer({ folders: listed.value.folders }) : errorAnswer(listed.error);
     }
     case "POST /_api/folders/make": {
-      const done = await makeMyFolder({ token, csrf, name: body.name, parentId: body.parentId }, context);
+      const done = await makeMyFolder({ token, csrf, name: body.name, parentId: body.parentId, space: spaceOf(body) }, context);
       return done.ok ? jsonAnswer({ folder: done.value }) : errorAnswer(done.error, true);
     }
     case "POST /_api/folders/rename": {
-      const done = await renameMyFolder({ token, csrf, folderId: body.folderId, name: body.name }, context);
+      const done = await renameMyFolder({ token, csrf, folderId: body.folderId, name: body.name, space: spaceOf(body) }, context);
       return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
     }
     case "POST /_api/folders/delete": {
-      const done = await deleteMyFolder({ token, csrf, folderId: body.folderId }, context);
+      const done = await deleteMyFolder({ token, csrf, folderId: body.folderId, space: spaceOf(body) }, context);
       return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
     }
     case "POST /_api/folders/move": {
-      const done = await moveMyItems({ token, csrf, pageIds: body.pageIds, folderIds: body.folderIds, to: body.to }, context);
+      const done = await moveMyItems({ token, csrf, pageIds: body.pageIds, folderIds: body.folderIds, to: body.to, space: spaceOf(body) }, context);
       return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
     }
     case "GET /_api/keys": {
