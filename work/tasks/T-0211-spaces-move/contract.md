@@ -1,7 +1,7 @@
 ---
 id: T-0211
 title: "Spaces S3: move a page between spaces, through the app's routes"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

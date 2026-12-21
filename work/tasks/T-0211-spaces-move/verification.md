@@ -2,7 +2,7 @@
 task: T-0211
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: 39805e0e093dc73731d8d72e91d9714174a43425
+reviewed_head: 422b9b3a34c03b9b2f89d2daa53db4bd3554da7a
 verdict: pass-with-notes
 ---
 
@@ -134,3 +134,6 @@ None.
 - A held session end to end. I did not build a session inside the hold window, so that row of the table rests on reading the code.
 - Comment writes before and after a move (my probe's comment write had a wrong anchor format). Reading comments after a move was checked.
 - `sdk.test.mjs` in the worktree (an environment matter). `npm run test:browser` was not run, because no screen changed.
+
+## Note from the executive
+T-0212 (the app's space picker; no server file) merged while this review ran, so the branch was replayed onto `main` afterwards without conflict and `reviewed_head` names the replayed code commit; the checks were run again on it. S-1 to S-5 are not done here: S-1 (wording for a target whose creator is suspended) and S-2 (the daily write count) stay open; S-5 goes into the contract of the build that removes members.
