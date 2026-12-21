@@ -2,7 +2,7 @@
 // (below md) one "Actions" menu holds all of them; from md up they are buttons in a row, with the pin actions under "More".
 // The two layouts are switched by CSS only (Tailwind breakpoint classes), never by measuring the window.
 import type { ReactNode } from "react";
-import { ArchiveIcon, EyeIcon, EyeOffIcon, FolderInputIcon, PinIcon, PinOffIcon, RotateCcwIcon } from "lucide-react";
+import { ArchiveIcon, ArrowRightLeftIcon, EyeIcon, EyeOffIcon, FolderInputIcon, PinIcon, PinOffIcon, RotateCcwIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 
@@ -23,9 +23,10 @@ export type BarInput = {
   tab: "published" | "archived";
   working: boolean;
   /** What the person's role allows (a shared space): an action it does not allow is not in the bar at all. */
-  can: { file: boolean; visibility: boolean; archive: boolean };
-  counts: { toPublic: number; toPrivate: number; inTab: number; toPin: number; toUnpin: number; toRestore: number };
+  can: { file: boolean; visibility: boolean; archive: boolean; moveSpace: boolean };
+  counts: { toPublic: number; toPrivate: number; inTab: number; toPin: number; toUnpin: number; toRestore: number; toMoveSpace: number };
   onMove: () => void;
+  onMoveSpace: () => void;
   onPublic: () => void;
   onPrivate: () => void;
   onArchive: () => void;
@@ -38,6 +39,8 @@ export type BarInput = {
 export function barActions(i: BarInput): BarAction[] {
   const { counts: c, working } = i;
   const list: BarAction[] = i.can.file ? [{ id: "move", label: "Move to…", icon: <FolderInputIcon />, group: "move", disabled: false, run: i.onMove }] : [];
+  // Only published pages move between spaces, and only where the screen says the move can succeed.
+  if (i.tab === "published" && i.can.moveSpace) list.push({ id: "move-space", label: "Move to a space…", icon: <ArrowRightLeftIcon />, group: "move", disabled: working || c.toMoveSpace === 0, run: i.onMoveSpace });
   if (i.tab === "published" && i.can.visibility) {
     list.push(
       { id: "public", label: "Make public…", icon: <EyeIcon />, group: "visibility", disabled: working || c.toPublic === 0, run: i.onPublic },

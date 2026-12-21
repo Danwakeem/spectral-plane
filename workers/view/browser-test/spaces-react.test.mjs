@@ -1,19 +1,23 @@
 // T-0212: the space picker on the Pages screen, in Chromium against both Workers under local 'npm run dev' (the sign-in stand-in is as in folders-react.test.mjs).
 // Main path, one width: Personal shows with no shared space; a person makes a space from the picker and lands in it (`?space=<id>`, the name in the picker, an empty
 // list); a folder made there is in the space and not in Personal; a reload keeps the space; the fourth space shows the server's limit words; back in Personal the
-// personal pages are as before and no request of Personal named a space. Waits are on locators and events only.
+// personal pages are as before and no request of Personal named a space; Personal still loads when the list of spaces fails (T-0214). Every request made inside the space names it (S-4).
+// T-0214, second test: a personal page is moved into a space with "Move to a space…", found there, and moved back as Admin from the bulk bar; the dialog offers a space only where
+// the person is Contributor or Admin, and a Contributor's space offers no move out. Waits are on locators and events only.
 import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FOUNDER_KEY, startStack } from "./stack.mjs";
 
-let stack, browser, context, page, github;
+let stack, browser, context, page, github, key;
 let who = { id: 72120, login: "space-person", accountId: null };
 const tokens = new Map();
 let codes = 0;
 const violations = [];
 // Every address the app asked of /_api/ with a `space` in it, as the browser sent it (query or body), in order.
 const named = [];
+// Every /_api/ request the app made, in order, with the space it names (query or body) or undefined.
+const seen = [];
 async function standIn() {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://stand-in");
@@ -72,6 +76,7 @@ beforeAll(async () => {
     if (!r.url().includes("/_api/")) return;
     const url = new URL(r.url());
     const body = r.postData() ?? "";
+    seen.push({ path: url.pathname, space: url.searchParams.get("space") ?? (/"space"/.test(body) ? JSON.parse(body).space : undefined) });
     if (url.searchParams.has("space") || /"space"/.test(body)) named.push({ url: url.pathname + url.search, body: /"space"/.test(body) ? JSON.parse(body).space : undefined });
   });
   page.setDefaultTimeout(8_000);
@@ -118,7 +123,7 @@ describe("spaces on the Pages screen", () => {
   it("picks Personal, makes a space, works in it, keeps it on reload, shows the limit, and leaves Personal as it was", async () => {
     await signIn();
     who.accountId = (await stack.query("SELECT id FROM accounts WHERE github_id = ?", who.id))[0].id;
-    const key = (await (await fetch(`${stack.api}/v1/accounts/${who.accountId}/keys`, { method: "POST", headers: bearer(FOUNDER_KEY), body: "{}" })).json()).key;
+    key = (await (await fetch(`${stack.api}/v1/accounts/${who.accountId}/keys`, { method: "POST", headers: bearer(FOUNDER_KEY), body: "{}" })).json()).key;
     await publishAs(key, "Mine alone");
     await page.goto(`${stack.app}/pages`);
     await see(card("Mine alone"));
@@ -138,6 +143,8 @@ describe("spaces on the Pages screen", () => {
     await count(card("Mine alone"), 0);
     await count(page.locator("main b"), 0);
     const spaceAddress = page.url();
+    const spaceId = new URL(spaceAddress).searchParams.get("space");
+    const mark = seen.length;
 
     // A folder made there is in the space, not in Personal; a reload keeps the space.
     await page.getByRole("button", { name: "New folder" }).click();
@@ -148,6 +155,10 @@ describe("spaces on the Pages screen", () => {
     expect(page.url()).toBe(spaceAddress);
     await see(folderCard("Plans"));
     await expect.poll(() => picker().textContent()).toContain("Studio <b>one</b>");
+    // S-4: every request of the list and the folder made inside the space names the space (pictures and the list of spaces are not the space's).
+    const inside = seen.slice(mark).filter((r) => /^\/_api\/(folders|pages)(\/|$)/.test(r.path) && !r.path.endsWith("/picture"));
+    expect(inside.length, "requests were seen inside the space").toBeGreaterThanOrEqual(4);
+    expect(inside.filter((r) => r.space !== spaceId), "a request inside the space left the space out").toEqual([]);
     expect(await stack.query("SELECT COUNT(*) AS n FROM folders WHERE name = 'Plans' AND owner = ?", who.accountId)).toEqual([{ n: 0 }]);
     expect((await stack.query("SELECT COUNT(*) AS n FROM folders WHERE name = 'Plans'"))[0].n).toBe(1);
 
@@ -176,6 +187,97 @@ describe("spaces on the Pages screen", () => {
     await page.reload();
     await see(card("Mine alone"));
     expect(named, "Personal names no space").toEqual([]);
+
+    // S-3: with the list of spaces failing, Personal still loads (its pages and folders), and the picker shows Personal only.
+    await page.route("**/_api/spaces", (route) => route.abort());
+    await page.reload();
+    await see(card("Mine alone"));
+    await expect.poll(() => picker().textContent()).toContain("Personal");
+    await picker().click();
+    await see(page.getByRole("menuitem", { name: "New space…" }));
+    await count(page.getByRole("menuitem", { name: /Studio/ }), 0);
+    await page.keyboard.press("Escape");
+    await page.unroute("**/_api/spaces");
     await noViolations("spaces");
+  });
+
+  it("moves a page into a space with the dialog and back as Admin, and offers a move only where the server would take it", async () => {
+    await publishAs(key, "Second page");
+    // Two spaces of another account: one where the person is a Contributor, one where they are a Viewer (rows put in by hand: nothing invites to a space yet).
+    const other = (await (await fetch(`${stack.api}/v1/accounts`, { method: "POST", headers: bearer(FOUNDER_KEY), body: "{}" })).json()).accountId;
+    const now = new Date().toISOString();
+    await stack.query("INSERT INTO spaces (id, name, created_by, created_at) VALUES ('c0000000-0000-4000-8000-000000000001', 'Contrib room', ?, ?), ('c0000000-0000-4000-8000-000000000002', 'Viewer room', ?, ?)", other, now, other, now);
+    await stack.query(
+      "INSERT INTO space_members (space_id, account_id, role, added_at) VALUES ('c0000000-0000-4000-8000-000000000001', ?, 'admin', ?), ('c0000000-0000-4000-8000-000000000001', ?, 'contributor', ?), ('c0000000-0000-4000-8000-000000000002', ?, 'admin', ?), ('c0000000-0000-4000-8000-000000000002', ?, 'viewer', ?)",
+      other, now, who.accountId, now, other, now, who.accountId, now,
+    );
+    await page.goto(`${stack.app}/pages`);
+    await see(card("Mine alone"));
+    const menuOf = async (title) => {
+      await page.getByRole("button", { name: `Actions for ${title}` }).click();
+      await see(page.getByRole("menuitem", { name: "Comments" }));
+    };
+    const dialog = page.getByRole("alertdialog");
+
+    // Personal -> a space: the dialog names what a move does, lists Contributor and Admin spaces (never the Viewer one, never Personal), and the page is in the space after.
+    await menuOf("Mine alone");
+    await page.getByRole("menuitem", { name: "Move to a space…" }).click();
+    await see(dialog.getByText(/keeps its link and the people it is shared with/));
+    expect(await dialog.textContent()).toContain("invite links not yet accepted stop working");
+    await see(dialog.getByRole("button", { name: /Studio <b>one<\/b>/ }));
+    await see(dialog.getByRole("button", { name: /Contrib room/ }));
+    await count(dialog.getByRole("button", { name: /Viewer room/ }), 0);
+    await count(dialog.getByRole("button", { name: /Personal/ }), 0);
+    await dialog.getByRole("button", { name: /Studio <b>one<\/b>/ }).click();
+    await count(dialog, 0);
+    await see(page.getByRole("status").filter({ hasText: "Moved “Mine alone” to Studio <b>one</b>." }));
+    await count(card("Mine alone"), 0);
+    expect(await stack.query("SELECT COUNT(*) AS n FROM artifacts WHERE title = 'Mine alone' AND owner = ?", who.accountId)).toEqual([{ n: 0 }]);
+    await page.getByRole("link", { name: "Open Studio <b>one</b>" }).click();
+    await page.waitForURL(/\/pages\?space=[0-9a-f-]{36}$/);
+    await see(card("Mine alone"));
+
+    // In the space as its Admin: the move offers Personal and the other spaces the person may put pages in, not this space and not the Viewer one. A pin there names the space (S-4).
+    const mark = seen.length;
+    await card("Mine alone").getByRole("button", { name: "Pin Mine alone" }).click();
+    await see(page.getByText("Pinned “Mine alone”."));
+    expect(seen.slice(mark).filter((r) => r.path === "/_api/pages/pin").map((r) => r.space)).toEqual([new URL(page.url()).searchParams.get("space")]);
+    // S-2: the page view's "Pages" goes back to this space, not to Personal.
+    await card("Mine alone").getByRole("link", { name: "Mine alone" }).click();
+    await page.waitForURL(/\/pages\/[0-9a-f-]{36}$/);
+    await page.locator("[data-toolbar]").getByRole("link", { name: "Pages" }).click();
+    await page.waitForURL(/\/pages\?space=[0-9a-f-]{36}$/);
+    await see(card("Mine alone"));
+    // Back as Admin from the bulk bar.
+    await card("Mine alone").getByLabel("Select the page Mine alone").check();
+    await page.getByRole("region", { name: "Selected items" }).getByRole("button", { name: "Move to a space…" }).click();
+    await see(dialog.getByRole("button", { name: /Personal/ }));
+    await see(dialog.getByRole("button", { name: /Contrib room/ }));
+    await count(dialog.getByRole("button", { name: /Studio <b>one<\/b>/ }), 0);
+    await count(dialog.getByRole("button", { name: /Viewer room/ }), 0);
+    await dialog.getByRole("button", { name: /Personal/ }).click();
+    await count(dialog, 0);
+    await see(page.getByRole("status").filter({ hasText: "Moved “Mine alone” to Personal." }));
+    await count(card("Mine alone"), 0);
+    await page.getByRole("link", { name: "Open Personal" }).click();
+    await page.waitForURL(`${stack.app}/pages`);
+    await see(card("Mine alone"));
+    expect(await stack.query("SELECT COUNT(*) AS n FROM artifacts WHERE title = 'Mine alone' AND owner = ?", who.accountId)).toEqual([{ n: 1 }]);
+
+    // A Contributor's space takes a page in, but offers no move out (the server would refuse it): no menu item, and the bulk bar has none either.
+    await menuOf("Second page");
+    await page.getByRole("menuitem", { name: "Move to a space…" }).click();
+    await dialog.getByRole("button", { name: /Contrib room/ }).click();
+    await count(dialog, 0);
+    await page.getByRole("link", { name: "Open Contrib room" }).click();
+    await page.waitForURL(/\/pages\?space=c0000000/);
+    await see(card("Second page"));
+    await menuOf("Second page");
+    await count(page.getByRole("menuitem", { name: "Move to a space…" }), 0);
+    await page.keyboard.press("Escape");
+    await card("Second page").getByLabel("Select the page Second page").check();
+    await see(page.getByRole("region", { name: "Selected items" }));
+    await count(page.getByRole("region", { name: "Selected items" }).getByRole("button", { name: "Move to a space…" }), 0);
+    await noViolations("move");
   });
 });

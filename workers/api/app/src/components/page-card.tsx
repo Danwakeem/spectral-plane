@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useDraggable } from "@dnd-kit/core";
-import { ArchiveIcon, ArchiveRestoreIcon, FolderIcon, LinkIcon, GlobeIcon, ImageOffIcon, LockIcon, MessageSquareIcon, MoreHorizontalIcon, PencilIcon, PencilOffIcon, PinIcon, PinOffIcon, UsersIcon } from "lucide-react";
+import { ArchiveIcon, ArchiveRestoreIcon, ArrowRightLeftIcon, FolderIcon, LinkIcon, GlobeIcon, ImageOffIcon, LockIcon, MessageSquareIcon, MoreHorizontalIcon, PencilIcon, PencilOffIcon, PinIcon, PinOffIcon, UsersIcon } from "lucide-react";
 import { Link } from "react-router";
 import { DragHandle, Tick } from "@/components/drag-handle";
 import { Badge } from "@/components/ui/badge";
@@ -42,6 +42,7 @@ export function PageCard({
   where,
   onSelect,
   onMove,
+  onMoveSpace,
   onArchive,
   onRestore,
   onSwitch,
@@ -59,6 +60,8 @@ export function PageCard({
   where: { label: string; to: string } | null;
   onSelect: (page: PageData, checked: boolean) => void;
   onMove: (page: PageData) => void;
+  /** Opens "Move to a space…" (offered only where `can.moveSpace` says it can succeed). */
+  onMoveSpace: (page: PageData) => void;
   onArchive: (page: PageData) => void;
   onRestore: (page: PageData) => void;
   /** Asks to make the page public, or private. */
@@ -155,6 +158,7 @@ export function PageCard({
           busy={busy}
           can={can}
           onMove={onMove}
+          onMoveSpace={onMoveSpace}
           onPin={onPin}
           onSwitch={onSwitch}
           onVisitors={onVisitors}
@@ -229,7 +233,7 @@ function VisitorsButton({ page, onVisitors }: { page: PageData; onVisitors: (pag
   );
 }
 
-function ActionsMenu({ page, action, busy, can, onMove, onSwitch, onVisitors, onShare, onPin, onCopyLink }: { page: PageData; action: Action | null; busy: boolean; can: Can; onMove: (page: PageData) => void; onSwitch: (page: PageData) => void; onVisitors: (page: PageData) => void; onShare: (page: PageData) => void; onPin: (page: PageData, pinned: boolean) => void; onCopyLink: (page: PageData) => void }) {
+function ActionsMenu({ page, action, busy, can, onMove, onMoveSpace, onSwitch, onVisitors, onShare, onPin, onCopyLink }: { page: PageData; action: Action | null; busy: boolean; can: Can; onMove: (page: PageData) => void; onMoveSpace: (page: PageData) => void; onSwitch: (page: PageData) => void; onVisitors: (page: PageData) => void; onShare: (page: PageData) => void; onPin: (page: PageData, pinned: boolean) => void; onCopyLink: (page: PageData) => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -252,6 +256,12 @@ function ActionsMenu({ page, action, busy, can, onMove, onSwitch, onVisitors, on
           <DropdownMenuItem onSelect={() => onMove(page)}>
             <FolderIcon />
             Move to…
+          </DropdownMenuItem>
+        )}
+        {can.moveSpace && page.state === "published" && (
+          <DropdownMenuItem onSelect={() => onMoveSpace(page)}>
+            <ArrowRightLeftIcon />
+            Move to a space…
           </DropdownMenuItem>
         )}
         {can.visibility && page.state === "published" && (

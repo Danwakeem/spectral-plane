@@ -217,8 +217,8 @@ export async function getSharedPages(query: string | null): Promise<SharedPageDa
 }
 
 /** One page of the person's, or null: it is not theirs, or there is none (the two are the same answer). */
-export async function getPage(artifactId: string): Promise<PageData | null> {
-  const response = await fetch(`/_api/pages/${artifactId}`, { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+export async function getPage(artifactId: string, space: string | null = null): Promise<PageData | null> {
+  const response = await fetch(`/_api/pages/${artifactId}${space === null ? "" : `?${new URLSearchParams({ space })}`}`, { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
   if (response.status === 401) return await signedOut();
   if (response.status === 404) return null;
   if (!response.ok) throw new Response("The page could not be loaded.", { status: response.status });
@@ -296,6 +296,23 @@ export async function makeSpace(csrf: string, name: string): Promise<{ ok: true;
   if (!done.ok) return { ok: false, message: done.message };
   const space = done.body.space as Partial<SpaceData> | undefined;
   return typeof space?.id === "string" && typeof space.name === "string" ? { ok: true, space: space as SpaceData } : { ok: false, message: null };
+}
+
+/** What one page's move came to, as the server answered for it: `message` is the server's own words for a refusal. */
+export type MovedPage = { ok: true } | { ok: false; code: string; message: string | null };
+export type MoveAnswer = { ok: true; results: Map<string, MovedPage> } | { ok: false; code: string; message: string | null };
+
+/** Moves up to 50 pages into the shared space `target`, or into the personal space (`target` null). The target is named `target` here, not `space`: it is where the pages go, not where they are. */
+export async function movePagesToSpace(csrf: string, artifactIds: string[], target: string | null): Promise<MoveAnswer> {
+  const done = await post("/_api/pages/move-space", { csrf, artifactIds, ...(target === null ? {} : { target }) });
+  if (!done.ok) return done;
+  const results = new Map<string, MovedPage>();
+  const listed = Array.isArray(done.body.results) ? (done.body.results as { artifactId?: unknown; ok?: unknown; code?: unknown; message?: unknown }[]) : [];
+  for (const r of listed) {
+    if (typeof r.artifactId !== "string") continue;
+    results.set(r.artifactId, r.ok === true ? { ok: true } : { ok: false, code: typeof r.code === "string" ? r.code : "failed", message: typeof r.message === "string" ? r.message : null });
+  }
+  return { ok: true, results };
 }
 
 /**

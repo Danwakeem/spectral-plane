@@ -29,6 +29,7 @@ import { copyLink } from "@/lib/copy-link";
 import { Planet, Star } from "@/components/planet";
 import { SharingDialog } from "@/components/sharing";
 import { SpacePicker } from "@/components/space-picker";
+import { SpaceMoveDialog, type NotMoved } from "@/components/space-move-dialog";
 import { sharingChange } from "@/lib/sharing-change";
 import { VisibilityDialog, VisitorsDialog } from "@/components/visibility";
 import {
@@ -58,6 +59,7 @@ import {
   getSpaces,
   makeFolder,
   moveItems,
+  movePagesToSpace,
   renameFolder,
   restorePage,
   setPinned,
@@ -74,7 +76,7 @@ import {
 } from "@/lib/api";
 import { idsOf, isWithin, itemKey, MOVE_MAX, pathLabel, pathTo } from "@/lib/folders";
 import { folderKeyboardCoordinates } from "@/lib/keyboard-targets";
-import { canIn, pagesAddress } from "@/lib/spaces";
+import { canIn, moveTargets, pagesAddress } from "@/lib/spaces";
 import { cn } from "@/lib/utils";
 
 interface Listed {
@@ -108,16 +110,26 @@ interface Listed {
 export async function loader({ request }: LoaderFunctionArgs): Promise<Listed> {
   const search = new URL(request.url).searchParams;
   const q = search.get("q");
-  const spaces = await getSpaces();
-  // The personal space is no `space` at all; a name that is not among the person's spaces is asked for nothing (the server would only answer 404).
+  // Shared with me belongs to the person, not to a space: it is read only for the personal space.
+  const ask = (id: string | null) => Promise.all([getPages(q, id), getFolders(id), id === null ? getLanding(search) : null, id === null ? getSharedPages(q) : []]);
+  // The personal space is no `space` at all: its requests do not wait for the list of spaces, and a failure of that list leaves the personal screen working with the picker showing Personal only.
+  // A name that is not among the person's spaces is asked for nothing (the server would only answer 404).
   const named = search.get("space");
-  const space = named === null ? null : (spaces.find((s) => s.id === named) ?? null);
-  if (named !== null && space === null) {
-    return { q, pages: [], folders: [], place: null, placeMissing: false, refused: false, landing: null, shared: [], onShared: false, sharing: null, spaces, space: null, spaceMissing: true };
+  let spaces: SpaceData[];
+  let space: SpaceData | null = null;
+  let everything: Awaited<ReturnType<typeof ask>>;
+  if (named === null) {
+    [spaces, everything] = await Promise.all([getSpaces().catch((): SpaceData[] => []), ask(null)]);
+  } else {
+    spaces = await getSpaces();
+    space = spaces.find((s) => s.id === named) ?? null;
+    if (space === null) {
+      return { q, pages: [], folders: [], place: null, placeMissing: false, refused: false, landing: null, shared: [], onShared: false, sharing: null, spaces, space: null, spaceMissing: true };
+    }
+    everything = await ask(space.id);
   }
   const id = space?.id ?? null;
-  // Shared with me belongs to the person, not to a space: it is read only for the personal space.
-  const [listed, folders, landing, shared] = await Promise.all([getPages(q, id), getFolders(id), id === null ? getLanding(search) : null, id === null ? getSharedPages(q) : []]);
+  const [listed, folders, landing, shared] = everything;
   // Where the person is is in the address, so reload, Back and a pasted address work. A folder that is not theirs is no folder.
   const asked = search.get("folder");
   const place = asked !== null && folders.some((f) => f.id === asked) ? asked : null;
@@ -252,7 +264,8 @@ type Dialog =
   | { kind: "new" }
   | { kind: "rename"; folder: FolderData }
   | { kind: "delete"; folder: FolderData }
-  | { kind: "move"; keys: string[]; label: string; from: string | null };
+  | { kind: "move"; keys: string[]; label: string; from: string | null }
+  | { kind: "space"; pages: PageData[] };
 
 /** One step of the path above the folders: a link that also takes a drop, so a card can go up without a dialog. */
 function Crumb({ id, space, name, blocked, first, current = false }: { id: string | null; space: string | null; name: string; blocked: boolean; first: boolean; current?: boolean }) {
@@ -327,7 +340,8 @@ interface Choice {
 function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap<string, Choice>; setChosen: Dispatch<SetStateAction<ReadonlyMap<string, Choice>>> }) {
   const { folders, place, placeMissing, q, refused, landing, shared, onShared, sharing, spaces, space } = data;
   const spaceId = space?.id ?? null;
-  const can = canIn(space);
+  const can = canIn(space, spaces);
+  const moveTo = moveTargets(spaces, spaceId);
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const session = useRouteLoaderData("root") as SessionData;
@@ -339,7 +353,7 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [dragging, setDragging] = useState<string[] | null>(null);
-  const [own, setOwn] = useState<{ ok: boolean; text: string } | null>(null);
+  const [own, setOwn] = useState<{ ok: boolean; text: string; to?: { address: string; label: string } } | null>(null);
   // Published and Archived are this screen's own state, as they always were; the Shared with me tab is in the address (`?tab=shared`), so that a reload stays on it.
   const [local, setLocal] = useState("published");
   const tab = onShared ? "shared" : local;
@@ -373,8 +387,8 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
     setShowing("fetcher");
     void fetcher.submit({ csrf: session.csrf, ...fields, ...(spaceId === null ? {} : { space: spaceId }) }, { method: "post" });
   };
-  const say = (ok: boolean, text: string) => {
-    setOwn({ ok, text });
+  const say = (ok: boolean, text: string, to?: { address: string; label: string }) => {
+    setOwn({ ok, text, ...(to === undefined ? {} : { to })});
     setShowing("own");
   };
 
@@ -437,6 +451,7 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
   const toPin = inTab.filter((p) => p.pinnedAt === null);
   const toUnpin = inTab.filter((p) => p.pinnedAt !== null);
   const toRestore = inTab.filter((p) => p.state === "archived" && p.putBackId !== null);
+  const toMoveSpace = tab === "published" ? inTab.filter((p) => p.state === "published") : [];
 
   /** The selection goes in requests of at most BULK_MAX pages, one after the other (a selection of 50 or fewer is one request); the server does each page by the one-page action's own rules and answers for each, and the answers are read as one. */
   async function runBulk(kind: BulkAction, list: PageData[]) {
@@ -466,6 +481,32 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
       const reasons = [...new Set(failed.values())].join("; ");
       say(false, `${done.size} of ${list.length} pages ${past}. ${failed.size === 1 ? "1 page was" : `${failed.size} pages were`} not changed because ${reasons}. ${failed.size === 1 ? "It stays" : "They stay"} ticked.`);
     }
+  }
+
+  /**
+   * The pages go in requests of at most BULK_MAX, one after the other; the server judges each page and answers for each. What it refused comes back in its own words, page by page;
+   * what moved leaves the list (the router reads it again) and the notice names where it went, with a link to it.
+   */
+  async function moveToSpace(list: PageData[], to: string | null): Promise<NotMoved[]> {
+    const left: NotMoved[] = [];
+    const done = new Set<string>();
+    for (let from = 0; from < list.length; from += BULK_MAX) {
+      const part = list.slice(from, from + BULK_MAX);
+      const answer = await movePagesToSpace(session.csrf, part.map((p) => p.id), to);
+      for (const p of part) {
+        const result = answer.ok ? answer.results.get(p.id) : undefined;
+        if (result?.ok === true) done.add(p.id);
+        else left.push({ title: p.title, message: (answer.ok ? (result?.ok === false ? result.message : null) : answer.message) ?? MOVE_REFUSED });
+      }
+    }
+    if (done.size > 0) {
+      const name = to === null ? "Personal" : (spaces.find((s) => s.id === to)?.name ?? "the space");
+      const what = done.size === 1 ? `“${list.find((p) => done.has(p.id))?.title ?? ""}”` : `${done.size} pages`;
+      setSelected((now) => new Set([...now].filter((key) => !(key.startsWith("page:") && done.has(key.slice(5))))));
+      say(true, `Moved ${what} to ${name}.`, { address: pagesAddress(to), label: `Open ${name}` });
+      await revalidator.revalidate();
+    }
+    return left;
   }
 
   async function move(keys: string[], to: string | null): Promise<Change> {
@@ -522,6 +563,7 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
             onSelect={(p, checked) => tick(itemKey("page", p.id), checked)}
             onShare={openSharing}
             onMove={(p) => setDialog({ kind: "move", keys: [itemKey("page", p.id)], label: `“${p.title}”`, from: p.folderId })}
+            onMoveSpace={(p) => setDialog({ kind: "space", pages: [p] })}
             onArchive={setConfirming}
             onSwitch={setSwitching}
             onVisitors={(p) => (p.visitorsCanChange ? send({ intent: "visitors", artifactId: p.id, allow: "no" }) : setAllowing(p))}
@@ -533,7 +575,7 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
       </div>
     );
 
-  const shownWords = showing === "own" ? own : fetcher.data ? { ok: fetcher.data.ok, text: fetcher.data.message } : null;
+  const shownWords: { ok: boolean; text: string; to?: { address: string; label: string } } | null = showing === "own" ? own : fetcher.data ? { ok: fetcher.data.ok, text: fetcher.data.message } : null;
 
   return (
     <DndContext
@@ -635,6 +677,7 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
         {shownWords && (
           <p role={shownWords.ok ? "status" : "alert"} className={`mb-4 rounded-md border px-4 py-2.5 text-sm [overflow-wrap:anywhere] ${shownWords.ok ? "bg-muted/50" : "border-destructive text-destructive"}`}>
             {shownWords.text}
+            {shownWords.to !== undefined && <> <Link to={shownWords.to.address} className="underline underline-offset-2">{shownWords.to.label}</Link></>}
           </p>
         )}
 
@@ -687,8 +730,9 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
               tab: tab === "archived" ? "archived" : "published",
               working,
               can,
-              counts: { toPublic: toPublic.length, toPrivate: toPrivate.length, inTab: inTab.length, toPin: toPin.length, toUnpin: toUnpin.length, toRestore: toRestore.length },
+              counts: { toPublic: toPublic.length, toPrivate: toPrivate.length, inTab: inTab.length, toPin: toPin.length, toUnpin: toUnpin.length, toRestore: toRestore.length, toMoveSpace: toMoveSpace.length },
               onMove: () => setDialog({ kind: "move", keys: ticked, label: ticked.length === 1 ? labelOf(ticked) : `${ticked.length} items`, from: place }),
+              onMoveSpace: () => setDialog({ kind: "space", pages: toMoveSpace }),
               onPublic: () => setBulk({ kind: "public", pages: toPublic }),
               onPrivate: () => void runBulk("private", toPrivate),
               onArchive: () => setBulk({ kind: "archive", pages: inTab }),
@@ -778,6 +822,7 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
             onClose={() => setDialog(null)}
           />
         )}
+        {dialog?.kind === "space" && <SpaceMoveDialog pages={dialog.pages} targets={moveTo} run={(to) => moveToSpace(dialog.pages, to)} onClose={() => setDialog(null)} />}
         {dialog?.kind === "move" && (
           <MoveDialog label={dialog.label} folders={folders} folderIds={idsOf(dialog.keys, "folder")} from={dialog.from} run={(to) => move(dialog.keys, to)} onClose={() => setDialog(null)} />
         )}
