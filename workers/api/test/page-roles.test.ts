@@ -558,6 +558,59 @@ describe("the account join carries grants to the survivor", () => {
   });
 });
 
+describe("the account join carries spaces to the survivor (T-0210)", () => {
+  it("moves memberships and the spaces the absorbed account made, keeps the higher role where both belonged, and gives no role the two did not hold", async () => {
+    await env.DB.batch(["space_members", "spaces"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
+    const other = await person("Dana");
+    const survivor = await person("Eli");
+    const ctx = { principal: null, store: store(), now: new Date() };
+    const signed = await signIn({ provider: "google", subject: "g-8888", name: "empty" }, ctx);
+    if (!signed.ok) throw new Error("sign-in");
+    const absorbedId = (await readSession({ token: signed.value.token }, ctx).then((r) => (r.ok ? r.value.accountId : "")))!;
+    expect(absorbedId).not.toBe("");
+    const at = new Date().toISOString();
+    const space = async (id: string, createdBy: string, ...members: Array<[string, string]>) => {
+      await env.DB.prepare("INSERT INTO spaces (id, name, created_by, created_at) VALUES (?, ?, ?, ?)").bind(id, id, createdBy, at).run();
+      for (const [account, role] of members) await env.DB.prepare("INSERT INTO space_members (space_id, account_id, role, added_at) VALUES (?, ?, ?, ?)").bind(id, account, role, at).run();
+    };
+    // The absorbed account made `made` (it is its only admin), and belongs to the others with the roles shown; the survivor already belongs to some of them.
+    await space("made", absorbedId, [absorbedId, "admin"], [survivor.accountId, "viewer"]);
+    await space("both-lower", other.accountId, [other.accountId, "admin"], [absorbedId, "contributor"], [survivor.accountId, "admin"]);
+    await space("only-absorbed", other.accountId, [other.accountId, "admin"], [absorbedId, "viewer"]);
+    await space("both-higher-survivor", other.accountId, [other.accountId, "admin"], [absorbedId, "viewer"], [survivor.accountId, "contributor"]);
+    await space("unknown-role", other.accountId, [other.accountId, "admin"], [absorbedId, "mystery"], [survivor.accountId, "viewer"]);
+    await space("elsewhere", other.accountId, [other.accountId, "admin"]);
+    const done = await store().addIdentity({
+      accountId: survivor.accountId,
+      provider: "google",
+      subject: "g-8888",
+      name: "empty",
+      emailHash: null,
+      emailHosted: false,
+      houseIdentity: null,
+      absorb: { survivor: survivor.accountId, absorbed: absorbedId },
+      session: null,
+      at: new Date().toISOString(),
+      sessionFingerprint: await sha256Hex(survivor.token),
+    });
+    expect(done).toBe("absorbed");
+    const roles = Object.fromEntries((await env.DB.prepare("SELECT space_id, role FROM space_members WHERE account_id = ?").bind(survivor.accountId).all<{ space_id: string; role: string }>()).results.map((r) => [r.space_id, r.role]));
+    expect(roles).toEqual({ made: "admin", "both-lower": "admin", "only-absorbed": "viewer", "both-higher-survivor": "contributor", "unknown-role": "viewer" });
+    // Nothing names the absorbed account any more, and no one holds a space twice.
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM space_members WHERE account_id = ?").bind(absorbedId).first<{ n: number }>())!.n).toBe(0);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM spaces WHERE created_by = ?").bind(absorbedId).first<{ n: number }>())!.n).toBe(0);
+    expect((await env.DB.prepare("SELECT created_by FROM spaces WHERE id = 'made'").first<{ created_by: string }>())!.created_by).toBe(survivor.accountId);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM (SELECT 1 FROM space_members GROUP BY space_id, account_id HAVING COUNT(*) > 1)").first<{ n: number }>())!.n).toBe(0);
+    // Other people's rows are as they were, and the survivor gains nothing in a space neither belonged to.
+    expect((await env.DB.prepare("SELECT role FROM space_members WHERE space_id = 'elsewhere' AND account_id = ?").bind(survivor.accountId).first())).toBeNull();
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM space_members WHERE account_id = ?").bind(other.accountId).first<{ n: number }>())!.n).toBe(5);
+    // The survivor's own app lists them, with the roles above.
+    const listed = (await (await read(survivor, "/_api/spaces")).json<{ spaces: Array<{ id: string; role: string }> }>()).spaces;
+    expect(Object.fromEntries(listed.map((x) => [x.id, x.role]))).toEqual(roles);
+    await env.DB.batch(["space_members", "spaces"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
+  });
+});
+
 /** A GET from a session, as the app's own screens send it. */
 function read(who: Person, path: string) {
   return worker.fetch(new Request(`${APP}${path}`, { headers: { Cookie: `__Host-session=${who.token}` } }) as never, env);
