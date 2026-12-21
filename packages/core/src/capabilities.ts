@@ -3742,6 +3742,7 @@ export type MovePageAnswer = { artifactId: string | null; ok: true; moved: boole
  * not exist, and a target the caller cannot use is the one unknown-space answer before anything is done (an account's id is no space). A page that is archived, taken down or not shown is not
  * moved (the manager is told; everyone else gets the unknown answer). The write re-checks every role and the target's limits (`ArtifactStore.movePage`). A moved page keeps its link,
  * versions, comments, pictures, data and grants; it lands unfiled, becomes private if the target forbids public pages, and its unaccepted invite links end.
+ * A session inside the hold of a join by address (`Session.held`, FDN-096) moves no page: the call answers `held` as a whole, only where a page would have been moved, and nothing is written.
  */
 export async function moveMyPagesToSpace(input: unknown, ctx: PersonContext): Promise<Result<{ results: MovePageAnswer[] }>> {
   const person = await personOf(input, ctx, true);
@@ -3786,6 +3787,9 @@ export async function moveMyPagesToSpace(input: unknown, ctx: PersonContext): Pr
         results.push(refused(artifactId, "conflict", "this page is archived or taken down, so it was not moved. Put it back first"));
         continue;
       }
+      // A session inside the hold moves no page between spaces (FDN-096, T-0227): the one answer for the whole call, given only where the move would have been made (after every check that tells a
+      // caller nothing new), so nothing was written before it and nothing is written after.
+      if (person.value.session.held) return fail("held", "this session may not move pages between spaces yet");
       const done = await ctx.store.movePage({ artifactId, from: state.owner, to, caller: account, at: ctx.now.toISOString(), defaults: { bytes: ACCOUNT_LIMITS.storageBytes, pages: ACCOUNT_LIMITS.pages } });
       results.push(
         done === "moved" ? { artifactId, ok: true, moved: true }

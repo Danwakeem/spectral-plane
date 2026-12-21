@@ -352,7 +352,7 @@ export type MoveAnswer = { ok: true; results: Map<string, MovedPage> } | { ok: f
 /** Moves up to 50 pages into the shared space `target`, or into the personal space (`target` null). The target is named `target` here, not `space`: it is where the pages go, not where they are. */
 export async function movePagesToSpace(csrf: string, artifactIds: string[], target: string | null): Promise<MoveAnswer> {
   const done = await post("/_api/pages/move-space", { csrf, artifactIds, ...(target === null ? {} : { target }) });
-  if (!done.ok) return done;
+  if (!done.ok) return done.code === "held" ? { ...done, message: heldWords("Nothing was moved", "move pages between spaces") } : done;
   const results = new Map<string, MovedPage>();
   const listed = Array.isArray(done.body.results) ? (done.body.results as { artifactId?: unknown; ok?: unknown; code?: unknown; message?: unknown }[]) : [];
   for (const r of listed) {
