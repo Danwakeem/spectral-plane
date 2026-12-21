@@ -423,3 +423,74 @@ describe("the route", () => {
     expect(await ownerOf(id)).toBe(a.accountId);
   });
 });
+
+// ===== a session inside the hold of a join by address moves no page between spaces (T-0227, FDN-096) ===================================================================
+/** Puts the account inside the hold of a join by address; its session's one way is newer than the join (`held`), or older than it. */
+async function hold(who: Person, held: boolean) {
+  await env.DB.prepare("UPDATE accounts SET email_joined_at = ? WHERE id = ?").bind(new Date(Date.now() - 60_000).toISOString(), who.accountId).run();
+  await env.DB.prepare("UPDATE identities SET created_at = ? WHERE account_id = ?").bind(held ? new Date().toISOString() : new Date(Date.now() - 86_400_000).toISOString(), who.accountId).run();
+}
+const HELD = { error: { code: "held" } };
+
+describe("a held session moves no page between spaces", () => {
+  it("refuses a move into a shared space, out of one to Personal and between two, moves nothing (also in a bulk call), and the older way succeeds", async () => {
+    const ada = await person("Ada");
+    const team = await makeSpaceVia(ada, "Team");
+    const other = await makeSpaceVia(ada, "Other");
+    const mineA = await page(ada);
+    const mineB = await page(ada);
+    const inTeam = await page(ada, team);
+    const cases = [
+      { name: "Personal to shared", ids: [mineA], target: team, from: ada.accountId, back: undefined as string | undefined },
+      { name: "bulk Personal to shared", ids: [mineA, mineB], target: team, from: ada.accountId, back: undefined },
+      { name: "shared to Personal", ids: [inTeam], target: undefined, from: team, back: team },
+      { name: "shared to shared", ids: [inTeam], target: other, from: team, back: team },
+    ];
+    for (const c of cases) {
+      await hold(ada, true);
+      const r = await move(ada, c.ids, c.target);
+      expect(r.status, c.name).toBe(403);
+      expect(r.body, c.name).toEqual(HELD);
+      for (const id of c.ids) expect(await ownerOf(id), c.name).toBe(c.from);
+      await hold(ada, false);
+      const ok = await move(ada, c.ids, c.target);
+      expect(ok.status, c.name).toBe(200);
+      expect(ok.body.results.every((x: any) => x.ok && x.moved), c.name).toBe(true);
+      const to = c.target ?? ada.accountId;
+      for (const id of c.ids) {
+        expect(await ownerOf(id), c.name).toBe(to);
+        await env.DB.prepare("UPDATE artifacts SET owner = ? WHERE id = ?").bind(c.from, id).run();
+      }
+    }
+  });
+
+  it("answers a held caller who would be refused anyway with the bytes an unheld one gets", async () => {
+    const { cy, vi, sam, spaceId, id } = await world();
+    const mineSam = await page(sam);
+    const ghost = ghostId();
+    const strangerSpace = newId();
+    const tries = [
+      { who: vi, ids: [id], target: undefined as string | undefined, name: "a Viewer" },
+      { who: cy, ids: [id], target: undefined, name: "a Contributor out of the space" },
+      { who: sam, ids: [id], target: undefined, name: "a grantee" },
+      { who: sam, ids: [mineSam], target: spaceId, name: "a non-member into the space" },
+      { who: sam, ids: [mineSam], target: strangerSpace, name: "a non-member into an unknown space" },
+      { who: cy, ids: [ghost], target: spaceId, name: "an unknown page" },
+    ];
+    for (const t of tries) {
+      await hold(t.who, false);
+      const plain = await move(t.who, t.ids, t.target);
+      await hold(t.who, true);
+      const held = await move(t.who, t.ids, t.target);
+      expect([held.status, held.text], t.name).toEqual([plain.status, plain.text]);
+      await hold(t.who, false);
+    }
+    // The non-member's answer is the unknown space's, held or not.
+    await hold(sam, true);
+    const a = await move(sam, [mineSam], spaceId);
+    const b = await move(sam, [mineSam], strangerSpace);
+    expect([a.status, a.text]).toEqual([b.status, b.text]);
+    expect(await ownerOf(mineSam)).toBe(sam.accountId);
+    expect(await ownerOf(id)).toBe(spaceId);
+  });
+});

@@ -573,7 +573,7 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
     // Moving pages between spaces (T-0211): the person's own session and form token, never a key. `target` is a shared space's id; left out it is the person's own space. Answered per page.
     case "POST /_api/pages/move-space": {
       const done = await moveMyPagesToSpace({ token, csrf, artifactIds: body.artifactIds, target: body.target }, context);
-      return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
+      return done.ok ? jsonAnswer(done.value) : spaceError(done.error);
     }
     // Folders (T-0118): the app's own. Each answer's words are the core's, fixed, and never carry the request's text.
     case "GET /_api/folders": {
