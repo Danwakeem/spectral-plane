@@ -87,6 +87,12 @@ export interface PreviewData {
   version: number;
   html: string;
 }
+/** A shared space the person belongs to, with their own role in it (`GET /_api/spaces`). The name is the person's or a member's own text: draw it as text. No other member is ever named. */
+export interface SpaceData {
+  id: string;
+  name: string;
+  role: "viewer" | "contributor" | "admin";
+}
 interface PagesAnswer {
   pages: PageData[];
   next: string | null;
@@ -138,6 +144,9 @@ export interface LandingData {
   offer: { provider: string; label: string } | null;
 }
 
+/** The personal space is the one with no `space` at all: it is never sent empty or null (the server reads that as naming a space and answers 404). */
+const inSpace = (space: string | null | undefined): { space?: string } => (space === null || space === undefined ? {} : { space });
+
 const signedOut = (): Promise<never> => {
   window.location.assign("/");
   return new Promise<never>(() => {});
@@ -157,7 +166,7 @@ export const getSession = () => get<SessionData>("/_api/session");
  * Every page of the person, following the cursor (50 a page), so that the tabs count right. With a search text, only the pages whose
  * title holds every word of it: the server decides (T-0106's rules); a text it refuses comes back as `refused`.
  */
-export async function getPages(query: string | null): Promise<{ pages: PageData[]; refused: boolean }> {
+export async function getPages(query: string | null, space: string | null = null): Promise<{ pages: PageData[]; refused: boolean }> {
   const all: PageData[] = [];
   let before: string | null = null;
   const searching = query !== null && query !== "";
@@ -166,6 +175,7 @@ export async function getPages(query: string | null): Promise<{ pages: PageData[
     const params = new URLSearchParams();
     if (searching) params.set("query", query);
     if (before !== null) params.set("before", before);
+    if (space !== null) params.set("space", space);
     const response = await fetch(`/_api/pages${params.size === 0 ? "" : `?${params}`}`, { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
     if (response.status === 400 && searching) return { pages: [], refused: true };
     const answer: PagesAnswer = await answerOf<PagesAnswer>(response);
@@ -222,7 +232,9 @@ export async function getAccess(artifactId: string): Promise<AccessData | null> 
   return response.ok ? ((await response.json()) as AccessData) : null;
 }
 export const getTemplates = async () => (await get<{ templates: TemplateData[] }>("/_api/templates")).templates;
-export const getFolders = async () => (await get<{ folders: FolderData[] }>("/_api/folders")).folders;
+export const getFolders = async (space: string | null = null) => (await get<{ folders: FolderData[] }>(space === null ? "/_api/folders" : `/_api/folders?${new URLSearchParams({ space })}`)).folders;
+/** The shared spaces the person belongs to, by name, each with their own role. The personal space is implicit and is not listed. */
+export const getSpaces = async () => (await get<{ spaces: SpaceData[] }>("/_api/spaces")).spaces;
 export const getComments = (artifactId: string) => get<CommentsData>(`/_api/pages/${artifactId}/comments`);
 /** The page's html, or null: it is not live (archived, removed) and there is nothing to draw. */
 export async function getPreview(artifactId: string): Promise<PreviewData | null> {
@@ -275,8 +287,16 @@ async function post(path: string, body: Record<string, unknown>): Promise<Change
   return { ok: false, code: typeof code === "string" ? code : "failed", message: typeof message === "string" ? message : null };
 }
 
-export const archivePage = (csrf: string, artifactId: string) => post("/_api/pages/take-down", { csrf, artifactId });
-export const restorePage = (csrf: string, artifactId: string, takedownId: number) => post("/_api/pages/put-back", { csrf, artifactId, takedownId });
+export const archivePage = (csrf: string, artifactId: string, space: string | null = null) => post("/_api/pages/take-down", { csrf, artifactId, ...inSpace(space) });
+export const restorePage = (csrf: string, artifactId: string, takedownId: number, space: string | null = null) => post("/_api/pages/put-back", { csrf, artifactId, takedownId, ...inSpace(space) });
+
+/** Makes a shared space with the person as its Admin. A refusal (the limit of spaces, a bad name) carries the server's own words. The answer's `space` is the new one. */
+export async function makeSpace(csrf: string, name: string): Promise<{ ok: true; space: SpaceData } | { ok: false; message: string | null }> {
+  const done = await post("/_api/spaces/make", { csrf, name });
+  if (!done.ok) return { ok: false, message: done.message };
+  const space = done.body.space as Partial<SpaceData> | undefined;
+  return typeof space?.id === "string" && typeof space.name === "string" ? { ok: true, space: space as SpaceData } : { ok: false, message: null };
+}
 
 /**
  * A new thread (on `version`, pinned to `anchor` or the whole page) or a reply (`threadId`). Only these fields go; the server stores the
@@ -317,23 +337,23 @@ export const removePerson = (csrf: string, artifactId: string, person: string) =
 
 /** Makes the page public (served at its link) or restricted (only in the app). Only the person's own session can: no key can. */
 /** Only the setting "visitors can change data", for a public page: no `visibility` is sent, so a page made private elsewhere stays private and the answer is `conflict` (T-0148). */
-export const setVisitorsCanChange = (csrf: string, artifactId: string, visitorsCanChange: boolean) =>
-  post("/_api/pages/visibility", { csrf, artifactId, visitorsCanChange });
+export const setVisitorsCanChange = (csrf: string, artifactId: string, visitorsCanChange: boolean, space: string | null = null) =>
+  post("/_api/pages/visibility", { csrf, artifactId, visitorsCanChange, ...inSpace(space) });
 /** `visitorsCanChange` is sent only for a public page, and only from the one-page "Make public" and "visitors" choices: left out, the page keeps what it has. */
-export const setVisibility = (csrf: string, artifactId: string, visibility: "public" | "restricted", visitorsCanChange?: boolean) =>
-  post("/_api/pages/visibility", { csrf, artifactId, visibility, ...(visitorsCanChange === undefined ? {} : { visitorsCanChange }) });
+export const setVisibility = (csrf: string, artifactId: string, visibility: "public" | "restricted", visitorsCanChange?: boolean, space: string | null = null) =>
+  post("/_api/pages/visibility", { csrf, artifactId, visibility, ...(visitorsCanChange === undefined ? {} : { visitorsCanChange }), ...inSpace(space) });
 /** Makes the person's own copy of a template. `visitorsCanChange` is sent only with a public copy. The answer names the new page. */
-export const copyTemplate = (csrf: string, templateId: string, visibility: "public" | "restricted", visitorsCanChange: boolean) =>
-  post("/_api/templates/copy", { csrf, templateId, visibility, ...(visibility === "public" ? { visitorsCanChange } : {}) });
+export const copyTemplate = (csrf: string, templateId: string, visibility: "public" | "restricted", visitorsCanChange: boolean, space: string | null = null) =>
+  post("/_api/templates/copy", { csrf, templateId, visibility, ...(visibility === "public" ? { visitorsCanChange } : {}), ...inSpace(space) });
 export const setNewPages = (csrf: string, newPages: "public" | "restricted") => post("/_api/account/new-pages", { csrf, newPages });
 
 /** Pins the page (or unpins it). The person's own session only; the app is the only place that does it. */
-export const setPinned = (csrf: string, artifactId: string, pinned: boolean) => post("/_api/pages/pin", { csrf, artifactId, pinned });
+export const setPinned = (csrf: string, artifactId: string, pinned: boolean, space: string | null = null) => post("/_api/pages/pin", { csrf, artifactId, pinned, ...inSpace(space) });
 
 /** One bulk action on several pages in one request (T-0196): what was done, and for each page that was not, the one-page action's own refusal code. */
 export type BulkAnswer = { ok: true; failed: Map<string, string> } | { ok: false; code: string; message: string | null };
-export async function bulkPages(csrf: string, action: "archive" | "restore" | "pin" | "unpin" | "public" | "private", pages: { id: string; putBackId: number | null }[]): Promise<BulkAnswer> {
-  const done = await post("/_api/pages/bulk", { csrf, action, items: pages.map((p) => ({ artifactId: p.id, ...(action === "restore" ? { takedownId: Number(p.putBackId) } : {}) })) });
+export async function bulkPages(csrf: string, action: "archive" | "restore" | "pin" | "unpin" | "public" | "private", pages: { id: string; putBackId: number | null }[], space: string | null = null): Promise<BulkAnswer> {
+  const done = await post("/_api/pages/bulk", { csrf, action, ...inSpace(space), items: pages.map((p) => ({ artifactId: p.id, ...(action === "restore" ? { takedownId: Number(p.putBackId) } : {}) })) });
   if (!done.ok) return done;
   const failed = new Map<string, string>();
   const results = Array.isArray(done.body.results) ? (done.body.results as { artifactId?: unknown; ok?: unknown; code?: unknown }[]) : [];
@@ -341,11 +361,11 @@ export async function bulkPages(csrf: string, action: "archive" | "restore" | "p
   return { ok: true, failed };
 }
 
-export const makeFolder = (csrf: string, name: string, parentId: string | null) => post("/_api/folders/make", { csrf, name, parentId });
-export const renameFolder = (csrf: string, folderId: string, name: string) => post("/_api/folders/rename", { csrf, folderId, name });
-export const deleteFolder = (csrf: string, folderId: string) => post("/_api/folders/delete", { csrf, folderId });
+export const makeFolder = (csrf: string, name: string, parentId: string | null, space: string | null = null) => post("/_api/folders/make", { csrf, name, parentId, ...inSpace(space) });
+export const renameFolder = (csrf: string, folderId: string, name: string, space: string | null = null) => post("/_api/folders/rename", { csrf, folderId, name, ...inSpace(space) });
+export const deleteFolder = (csrf: string, folderId: string, space: string | null = null) => post("/_api/folders/delete", { csrf, folderId, ...inSpace(space) });
 /** Pages and folders into a folder (`to` null: the top level), all or none. */
-export const moveItems = (csrf: string, to: string | null, pageIds: string[], folderIds: string[]) => post("/_api/folders/move", { csrf, to, pageIds, folderIds });
+export const moveItems = (csrf: string, to: string | null, pageIds: string[], folderIds: string[], space: string | null = null) => post("/_api/folders/move", { csrf, to, pageIds, folderIds, ...inSpace(space) });
 
 export const revokeKey = (csrf: string, keyId: string) => post("/_api/keys/revoke", { csrf, keyId });
 export const revokeAgent = (csrf: string, agentId: string) => post("/_api/agents/revoke", { csrf, agentId });

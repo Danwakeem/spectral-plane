@@ -1,7 +1,7 @@
 ---
 id: T-0212
 title: "Spaces S4: the app lets you pick a space on Pages and make a new one"
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

@@ -28,7 +28,7 @@ function Frame({ title, description, onClose, children }: { title: string; descr
 const Said = ({ words }: { words: string | null }) => (words === null ? null : <p role="alert" className="text-sm text-destructive">{words}</p>);
 
 /** Makes a folder (inside `parent`, null: at the top) or renames one: a name, asked once. `run` answers; on success the screen closes this. */
-export function NameDialog({ title, description, initial, action, run, onClose }: { title: string; description: React.ReactNode; initial: string; action: string; run: (name: string) => Promise<Change>; onClose: () => void }) {
+export function NameDialog({ title, description, initial, action, run, onClose, label = "Folder name" }: { title: string; description: React.ReactNode; initial: string; action: string; run: (name: string) => Promise<Change>; onClose: () => void; label?: string }) {
   const [name, setName] = useState(initial);
   const [said, setSaid] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -43,7 +43,7 @@ export function NameDialog({ title, description, initial, action, run, onClose }
   return (
     <Frame title={title} description={description} onClose={onClose}>
       <form onSubmit={submit} className="grid gap-3">
-        <label htmlFor="folder-name" className="sr-only">Folder name</label>
+        <label htmlFor="folder-name" className="sr-only">{label}</label>
         <Input id="folder-name" value={name} onChange={(event) => setName(event.target.value)} maxLength={120} autoComplete="off" autoFocus />
         <Said words={said} />
         <AlertDialogFooter>
