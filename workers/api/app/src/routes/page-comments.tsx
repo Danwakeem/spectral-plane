@@ -11,7 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { addComment, getAccess, getComments, getPage, getPreview, removePerson, restorePage, revokeInvite, setCommentResolved, setVisibility, type AccessData, type Change, type CommentData, type PageData, type SessionData, type ThreadData } from "@/lib/api";
+import { addComment, getAccess, getComments, getPage, getPreview, getSpaces, removePerson, restorePage, revokeInvite, setCommentResolved, setVisibility, type AccessData, type Change, type CommentData, type PageData, type SessionData, type SpaceData, type ThreadData } from "@/lib/api";
+import { pagesAddress } from "@/lib/spaces";
 import { copyLink } from "@/lib/copy-link";
 import { SharingDialog } from "@/components/sharing";
 import { sharingChange } from "@/lib/sharing-change";
@@ -26,6 +27,8 @@ interface Data {
   store: CommentStore;
   /** Who has access, read only while the address asks for the Sharing dialog (`?sharing=1`) and the person owns the page. */
   access: AccessData | null;
+  /** The shared space the page is in, or null for the person's own space: where "Pages" goes back to (T-0214). */
+  spaceId: string | null;
 }
 
 // One store for the page being viewed: the same one while the loader runs again (after Restore, Reload), a new one for another page.
@@ -36,14 +39,18 @@ export async function loader({ params, request }: LoaderFunctionArgs): Promise<D
   const artifactId = params.artifactId ?? "";
   const sharing = new URL(request.url).searchParams.get("sharing") === "1";
   // One page, read by its id (R-0020 §3.1), not the whole list. An id that is not the person's, and another person's, are the same: nothing at this address.
-  const [page, comments, preview] = await Promise.all([getPage(artifactId), getComments(artifactId), getPreview(artifactId)]);
+  const [page, comments, preview, spaces] = await Promise.all([getPage(artifactId), getComments(artifactId), getPreview(artifactId), getSpaces().catch((): SpaceData[] => [])]);
   if (page === null) throw new Response("Not found", { status: 404 });
+  // No route says which space a page is in, but the one-page read answers only for the space it is asked about: the page is in the first space of the person's that does not answer "not found".
+  // A person in no space is asked nothing more; a failed probe leaves the way back at Personal.
+  const found = await Promise.all(spaces.map(async (s) => ((await getPage(artifactId, s.id).catch(() => null)) === null ? null : s.id)));
+  const spaceId = found.find((id) => id !== null) ?? null;
   const store = storeFor(artifactId);
   store.setThreads(comments.threads);
   store.setPage(page.state === "published" ? preview : null);
   // The access list is the owner's: the server answers a grantee as it answers a stranger, so nothing is asked for a page the person does not manage.
   const access = sharing && (page.role ?? "manage") === "manage" ? await getAccess(artifactId) : null;
-  return { page, store, access };
+  return { page, store, access, spaceId };
 }
 
 const FAILED: Record<string, string> = {
@@ -350,7 +357,7 @@ function ComposeFields({ view, store, save }: { view: ViewState; store: CommentS
 }
 
 export function Component() {
-  const { page, store, access } = useLoaderData() as Data;
+  const { page, store, access, spaceId } = useLoaderData() as Data;
   const session = useRouteLoaderData("root") as SessionData;
   const view = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const narrow = useNarrow();
@@ -471,7 +478,7 @@ export function Component() {
       }}
     >
       <header className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b px-2 py-1.5 md:flex-nowrap md:px-3" data-toolbar="">
-        <Link to={page.folderId === null ? "/pages" : `/pages?folder=${page.folderId}`} className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 max-md:order-1 text-sm text-muted-foreground hover:bg-accent hover:text-foreground max-md:h-10">
+        <Link to={pagesAddress(spaceId, { folder: page.folderId })} className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 max-md:order-1 text-sm text-muted-foreground hover:bg-accent hover:text-foreground max-md:h-10">
           <ArrowLeftIcon className="size-4" aria-hidden="true" />
           <span className="max-md:sr-only">Pages</span>
         </Link>

@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 export const refusedWords = (done: Change, fallback: string) => (done.ok ? "" : (done.message ?? fallback));
 
 /** One dialog's frame: shown while mounted, so what is typed or said in it starts fresh each time it opens. */
-function Frame({ title, description, onClose, children }: { title: string; description: React.ReactNode; onClose: () => void; children: React.ReactNode }) {
+export function Frame({ title, description, onClose, children }: { title: string; description: React.ReactNode; onClose: () => void; children: React.ReactNode }) {
   return (
     <AlertDialog open onOpenChange={(open) => !open && onClose()}>
       <AlertDialogContent>
@@ -25,7 +25,7 @@ function Frame({ title, description, onClose, children }: { title: string; descr
   );
 }
 
-const Said = ({ words }: { words: string | null }) => (words === null ? null : <p role="alert" className="text-sm text-destructive">{words}</p>);
+export const Said = ({ words }: { words: string | null }) => (words === null ? null : <p role="alert" className="text-sm text-destructive">{words}</p>);
 
 /** Makes a folder (inside `parent`, null: at the top) or renames one: a name, asked once. `run` answers; on success the screen closes this. */
 export function NameDialog({ title, description, initial, action, run, onClose, label = "Folder name" }: { title: string; description: React.ReactNode; initial: string; action: string; run: (name: string) => Promise<Change>; onClose: () => void; label?: string }) {
