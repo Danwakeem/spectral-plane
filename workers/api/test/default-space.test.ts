@@ -143,6 +143,8 @@ describe("who may set a default, and the one unknown-space answer", () => {
         ["member of another", w.nia.key, w.spaceId],
         ["an account id", w.cy.key, w.ada.accountId],
         ["not an id", w.cy.key, "team"],
+        ["not a string (T-0230)", w.cy.key, 5 as unknown as string],
+        ["null (T-0230)", w.cy.key, null as unknown as string],
         ["a house key", KEY, w.spaceId],
       ] as const) {
         const got = await set(key, space);
@@ -179,6 +181,19 @@ describe("publishing with no space named", () => {
       expect(back.body.space).toBeNull();
       expect(await ownerOf(back.body.artifactId)).toBe(w.cy.accountId);
       expect((await who(w.cy.key)).body.defaultSpace).toBeNull();
+    });
+
+    it(`${via}: "personal" is accepted in any letter case, to publish and to clear a default (T-0230, S-9)`, async () => {
+      const w = await world();
+      await set(w.cy.key, w.spaceId);
+      const own = await publish(w.cy.key, { space: "Personal" });
+      expect(own.ok, JSON.stringify(own.body)).toBe(true);
+      expect(own.body.space).toBeNull();
+      expect(await ownerOf(own.body.artifactId)).toBe(w.cy.accountId);
+      expect((await publish(w.cy.key, { space: "PERSONAL" })).body.space).toBeNull();
+      expect(await set(w.cy.key, "Personal")).toMatchObject({ ok: true, body: { space: null } });
+      expect((await who(w.cy.key)).body.defaultSpace).toBeNull();
+      expect(await rows()).toEqual([]);
     });
 
     it(`${via}: a default that can no longer be used refuses with words that name no space, publishes nothing and is not changed`, async () => {
@@ -285,6 +300,11 @@ describe("the person, in the app", () => {
     await env.DB.prepare("UPDATE identities SET created_at = ? WHERE account_id = ?").bind(new Date().toISOString(), w.cy.accountId).run();
     expect(await inApp(w.cy, "/_api/default-space", { kind: "key", id: mine, space: w.spaceId })).toEqual({ status: 403, body: { error: { code: "held" } } });
     expect(await rows()).toEqual([]);
+    // Clearing is refused the same way, and the row stays (T-0230, S-11).
+    await setHttp(w.cy.key, w.spaceId);
+    expect(await rows()).toHaveLength(1);
+    expect(await inApp(w.cy, "/_api/default-space", { kind: "key", id: mine, space: null })).toEqual({ status: 403, body: { error: { code: "held" } } });
+    expect(await rows()).toHaveLength(1);
     // Without a session or a form token, nothing is changed.
     const noToken = await worker.fetch(new Request(`${APP}/_api/default-space`, { method: "POST", headers: { Origin: APP, "Content-Type": "application/json" }, body: JSON.stringify({ kind: "key", id: mine, space: w.spaceId }) }) as never, env);
     expect(noToken.status).toBe(401);

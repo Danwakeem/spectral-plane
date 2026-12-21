@@ -617,14 +617,14 @@ want "space: pages after" 200
 check "space: nothing was published" '.artifacts == [] and .next == null'
 echo "smoke: ok: space: publishing into an unknown space is refused as unknown, nothing published"
 
-# A stored default space (T-0229). The e2e key acts for no person, so a made-up space as its default is the same unknown answer, and nothing changes: whoami still has no default.
+# A stored default space (T-0229). The e2e key acts for no person, so a made-up space as its default is the same unknown answer, and whoami names no default (the e2e key has none to change; this checks only that).
 request "default space: set an unknown space" yes /v1/default-space "${json[@]}" -X PUT --data '{"space":"01a29f00-0000-7000-8000-000000000000"}'
 want "default space: set an unknown space" 404
 check "default space: set an unknown space: the unknown answer" '. == {"error":{"code":"not_found","message":"no such space"}}'
 request "default space: whoami after" yes /v1/whoami
 want "default space: whoami after" 200
-check "default space: nothing was stored" 'has("defaultSpace") | not'
-echo "smoke: ok: default space: setting an unknown space is refused as unknown, nothing changed"
+check "default space: whoami names no default" 'has("defaultSpace") | not'
+echo "smoke: ok: default space: setting an unknown space is refused as unknown, and whoami names no default"
 
 # The planet favicon (T-0112): the viewer's header set, but a browser may keep it. Fixed bytes, nothing added to any page for it.
 # favicon LABEL PATH TYPE: 200, TYPE, the set below and the cache header that replaces "no-store".

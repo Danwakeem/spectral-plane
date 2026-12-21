@@ -2,7 +2,7 @@
 // resource metadata, and the challenge on /mcp. Everything here answers on the app's host only. An adapter, like http.ts and mcp.ts (AP-009): who a token stands for is decided by
 // `authenticate` in packages/core; this file finds the grant and reads the account, nothing more.
 //
-// The library is used through its documented API only: `OAuthAuthorizationServer`, its `fetch` and `validateToken`.
+// The library is used through its documented API only: `OAuthAuthorizationServer`, its `fetch`, `validateToken` and `getOAuthApi().unwrapToken` (the grant a token belongs to).
 // Nothing here is logged: not a token, a code, a grant id, a client or what the library reports (`onError` is silent).
 import { OAuthAuthorizationServer } from "@cloudflare/workers-oauth-provider";
 import { type AgentGrants, type TokenLookup } from "@spectral/core";

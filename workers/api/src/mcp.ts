@@ -8,6 +8,7 @@ import {
   listArtifacts,
   LOOK_WORDS,
   LOOK_WORDS_FETCH,
+  SPACE_POINTER_WORDS,
   SPACE_TOOL_WORDS,
   SPACE_WORDS,
   VIEW_URL_WORDS,
@@ -82,7 +83,7 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
   const mcp = new McpServer(
     { name: "spectral-api", version: "0.1.0" },
     // The instructions reach the agent when it connects, before it writes a page (R-0013 section 3).
-    { capabilities: { extensions: { "io.modelcontextprotocol/tasks": {} } }, instructions: LOOK_WORDS + LOOK_WORDS_FETCH + VIEW_URL_WORDS + SPACE_WORDS },
+    { capabilities: { extensions: { "io.modelcontextprotocol/tasks": {} } }, instructions: LOOK_WORDS + LOOK_WORDS_FETCH + VIEW_URL_WORDS + SPACE_POINTER_WORDS },
   );
   // Read once: a batch may hold several put-backs, and a body can be read only once.
   let rawText: Promise<string | null> | undefined;
@@ -97,8 +98,8 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
         "access, and it is not a public link. The person can make the page public in the app; you cannot. For a public page, viewUrl is its " +
         "public link; it is returned once and cannot be retrieved later. To show the page in this chat, use show_page. " +
         "You may pass visibility \"restricted\" to keep a page restricted whatever the person's setting; \"public\" is refused. " +
-        "To publish into a shared space the person belongs to as a contributor or admin, pass space (an id from whoami): the page belongs to the space and is always restricted. The answer's space says where the page went." +
-        SPACE_TOOL_WORDS +
+        "To publish into a shared space the person belongs to as a contributor or admin, pass space (an id from whoami): the page belongs to the space and is always restricted. The answer's space says where the page went. " +
+        SPACE_WORDS +
         " " +
         RESTRICTED_STATE_WORDS +
         "\n" +
@@ -451,7 +452,7 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
       description:
         "Keep a space as this key's or connection's default: from now on a publish_artifact that names no space goes there, in every conversation. Only when the person asks " +
         "(\"from now on\", \"always\"). space is the id of a shared space (whoami lists them) where the person is a contributor or admin, or \"personal\" to go back to their own pages. " +
-        "The answer names the space. The person can also change it in the app.",
+        "The answer names the space. The person can also change it in the app. Which space a page goes to: see publish_artifact.",
       inputSchema: advertised({ space: 'The id of a shared space where the person is a contributor or admin, or "personal"' }),
     },
     async (input) => toolResult(await setMyDefaultSpace(input, await context(request, env))),

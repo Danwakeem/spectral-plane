@@ -464,7 +464,7 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
   let byDefault = false;
   if (named !== undefined) {
     if (ctx.principal.account === undefined) return noSuchSpace();
-    if (named !== PERSONAL) {
+    if (!isPersonal(named)) {
       const access = await spaceAccess({ principal: ctx.principal }, ctx, named, "edit");
       if (!access.ok) return access;
       into = access.value.id;
@@ -521,9 +521,11 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
 
 /** `space: "personal"` names the person's own pages (T-0229). */
 const PERSONAL = "personal";
+/** `"personal"` in any letter case (T-0230): the app's own label is "Personal". */
+const isPersonal = (named: unknown): boolean => typeof named === "string" && named.toLowerCase() === PERSONAL;
 /** The words of the refusal when a stored default space cannot be used any more. They name no space: the caller may not be allowed to know it. Nothing was published and the default is unchanged. */
 export const DEFAULT_UNUSABLE =
-  'the default space of this key or agent cannot be used now, so nothing was published. Say which space to publish in, or pass space "personal" for the person\'s own pages.';
+  'the default space of this key or agent cannot be used now, so nothing was published. Ask the person which space to publish in, or whether to use their own pages (space "personal"); do not choose for them.';
 
 /** The words of the refusal when a key asks for a public page (R-0020 §7.2). */
 export const CANNOT_MAKE_PUBLIC =
@@ -4230,9 +4232,10 @@ export async function setMyDefaultSpace(input: unknown, ctx: PublishContext): Pr
   if (!principal) return unauthorized();
   if (principal.account === undefined || principal.credential === undefined) return noSuchSpace();
   const named = field(input, "space");
-  if (typeof named !== "string") return fail("invalid_request", 'space is the id of a shared space, or "personal"');
+  // A `space` that is not a string is the unknown-space answer, as an explicit `space` on a publish is (T-0230, S-3).
+  if (typeof named !== "string") return noSuchSpace();
   const { kind, id } = principal.credential;
-  if (named === PERSONAL) {
+  if (isPersonal(named)) {
     await ctx.store.setDefaultSpace({ account: principal.account, kind, credentialId: id, space: null, at: ctx.now.toISOString() });
     return { ok: true, value: { space: null } };
   }
