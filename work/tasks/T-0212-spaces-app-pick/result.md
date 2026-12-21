@@ -13,7 +13,7 @@
 - The Archived tab is not shown in a space for non-Admins (the server shows archived pages only to Admins).
 - In a shared space the empty state has its own words and no "Make a key" button; landing notices are loaded only for Personal.
 - Viewer sees no folder ticks, drag handles or folder menu; folders still open. Pin and Copy link and Comments stay for every role.
-an unknown id shows the not-found state, and the trigger reads "Personal" there.
+- An unknown space id shows the not-found state, and the trigger reads "Personal" there.
 
 ## Acceptance criteria
 1. No shared space: picker shows Personal; `app-react`, `folders-react`, `pins-react`, `bulk-react` pass unchanged.
