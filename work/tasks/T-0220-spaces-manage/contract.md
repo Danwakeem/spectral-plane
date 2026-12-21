@@ -1,7 +1,7 @@
 ---
 id: T-0220
 title: "Spaces: the app's screen to manage a space (invite, members, leave, public pages)"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

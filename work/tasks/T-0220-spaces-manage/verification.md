@@ -2,7 +2,7 @@
 task: T-0220
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: c5a3d720f2426694b8e7a41e0462fe32581ced16
+reviewed_head: 756f9d53723f34fdeb3549b62a8185a89779f564
 verdict: pass-with-notes
 ---
 
@@ -86,3 +86,7 @@ None blocking.
 - The exact on-screen wording of the last-Admin refusal (verified through code, not captured from the screen).
 - The dark theme, and the arcade theme at a wide width (as in the result).
 - `workers/view/test/sdk.test.mjs` and the smoke project were not run: this diff touches neither.
+
+## Note from the executive
+
+The branch was built and reviewed at `c5a3d720f2426694b8e7a41e0462fe32581ced16` on a local base that held T-0218, T-0217 and T-0219 before they merged. After #272, #273 and #274 merged it was replayed onto `main` with no conflict; the code commit is now `756f9d53723f34fdeb3549b62a8185a89779f564` and `reviewed_head` points to it. No code differs from what was reviewed. Checks were run again on the replayed branch (see the pull request). Suggestions S-1, S-2 and S-4 are taken up by T-0221.
