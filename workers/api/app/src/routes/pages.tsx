@@ -296,9 +296,9 @@ function SpaceMissing({ data }: { data: Listed }) {
   const session = useRouteLoaderData("root") as SessionData;
   return (
     <>
-      <div className="sky relative mb-6">
+      <div className="sky relative mb-6 flex h-9 items-center justify-between gap-3">
         <h1 className="font-heading text-3xl font-bold tracking-tight">Pages</h1>
-        <div className="mt-3"><SpacePicker spaces={data.spaces} current={null} csrf={session.csrf} /></div>
+        <SpacePicker spaces={data.spaces} current={null} csrf={session.csrf} />
       </div>
       <Card className="border-dashed bg-transparent shadow-none">
         <CardContent className="flex flex-col items-center gap-3 py-16 text-center">
@@ -551,9 +551,12 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
       <Tabs value={tab} onValueChange={choose}>
         <div className="sky relative mb-6">
           <div>
-            <h1 className="font-heading text-3xl font-bold tracking-tight">Pages</h1>
+            {/* The picker sits on the heading's own line, which keeps its height, so the rows below stay where the loading shapes drew them. */}
+            <div className="flex h-9 items-center justify-between gap-3">
+              <h1 className="font-heading text-3xl font-bold tracking-tight">Pages</h1>
+              <SpacePicker spaces={spaces} current={spaceId} csrf={session.csrf} />
+            </div>
             <p className="mt-1 text-sm text-muted-foreground">{space === null ? "Everything your agents have published as you." : "The pages kept in this space."}</p>
-            <div className="mt-3"><SpacePicker spaces={spaces} current={spaceId} csrf={session.csrf} /></div>
           </div>
         </div>
 

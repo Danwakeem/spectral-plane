@@ -23,13 +23,13 @@ export function SpacePicker({ spaces, current, csrf }: { spaces: SpaceData[]; cu
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="outline" aria-label={`Space: ${label}`} data-space-picker className="max-w-full justify-between gap-2 max-md:h-10 sm:max-w-xs">
+          <Button variant="outline" aria-label={`Space: ${label}`} data-space-picker className="min-w-0 max-w-[55%] justify-between gap-2 max-md:h-10 sm:max-w-xs">
             <UsersIcon aria-hidden="true" />
             <span className="truncate">{label}</span>
             <ChevronsUpDownIcon className="text-muted-foreground" aria-hidden="true" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-64 max-w-[calc(100vw-2rem)]">
+        <DropdownMenuContent align="end" className="w-64 max-w-[calc(100vw-2rem)]">
           <DropdownMenuItem asChild>
             <Link to={pagesAddress(null)} aria-current={current === null ? "true" : undefined} className="max-md:min-h-10">
               <span className="flex-1 truncate">Personal</span>
