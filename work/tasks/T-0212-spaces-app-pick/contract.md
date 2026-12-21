@@ -33,4 +33,4 @@ FDN-027: no `useEffect`, `useLayoutEffect` or `useInsertionEffect`; no `setTimeo
 
 ## Budget / stopping condition
 About 90 tool steps. Do not use `git stash`. Never run `playwright install`, never reach the Cloudflare account. Commit on this branch; do not push.
-Review rounds: 0
+Review rounds: 1
