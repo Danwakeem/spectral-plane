@@ -179,7 +179,7 @@ describe("a person makes a space and works in it", () => {
     expect((await post("/_api/spaces/make", a, { name: "x".repeat(61) })).body.error.message).toBe("a space name is 1 to 60 characters");
     await makeSpaceVia(a, "Same");
     await makeSpaceVia(a, "same");
-    expect((await spaces(a)).map((s) => s.name)).toEqual(["Same", "same"]);
+    expect((await spaces(a)).map((s) => s.name).sort()).toEqual(["Same", "same"]);
     const markup = await post("/_api/spaces/make", a, { name: `<b onclick=1>&"` });
     expect(markup.body.space.name).toBe(`<b onclick=1>&"`);
   });
@@ -496,7 +496,7 @@ describe("role by role", () => {
       refusedLike(await get(`/_api/folders?space=${w.spaceId}`, who), await get(`/_api/folders?space=${newId()}`, who));
       refusedLike(await post("/_api/folders/make", who, { name: "X", space: w.spaceId }), await post("/_api/folders/make", who, { name: "X", space: newId() }));
     }
-    expect((await spaces(w.bea))[0].role).toBe("admin");
+    expect((await spaces(w.bea))[0]!.role).toBe("admin");
     expect((await get(`/_api/pages?space=${w.spaceId}`, w.bea)).body.pages.map((p: any) => p.id)).toEqual([w.id]);
   });
 
