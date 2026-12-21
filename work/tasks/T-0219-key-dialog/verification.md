@@ -2,7 +2,7 @@
 task: T-0219
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: 7c34d9e4f1c1cc3446ceb3e68289c97924a301d7
+reviewed_head: 419451008e03304f25040a11fb68dec97b0b5718
 verdict: pass-with-notes
 ---
 
@@ -91,3 +91,7 @@ I did not run `--project view`. The change touches nothing under `workers/view/t
 - **S-3.** `my-keys.test.ts:294` loosened the suspended-account case to `[401, 403]`. A suspended account has no session, so pinning `401` would say exactly what happens.
 - **S-4.** The `.top` and `pre` rules in `src/app-style.ts` are now unused, as `result.md` says. They could go in a later clean-up of the style sheet.
 - **S-5.** Smoke no longer sends a make with no `Origin` at all. Production still checks a stranger's `Origin` and no session; the missing-`Origin` case is covered in workerd (`my-keys.test.ts`, `{ origin: null }`). No change needed; noted for completeness.
+
+## Note from the executive
+
+The branch was reviewed at `7c34d9e4f1c1cc3446ceb3e68289c97924a301d7` on base `b34931c`. Before shipping it was replayed onto `main` after #270 to #273 merged, with no conflict; the code commit is now `419451008e03304f25040a11fb68dec97b0b5718` and `reviewed_head` points to it. No code differs from what was reviewed. Checks were run again on the replayed branch (see the pull request). Suggestion S-1 (four stale lines in `workers/api/README.md`) is taken up in a follow-up.

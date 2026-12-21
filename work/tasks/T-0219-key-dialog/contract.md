@@ -1,7 +1,7 @@
 ---
 id: T-0219
 title: "Make a key in an in-app dialog"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
