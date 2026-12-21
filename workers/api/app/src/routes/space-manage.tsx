@@ -1,18 +1,18 @@
-// The screen to manage one shared space (T-0220, FDN-091): `/spaces/<id>`. An Admin invites people (the link is shown once, in a dialog), sees the live invites and the
-// members, removes a member, sets whether public pages are allowed, and may leave. Any other member sees only "Leave space". Personal has no such screen.
+// The screen to manage one shared space (T-0220, T-0221, FDN-091): `/spaces/<id>`. An Admin invites people (the link is shown once, in a dialog), sees the live invites and the
+// members, changes a member's role, removes a member, renames the space, sets whether public pages are allowed, deletes the space when it has no pages, and may leave. Any other member sees only "Leave space". Personal has no such screen.
 // Everything shown is what the routes answer: a refusal is the server's word, and hiding a button is never the protection. Names are people's own text, drawn as text only.
 // After a change the router reads the screen again; a link is never in the loader's data.
 import { useState } from "react";
-import { ArrowLeftIcon, LogOutIcon, UserMinusIcon, UserPlusIcon } from "lucide-react";
+import { ArrowLeftIcon, LogOutIcon, PencilIcon, Trash2Icon, UserMinusIcon, UserPlusIcon } from "lucide-react";
 import { Link, useLoaderData, useNavigate, useRevalidator, useRouteLoaderData, type LoaderFunctionArgs } from "react-router";
-import { Frame, Said } from "@/components/folder-dialogs";
+import { Frame, NameDialog, Said } from "@/components/folder-dialogs";
 import { ROLE_LINES, SpaceInviteDialog } from "@/components/space-invite-dialog";
 import { AlertDialogCancel, AlertDialogFooter } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { getSpaceAccess, getSpaces, leaveSpace, removeSpaceMember, revokeSpaceInvite, setSpacePublicPages, type Change, type SessionData, type SpaceAccessData, type SpaceData } from "@/lib/api";
+import { deleteSpace, getSpaceAccess, getSpaces, leaveSpace, removeSpaceMember, renameSpace, revokeSpaceInvite, setSpaceMemberRole, setSpacePublicPages, type Change, type SessionData, type SpaceAccessData, type SpaceData } from "@/lib/api";
 import { pagesAddress } from "@/lib/spaces";
 import { cn } from "@/lib/utils";
 import { when } from "@/lib/when";
@@ -34,7 +34,7 @@ const dayOf = (iso: string) => new Date(iso).toLocaleDateString("en", { month: "
 const FAILED = "Nothing was changed. Please try again.";
 const said = (done: Change) => (done.ok ? null : (done.message ?? FAILED));
 
-type Dialog = { kind: "invite" } | { kind: "remove"; handle: string; name: string | null } | { kind: "leave" } | { kind: "public-off" };
+type Dialog = { kind: "invite" } | { kind: "rename" } | { kind: "delete" } | { kind: "remove"; handle: string; name: string | null } | { kind: "leave" } | { kind: "public-off" };
 
 export function Component() {
   const { space, access } = useLoaderData() as Data;
@@ -66,6 +66,8 @@ function Screen({ space, access }: { space: SpaceData; access: SpaceAccessData |
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const admin = space.role === "admin";
   const reload = () => void revalidator.revalidate();
+  // The Admin may lower themself only while another Admin remains; the server decides again (it counts only live Admins) and says so in words.
+  const otherAdmins = access?.members.some((m) => !m.you && m.role === "admin") ?? false;
 
   /** One change: its words (the server's, when it refused) go on the screen; a success reads the screen again. */
   async function change(run: () => Promise<Change>, success: string) {
@@ -110,6 +112,12 @@ function Screen({ space, access }: { space: SpaceData; access: SpaceAccessData |
           {space.name}
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">{admin ? "Manage who is in this space." : `You are a ${ROLE_LINES[space.role].label} of this space.`}</p>
+        {admin && (
+          <Button type="button" variant="outline" size="sm" className="mt-3 max-md:h-10" onClick={() => setDialog({ kind: "rename" })}>
+            <PencilIcon />
+            Rename space…
+          </Button>
+        )}
       </div>
 
       {note !== null && (
@@ -179,7 +187,24 @@ function Screen({ space, access }: { space: SpaceData; access: SpaceAccessData |
                       )}
                       <span className="block text-xs text-muted-foreground">since {when(member.since)}</span>
                     </div>
-                    <Badge variant="outline">{ROLE_LINES[member.role].label}</Badge>
+                    {!member.you || otherAdmins ? (
+                      <select
+                        aria-label={`Role of ${member.you ? "you" : (member.name ?? "this member")}`}
+                        data-member-role=""
+                        value={member.role}
+                        disabled={busy}
+                        onChange={(event) => void change(() => setSpaceMemberRole(session.csrf, space.id, member.handle, event.target.value as SpaceData["role"]), "The role was changed.")}
+                        className="h-8 rounded-md border bg-background px-2 text-sm disabled:opacity-50 max-md:h-10"
+                      >
+                        {(["viewer", "contributor", "admin"] as const).map((role) => (
+                          <option key={role} value={role}>
+                            {ROLE_LINES[role].label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <Badge variant="outline">{ROLE_LINES[member.role].label}</Badge>
+                    )}
                     {!member.you && (
                       <Button type="button" variant="outline" size="sm" disabled={busy} className="text-destructive hover:text-destructive max-md:h-10" aria-label={`Remove ${member.name ?? "this member"}`} onClick={() => setDialog({ kind: "remove", handle: member.handle, name: member.name })}>
                         <UserMinusIcon />
@@ -220,7 +245,7 @@ function Screen({ space, access }: { space: SpaceData; access: SpaceAccessData |
       <Card>
         <CardHeader>
           <CardTitle>Leave space</CardTitle>
-          <CardDescription>You lose this space’s pages at once, and invite links you made stop working. Someone must invite you again to come back.</CardDescription>
+          <CardDescription>{admin ? "You lose this space’s pages at once, and invite links you made stop working. Someone must invite you again to come back." : "You lose this space’s pages at once. Someone must invite you again to come back."}</CardDescription>
           <div className="pt-2">
             <Button type="button" variant="outline" className="text-destructive hover:text-destructive max-md:h-10" onClick={() => setDialog({ kind: "leave" })}>
               <LogOutIcon />
@@ -230,6 +255,49 @@ function Screen({ space, access }: { space: SpaceData; access: SpaceAccessData |
         </CardHeader>
       </Card>
 
+      {admin && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Delete space</CardTitle>
+            <CardDescription>Only a space with no pages can be deleted: move or delete its pages first, archived ones too. Deleting removes the space, its members, its invite links and its folders for good.</CardDescription>
+            <div className="pt-2">
+              <Button type="button" variant="outline" className="text-destructive hover:text-destructive max-md:h-10" onClick={() => setDialog({ kind: "delete" })}>
+                <Trash2Icon />
+                Delete space…
+              </Button>
+            </div>
+          </CardHeader>
+        </Card>
+      )}
+
+      {dialog?.kind === "rename" && (
+        <NameDialog
+          title="Rename this space"
+          description="Everyone in the space sees the new name. Its pages and members stay as they are."
+          initial={space.name}
+          action="Rename"
+          label="Space name"
+          run={async (name) => {
+            const done = await renameSpace(session.csrf, space.id, name);
+            if (done.ok) {
+              setNote({ ok: true, text: "The space was renamed." });
+              reload();
+            }
+            return done;
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog?.kind === "delete" && (
+        <Ask
+          title={`Delete “${space.name}”?`}
+          description="The space, its members, its invite links and its folders are deleted for good, and its address stops working. This only works while the space has no pages: if any remain, move or delete them first."
+          action="Delete space"
+          run={() => deleteSpace(session.csrf, space.id)}
+          onDone={() => void navigate("/pages")}
+          onClose={() => setDialog(null)}
+        />
+      )}
       {dialog?.kind === "invite" && <SpaceInviteDialog space={space.id} csrf={session.csrf} onMade={reload} onClose={() => setDialog(null)} />}
       {dialog?.kind === "remove" && (
         <Ask
@@ -248,7 +316,7 @@ function Screen({ space, access }: { space: SpaceData; access: SpaceAccessData |
       {dialog?.kind === "leave" && (
         <Ask
           title={`Leave “${space.name}”?`}
-          description="You lose this space’s pages at once, and invite links you made stop working. You can come back only if an Admin invites you again."
+          description={admin ? "You lose this space’s pages at once, and invite links you made stop working. You can come back only if an Admin invites you again." : "You lose this space’s pages at once. You can come back only if an Admin invites you again."}
           action="Leave space"
           run={() => leaveSpace(session.csrf, space.id)}
           onDone={() => void navigate("/pages")}

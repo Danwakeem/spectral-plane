@@ -329,6 +329,12 @@ export const revokeSpaceInvite = (csrf: string, space: string, inviteId: string)
 /** `person` is the `handle` of the access list. The last Admin is refused, in the server's words. */
 export const removeSpaceMember = (csrf: string, space: string, person: string) => post("/_api/spaces/remove-member", { csrf, space, person });
 export const leaveSpace = (csrf: string, space: string) => post("/_api/spaces/leave", { csrf, space });
+/** Renames a space (T-0221). A refusal (a bad name, not an Admin) carries the server's words. */
+export const renameSpace = (csrf: string, space: string, name: string) => post("/_api/spaces/rename", { csrf, space, name });
+/** Sets a member's role; `person` is the `handle` of the access list. Lowering the last live Admin is refused, in the server's words. */
+export const setSpaceMemberRole = (csrf: string, space: string, person: string, role: SpaceData["role"]) => post("/_api/spaces/member-role", { csrf, space, person, role });
+/** Deletes a space that has no pages. A space with pages is refused (409), in the server's words. */
+export const deleteSpace = (csrf: string, space: string) => post("/_api/spaces/delete", { csrf, space });
 /** Turning it off makes the space's public pages private; the answer's `madePrivate` says how many. */
 export async function setSpacePublicPages(csrf: string, space: string, publicPages: boolean): Promise<{ ok: true; publicPages: boolean; madePrivate: number } | { ok: false; message: string | null }> {
   const done = await post("/_api/spaces/public-pages", { csrf, space, publicPages });

@@ -36,7 +36,7 @@ const endOf = async (fingerprint: string) => (await env.DB.prepare("SELECT expir
 const setEnd = (fingerprint: string, ms: number) => env.DB.prepare("UPDATE sessions SET expires_at = ? WHERE fingerprint = ?").bind(new Date(ms).toISOString(), fingerprint).run();
 
 describe("the hop of the screens", () => {
-  const screens = ["/", "/pages", "/access", "/account", "/keys", `/pages/${ID}`, "/pages?q=a%20b&x=1", `/pages/${ID}?v=2&thread=t`, "/account?done=add-failed&p=github", "/next/pages", "/next"];
+  const screens = ["/", "/pages", "/access", "/account", "/keys", `/pages/${ID}`, `/spaces/${ID}`, "/pages?q=a%20b&x=1", `/pages/${ID}?v=2&thread=t`, "/account?done=add-failed&p=github", "/next/pages", "/next"];
 
   it("answers a cross-site or same-site navigation without a session cookie with the one skeleton page, to the same address", async () => {
     for (const path of screens) {
@@ -75,7 +75,7 @@ describe("the hop of the screens", () => {
   it("never reaches /_api/, /_frame/, files, other pages or other addresses", async () => {
     const never = [
       "/_api/session", "/_api/pages", "/_api/landing", `/_frame/pages/${ID}?v=1`, "/_app/assets/index.js", "/favicon.svg", "/app.css", "/account/picture/abc",
-      "/pages/not-an-id", "/pages/", "/pagesx", "//evil.example", "/next-x", "/auth/github", "/authorize-x", "/nothing-here", "/v1/artifacts", "/mcp",
+      "/pages/not-an-id", "/pages/", "/pagesx", "/spaces/abc", "/spaces/", `/spaces/${ID}/x`, "//evil.example", "/next-x", "/auth/github", "/authorize-x", "/nothing-here", "/v1/artifacts", "/mcp",
     ];
     for (const path of never) {
       const response = await get(path, from("cross-site", { origin: "https://evil.example" }));

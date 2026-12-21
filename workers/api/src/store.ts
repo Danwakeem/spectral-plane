@@ -64,6 +64,10 @@ const spaceAdminSql = (space: string, account: string) =>
              WHERE am.space_id = ${space} AND am.account_id = ${account} AND am.role = 'admin'
                AND NOT EXISTS (SELECT 1 FROM accounts aa WHERE aa.id = asp.id)
                AND EXISTS (SELECT 1 FROM accounts me WHERE me.id = am.account_id AND me.suspended_at IS NULL AND me.absorbed_into IS NULL)))`;
+/** True (as SQL) when shared space `space` has a live admin (not suspended, not absorbed) other than `account` (both SQL expressions): the last-Admin rule counts only these (T-0221). */
+const otherLiveAdminSql = (space: string, account: string) =>
+  `EXISTS (SELECT 1 FROM space_members oa JOIN accounts oac ON oac.id = oa.account_id
+            WHERE oa.space_id = ${space} AND oa.role = 'admin' AND oa.account_id <> ${account} AND oac.suspended_at IS NULL AND oac.absorbed_into IS NULL)`;
 /** True (as SQL) when the creator of shared space `space` is suspended: the space is not served, so nothing joins it. */
 const creatorSuspendedSql = (space: string) => `EXISTS (SELECT 1 FROM spaces cs JOIN accounts cc ON cc.id = cs.created_by WHERE cs.id = ${space} AND cc.suspended_at IS NOT NULL)`;
 /** A space role's rank as SQL (`role` is an SQL expression): admin 3, contributor 2, viewer 1, anything else 0. */
@@ -956,7 +960,7 @@ export function artifactStore(env: Env): ArtifactStore {
             `DELETE FROM space_members WHERE space_id = ?1 AND account_id = ?2
                 AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = space_members.space_id)
                 AND (?2 = ?3 OR ${spaceAdminSql("?1", "?3")})
-                AND NOT (role = 'admin' AND (SELECT COUNT(*) FROM space_members a WHERE a.space_id = ?1 AND a.role = 'admin') <= 1)`,
+                AND (role <> 'admin' OR ${otherLiveAdminSql("?1", "?2")})`,
           )
           .bind(c.space, c.account, c.by),
         env.DB
@@ -977,12 +981,68 @@ export function artifactStore(env: Env): ArtifactStore {
       ]);
       if (results[0]!.meta.changes === 1) return "removed";
       const row = await env.DB.prepare(
-        `SELECT (SELECT role FROM space_members WHERE space_id = ?1 AND account_id = ?2) AS role, (SELECT COUNT(*) FROM space_members WHERE space_id = ?1 AND role = 'admin') AS admins,
+        `SELECT (SELECT role FROM space_members WHERE space_id = ?1 AND account_id = ?2) AS role, ${otherLiveAdminSql("?1", "?2")} AS others,
                 (?2 = ?3 OR ${spaceAdminSql("?1", "?3")}) AS mayAsk`,
       )
         .bind(c.space, c.account, c.by)
-        .first<{ role: string | null; admins: number; mayAsk: number }>();
-      return row && row.role === "admin" && row.admins <= 1 && row.mayAsk === 1 ? "last_admin" : "refused";
+        .first<{ role: string | null; others: number; mayAsk: number }>();
+      return row && row.role === "admin" && row.others === 0 && row.mayAsk === 1 ? "last_admin" : "refused";
+    },
+
+    async renameSpace(c) {
+      const done = await env.DB.prepare(`UPDATE spaces SET name = ?3 WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = spaces.id) AND ${spaceAdminSql("?1", "?2")}`)
+        .bind(c.space, c.by, c.name)
+        .run();
+      return done.meta.changes === 1;
+    },
+
+    async setSpaceMemberRole(c) {
+      // ?1 space, ?2 the member, ?3 the new role, ?4 who asks. One statement decides: the asker is a live admin as it writes, the new role is one of three, and an admin is lowered only while
+      // another live admin remains. Two admins lowering each other at once: the second finds the first changed and is no admin any more.
+      const results = await env.DB.batch([
+        env.DB
+          .prepare(
+            `UPDATE space_members SET role = ?3 WHERE space_id = ?1 AND account_id = ?2 AND ?3 IN ('viewer', 'contributor', 'admin')
+                AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = space_members.space_id)
+                AND ${spaceAdminSql("?1", "?4")}
+                AND (role <> 'admin' OR ?3 = 'admin' OR ${otherLiveAdminSql("?1", "?2")})`,
+          )
+          .bind(c.space, c.account, c.role, c.by),
+      ]);
+      if (results[0]!.meta.changes === 1) return "set";
+      const row = await env.DB.prepare(
+        `SELECT (SELECT role FROM space_members WHERE space_id = ?1 AND account_id = ?2) AS role, ${otherLiveAdminSql("?1", "?2")} AS others, ${spaceAdminSql("?1", "?4")} AS mayAsk`,
+      )
+        .bind(c.space, c.account, c.role, c.by)
+        .first<{ role: string | null; others: number; mayAsk: number }>();
+      return row && row.role === "admin" && c.role !== "admin" && row.others === 0 && row.mayAsk === 1 ? "last_admin" : "refused";
+    },
+
+    async deleteSpace(c) {
+      // ?1 space, ?2 who asks. The first statement is the only one that decides: an admin of the space as it writes, and no page of any state owned by it (so no picture either). A page moved in at
+      // the same moment is either seen here (nothing is deleted) or finds no space to move into (`movePage` reads the space row as it writes). The others run only if the space row is gone.
+      const gone = `NOT EXISTS (SELECT 1 FROM spaces g WHERE g.id = ?1)`;
+      const results = await env.DB.batch([
+        env.DB
+          .prepare(
+            `DELETE FROM spaces WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = spaces.id)
+                AND ${spaceAdminSql("?1", "?2")}
+                AND NOT EXISTS (SELECT 1 FROM artifacts a WHERE a.owner = ?1)`,
+          )
+          .bind(c.space, c.by),
+        env.DB.prepare(`DELETE FROM space_members WHERE space_id = ?1 AND ${gone} AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = ?1)`).bind(c.space),
+        env.DB.prepare(`DELETE FROM invites WHERE kind = 'space' AND target_id = ?1 AND ${gone}`).bind(c.space),
+        env.DB.prepare(`DELETE FROM page_folders WHERE owner = ?1 AND ${gone} AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = ?1)`).bind(c.space),
+        env.DB.prepare(`DELETE FROM folders WHERE owner = ?1 AND ${gone} AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = ?1)`).bind(c.space),
+        env.DB.prepare(`DELETE FROM page_pins WHERE owner = ?1 AND ${gone} AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = ?1)`).bind(c.space),
+      ]);
+      if (results[0]!.meta.changes === 1) return "deleted";
+      const row = await env.DB.prepare(
+        `SELECT EXISTS (SELECT 1 FROM artifacts a WHERE a.owner = ?1) AS pages, ${spaceAdminSql("?1", "?2")} AS mayAsk`,
+      )
+        .bind(c.space, c.by)
+        .first<{ pages: number; mayAsk: number }>();
+      return row && row.pages === 1 && row.mayAsk === 1 ? "has_pages" : "refused";
     },
 
     async setSpacePublicPages(c) {

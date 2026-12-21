@@ -3649,7 +3649,7 @@ export async function removeSpaceMember(input: unknown, ctx: PersonContext): Pro
   return noSuchPerson();
 }
 
-/** Any member leaves the space they see. The last Admin cannot (`LAST_ADMIN_WORDS`). The same ending as a removal. */
+/** Any member leaves the space they see. The last live Admin cannot (`LAST_ADMIN_WORDS`). The same ending as a removal. */
 export async function leaveSpace(input: unknown, ctx: PersonContext): Promise<Result<{ left: true }>> {
   const person = await personOf(input, ctx, true);
   if (!person.ok) return person;
@@ -3676,6 +3676,55 @@ export async function setSpacePublicPages(input: unknown, ctx: PersonContext): P
   const done = await ctx.store.setSpacePublicPages({ space: space.value.id, by: person.value.principal.account!, publicPages: allow });
   if (done === null) return noSuchSpace();
   return { ok: true, value: { publicPages: allow, madePrivate: done.madePrivate } };
+}
+
+/** Renames a shared space, for its Admins. The name follows the rules of creating one (`folderName`); the space is judged before the name, so a stranger learns nothing from a bad name. */
+export async function renameSpace(input: unknown, ctx: PersonContext): Promise<Result<{ id: string; name: string }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const space = await spaceToManage(person.value, ctx, field(input, "space"), "rename it");
+  if (!space.ok) return space;
+  const name = folderName(field(input, "name"), "space");
+  if (!name.ok) return name;
+  const done = await ctx.store.renameSpace({ space: space.value.id, by: person.value.principal.account!, name: name.value });
+  return done ? { ok: true, value: { id: space.value.id, name: name.value } } : noSuchSpace();
+}
+
+/**
+ * Sets a member's role (`person` is a `handle` from `listSpaceAccess`) to viewer, contributor or admin, for the space's Admins. An Admin may lower themselves only while another live Admin
+ * remains (`LAST_ADMIN_WORDS` otherwise); the writing statement re-checks both, so two Admins lowering each other at once cannot leave none. Roles are read at each call, so the change
+ * is in force for the member's open session at its next request.
+ */
+export async function setSpaceMemberRole(input: unknown, ctx: PersonContext): Promise<Result<{ role: SpaceRole }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const space = await spaceToManage(person.value, ctx, field(input, "space"), "change a member's role");
+  if (!space.ok) return space;
+  const role = field(input, "role");
+  if (role !== "viewer" && role !== "contributor" && role !== "admin") return fail("invalid_request", 'role must be "viewer", "contributor" or "admin"');
+  const handle = field(input, "person");
+  if (typeof handle !== "string" || !/^[0-9a-f]{32}$/.test(handle)) return noSuchPerson();
+  for (const member of await ctx.store.spaceMembers(space.value.id)) {
+    if ((await memberHandle(space.value.id, member.accountId, ctx)) !== handle) continue;
+    const done = await ctx.store.setSpaceMemberRole({ space: space.value.id, account: member.accountId, role, by: person.value.principal.account! });
+    if (done === "last_admin") return fail("conflict", LAST_ADMIN_WORDS);
+    return done === "set" ? { ok: true, value: { role } } : noSuchPerson();
+  }
+  return noSuchPerson();
+}
+
+/**
+ * Deletes a shared space, for its Admins, only when it owns no page in any state (shown, archived or taken down) and so no picture. The writing statement checks that again, so a page moved in at
+ * the same moment cannot be lost. One batch removes the space, its memberships, invites, folders and pins; afterwards its id answers as an unknown one everywhere, and the creator has the slot back.
+ */
+export async function deleteSpace(input: unknown, ctx: PersonContext): Promise<Result<{ deleted: true }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const space = await spaceToManage(person.value, ctx, field(input, "space"), "delete it");
+  if (!space.ok) return space;
+  const done = await ctx.store.deleteSpace({ space: space.value.id, by: person.value.principal.account! });
+  if (done === "has_pages") return fail("conflict", "this space still has pages, shown, archived or taken down. Move them to another space or delete them first, then delete the space.");
+  return done === "deleted" ? { ok: true, value: { deleted: true } } : noSuchSpace();
 }
 
 /** What one page's move answered: done (`moved` false when the page was already in the target, so nothing changed), or the refusal's code and its fixed words. */

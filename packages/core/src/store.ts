@@ -578,7 +578,7 @@ export interface ArtifactStore {
   spaceMembers(space: string): Promise<{ accountId: string; role: SpaceRole; addedAt: string }[]>;
   /**
    * Removes `account` from a space, or lets it leave (`by` = `account`), in one batch whose first statement re-checks, as it writes, that `by` is the person leaving or a live admin of the space, and
-   * that the person is not the last admin. The same batch ends, only if the row was deleted, the person's live space invites and their page invites of the space's pages, deletes their pins of the
+   * that the person is not the last live admin (one not suspended or absorbed). The same batch ends, only if the row was deleted, the person's live space invites and their page invites of the space's pages, deletes their pins of the
    * space's pages and their grants on them. "last_admin": nothing changed because the space would have no admin. "refused": nothing changed (not a member, or `by` may not).
    */
   removeSpaceMember(remove: { space: string; account: string; by: string; at: string }): Promise<"removed" | "last_admin" | "refused">;
@@ -587,6 +587,18 @@ export interface ArtifactStore {
    * in the same batch, and answers how many pages were made private. Null: `by` is no admin of the space, nothing changed.
    */
   setSpacePublicPages(change: { space: string; by: string; publicPages: boolean }): Promise<{ madePrivate: number } | null>;
+  /** Renames a shared space, for `by` as a live admin of it, checked in the writing statement. False: `by` is no admin of the space (or there is no such space), nothing changed. */
+  renameSpace(rename: { space: string; by: string; name: string }): Promise<boolean>;
+  /**
+   * Sets `account`'s role in a space, for `by` as a live admin of it, in one statement that re-checks the admin and, when it would lower an admin, that another LIVE admin (not suspended, not
+   * absorbed) remains. "last_admin": nothing changed because the space would have no live admin. "refused": nothing changed (not a member, or `by` is no admin).
+   */
+  setSpaceMemberRole(change: { space: string; account: string; role: SpaceRole; by: string }): Promise<"set" | "last_admin" | "refused">;
+  /**
+   * Deletes a shared space `by` is a live admin of, only if it owns no page in any state (hence no picture): one batch whose first statement checks both as it writes and removes the space; the
+   * rest remove its memberships, invites, folders and pins only if the space row is gone. "has_pages": `by` is an admin and pages remain, nothing changed. "refused": nothing changed.
+   */
+  deleteSpace(remove: { space: string; by: string }): Promise<"deleted" | "has_pages" | "refused">;
   /** Revokes one live invite of a page `owner` owns. False if there is no such live invite. */
   revokeInvite(revoke: { artifactId: string; inviteId: string; owner: string; at: string }): Promise<boolean>;
   /** The live invites of a page: id, role, when made and when they end. Never a secret or its fingerprint. */

@@ -121,6 +121,18 @@ describe("the shell and the built files", () => {
     expect(text).not.toContain(a.csrf);
     expect(text).not.toContain(a.accountId);
   });
+  it("serves a space's own screen (/spaces/<id>) as the shell with the same policy as /pages, sends no session home keeping the way back, and serves nothing for a bad form (T-0221)", async () => {
+    const a = await person();
+    const id = "01a27cc6-8a49-4681-adac-468b80dd13f5";
+    const shell = await app(`/spaces/${id}`, { token: a.token });
+    const nonce = /<meta name="style-nonce" content="([0-9a-f]{64})">/.exec(await shell.text())![1]!;
+    expect([shell.status, shell.headers.get("content-security-policy"), shell.headers.get("cache-control")]).toEqual([200, shellPolicy(nonce), "no-store"]);
+    const signedOut = await app(`/spaces/${id}`);
+    expect([signedOut.status, signedOut.headers.get("location")]).toEqual([303, "/"]);
+    expect(atob(signedOut.headers.getSetCookie()[0]!.split(";")[0]!.split("=")[1]!.replaceAll("-", "+").replaceAll("_", "/"))).toBe(`space=${id}`);
+    for (const bad of ["/spaces/abc", "/spaces/", "/spaces", `/spaces/${id.toUpperCase()}`, `/spaces/${id}/x`]) expect((await app(bad, { token: a.token })).status, bad).not.toBe(200);
+  });
+
   it("paints the first frame in the look cookie's mode and theme, and ignores any other value (T-0194)", async () => {
     const a = await person();
     const html = async (path: string, look: string | null) => {

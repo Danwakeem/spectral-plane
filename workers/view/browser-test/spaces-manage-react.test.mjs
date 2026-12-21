@@ -2,7 +2,8 @@
 // Main path, one width, light: an Admin makes a space, opens "Manage space" from the picker, makes an invite link (shown once in a dialog; Copy puts it on the clipboard; after the
 // dialog closes it is in no DOM, address, history state or storage), a second person signs in, opens the link and accepts, appears in the members list, and sees only "Leave space"
 // on the same screen (as a Viewer, and as a Contributor); the Admin turns public pages off (after a question), "Make public…" is no longer offered in the space, and the Admin removes the
-// member, who then finds the space gone. The rules are tested in workers/api/test/app-spaces-invites.test.ts. Waits are on locators and events only (FDN-027).
+// member, who then finds the space gone. T-0221 adds, on the same screen: the Admin changes the member's role from a select, renames the space (the picker shows the new name), is told
+// in the server's words that a space with a page cannot be deleted, and deletes it once the page has moved out: they land on Personal and the space is gone from the picker. The rules are tested in workers/api/test/app-spaces-invites.test.ts. Waits are on locators and events only (FDN-027).
 import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -141,7 +142,8 @@ describe("managing a space", () => {
     await count(admin.locator("[data-member]"), 2);
     await count(admin.locator("[data-invite]"), 0);
     const row = admin.locator("[data-member]").filter({ hasText: "gus-member" });
-    await see(row.getByText("Viewer", { exact: true }));
+    // (T-0221: the role is now the value of a select, not a badge.)
+    await expect.poll(() => row.getByLabel("Role of gus-member").inputValue()).toBe("viewer");
 
     // A Viewer, then a Contributor, sees only Leave on the same screen, and the picker says Leave.
     for (const role of ["viewer", "contributor"]) {
@@ -171,8 +173,19 @@ describe("managing a space", () => {
     await count(admin.getByRole("menuitem", { name: /Make public/ }), 0);
     await admin.keyboard.press("Escape");
 
-    // The Admin removes the member after a question that says what it does; the member then finds the space gone.
+    // The Admin changes the member's role from the row's select, and renames the space; the picker shows the new name.
     await admin.goto(`${stack.app}/spaces/${spaceId}`);
+    await admin.getByLabel("Role of gus-member").selectOption("viewer");
+    await see(admin.getByText("The role was changed."));
+    expect(await stack.query("SELECT role FROM space_members WHERE space_id = ? AND account_id != ?", spaceId, accountId)).toEqual([{ role: "viewer" }]);
+    await admin.getByRole("button", { name: "Rename space…" }).click();
+    await admin.getByRole("alertdialog").getByLabel("Space name").fill("Studio two");
+    await admin.getByRole("alertdialog").getByRole("button", { name: "Rename", exact: true }).click();
+    await see(admin.getByRole("heading", { name: "Studio two", level: 1 }));
+    await see(admin.getByText("The space was renamed."));
+    expect(await stack.query("SELECT name FROM spaces WHERE id = ?", spaceId)).toEqual([{ name: "Studio two" }]);
+
+    // The Admin removes the member after a question that says what it does; the member then finds the space gone.
     await admin.getByRole("button", { name: "Remove gus-member" }).click();
     await see(admin.getByRole("alertdialog").getByText(/lose this space’s pages at once, and the invite links they made stop working/));
     await admin.getByRole("alertdialog").getByRole("button", { name: "Remove", exact: true }).click();
@@ -180,5 +193,22 @@ describe("managing a space", () => {
     expect(await stack.query("SELECT COUNT(*) AS n FROM space_members WHERE space_id = ?", spaceId)).toEqual([{ n: 1 }]);
     await guest.goto(`${stack.app}/spaces/${spaceId}`);
     await see(guest.getByText("That space is not among yours"));
+
+    // Delete: refused in the server's words while the page is in the space; once it has moved out, the space is deleted and the person lands on Personal.
+    await admin.getByRole("button", { name: "Delete space…" }).click();
+    const del = admin.getByRole("alertdialog");
+    await see(del.getByText("Delete “Studio two”?"));
+    await del.getByRole("button", { name: "Delete space", exact: true }).click();
+    await see(del.getByText(/still has pages/));
+    expect(await stack.query("SELECT COUNT(*) AS n FROM spaces WHERE id = ?", spaceId)).toEqual([{ n: 1 }]);
+    await stack.query("UPDATE artifacts SET owner = ? WHERE owner = ?", accountId, spaceId);
+    await del.getByRole("button", { name: "Delete space", exact: true }).click();
+    await admin.waitForURL(`${stack.app}/pages`);
+    expect(await stack.query("SELECT COUNT(*) AS n FROM spaces WHERE id = ?", spaceId)).toEqual([{ n: 0 }]);
+    await admin.locator("[data-space-picker]").click();
+    await count(admin.getByRole("menuitem", { name: /Studio/ }), 0);
+    await admin.keyboard.press("Escape");
+    await admin.goto(`${stack.app}/spaces/${spaceId}`);
+    await see(admin.getByText("That space is not among yours"));
   });
 });
