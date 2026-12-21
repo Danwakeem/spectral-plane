@@ -41,7 +41,7 @@ export async function action({ request }: ActionFunctionArgs): Promise<Outcome> 
     const kind = form.get("kind") === "agent" ? "agent" : "key";
     const space = String(form.get("space") ?? "");
     const set = await setDefaultSpace(csrf, kind, String(form.get("id") ?? ""), space === "" ? null : space);
-    if (set.ok) return { ok: true, message: `Done. From now on, a publish with no space named goes to ${space === "" ? "their own pages" : "that space"}.` };
+    if (set.ok) return { ok: true, message: `Done. From now on, a publish with no space named goes to ${space === "" ? "your own pages" : "that space"}.` };
     return { ok: false, message: set.code === "held" ? heldWords("Nothing was changed", "change where a key or agent publishes") : set.code === "not_found" ? "Nothing was changed: that key, agent or space is not available to you." : (FAILED[set.code] ?? "Nothing was changed. Please try again.") };
   }
   const agent = form.get("intent") === "revoke-agent";

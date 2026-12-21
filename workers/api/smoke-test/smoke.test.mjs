@@ -305,7 +305,7 @@ describe("scripts/smoke", () => {
       "smoke: ok: API version: the deployed one answered 3 times in a row as e2e, then once as a guest",
       "smoke: ok: viewer ready",
       "smoke: ok: space: publishing into an unknown space is refused as unknown, nothing published",
-      "smoke: ok: default space: setting an unknown space is refused as unknown, nothing changed",
+      "smoke: ok: default space: setting an unknown space is refused as unknown, and whoami names no default",
       "smoke: ok: view HTTP publish: 200, published bytes, header set",
       "smoke: ok: view as a browser: 200, published bytes, header set",
       "smoke: ok: view MCP publish: 200, published bytes, header set",
