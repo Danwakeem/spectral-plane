@@ -165,3 +165,6 @@ Fix (small): for a space page use the rule, e.g. `if (!atLeast(roleOfState(princ
 - Production and the Cloudflare account (not reached, by rule). No Browser Run call was made; screenshots were judged by code reading (`takeScreenshot` skips a not-`live` target and `live` includes `NOT suspended(...)`).
 - `sdk.test.mjs` in the view project (environment matter in a worktree).
 - Browser tests other than the four named files were not run.
+
+## Note from the executive
+Open notes, carried to the next builds and not done here: S-2 (a member removed between the read and the visibility write still writes once), S-3 (the 404 in place of the 409 wording when the setting changes mid-request), S-4 (no code rollback past this task once a space exists without re-checking suspensions). An Admin who is not the creator keeps managing a space's pages while its creator is suspended; nobody is served them. The reviewer's list for S2 goes into the S2 contract.

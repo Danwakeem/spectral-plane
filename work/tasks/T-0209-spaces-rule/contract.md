@@ -1,7 +1,7 @@
 ---
 id: T-0209
 title: "Spaces S1: the tables and the access rule"
-status: in-progress
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
