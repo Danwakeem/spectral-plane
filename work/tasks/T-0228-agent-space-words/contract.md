@@ -1,7 +1,7 @@
 ---
 id: T-0228
 title: "Agents: name a space once, and the agent keeps publishing there"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
