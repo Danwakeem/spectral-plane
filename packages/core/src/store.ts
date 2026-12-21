@@ -15,6 +15,11 @@ export interface NewArtifact {
   previewSlot: 0 | 1 | 2;
   /** "restricted": served only in the app and the chat view, never by the viewer. null: public (R-0020 §5.1). */
   visibility: "restricted" | null;
+  /**
+   * Set when `owner` is a shared space (T-0213): the account that publishes into it. The write then happens only if that account is, in the same statement, a Contributor or an Admin of the
+   * space by the rule (a Contributor only while the space's creator is not suspended; a `spaces` row with an account's id is no space), else nothing is written and `create` answers "no_space".
+   */
+  intoSpaceBy?: string;
 }
 
 /** The three limits one account's writes are counted against (R-0010 S2). */
@@ -414,7 +419,7 @@ export interface ArtifactStore {
    * Stores the version bytes and all rows, all rows or none. With a guard, only if the account stays within
    * its limits: it then names the limit reached, and nothing is stored.
    */
-  create(artifact: NewArtifact, guard?: WriteGuard): Promise<LimitName | null>;
+  create(artifact: NewArtifact, guard?: WriteGuard): Promise<LimitName | "no_space" | null>;
   /** The first limit the write would pass, or null. Read only: it spares a file that would be refused. */
   breach(guard: WriteGuard): Promise<LimitName | null>;
   /**
@@ -442,6 +447,8 @@ export interface ArtifactStore {
     words: string[];
     before: ListCursor | null;
     limit: number;
+    /** Only pages that are shown (a live link, an owner or space creator who is not suspended): a shared space's list for a Viewer or a Contributor (T-0213). */
+    shownOnly?: boolean;
   }): Promise<ListedArtifact[]>;
   /**
    * The pages of one signed-in person, newest first: those owned by account `owner` and, if `house`, also those with no

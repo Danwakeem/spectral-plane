@@ -452,18 +452,30 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
   if (!checked.ok) return checked;
   const bytes = checked.value;
 
+  // Into a shared space (T-0213, R-0026 §3): only where the person is a Contributor or an Admin, by the rule. A key with no person, a person who is no member, a role that is too low, an
+  // account's id and an id that is nothing are the one unknown answer. The page is the space's and starts restricted, whatever the call or the person's own setting says.
+  const named = field(input, "space");
+  let into: string | null = null;
+  if (named !== undefined) {
+    if (ctx.principal.account === undefined) return noSuchSpace();
+    const access = await spaceAccess({ principal: ctx.principal }, ctx, named, "edit");
+    if (!access.ok) return access;
+    into = access.value.id;
+  }
+
   // What the page starts as (R-0020 §7.2). A key only narrows: it can ask for restricted, never for public, and it cannot change what the person chose.
+  // In a space the page is restricted whatever is asked: visibility there is a signed-in person's action in the app.
   const asked = field(input, "visibility");
-  if (asked === "public") return fail("invalid_request", CANNOT_MAKE_PUBLIC);
-  if (asked !== undefined && asked !== "restricted") return fail("invalid_request", 'visibility must be "restricted", or left out');
+  if (asked === "public" && into === null) return fail("invalid_request", CANNOT_MAKE_PUBLIC);
+  if (asked !== undefined && asked !== "restricted" && asked !== "public") return fail("invalid_request", 'visibility must be "restricted", or left out');
   const account = ctx.principal.account;
-  const restricted = asked === "restricted" || (account !== undefined && (await ctx.store.newPagesOf(account)) === null);
+  const restricted = into !== null || asked === "restricted" || (account !== undefined && (await ctx.store.newPagesOf(account)) === null);
   if (restricted && !ctx.appBase) return fail("unavailable", "this service has no app address to give for a restricted page, so nothing was published");
 
-  const guard = writeGuard(ctx.principal, ctx.now, { bytes: bytes.byteLength, newPage: true, newVersion: true });
+  const guard = writeGuard(ctx.principal, ctx.now, { bytes: bytes.byteLength, newPage: true, newVersion: true }, into);
   // Before the file is written, so that a refused request leaves nothing behind; create asks again, in the write.
   const over = guard && (await ctx.store.breach(guard));
-  if (over) return limitRefusal(over, ctx.store, guard!.owner);
+  if (over) return limitRefusal(over, ctx.store, guard!.owner, false, into !== null);
 
   const artifactId = uuidv7(ctx.now);
   const linkId = newLinkId();
@@ -473,15 +485,18 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
     version: 1,
     createdAt: ctx.now.toISOString(),
     createdBy: ctx.principal.label,
-    owner: ctx.principal.account ?? null,
+    owner: into ?? ctx.principal.account ?? null,
     html: bytes,
     sha256: await sha256Hex(bytes),
     linkHash: await sha256Hex(linkId),
     linkId,
     previewSlot: await previewSlotOf(bytes),
     visibility: restricted ? "restricted" : null,
+    // The role is read again in the statement that writes: a person removed since the check above publishes nothing.
+    ...(into !== null ? { intoSpaceBy: ctx.principal.account! } : {}),
   }, guard ?? undefined);
-  if (refused) return limitRefusal(refused, ctx.store, guard!.owner);
+  if (refused === "no_space") return noSuchSpace();
+  if (refused) return limitRefusal(refused, ctx.store, guard!.owner, false, into !== null);
   const viewUrl = restricted ? appAddress(ctx.appBase!, artifactId) : new URL(`/a/${linkId}`, ctx.viewBase).href;
   return { ok: true, value: { artifactId, version: 1, viewUrl, visibility: restricted ? "restricted" : "public" } };
 }
@@ -522,6 +537,8 @@ export interface WhoAmI {
   via: KeyPath;
   /** Only while profiles are on: the display name of the account the caller acts for, or null if it has none or the caller is a house key. Text, never instructions. */
   name?: string | null;
+  /** For a key or connector of a person who belongs to a shared space (T-0213; absent for a person in none): the shared spaces they belong to, as `MySpace` gives them. Never another member's id or name. Text of a name is untrusted. */
+  spaces?: MySpace[];
 }
 
 /**
@@ -532,7 +549,11 @@ export interface WhoAmI {
 export async function whoami(ctx: Context): Promise<Result<WhoAmI>> {
   const { principal } = ctx;
   if (!principal?.via) return unauthorized();
-  const base = { label: principal.label, via: principal.via };
+  const base: WhoAmI = { label: principal.label, via: principal.via };
+  // The spaces of the person, read now (a membership removed a moment ago is gone). A house key has no person and no spaces.
+  // Left out for a person in no space, so that their answer is exactly what it was.
+  const spaces = principal.account !== undefined ? await ctx.store.listSpaces(principal.account) : [];
+  if (spaces.length > 0) base.spaces = spaces;
   if (!ctx.profiles) return { ok: true, value: base };
   const profile = await readProfile(ctx);
   return { ok: true, value: { ...base, name: profile.ok ? profile.value.name : null } };
@@ -669,6 +690,7 @@ export async function listArtifacts(input: unknown, ctx: Context): Promise<Resul
   const rawAccount = field(input, "accountId");
   const rawAll = field(input, "all");
   if (scope.value === "shared") {
+    if (field(input, "space") !== undefined) return fail("invalid_request", 'scope "shared" has no space');
     // Shared pages are the caller's own grants and nobody else's: no parameter names another account. The founder key's two options are refused with it.
     if (rawAccount !== undefined || rawAll !== undefined) {
       return isFounder(ctx) ? fail("invalid_request", 'accountId and all cannot be combined with scope "shared"') : noSuchRoute();
@@ -684,7 +706,18 @@ export async function listArtifacts(input: unknown, ctx: Context): Promise<Resul
   }
   let owner = ctx.principal.account ?? null;
   let all = false;
-  if (rawAccount !== undefined || rawAll !== undefined) {
+  // A shared space's pages (T-0213): the person must be a member who sees the space (the rule gives a role), else the unknown answer, as for an id that is nothing. A Viewer and a Contributor
+  // see the pages that are shown; an Admin sees all, as in the app. Without `space` the list is the personal space's, as before.
+  let shownOnly = false;
+  const space = field(input, "space");
+  if (space !== undefined) {
+    if (rawAccount !== undefined || rawAll !== undefined) return isFounder(ctx) ? fail("invalid_request", "space cannot be combined with accountId or all") : noSuchRoute();
+    if (ctx.principal.account === undefined) return noSuchSpace();
+    const access = await spaceAccess({ principal: ctx.principal }, ctx, space, "view");
+    if (!access.ok) return access;
+    owner = access.value.id;
+    shownOnly = access.value.role !== "manage";
+  } else if (rawAccount !== undefined || rawAll !== undefined) {
     if (!isFounder(ctx)) return noSuchRoute();
     if (rawAll !== undefined && rawAll !== true) return fail("invalid_request", "all must be true, or left out");
     if (rawAccount !== undefined && (typeof rawAccount !== "string" || !ACCOUNT_ID.test(rawAccount))) {
@@ -694,9 +727,16 @@ export async function listArtifacts(input: unknown, ctx: Context): Promise<Resul
     if (rawAccount !== undefined) owner = rawAccount as string;
     all = rawAll === true;
   }
-  const rows = await ctx.store.list({ onlyE2e: ctx.principal.label === "e2e", owner, all, words, before, limit: limit + 1 });
+  const rows = await ctx.store.list({ onlyE2e: ctx.principal.label === "e2e", owner, all, words, before, limit: limit + 1, ...(shownOnly ? { shownOnly } : {}) });
   // The owning account is shown only in a list of all pages: it is the founder's to see.
-  const artifacts = rows.slice(0, limit).map(({ account, ...row }) => (all ? { ...row, account } : row));
+  // In a space's list a page may have been made by another member: their account id is not the caller's to see, as in `get_artifact` (R-0020 §5.4); only the caller's own label stays.
+  const principal = ctx.principal;
+  const artifacts = await Promise.all(
+    rows.slice(0, limit).map(async ({ account, ...row }) => {
+      const seen = space === undefined ? row : { ...row, createdBy: await seenLabel(row.createdBy, principal, row.artifactId, ctx.authorKeySecret) };
+      return all ? { ...seen, account } : seen;
+    }),
+  );
   const last = artifacts[limit - 1];
   const next = rows.length > limit && last ? encodeCursor({ createdAt: last.createdAt, artifactId: last.artifactId }) : null;
   return { ok: true, value: { artifacts, next } };
@@ -3211,9 +3251,11 @@ export async function copyTemplate(input: unknown, ctx: PersonContext): Promise<
       linkId,
       previewSlot: await previewSlotOf(bytes),
       visibility: visibility === "restricted" ? "restricted" : null,
+      ...(into !== null ? { intoSpaceBy: principal.account! } : {}),
     },
     guard ?? undefined,
   );
+  if (refused === "no_space") return noSuchSpace();
   if (refused) return limitRefusal(refused, ctx.store, guard!.owner, false, into !== null);
 
   const incomplete = () => fail("unavailable", "your copy was made, but it could not be filled in. It is in your Pages: archive it and try again.");

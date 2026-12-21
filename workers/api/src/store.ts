@@ -74,6 +74,17 @@ const commentBytes = (owner: string) =>
   `(SELECT COALESCE(SUM(cc.bytes), 0) FROM comment_changes cc JOIN artifacts x ON x.id = cc.artifact_id WHERE x.owner = ${owner})`;
 
 /**
+ * True (as SQL) when `account` may publish into the space `space` right now (T-0213): a live account (not suspended, not absorbed) with a Contributor or Admin row in a `spaces` row whose id is
+ * no account's; a Contributor only while the space's creator is not suspended (an Admin keeps manage, as `roleOf` gives it). Both are SQL expressions.
+ */
+const spaceWriterSql = (account: string, space: string) =>
+  `(EXISTS (SELECT 1 FROM space_members sm JOIN spaces sp ON sp.id = sm.space_id
+             WHERE sm.space_id = ${space} AND sm.account_id = ${account}
+               AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = sp.id)
+               AND EXISTS (SELECT 1 FROM accounts me WHERE me.id = sm.account_id AND me.suspended_at IS NULL AND me.absorbed_into IS NULL)
+               AND (sm.role = 'admin' OR (sm.role = 'contributor' AND NOT EXISTS (SELECT 1 FROM accounts cr WHERE cr.id = sp.created_by AND cr.suspended_at IS NOT NULL)))))`;
+
+/**
  * The limits of one account's write, as SQL conditions over twelve parameters that start after `at`:
  * owner, bytes added, the day's start, the three default limits, whether a page is added, whether a version
  * is, and for a picture: whether it is one, its page and the two counts of pictures. Each is counted in the
@@ -303,12 +314,15 @@ export function artifactStore(env: Env): ArtifactStore {
     async create(a, guard) {
       const key = `artifacts/${a.artifactId}/v${a.version}.html`;
       await put(key, a.html);
+      // Into a space: the publisher is a live Contributor or Admin of it as the row is written (T-0213). Always with a guard (a person's key), so its parameters 20 and 21 follow the guard's.
+      const intoSpace = a.intoSpaceBy !== undefined && guard !== undefined;
+      if (a.intoSpaceBy !== undefined && !guard) throw new Error("a publish into a space needs a guard");
       // The artifact row is written only within the limits; the other two only if it was written.
       const results = await env.DB.batch([
         env.DB.prepare(
           `INSERT INTO artifacts (id, title, current_version, created_at, created_by, owner, visibility)
-           SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE ${guard ? guardSql(7).all : "1"}`,
-        ).bind(a.artifactId, a.title, a.version, a.createdAt, a.createdBy, a.owner, a.visibility, ...(guard ? guardBinds(guard) : [])),
+           SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE ${guard ? guardSql(7).all : "1"}${intoSpace ? ` AND ${spaceWriterSql("?20", "?21")}` : ""}`,
+        ).bind(a.artifactId, a.title, a.version, a.createdAt, a.createdBy, a.owner, a.visibility, ...(guard ? guardBinds(guard) : []), ...(intoSpace ? [a.intoSpaceBy, a.owner] : [])),
         env.DB.prepare(
           `INSERT INTO versions (artifact_id, version, r2_key, sha256, bytes, created_at, created_by, title, preview_slot)
            SELECT id, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 FROM artifacts WHERE id = ?1`,
@@ -323,6 +337,10 @@ export function artifactStore(env: Env): ArtifactStore {
       if (results[0]!.meta.changes === 1) return null;
       // Refused: the file is not used. Why is read now, only for the answer.
       await env.ARTIFACTS.delete(key);
+      if (a.intoSpaceBy !== undefined) {
+        const may = await env.DB.prepare(`SELECT ${spaceWriterSql("?1", "?2")} AS may`).bind(a.intoSpaceBy, a.owner).first<{ may: number }>();
+        if (may?.may !== 1) return "no_space";
+      }
       const over = guard && (await breach(guard));
       if (!over) throw new Error("an artifact was not stored");
       return over;
@@ -380,12 +398,12 @@ export function artifactStore(env: Env): ArtifactStore {
         .first<string>("artifact_id");
     },
 
-    async list({ onlyE2e, owner, all, words, before, limit }) {
+    async list({ onlyE2e, owner, all, words, before, limit, shownOnly }) {
       // One `instr` test for each word, the word bound as a parameter. Not `LIKE`: D1 refuses a `LIKE` pattern over 50 bytes, and a
       // word may be 100 characters long. `instr` takes the word as plain text, so `%`, `_` and `\` match as themselves and nothing
       // needs escaping; `lower` on both sides ignores case as `LIKE` does (ASCII letters). The text of the statement depends
       // only on how many words there are, never on what they say.
-      const titleHas = words.map((_, i) => `AND instr(lower(COALESCE(v.title, a.title)), lower(?${7 + i})) > 0`).join(" ");
+      const titleHas = words.map((_, i) => `AND instr(lower(COALESCE(v.title, a.title)), lower(?${8 + i})) > 0`).join(" ");
       const { results } = await env.DB.prepare(
         `SELECT a.id AS artifactId, COALESCE(v.title, a.title) AS title, a.created_at AS createdAt,
                 v.created_at AS updatedAt, a.current_version AS currentVersion, a.created_by AS createdBy,
@@ -395,6 +413,7 @@ export function artifactStore(env: Env): ArtifactStore {
           WHERE ((?6 = 1 AND a.created_by <> 'e2e')
                  OR (?6 = 0 AND ((?5 IS NULL AND a.owner IS NULL AND (a.created_by = 'e2e') = ?1) OR a.owner = ?5)))
             AND (?2 IS NULL OR a.created_at < ?2 OR (a.created_at = ?2 AND a.id < ?3))
+            AND (?7 = 0 OR ${SHOWN("a")})
             ${titleHas}
           ORDER BY a.created_at DESC, a.id DESC LIMIT ?4`,
       )
@@ -405,6 +424,7 @@ export function artifactStore(env: Env): ArtifactStore {
           limit,
           owner,
           all ? 1 : 0,
+          shownOnly ? 1 : 0,
           ...words,
         )
         .all<Omit<ListedArtifact, "live"> & { live: number }>();
