@@ -289,6 +289,9 @@ async function post(path: string, body: Record<string, unknown>): Promise<Change
   return { ok: false, code: typeof code === "string" ? code : "failed", message: typeof message === "string" ? message : null };
 }
 
+/** The words for a held session (a way added by an address match less than 7 days ago, this session came in by a newer one), as the key and account screens say them. `what` completes "Sign in with an older way to …". */
+export const heldWords = (nothing: string, what: string) => `${nothing}: a way was added to this account because its address matched less than 7 days ago, and this session did not sign in with a way that was here before it. Sign in with an older way to ${what}, or wait.`;
+
 export const archivePage = (csrf: string, artifactId: string, space: string | null = null) => post("/_api/pages/take-down", { csrf, artifactId, ...inSpace(space) });
 export const restorePage = (csrf: string, artifactId: string, takedownId: number, space: string | null = null) => post("/_api/pages/put-back", { csrf, artifactId, takedownId, ...inSpace(space) });
 
@@ -323,7 +326,7 @@ export async function makeSpaceInvite(csrf: string, space: string, role: SpaceDa
     const { link, expiresAt } = done.body;
     return typeof link === "string" && typeof expiresAt === "string" ? { ok: true, link, role, expiresAt } : { ok: false, message: null };
   }
-  return { ok: false, message: done.message };
+  return { ok: false, message: done.code === "held" ? heldWords("No link was made", "invite people") : done.message };
 }
 export const revokeSpaceInvite = (csrf: string, space: string, inviteId: string) => post("/_api/spaces/revoke-invite", { csrf, space, inviteId });
 /** `person` is the `handle` of the access list. The last Admin is refused, in the server's words. */
@@ -338,7 +341,7 @@ export const deleteSpace = (csrf: string, space: string) => post("/_api/spaces/d
 /** Turning it off makes the space's public pages private; the answer's `madePrivate` says how many. */
 export async function setSpacePublicPages(csrf: string, space: string, publicPages: boolean): Promise<{ ok: true; publicPages: boolean; madePrivate: number } | { ok: false; message: string | null }> {
   const done = await post("/_api/spaces/public-pages", { csrf, space, publicPages });
-  if (!done.ok) return { ok: false, message: done.message };
+  if (!done.ok) return { ok: false, message: done.code === "held" ? heldWords("Nothing was changed", "turn public pages off") : done.message };
   return { ok: true, publicPages: done.body.publicPages === true, madePrivate: typeof done.body.madePrivate === "number" ? done.body.madePrivate : 0 };
 }
 

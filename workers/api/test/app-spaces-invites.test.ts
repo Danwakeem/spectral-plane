@@ -307,8 +307,9 @@ describe("only an Admin manages a space; the others get the stranger's answer or
     await env.DB.prepare("UPDATE accounts SET email_joined_at = ? WHERE id = ?").bind(new Date(Date.now() - 60_000).toISOString(), ada.accountId).run();
     await env.DB.prepare("UPDATE identities SET created_at = ? WHERE account_id = ?").bind(new Date().toISOString(), ada.accountId).run();
     const r = await post(invitePath, ada, { space: spaceId, role: "viewer" });
-    expect(r.status).toBe(400);
-    expect(r.body.error.message).toBe("this session may not invite yet");
+    // T-0225: every held refusal of the space routes is one answer, 403 with the code held (it was 400 with words).
+    expect(r.status).toBe(403);
+    expect(r.body).toEqual({ error: { code: "held" } });
     expect(await count("invites")).toBe(0);
     await env.DB.prepare("UPDATE accounts SET email_joined_at = NULL WHERE id = ?").bind(ada.accountId).run();
     expect((await post(invitePath, ada, { space: spaceId, role: "viewer" })).status).toBe(200);
