@@ -2,7 +2,7 @@
 task: T-0217
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: cdb8b01408a8a2586f953b16293fc54a781c501f
+reviewed_head: 623bf72936c9756068efca712e83f2d522289786
 verdict: pass-with-notes
 ---
 
@@ -128,3 +128,9 @@ No blocking findings. No acceptance criterion fails in real use, no existing beh
 - Real D1 concurrency, production, the Cloudflare account and Browser Run were not reached.
 - `npm run test:browser` was not run, because no screen changed.
 - A held session was only exercised through the worker's own test, which writes the hold columns by hand.
+
+## Note from the executive
+
+The branch was reviewed at `cdb8b01408a8a2586f953b16293fc54a781c501f` on base `81e6ae5`. Before shipping it was replayed onto `main` after #270, #271 and #272 merged; the code commit is now `623bf72936c9756068efca712e83f2d522289786` and `reviewed_head` points to it. One conflict, in `workers/api/README.md`: T-0214 and T-0217 each added a paragraph before the "Not yet" line. Both paragraphs are kept, with T-0217's "Not yet" line, in which "the manage screen (T-0218)" now reads "the manage screen" (T-0218 became the page view bar; the screen is T-0220). No code differs from what was reviewed. Checks were run again on the replayed branch (see the pull request).
+
+Suggestion S-1 (the last-Admin count includes suspended Admins) is kept for the build that adds role changes.

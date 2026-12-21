@@ -1,7 +1,7 @@
 ---
 id: T-0217
 title: "Spaces S5a: invite people to a space, members, leave and remove, the public-pages setting (routes)"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
