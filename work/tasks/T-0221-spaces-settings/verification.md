@@ -2,7 +2,7 @@
 task: T-0221
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: 4188088ace4836b1a84a80384a10dcd1cae2d17a
+reviewed_head: f4ef1ceaf7763dbbf098c259bc07dbaa2bc7c5a1
 verdict: pass-with-notes
 ---
 
@@ -89,3 +89,7 @@ None blocking.
 - True D1 parallelism in production: Miniflare serialises batches, as D1 does; I relied on that and on the forced orderings of probes 1 to 3.
 - Dark theme and the phone layout of the dialogs.
 - `workers/view/test/sdk.test.mjs` was not run (out of scope).
+
+## Note from the executive
+
+The branch was built and reviewed at `4188088ace4836b1a84a80384a10dcd1cae2d17a` on the T-0220 branch before it merged. After #274 and #275 merged it was replayed onto `main` with no conflict; the code commit is now `f4ef1ceaf7763dbbf098c259bc07dbaa2bc7c5a1` and `reviewed_head` points to it. No code differs from what was reviewed. Checks were run again on the replayed branch (see the pull request). Suggestions S-1 (a held session raising a member to Admin), S-2 and S-5 (stronger race and header tests) are kept as follow-ups.
