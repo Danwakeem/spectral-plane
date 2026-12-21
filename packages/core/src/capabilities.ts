@@ -12,7 +12,7 @@ import { anchorOf, MAX_ANCHOR_BYTES, MAX_COMMENT_BYTES, MAX_COMMENT_CHARS, noteO
 import { checkProfilePicture, MAX_PROFILE_PICTURE_BYTES, pictureHostAllowed, sizedPictureAddress, type PictureProvider } from "./profile-picture";
 import { stripJpegMetadata } from "./jpeg";
 import { stripPngMetadata } from "./png";
-import type { ArtifactRecord, ArtifactState, ArtifactStore, CommentGuard, CommentOutcome, FolderRow, ImageFetcher, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, MyListedPage, PageGrantRole, SharedListedPage, StoredComment, StoredPicture, StoredWay, WriteGuard } from "./store";
+import type { ArtifactRecord, ArtifactState, ArtifactStore, CommentGuard, CommentOutcome, FolderRow, ImageFetcher, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, MyListedPage, PageGrantRole, PageSpace, SharedListedPage, StoredComment, StoredPicture, StoredWay, WriteGuard } from "./store";
 
 export const MAX_HTML_BYTES = 1_048_576;
 export const MAX_TITLE_CODE_POINTS = 200;
@@ -223,22 +223,29 @@ const atLeast = (role: Role | null, need: Role): boolean => role !== null && ROL
  *   1. whoever may act on the page (`mayActOn`: its owner's key, connection or session; house pages for house keys) manages it;
  *   2. a caller with no account (the `founder`, `e2e` and the other house keys) gets nothing more;
  *   3. a house page, and a page `e2e` made, is never shared;
+ *   4. an admin of the shared space that owns the page manages it, archived or not (R-0026 §3, T-0209);
  *   5. a page that is not shown (archived, taken down, or its owner suspended) gives nothing to anyone else;
- *   7. the caller's grant, "edit" or "view" (a grant to an account only; organizations are not built).
- * `shown`: a live link and an owner who is not suspended. `grant` is the caller's own row of `page_grants`, read with the page's other facts.
+ *   7. the better of the caller's role in the space that owns the page (contributor "edit", viewer "view") and the caller's grant, "edit" or "view".
+ * `shown`: a live link and an owner who is not suspended (for a page of a shared space, a creator of the space who is not suspended). `grant` is the caller's own
+ * row of `page_grants` and `space` the caller's role in the page's own space, both read with the page's other facts; no other space is read.
  * `mayReach` stays beside it, for the `founder` key's reading and take-down: the founder has no role.
  */
-const roleOf = (principal: AgentPrincipal, page: { createdBy: string; owner: string | null; shown: boolean; grant: PageGrantRole | null }): Role | null => {
+const roleOf = (principal: AgentPrincipal, page: { createdBy: string; owner: string | null; shown: boolean; grant: PageGrantRole | null; space?: PageSpace | null }): Role | null => {
   if (mayActOn(principal, page.createdBy, page.owner)) return "manage";
   if (principal.account === undefined) return null;
   if (page.owner === null || page.createdBy === "e2e") return null;
+  const spaceRole = page.space?.role ?? null;
+  if (spaceRole === "admin") return "manage";
   if (!page.shown) return null;
-  return page.grant;
+  const fromSpace: Role | null = spaceRole === "contributor" ? "edit" : spaceRole === "viewer" ? "view" : null;
+  return better(fromSpace, page.grant);
 };
+/** The higher of two roles; either may be none. */
+const better = (a: Role | null, b: Role | null): Role | null => (a === null ? b : b === null ? a : ROLE_RANK[a] >= ROLE_RANK[b] ? a : b);
 
 /** A page's state as `roleOf` reads it: shown is a live link and an owner who is not suspended. */
 const roleOfState = (principal: AgentPrincipal, state: ArtifactState): Role | null =>
-  roleOf(principal, { createdBy: state.createdBy, owner: state.owner, shown: state.live && !state.ownerSuspended, grant: state.grant });
+  roleOf(principal, { createdBy: state.createdBy, owner: state.owner, shown: state.live && !state.ownerSuspended, grant: state.grant, space: state.space });
 
 /**
  * The owner's own labels are the caller's to see; nobody else's account id is (R-0020 §5.4, review S6). A `user:<id>` label that is not the
@@ -282,7 +289,22 @@ function writeGuard(
 const sizeText = (bytes: number) => (bytes >= 1_000_000 ? `${+(bytes / 1_000_000).toFixed(2)} MB` : `${bytes} bytes`);
 
 /** The refusal that names the limit reached, as this account has it. Nothing was stored. */
-async function limitRefusal(limit: LimitName, store: ArtifactStore, owner: string, byGrantee = false): Promise<Result<never>> {
+async function limitRefusal(limit: LimitName, store: ArtifactStore, owner: string, byGrantee = false, inSpace = false): Promise<Result<never>> {
+  // A write to a page of a shared space counts against the space (T-0209): say so, with no account, no name and no number of anyone's.
+  if (inSpace) {
+    switch (limit) {
+      case "storage":
+        return fail("limit_reached", "this space has reached its limit of stored pages and images, so nothing was saved. Ask an admin of the space to free space.");
+      case "pages":
+        return fail("limit_reached", "this space has reached its limit of pages, so nothing was published.");
+      case "writes":
+        return fail("limit_reached", "this space has reached its limit of publishes and updates in a day (UTC), so nothing was saved. Try again tomorrow.");
+      case "pagePictures":
+        return fail("limit_reached", "this page has reached its limit of pictures, so nothing was saved. Add the picture to another page, or use fewer.");
+      case "dayPictures":
+        return fail("limit_reached", "this space has reached its limit of pictures added in a day (UTC), so nothing was saved. Try again tomorrow.");
+    }
+  }
   // A grantee's write counts against the page's owner (T-0176): say it is the owner's limit, with no account and no number of the owner's.
   if (byGrantee) {
     switch (limit) {
@@ -504,9 +526,10 @@ export async function getArtifact(input: unknown, ctx: Context): Promise<Result<
     owner: record.owner,
     shown: record.link !== null && record.link.revokedAt === null && !record.ownerSuspended,
     grant: record.grant,
+    space: record.space,
   });
   if (role === null && !mayReach(principal, record.createdBy, record.owner)) return noSuchArtifact();
-  const { owner: _owner, ownerSuspended: _suspended, grant: _grant, ...stored } = record;
+  const { owner: _owner, ownerSuspended: _suspended, grant: _grant, space: _space, ...stored } = record;
   const secret = ctx.authorKeySecret;
   // Whoever is not the founder key sees no account id but their own (R-0020 §5.4). A viewer of a shown page sees the same list of versions an editor does (T-0190), labelled the same way; the take-down record stays hidden from them.
   const seen = async (label: string) => seenLabel(label, principal, record.artifactId, secret);
@@ -982,7 +1005,7 @@ export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promis
     // A restore counts its version's bytes again. Asked before the file is written; addVersion asks again.
     const guard = writeGuard(ctx.principal, ctx.now, { bytes: content.bytes, newPage: false, newVersion: true }, state.owner);
     const over = guard && (await ctx.store.breach(guard));
-    if (over) return limitRefusal(over, ctx.store, guard!.owner, guard!.owner !== ctx.principal.account);
+    if (over) return limitRefusal(over, ctx.store, guard!.owner, guard!.owner !== ctx.principal.account, state.space !== null);
     // The file first, so that no row ever points at nothing. A restore shares its source's file.
     const written = source ? null : await ctx.store.putFile(artifactId, base + 1, checked!.value);
     const key = written ?? source!.key;
@@ -1014,7 +1037,7 @@ export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promis
     if (added === true) return saved();
     // Not saved, for sure: no row names the file. A repeat of an update saved earlier has its own, earlier file.
     await removeOwnFile();
-    if (added !== false) return limitRefusal(added, ctx.store, guard!.owner, guard!.owner !== ctx.principal.account);
+    if (added !== false) return limitRefusal(added, ctx.store, guard!.owner, guard!.owner !== ctx.principal.account, state.space !== null);
   }
 
   // The artifact has moved on. If it was this very request that moved it, say so again (§3.4).
@@ -1035,8 +1058,11 @@ async function actableState(artifactId: unknown, ctx: ReviseContext, need: Role 
   const state =
     typeof artifactId === "string" && ARTIFACT_ID.test(artifactId) ? await ctx.store.stateOf(artifactId, ctx.principal?.account ?? null) : null;
   if (!state || !ctx.principal) return null;
-  // Take-down and put-back are the owner's and the founder key's reach, never a grant's; every other need is a role.
-  const may = need === "reach" ? mayReach(ctx.principal, state.createdBy, state.owner) : atLeast(roleOfState(ctx.principal, state), need);
+  // Take-down and put-back are the owner's and the founder key's reach and a space admin's (T-0209), never a grant's; every other need is a role.
+  const may =
+    need === "reach"
+      ? mayReach(ctx.principal, state.createdBy, state.owner) || roleOfState(ctx.principal, state) === "manage"
+      : atLeast(roleOfState(ctx.principal, state), need);
   return may ? state : null;
 }
 
@@ -1398,7 +1424,9 @@ function commentGuard(principal: AgentPrincipal, now: Date, pageOwner: string | 
   };
 }
 
-function commentLimitRefusal(limit: "threads" | "comments" | "day" | "storage"): Result<never> {
+function commentLimitRefusal(limit: "threads" | "comments" | "day" | "storage", inSpace = false): Result<never> {
+  if (inSpace && limit === "day") return fail("limit_reached", "this space has reached its limit of comment writes in a day (UTC), so nothing was saved. Try again tomorrow.");
+  if (inSpace && limit === "storage") return fail("limit_reached", "this space has reached its limit of stored pages, pictures and comments, so nothing was saved.");
   switch (limit) {
     case "threads":
       return fail("limit_reached", `this page has reached its limit of ${COMMENT_LIMITS.threadsPerPage} comment threads (resolved ones count), so nothing was saved.`);
@@ -1517,14 +1545,14 @@ export async function listComments(input: unknown, ctx: Context): Promise<Result
 }
 
 /** Maps what a write did to the answer both adapters give. `asked` is the version a new thread was written on. */
-function commentRefusal(outcome: Exclude<CommentOutcome, { kind: "done" | "unchanged" }>, asked: number): Result<never> {
+function commentRefusal(outcome: Exclude<CommentOutcome, { kind: "done" | "unchanged" }>, asked: number, inSpace = false): Result<never> {
   switch (outcome.kind) {
     case "conflict":
       return conflict(outcome.version, asked);
     case "gone":
       return noSuchLivePage();
     case "limit":
-      return commentLimitRefusal(outcome.limit);
+      return commentLimitRefusal(outcome.limit, inSpace);
   }
 }
 
@@ -1583,7 +1611,7 @@ export async function addComment(input: unknown, ctx: CommentContext): Promise<R
   });
   if (outcome.kind !== "done") {
     if (outcome.kind === "unchanged") return noSuchLivePage();
-    return commentRefusal(outcome, reply ? 0 : (version as number));
+    return commentRefusal(outcome, reply ? 0 : (version as number), state.space !== null);
   }
   return { ok: true, value: { artifactId, threadId: outcome.threadId, number: outcome.number, commentId: outcome.commentId ?? commentId, seq: outcome.seq } };
 }
@@ -1624,7 +1652,7 @@ export async function setCommentResolved(input: unknown, ctx: ReviseContext): Pr
   if (outcome.kind === "done" || outcome.kind === "unchanged") {
     return { ok: true, value: { artifactId, threadId, resolved, seq: outcome.seq } };
   }
-  return commentRefusal(outcome, 0);
+  return commentRefusal(outcome, 0, state.space !== null);
 }
 
 const ADDRESS_NOT_ALLOWED =
@@ -1769,7 +1797,7 @@ export async function addImage(input: unknown, ctx: PublishContext): Promise<Res
   // The limits are looked at before anything is made small, so that a refused request costs no transformation.
   const early = writeGuard(ctx.principal, ctx.now, { bytes: ctx.shrinker || !sent?.ok ? 0 : sent.value.bytes.byteLength, newPage: false, newVersion: false, pictureOf: artifactId }, pageState.owner);
   const over = early && (await ctx.store.breach(early));
-  if (over) return limitRefusal(over, ctx.store, early!.owner, early!.owner !== ctx.principal.account);
+  if (over) return limitRefusal(over, ctx.store, early!.owner, early!.owner !== ctx.principal.account, pageState.space !== null);
 
   if (address) {
     // The day's count is taken before the fetch and is not given back: a fetch costs us whether or not a picture results.
@@ -1827,7 +1855,7 @@ export async function addImage(input: unknown, ctx: PublishContext): Promise<Res
     createdAt: ctx.now.toISOString(),
     createdBy: ctx.principal.label,
   }, guard ?? undefined);
-  if (refused) return limitRefusal(refused, ctx.store, guard!.owner, guard!.owner !== ctx.principal.account);
+  if (refused) return limitRefusal(refused, ctx.store, guard!.owner, guard!.owner !== ctx.principal.account, pageState.space !== null);
   return { ok: true, value: { imageUrl: new URL(`/i/${imageId}`, ctx.viewBase).href } };
 }
 export { addImage as addPreviewImage };
@@ -3012,9 +3040,18 @@ export async function setMyPageVisibility(
   // "visitorsCanChange" is for a public page; left out, a public page keeps what it has. A restricted page always loses it.
   if (asked !== undefined && typeof asked !== "boolean") return fail("invalid_request", "visitorsCanChange must be true or false, or left out");
   if (asked === true && visibility === "restricted") return fail("invalid_request", "visitorsCanChange needs a public page");
+  // A page of a shared space (R-0026 §3, T-0209): a Contributor or an Admin of the space changes it, a Viewer and everyone else get the unknown-page answer; making it public also
+  // needs the space to allow public pages (the store's statement checks that again as it writes). A person's own page is as it was: no read of a space is made for it.
+  let owner = person.value.principal.account!;
+  const state = await ctx.store.stateOf(artifactId, owner);
+  if (state && state.space !== null && state.owner !== null && state.owner !== owner) {
+    if (state.space.role !== "contributor" && state.space.role !== "admin") return noSuchArtifact();
+    if (visibility === "public" && !state.space.publicPages) return fail("conflict", "this space does not allow public pages, so nothing was changed.");
+    owner = state.owner;
+  }
   const done = await ctx.store.setVisibility({
     artifactId,
-    owner: person.value.principal.account!,
+    owner,
     house: person.value.principal.house === true,
     visibility: visibility === "restricted" ? "restricted" : null,
     ...(visibility === "public" && asked !== undefined ? { visitorEdits: asked } : {}),
@@ -3023,7 +3060,7 @@ export async function setMyPageVisibility(
   const now = visibility === "public" && asked === true;
   // Left out on a public page: what the page has is read back, so the answer is true to the page.
   if (visibility === "public" && asked === undefined) {
-    const [row] = await ctx.store.listMine({ owner: person.value.principal.account!, house: person.value.principal.house === true, words: [], before: null, limit: 1, only: artifactId });
+    const [row] = await ctx.store.listMine({ owner, house: person.value.principal.house === true, words: [], before: null, limit: 1, only: artifactId });
     return { ok: true, value: { artifactId, visibility, visitorsCanChange: row?.visitorsCanChange === true } };
   }
   return { ok: true, value: { artifactId, visibility, visitorsCanChange: now } };

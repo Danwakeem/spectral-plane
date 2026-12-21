@@ -1,0 +1,44 @@
+# T-0209 result: Spaces S1, the tables and the access rule
+
+## What changed
+- `workers/api/migrations/0026_spaces.sql` (add-only): `spaces` and `space_members` as R-0026 §2, index `space_members_account` on `account_id`. No foreign keys, no CHECK on `role`.
+- `packages/core/src/store.ts`: types `SpaceRole`, `PageSpace { role, publicPages }`; `space: PageSpace | null` added to `ArtifactState`, `PreviewState`, `ScreenshotTarget` and `find`'s record. `packages/core/src/capabilities.ts`:
+  - `roleOf` takes `space`: owner's `mayActOn` manage → no account / house / e2e nothing → space Admin manage (also archived) → not shown nothing → `better(space role, grant)` (contributor edit, viewer view). `roleOfState` and `getArtifact` pass it.
+  - `actableState(..., "reach")` (take-down, put-back) also accepts `roleOfState === "manage"`: the only new `manage` is a space Admin (a grant is never manage). The founder's take-down is still refused to non-founders by the store (`byFounder`).
+  - `limitRefusal(..., inSpace)` and `commentLimitRefusal(..., inSpace)`: "this space has reached its limit ..." with no account, name, number or space id; callers pass `state.space !== null`. The personal and grantee wordings are unchanged.
+  - `setMyPageVisibility`: for a page of a space (owner differs from the caller's account, `space` set) a Contributor or Admin may change it, anyone else gets the unknown-page answer; making it public needs `publicPages` (409 conflict words otherwise); private is always allowed.
+- `workers/api/src/store.ts`: `spaceOf()` (two columns `space_public`, `space_role`, read by the page's own `owner` and the caller's account) in `find`, `stateOf`, `previewOf`, `screenshotTargetOf`; `suspended()` also true when the page's owner is a space whose `created_by` account is suspended (every viewer read and `SHOWN` use it, so nothing else changed); `guardSql`/`commentLimitsSql`/`limitsOf` read the `accounts` row, else the `spaces` row, else the default; `setVisibility` refuses to make a page public when its space has `public_pages = 0` (checked in the writing statement); `listShared` left-joins `accounts`, requires an account or space owner, uses `NOT suspended(...)` and excludes pages of spaces the caller is a member of.
+- `workers/api/README.md`: new "Spaces (T-0209)" section (what exists; nothing creates a space yet).
+- Tests: new `workers/api/test/space-roles.test.ts` (27 tests); `rollback.test.ts` lists `0026_spaces.sql` in its expected migration list (the only edit to an existing test, which a new migration needs).
+
+## Acceptance criteria
+1. Migration applies on top of the others (every workers test runs all migrations). Existing suites pass: workers 61 files / 1569 tests; view 15 files pass, 444 tests, one failure `workers/view/test/sdk.test.mjs` for the missing `@ui-sdk/web` in the worktree (known environment matter, not touched by this task); smoke 55 tests. `scripts/deploy-guard`: ok.
+2. `space-roles.test.ts` "the role table": Viewer, Contributor, Admin, a non-member and the page's author (in no space) over HTTP and MCP, for 13 operations (get, read current and old version, preview, list comments, read state, add comment, resolve, set state, revise, image, take-down, put-back), on a restricted and on a public page; every refusal equals a stranger's answer byte for byte. Archived page and Admin/Viewer/Contributor in "archived" tests; session columns in "what a session may do".
+3. Covered: suspended creator ("stops serving ... creator is suspended"); suspended member whose page stays; limits against the space, the row's override and the default (`limits count against the space`, via keys and via `store().breach`/`limitsOf`); refusal words (exact text, no digits, no ids/names/keys/space id); `listShared` (both directions, joining/leaving, archived, suspended creator); better of space role and grant (viewer+edit, contributor+view, viewer+view, non-member+edit); removing the row (key, MCP and session, stranger's answer, other spaces and own pages untouched).
+4. `npm run check`, `npm run lint:react`, `npm run build:app` (run by the test setup too) pass; commands below.
+
+## Threat model, point by point
+- *No rows, nothing changes*: the whole existing suite passes (workers 1569, smoke 55, view as above). The only edit to an existing test is the migration list in `rollback.test.ts`. A personal page: "changes nothing for a personal page".
+- *Non-member gets the unknown answer; membership in one space gives nothing in another; role read for the page's own space*: "non-member" and "author" columns, "does not let membership of one space give anything in another" (Admin of B only views in A; Contributor in A and Viewer in B edits in A). A role string the code does not know gives nothing.
+- *Viewer cannot revise, set state, add pictures, resolve, archive, change visibility, read a take-down record; Contributor cannot archive, put back, share with a person*: role table (HTTP, MCP), "gives a Viewer no take-down record" (`role: view`, `takedown: null`), session table (invite to a page refused for Viewer and Contributor, byte for byte as a stranger; take-down Admin only), visibility tests (Viewer and non-member 404). 
+- *Archived or taken-down page: unknown to Viewers and Contributors, Admin manages, founder take-down not undone by an Admin*: "answers Viewers and Contributors as for an unknown page while archived", "does not let an Admin undo the founder's take-down" (`taken_down_by_founder` over HTTP and MCP; founder puts back).
+- *A key gains nothing by itself; a Viewer's key is refused every write*: "what a key gains by itself" (Viewer writes, house key, founder key cannot revise or read state).
+- *The viewer*: "what the viewer serves" through `viewArtifact`/`viewPage`: public space page served, restricted not, archived not; creator suspended not served, restored served; suspended member (not creator) leaves it served; a suspended person's own page still stops being served.
+- *No account id, name or limit number of another person*: "shows nobody an account id" (get, comments, state, old version for Viewer and Contributor, HTTP and MCP; no author, admin, non-member or space id); the refusal-words test; `listShared` carries no space or account id and no owner name.
+- *Removing a row removes every role at once*: "removing a member" (no cache; next request).
+
+## Decisions and things to know (for the reviewer and S2)
+- **Item 4 (visibility)**: the existing session capability tests `owner = account` in the store. I could not show the rule without touching it, so `setMyPageVisibility` reads the page state first and, for a page of a space, uses the space id as `owner` for the store write. A person's own page takes the same path as before plus one extra `stateOf` read. Everything else that tests `owner = account` is left for S2: listing (`listMine`), `readMyPage` (`GET /_api/pages/<id>` answers 404 to a member who has no grant, because its list read is by owner), invites to a page (`pageToShare`, so an Admin cannot yet share a page with a person), pins, folders, `setVisitorEdits`.
+- Making a space page **private** is allowed to a Contributor/Admin even where public pages are not allowed; only making it public is refused.
+- An Admin who is not the space's creator keeps `manage` while the creator is suspended (R-0026 §3 puts "Admin → manage" before "not shown"), as an Admin keeps it on an archived page. Nobody else sees or is served the page. If suspension should also silence Admins, rule step 3 needs a `shown` check: S2 or the executive to decide.
+- `publish` into a space (new pages, `limit_pages` by a write of a new page) has no capability yet. The page-count limit of a space is tested through `store().breach` only, not through a publish.
+- The account join (T-0094) does not move `space_members` rows (or `spaces.created_by`) of an absorbed account; with no rows in production this is moot until S4, which should add it beside the grants.
+- `limitsOf` is called with the owner id; with a space owner it returns the space row's numbers.
+- No screenshot or Browser Run code was run; the screenshot target only gained the `space` fact.
+
+## Commands run (in `.worktrees/T-0209`)
+- `npm run check`: pass. `npm run lint:react`: pass.
+- `npx vitest run --project workers`: 61 files, 1569 tests: first run 1568 pass, 1 fail (`rollback.test.ts`, its migration list); after adding `0026_spaces.sql` to that list `rollback.test.ts` passes (10) and `space-roles`, `page-roles`, `shared-with-me`, `limits` pass together (77 tests).
+- `npx vitest run --project view`: 15 files pass, 444 tests pass, 1 fail (`sdk.test.mjs`, `@ui-sdk/web` missing in the worktree).
+- `npx vitest run --project smoke`: 1 file, 55 tests pass. `scripts/deploy-guard`: ok.
+- `scripts/work-check lint`: see the final report.

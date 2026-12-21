@@ -82,10 +82,24 @@ export interface PreviewState {
   fileKey: string;
   /** The caller's own grant on the page (R-0024 I1): "view" or "edit", or null (none, or no account was asked for). */
   grant: PageGrantRole | null;
+  /** The shared space that owns the page and the caller's role in it (T-0209), or null. */
+  space: PageSpace | null;
 }
 
 /** What a row of `page_grants` gives its grantee (R-0020 §5.1). */
 export type PageGrantRole = "view" | "edit";
+
+/** What a row of `space_members` gives a member of a shared space (R-0026 §2). */
+export type SpaceRole = "viewer" | "contributor" | "admin";
+
+/**
+ * The shared space that owns a page, as the rule reads it (R-0026 §3, T-0209): `role` is the caller's own role in that space (null: not a member, or no account was asked for),
+ * `publicPages` whether the space allows public pages. null for a page that is not in a shared space (a personal page, a house page).
+ */
+export interface PageSpace {
+  role: SpaceRole | null;
+  publicPages: boolean;
+}
 
 /** What the store knows about an invite and its page, read in one statement (T-0168). */
 export interface InviteFacts {
@@ -122,6 +136,8 @@ export interface ArtifactState {
   visibility: "restricted" | null;
   /** The caller's own grant on the page (R-0024 I1), or null (none, or no account was asked for). */
   grant: PageGrantRole | null;
+  /** The shared space that owns the page and the caller's role in it (T-0209), or null. */
+  space: PageSpace | null;
 }
 
 /** One take-down of a page (R-0005 §6.2). Its id is the receipt for putting the page back. */
@@ -361,6 +377,8 @@ export interface ScreenshotTarget {
   shown: boolean;
   /** The caller's own grant on the page (R-0024 I1), or null (none, or no account was asked for). */
   grant: PageGrantRole | null;
+  /** The shared space that owns the page and the caller's role in it (T-0209), or null. */
+  space: PageSpace | null;
   /** Where the current version's html is. */
   fileKey: string;
   /** Where its screenshot is, if it has one. */
@@ -407,7 +425,7 @@ export interface ArtifactStore {
     artifactId: string,
     versionLimit: number,
     account?: string | null,
-  ): Promise<(ArtifactRecord & { owner: string | null; ownerSuspended: boolean; grant: PageGrantRole | null }) | null>;
+  ): Promise<(ArtifactRecord & { owner: string | null; ownerSuspended: boolean; grant: PageGrantRole | null; space: PageSpace | null }) | null>;
   /** The id of the artifact a link was made for, revoked links included. */
   findByLink(linkHash: string): Promise<string | null>;
   /**
