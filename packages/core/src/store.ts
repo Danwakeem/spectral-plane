@@ -499,6 +499,14 @@ export interface ArtifactStore {
    */
   createSpace(space: { id: string; name: string; createdBy: string; at: string; max: { created: number; member: number } }): Promise<{ kind: "created" } | { kind: "created_limit"; max: number } | { kind: "member_limit" } | { kind: "refused" }>;
   /**
+   * Moves one page to another owner (T-0211): a shared space, or the caller's own personal space (`to` is then `caller`). One batch whose first statement re-checks, as it writes, that
+   * the page is still `from`'s, shown (a live link, an owner who is not suspended), that `caller` is a live account who owns it or is an admin of the space that does, that `caller` owns `to`
+   * or is its contributor or admin (a space whose creator is suspended takes nothing), and that the page and its bytes fit `to`'s limits (the account's or the space's row, else `defaults`).
+   * In the same statement the page becomes private if `to` forbids public pages. The batch's other statements drop the page's filing in any other owner's folders and end its invite links
+   * that are not yet accepted. "limit_pages" / "limit_bytes": the target was full, nothing changed. "refused": the page or a role was not as read, nothing changed.
+   */
+  movePage(move: { artifactId: string; from: string; to: string; caller: string; at: string; defaults: { bytes: number; pages: number } }): Promise<"moved" | "limit_pages" | "limit_bytes" | "refused">;
+  /**
    * Deletes the folder and, in the same transaction, moves the pages and folders in it up to its parent (the top level if none).
    * "exists": a folder in it has the name of one in the parent, nothing was changed. "missing": none of that id is the account's.
    */

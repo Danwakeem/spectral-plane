@@ -74,6 +74,7 @@ export {
   listMyFolders,
   listMySpaces,
   createMySpace,
+  moveMyPagesToSpace,
   SPACES_CREATED_DEFAULT,
   SPACES_MEMBER_MAX,
   type MySpace,

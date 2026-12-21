@@ -3487,6 +3487,75 @@ export async function createMySpace(input: unknown, ctx: PersonContext): Promise
   }
 }
 
+/** What one page's move answered: done (`moved` false when the page was already in the target, so nothing changed), or the refusal's code and its fixed words. */
+export type MovePageAnswer = { artifactId: string | null; ok: true; moved: boolean } | { artifactId: string | null; ok: false; code: string; message: string };
+
+/**
+ * Moves pages from one space to another (T-0211, R-0026 §3, R-0020 §6.4): the one transfer of ownership. `target` is a shared space's id, or absent for the caller's own personal space;
+ * `artifactIds` is at most BULK_PAGES_MAX ids, each judged alone and answered in turn (a page named twice is done once). Session and form token only: no key, tool or `/v1` call moves a page.
+ * Who may: the owner of a page in their personal space, into a space where they are Contributor or Admin; an Admin of a shared space, out of it, into their personal space or a space where
+ * they are Contributor or Admin. Nobody else: a Viewer, a Contributor, a person with only a grant and a non-member get the unknown-page answer, byte for byte the one for an id that does
+ * not exist, and a target the caller cannot use is the one unknown-space answer before anything is done (an account's id is no space). A page that is archived, taken down or not shown is not
+ * moved (the manager is told; everyone else gets the unknown answer). The write re-checks every role and the target's limits (`ArtifactStore.movePage`). A moved page keeps its link,
+ * versions, comments, pictures, data and grants; it lands unfiled, becomes private if the target forbids public pages, and its unaccepted invite links end.
+ */
+export async function moveMyPagesToSpace(input: unknown, ctx: PersonContext): Promise<Result<{ results: MovePageAnswer[] }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const principal = person.value.principal;
+  const account = principal.account!;
+  const ids = field(input, "artifactIds");
+  if (!Array.isArray(ids) || ids.length === 0) return fail("invalid_request", "artifactIds must be a list of pages");
+  if (ids.length > BULK_PAGES_MAX) return fail("invalid_request", `name at most ${BULK_PAGES_MAX} pages at once`);
+  const named = field(input, "target");
+  let to = account;
+  if (named !== undefined) {
+    const access = await spaceAccess(person.value, ctx, named, "edit");
+    if (!access.ok) return access;
+    to = access.value.id;
+  }
+  const results: MovePageAnswer[] = [];
+  const seen = new Set<string>();
+  const refused = (artifactId: string | null, code: string, message: string): MovePageAnswer => ({ artifactId, ok: false, code, message });
+  for (const raw of ids) {
+    const artifactId = typeof raw === "string" && ARTIFACT_ID.test(raw) ? raw : null;
+    if (artifactId === null) {
+      results.push(refused(null, "not_found", "no such artifact"));
+      continue;
+    }
+    if (seen.has(artifactId)) continue;
+    seen.add(artifactId);
+    try {
+      const state = await ctx.store.stateOf(artifactId, account);
+      // Out of the person's own space as its owner; out of a shared space only as its Admin (the rule gives "manage"). Anything else is the unknown answer.
+      const own = state !== null && state.owner === account;
+      const admin = state !== null && state.owner !== null && state.space !== null && state.space.role === "admin" && roleOfState(principal, state) === "manage";
+      if (!state || state.owner === null || (!own && !admin)) {
+        results.push(refused(artifactId, "not_found", "no such artifact"));
+        continue;
+      }
+      if (state.owner === to) {
+        results.push({ artifactId, ok: true, moved: false });
+        continue;
+      }
+      if (!state.live || state.ownerSuspended) {
+        results.push(refused(artifactId, "conflict", "this page is archived or taken down, so it was not moved. Put it back first"));
+        continue;
+      }
+      const done = await ctx.store.movePage({ artifactId, from: state.owner, to, caller: account, at: ctx.now.toISOString(), defaults: { bytes: ACCOUNT_LIMITS.storageBytes, pages: ACCOUNT_LIMITS.pages } });
+      results.push(
+        done === "moved" ? { artifactId, ok: true, moved: true }
+        : done === "limit_pages" ? refused(artifactId, "limit_reached", "that space has reached its limit of pages, so the page was not moved")
+        : done === "limit_bytes" ? refused(artifactId, "limit_reached", "that space has reached its limit of stored pages and images, so the page was not moved")
+        : refused(artifactId, "not_found", "no such artifact"),
+      );
+    } catch {
+      results.push(refused(artifactId, "unavailable", "storage failed"));
+    }
+  }
+  return { ok: true, value: { results } };
+}
+
 // Folders of the Pages screen (T-0118, FDN-065). A person's own, nested, in the app only: no key and no agent sees or changes one. Every
 // capability takes the session's token (and the form token for a change). The account is the session's; every folder and page named is
 // checked against it, and one that is not the account's answers exactly as one that does not exist.

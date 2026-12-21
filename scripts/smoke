@@ -1814,6 +1814,12 @@ json_headers_are "app react: a space make without a session"
 app_request "app react: a space make from elsewhere" /_api/spaces/make -X POST -H 'Origin: https://elsewhere.invalid' -H 'Content-Type: application/json' --data '{}'
 want "app react: a space make from elsewhere" 403
 json_headers_are "app react: a space make from elsewhere"
+app_request "app react: a page move between spaces without a session" /_api/pages/move-space -X POST -H "Origin: $app_origin" -H 'Content-Type: application/json' --data '{}'
+want "app react: a page move between spaces without a session" 401
+json_headers_are "app react: a page move between spaces without a session"
+app_request "app react: a page move between spaces from elsewhere" /_api/pages/move-space -X POST -H 'Origin: https://elsewhere.invalid' -H 'Content-Type: application/json' --data '{}'
+want "app react: a page move between spaces from elsewhere" 403
+json_headers_are "app react: a page move between spaces from elsewhere"
 app_request "app react: a key is no space session" /_api/spaces -H 'Authorization: Bearer x:y:z'
 want "app react: a key is no space session" 403
 json_headers_are "app react: a key is no space session"
