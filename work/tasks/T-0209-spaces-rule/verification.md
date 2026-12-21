@@ -2,9 +2,24 @@
 task: T-0209
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: b1d757e4ba9682f90cf1a5db78697e7160ecd9e6
+reviewed_head: be418921ba3e58b3a9c73ba39a3ce29f7285392b
 verdict: pass
 ---
+
+# T-0209 verification, round 3 (test-only commit)
+
+Reviewed `be41892` (the executive's commit on `b1d757e`). It changes only `workers/view/browser-test/comments.test.mjs`: before the search, the page's own id is removed from the text the frame was sent (`data-got`). No product code changed.
+
+- **The diagnosis is right.** Since T-0207 (`12f177d`, on `main`), the chat view posts `{ speckPageId, speckTitle }` to the page (`page-preview.html`). The page id is random hex, so it can contain the commenter's label `e2e`, and the CI run's id `…-a481-e2ed276f75d0` did. T-0209 cannot be the cause: on the view side, the only file the branch changes relative to `origin/main` is this test. `page-preview.html`, `workers/view` and the app are untouched.
+- **The test is not weakened.** Only the exact id string is removed. The note (`PRIVATE-NOTE-7731`, which contains non-hex letters) can never be part of it. The thread id and comment id are separate UUIDs. The label and the words `viaName`, `threadId`, `comments` and `body` are still searched across everything else that was sent. Mutation: adding `"speckBubbles"` (sent in another message) to the list of secrets made the test fail in both modes (`expected '{"speckPageId":"","speckTitle":"hosti…' not to contain 'speckBubbles'`). This also shows the id was taken out and nothing else. The file was restored afterwards.
+- **No other place has the same chance collision.**
+  - `comments.test.mjs` line ~418 searches `data-got` only for `SECRET-NOTE-4821` and `seeded thread`, which contain uppercase letters, a space or non-hex letters, so a hex id cannot contain them.
+  - `save-comment.test.mjs` records `data-got` but never searches it.
+  - `chat-preview.test.mjs`: its negative checks are `/X\d|Y1/` (uppercase), words containing non-hex letters, and a font regex.
+  - `comments.test.mjs` line ~868 compares a whole thread id.
+  - None needs the fix.
+- **Ran:** `npx vitest run --config vitest.browser.config.ts workers/view/browser-test/comments.test.mjs` passed: 40 passed, 3 skipped.
+- **Verdict:** pass. Rounds 1 and 2 stand. Nothing new for S2.
 
 # T-0209 verification, round 2
 
