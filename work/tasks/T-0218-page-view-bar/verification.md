@@ -2,7 +2,7 @@
 task: T-0218
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: 0d3f6215e38f1270a0f88a20327a97e1519cb739
+reviewed_head: 40b57664ccec698850ba4857e983c450486514df
 verdict: pass-with-notes
 ---
 
@@ -124,3 +124,7 @@ None.
 - A page taken down by Spectral Plane (`removed`): it uses the same conditions as archived.
 - The comment bubbles inside the frame: the probe did not press one. The popover's Escape and focus rules are covered by `app-comments-react`, which passes.
 - A comparison against the base branch in the browser: claims about earlier behaviour (S-3, S-4) come from reading the code.
+
+## Note from the executive
+
+The branch was reviewed at `0d3f6215e38f1270a0f88a20327a97e1519cb739`, built on the T-0214 branch. After T-0214 merged as #271 it was replayed onto `main` with no conflict; the code commit is now `40b57664ccec698850ba4857e983c450486514df` and `reviewed_head` points to it. No code differs from what was reviewed. Checks were run again on the replayed branch (see the pull request).

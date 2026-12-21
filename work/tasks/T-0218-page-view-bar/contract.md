@@ -1,7 +1,7 @@
 ---
 id: T-0218
 title: "Page view bar: one row, comments as a tag, the copied notice goes away"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
