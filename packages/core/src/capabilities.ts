@@ -230,7 +230,7 @@ const atLeast = (role: Role | null, need: Role): boolean => role !== null && ROL
  * row of `page_grants` and `space` the caller's role in the page's own space, both read with the page's other facts; no other space is read.
  * `mayReach` stays beside it, for the `founder` key's reading and take-down: the founder has no role.
  */
-const roleOf = (principal: AgentPrincipal, page: { createdBy: string; owner: string | null; shown: boolean; grant: PageGrantRole | null; space?: PageSpace | null }): Role | null => {
+const roleOf = (principal: AgentPrincipal, page: { createdBy: string; owner: string | null; shown: boolean; grant: PageGrantRole | null; space: PageSpace | null }): Role | null => {
   if (mayActOn(principal, page.createdBy, page.owner)) return "manage";
   if (principal.account === undefined) return null;
   if (page.owner === null || page.createdBy === "e2e") return null;
@@ -3045,7 +3045,9 @@ export async function setMyPageVisibility(
   let owner = person.value.principal.account!;
   const state = await ctx.store.stateOf(artifactId, owner);
   if (state && state.space !== null && state.owner !== null && state.owner !== owner) {
-    if (state.space.role !== "contributor" && state.space.role !== "admin") return noSuchArtifact();
+    // By the rule, not by the raw role: a page that is not shown gives a Contributor nothing, an Admin still manages it (R-0026 §3). A role from a grant alone is no space role.
+    const spaceRole = state.space.role;
+    if ((spaceRole !== "contributor" && spaceRole !== "admin") || !atLeast(roleOfState(person.value.principal, state), "edit")) return noSuchArtifact();
     if (visibility === "public" && !state.space.publicPages) return fail("conflict", "this space does not allow public pages, so nothing was changed.");
     owner = state.owner;
   }

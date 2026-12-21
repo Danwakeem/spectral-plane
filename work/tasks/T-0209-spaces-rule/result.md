@@ -42,3 +42,9 @@
 - `npx vitest run --project view`: 15 files pass, 444 tests pass, 1 fail (`sdk.test.mjs`, `@ui-sdk/web` missing in the worktree).
 - `npx vitest run --project smoke`: 1 file, 55 tests pass. `scripts/deploy-guard`: ok.
 - `scripts/work-check lint`: see the final report.
+
+## Round 2
+- **B1** (`setMyPageVisibility`): for a page of a space the check is now the rule, not the raw role: the caller must hold a Contributor or Admin row **and** `atLeast(roleOfState(...), "edit")`. A Contributor on an archived, founder-taken-down or creator-suspended page gets the stranger's answer (single and bulk, which calls the same capability) and nothing is written; an Admin's `manage` still reaches an archived page, as an owner's does. A grant alone is no space role. No other place reads `space.role` to authorize: the other uses of `space` only choose refusal wording (`state.space !== null`) and `roleOf` itself.
+- **S-1**: every SQL reading a space (`spaceOf`, `suspended()`, `guardSql`/`commentLimitsSql`/`limitsOf`, the `setVisibility` check, `listShared`'s membership test) ignores a `spaces` row whose id is also an `accounts` id. Test: a colliding row (limit 1 a day, public pages off, Admin and Viewer members, creator suspended) gives its "Admin" and "Viewer" nothing on the person's pages and the person keeps manage, default limits and being served.
+- **S-5**: `roleOf`'s `space` argument is required (`PageSpace | null`).
+- Tests added to `space-roles.test.ts`: archived / founder-down / creator-suspended Contributor (single and bulk), Admin on an archived page, the colliding row.

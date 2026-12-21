@@ -31,7 +31,7 @@ import type { Env } from "./env";
 const suspended = (artifactId: string) =>
   `(EXISTS (SELECT 1 FROM artifacts sa JOIN accounts sc ON sc.id = sa.owner WHERE sa.id = ${artifactId} AND sc.suspended_at IS NOT NULL)` +
   // A page of a shared space is not served while the space's creator is suspended (R-0026 §3, T-0209); a suspended member's pages in another person's space stay.
-  ` OR EXISTS (SELECT 1 FROM artifacts sb JOIN spaces sp ON sp.id = sb.owner JOIN accounts sd ON sd.id = sp.created_by WHERE sb.id = ${artifactId} AND sd.suspended_at IS NOT NULL))`;
+  ` OR EXISTS (SELECT 1 FROM artifacts sb JOIN spaces sp ON sp.id = sb.owner JOIN accounts sd ON sd.id = sp.created_by WHERE sb.id = ${artifactId} AND sd.suspended_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = sp.id)))`;
 
 /**
  * The role of the caller's own grant on the page, as SQL: 'view' or 'edit', or NULL. `account` is an SQL expression (an account id or NULL);
@@ -45,8 +45,9 @@ const grantOf = (artifactId: string, account: string) =>
  * alias, `account` an SQL expression (an account id or NULL).
  */
 const spaceOf = (a: string, account: string) =>
-  `(SELECT sp.public_pages FROM spaces sp WHERE sp.id = ${a}.owner) AS space_public,
-                (SELECT sm.role FROM space_members sm WHERE sm.space_id = ${a}.owner AND sm.account_id = ${account}) AS space_role`;
+  `(SELECT sp.public_pages FROM spaces sp WHERE sp.id = ${a}.owner AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = sp.id)) AS space_public,
+                (SELECT sm.role FROM space_members sm WHERE sm.space_id = ${a}.owner AND sm.account_id = ${account}
+                    AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = sm.space_id)) AS space_role`;
 const spaceRole = (value: unknown): SpaceRole | null => (value === "viewer" || value === "contributor" || value === "admin" ? value : null);
 /** The columns of `spaceOf` as the core knows them. A role this code does not know gives no access. */
 const spaceFacts = (row: { space_public?: unknown; space_role?: unknown }): PageSpace | null =>
@@ -79,7 +80,7 @@ function guardSql(at: number) {
   const [picture, pictureOf, maxOnPage, maxInDay] = [at_(9), at_(10), at_(11), at_(12)];
   // The owner's own limit: an account's row, or a shared space's (T-0209), else the default. A page's owner is one or the other.
   const own = (column: string, fallback: string) =>
-    `COALESCE((SELECT ${column} FROM accounts WHERE id = ${owner}), (SELECT ${column} FROM spaces WHERE id = ${owner}), ${fallback})`;
+    `COALESCE((SELECT ${column} FROM accounts WHERE id = ${owner}), (SELECT ${column} FROM spaces WHERE id = ${owner} AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = spaces.id)), ${fallback})`;
   const storage =
     `((SELECT COALESCE(SUM(v.bytes), 0) FROM versions v JOIN artifacts x ON x.id = v.artifact_id WHERE x.owner = ${owner})` +
     ` + (SELECT COALESCE(SUM(i.bytes), 0) FROM images i JOIN artifacts x ON x.id = i.artifact_id WHERE x.owner = ${owner})` +
@@ -132,7 +133,7 @@ const commentLimitsSql = (o: string, s: string, m: string, w: string, b: string,
   `(SELECT COUNT(*) FROM comment_changes cw JOIN artifacts xw ON xw.id = cw.artifact_id WHERE xw.owner = ${o} AND cw.created_at >= ${s}) < ${w}` +
   ` AND (SELECT COALESCE(SUM(v.bytes), 0) FROM versions v JOIN artifacts x ON x.id = v.artifact_id WHERE x.owner = ${o})` +
   ` + (SELECT COALESCE(SUM(i.bytes), 0) FROM images i JOIN artifacts x ON x.id = i.artifact_id WHERE x.owner = ${o})` +
-  ` + ${commentBytes(o)} + ${b} <= COALESCE((SELECT limit_bytes FROM accounts WHERE id = ${o}), (SELECT limit_bytes FROM spaces WHERE id = ${o}), ${m})))`;
+  ` + ${commentBytes(o)} + ${b} <= COALESCE((SELECT limit_bytes FROM accounts WHERE id = ${o}), (SELECT limit_bytes FROM spaces WHERE id = ${o} AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = spaces.id)), ${m})))`;
 
 async function writeComment(env: Env, w: CommentWrite): Promise<CommentOutcome> {
   const g = w.guard;
@@ -470,7 +471,7 @@ export function artifactStore(env: Env): ArtifactStore {
             AND a.owner <> ?1 AND a.created_by <> 'e2e'
             AND (oa.id IS NOT NULL OR EXISTS (SELECT 1 FROM spaces sp WHERE sp.id = a.owner))
             AND NOT ${suspended("a.id")}
-            AND NOT EXISTS (SELECT 1 FROM space_members sm WHERE sm.space_id = a.owner AND sm.account_id = ?1)
+            AND NOT EXISTS (SELECT 1 FROM space_members sm WHERE sm.space_id = a.owner AND sm.account_id = ?1 AND oa.id IS NULL)
             AND EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = a.id AND l.revoked_at IS NULL)
             AND (?2 IS NULL OR a.created_at < ?2 OR (a.created_at = ?2 AND a.id < ?3))
             ${titleHas}
@@ -1045,7 +1046,7 @@ export function artifactStore(env: Env): ArtifactStore {
         `UPDATE artifacts SET visibility = ?2,
                 visitor_edits = CASE WHEN ?2 IS NOT NULL THEN NULL WHEN ?5 = 1 THEN 'on' WHEN ?5 = 0 THEN NULL ELSE visitor_edits END
           WHERE id = ?1 AND (owner = ?3 OR (?4 = 1 AND owner IS NULL AND created_by <> 'e2e'))
-            AND (?2 IS NOT NULL OR NOT EXISTS (SELECT 1 FROM spaces sp WHERE sp.id = artifacts.owner AND sp.public_pages = 0))`,
+            AND (?2 IS NOT NULL OR NOT EXISTS (SELECT 1 FROM spaces sp WHERE sp.id = artifacts.owner AND sp.public_pages = 0 AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = sp.id)))`,
       )
         .bind(artifactId, visibility, owner, house ? 1 : 0, visitorEdits === undefined ? null : visitorEdits ? 1 : 0)
         .run();
@@ -1434,7 +1435,7 @@ export function artifactStore(env: Env): ArtifactStore {
 
     async limitsOf(accountId) {
       const row = await env.DB.prepare(
-        "SELECT limit_bytes AS bytes, limit_pages AS pages, limit_per_day AS perDay FROM accounts WHERE id = ?1 UNION ALL SELECT limit_bytes, limit_pages, limit_per_day FROM spaces WHERE id = ?1",
+        "SELECT limit_bytes AS bytes, limit_pages AS pages, limit_per_day AS perDay FROM accounts WHERE id = ?1 UNION ALL SELECT limit_bytes, limit_pages, limit_per_day FROM spaces WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = spaces.id)",
       )
         .bind(accountId)
         .first<{ bytes: number | null; pages: number | null; perDay: number | null }>();

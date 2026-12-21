@@ -633,3 +633,65 @@ describe("removing a member", () => {
     expect((await viaHttp(t.cy.key, "GET", `/v1/artifacts/${there}`)).body.role).toBe("edit");
   });
 });
+
+describe("a page that is not shown gives a Contributor nothing, for visibility too (T-0209 round 2, B1)", () => {
+  const post = (who: Person, path: string, body: Record<string, unknown>) =>
+    worker.fetch(new Request(`${APP}${path}`, { method: "POST", headers: { Cookie: `__Host-session=${who.token}`, Origin: APP, "Content-Type": "application/json" }, body: JSON.stringify({ csrf: who.csrf, ...body }) }) as never, env);
+  const answer = async (r: Response) => ({ status: r.status, text: await r.text() });
+  const visibilityOf = async (id: string) => (await viaHttp(FOUNDER, "GET", `/v1/artifacts/${id}`)).body.visibility as string;
+  const asks = (who: Person, id: string) => [
+    () => post(who, "/_api/pages/visibility", { artifactId: id, visibility: "public" }),
+    () => post(who, "/_api/pages/bulk", { action: "public", items: [{ artifactId: id }] }),
+  ];
+
+  for (const reason of ["archived", "taken down by the founder", "the creator suspended"] as const) {
+    it(`answers a Contributor as a stranger, single and bulk, and writes nothing: ${reason}`, async () => {
+      const t = await setup();
+      if (reason === "archived") expect((await t.http(t.ada.key, "take-down")).ok).toBe(true);
+      else if (reason === "taken down by the founder") expect((await viaHttp(FOUNDER, "POST", `/v1/artifacts/${t.id}/take-down`, {})).ok).toBe(true);
+      else await suspend(t.ada, true);
+      for (const [i, ask] of asks(t.cy, t.id).entries()) {
+        const got = await answer(await ask());
+        expect(got, `ask ${i}`).toEqual(await answer(await asks(t.sam, t.id)[i]!()));
+      }
+      expect(await visibilityOf(t.id)).toBe("restricted");
+    });
+  }
+
+  it("lets an Admin change an archived page, as an owner does today", async () => {
+    const t = await setup();
+    expect((await t.http(t.ada.key, "take-down")).ok).toBe(true);
+    expect((await asks(t.ada, t.id)[0]!()).status).toBe(200);
+    expect(await visibilityOf(t.id)).toBe("public");
+    const owner = await person("Olga");
+    const own = await publish(owner, "own");
+    expect((await viaHttp(owner.key, "POST", `/v1/artifacts/${own}/take-down`, {})).ok).toBe(true);
+    expect((await asks(owner, own)[0]!()).status).toBe(200);
+  });
+});
+
+describe("a space row whose id is an account id counts for nothing (T-0209 round 2, S-1)", () => {
+  it("leaves the account's personal pages, limits and serving to the account, and gives the colliding space's Admin nothing", async () => {
+    const t = await setup();
+    const bob = await person("Bob");
+    const page = await publish(bob, "bob's");
+    await makePublic(page);
+    await env.DB.prepare("INSERT INTO spaces (id, name, created_by, created_at, public_pages, limit_per_day, limit_bytes) VALUES (?, 'Clash', ?, ?, 0, 1, 1)").bind(bob.accountId, t.ada.accountId, new Date().toISOString()).run();
+    await member(bob.accountId, t.ada, "admin");
+    await member(bob.accountId, t.vic, "viewer");
+    expect((await viaHttp(t.ada.key, "GET", `/v1/artifacts/${page}`)).body).toEqual({ error: { code: "not_found", message: "no such artifact" } });
+    expect((await viaHttp(t.ada.key, "POST", `/v1/artifacts/${page}/take-down`, {})).ok).toBe(false);
+    expect((await viaHttp(t.vic.key, "GET", `/v1/artifacts/${page}`)).ok).toBe(false);
+    // Bob keeps everything: manage, the default limits (the row's 1 a day and 1 byte do not apply), the public setting, and being served when the "creator" is suspended.
+    expect((await viaHttp(bob.key, "GET", `/v1/artifacts/${page}`)).body.role).toBe("manage");
+    expect((await viaHttp(bob.key, "POST", `/v1/artifacts/${page}/versions`, { baseVersion: 1, html: HTML("two") })).ok).toBe(true);
+    expect((await viaHttp(bob.key, "POST", `/v1/artifacts/${page}/versions`, { baseVersion: 2, html: HTML("three") })).ok).toBe(true);
+    expect(await store().limitsOf(bob.accountId)).toEqual({ bytes: null, pages: null, perDay: null });
+    const link = (await env.DB.prepare("SELECT link_id FROM links WHERE artifact_id = ?").bind(page).first<{ link_id: string }>())!.link_id;
+    await suspend(t.ada, true);
+    expect((await viewArtifact({ linkId: link }, { store: store() })).ok).toBe(true);
+    const visible = await worker.fetch(new Request(`${APP}/_api/pages/visibility`, { method: "POST", headers: { Cookie: `__Host-session=${bob.token}`, Origin: APP, "Content-Type": "application/json" }, body: JSON.stringify({ csrf: bob.csrf, artifactId: page, visibility: "restricted" }) }) as never, env);
+    expect(visible.status).toBe(200);
+    expect(await store().setVisibility({ artifactId: page, owner: bob.accountId, house: false, visibility: null })).toBe(true);
+  });
+});
