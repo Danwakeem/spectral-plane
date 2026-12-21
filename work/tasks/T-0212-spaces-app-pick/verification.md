@@ -2,11 +2,54 @@
 task: T-0212
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: 3bcc056e7ace32f8d91b07f91368f8253f81cbf7
+reviewed_head: aaa9701d25206eb3f5ab10704f72e364576375d8
 verdict: pass-with-notes
 ---
 
 # T-0212 verification
+
+## Round 2
+
+Reviewed the product change in `3bcc056..aaa9701` on branch `clanker/practical-clarke-it48ap`. It is one commit, `aaa9701`, which changes `routes/pages.tsx` and `components/space-picker.tsx`. The picker now sits on the heading's own line, in an `h-9` row, aligned to the right. Its menu opens aligned to the end, and the button is capped at 55% of the row (`sm:max-w-xs` from the `sm` width up). The other commits in that range touch only the task files.
+
+**What I ran (all pass):**
+
+| Command | Result |
+| --- | --- |
+| `npm run build:app` | pass |
+| `npm run check` | pass |
+| `npm run lint:react` | pass |
+| `npx vitest run --config vitest.browser.config.ts` with `stay-signed-in`, `spaces-react`, `app-react`, `folders-react`, `pins-react`, `bulk-react`, `browse-react`, `page-invites-react` | 8 files, 56 tests, all pass (66.8 s, run side by side) |
+
+`stay-signed-in` is the test that failed in CI on `3bcc056`, and it now passes.
+
+**Tests.** No test file is in `3bcc056..aaa9701`, so no test was changed, skipped or weakened by the fix.
+
+**How I looked at it.** I used a throwaway Playwright file on the test stack, in the light theme. I deleted it from the tree afterwards; a copy is in `/tmp/spectral-plane/T-0212-review/shots/`. It covered three states, each at 1280 and 390 wide, with the picker closed and open:
+- a shared space whose name is 59 characters long ("The quarterly planning space for the whole design team 2027"),
+- Personal,
+- the not-found state.
+
+I took the open-menu screenshots after the menu's animations had finished. My first attempt caught the menu while it was still fading in.
+
+Measured positions (at device scale 1):
+- **Search field.** The top of the search field is at y = 180 in every state at both widths. The heading row keeps the place the loading shapes draw.
+- **Heading and picker.** The heading is at y = 88 and is 36 px tall in every state.
+- **Horizontal scrolling.** None. The page is never wider than the window (`scrollWidth` equals `innerWidth`).
+- **At 1280 wide.** The picker is 320 px wide. The long name is cut with an ellipsis ("The quarterly planning space for the…"; its text is 402 px wide in a 246 px box).
+- **At 390 wide.** The picker is 197 px wide, from x 177 to 374. The name is cut to "The quarterly pla…", and the picker stays clear of the heading, which ends at x 102. The picker is 40 px tall (`max-md:h-10`) in the 36 px row, so it reaches 2 px above and below the row. It does not overlap anything and does not move what is below it.
+- **The open menu.** It opens below the button, aligned to the right edge, inside the window at both widths (at 390: x 119 to 374). It covers the subtitle and the search row while open, which is what a dropdown does. The space's name in the menu is also cut with an ellipsis, with "Admin" and the check beside it.
+- **Not-found state.** "Pages" and the picker, which reads "Personal", sit on one line, with the card below.
+
+**Nothing overlaps, is cut off wrongly or looks broken.** The 390-wide and 1280-wide screenshots of the shared space, with the picker closed, are at `/tmp/claude-0/s/646247094658/scratchpad/t0212-r2-phone.png` and `/tmp/claude-0/s/646247094658/scratchpad/t0212-r2-wide.png` (device scale 2). The others are in `/tmp/spectral-plane/T-0212-review/shots/`.
+
+**Blocking findings:** none.
+
+**Suggestions:** the round-1 suggestions S-1 to S-4 stand as they were; this round adds none.
+
+**What I could not verify:** the dark and arcade themes, and widths other than 390 and 1280.
+
+## Round 1
 
 Reviewed `origin/main..3bcc056` in `.worktrees/T-0212` (3 commits: contract, the build, a result fix). Read `AGENTS.md`, the contract, `result.md`, the whole diff, the Spaces section of `workers/api/README.md` and the `/_api/` routes in `workers/api/src/app-react.ts`.
 
