@@ -2,11 +2,51 @@
 task: T-0219
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: 419451008e03304f25040a11fb68dec97b0b5718
+reviewed_head: 9d91a74f0c60ad4ac59341140040a3727b3a5dee
 verdict: pass-with-notes
 ---
 
 # T-0219 verification: Make a key in an in-app dialog
+
+## Round 2: the browser test's poll timeout (commit `9d91a74`)
+
+I reviewed `4194510..9d91a74` on branch `t-0219-r2`, in `.worktrees/T-0219`.
+
+**What changed since round 1.**
+- `21977b8` changes only the line `Review rounds: 1` in the contract.
+- `9d91a74` changes only `workers/view/browser-test/app-comments-react.test.mjs`. Two `expect.poll` calls now pass `{ timeout: 10_000 }` instead of the default 1 s:
+  - the frame moved by script to another frame address must be answered `404`;
+  - the page framed by another site must be answered exactly `[404]`.
+- `git range-diff` of the replay (`b34931c..7c34d9e` against the replayed `4194510`) shows the same patch; only context lines from main differ (the `makeSpaceInvite` import). So the code is still what round 1 reviewed.
+
+**(1) The diagnosis is sound.** The CI failure on #274 says `expected undefined to be 404`.
+- `undefined` means no response for that frame address had been recorded yet. A wrong answer would have shown its status, for example `expected 200 to be 404`. So the failure is about time, not content.
+- The test's `response` listener records an answer only after it has read the body (`await r.text()` for `/_frame/` addresses), which adds time on a loaded runner. The step also takes three hops: the script moves the frame, the frame requests the address, and the answer arrives.
+- Nothing this test depends on was changed by T-0219:
+  - it makes its key through the founder's `POST /v1/accounts/<id>/keys`, not the removed `POST /keys` or the new route;
+  - the `/_frame/` route (`frameRoute`, matched before the screen check in `handleReact`) is unchanged;
+  - the only T-0219 edit near it in `handleReact` is a comment;
+  - `app.ts` lost only the make-key handlers and their route line.
+- Locally, the file passes 2 of 2 on the replayed branch, each in about 25 s.
+
+**(2) The change does not weaken the test.**
+- The matchers are unchanged: `toBe(404)` and `toEqual([404])`. They are followed by the same checks that the body does not contain `OTHER-PAGE-MARKER`.
+- A poll with a longer timeout keeps retrying a mismatch and then fails. The only cost is that a real failure takes up to 10 s longer to report.
+- **Mutation.** I changed both expectations to `200` and ran the file. Both tests failed after their timeout, with `expected 404 to be 200` and `expected [ 404 ] to deeply equal [ 200 ]`, so the polls really see the `404` and still fail on any other answer. The test that runs after them also failed, which is expected because it depends on them. I restored the file with `git checkout --`.
+- A served page would also be caught: its status would not be `404`, and the marker check still follows.
+
+**Commands (at `9d91a74`).** I linked `node_modules/@spectral` in the worktree, as the executive asked; the folder is ignored by git.
+
+| Command | Result |
+| --- | --- |
+| `npm run build:app` | ok |
+| `npx vitest run --config vitest.browser.config.ts app-comments-react`, run 1 | **12 passed** (26 s) |
+| same, run 2 | **12 passed** (25 s) |
+| the mutation above (both expectations changed to `200`) | 3 failed, as expected; restored |
+
+**Blocking findings, round 2:** none. The verdict stays **pass-with-notes**. Round 1's suggestions stand as written.
+
+## Round 1
 
 I reviewed `b34931c..7c34d9e` (origin/main to the branch head) in `.worktrees/T-0219`. That range has the contract commit and `T-0219: Make a key in an in-app dialog`. I did not write this code. Before reading the diff I read `AGENTS.md` ("What matters now", the `app.ts`/`oauth.ts` row on a secret shown once, FDN-027), `work/README.md`, the contract with its threat model, and `result.md`. I reviewed it as an attacker against the publish-key boundary.
 
