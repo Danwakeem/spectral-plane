@@ -586,7 +586,8 @@ describe("a hostile page in the view", () => {
     // A frame moved to another frame address by script gets the unknown-route answer: the request has no cookie and is cross-site.
     await open("Moves to another frame address", PLAN(`<script>location.href = ${JSON.stringify(`${stack.app}/_frame/pages/${people.artifactId}?v=1`)};</script>`));
     const moved = () => requests.find((r) => r.url === `${stack.app}/_frame/pages/${people.artifactId}?v=1` && !r.main);
-    await expect.poll(() => moved()?.status).toBe(404);
+    // The frame leaves, asks and is answered: three hops, which on a loaded CI runner took longer than the default one second (seen on #274).
+    await expect.poll(() => moved()?.status, { timeout: 10_000 }).toBe(404);
     expect(moved().body).not.toContain("OTHER-PAGE-MARKER");
     // The app is still where it was.
     expect(await page.evaluate(async () => (await fetch("/_api/session")).status)).toBe(200);
@@ -605,7 +606,7 @@ describe("a hostile page in the view", () => {
     const answers = [];
     other.on("response", async (r) => r.url().startsWith(stack.app) && answers.push({ status: r.status(), body: await r.text().catch(() => "") }));
     await other.goto(`${evilOrigin}/framer`);
-    await expect.poll(() => answers.map((a) => a.status)).toEqual([404]);
+    await expect.poll(() => answers.map((a) => a.status), { timeout: 10_000 }).toEqual([404]);
     expect(answers[0].body).not.toContain("OTHER-PAGE-MARKER");
     await other.close();
     // The shell's own page (/pages) loads with no policy violation: its frame-src allows only the app's frame addresses (the check below is on the shell, not on a framed address).
