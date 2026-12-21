@@ -1,7 +1,7 @@
 ---
 id: T-0230
 title: "Agents: the space rule reaches the agent, and T-0229's review notes"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
