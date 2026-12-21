@@ -17,7 +17,8 @@ describe("log-guard under Wrangler's bundling", () => {
     await fetch(`${stack.api}/healthz`, { headers: { "x-secret": secret } });
     const response = await fetch(`${stack.view}/a/${secret}`);
     expect(response.status).toBe(404);
-    expect(Number(response.headers.get("x-tried"))).toBeGreaterThan(20);
+    // On a failure, the stack's logs say which Workers answered (T-0224).
+    expect(Number(response.headers.get("x-tried")), `x-tried missing; stack logs:\n${stack.logs.join("")}`).toBeGreaterThan(20);
     await new Promise((resolve) => setTimeout(resolve, 1000));
     const output = stack.logs.join("");
     // The capture sees the Workers' own lines.
