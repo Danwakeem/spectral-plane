@@ -2,7 +2,7 @@
 task: T-0224
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: 989544767106d4e752aabdcadb9d83f2c686d50f
+reviewed_head: 0f9dfa3de9d18fb648e51e75088d24822f24859c
 verdict: pass-with-notes
 ---
 # T-0224 verification
@@ -63,3 +63,7 @@ None.
 - **S-3.** The whole fix depends on the exact text Wrangler prints. A one-line comment at `stack.mjs:138` could say that a Wrangler upgrade that changes "Ready on" shows up as every stack failing with `not ready` after 55 s.
 - **S-4.** The address-in-use regex (`stack.mjs:139`) still tests a single chunk, not the `tail`. The child's exit with code 1 covers it, as it did before; this is a possible tidy-up, not a defect.
 - **S-5.** The cause of the CI failure on #280 is still unproven, as the result says. The new log message is what would show it if it happens again.
+
+## Note from the executive
+
+After this review the branch was replayed onto `origin/main` (T-0226, #281, which changes only two React files); no conflict and no file of this task changed. `reviewed_head` now names the replayed commit (0f9dfa3de9d18fb648e51e75088d24822f24859c; it was 9895447). S-1 is the executive's slip in the contract: no browser test is named `artifact`.

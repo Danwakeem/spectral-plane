@@ -1,7 +1,7 @@
 ---
 id: T-0224
 title: "Browser test harness: a stack is ready only when its own dev servers answer"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
