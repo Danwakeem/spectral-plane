@@ -51,7 +51,7 @@ describe("the tools and the interface (criterion 1)", () => {
     // save_comment (T-0101) is for the interface alone, like preview_page.
     expect(byName.get("save_comment")._meta).toEqual({ ui: { visibility: ["app"] } });
     const others = result.tools.filter((t: any) => t.name !== "show_page" && t.name !== "preview_page" && t.name !== "save_comment" && !comments.includes(t.name));
-    expect(others).toHaveLength(18);
+    expect(others).toHaveLength(19);
     for (const t of others) expect(t._meta, t.name).toEqual({ ui: { visibility: ["model"] } });
   });
 

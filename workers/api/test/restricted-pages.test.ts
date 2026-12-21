@@ -259,7 +259,7 @@ describe("what a publish starts as, on both adapters", () => {
     const http = await (await publishHttp(p.key, "a")).json<any>();
     const mcp = (await publishMcp(p.key, "b")).structuredContent;
     for (const answer of [http, mcp]) {
-      expect(Object.keys(answer).sort()).toEqual(["artifactId", "version", "viewUrl", "visibility"]);
+      expect(Object.keys(answer).sort()).toEqual(["artifactId", "space", "version", "viewUrl", "visibility"]);
       expect(answer.visibility).toBe("restricted");
       expect(answer.viewUrl).toBe(`${APP}/pages/${answer.artifactId}`);
       expect(JSON.stringify(answer)).not.toContain("/a/");

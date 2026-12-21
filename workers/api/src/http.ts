@@ -11,6 +11,7 @@ import {
   readArtifact,
   readState,
   reviseArtifact,
+  setMyDefaultSpace,
   setState,
   takeDownArtifact,
   type CapabilityError,
@@ -78,6 +79,13 @@ export async function handleHttp(request: Request, env: Env, execution?: Executi
 
   // The key migration needs it (R-0009 §6).
   if (route === "GET /v1/whoami") return respond(await whoamiAnswer(request, env));
+
+  // The calling key's own default space (T-0229): the body is {space}, a shared space's id or "personal". The core answers it as the MCP tool does.
+  if (route === "PUT /v1/default-space") {
+    const body = await readInput(request);
+    if (!body) return tooLarge();
+    return respond(await setMyDefaultSpace(body.input, await context(request, env)));
+  }
 
   if (route === "GET /v1/artifacts") {
     const { searchParams } = new URL(request.url);

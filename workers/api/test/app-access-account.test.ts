@@ -141,7 +141,7 @@ describe("GET /_api/keys, POST /_api/keys/make and POST /_api/keys/revoke", () =
     const out = await api("/_api/keys", { token: a.token });
     expect(out.status).toBe(200);
     expect(out.body.keys.map((k: any) => [k.name, k.inUse]).sort()).toEqual([["laptop", true], ["old phone", false]]);
-    for (const k of out.body.keys) expect(Object.keys(k).sort()).toEqual(["createdAt", "id", "inUse", "name"]);
+    for (const k of out.body.keys) expect(Object.keys(k).sort()).toEqual(["createdAt", "defaultSpace", "id", "inUse", "name"]);
     expect(out.body).toMatchObject({ inUse: 1, max: 5, held: false });
     const all = JSON.stringify(out.body);
     for (const secret of [mine, theirs, SECRET_HASH, a.token, a.csrf, b.accountId, "B's secret laptop"]) expect(all).not.toContain(secret);
@@ -172,7 +172,7 @@ describe("GET /_api/agents and POST /_api/agents/revoke", () => {
     const theirs = await allow(b.accountId, "Someone else's agent");
     const out = await api("/_api/agents", { token: a.token });
     expect(out.status).toBe(200);
-    expect(out.body.agents).toEqual([{ id: mine, name: "Claude <b>Code</b>", allowedAt: expect.stringMatching(/^\d{4}-/) }]);
+    expect(out.body.agents).toEqual([{ id: mine, name: "Claude <b>Code</b>", allowedAt: expect.stringMatching(/^\d{4}-/), defaultSpace: null }]);
     expect(JSON.stringify(out.body)).not.toContain("Someone else's agent");
     for (const id of [theirs, "A".repeat(16), "no", ""]) expect(await change("/_api/agents/revoke", { token: a.token, csrf: a.csrf, fields: { agentId: id } }), id).toEqual({ status: 404, body: { error: { code: "not_found" } } });
     expect(await grantIds(b.accountId)).toEqual([theirs]);

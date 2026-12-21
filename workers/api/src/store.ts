@@ -560,14 +560,43 @@ export function artifactStore(env: Env): ArtifactStore {
 
     async memberSpace(id, account) {
       const row = await env.DB.prepare(
-        `SELECT sp.public_pages AS publicPages,
+        `SELECT sp.public_pages AS publicPages, sp.name AS name,
                 (SELECT sm.role FROM space_members sm WHERE sm.space_id = sp.id AND sm.account_id = ?2) AS role,
                 EXISTS (SELECT 1 FROM accounts cr WHERE cr.id = sp.created_by AND cr.suspended_at IS NOT NULL) AS creatorSuspended
            FROM spaces sp WHERE sp.id = ?1 AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = sp.id)`,
       )
         .bind(id, account)
-        .first<{ publicPages: number; role: string | null; creatorSuspended: number }>();
-      return row ? { role: spaceRole(row.role), publicPages: row.publicPages === 1, creatorSuspended: row.creatorSuspended === 1 } : null;
+        .first<{ publicPages: number; name: string; role: string | null; creatorSuspended: number }>();
+      return row ? { name: row.name, role: spaceRole(row.role), publicPages: row.publicPages === 1, creatorSuspended: row.creatorSuspended === 1 } : null;
+    },
+
+    async getDefaultSpace(account, kind, credentialId) {
+      return env.DB.prepare("SELECT space_id FROM agent_default_space WHERE account_id = ? AND kind = ? AND credential_id = ?").bind(account, kind, credentialId).first<string>("space_id");
+    },
+
+    async setDefaultSpace(d) {
+      if (d.space === null) {
+        await env.DB.prepare("DELETE FROM agent_default_space WHERE account_id = ? AND kind = ? AND credential_id = ?").bind(d.account, d.kind, d.credentialId).run();
+        return true;
+      }
+      // One statement: written only while the person may publish in the space, as a publish into it checks.
+      const written = await env.DB.prepare(
+        `INSERT INTO agent_default_space (account_id, kind, credential_id, space_id, set_at)
+         SELECT ?1, ?2, ?3, ?4, ?5 WHERE ${spaceWriterSql("?1", "?4")}
+         ON CONFLICT (account_id, kind, credential_id) DO UPDATE SET space_id = excluded.space_id, set_at = excluded.set_at`,
+      )
+        .bind(d.account, d.kind, d.credentialId, d.space, d.at)
+        .run();
+      return written.meta.changes === 1;
+    },
+
+    async listDefaultSpaces(account) {
+      const rows = await env.DB.prepare("SELECT kind, credential_id, space_id FROM agent_default_space WHERE account_id = ? LIMIT 100").bind(account).all<{ kind: string; credential_id: string; space_id: string }>();
+      return rows.results.flatMap((r) => (r.kind === "key" || r.kind === "agent" ? [{ kind: r.kind, credentialId: r.credential_id, space: r.space_id }] : []));
+    },
+
+    async clearDefaultSpace(account, kind, credentialId) {
+      await env.DB.prepare("DELETE FROM agent_default_space WHERE account_id = ? AND kind = ? AND credential_id = ?").bind(account, kind, credentialId).run();
     },
 
     async createSpace({ id, name, createdBy, at, max }) {
@@ -1784,9 +1813,11 @@ export function artifactStore(env: Env): ArtifactStore {
         .bind(k.keyId, k.accountId)
         .first();
       if (!key) return false;
-      await env.DB.prepare("UPDATE account_keys SET revoked_at = ? WHERE id = ? AND account_id = ? AND revoked_at IS NULL")
-        .bind(k.at, k.keyId, k.accountId)
-        .run();
+      await env.DB.batch([
+        env.DB.prepare("UPDATE account_keys SET revoked_at = ? WHERE id = ? AND account_id = ? AND revoked_at IS NULL").bind(k.at, k.keyId, k.accountId),
+        // The key's default space goes with it (T-0229); it was never read for a revoked key.
+        env.DB.prepare("DELETE FROM agent_default_space WHERE account_id = ? AND kind = 'key' AND credential_id = ?").bind(k.accountId, k.keyId),
+      ]);
       return true;
     },
 

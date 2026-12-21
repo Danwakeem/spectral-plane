@@ -24,6 +24,11 @@ export interface AgentPrincipal {
    * Text from outside: shown as text, never trusted, never a permission. Comments carry it as `via_name` (R-0016 §5.2).
    */
   name?: string;
+  /**
+   * Set by `authenticate` for a person's key (its id) and for an allowed agent (its grant's id): which credential is calling, so that a default space can be kept for it (T-0229).
+   * An id, never a secret. Absent for a house key and for a session.
+   */
+  credential?: { kind: "key" | "agent"; id: string };
 }
 
 /**
@@ -35,12 +40,13 @@ export interface TokenLookup {
    * The account and client a valid, unexpired access token for this resource belongs to, or null. `name` is what the
    * grant's `props` carried when it was made (the client's own claim, unchecked), if anything: never looked up per request.
    */
-  findGrant(token: string): Promise<{ accountId: string; clientId: string; name?: unknown } | null>;
+  findGrant(token: string): Promise<{ accountId: string; clientId: string; name?: unknown; grantId?: unknown } | null>;
   /** The rule keys use: false for an account that is suspended or does not exist. */
   accountIsActive(accountId: string): Promise<boolean>;
 }
 
 // An account id is a random UUID (`capabilities.ts`), whatever a grant says.
+const GRANT_ID = /^[A-Za-z0-9_-]{16}$/;
 const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 // Names of the three shapes R-0009 §3.1 allows, and nothing else. The agent part is words of capitals
@@ -123,7 +129,7 @@ export async function authenticate(
   key: string | null,
   env: object,
   /** Looks a person's key up by fingerprint; asked last, once, and never cached. */
-  findAccountKey?: (fingerprint: string) => Promise<{ accountId: string; name?: string } | null>,
+  findAccountKey?: (fingerprint: string) => Promise<{ keyId?: string; accountId: string; name?: string } | null>,
   tokens?: TokenLookup,
 ): Promise<AgentPrincipal | null> {
   if (!key) return null;
@@ -131,7 +137,9 @@ export async function authenticate(
     const grant = await tokens.findGrant(key);
     if (!grant || !ACCOUNT_ID.test(grant.accountId) || !(await tokens.accountIsActive(grant.accountId))) return null;
     const name = grantName(grant.name, grant.clientId);
-    return { label: `user:${grant.accountId}`, via: "oauth", account: grant.accountId, ...(name !== null && { name }) };
+    // The grant the token belongs to, when the library says it: a default space is kept for it (T-0229). Anything that is not a grant's id names none.
+    const credential = typeof grant.grantId === "string" && GRANT_ID.test(grant.grantId) ? { kind: "agent" as const, id: grant.grantId } : undefined;
+    return { label: `user:${grant.accountId}`, via: "oauth", account: grant.accountId, ...(name !== null && { name }), ...(credential && { credential }) };
   }
   const hash = await sha256Hex(key);
   const bindings = env as Record<string, unknown>;
@@ -159,7 +167,13 @@ export async function authenticate(
   const account = await findAccountKey?.(hash);
   if (!account) return null;
   const name = cleanName(account.name);
-  return { label: `user:${account.accountId}`, via: "account-key", account: account.accountId, ...(name !== null && { name }) };
+  return {
+    label: `user:${account.accountId}`,
+    via: "account-key",
+    account: account.accountId,
+    ...(name !== null && { name }),
+    ...(account.keyId !== undefined && { credential: { kind: "key" as const, id: account.keyId } }),
+  };
 }
 
 function legacyList(keyHashes: unknown): Array<[string, unknown]> | null {

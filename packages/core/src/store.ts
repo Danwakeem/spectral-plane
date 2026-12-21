@@ -96,6 +96,8 @@ export type PageGrantRole = "view" | "edit";
 
 /** What a row of `space_members` gives a member of a shared space (R-0026 §2). */
 export type SpaceRole = "viewer" | "contributor" | "admin";
+/** What a stored default space belongs to (T-0229): a person's publish key, or an agent they allowed (an OAuth grant). */
+export type DefaultKind = "key" | "agent";
 
 /**
  * The shared space that owns a page, as the rule reads it (R-0026 §3, T-0209): `role` is the caller's own role in that space (null: not a member, or no account was asked for),
@@ -519,7 +521,18 @@ export interface ArtifactStore {
    */
   listSpaces(account: string): Promise<{ id: string; name: string; role: SpaceRole; publicPages: boolean }[]>;
   /** What the caller's own row says about shared space `id`: their role (null: not a member) and the facts the rule needs. Null: no such shared space. */
-  memberSpace(id: string, account: string): Promise<{ role: SpaceRole | null; publicPages: boolean; creatorSuspended: boolean } | null>;
+  memberSpace(id: string, account: string): Promise<{ name: string; role: SpaceRole | null; publicPages: boolean; creatorSuspended: boolean } | null>;
+  /** The stored default space of one credential of `account` (T-0229): the space's id, or null when none is stored. Not checked for use: the caller reads the role. */
+  getDefaultSpace(account: string, kind: DefaultKind, credentialId: string): Promise<string | null>;
+  /**
+   * Sets the credential's default to `space`, in one statement that checks, as it writes, that `account` may publish in the space now (a live Contributor or Admin, as a publish into it checks). False: it did not.
+   * `space` null clears it (always true).
+   */
+  setDefaultSpace(d: { account: string; kind: DefaultKind; credentialId: string; space: string | null; at: string }): Promise<boolean>;
+  /** Every stored default of the account, one per credential (at most a few: keys and agents are capped). */
+  listDefaultSpaces(account: string): Promise<{ kind: DefaultKind; credentialId: string; space: string }[]>;
+  /** Forgets the credential's default (it was revoked). */
+  clearDefaultSpace(account: string, kind: DefaultKind, credentialId: string): Promise<void>;
   /**
    * Makes a shared space and its creator its admin, in one batch whose first statement checks, as it writes, that the creator made fewer than `max.created` spaces
    * (`accounts.limit_spaces` of the creator, else `max.created`) and belongs to fewer than `max.member`, and that `id` is not an account's. Two requests at once cannot both pass.

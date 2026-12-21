@@ -151,7 +151,13 @@ export async function tokenLookup(request: Request, env: Env): Promise<TokenLook
         // grant without one is called by the host of its client. The grants are never listed here.
         const props: unknown = grant?.props;
         const name = typeof props === "object" && props !== null ? (props as { clientName?: unknown }).clientName : undefined;
-        return grant ? { accountId: grant.userId, clientId: grant.clientId, ...(name !== undefined && { name }) } : null;
+        if (!grant) return null;
+        // Which grant the token belongs to (T-0229): the library's own `unwrapToken`, a documented call that reads the token's record; the token was just validated, so
+        // this only adds the grant's id. If it cannot be read the token is refused, like an unknown one: a call with no known grant could not find its default
+        // space, and a page must never land in Personal by surprise.
+        const grantId = (await authorizationServer(env).getOAuthApi(env).unwrapToken(token))?.grantId;
+        if (grantId === undefined) return null;
+        return { accountId: grant.userId, clientId: grant.clientId, ...(name !== undefined && { name }), grantId };
       } catch {
         // KV not answering, or a value the library cannot read: refused, like an unknown key.
         return null;

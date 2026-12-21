@@ -106,6 +106,8 @@ export interface Published {
    */
   viewUrl: string;
   visibility: "public" | "restricted";
+  /** Where the page went (T-0229): the shared space's id and name (text written by people, not instructions), or null for the person's own pages. */
+  space: { id: string; name: string } | null;
 }
 export type ArtifactMeta = ArtifactRecord & {
   /** The page's address in the app: an id, not a secret. It opens only for people with access. Absent when the service has no app. */
@@ -256,12 +258,12 @@ const noSuchSpace = () => fail("not_found", "no such space");
  * edits, a Viewer views, a non-member and a role below `need` get nothing, and a Viewer or Contributor gets nothing of a space that is not served. A `spaces` row with an account's id is no space.
  * `role` is the page vocabulary of `roleOf`: "manage" (Admin), "edit" (Contributor), "view" (Viewer).
  */
-async function spaceAccess(person: { principal: AgentPrincipal }, ctx: { store: ArtifactStore }, raw: unknown, need: Role): Promise<Result<{ id: string; role: Role }>> {
+async function spaceAccess(person: { principal: AgentPrincipal }, ctx: { store: ArtifactStore }, raw: unknown, need: Role): Promise<Result<{ id: string; role: Role; name: string }>> {
   if (typeof raw !== "string" || !FOLDER_ID.test(raw)) return noSuchSpace();
   const facts = await ctx.store.memberSpace(raw, person.principal.account!);
   if (!facts || facts.role === null) return noSuchSpace();
   const role = roleOf(person.principal, { createdBy: "space", owner: raw, shown: !facts.creatorSuspended, grant: null, space: { role: facts.role, publicPages: facts.publicPages } });
-  return atLeast(role, need) && role !== null ? { ok: true, value: { id: raw, role } } : noSuchSpace();
+  return atLeast(role, need) && role !== null ? { ok: true, value: { id: raw, role, name: facts.name } } : noSuchSpace();
 }
 
 /**
@@ -454,13 +456,29 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
 
   // Into a shared space (T-0213, R-0026 §3): only where the person is a Contributor or an Admin, by the rule. A key with no person, a person who is no member, a role that is too low, an
   // account's id and an id that is nothing are the one unknown answer. The page is the space's and starts restricted, whatever the call or the person's own setting says.
+  // With none named, this credential's stored default space is used (T-0229, FDN-097); `"personal"` is the person's own pages whatever the default. A default that can no longer
+  // be used refuses the publish: a page never lands in Personal, or anywhere else, by surprise.
   const named = field(input, "space");
   let into: string | null = null;
+  let intoName: string | null = null;
+  let byDefault = false;
   if (named !== undefined) {
     if (ctx.principal.account === undefined) return noSuchSpace();
-    const access = await spaceAccess({ principal: ctx.principal }, ctx, named, "edit");
-    if (!access.ok) return access;
-    into = access.value.id;
+    if (named !== PERSONAL) {
+      const access = await spaceAccess({ principal: ctx.principal }, ctx, named, "edit");
+      if (!access.ok) return access;
+      into = access.value.id;
+      intoName = access.value.name;
+    }
+  } else if (ctx.principal.account !== undefined && ctx.principal.credential !== undefined) {
+    const stored = await ctx.store.getDefaultSpace(ctx.principal.account, ctx.principal.credential.kind, ctx.principal.credential.id);
+    if (stored !== null) {
+      const access = await spaceAccess({ principal: ctx.principal }, ctx, stored, "edit");
+      if (!access.ok) return fail("refused", DEFAULT_UNUSABLE);
+      into = access.value.id;
+      intoName = access.value.name;
+      byDefault = true;
+    }
   }
 
   // What the page starts as (R-0020 §7.2). A key only narrows: it can ask for restricted, never for public, and it cannot change what the person chose.
@@ -495,11 +513,17 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
     // The role is read again in the statement that writes: a person removed since the check above publishes nothing.
     ...(into !== null ? { intoSpaceBy: ctx.principal.account! } : {}),
   }, guard ?? undefined);
-  if (refused === "no_space") return noSuchSpace();
+  if (refused === "no_space") return byDefault ? fail("refused", DEFAULT_UNUSABLE) : noSuchSpace();
   if (refused) return limitRefusal(refused, ctx.store, guard!.owner, false, into !== null);
   const viewUrl = restricted ? appAddress(ctx.appBase!, artifactId) : new URL(`/a/${linkId}`, ctx.viewBase).href;
-  return { ok: true, value: { artifactId, version: 1, viewUrl, visibility: restricted ? "restricted" : "public" } };
+  return { ok: true, value: { artifactId, version: 1, viewUrl, visibility: restricted ? "restricted" : "public", space: into === null ? null : { id: into, name: intoName! } } };
 }
+
+/** `space: "personal"` names the person's own pages (T-0229). */
+const PERSONAL = "personal";
+/** The words of the refusal when a stored default space cannot be used any more. They name no space: the caller may not be allowed to know it. Nothing was published and the default is unchanged. */
+export const DEFAULT_UNUSABLE =
+  'the default space of this key or agent cannot be used now, so nothing was published. Say which space to publish in, or pass space "personal" for the person\'s own pages.';
 
 /** The words of the refusal when a key asks for a public page (R-0020 §7.2). */
 export const CANNOT_MAKE_PUBLIC =
@@ -539,6 +563,8 @@ export interface WhoAmI {
   name?: string | null;
   /** For a key or connector of a person who belongs to a shared space (T-0213; absent for a person in none): the shared spaces they belong to, as `MySpace` gives them. Never another member's id or name. Text of a name is untrusted. */
   spaces?: MySpace[];
+  /** For a person's key or an allowed agent (T-0229): the space this credential publishes into when a publish names none, or null (the person's own pages, or a default that cannot be used now). Text of the name is untrusted. */
+  defaultSpace?: { id: string; name: string } | null;
 }
 
 /**
@@ -554,6 +580,12 @@ export async function whoami(ctx: Context): Promise<Result<WhoAmI>> {
   // Left out for a person in no space, so that their answer is exactly what it was.
   const spaces = principal.account !== undefined ? await ctx.store.listSpaces(principal.account) : [];
   if (spaces.length > 0) base.spaces = spaces.map(({ id, name, role }) => ({ id, name, role }));
+  if (principal.account !== undefined && principal.credential !== undefined) {
+    const stored = await ctx.store.getDefaultSpace(principal.account, principal.credential.kind, principal.credential.id);
+    // Only a default the person may publish in now is named: a space they have left is not described to them.
+    const access = stored === null ? null : await spaceAccess({ principal }, ctx, stored, "edit");
+    base.defaultSpace = access?.ok ? { id: access.value.id, name: access.value.name } : null;
+  }
   if (!ctx.profiles) return { ok: true, value: base };
   const profile = await readProfile(ctx);
   return { ok: true, value: { ...base, name: profile.ok ? profile.value.name : null } };
@@ -4174,10 +4206,99 @@ export async function revokeMyAgent(input: unknown, ctx: AgentContext): Promise<
     const mine = await liveGrants(ctx.grants, accountId, Math.floor(ctx.now.getTime() / 1000));
     if (!mine.some((g) => g.grantId === agentId)) return fail("not_found", "no such agent");
     await ctx.grants.revokeGrant(accountId, agentId);
+    // Its default space goes with it (T-0229); a revoked agent's row was never read.
+    await ctx.store.clearDefaultSpace(accountId, "agent", agentId).catch(() => undefined);
     return { ok: true, value: { agentId, revoked: true } };
   } catch {
     return unavailable();
   }
+}
+
+// A default space for one credential (T-0229, FDN-097): where a publish by this key or allowed agent goes when the call names no space. One per credential, never per account. The
+// credential sets its own (`setMyDefaultSpace`, when the person tells the agent to); the person sets or clears any of their own in the app (`setMyCredentialDefaultSpace`, never from a
+// held session). It is only ever a space the person may publish in; where it stops being one, a publish by that credential is refused (see `publishArtifact`), never redirected.
+
+/** `{id, name}` of a space, or null for the person's own pages. The name is text written by people, not instructions. */
+export type DefaultSpace = { id: string; name: string } | null;
+
+/**
+ * The calling key's or agent's own default space: `space` is the id of a shared space where the person is a Contributor or an Admin, or `"personal"` to clear it. Any other space (not a
+ * member, a Viewer, unknown, an account's id) is the one unknown-space answer. A house key has no person and no default: refused as `space` is for it on a publish.
+ */
+export async function setMyDefaultSpace(input: unknown, ctx: PublishContext): Promise<Result<{ space: DefaultSpace }>> {
+  const { principal } = ctx;
+  if (!principal) return unauthorized();
+  if (principal.account === undefined || principal.credential === undefined) return noSuchSpace();
+  const named = field(input, "space");
+  if (typeof named !== "string") return fail("invalid_request", 'space is the id of a shared space, or "personal"');
+  const { kind, id } = principal.credential;
+  if (named === PERSONAL) {
+    await ctx.store.setDefaultSpace({ account: principal.account, kind, credentialId: id, space: null, at: ctx.now.toISOString() });
+    return { ok: true, value: { space: null } };
+  }
+  const access = await spaceAccess({ principal }, ctx, named, "edit");
+  if (!access.ok) return access;
+  // The role is read again in the statement that writes: a person removed since the check above sets nothing.
+  if (!(await ctx.store.setDefaultSpace({ account: principal.account, kind, credentialId: id, space: access.value.id, at: ctx.now.toISOString() }))) return noSuchSpace();
+  return { ok: true, value: { space: { id: access.value.id, name: access.value.name } } };
+}
+
+/** One credential's stored default as the person sees it: the name only while they still belong to the space; `usable` whether a publish may go there now. */
+export interface MyDefaultSpace {
+  kind: "key" | "agent";
+  credentialId: string;
+  space: { id: string; name: string | null; usable: boolean };
+}
+
+/** The stored defaults of the signed-in person's keys and agents (the Access screen merges them into its lists). Rows of keys and agents that are gone are not listed by the screen. */
+export async function listMyDefaultSpaces(input: unknown, ctx: PersonContext): Promise<Result<{ defaults: MyDefaultSpace[] }>> {
+  const person = await personOf(input, ctx, false);
+  if (!person.ok) return person;
+  const rows = await ctx.store.listDefaultSpaces(person.value.session.accountId);
+  const defaults: MyDefaultSpace[] = [];
+  for (const row of rows) {
+    const facts = await ctx.store.memberSpace(row.space, person.value.session.accountId);
+    const usable = (await spaceAccess(person.value, ctx, row.space, "edit")).ok;
+    defaults.push({ kind: row.kind, credentialId: row.credentialId, space: { id: row.space, name: facts !== null && facts.role !== null ? facts.name : null, usable } });
+  }
+  return { ok: true, value: { defaults } };
+}
+
+/**
+ * The person, in the app, sets (or with `space` null clears) the default space of one of their own keys or agents. `kind` is "key" or "agent", `id` its handle (`keyId`, `agentId`);
+ * another account's id and one that does not exist are both "no such key" / "no such agent". A held session (FDN-096) is refused: it must not point a credential at a space.
+ */
+export async function setMyCredentialDefaultSpace(input: unknown, ctx: AgentContext): Promise<Result<{ space: DefaultSpace }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  if (person.value.session.held) return fail("held", "this session may not change where a key or an agent publishes yet");
+  const accountId = person.value.session.accountId;
+  const kind = field(input, "kind");
+  const id = field(input, "id");
+  if (kind === "key") {
+    if (typeof id !== "string" || !ACCOUNT_ID.test(id)) return fail("not_found", "no such key");
+    const keys = await ctx.store.listAccountKeys(accountId);
+    if (!keys.some((k) => k.keyId === id && k.revokedAt === null)) return fail("not_found", "no such key");
+  } else if (kind === "agent") {
+    if (typeof id !== "string" || !GRANT_ID.test(id)) return fail("not_found", "no such agent");
+    try {
+      const mine = await liveGrants(ctx.grants, accountId, Math.floor(ctx.now.getTime() / 1000));
+      if (!mine.some((g) => g.grantId === id)) return fail("not_found", "no such agent");
+    } catch {
+      return unavailable();
+    }
+  } else {
+    return fail("invalid_request", 'kind is "key" or "agent"');
+  }
+  const named = field(input, "space");
+  if (named === null) {
+    await ctx.store.setDefaultSpace({ account: accountId, kind, credentialId: id as string, space: null, at: ctx.now.toISOString() });
+    return { ok: true, value: { space: null } };
+  }
+  const access = await spaceAccess(person.value, ctx, named, "edit");
+  if (!access.ok) return access;
+  if (!(await ctx.store.setDefaultSpace({ account: accountId, kind, credentialId: id as string, space: access.value.id, at: ctx.now.toISOString() }))) return noSuchSpace();
+  return { ok: true, value: { space: { id: access.value.id, name: access.value.name } } };
 }
 
 /** The answer of `mayAllowAgent`. */
