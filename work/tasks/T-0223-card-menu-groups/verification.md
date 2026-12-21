@@ -2,7 +2,7 @@
 task: T-0223
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: 739a8bc28137f4146fdd8a3a70d2db73d8390b56
+reviewed_head: 1157f69d9d675abd8c68b6b0c23c2e97fd130a03
 verdict: pass-with-notes
 ---
 
@@ -83,3 +83,7 @@ None blocking.
 2. `result.md` says the "Shared with me" menus "follow from the same code". They do not have a menu at all (`SharedCard`); the statement is harmless but inaccurate.
 3. The card puts Move to a space… under "Organize" while the page view puts it under "Access". That is what the contract asked; if the founder wants the two menus to read the same, it is a one-line move in either file.
 4. The result does not mention that the top bar's Appearance menu groups ("Mode", "Theme") are now named for screen readers too; worth a line, since it is a change outside the card.
+
+## Note from the executive
+
+After this review the branch was replayed onto `origin/main` b067ce1 (T-0222, #279, which changes only `routes/page-comments.tsx`); no conflict and no file of this task changed. `reviewed_head` now names the replayed commit (1157f69d9d675abd8c68b6b0c23c2e97fd130a03; it was 739a8bc). The checks were run again on the replayed branch. S-1 (an unlabelled menu group names a label that is not there) is left as a follow-up.
