@@ -1,7 +1,7 @@
 ---
 id: T-0214
 title: "Spaces: the app's Move to a space dialog, and the page view keeps its space"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

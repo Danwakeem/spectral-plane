@@ -2,7 +2,7 @@
 task: T-0214
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: 5166a2efcbd3e8f6c241ffc65681ceb69a78a9a1
+reviewed_head: 6ef4b9be858c215cdec3f25437c7f64cb8a9f8f9
 verdict: pass-with-notes
 ---
 
@@ -82,3 +82,7 @@ None.
 - A selection of more than 50 pages (the batching loop): I read it but did not drive it.
 - A target becoming unknown mid-request (a whole-request 404). The code shows the server's message against every page; I did not drive it.
 - Timing on a real network: latencies here were local (page view ≈ 130–145 ms with 3 probes).
+
+## Note from the executive
+
+The branch was reviewed at `5166a2efcbd3e8f6c241ffc65681ceb69a78a9a1` on base `ba70643`. Before shipping it was replayed onto `main` after #268, #269 and #270 merged; the code commit is now `6ef4b9be858c215cdec3f25437c7f64cb8a9f8f9` and `reviewed_head` points to it. One conflict, in `workers/api/README.md`: both T-0213 and T-0214 added a paragraph before the "Not yet" line. Both paragraphs are kept, and the "Not yet" line no longer lists MCP and `/v1` (shipped by T-0213) or "any screen". No code differs from what was reviewed. Checks were run again on the replayed branch (see the pull request).
