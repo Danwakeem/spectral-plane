@@ -1,7 +1,7 @@
 ---
 id: T-0226
 title: "Page view menu: Move to a space sits under Organize"
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
