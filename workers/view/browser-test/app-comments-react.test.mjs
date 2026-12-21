@@ -168,9 +168,8 @@ describe("the commenting view", () => {
     await page.keyboard.press("Escape");
     await page.getByRole("link", { name: "Pages", exact: true }).first().click();
     await page.waitForURL(`${stack.app}/pages`);
-    await card.getByRole("button", { name: /Actions for/ }).click();
-    await see(page.getByRole("menuitem", { name: "Comments" }));
-    await page.getByRole("menuitem", { name: "Comments" }).click();
+    // T-0223: a published card has no Comments item in its menu; its tile is the link to the view.
+    await card.getByRole("link", { name: /Q3/ }).click();
     await page.waitForURL(`${stack.app}/pages/${plan.artifactId}`);
     await see(frameOf().locator("h1", { hasText: "Quarterly plan" }));
   });
@@ -628,8 +627,7 @@ describe("a hostile page in the view", () => {
     await page.goto(`${stack.app}/pages?folder=${folderId}`);
     const inside = page.locator('[data-slot="card"]').filter({ has: page.getByRole("heading").filter({ hasText: "Folder plan" }) });
     await see(inside);
-    await inside.getByRole("button", { name: /Actions for/ }).click();
-    await page.getByRole("menuitem", { name: "Comments" }).click();
+    await inside.getByRole("link", { name: "Folder plan" }).click();
     await page.waitForURL(`${stack.app}/pages/${mine.artifactId}`);
     await see(frameOf().locator("h1", { hasText: "Quarterly plan" }));
     await page.locator("header").getByRole("link", { name: "Pages", exact: true }).click();

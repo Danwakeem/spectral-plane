@@ -1,7 +1,7 @@
 ---
 id: T-0223
 title: "Pages: the page card's menu is grouped like the page view's"
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

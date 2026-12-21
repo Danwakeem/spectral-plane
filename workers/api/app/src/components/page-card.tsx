@@ -6,7 +6,7 @@ import { DragHandle, Tick } from "@/components/drag-handle";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { PageData } from "@/lib/api";
 import type { Can } from "@/lib/spaces";
 import { when } from "@/lib/when";
@@ -234,6 +234,9 @@ function VisitorsButton({ page, onVisitors }: { page: PageData; onVisitors: (pag
 }
 
 function ActionsMenu({ page, action, busy, can, onMove, onMoveSpace, onSwitch, onVisitors, onShare, onPin, onCopyLink }: { page: PageData; action: Action | null; busy: boolean; can: Can; onMove: (page: PageData) => void; onMoveSpace: (page: PageData) => void; onSwitch: (page: PageData) => void; onVisitors: (page: PageData) => void; onShare: (page: PageData) => void; onPin: (page: PageData, pinned: boolean) => void; onCopyLink: (page: PageData) => void }) {
+  const published = page.state === "published";
+  // The Access group has an item only for a published page, by what the person may do.
+  const hasAccess = published && (can.share || can.visibility);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -241,52 +244,70 @@ function ActionsMenu({ page, action, busy, can, onMove, onMoveSpace, onSwitch, o
           <MoreHorizontalIcon />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-44">
-        <DropdownMenuItem asChild>
-          <Link to={`/pages/${page.id}`}>
-            <MessageSquareIcon />
-            Comments
-          </Link>
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => onPin(page, page.pinnedAt === null)}>
-          {page.pinnedAt === null ? <PinIcon /> : <PinOffIcon />}
-          {page.pinnedAt === null ? "Pin" : "Unpin"}
-        </DropdownMenuItem>
-        {can.file && (
-          <DropdownMenuItem onSelect={() => onMove(page)}>
-            <FolderIcon />
-            Move to…
+      <DropdownMenuContent align="end" className="w-52">
+        {/* T-0223: grouped like the page view's menu (T-0218). A group with nothing for this page and person is not drawn, separator included. */}
+        <DropdownMenuGroup>
+          {!published && (
+            // A published page's tile is a link to this same view (the stretched title link), so only a card that is not a link keeps the item.
+            <DropdownMenuItem asChild>
+              <Link to={`/pages/${page.id}`}>
+                <MessageSquareIcon />
+                Comments
+              </Link>
+            </DropdownMenuItem>
+          )}
+          {published && (
+            <DropdownMenuItem onSelect={() => onCopyLink(page)}>
+              <LinkIcon />
+              Copy link
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Organize</DropdownMenuLabel>
+          <DropdownMenuItem onSelect={() => onPin(page, page.pinnedAt === null)}>
+            {page.pinnedAt === null ? <PinIcon /> : <PinOffIcon />}
+            {page.pinnedAt === null ? "Pin" : "Unpin"}
           </DropdownMenuItem>
-        )}
-        {can.moveSpace && page.state === "published" && (
-          <DropdownMenuItem onSelect={() => onMoveSpace(page)}>
-            <ArrowRightLeftIcon />
-            Move to a space…
-          </DropdownMenuItem>
-        )}
-        {can.visibility && page.state === "published" && (
-          <DropdownMenuItem disabled={busy} onSelect={() => onSwitch(page)}>
-            {page.visibility === "restricted" ? <GlobeIcon /> : <LockIcon />}
-            {switchLabel(page)}
-          </DropdownMenuItem>
-        )}
-        {can.share && page.state === "published" && (
-          <DropdownMenuItem onSelect={() => onShare(page)}>
-            <UsersIcon />
-            Sharing…
-          </DropdownMenuItem>
-        )}
-        {page.state === "published" && (
-          <DropdownMenuItem onSelect={() => onCopyLink(page)}>
-            <LinkIcon />
-            Copy link
-          </DropdownMenuItem>
-        )}
-        {can.visibility && page.state === "published" && page.visibility === "public" && (
-          <DropdownMenuItem disabled={busy} onSelect={() => onVisitors(page)}>
-            <UsersIcon />
-            {visitorsLabel(page)}
-          </DropdownMenuItem>
+          {can.file && (
+            <DropdownMenuItem onSelect={() => onMove(page)}>
+              <FolderIcon />
+              Move to…
+            </DropdownMenuItem>
+          )}
+          {can.moveSpace && published && (
+            <DropdownMenuItem onSelect={() => onMoveSpace(page)}>
+              <ArrowRightLeftIcon />
+              Move to a space…
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuGroup>
+        {hasAccess && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Access</DropdownMenuLabel>
+              {can.share && published && (
+                <DropdownMenuItem onSelect={() => onShare(page)}>
+                  <UsersIcon />
+                  Sharing…
+                </DropdownMenuItem>
+              )}
+              {can.visibility && published && (
+                <DropdownMenuItem disabled={busy} onSelect={() => onSwitch(page)}>
+                  {page.visibility === "restricted" ? <GlobeIcon /> : <LockIcon />}
+                  {switchLabel(page)}
+                </DropdownMenuItem>
+              )}
+              {can.visibility && published && page.visibility === "public" && (
+                <DropdownMenuItem disabled={busy} onSelect={() => onVisitors(page)}>
+                  <UsersIcon />
+                  {visitorsLabel(page)}
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuGroup>
+          </>
         )}
         {action !== null && (
           <>
