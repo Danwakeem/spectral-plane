@@ -1,7 +1,7 @@
 ---
 id: T-0215
 title: "AGENTS.md: a new invite link, to a page or a space, may be shown once in the app"
-status: in-review
+status: done
 objective: INIT-003
 assignee: executive
 reviewer: founder
