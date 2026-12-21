@@ -1,7 +1,7 @@
 ---
 id: T-0218
 title: "Page view bar: one row, comments as a tag, the copied notice goes away"
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
@@ -22,6 +22,14 @@ In the React app's page view (`workers/api/app/src/routes/page-comments.tsx` and
 4. The notice after Copy link (both wordings, public and private) goes away by itself about 2 seconds after it appears, and a second copy shows it again. FDN-027 forbids timers: use a CSS animation and remove the notice on its `animationend` (or leave it non-rendered by CSS and keyed by the copy). It must still be announced to a screen reader (keep its live region). Other notices on the page view that report a failure stay until dismissed as today.
 5. One wording fix in `workers/api/app/src/components/space-move-dialog.tsx` (T-0214's review, S-1): "It leaves their folder" becomes "It leaves its folder" for one page.
 - Out of scope: the Pages list's own notices; the chat preview (`page-preview.html`); the comment popover and sidebar themselves; any route or capability.
+
+## Addition: the ⋯ menu is grouped (founder, 2026-12-21)
+The founder: "we need a little bit of hierarchical organization in this menu maybe we have a open Page, copy link, and reload at the top without a grouping label then we have comments group with the add a comment, show bubbles, show resolved, all comments menu items. Then we have an access group with sharing, make private and move in it."
+The page view's ⋯ menu has three parts, in this order, with a separator between them:
+1. No label: Open page, Copy link, Reload.
+2. A group labelled "Comments": Add a comment (starts a comment, as the bar's Comment button does), Show bubbles, Show resolved, All comments (opens the comments list, with the count). Add a comment and All comments are in the menu at every width, also when the bar shows the Comment button and the Comments tag; this replaces the contract's earlier "an item is offered in exactly one place at a time" and its acceptance criterion 2's "at a wide width the menu does not have it".
+3. A group labelled "Access": Sharing, Make private… / Make public… (whichever applies), and Move to a space… (opens the dialog T-0214 added, with the same offer rule as on the Pages list: only where the move can succeed; after a move the page view goes to the page in its new space or back to the list, whichever is simpler and correct; say which).
+Each item appears only for a role that may use it, as today; a group with no items for the person is not shown, label and separator included. Use the menu component's own label and group parts (shadcn/ui `DropdownMenuLabel`, `DropdownMenuGroup`, `DropdownMenuSeparator`) so it reads correctly to a screen reader and looks right in every theme including Arcade. Add a screenshot of the open menu at 1280 wide as `t0218-1280-menu.png` in the same scratchpad folder, and say in the result what each role sees.
 
 ## Binding rules
 FDN-027: no `useEffect`, `useLayoutEffect` or `useInsertionEffect`; no `setTimeout` or `setInterval`; no lint suppressions.

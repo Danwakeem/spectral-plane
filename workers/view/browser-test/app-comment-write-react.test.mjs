@@ -630,7 +630,7 @@ describe("on a phone", () => {
     expect(await small()).toEqual([]);
     await shot(p, "phone-closed");
     // Comment, then a tap on a part: the compose card opens in a Sheet from the bottom, over the page.
-    await p.getByRole("button", { name: "Comment", exact: true }).click();
+    await pressMenu(p, "Add a comment");
     await see(p.locator("[data-hint]"));
     await frameOf(p).locator("#risks h2").click();
     const sheet = p.getByRole("dialog");
@@ -648,7 +648,7 @@ describe("on a phone", () => {
     await count(p.getByRole("dialog"), 0);
     await see(frameOf(p).locator("h1"));
     // Again, and Save: the comments open on the new thread.
-    await p.getByRole("button", { name: "Comment", exact: true }).click();
+    await pressMenu(p, "Add a comment");
     await frameOf(p).locator("#risks h2").click();
     await see(p.getByRole("dialog"));
     await p.locator("#compose-note").fill("Who covers a bad week?");
@@ -679,7 +679,7 @@ describe("on a phone", () => {
     await see(p.getByText("I will."));
     await p.getByRole("button", { name: "Back to the page" }).click();
     await count(p.getByRole("dialog"), 0);
-    await p.getByRole("button", { name: "Comment", exact: true }).click();
+    await pressMenu(p, "Add a comment");
     await p.getByRole("button", { name: "Whole page" }).click();
     await see(p.getByRole("dialog"));
     await text(p.getByRole("dialog").locator("[data-snapshot]"), "The whole page");

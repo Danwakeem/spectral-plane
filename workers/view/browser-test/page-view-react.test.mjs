@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { META } from "../test/workers.mjs";
-import { openComments } from "./page-view.mjs";
+import { openComments, pressMenu } from "./page-view.mjs";
 import { FOUNDER_KEY, startStack } from "./stack.mjs";
 
 const SHOTS = process.env.T0180_SHOTS;
@@ -116,6 +116,25 @@ describe("the page view", () => {
     await see(page.locator('li[data-thread="3"]').getByText("Add a line for the domain renewal."));
     await poll(() => bubbleNumbers(frameOf(page)), [1, 2, 3]);
     await see(page.getByRole("button", { name: "Comments (3)" }));
+
+    // T-0218: Copy link says so and the notice goes away by itself (a CSS animation, no timer), and shows again on a second copy.
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(stack.app).origin });
+    await page.getByRole("button", { name: "Copy link" }).click();
+    await see(page.locator("[data-link-notice]"));
+    await count(page.locator("[data-link-notice]"), 0);
+    await page.getByRole("button", { name: "Copy link" }).click();
+    await see(page.locator("[data-link-notice]"));
+    await count(page.locator("[data-link-notice]"), 0);
+
+    // T-0218: where the Comment button does not fit (820 wide) the bar has the Comments tag and one row, and the menu's "Add a comment" starts a comment.
+    await page.setViewportSize({ width: 820, height: 800 });
+    await count(page.getByRole("button", { name: "Comment", exact: true }).filter({ visible: true }), 0);
+    expect(await page.locator("[data-toolbar]").evaluate((bar) => bar.getBoundingClientRect().height)).toBeLessThan(60);
+    await see(page.getByRole("button", { name: "Comments (3)" }));
+    await pressMenu(page, "Add a comment");
+    await see(page.locator("[data-hint]"));
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 1280, height: 800 });
 
     if (SHOTS) {
       const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: "light" });
