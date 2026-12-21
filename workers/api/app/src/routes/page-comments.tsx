@@ -3,16 +3,17 @@
 // that comes from the page or from a note (titles, snapshots, quotes, notes, names) is drawn here as text, and no node of the stored
 // page is ever put into this document.
 import { useCallback, useState, useSyncExternalStore } from "react";
-import { ArchiveRestoreIcon, ArrowLeftIcon, BotIcon, ClipboardCopyIcon, ExternalLinkIcon, GlobeIcon, LinkIcon, LockIcon, MessageSquareIcon, MessageSquarePlusIcon, MoreHorizontalIcon, RefreshCwIcon, UsersIcon, XIcon } from "lucide-react";
+import { ArchiveRestoreIcon, ArrowLeftIcon, ArrowRightLeftIcon, BotIcon, ClipboardCopyIcon, ExternalLinkIcon, GlobeIcon, LinkIcon, LockIcon, MessageSquareIcon, MessageSquarePlusIcon, MoreHorizontalIcon, RefreshCwIcon, UsersIcon, XIcon } from "lucide-react";
 import { Link, useFetcher, useLoaderData, useRevalidator, useRouteLoaderData, useSearchParams, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { addComment, getAccess, getComments, getPage, getPreview, getSpaces, removePerson, restorePage, revokeInvite, setCommentResolved, setVisibility, type AccessData, type Change, type CommentData, type PageData, type SessionData, type SpaceData, type ThreadData } from "@/lib/api";
-import { pagesAddress } from "@/lib/spaces";
+import { addComment, getAccess, movePagesToSpace, getComments, getPage, getPreview, getSpaces, removePerson, restorePage, revokeInvite, setCommentResolved, setVisibility, type AccessData, type Change, type CommentData, type PageData, type SessionData, type SpaceData, type ThreadData } from "@/lib/api";
+import { SpaceMoveDialog, type NotMoved } from "@/components/space-move-dialog";
+import { canIn, moveTargets, pagesAddress } from "@/lib/spaces";
 import { copyLink } from "@/lib/copy-link";
 import { SharingDialog } from "@/components/sharing";
 import { sharingChange } from "@/lib/sharing-change";
@@ -29,6 +30,8 @@ interface Data {
   access: AccessData | null;
   /** The shared space the page is in, or null for the person's own space: where "Pages" goes back to (T-0214). */
   spaceId: string | null;
+  /** The shared spaces the person belongs to: what "Move to a space…" offers. */
+  spaces: SpaceData[];
 }
 
 // One store for the page being viewed: the same one while the loader runs again (after Restore, Reload), a new one for another page.
@@ -50,7 +53,7 @@ export async function loader({ params, request }: LoaderFunctionArgs): Promise<D
   store.setPage(page.state === "published" ? preview : null);
   // The access list is the owner's: the server answers a grantee as it answers a stranger, so nothing is asked for a page the person does not manage.
   const access = sharing && (page.role ?? "manage") === "manage" ? await getAccess(artifactId) : null;
-  return { page, store, access, spaceId };
+  return { page, store, access, spaceId, spaces };
 }
 
 const FAILED: Record<string, string> = {
@@ -357,7 +360,7 @@ function ComposeFields({ view, store, save }: { view: ViewState; store: CommentS
 }
 
 export function Component() {
-  const { page, store, access, spaceId } = useLoaderData() as Data;
+  const { page, store, access, spaceId, spaces } = useLoaderData() as Data;
   const session = useRouteLoaderData("root") as SessionData;
   const view = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const narrow = useNarrow();
@@ -365,12 +368,14 @@ export function Component() {
   const fetcher = useFetcher<Outcome>();
   const writer = useFetcher<Outcome>();
   const [switching, setSwitching] = useState<PageData | null>(null);
+  // "Move to a space…" (T-0214's dialog), open or not.
+  const [moving, setMoving] = useState(false);
   // The box of the page area: the popover keeps inside it.
   const [pageArea, setPageArea] = useState<HTMLDivElement | null>(null);
   // The copied-request notice the person closed: it stays closed until another request is copied (a new object).
   const [closedNotice, setClosedNotice] = useState<object | null>(null);
   // What Copy link just did (T-0188), said in a notice under the toolbar; set by the click.
-  const [linkSaid, setLinkSaid] = useState<{ ok: boolean; text: string } | null>(null);
+  const [linkSaid, setLinkSaid] = useState<{ ok: boolean; text: string; n: number } | null>(null);
   const [, setParams] = useSearchParams();
   // The comments are closed on every visit (T-0180): leaving the screen closes them again, so the store held for the next visit starts shut.
   const leave = useCallback((node: HTMLDivElement | null) => (node === null ? undefined : () => store.setTab("page")), [store]);
@@ -402,6 +407,22 @@ export function Component() {
     if (narrow) store.setTab("page");
   };
   const published = page.state === "published";
+  const hasOpenPage = manages && published && page.visibility === "public" && page.openUrl !== null;
+  // The same offer rule as the Pages list: the person owns the page in Personal, or is Admin of its space, and there is a place to move it to.
+  const moveTo = moveTargets(spaces, spaceId);
+  const canMoveSpace = manages && published && canIn(spaceId === null ? null : (spaces.find((x) => x.id === spaceId) ?? null), spaces).moveSpace;
+  // After a move the router reads the page again: it answers in its new space, so "Pages" leads back to that space's list. The person stays on the page.
+  async function moveToSpace(to: string | null): Promise<NotMoved[]> {
+    const answer = await movePagesToSpace(session.csrf, [page.id], to);
+    const result = answer.ok ? answer.results.get(page.id) : undefined;
+    if (result?.ok === true) {
+      const name = to === null ? "Personal" : (spaces.find((x) => x.id === to)?.name ?? "the space");
+      setLinkSaid((was) => ({ ok: true, text: `Moved to ${name}.`, n: (was?.n ?? 0) + 1 }));
+      await revalidator.revalidate();
+      return [];
+    }
+    return [{ title: page.title, message: (answer.ok ? (result?.ok === false ? result.message : null) : answer.message) ?? "Nothing was moved. Please try again." }];
+  }
   // The thread of a bubble just pressed, in a popover beside it (a wide screen; a phone has the sheet). The thread is the app's own, by its number.
   const popped = !narrow && framed && view.popover !== null ? (view.threads.find((thread) => thread.number === view.popover?.number) ?? null) : null;
 
@@ -477,103 +498,140 @@ export function Component() {
         else if (view.replyTo !== null && !(view.popover !== null && view.replyText.trim() !== "")) store.cancelReply();
       }}
     >
-      <header className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b px-2 py-1.5 md:flex-nowrap md:px-3" data-toolbar="">
-        <Link to={pagesAddress(spaceId, { folder: page.folderId })} className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 max-md:order-1 text-sm text-muted-foreground hover:bg-accent hover:text-foreground max-md:h-10">
+      <header className="flex flex-nowrap items-center gap-x-2 border-b px-2 py-1.5 md:px-3" data-toolbar="">
+        <Link to={pagesAddress(spaceId, { folder: page.folderId })} className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground max-md:h-10">
           <ArrowLeftIcon className="size-4" aria-hidden="true" />
           <span className="max-md:sr-only">Pages</span>
         </Link>
-        <h1 className="min-w-0 flex-1 truncate font-heading text-base font-semibold max-md:order-2 max-md:basis-1/2" title={page.title}>
+        <h1 className="min-w-0 flex-1 truncate font-heading text-base font-semibold" title={page.title}>
           {page.title}
         </h1>
-        <p className="flex shrink-0 items-center gap-x-2 text-sm text-muted-foreground max-md:order-3 max-md:text-xs">
+        {/* The bar is one row at every width (T-0218): the title is what gives way, and what does not fit is in the menu, by breakpoint. */}
+        <div className="flex shrink-0 items-center gap-x-2 text-sm text-muted-foreground max-md:text-xs">
           {manages ? (
             <VisibilityBadge page={page} />
           ) : (
             <>
-              <span data-owner="" className="max-w-40 truncate">{page.ownerName ? `${page.ownerName}’s page` : "Shared with you"}</span>
-              <Badge variant="outline" data-role={role}>
+              <span data-owner="" className="max-w-40 truncate bar-narrow:hidden">{page.ownerName ? `${page.ownerName}’s page` : "Shared with you"}</span>
+              <Badge variant="outline" data-role={role} className="bar-small:hidden">
                 {role === "edit" ? "Can edit" : "Can view and comment"}
               </Badge>
             </>
           )}
-          <Badge variant={manages && page.visibility !== "restricted" ? "secondary" : "outline"} data-version="" className="max-md:sr-only">
+          <Badge variant={manages && page.visibility !== "restricted" ? "secondary" : "outline"} data-version="" className="bar-narrow:sr-only">
             version {page.version}
             {!published && " · " + (page.state === "archived" ? "archived" : "removed")}
           </Badge>
-        </p>
-        <div className="flex shrink-0 items-center gap-1.5 max-md:order-5 max-md:ml-auto">
-          {published && (
-            <Button type="button" variant="outline" size="sm" className="max-md:hidden" onClick={() => copyLink(page, (ok, text) => setLinkSaid({ ok, text }))}>
-              <LinkIcon />
-              Copy link
-            </Button>
-          )}
           {framed && (
-            <Button type="button" size="sm" className="max-md:h-10" disabled={view.mode !== "idle" || view.replyTo !== null || view.pending} onClick={startComment}>
-              <MessageSquarePlusIcon />
-              Comment
-            </Button>
-          )}
-          {framed && (
-            <Button id="comments-toggle" type="button" variant={panelOpen ? "secondary" : "outline"} size="sm" className="max-md:h-10" aria-expanded={panelOpen} onClick={() => store.setTab(panelOpen ? "page" : "comments")}>
-              <MessageSquareIcon />
-              Comments ({open})
-            </Button>
+            <Badge asChild variant="outline" className="aria-expanded:bg-accent aria-expanded:text-accent-foreground hover:bg-accent bar-tiny:hidden max-md:min-h-10">
+              <button id="comments-toggle" type="button" aria-expanded={panelOpen} onClick={() => store.setTab(panelOpen ? "page" : "comments")}>
+                <MessageSquareIcon />
+                Comments ({open})
+              </button>
+            </Badge>
           )}
         </div>
+        {published && (
+          <Button type="button" variant="outline" size="sm" className="shrink-0 max-md:hidden" onClick={() => copyLink(page, (ok, text) => setLinkSaid((was) => ({ ok, text, n: (was?.n ?? 0) + 1 })))}>
+            <LinkIcon />
+            Copy link
+          </Button>
+        )}
+        {framed && (
+          <Button type="button" size="sm" className="shrink-0 max-md:h-10 bar-narrow:hidden" disabled={view.mode !== "idle" || view.replyTo !== null || view.pending} onClick={startComment}>
+            <MessageSquarePlusIcon />
+            Comment
+          </Button>
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0 max-md:order-4 max-md:size-10" aria-label="More">
+            <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0 max-md:size-10" aria-label="More">
               <MoreHorizontalIcon />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-56">
-            <DropdownMenuCheckboxItem checked={view.showBubbles} disabled={!framed} onSelect={(event) => event.preventDefault()} onCheckedChange={(on) => store.setShowBubbles(on === true)}>
-              Show bubbles
-            </DropdownMenuCheckboxItem>
-            <DropdownMenuCheckboxItem checked={view.showResolved} onSelect={(event) => event.preventDefault()} onCheckedChange={(on) => store.setShowResolved(on === true)}>
-              Show resolved
-            </DropdownMenuCheckboxItem>
-            {framed && (
-              <DropdownMenuItem
-                disabled={revalidator.state !== "idle" || writing}
-                // The page and the comments are read again (an agent may have revised), then the frame is made again from the parent.
-                onSelect={() => void revalidator.revalidate().then(() => store.reload())}
-              >
-                <RefreshCwIcon />
-                Reload
-              </DropdownMenuItem>
+          <DropdownMenuContent
+            align="end"
+            className="w-56"
+            // "Add a comment" starts picking (or a note): focus going back to the More button, late, would take it from the note's field.
+            onCloseAutoFocus={(event) => {
+              if (view.mode !== "idle") event.preventDefault();
+            }}
+          >
+            {/* Three parts (T-0218): the page itself, its comments, and who can reach it. A part with nothing for this person is not drawn, separator included. */}
+            {(hasOpenPage || published || framed) && (
+              <DropdownMenuGroup>
+                {hasOpenPage && (
+                  <DropdownMenuItem asChild>
+                    <a href={page.openUrl ?? undefined} target="_blank" rel="noopener noreferrer">
+                      <ExternalLinkIcon />
+                      Open page
+                      <span className="sr-only"> (opens in a new tab)</span>
+                    </a>
+                  </DropdownMenuItem>
+                )}
+                {published && (
+                  <DropdownMenuItem onSelect={() => copyLink(page, (ok, text) => setLinkSaid((was) => ({ ok, text, n: (was?.n ?? 0) + 1 })))}>
+                    <LinkIcon />
+                    Copy link
+                  </DropdownMenuItem>
+                )}
+                {framed && (
+                  <DropdownMenuItem
+                    disabled={revalidator.state !== "idle" || writing}
+                    // The page and the comments are read again (an agent may have revised), then the frame is made again from the parent.
+                    onSelect={() => void revalidator.revalidate().then(() => store.reload())}
+                  >
+                    <RefreshCwIcon />
+                    Reload
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuGroup>
             )}
-            {published && (
-              <DropdownMenuItem onSelect={() => copyLink(page, (ok, text) => setLinkSaid({ ok, text }))}>
-                <LinkIcon />
-                Copy link
-              </DropdownMenuItem>
-            )}
-            {manages && published && <DropdownMenuSeparator />}
+            {(hasOpenPage || published || framed) && <DropdownMenuSeparator />}
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Comments</DropdownMenuLabel>
+              {framed && (
+                <DropdownMenuItem disabled={view.mode !== "idle" || view.replyTo !== null || view.pending} onSelect={startComment}>
+                  <MessageSquarePlusIcon />
+                  Add a comment
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuCheckboxItem checked={view.showBubbles} disabled={!framed} onSelect={(event) => event.preventDefault()} onCheckedChange={(on) => store.setShowBubbles(on === true)}>
+                Show bubbles
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem checked={view.showResolved} onSelect={(event) => event.preventDefault()} onCheckedChange={(on) => store.setShowResolved(on === true)}>
+                Show resolved
+              </DropdownMenuCheckboxItem>
+              {framed && (
+                <DropdownMenuItem onSelect={() => store.setTab("comments")}>
+                  <MessageSquareIcon />
+                  All comments ({open})
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuGroup>
             {manages && published && (
-              <DropdownMenuItem asChild>
-                <Link to="?sharing=1">
-                  <UsersIcon />
-                  Sharing
-                </Link>
-              </DropdownMenuItem>
-            )}
-            {manages && published && (
-              <DropdownMenuItem disabled={fetcher.state !== "idle"} onSelect={() => setSwitching(page)}>
-                {page.visibility === "restricted" ? <GlobeIcon /> : <LockIcon />}
-                {switchLabel(page)}
-              </DropdownMenuItem>
-            )}
-            {/* A restricted page has no public address: this view is where it opens, so there is nothing to open in a new tab. */}
-            {manages && published && page.visibility === "public" && page.openUrl !== null && (
-              <DropdownMenuItem asChild>
-                <a href={page.openUrl} target="_blank" rel="noopener noreferrer">
-                  <ExternalLinkIcon />
-                  Open page
-                  <span className="sr-only"> (opens in a new tab)</span>
-                </a>
-              </DropdownMenuItem>
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>Access</DropdownMenuLabel>
+                  <DropdownMenuItem asChild>
+                    <Link to="?sharing=1">
+                      <UsersIcon />
+                      Sharing
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem disabled={fetcher.state !== "idle"} onSelect={() => setSwitching(page)}>
+                    {page.visibility === "restricted" ? <GlobeIcon /> : <LockIcon />}
+                    {switchLabel(page)}
+                  </DropdownMenuItem>
+                  {canMoveSpace && (
+                    <DropdownMenuItem onSelect={() => setMoving(true)}>
+                      <ArrowRightLeftIcon />
+                      Move to a space…
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuGroup>
+              </>
             )}
           </DropdownMenuContent>
         </DropdownMenu>
@@ -585,7 +643,15 @@ export function Component() {
         </p>
       )}
       {linkSaid !== null && (
-        <p role={linkSaid.ok ? "status" : "alert"} data-link-notice="" className="border-b bg-muted/50 px-3 py-1.5 text-sm [overflow-wrap:anywhere]">
+        // A success goes away by itself: a CSS animation of 2 s delay ends, and the notice is dropped on its end (no timer). A failure stays.
+        // The count in the key makes a second copy show it again from the start.
+        <p
+          key={linkSaid.n}
+          role={linkSaid.ok ? "status" : "alert"}
+          data-link-notice=""
+          className={`border-b bg-muted/50 px-3 py-1.5 text-sm [overflow-wrap:anywhere]${linkSaid.ok ? " notice-away" : ""}`}
+          onAnimationEnd={linkSaid.ok ? () => setLinkSaid(null) : undefined}
+        >
           {linkSaid.text}
         </p>
       )}
@@ -741,6 +807,7 @@ export function Component() {
         </SheetContent>
       </Sheet>
       {manages && <SharingDialog page={page} access={access} csrf={session.csrf} onClose={() => setParams({}, { replace: true })} />}
+      {moving && <SpaceMoveDialog pages={[page]} targets={moveTo} run={moveToSpace} onClose={() => setMoving(false)} />}
       <VisibilityDialog
         page={switching}
         onClose={() => setSwitching(null)}

@@ -35,7 +35,7 @@ export function SpaceMoveDialog({ pages, targets, run, onClose }: { pages: PageD
       title={several ? `Move ${pages.length} pages to a space` : `Move “${first?.title ?? ""}” to a space`}
       description={
         <>
-          {it} keeps its link and the people it is shared with. {several ? "They leave" : "It leaves"} their folder, and invite links not yet accepted stop working.
+          {it} keeps its link and the people it is shared with. {several ? "They leave their" : "It leaves its"} folder, and invite links not yet accepted stop working.
           {anyPublic && " A public page becomes private if the space does not allow public pages."}
         </>
       }

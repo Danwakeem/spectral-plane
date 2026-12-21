@@ -117,6 +117,15 @@ button:not(:disabled), a[href], summary, label[for],
 /* The inactive tab: shadcn mixes foreground at 60%, which measured 4.29:1 on the muted tab bar in Arcade (light). The token is 5.9:1. */
 [data-slot="tabs-trigger"][data-state="inactive"] { color: var(--muted-foreground); }
 
+/* The page view's bar is one row; what does not fit at a width is left out of the bar (the More menu has it at every width), by the window's width. */
+@custom-variant bar-narrow (@media (width < 60rem));
+@custom-variant bar-wide (@media (width >= 60rem));
+@custom-variant bar-small (@media (width < 36rem));
+@custom-variant bar-tiny (@media (width < 22rem));
+/* A notice that goes away by itself: it fades after two seconds and the component drops it when the animation ends. */
+@keyframes notice-away { to { opacity: 0; } }
+.notice-away { animation: notice-away .3s ease 2s forwards; }
+
 /* ---- Arcade: square corners, 2px outlines, hard offset shadows, pixel-cut active items, a quiet starfield ---- */
 :root[data-theme="arcade"] { --radius: 0.125rem; --border: #b9a6e6; }
 .dark[data-theme="arcade"] { --border: #4b3f80; }
