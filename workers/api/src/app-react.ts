@@ -42,6 +42,7 @@ import {
   removeWay,
   renameMyFolder,
   revokeMyAgent,
+  makeMyKey,
   revokeMyKey,
   makePageInvite,
   makeSpaceInvite,
@@ -273,6 +274,7 @@ const KNOWN = new Set([
   "POST /_api/folders/delete",
   "POST /_api/folders/move",
   "GET /_api/keys",
+  "POST /_api/keys/make",
   "POST /_api/keys/revoke",
   "GET /_api/agents",
   "POST /_api/agents/revoke",
@@ -578,6 +580,13 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
       const listed = await listMyKeys({ token }, context);
       return listed.ok ? jsonAnswer({ keys: listed.value.keys.map(keyOf), inUse: listed.value.inUse, max: listed.value.max, held: session.held }) : errorAnswer(listed.error);
     }
+    // Making a key (T-0219, FDN-095): the one place a new key is written into an answer for script. It is in this one answer (`no-store`), which the Make a key dialog holds
+    // in its own memory until it closes; no route returns an existing key. The capability is `makeMyKey`, with its own rules (name, five in use, a held session).
+    case "POST /_api/keys/make": {
+      const made = await makeMyKey({ token, csrf, name: body.name }, context);
+      if (made.ok) return jsonAnswer({ key: made.value.key });
+      return made.error.code === "held" ? refusal("held", 403) : errorAnswer(made.error);
+    }
     case "POST /_api/keys/revoke": {
       const done = await revokeMyKey({ token, csrf, keyId: body.keyId }, context);
       return done.ok ? jsonAnswer({ ok: true }) : errorAnswer(done.error);
@@ -664,7 +673,7 @@ export async function handleReact(request: Request, env: Env): Promise<Response 
   const api = isApi(pathname);
   const frame = FRAME_ROUTE.exec(pathname);
   if (frame) return await frameRoute(request, env, frame[1]!, search);
-  // Only a GET of a screen or of an old address is the app's; a POST to /keys is the server-rendered "key shown once".
+  // Only a GET of a screen or of an old address is the app's.
   if (!api && (request.method !== "GET" || !(SCREENS.has(pathname) || COMMENT_VIEW.test(pathname) || pathname === "/keys" || isNext(pathname)))) return null;
   const session = await sessionOf(request, env);
   if (api) return await apiRoute(request, env, `${request.method} ${pathname}`, session);

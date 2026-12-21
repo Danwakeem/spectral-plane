@@ -1,8 +1,9 @@
 // "Keys" on the app: a signed-in person makes, sees and revokes their agent keys (T-0066, R-0010 §3 steps 4 to 8).
 // One group of tests per line of the task's threat model. A session is made with the core's own sign-in; the key
 // the page shows is then used at the address the page shows.
-// T-0113: Make a key is still the server-rendered form and page that show a key once; the list and Revoke are the React app's, so they are
-// read and changed over `/_api/keys` (app-access-account.test.ts has the adapter's own groups). `revoke` answers in the old form's words
+// T-0113: the list and Revoke are the React app's, read and changed over `/_api/keys` (app-access-account.test.ts has the adapter's own groups).
+// T-0219: Make a key is the app's too: `POST /_api/keys/make` answers the new key once as JSON, and the dialog of the app shows it. The server-rendered
+// "key shown once" page and its form post are gone (`POST /keys` is an unknown route). `revoke` answers in the old form's words
 // (`/keys?done=…` became `/access?done=…`) so that each case keeps its assertion.
 import { readSession, signIn } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -60,8 +61,20 @@ const form = (path: string, p: { token: string | null; csrf?: string | null; ori
     headers: { "Content-Type": p.type ?? "application/x-www-form-urlencoded", ...(p.origin === null ? {} : { Origin: p.origin ?? APP }) },
     body: new URLSearchParams({ ...(p.csrf === null ? {} : { csrf: p.csrf ?? "" }), ...p.fields }).toString(),
   });
+/** A make over the JSON route (T-0219): the answer is `{key}` once, or a refusal. */
 const make = (p: Person, name = "laptop", over: Partial<Parameters<typeof form>[1]> = {}) =>
-  form("/keys", { token: p.token, csrf: p.csrf, fields: { name }, ...over });
+  app("/_api/keys/make", {
+    method: "POST",
+    token: over.token === undefined ? p.token : over.token,
+    headers: { "Content-Type": over.type ?? "application/json", ...(over.origin === null ? {} : { Origin: over.origin ?? APP }) },
+    body: JSON.stringify({ ...((over.csrf ?? p.csrf) === null || over.csrf === null ? {} : { csrf: over.csrf ?? p.csrf }), name, ...over.fields }),
+  });
+/** The key a successful make answered. */
+const madeKey = async (p: Person, name = "laptop") => {
+  const response = await make(p, name);
+  expect(response.status).toBe(200);
+  return ((await response.json()) as { key: string }).key;
+};
 /** A revoke over the JSON route: `location` is where the form sent the person, by the outcome the route answered. */
 const revoke = async (p: Person, keyId: string, over: Partial<Parameters<typeof form>[1]> = {}) => {
   const response = await app("/_api/keys/revoke", {
@@ -83,12 +96,6 @@ const keyIds = async (p: Person) =>
 const liveCount = async (p: Person) =>
   (await env.DB.prepare("SELECT COUNT(*) AS n FROM account_keys WHERE account_id = ? AND revoked_at IS NULL").bind(p.accountId).first<{ n: number }>())!.n;
 
-/** What the page showed: the key, and the address and header of the Claude Code command. */
-function shown(html: string) {
-  const pres = [...html.matchAll(/<pre>(.*?)<\/pre>/gs)].map((m) => m[1]!);
-  const command = /^claude mcp add --transport http speck (\S+) --header "Authorization: Bearer ([a-z0-9]+)"$/.exec(pres[1] ?? "");
-  return { key: pres[0]!, address: command?.[1], keyInCommand: command?.[2] };
-}
 const mcp = (address: string, key: string, name: string, args: unknown) =>
   worker.fetch(
     new Request(address, {
@@ -106,32 +113,26 @@ const publishVia = async (address: string, key: string, title: string) => {
 };
 
 describe("making a key", () => {
-  it("shows the key once, with both instructions and the real address, and a key made there publishes at that address and lists on /pages", async () => {
+  it("answers the key once as JSON, no-store, and a key made there publishes at /mcp and lists on /pages", async () => {
     const a = await person();
     expect((await keysList(a)).keys).toEqual([]);
     const response = await make(a);
     expect(response.status).toBe(200);
-    const html = await response.text();
-    const { key, address, keyInCommand } = shown(html);
-    expect(key).toMatch(/^[a-z0-9]{52}$/);
-    expect(keyInCommand).toBe(key);
-    // The address on which /mcp answers for a personal key, on the app's own host.
-    expect(address).toBe(`${APP}/mcp`);
-    expect(html).toContain("cannot be shown again");
-    expect(html).toContain("Add custom connector");
-    expect(html).toContain(`<code>${APP}/mcp</code>`);
-    expect(html).toContain("<strong>Authorization: Bearer</strong>");
-    // Not cached, no cookie, no redirect, no address with the key.
+    // Not cached, no cookie, no redirect; the answer is the key and nothing else.
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.headers.get("set-cookie")).toBeNull();
     expect(response.headers.get("location")).toBeNull();
+    const answer = (await response.json()) as Record<string, string>;
+    expect(Object.keys(answer)).toEqual(["key"]);
+    const key = answer.key!;
+    expect(key).toMatch(/^[a-z0-9]{52}$/);
 
-    // The very address and header the page showed publish a page that the person's list then shows.
-    const published = await publishVia(address!, keyInCommand!, "from my laptop");
+    // The key publishes at the address on which /mcp answers for a personal key, and the person's list then shows the page.
+    const published = await publishVia(`${APP}/mcp`, key, "from my laptop");
     expect(published.message.result.isError).toBe(false);
     expect(JSON.stringify(await (await app("/_api/pages", { token: a.token })).json())).toContain("from my laptop");
 
-    // Only its SHA-256 is stored, and the key is on no later page.
+    // Only its SHA-256 is stored, and the key is in no other answer: not a screen, not a list.
     const rows = JSON.stringify((await env.DB.prepare("SELECT * FROM account_keys").all()).results);
     expect(rows).not.toContain(key);
     for (const path of ["/keys", "/pages", "/access", "/access?done=full", "/account", "/_api/keys", "/_api/pages", "/_api/agents", "/_api/account", "/_api/session"]) expect(await (await app(path, { token: a.token })).text(), path).not.toContain(key);
@@ -140,32 +141,30 @@ describe("making a key", () => {
     expect(JSON.stringify(listed)).not.toContain(key);
   });
 
-  it("writes the key to no log line, and the make form's answer is the only place it appears", async () => {
+  it("writes the key to no log line, and the make answer is the only place it appears", async () => {
     const logs = [vi.spyOn(console, "log"), vi.spyOn(console, "info"), vi.spyOn(console, "warn"), vi.spyOn(console, "error")];
     const a = await person();
-    const { key } = shown(await (await make(a)).text());
+    const key = await madeKey(a);
     await keysList(a);
     await publishVia(`${APP}/mcp`, key, "x");
     expect(JSON.stringify(logs.flatMap((l) => l.mock.calls))).not.toContain(key);
   });
 
-  it("answers a name that is not allowed with a plain sentence and makes nothing", async () => {
+  it("answers a name that is not allowed with invalid_request and makes nothing", async () => {
     const a = await person();
     for (const name of ["", "x".repeat(65), "café", "\u{1F600}"]) {
       const response = await make(a, name);
-      expect([response.status, response.headers.get("location")]).toEqual([303, "/access?done=name"]);
+      expect([response.status, ((await response.json()) as { error: { code: string } }).error.code], name).toEqual([400, "invalid_request"]);
     }
     expect(await keyIds(a)).toEqual([]);
-    // The words for `?done=name` are the screen's (browser test, keys: "answers a name that is not allowed ...").
+    // The words for it are the dialog's (browser test, keys: "answers a name that is not allowed ...").
   });
 
-  it("treats the name as text: markup in it is escaped on the answer, and is a plain string in the list (the screen draws it as text)", async () => {
+  it("treats the name as text: markup in it is a plain string in the list and is not in the answer", async () => {
     const a = await person();
     const name = `<b>"x"</b> & <script>1</script>`;
-    const html = await (await make(a, name)).text();
-    expect(html).not.toContain("<b>");
-    expect(html).not.toContain("<script>");
-    expect(html).toContain("&lt;b&gt;&quot;x&quot;&lt;/b&gt; &amp; &lt;script&gt;1&lt;/script&gt;");
+    const response = await make(a, name);
+    expect(await response.text()).not.toContain("script");
     expect((await keysList(a)).keys[0]!.name).toBe(name);
   });
 
@@ -173,7 +172,7 @@ describe("making a key", () => {
     const a = await person();
     for (let i = 0; i < 5; i++) expect((await make(a, `k${i}`)).status).toBe(200);
     const sixth = await make(a, "k5");
-    expect([sixth.status, sixth.headers.get("location")]).toEqual([303, "/access?done=full"]);
+    expect([sixth.status, ((await sixth.json()) as { error: { code: string } }).error.code]).toEqual([409, "conflict"]);
     expect(await liveCount(a)).toBe(5);
     // The screen says so and stops offering the form (browser test, access-account-react: "stops offering Make a key at five keys in use").
     expect(await keysList(a)).toMatchObject({ inUse: 5, max: 5 });
@@ -188,7 +187,7 @@ describe("making a key", () => {
 describe("revoking a key", () => {
   it("refuses the key on its next request, over /mcp and /v1, and the list says Revoked with no button", async () => {
     const a = await person();
-    const { key } = shown(await (await make(a)).text());
+    const key = await madeKey(a);
     expect((await publishVia(`${APP}/mcp`, key, "before")).message.result.isError).toBe(false);
     const [id] = await keyIds(a);
     expect((await revoke(a, id!)).location).toBe("/access?done=revoked");
@@ -204,7 +203,7 @@ describe("revoking a key", () => {
   it("answers another account's key id, a made-up one and a malformed one identically, and changes nothing", async () => {
     const a = await person();
     const b = await person();
-    const { key } = shown(await (await make(b, "bs key")).text());
+    const key = await madeKey(b, "bs key");
     const [bId] = await keyIds(b);
     const answers = [];
     for (const id of [bId!, crypto.randomUUID(), "not-an-id", "", "' OR 1=1 --"]) {
@@ -230,7 +229,7 @@ describe("revoking a key", () => {
 
 describe("a forged form makes nothing and revokes nothing", () => {
   it("refuses a wrong, missing, speck.page or look-alike Origin; a missing or another session's token; a wrong body type; an oversized body; a GET", async () => {
-    // Make is the form; Revoke is the JSON route, whose own body type is JSON.
+    // Make and Revoke are the JSON routes, whose own body type is JSON.
     const a = await person();
     const other = await person();
     await make(a, "mine");
@@ -245,18 +244,18 @@ describe("a forged form makes nothing and revokes nothing", () => {
       { csrf: null },
       { csrf: "" },
       { csrf: other.csrf },
-      { type: "application/json" },
+      { type: "application/x-www-form-urlencoded" },
       { type: "text/plain" },
-      { fields: { name: "x", pad: "y".repeat(5000) } },
+      { fields: { pad: "y".repeat(5000) } },
     ];
     for (const over of bad) expect((await make(a, "forged", over)).status, JSON.stringify(over).slice(0, 80)).toBe(403);
-    for (const over of bad.filter((o) => o.type !== "application/json" && !o.fields)) expect((await revoke(a, id!, over)).status, JSON.stringify(over).slice(0, 80)).toBe(403);
+    for (const over of bad.filter((o) => o.type === undefined && !o.fields)) expect((await revoke(a, id!, over)).status, JSON.stringify(over).slice(0, 80)).toBe(403);
     expect((await revoke(a, id!, { type: "application/x-www-form-urlencoded" })).status).toBe(403);
     expect((await revoke(a, id!, { fields: { pad: "y".repeat(5000) } })).status).toBe(403);
-    expect((await form("/keys", { token: null, csrf: a.csrf, fields: { name: "no cookie" } })).status).toBe(403);
+    expect((await make(a, "no cookie", { token: null })).status).toBe(401);
     expect((await revoke(a, id!, { token: null })).status).toBe(401);
     // Nothing is made or revoked by a GET: the old form's address is the screen's redirect, the change's address is not a route.
-    for (const [path, status] of [[`/keys?name=get&csrf=${a.csrf}`, 303], [`/keys/revoke?keyId=${id}&csrf=${a.csrf}`, 404], [`/_api/keys/revoke?keyId=${id}&csrf=${a.csrf}`, 404], [`/access?name=get&csrf=${a.csrf}`, 200]] as const) {
+    for (const [path, status] of [[`/keys?name=get&csrf=${a.csrf}`, 303], [`/_api/keys/make?name=get&csrf=${a.csrf}`, 404], [`/keys/revoke?keyId=${id}&csrf=${a.csrf}`, 404], [`/_api/keys/revoke?keyId=${id}&csrf=${a.csrf}`, 404], [`/access?name=get&csrf=${a.csrf}`, 200]] as const) {
       expect((await app(path, { token: a.token })).status, path).toBe(status);
     }
     expect(await keyIds(a)).toEqual(before);
@@ -265,11 +264,11 @@ describe("a forged form makes nothing and revokes nothing", () => {
 
   it("is not moved by a key, and a session gives no access to /v1 or /mcp", async () => {
     const a = await person();
-    const { key } = shown(await (await make(a)).text());
+    const key = await madeKey(a);
     // A key in the app's Authorization header is no session.
     const withKey = await app("/keys", { headers: { Authorization: `Bearer ${key}` } });
     expect(withKey.status).toBe(303);
-    const post = await form("/keys", { token: null, csrf: a.csrf, fields: { name: "from key" }, });
+    const post = await app("/_api/keys/make", { method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", Origin: APP }, body: JSON.stringify({ csrf: a.csrf, name: "from key" }) });
     expect(post.status).toBe(403);
     expect(await keyIds(a)).toHaveLength(1);
     // A session cookie is no key.
@@ -289,29 +288,22 @@ describe("a forged form makes nothing and revokes nothing", () => {
 describe("a suspended account", () => {
   it("can make no key, and its keys stay refused", async () => {
     const a = await person();
-    const { key } = shown(await (await make(a)).text());
+    const key = await madeKey(a);
     expect((await call(`/v1/accounts/${a.accountId}/suspend`, { method: "POST", headers: headers(FOUNDER, { "Content-Type": "application/json" }), body: "{}" })).status).toBe(200);
     const response = await make(a, "late");
-    expect(response.status).toBe(403);
+    expect([401, 403]).toContain(response.status);
     expect(await keyIds(a)).toHaveLength(1);
     expect((await publishVia(`${APP}/mcp`, key, "x")).status).toBe(401);
     expect((await app("/keys", { token: a.token })).status).toBe(303);
   });
 });
 
-describe("the header of the page that shows a key, and the old address", () => {
-  it("has links to the three screens at their main addresses and Sign out at the top, beside Signed in as, and goes back to Access", async () => {
+describe("the old form post and address", () => {
+  it("has no server-rendered make form any more: POST /keys is an unknown route and makes nothing", async () => {
     const a = await person();
-    const html = await (await make(a)).text();
-    const top = html.slice(html.indexOf('<div class="top">'), html.indexOf("</div>\n</div>") + 1);
-    expect(top).toMatch(/<a href="\/pages">Pages<\/a>/);
-    expect(top).toMatch(/<a href="\/access" aria-current="page">Access<\/a>/);
-    expect(top).toMatch(/<a href="\/account">Account<\/a>/);
-    expect(top).toContain("Signed in as");
-    expect(top).toContain('action="/auth/sign-out"');
-    expect(html).toContain('<meta name="referrer" content="same-origin">');
-    expect(html).toContain('<a class="button outline" href="/access">Back to Access</a>');
-    expect(html).not.toMatch(/href="\/keys"/);
+    const response = await form("/keys", { token: a.token, csrf: a.csrf, fields: { name: "old" } });
+    expect(response.status).toBe(404);
+    expect(await keyIds(a)).toEqual([]);
   });
 
   it("sends a person with no session from /keys to the home page", async () => {

@@ -58,7 +58,7 @@ const subjectOf = async (p: Person) => (await env.DB.prepare("SELECT subject FRO
 /** A second way on the account, as a link made it. */
 const addWay = (p: Person, provider = "google") =>
   env.DB.prepare("INSERT INTO identities (provider, subject, account_id, display_name, created_at, added_how) VALUES (?, ?, ?, 'second', '2026-12-01T00:00:00.000Z', 'link')").bind(provider, `s-${nextGithub++}`, p.accountId).run();
-/** A key of the person's own, made as the page's form makes it: the key is in the answer and the store holds its hash. */
+/** A key of the person's own, made as the app's make route does: the key is in the answer and the store holds its hash. */
 async function makeKey(p: Person, name: string): Promise<string> {
   const made = await makeMyKey({ token: p.token, csrf: p.csrf, name }, { store: artifactStore(env), now: new Date(), viewBase: new URL(env.VIEW_BASE), houseGithubId: env.HOUSE_GITHUB_ID });
   if (!made.ok) throw new Error("key");
@@ -131,7 +131,7 @@ describe("the shell of Access and Account", () => {
   });
 });
 
-describe("GET /_api/keys and POST /_api/keys/revoke", () => {
+describe("GET /_api/keys, POST /_api/keys/make and POST /_api/keys/revoke", () => {
   it("lists the person's own keys by handle, name, time and state, and never a key, a hash or another account's key", async () => {
     const a = await person();
     const b = await person("someone-else");
@@ -286,6 +286,7 @@ describe("every change refuses what is not exactly the app's own, and changes no
     const keyId = (await api("/_api/keys", { token: a.token })).body.keys[0].id;
     const agentId = await allow(a.accountId, "Mine");
     const routes: [string, Record<string, unknown>][] = [
+      ["/_api/keys/make", { name: "forged" }],
       ["/_api/keys/revoke", { keyId }],
       ["/_api/agents/revoke", { agentId }],
       ["/_api/account/name", { name: "Mallory" }],

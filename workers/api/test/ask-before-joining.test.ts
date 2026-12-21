@@ -187,6 +187,12 @@ type Said = Response & { where: string | null };
 const said = async (r: Response, where: (body: any) => string | null): Promise<Said> => Object.assign(r, { where: r.status === 200 ? where(await r.clone().json()) : null });
 const postForm = (path: string, jar: Jar, fields: Record<string, string>, origin: string | null = APP) =>
   app(path, jar, { method: "POST", headers: { ...(origin === null ? {} : { Origin: origin }), "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(fields).toString() });
+/** Make a key over the app's JSON route (T-0219; it was the form `POST /keys`): the status, and the refusal's code when there is one. */
+async function makeKeyFrom(jar: Jar, csrf: string, name: string, origin: string | null = APP) {
+  const response = await app("/_api/keys/make", jar, { method: "POST", headers: { ...(origin === null ? {} : { Origin: origin }), "Content-Type": "application/json" }, body: JSON.stringify({ csrf, name }) });
+  const answer = (await response.json().catch(() => ({}))) as { error?: { code?: string } };
+  return { status: response.status, code: answer.error?.code ?? null };
+}
 /** The GitHub account with the address, signed in: its browser. */
 async function owner(id = 5001, address: string | undefined = GMAIL) {
   const jar: Jar = new Map();
@@ -450,8 +456,8 @@ describe("the pending answer grants nothing and belongs to one browser (threat m
       expect((await app(path, new Map([["__Host-session", csrf]]))).headers.get("location"), path).toBe("/");
     }
     expect((await app("/_api/session", new Map([["__Host-session", secret]]))).status).toBe(401);
-    const posted = await postForm("/keys", new Map([["__Host-session", secret]]), { csrf, name: "x" });
-    expect(posted.status).toBe(403);
+    const posted = await makeKeyFrom(new Map([["__Host-session", secret]]), csrf, "x");
+    expect(posted.status).toBe(401);
     const asKey = await worker.fetch(new Request(`${APP}/v1/artifacts`, { headers: { Authorization: `Bearer ${secret}` } }) as never, env);
     expect(asKey.status).toBe(401);
     expect(await count("sessions")).toBe(1);
@@ -829,7 +835,7 @@ describe("the hold reads the record of the join, not the ways the account has no
     expect((await accountOfJar(intruder)).ways.find((w) => w.provider === "github")?.removable).toBe(false);
     // 4. It cannot dismiss, cannot turn matching on (the record locks it off anyway), and cannot make a key.
     expect((await dismissFrom(intruder, "google")).status).toBe(403);
-    expect(where(await postForm("/keys", intruder, { csrf: await csrfOf(intruder), name: "mine" }))).toBe("/access?done=held");
+    expect(await makeKeyFrom(intruder, await csrfOf(intruder), "mine")).toEqual({ status: 403, code: "held" });
     // 5. The owner's session, older than the join, may still remove it.
     expect(where(await removeFrom(ownerJar, "google"))).toBe("/account?done=removed&p=google");
     await githubStays();
@@ -902,17 +908,17 @@ describe("the hold reads the record of the join, not the ways the account has no
 
   it("S5: a held session cannot make a key or allow an agent; the owner's can", async () => {
     const { ownerJar, googleJar } = await both();
-    expect(where(await postForm("/keys", googleJar, { csrf: await csrfOf(googleJar), name: "intruder" }))).toBe("/access?done=held");
+    expect(await makeKeyFrom(googleJar, await csrfOf(googleJar), "intruder")).toEqual({ status: 403, code: "held" });
     expect(await count("account_keys")).toBe(0);
     const allow = await postForm("/authorize", googleJar, { csrf: await csrfOf(googleJar), handle: "h".repeat(20), decision: "approve" });
     expect(allow.status).toBe(403);
     expect(await allow.text()).toContain("Nothing was allowed");
-    const made = await postForm("/keys", ownerJar, { csrf: await csrfOf(ownerJar), name: "mine" });
+    const made = await makeKeyFrom(ownerJar, await csrfOf(ownerJar), "mine");
     expect(made.status).toBe(200);
     expect(await count("account_keys")).toBe(1);
     // Past the window the joined way may.
     await env.DB.prepare("UPDATE accounts SET email_joined_at = ?").bind(new Date(Date.now() - 8 * 86_400_000).toISOString()).run();
-    expect((await postForm("/keys", googleJar, { csrf: await csrfOf(googleJar), name: "later" })).status).toBe(200);
+    expect((await makeKeyFrom(googleJar, await csrfOf(googleJar), "later")).status).toBe(200);
   });
 
   it("matching: a held session cannot turn it on, can turn it off, and the owner can turn it on again", async () => {
