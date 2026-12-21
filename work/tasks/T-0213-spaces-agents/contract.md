@@ -44,4 +44,4 @@ The boundaries are publish keys, take-down, what the public viewer serves, and w
 
 ## Budget / stopping condition
 About 110 tool steps. If the work does not fit, finish scope items 1, 3, 4 and the tests of item 2's current state, and say exactly what is left. If a rule here or in R-0026 cannot be built as written, stop and report; do not edit R-0026. Do not use `git stash`. Never run `playwright install`, never reach the Cloudflare account, never call Browser Run. Commit on this branch; do not push.
-Review rounds: 0
+Review rounds: 1
