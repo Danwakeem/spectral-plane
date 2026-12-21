@@ -44,4 +44,4 @@ The boundaries are who may read and act on a page, take-down, publish keys, and 
 
 ## Budget / stopping condition
 About 100 tool steps. If the rule cannot be added without changing an answer for an existing page or caller, or the migration cannot be add-only, stop and report. Do not use `git stash`. Never run `playwright install`, never reach the Cloudflare account.
-Review rounds: 0
+Review rounds: 1
