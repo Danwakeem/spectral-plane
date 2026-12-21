@@ -606,6 +606,19 @@ want "restricted: get" 200
 check "restricted: get: says restricted and gives the app address, no speck.page link" '.visibility == "restricted" and .appUrl == ("'"$app_origin"'/pages/" + .artifactId) and (tostring | contains("/a/") | not)'
 echo "smoke: ok: restricted: published with an app address and no public link, public refused"
 
+# A space an agent names (T-0213, R-0026 §3). The e2e key acts for no person and so has no space: naming one, a made-up id, is the one unknown answer, byte
+# for byte, and nothing is published (the count of its pages does not move). What a member's key may do is proved by the workers' tests, which hold the rows.
+request "space: pages before" yes "/v1/artifacts?limit=100"
+want "space: pages before" 200
+pages_before=$(jq -r '.artifacts | length' "$tmp/body")
+request "space: publish into an unknown space" yes /v1/artifacts "${json[@]}" -X POST --data "{\"title\":\"[e2e] smoke space\",\"html\":\"$restricted_html\",\"space\":\"01a29f00-0000-7000-8000-000000000000\"}"
+want "space: publish into an unknown space" 404
+check "space: publish into an unknown space: the unknown answer" '. == {"error":{"code":"not_found","message":"no such space"}}'
+request "space: pages after" yes "/v1/artifacts?limit=100"
+want "space: pages after" 200
+check "space: nothing was published" ".artifacts | length == $pages_before"
+echo "smoke: ok: space: publishing into an unknown space is refused as unknown, nothing published"
+
 # The planet favicon (T-0112): the viewer's header set, but a browser may keep it. Fixed bytes, nothing added to any page for it.
 # favicon LABEL PATH TYPE: 200, TYPE, the set below and the cache header that replaces "no-store".
 favicon() {

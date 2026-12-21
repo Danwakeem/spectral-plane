@@ -1,7 +1,7 @@
 ---
 id: T-0213
 title: "Spaces S6: agents publish into a space and see the spaces of their person"
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

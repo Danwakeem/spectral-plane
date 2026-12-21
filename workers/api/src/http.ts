@@ -91,6 +91,7 @@ export async function handleHttp(request: Request, env: Env, execution?: Executi
           before: searchParams.get("before") ?? undefined,
           query: searchParams.get("query") ?? undefined,
           scope: searchParams.get("scope") ?? undefined,
+          space: searchParams.get("space") ?? undefined,
           // Only the founder key may name either: the core answers anyone else as an unknown route.
           accountId: searchParams.get("accountId") ?? undefined,
           all: all === null ? undefined : all === "true" ? true : all,
