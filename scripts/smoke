@@ -1589,8 +1589,9 @@ header_is "app pages from our own page" "location: /"
 [ -z "$(set_cookie_lines)" ] || die "app pages from our own page: sets a cookie"
 echo "smoke: ok: app pages from another site: the hop to the same address, header set, no cookie; from our own page: redirected home"
 
-# T-0066 and T-0113: /keys is now an address that leads to Access (and home with no session), and a key made with no session and no
-# Origin is refused (a wrong Origin or token needs a session and is tested in workerd and in a browser). Access is checked here too.
+# T-0066 and T-0113: /keys is now an address that leads to Access (and home with no session). Access is checked here too. Making a key is
+# the JSON route `POST /_api/keys/make` since T-0219: refused with no session and with a stranger's Origin, in the loop of the app react steps below
+# (a wrong token needs a session and is tested in workerd and in a browser).
 app_request "app access without a session" /access
 want "app access without a session" 303
 app_headers_are "app access without a session"
@@ -1601,12 +1602,7 @@ want "app keys without a session" 303
 app_headers_are "app keys without a session"
 header_is "app keys without a session" "location: /"
 [ -z "$(set_cookie_lines)" ] || die "app keys without a session: sets a cookie"
-app_request "app make a key without a session" /keys -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data 'name=smoke'
-want "app make a key without a session" 403
-app_headers_are "app make a key without a session"
-[ -z "$(set_cookie_lines)" ] || die "app make a key without a session: sets a cookie"
-grep -q 'Refused' "$tmp/body" || die "app make a key without a session: not refused"
-echo "smoke: ok: app access and keys without a session: redirected home; making a key refused, header set, no cookie"
+echo "smoke: ok: app access and keys without a session: redirected home, header set, no cookie"
 
 # T-0091: the Account page needs a session, and the form that starts adding a way, posted with no session and no Origin, is
 # refused and sets no cookie (the binding cookie is set only for a signed-in person with the form token; a wrong Origin or
@@ -1782,7 +1778,7 @@ for path in /_api/keys /_api/agents /_api/account; do
   json_headers_are "app react: $path without a session"
   check "app react: $path without a session: one fixed error and nothing else" '. == {"error": {"code": "unauthorized"}}'
 done
-for path in /_api/keys/revoke /_api/agents/revoke /_api/account/name /_api/account/ways/remove /_api/account/picture /_api/account/picture/remove; do
+for path in /_api/keys/make /_api/keys/revoke /_api/agents/revoke /_api/account/name /_api/account/ways/remove /_api/account/picture /_api/account/picture/remove; do
   app_request "app react: $path without a session" "$path" -X POST -H "Origin: $app_origin" -H 'Content-Type: application/json' --data '{}'
   want "app react: $path without a session" 401
   json_headers_are "app react: $path without a session"

@@ -12,7 +12,6 @@ import {
   declineInvite,
   INVITE_PUBLIC_SENTENCE,
   INVITE_SECRET,
-  makeMyKey,
   readInvite,
   setDisplayName,
   mayAllowAgent,
@@ -192,45 +191,6 @@ ${message}${await signInButtons(env)}
 /** An alert: its icon says what kind it is, its words come from the caller (escaped there or fixed in code). */
 export const alert = (kind: "ok" | "error", inner: string) => `<p class="${kind}">${icon(kind === "ok" ? "circle-check" : "circle-alert")}${inner}</p>`;
 
-/** The header of the page that shows a key once: the service, the three screens (at their main addresses), who is signed in, and Sign out. */
-export function top(session: Session): string {
-  return `<div class="top">
-<nav><strong class="brand">Spectral Plane</strong> <a href="/pages">Pages</a> <a href="/access" aria-current="page">Access</a> <a href="/account">Account</a></nav>
-<div class="who note"><span>Signed in as <strong>${esc(session.displayName ?? session.name)}</strong></span>
-<form method="post" action="/auth/sign-out"><input type="hidden" name="csrf" value="${esc(session.csrf)}"><button type="submit" class="ghost sm">${icon("log-out")}Sign out</button></form></div>
-</div>`;
-}
-
-/** The address of this service's MCP endpoint: the app's own origin, where /mcp answers for a personal key. */
-const mcpAddress = (env: Env) => `${new URL(env.APP_ORIGIN!).origin}/mcp`;
-
-/** The answer to the make form: the key, once, with the two ways to connect an agent. The only place it is ever written. */
-function shownKey(name: string, key: string, session: Session, env: Env): Response {
-  const address = mcpAddress(env);
-  return html(
-    "Your new key",
-    `${top(session)}
-<h1>Your new key</h1>
-${alert("ok", `Key <strong>${esc(name)}</strong> is made. Copy it now: it is shown this once and cannot be shown again. Do not reload this page.`)}
-<pre>${esc(key)}</pre>
-<h2>Connect Claude Code</h2>
-<p>Run this once in your terminal:</p>
-<pre>claude mcp add --transport http speck ${esc(address)} --header "Authorization: Bearer ${esc(key)}"</pre>
-<h2>Connect Claude on the web, desktop or phone</h2>
-<ol>
-<li>Open Customize, then Connectors, then Add custom connector.</li>
-<li>URL: <code>${esc(address)}</code></li>
-<li>Sign-in: choose <strong>API key</strong>, sent as <strong>Authorization: Bearer</strong>, and paste the key above.</li>
-</ol>
-<p>Then ask your agent to publish a page. It will appear in <a href="/pages">Pages</a>.</p>
-<p><a class="button outline" href="/access">Back to Access</a></p>`,
-    200,
-    [],
-    SAME_ORIGIN_POSTS,
-    "medium",
-  );
-}
-
 export function personContext(env: Env): PersonContext {
   return { store: artifactStore(env), now: new Date(), viewBase: new URL(env.VIEW_BASE), houseGithubId: env.HOUSE_GITHUB_ID, fetcher: imageFetcher(), authorKeySecret: env.EMAIL_MATCH_KEY ?? "" };
 }
@@ -244,23 +204,6 @@ export async function formOf(request: Request, env: Env): Promise<URLSearchParam
 }
 
 export const refusedPage = () => html("Refused", "<h1>Refused</h1>\n<p>That request was not accepted. Nothing was changed.</p>", 403);
-
-async function makeKey(request: Request, env: Env): Promise<Response> {
-  const form = await formOf(request, env);
-  const token = cookieOf(request, SESSION);
-  if (form === null || token === null) return refusedPage();
-  const context = personContext(env);
-  const session = await readSession({ token }, context);
-  const made = await makeMyKey({ token, csrf: form.get("csrf"), name: form.get("name") }, context);
-  if (!made.ok) {
-    if (made.error.code === "unauthorized") return refusedPage();
-    if (made.error.code === "held") return redirect("/access?done=held");
-    return redirect(made.error.code === "conflict" ? "/access?done=full" : "/access?done=name");
-  }
-  if (!session.ok) return refusedPage();
-  // The key is in this body and nowhere else: not a redirect, not a cookie, not a log line. The page is no-store.
-  return shownKey(String(form.get("name")), made.value.key, session.value, env);
-}
 
 // --- Inviting a person to a page (T-0168, R-0020 §10, R-0024 I2) ----------------------------------------------------------------
 // The secret of a link is in the one answer of `POST /_api/pages/access/invite` (app-react.ts, T-0181) and in the address the invited person opens, and nowhere else: not a redirect (but the
@@ -820,7 +763,6 @@ async function answer(request: Request, env: Env): Promise<Response> {
     if (adding && providerFor(adding[1]!)) return await startAdd(request, env, providerFor(adding[1]!)!);
     const picture = /^GET \/account\/picture\/([0-9a-z]{1,64})$/.exec(route);
     if (picture) return await pictureRequest(request, env, picture[1]!);
-    if (route === "POST /keys") return await makeKey(request, env);
     if (INVITE_ADDRESS.test(pathname)) {
       if (request.method === "GET") return await invitePage(request, env, pathname.slice("/invite/".length));
       if (request.method === "POST") return await inviteAnswer(request, env, pathname.slice("/invite/".length));

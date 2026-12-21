@@ -43,21 +43,16 @@ describe("the app's pages carry no inline style, no script and no outside file, 
         new Request(APP + path, { method: "POST", redirect: "manual", headers: { Cookie: `__Host-session=${token}`, Origin: origin, "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(fields).toString() }) as never,
         env,
       );
-    // A key whose name tries to become markup: the one place a server-rendered page of the app shows text a person chose.
-    const made = await post("/keys", { csrf, name: `<b onclick="x()" style="color:red">hostile</b>` });
-    expect(made.status).toBe(200);
-    expect(await made.clone().text()).toContain("&lt;b onclick=&quot;x()&quot; style=&quot;color:red&quot;&gt;hostile&lt;/b&gt;");
     // Every server-rendered page the app still has (the screens are the React app's, checked in app-react.test.ts): home and its notes,
-    // the key shown once, the page that sends the person to the provider's sign-in, an unknown address, and a refusal.
+    // the page that sends the person to the provider's sign-in, an unknown address, and a refusal.
     const pages = [
-      made,
       await get("/", false),
       await get("/?signin=failed", false),
       await get("/?signin=way-removed", false),
       await get("/account/picture/nothing"),
       await get("/nothing-here"),
       await get("/pages/take-down"),
-      await post("/keys", { csrf: "wrong" }, "https://evil.example"),
+      await post("/auth/sign-out", { csrf: "wrong" }, "https://evil.example"),
     ];
     expect(pages.map((p) => p.status)).toContain(404);
     expect(pages.map((p) => p.status)).toContain(403);
@@ -78,10 +73,10 @@ describe("the app's pages carry no inline style, no script and no outside file, 
       // The one style sheet is the only file a page names, and it is on the app's own host.
       expect([...body.matchAll(/(?:href|src)="([^"]*)"/g)].map((m) => m[1]!).filter((u) => /^(https?:)?\/\//.test(u) && !u.startsWith("https://speck.page/a/"))).toEqual([]);
     }
-    // The icons are really on the pages that use them: the home page's two marks, Sign out, the alerts.
+    // The icons are really on the pages that use them: the home page's two marks, the alerts.
     const all = bodies.join("\n");
     for (const mark of [GOOGLE_G, GITHUB_MARK]) expect(all).toContain(mark);
-    for (const name of ["log-out", "circle-check", "circle-alert"] as const) expect(all, name).toContain(icon(name));
+    for (const name of ["circle-alert"] as const) expect(all, name).toContain(icon(name));
     // The page that sends the person to the provider names the provider's address, as the Allow page's hand-back names the
     // agent's: that link is its only outside address, and the page carries no style and no script.
     const toProvider = await post("/account/add/github", { csrf });

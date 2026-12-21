@@ -126,9 +126,11 @@ const signInWith = async (provider) => {
 /** Makes a key in the page and has an agent publish one page with it: the account then holds a page and a key. */
 async function holdSomething(title) {
   await page.goto(`${stack.app}/access`);
-  await page.getByLabel("Name").fill(`key-${title}`);
   await page.getByRole("button", { name: "Make a key" }).click();
-  const key = (await page.locator("pre").first().textContent()).trim();
+  await page.getByRole("dialog").getByLabel("Name").fill(`key-${title}`);
+  await page.getByRole("dialog").getByRole("button", { name: "Make a key" }).click();
+  const key = (await page.locator("[data-key-text]").textContent()).trim();
+  await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
   const response = await fetch(`${stack.api}/v1/artifacts`, {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },

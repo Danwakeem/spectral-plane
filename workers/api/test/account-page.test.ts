@@ -273,8 +273,8 @@ describe("adding a way (R-0012 §4 steps 2 to 5)", () => {
 
   it("end to end: add Google to a GitHub account that has a page and a key, sign out, sign in with Google: the same pages and keys", async () => {
     const a = await person("github", "203", "octo-cat");
-    const made = await (await post("/keys", a.jar, { name: "laptop" })).text();
-    const key = /<pre>([^<]+)<\/pre>/.exec(made)![1]!;
+    const made = await apiPost("/_api/keys/make", a.jar, { name: "laptop" });
+    const { key } = (await made.json()) as { key: string };
     const published = await httpPublish({ title: "Mine", html: `<!doctype html>${META}<p>mine</p>` }, key);
     expect(published.status).toBe(201);
     expect(where(await addWay(a, "google", "g-203"))).toBe("/account?done=added&p=google");

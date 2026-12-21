@@ -72,8 +72,7 @@ export async function dismiss(csrf: string, provider: string): Promise<Outcome> 
 }
 
 /**
- * Where a server-rendered step leaves a person: `?done=` on Account after "Add a way" (R-0012 §4), and on Access after Make a key could not
- * make one. Only these words, chosen by a fixed key; the one thing taken from the address besides the key is a provider's name, from a fixed table.
+ * Where a server-rendered step leaves a person: `?done=` on Account after "Add a way" (R-0012 §4). Only these words, chosen by a fixed key; the one thing taken from the address besides the key is a provider's name, from a fixed table.
  */
 const PROVIDERS: Record<string, string> = { github: "GitHub", google: "Google" };
 export function accountResult(done: string | null, p: string | null): Outcome | null {
@@ -96,19 +95,6 @@ export function accountResult(done: string | null, p: string | null): Outcome | 
       return { ok: false, message: `${named} did not answer. Nothing was added. Please try again in a moment.` };
     case "add-unavailable":
       return { ok: false, message: "Nothing was added: this account could not be checked just now. Please try again in a moment." };
-    default:
-      return null;
-  }
-}
-
-export function accessResult(done: string | null): Outcome | null {
-  switch (done) {
-    case "full":
-      return { ok: false, message: "You already have 5 keys in use. Revoke one first, then make another." };
-    case "name":
-      return { ok: false, message: "Nothing was made: a key's name is 1 to 64 letters, digits, spaces or punctuation (no accents or emoji)." };
-    case "held":
-      return { ok: false, message: "Nothing was made: a way was added to this account because its address matched less than 7 days ago, and this session did not sign in with a way that was here before it. Sign in with an older way to make a key, or wait." };
     default:
       return null;
   }

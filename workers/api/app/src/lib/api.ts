@@ -384,6 +384,15 @@ export const deleteFolder = (csrf: string, folderId: string, space: string | nul
 /** Pages and folders into a folder (`to` null: the top level), all or none. */
 export const moveItems = (csrf: string, to: string | null, pageIds: string[], folderIds: string[], space: string | null = null) => post("/_api/folders/move", { csrf, to, pageIds, folderIds, ...inSpace(space) });
 
+/**
+ * Makes a publish key (T-0219, FDN-095). The answer's `key` is a bearer secret, shown once: the caller (the Make a key dialog) holds it in its own component
+ * state only and drops it when the dialog closes. It is never put in router data, the address, history or any storage, and this module keeps no copy.
+ */
+export async function makeKey(csrf: string, name: string): Promise<{ ok: true; key: string } | { ok: false; code: string }> {
+  const done = await post("/_api/keys/make", { csrf, name });
+  if (!done.ok) return { ok: false, code: done.code };
+  return typeof done.body.key === "string" ? { ok: true, key: done.body.key } : { ok: false, code: "failed" };
+}
 export const revokeKey = (csrf: string, keyId: string) => post("/_api/keys/revoke", { csrf, keyId });
 export const revokeAgent = (csrf: string, agentId: string) => post("/_api/agents/revoke", { csrf, agentId });
 export const saveName = (csrf: string, name: string) => post("/_api/account/name", { csrf, name });

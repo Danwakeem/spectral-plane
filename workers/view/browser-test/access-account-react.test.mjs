@@ -17,7 +17,7 @@ const tokens = new Map();
 let codes = 0;
 const violations = [];
 const bodies = [];
-const OLD_POLICY = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+const madeAnswers = [];
 
 async function standIn() {
   const server = createServer(async (request, response) => {
@@ -73,10 +73,12 @@ beforeAll(async () => {
     entries: { api: "../test/fixtures/react-access-api-entry.mjs" },
   });
   browser = await chromium.launch();
-  context = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: "light" });
+  context = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: "light", permissions: ["clipboard-read", "clipboard-write"] });
   await context.addInitScript(watchPolicy);
   context.on("response", async (r) => {
-    if (r.url().startsWith(`${stack.app}/_api/`) || r.url().startsWith(`${stack.app}/pages`) || r.url().startsWith(`${stack.app}/access`) || r.url().startsWith(`${stack.app}/account`)) bodies.push(await r.text().catch(() => ""));
+    // The one answer that holds a new key is the make route's (T-0219): it is kept apart, and the test below holds it to being the only one.
+    if (r.url() === `${stack.app}/_api/keys/make`) madeAnswers.push(await r.text().catch(() => ""));
+    else if (r.url().startsWith(`${stack.app}/_api/`) || r.url().startsWith(`${stack.app}/pages`) || r.url().startsWith(`${stack.app}/access`) || r.url().startsWith(`${stack.app}/account`)) bodies.push(await r.text().catch(() => ""));
   });
   page = await context.newPage();
   watch(page);
@@ -142,21 +144,46 @@ describe("Access", () => {
     await noViolations("access, empty");
   });
 
-  it("makes a key with a plain form post: today's page shows it once, and the app never holds it", async () => {
-    await page.getByLabel("Name").fill("laptop");
-    const [answer] = await Promise.all([page.waitForResponse((r) => r.url() === `${stack.app}/keys` && r.request().method() === "POST"), page.getByRole("button", { name: "Make a key" }).click()]);
-    // The server-rendered page, with its old policy.
+  it("makes a key in a dialog: it shows the key once, Copy copies it, the app never keeps it, and the key publishes", async () => {
+    await page.getByRole("button", { name: "Make a key" }).click();
+    const dialog = page.getByRole("dialog");
+    await see(dialog.getByRole("heading", { name: "Make a key" }));
+    await shot("access-make-a-key-name");
+    await dialog.getByLabel("Name").fill("laptop");
+    const [answer] = await Promise.all([page.waitForResponse((r) => r.url() === `${stack.app}/_api/keys/make` && r.request().method() === "POST"), dialog.getByRole("button", { name: "Make a key" }).click()]);
+    // One answer, no-store, with the app's JSON policy; no cookie, no redirect.
     expect(answer.status()).toBe(200);
-    expect(answer.headers()["content-security-policy"]).toBe(OLD_POLICY);
-    await see(page.getByRole("heading", { name: "Your new key" }));
-    key = (await page.locator("pre").first().textContent()).trim();
-    expect(key.length).toBeGreaterThan(20);
+    expect(answer.headers()["cache-control"]).toBe("no-store");
+    expect(answer.headers()["set-cookie"]).toBeUndefined();
+    await see(dialog.getByRole("heading", { name: "Your new key" }));
+    await text(dialog, "cannot be shown again");
+    key = (await dialog.locator("[data-key-text]").textContent()).trim();
+    expect(key).toMatch(/^[a-z0-9]{52}$/);
+    expect(JSON.parse(await answer.text())).toEqual({ key });
     expect(await keyStatus(key)).toBe(201);
-    await noViolations("the shown-once page");
-    // Back in the app: the key is listed by name, never by value.
-    await page.goto(`${stack.app}/access`);
+    await shot("access-make-a-key-shown");
+    await noViolations("the key dialog");
+    // Copy puts the key on the clipboard, when the person presses it.
+    await dialog.getByRole("button", { name: "Copy" }).click();
+    await see(dialog.getByRole("button", { name: "Copied" }));
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(key);
+    // Nowhere a later script could read it: not the address, not history state, not the browser's storage.
+    expect(page.url()).not.toContain(key);
+    expect(await page.evaluate(() => JSON.stringify([location.href, history.state, { ...localStorage }, { ...sessionStorage }, document.cookie]))).not.toContain(key);
+    // Done closes it; the list has the row (name, state), never the key, and a reload or a new dialog shows no key.
+    await dialog.getByRole("button", { name: "Done" }).click();
+    await count(page.getByRole("dialog"), 0);
     await see(row("laptop").getByText("In use"));
     expect(await page.textContent("body")).not.toContain(key);
+    await page.reload();
+    await see(row("laptop").getByText("In use"));
+    expect(await page.textContent("body")).not.toContain(key);
+    await page.getByRole("button", { name: "Make a key" }).click();
+    await see(page.getByRole("dialog").getByRole("heading", { name: "Make a key" }));
+    expect(await page.textContent("body")).not.toContain(key);
+    await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+    await count(page.getByRole("dialog"), 0);
+    expect(await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie]))).not.toContain(key);
     await shot("access-desktop-light");
   });
 
@@ -180,10 +207,11 @@ describe("Access", () => {
   it("stops offering Make a key at five keys in use, and counts no revoked key", async () => {
     for (const name of ["one", "two", "three", "four", "five"]) {
       await page.goto(`${stack.app}/access`);
-      await page.getByLabel("Name").fill(name);
       await page.getByRole("button", { name: "Make a key" }).click();
+      await page.getByRole("dialog").getByLabel("Name").fill(name);
+      await page.getByRole("dialog").getByRole("button", { name: "Make a key" }).click();
       await see(page.getByRole("heading", { name: "Your new key" }));
-      if (name === "one") secondKey = (await page.locator("pre").first().textContent()).trim();
+      if (name === "one") secondKey = (await page.locator("[data-key-text]").textContent()).trim();
     }
     await page.goto(`${stack.app}/access`);
     await see(page.getByText("You have 5 keys in use, the most allowed."));
@@ -226,8 +254,11 @@ describe("Access", () => {
     await noViolations("revoke agent");
   });
 
-  it("holds no publish key in anything the app was sent", async () => {
+  it("holds no publish key in anything the app was sent, except the one answer of the make route that made it", async () => {
     expect(bodies.length).toBeGreaterThan(5);
+    // Six keys were made (laptop, and the five of the limit test): each key is in its own make answer and in no other.
+    expect(madeAnswers.length).toBe(6);
+    expect(madeAnswers.filter((a) => a.includes(key)).length).toBe(1);
     for (const body of bodies) {
       expect(body).not.toContain(key);
       expect(body).not.toContain(secondKey);

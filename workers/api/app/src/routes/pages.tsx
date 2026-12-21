@@ -22,6 +22,7 @@ import { DeleteFolderDialog, MoveDialog, NameDialog, refusedWords } from "@/comp
 import { BulkBar } from "@/components/bulk-bar";
 import { BulkDialog, type BulkAction, type BulkKind } from "@/components/bulk-dialog";
 import { FolderCard } from "@/components/folder-card";
+import { MakeKeyDialog } from "@/components/make-key-dialog";
 import { Notices, dismiss } from "@/components/notices";
 import { PageCard } from "@/components/page-card";
 import { PinnedStrip } from "@/components/pinned-strip";
@@ -222,6 +223,8 @@ function NoMatch({ q, to }: { q: string; to: string }) {
 }
 
 function Empty({ published, shared }: { published: boolean; shared: boolean }) {
+  const session = useRouteLoaderData("root") as SessionData;
+  const [making, setMaking] = useState(false);
   return (
     <Card className="border-dashed bg-transparent shadow-none">
       <CardContent className="flex flex-col items-center gap-3 py-16 text-center">
@@ -233,10 +236,11 @@ function Empty({ published, shared }: { published: boolean; shared: boolean }) {
           </p>
         </div>
         {published && !shared && (
-          <Button asChild size="sm" className="max-md:h-10">
-            <Link to="/access"><KeyRoundIcon />Make a key</Link>
+          <Button type="button" size="sm" className="max-md:h-10" onClick={() => setMaking(true)}>
+            <KeyRoundIcon />Make a key
           </Button>
         )}
+        {making && <MakeKeyDialog csrf={session.csrf} onMade={() => undefined} onClose={() => setMaking(false)} />}
       </CardContent>
     </Card>
   );

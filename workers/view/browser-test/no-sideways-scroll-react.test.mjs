@@ -377,14 +377,17 @@ describe("the server-rendered pages at 390 wide", () => {
     expect(await sideways()).toBe(false);
   });
 
-  it("the key shown once is in a block that fits, with no sideways scroll", async () => {
+  it("the key shown once, in its dialog, fits the dialog, with no sideways scroll", async () => {
     await page.goto(`${stack.app}/access`);
-    await page.getByLabel("Name").fill("phone key");
     await page.getByRole("button", { name: "Make a key" }).click();
-    await page.waitForSelector("pre");
-    // The key's block can be in the document before /app.css has arrived (T-0177); measure once this page has loaded, as a person sees it.
-    await page.waitForLoadState("load");
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Name").fill("phone key");
+    await dialog.getByRole("button", { name: "Make a key" }).click();
+    await dialog.locator("[data-key-text]").waitFor();
     expect(await sideways()).toBe(false);
-    expect(await page.locator(".ok").textContent()).toContain("cannot be shown again");
+    // The long key wraps inside the dialog: its box is not wider than the dialog's.
+    const fits = await dialog.evaluate((d) => d.querySelector("[data-key-text]").scrollWidth <= d.clientWidth && d.scrollWidth <= d.clientWidth);
+    expect(fits).toBe(true);
+    expect(await dialog.textContent()).toContain("cannot be shown again");
   });
 });
