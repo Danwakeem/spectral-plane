@@ -332,6 +332,7 @@ describe("scripts/smoke", () => {
       "smoke: ok: app react: /next/access and /next/account with no session: 303 home, header set, no cookie",
       "smoke: ok: app react: the keys, agents and account routes refuse a person with no session and a stranger's Origin, in fixed JSON",
       "smoke: ok: app react: the folder routes refuse a person with no session, a stranger's Origin and a key, in fixed JSON",
+      "smoke: ok: app react: the space routes refuse a person with no session, a stranger's Origin and a key, in fixed JSON",
       "smoke: ok: app react: the template routes refuse a person with no session, a stranger's Origin and a key, in fixed JSON",
       "smoke: ok: app invite: a link with no session: one sentence, the same bytes for every link, header set, only the address-keeping cookie",
       "smoke: ok: app invite: answering one refuses a person with no session and a stranger's Origin, in the app's words, no cookie",
