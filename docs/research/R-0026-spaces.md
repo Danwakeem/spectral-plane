@@ -26,7 +26,7 @@ Short on purpose. It records what the founder decided on 2026-12-21, the model t
 - **The personal space is implicit [default]:** its id is the account id; it has no row and no members table entry, and nobody else can be invited into it. Every existing page and folder already has `owner = account id`, so nothing is backfilled. **[read]**
 - **A shared space's pages and folders carry the space id** in `artifacts.owner`, `folders.owner`, `page_folders.owner` (R-0020 §5.1). Limits, the page list and folders are already keyed by `owner`. **[read]**
 - **Pins stay per person.** Space invites reuse `invites` with `kind = 'space'`. Page grants and page invites are unchanged and are how one outside person sees one page.
-- **Bounds [default]:** a person creates at most 3 shared spaces, belongs to at most 20, a space has at most 50 members and 50 live invites; invite links are single use and last 7 days.
+- **Bounds [default, confirmed by the founder 2026-12-21]:** a person creates at most 3 shared spaces (a number that can be raised on the person's account, because creating more than 3 is meant to be part of a paid package), belongs to at most 20, a space has at most 50 members and 50 live invites; invite links are single use and last 7 days.
 
 ## 3. The rule
 
@@ -73,4 +73,5 @@ S1, then S2, then S3 and S4 side by side; S5 beside them once S1 is in.
 ## 5. Open
 
 - Showing a new space invite link inside the app: FDN-087 names page invite links only. Until the founder extends it (an `AGENTS.md` proposal), a space invite link is shown on a server-rendered page, as a key is.
-- Paid packages (FDN-092): not designed.
+- Paid packages (FDN-092): not designed. Notes are on the board card `paid-packages`: low limits to start, a monthly fee for higher limits and for more than 3 spaces.
+- The founder confirmed every **[default]** in this document on 2026-12-21.
