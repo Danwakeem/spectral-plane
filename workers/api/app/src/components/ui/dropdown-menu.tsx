@@ -49,10 +49,11 @@ function DropdownMenuContent({
 }
 
 // A group is announced with its label: the group makes an id, points at it with aria-labelledby, and its DropdownMenuLabel takes that id.
-// A group with no label points at nothing, which a browser ignores.
+// A group with no DropdownMenuLabel among its direct children has no aria-labelledby.
 const GroupIdContext = React.createContext<string | undefined>(undefined)
 
 function DropdownMenuGroup({
+  children,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Group>) {
   const id = React.useId()
@@ -60,9 +61,11 @@ function DropdownMenuGroup({
     <GroupIdContext.Provider value={id}>
       <DropdownMenuPrimitive.Group
         data-slot="dropdown-menu-group"
-        aria-labelledby={id}
+        aria-labelledby={React.Children.toArray(children).some((child) => React.isValidElement(child) && child.type === DropdownMenuLabel) ? id : undefined}
         {...props}
-      />
+      >
+        {children}
+      </DropdownMenuPrimitive.Group>
     </GroupIdContext.Provider>
   )
 }

@@ -569,7 +569,7 @@ export function Component() {
               if (view.mode !== "idle") event.preventDefault();
             }}
           >
-            {/* Three parts (T-0218): the page itself, its comments, and who can reach it. A part with nothing for this person is not drawn, separator included. */}
+            {/* Four parts (T-0218, T-0226): the page itself, its comments, where it is kept, and who can reach it. A part with nothing for this person is not drawn, separator included. */}
             {(hasOpenPage || published || framed) && (
               <DropdownMenuGroup>
                 {hasOpenPage && (
@@ -621,6 +621,18 @@ export function Component() {
                 </DropdownMenuItem>
               )}
             </DropdownMenuGroup>
+            {canMoveSpace && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>Organize</DropdownMenuLabel>
+                  <DropdownMenuItem onSelect={() => setMoving(true)}>
+                    <ArrowRightLeftIcon />
+                    Move to a space…
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+              </>
+            )}
             {manages && published && (
               <>
                 <DropdownMenuSeparator />
@@ -636,12 +648,6 @@ export function Component() {
                     <DropdownMenuItem disabled={fetcher.state !== "idle"} onSelect={() => setSwitching(page)}>
                       {page.visibility === "restricted" ? <GlobeIcon /> : <LockIcon />}
                       {switchLabel(page)}
-                    </DropdownMenuItem>
-                  )}
-                  {canMoveSpace && (
-                    <DropdownMenuItem onSelect={() => setMoving(true)}>
-                      <ArrowRightLeftIcon />
-                      Move to a space…
                     </DropdownMenuItem>
                   )}
                 </DropdownMenuGroup>
