@@ -1,5 +1,5 @@
 // The React app (R-0018, T-0107, T-0113): the management screens of the app's host. It serves
-//   GET /pages, /browse, /access, /account, /pages/<id>   the shell: one HTML file written here, with a fresh style nonce (the policy of R-0018 §5.1)
+//   GET /pages, /browse, /access, /account, /pages/<id>, /spaces/<id>   the shell: one HTML file written here, with a fresh style nonce (the policy of R-0018 §5.1)
 //   GET /_frame/pages/<id>?v=<n>    a page's document for the commenting view's frame, sandboxed by its own header (R-0019 §4.2, T-0119)
 //   GET /keys, /next/…              a redirect to the screen's main address, keeping the query; with no session, `/` as every screen does
 //   GET /_app/assets/…      the built files, from Static Assets (the binding ASSETS), under their own path only
@@ -656,6 +656,8 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
 const SCREENS = new Set(["/pages", "/browse", "/access", "/account"]);
 /** The commenting view of one page (T-0119): the shell at its own address, so that it can be loaded and reloaded there. */
 export const COMMENT_VIEW = /^\/pages\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** The screen to manage one space (T-0220): the shell at its own address. Whether the person may see it is the routes' business, not the shell's. */
+export const SPACE_VIEW = /^\/spaces\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** Old addresses of a screen, each answered with a redirect to a fixed path of this origin. */
 const MOVED: Record<string, string> = { "/next/pages": "/pages", "/next/access": "/access", "/next/account": "/account", "/keys": "/access" };
 const isNext = (pathname: string) => pathname === "/next" || pathname.startsWith("/next/");
@@ -674,13 +676,13 @@ export async function handleReact(request: Request, env: Env): Promise<Response 
   const frame = FRAME_ROUTE.exec(pathname);
   if (frame) return await frameRoute(request, env, frame[1]!, search);
   // Only a GET of a screen or of an old address is the app's.
-  if (!api && (request.method !== "GET" || !(SCREENS.has(pathname) || COMMENT_VIEW.test(pathname) || pathname === "/keys" || isNext(pathname)))) return null;
+  if (!api && (request.method !== "GET" || !(SCREENS.has(pathname) || COMMENT_VIEW.test(pathname) || SPACE_VIEW.test(pathname) || pathname === "/keys" || isNext(pathname)))) return null;
   const session = await sessionOf(request, env);
   if (api) return await apiRoute(request, env, `${request.method} ${pathname}`, session);
   // A visitor with no session is sent home from every one of these addresses, as `/pages` always did.
   // A page's own address is kept while the person signs in, and they come back to it (R-0020 S12): exactly `/pages/<uuid>`, which `resumeTarget` checks again.
   if (session === null) return COMMENT_VIEW.test(pathname) ? redirect("/", [authorizeCookie(`page=${pathname.slice("/pages/".length)}`)]) : redirect("/");
-  if (SCREENS.has(pathname) || COMMENT_VIEW.test(pathname)) return shell(env, pathname);
+  if (SCREENS.has(pathname) || COMMENT_VIEW.test(pathname) || SPACE_VIEW.test(pathname)) return shell(env, pathname);
   // An old address goes to the screen's main address with the query it came with (`?q=`, `?done=`); the target is never taken from the request.
   return redirect(Object.hasOwn(MOVED, pathname) ? `${MOVED[pathname]}${search}` : "/pages");
 }

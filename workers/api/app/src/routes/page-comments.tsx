@@ -410,6 +410,8 @@ export function Component() {
   const hasOpenPage = manages && published && page.visibility === "public" && page.openUrl !== null;
   // The same offer rule as the Pages list: the person owns the page in Personal, or is Admin of its space, and there is a place to move it to.
   const moveTo = moveTargets(spaces, spaceId);
+  // A space that forbids public pages (T-0220, T-0212 S-1): a private page there is not offered "Make public…". The server refuses it anyway.
+  const noPublic = page.visibility === "restricted" && spaceId !== null && spaces.find((x) => x.id === spaceId)?.publicPages === false;
   const canMoveSpace = manages && published && canIn(spaceId === null ? null : (spaces.find((x) => x.id === spaceId) ?? null), spaces).moveSpace;
   // After a move the router reads the page again: it answers in its new space, so "Pages" leads back to that space's list. The person stays on the page.
   async function moveToSpace(to: string | null): Promise<NotMoved[]> {
@@ -620,10 +622,12 @@ export function Component() {
                       Sharing
                     </Link>
                   </DropdownMenuItem>
-                  <DropdownMenuItem disabled={fetcher.state !== "idle"} onSelect={() => setSwitching(page)}>
-                    {page.visibility === "restricted" ? <GlobeIcon /> : <LockIcon />}
-                    {switchLabel(page)}
-                  </DropdownMenuItem>
+                  {!noPublic && (
+                    <DropdownMenuItem disabled={fetcher.state !== "idle"} onSelect={() => setSwitching(page)}>
+                      {page.visibility === "restricted" ? <GlobeIcon /> : <LockIcon />}
+                      {switchLabel(page)}
+                    </DropdownMenuItem>
+                  )}
                   {canMoveSpace && (
                     <DropdownMenuItem onSelect={() => setMoving(true)}>
                       <ArrowRightLeftIcon />

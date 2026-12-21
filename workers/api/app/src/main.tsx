@@ -11,6 +11,7 @@ import * as browse from "./routes/browse";
 import * as layout from "./routes/layout";
 import * as pageComments from "./routes/page-comments";
 import * as pages from "./routes/pages";
+import * as spaceManage from "./routes/space-manage";
 
 // The shell carries a fresh nonce for this one answer. Radix's scroll lock adds a <style> element when a sheet or a modal menu
 // opens; with the nonce the policy admits it, and admits nothing else (R-0018 §5.1).
@@ -28,6 +29,7 @@ const router = createBrowserRouter(
       HydrateFallback: layout.Loading,
       children: [
         { path: "pages", loader: pages.loader, action: pages.action, Component: pages.Component },
+        { path: "spaces/:spaceId", loader: spaceManage.loader, Component: spaceManage.Component },
         { path: "browse", loader: browse.loader, action: browse.action, Component: browse.Component },
         { path: "pages/:artifactId", handle: { bare: true }, loader: pageComments.loader, action: pageComments.action, Component: pageComments.Component },
         { path: "access", loader: access.loader, action: access.action, Component: access.Component },

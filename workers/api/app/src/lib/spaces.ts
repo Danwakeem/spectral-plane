@@ -7,7 +7,7 @@ import type { SpaceData } from "@/lib/api";
 export interface Can {
   /** Folders, and filing pages into them (also by drag and drop and the bulk bar's Move). */
   file: boolean;
-  /** Making a page public or private, and letting visitors change its data. */
+  /** Making a page public or private, and letting visitors change its data. Not in a space that forbids public pages (T-0220): its pages cannot be public. */
   visibility: boolean;
   /** Archive and put back. */
   archive: boolean;
@@ -41,7 +41,7 @@ export const canIn = (space: SpaceData | null, spaces: SpaceData[] = []): Can =>
   const somewhere = moveTargets(spaces, space?.id ?? null).length > 0;
   return space === null
     ? { file: true, visibility: true, archive: true, share: true, template: true, moveSpace: somewhere }
-    : { file: space.role !== "viewer", visibility: space.role !== "viewer", template: space.role !== "viewer", archive: space.role === "admin", share: space.role === "admin", moveSpace: space.role === "admin" && somewhere };
+    : { file: space.role !== "viewer", visibility: space.role !== "viewer" && space.publicPages, template: space.role !== "viewer", archive: space.role === "admin", share: space.role === "admin", moveSpace: space.role === "admin" && somewhere };
 };
 
 /** The address of the Pages screen: the personal space has no `space` at all; a shared one carries its id. `more` is the rest of the query (folder, q, tab). */

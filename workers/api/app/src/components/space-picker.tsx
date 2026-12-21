@@ -2,7 +2,7 @@
 // The choice is the address (`/pages?space=<id>`), so a link in the menu is all it takes. Space names are people's own text, drawn as text only;
 // only the person's own role is shown, never another member.
 import { useState } from "react";
-import { CheckIcon, ChevronsUpDownIcon, PlusIcon, UsersIcon } from "lucide-react";
+import { CheckIcon, ChevronsUpDownIcon, LogOutIcon, PlusIcon, SettingsIcon, UsersIcon } from "lucide-react";
 import { Link, useNavigate } from "react-router";
 import { NameDialog } from "@/components/folder-dialogs";
 import { Button } from "@/components/ui/button";
@@ -46,6 +46,14 @@ export function SpacePicker({ spaces, current, csrf }: { spaces: SpaceData[]; cu
             </DropdownMenuItem>
           ))}
           <DropdownMenuSeparator />
+          {here !== undefined && (
+            <DropdownMenuItem asChild>
+              <Link to={`/spaces/${here.id}`} data-manage-space="" className="max-md:min-h-10">
+                {here.role === "admin" ? <SettingsIcon /> : <LogOutIcon />}
+                {here.role === "admin" ? "Manage space" : "Leave space…"}
+              </Link>
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem className={cn("max-md:min-h-10")} onSelect={() => setMaking(true)}>
             <PlusIcon />
             New space…
