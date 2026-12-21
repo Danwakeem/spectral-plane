@@ -1,7 +1,7 @@
 ---
 id: T-0229
 title: "Agents: a stored default space for each agent and key"
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
