@@ -2,7 +2,7 @@
 task: T-0213
 reviewer: independent-review
 model: claude-opus-5-5
-reviewed_head: 69861ec8908a258af93dafb55058591cd246fd5e
+reviewed_head: ca6613efeb3570dad447cbdab779268a8b5b855b
 verdict: pass-with-notes
 ---
 
@@ -159,4 +159,4 @@ None.
 - `sdk.test.mjs` in a worktree (an environment matter).
 
 ## Note from the executive
-The review was made on the branch as replayed onto `main` after T-0211 merged. T-0215 (one row of `AGENTS.md`, no code) merged afterwards, so the branch was replayed once more without conflict and `reviewed_head` names the replayed code commit; the checks were run again on it. S-1 to S-6 are not done here. S-3 (re-check the space role inside the revise, state, picture and take-down statements when a new write path is added) goes into the contracts of later builds.
+The review was made on the branch as replayed onto `main` after T-0211 merged. T-0215 and T-0216 (one row of `AGENTS.md`, no code) merged afterwards, so the branch was replayed twice more without conflict and `reviewed_head` names the replayed code commit; the checks were run again on it. S-1 to S-6 are not done here. S-3 (re-check the space role inside the revise, state, picture and take-down statements when a new write path is added) goes into the contracts of later builds.
