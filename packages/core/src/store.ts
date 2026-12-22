@@ -534,6 +534,11 @@ export interface ArtifactStore {
   /** Forgets the credential's default (it was revoked). */
   clearDefaultSpace(account: string, kind: DefaultKind, credentialId: string): Promise<void>;
   /**
+   * For agents of `account` only (T-0231): gives grant `to` the default of the grants `from` (the one set last, with its `set_at`, if several have one; none: nothing). The rows of
+   * `from` are left as they are. One statement. Membership and role are not read or changed.
+   */
+  carryAgentDefaultSpace(account: string, from: string[], to: string): Promise<void>;
+  /**
    * Makes a shared space and its creator its admin, in one batch whose first statement checks, as it writes, that the creator made fewer than `max.created` spaces
    * (`accounts.limit_spaces` of the creator, else `max.created`) and belongs to fewer than `max.member`, and that `id` is not an account's. Two requests at once cannot both pass.
    * "created_limit" carries the number the person may make.

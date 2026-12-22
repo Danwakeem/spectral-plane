@@ -14,7 +14,7 @@ import {
   INVITE_SECRET,
   readInvite,
   setDisplayName,
-  mayAllowAgent,
+  mayAllowAgent, carryAgentDefaultSpace,
   readFormSession,
   PROVIDER_LABELS,
   JOIN_QUESTION_SECONDS,
@@ -36,7 +36,7 @@ import { readBody } from "./context";
 import type { Env } from "./env";
 import { google } from "./google";
 import { GITHUB_MARK, GOOGLE_G, icon } from "./icons";
-import { agentGrants, authorizationServer } from "./oauth";
+import { agentGrants, authorizationServer, grantIdOfCode } from "./oauth";
 import { providerFor, type SignInProvider } from "./providers";
 import { STYLE } from "./app-style";
 import { pictureRequest, finishAddWay, LINK, noLink, startAdd } from "./account";
@@ -714,6 +714,8 @@ async function decide(request: Request, env: Env): Promise<Response> {
       // A reconnect replaces this account's earlier grants of this client (review correction 6), as the rule decided.
       revokeExistingGrants: true,
     });
+    // The replaced agent's default space goes to the new grant (T-0231), before the client has its code. It answers, never throws: on a failure the Allow stands, with no default.
+    await carryAgentDefaultSpace({ accountId: session.value.accountId, agentId: grantIdOfCode(redirectTo, session.value.accountId), replace: may.value.replace }, { store: context.store });
     return backToClient(redirectTo, cookies);
   } catch (error) {
     // An expired, used or foreign page, or an agent that can no longer be checked: our page, and no grant.

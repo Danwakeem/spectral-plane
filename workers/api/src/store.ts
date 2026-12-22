@@ -599,6 +599,17 @@ export function artifactStore(env: Env): ArtifactStore {
       await env.DB.prepare("DELETE FROM agent_default_space WHERE account_id = ? AND kind = ? AND credential_id = ?").bind(account, kind, credentialId).run();
     },
 
+    async carryAgentDefaultSpace(account, from, to) {
+      // The ids go as one JSON array: one parameter however many grants are replaced. The replaced rows stay: a replaced grant that still answers keeps its space.
+      await env.DB.prepare(
+        `INSERT OR REPLACE INTO agent_default_space (account_id, kind, credential_id, space_id, set_at)
+         SELECT account_id, kind, ?3, space_id, set_at FROM agent_default_space
+          WHERE account_id = ?1 AND kind = 'agent' AND credential_id IN (SELECT value FROM json_each(?2)) ORDER BY set_at DESC, credential_id LIMIT 1`,
+      )
+        .bind(account, JSON.stringify(from), to)
+        .run();
+    },
+
     async createSpace({ id, name, createdBy, at, max }) {
       // Both statements run in one batch (one transaction; D1 runs batches one after another), so two creates at once cannot both pass a cap. The first writes only if the
       // creator is a live account under both caps and the fresh id is no account's; the second makes the creator its admin only if the first wrote the space.

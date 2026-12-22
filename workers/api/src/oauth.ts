@@ -3,6 +3,7 @@
 // `authenticate` in packages/core; this file finds the grant and reads the account, nothing more.
 //
 // The library is used through its documented API only: `OAuthAuthorizationServer`, its `fetch`, `validateToken` and `getOAuthApi().unwrapToken` (the grant a token belongs to).
+// One exception: `grantIdOfCode` reads the grant's id out of an authorization code.
 // Nothing here is logged: not a token, a code, a grant id, a client or what the library reports (`onError` is silent).
 import { OAuthAuthorizationServer } from "@cloudflare/workers-oauth-provider";
 import { type AgentGrants, type TokenLookup } from "@spectral/core";
@@ -122,6 +123,16 @@ export function agentGrants(env: Env): AgentGrants {
       await authorizationServer(env).getOAuthApi(env).revokeGrant(grantId, accountId);
     },
   };
+}
+
+/**
+ * The id of the grant that `completeAuthorization` just made (T-0231). It answers only the address the client is sent to, and the library's code there is
+ * `userId:grantId:secret` (1.4.2; its token endpoint finds the grant the same way). This format is not documented: test/allow.test.ts fails if an upgrade changes it.
+ * Read from the code and not from `listUserGrants`, whose KV list may not show a grant written a moment ago. Another shape or account: undefined, so nothing is carried.
+ */
+export function grantIdOfCode(redirectTo: string, accountId: string): string | undefined {
+  const parts = new URL(redirectTo).searchParams.get("code")?.split(":");
+  return parts?.length === 3 && parts[0] === accountId ? parts[1] : undefined;
 }
 
 /** The same request, on the configured origin: the library compares origins, and a loopback test is `http`. */
