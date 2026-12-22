@@ -534,8 +534,8 @@ export interface ArtifactStore {
   /** Forgets the credential's default (it was revoked). */
   clearDefaultSpace(account: string, kind: DefaultKind, credentialId: string): Promise<void>;
   /**
-   * For agents of `account` only (T-0231): gives grant `to` the default of the grants `from` (the one set last, with its `set_at`, if several have one; none: nothing) and removes
-   * the rows of `from`. One transaction: all of it or none. Membership and role are not read or changed.
+   * For agents of `account` only (T-0231): gives grant `to` the default of the grants `from` (the one set last, with its `set_at`, if several have one; none: nothing). The rows of
+   * `from` are left as they are. One statement. Membership and role are not read or changed.
    */
   carryAgentDefaultSpace(account: string, from: string[], to: string): Promise<void>;
   /**

@@ -49,3 +49,13 @@ The "other account" part of the negative test is not broken by any mutation alon
 - If the library's revoke of an old grant fails (it ignores errors), that grant stays alive but has lost its default, so its publishes would go to the person's own pages.
 - Two Allows of one client at the same moment: the default ends on one of the new grants; the other has none.
 - `npm run test:browser` not run (no app or browser change).
+
+## Round 2
+The executive changed Scope 1 after review note S-1: the carry now **copies** the default and leaves the replaced grants' rows. This replaces what the sections above say about removing rows and about a D1 batch. A replaced grant that still answers for a short time (KV delay, or the library's revoke failing) keeps publishing into its space, as before this task, not to the person's own pages (so the second item under "Not verified / limits" no longer applies). Stale rows grant nothing: the role is re-checked at publish.
+
+- Store: one `INSERT OR REPLACE ... SELECT`, bound to the account, `kind = 'agent'` and the replaced grant ids; no delete. Capability unchanged.
+- README (S-3): the replaced grant's row stays and its default is copied. Contract: Scope 1 as asked, and the two other lines that said the old row is removed (Scope 7 and the threat model's "Stale rows"); `Review rounds: 1`.
+- **Changed assertions (reason: the rows are now kept on purpose).** In this task's own tests: "old grant's row is gone" is now "still there with the same space"; the unused-grant, several-grants and left-space tests now expect the replaced rows beside the new one; two test names say so. The failing-carry trigger is now `BEFORE INSERT` (there is no delete to fail).
+- **New test (S-2):** the capability called for account B with a grant id that holds a row of account A carries nothing. It fails when the account binding is made vacuous (`(account_id = ?1 OR 1)`).
+- **Expired grants (S-4):** a grant unused for 30 days has ended, so connecting again after that replaces nothing and starts with no default.
+- Commands: `npm run check` passed; `npx vitest run --project workers` 67 files, 1704 passed; `npx vitest run --project smoke` (alone) 55 passed; `scripts/deploy-guard` ok.

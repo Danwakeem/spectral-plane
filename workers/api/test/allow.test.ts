@@ -2,7 +2,7 @@
 // The client is a real client metadata document (the library fetches it; the fetch is
 // answered here), a person is made with the core's own sign-in, and what the page grants is read back with the
 // library's own list. One group of tests per line of the task's threat model.
-import { DEFAULT_UNUSABLE, readSession, signIn } from "@spectral/core";
+import { carryAgentDefaultSpace, DEFAULT_UNUSABLE, readSession, signIn } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { waitingPage } from "../src/app";
 import worker from "../src/index";
@@ -237,7 +237,7 @@ describe("a reconnect keeps the agent's default space (T-0231, FDN-098)", () => 
     return { ...made, call, publish };
   }
 
-  it("a publish with no space through the new connection lands in the space, and the old grant's row is gone; a key's row is untouched", async () => {
+  it("a publish with no space through the new connection lands in the space; the old grant's row stays and a key's row is untouched", async () => {
     const p = await person();
     const id = client();
     const team = await space(p);
@@ -249,7 +249,9 @@ describe("a reconnect keeps the agent's default space (T-0231, FDN-098)", () => 
     const [before] = (await rows()).filter((r) => r.kind === "agent");
     const second = await connect(p, id);
     expect(second.grantId).not.toBe(first.grantId);
-    expect(await rows()).toEqual([{ ...before!, id: second.grantId }, { account: p.accountId, kind: "key", id: "a-key", space: team, at: expect.any(String) }]);
+    const after = await rows();
+    expect(after).toHaveLength(3);
+    expect(after).toEqual(expect.arrayContaining([before!, { ...before!, id: second.grantId }, { account: p.accountId, kind: "key", id: "a-key", space: team, at: expect.any(String) }]));
     expect((await second.publish()).structuredContent.space).toEqual({ id: team, name: "Team" });
     expect((await first.call("whoami", {})).status).toBe(401);
   });
@@ -261,13 +263,13 @@ describe("a reconnect keeps the agent's default space (T-0231, FDN-098)", () => 
     const first = await allow(p, id);
     await insert(p.accountId, "agent", first.grantId, team);
     const unused = await allow(p, id);
-    expect((await rows()).map((r) => r.id)).toEqual([unused.grantId]);
+    expect((await rows()).map((r) => r.id).sort()).toEqual([first.grantId, unused.grantId].sort());
     const third = await connect(p, id);
-    expect((await rows()).map((r) => r.id)).toEqual([third.grantId]);
+    expect((await rows()).map((r) => r.id).sort()).toEqual([first.grantId, unused.grantId, third.grantId].sort());
     expect((await third.publish()).structuredContent.space).toEqual({ id: team, name: "Team" });
   });
 
-  it("when several replaced grants have a default, the one set last is taken and every replaced row is removed", async () => {
+  it("when several replaced grants have a default, the one set last is taken", async () => {
     const p = await person();
     const id = client();
     const api = authorizationServer(baseEnv).getOAuthApi(baseEnv);
@@ -283,7 +285,8 @@ describe("a reconnect keeps the agent's default space (T-0231, FDN-098)", () => 
     await insert(p.accountId, "agent", old[0]!, older, "2026-01-01T00:00:00.000Z");
     await insert(p.accountId, "agent", old[1]!, newer, "2026-02-01T00:00:00.000Z");
     const made = await allow(p, id);
-    expect(await rows()).toEqual([{ account: p.accountId, kind: "agent", id: made.grantId, space: newer, at: "2026-02-01T00:00:00.000Z" }]);
+    expect((await rows()).filter((r) => r.id === made.grantId)).toEqual([{ account: p.accountId, kind: "agent", id: made.grantId, space: newer, at: "2026-02-01T00:00:00.000Z" }]);
+    expect(await rows()).toHaveLength(3);
   });
 
   it("a different client, another account and a client revoked on Access start with none", async () => {
@@ -302,6 +305,17 @@ describe("a reconnect keeps the agent's default space (T-0231, FDN-098)", () => 
     expect(await rows()).toEqual([]);
   });
 
+  it("the same grant id under another account carries nothing", async () => {
+    const [p, other] = [await person(), await person()];
+    const team = await space(p);
+    const [held, fresh] = ["a".repeat(16), "b".repeat(16)];
+    await insert(p.accountId, "agent", held, team);
+    const before = await rows();
+    const done = await carryAgentDefaultSpace({ accountId: other.accountId, agentId: fresh, replace: [held] }, { store: artifactStore(baseEnv) });
+    expect(done.ok).toBe(true);
+    expect(await rows()).toEqual(before);
+  });
+
   it("a default carried to a space the person has left refuses the publish as unusable", async () => {
     const p = await person();
     const id = client();
@@ -310,7 +324,7 @@ describe("a reconnect keeps the agent's default space (T-0231, FDN-098)", () => 
     await insert(p.accountId, "agent", first.grantId, team);
     await DB.prepare("DELETE FROM space_members WHERE space_id = ?").bind(team).run();
     const second = await connect(p, id);
-    expect((await rows()).map((r) => r.id)).toEqual([second.grantId]);
+    expect((await rows()).map((r) => r.id).sort()).toEqual([first.grantId, second.grantId].sort());
     const refused = await second.publish();
     expect(refused.isError).toBe(true);
     expect(refused.structuredContent.error).toEqual({ code: "refused", message: DEFAULT_UNUSABLE });
@@ -324,8 +338,7 @@ describe("a reconnect keeps the agent's default space (T-0231, FDN-098)", () => 
     const first = await allow(p, id);
     await insert(p.accountId, "agent", first.grantId, team);
     const before = await rows();
-    // The second statement of the batch fails: the first must not stay.
-    await DB.prepare("CREATE TRIGGER no_carry BEFORE DELETE ON agent_default_space BEGIN SELECT RAISE(ABORT, 'no'); END").run();
+    await DB.prepare("CREATE TRIGGER no_carry BEFORE INSERT ON agent_default_space BEGIN SELECT RAISE(ABORT, 'no'); END").run();
     try {
       const second = await connect(p, id);
       expect(await rows()).toEqual(before);

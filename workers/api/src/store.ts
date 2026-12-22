@@ -600,16 +600,14 @@ export function artifactStore(env: Env): ArtifactStore {
     },
 
     async carryAgentDefaultSpace(account, from, to) {
-      // The ids go as one JSON array: one parameter however many grants are replaced. One batch is one transaction.
-      const old = "account_id = ?1 AND kind = 'agent' AND credential_id IN (SELECT value FROM json_each(?2))";
-      const ids = JSON.stringify(from);
-      await env.DB.batch([
-        env.DB.prepare(
-          `INSERT INTO agent_default_space (account_id, kind, credential_id, space_id, set_at)
-           SELECT account_id, kind, ?3, space_id, set_at FROM agent_default_space WHERE ${old} ORDER BY set_at DESC, credential_id LIMIT 1`,
-        ).bind(account, ids, to),
-        env.DB.prepare(`DELETE FROM agent_default_space WHERE ${old}`).bind(account, ids),
-      ]);
+      // The ids go as one JSON array: one parameter however many grants are replaced. The replaced rows stay: a replaced grant that still answers keeps its space.
+      await env.DB.prepare(
+        `INSERT OR REPLACE INTO agent_default_space (account_id, kind, credential_id, space_id, set_at)
+         SELECT account_id, kind, ?3, space_id, set_at FROM agent_default_space
+          WHERE account_id = ?1 AND kind = 'agent' AND credential_id IN (SELECT value FROM json_each(?2)) ORDER BY set_at DESC, credential_id LIMIT 1`,
+      )
+        .bind(account, JSON.stringify(from), to)
+        .run();
     },
 
     async createSpace({ id, name, createdBy, at, max }) {
