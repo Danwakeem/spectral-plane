@@ -1,7 +1,7 @@
 ---
 id: T-0231
 title: "Agents: a reconnected agent keeps its default space"
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

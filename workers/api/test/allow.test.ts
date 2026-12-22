@@ -2,13 +2,13 @@
 // The client is a real client metadata document (the library fetches it; the fetch is
 // answered here), a person is made with the core's own sign-in, and what the page grants is read back with the
 // library's own list. One group of tests per line of the task's threat model.
-import { readSession, signIn } from "@spectral/core";
+import { DEFAULT_UNUSABLE, readSession, signIn } from "@spectral/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { waitingPage } from "../src/app";
 import worker from "../src/index";
 import { agentGrants, authorizationServer } from "../src/oauth";
 import { artifactStore } from "../src/store";
-import { env as baseEnv, headers, migrate } from "./helpers";
+import { env as baseEnv, headers, META, migrate } from "./helpers";
 
 const APP = "https://app.speck.page";
 const RESOURCE = `${APP}/mcp`;
@@ -181,6 +181,158 @@ describe("the Allow page, signed in", () => {
     expect(page.html).not.toContain("y".repeat(101));
     await decide(p, page);
     expect(((await grantsOf(p.accountId))[0]!.metadata as { clientName: string }).clientName.length).toBeLessThanOrEqual(103);
+  });
+});
+
+describe("a reconnect keeps the agent's default space (T-0231, FDN-098)", () => {
+  const DB = baseEnv.DB;
+  const rows = async () =>
+    (await DB.prepare("SELECT account_id AS account, kind, credential_id AS id, space_id AS space, set_at AS at FROM agent_default_space ORDER BY kind, id").all<{ account: string; kind: string; id: string; space: string; at: string }>()).results;
+  const insert = (account: string, kind: string, id: string, space: string, at = "2026-01-01T00:00:00.000Z") =>
+    DB.prepare("INSERT INTO agent_default_space (account_id, kind, credential_id, space_id, set_at) VALUES (?, ?, ?, ?, ?)").bind(account, kind, id, space, at).run();
+  async function space(p: Person, name = "Team") {
+    const id = crypto.randomUUID();
+    await DB.prepare("INSERT INTO spaces (id, name, created_by, created_at) VALUES (?, ?, ?, ?)").bind(id, name, p.accountId, new Date().toISOString()).run();
+    await DB.prepare("INSERT INTO space_members (space_id, account_id, role, added_at) VALUES (?, ?, 'contributor', ?)").bind(id, p.accountId, new Date().toISOString()).run();
+    return id;
+  }
+  beforeEach(async () => void (await DB.prepare("DELETE FROM agent_default_space").run()));
+
+  /** One real Allow through the page; the new grant's id and the code the client is sent back with. */
+  async function allow(p: Person, clientId: string) {
+    const before = new Set((await grantsOf(p.accountId)).map((g) => g.grantId));
+    const done = await decide(p, await allowPage(p, clientId));
+    expect(done.status).toBe(200);
+    const code = new URL(refreshTarget(await done.text())!).searchParams.get("code")!;
+    const made = (await grantsOf(p.accountId)).filter((g) => !before.has(g.grantId));
+    expect(made).toHaveLength(1);
+    return { grantId: made[0]!.grantId, clientId, code };
+  }
+  /** The client exchanges its code and calls a tool. */
+  async function connect(p: Person, clientId: string) {
+    const made = await allow(p, clientId);
+    const answer = await worker.fetch(
+      new Request(`${APP}/oauth/token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ grant_type: "authorization_code", code: made.code, redirect_uri: LOOPBACK, client_id: clientId, code_verifier: "v".repeat(43), resource: RESOURCE }).toString(),
+      }) as never,
+      baseEnv,
+    );
+    expect(answer.status).toBe(200);
+    const token = ((await answer.json()) as { access_token: string }).access_token;
+    const call = async (name: string, args: unknown) => {
+      const response = await worker.fetch(
+        new Request(RESOURCE, {
+          method: "POST",
+          headers: headers(token, { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }),
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+        }) as never,
+        baseEnv,
+      );
+      const text = await response.text();
+      return { status: response.status, result: response.ok ? JSON.parse(text.startsWith("{") ? text : /^data: ([^\r\n]*)/m.exec(text)![1]!).result : undefined };
+    };
+    const publish = async () => (await call("publish_artifact", { title: "Plan", html: `<!doctype html>${META}<p>x</p>` })).result;
+    return { ...made, call, publish };
+  }
+
+  it("a publish with no space through the new connection lands in the space, and the old grant's row is gone; a key's row is untouched", async () => {
+    const p = await person();
+    const id = client();
+    const team = await space(p);
+    const first = await connect(p, id);
+    // A first Allow of a client has no default.
+    expect(await rows()).toEqual([]);
+    expect((await first.call("set_default_space", { space: team })).result.isError).toBe(false);
+    await insert(p.accountId, "key", "a-key", team);
+    const [before] = (await rows()).filter((r) => r.kind === "agent");
+    const second = await connect(p, id);
+    expect(second.grantId).not.toBe(first.grantId);
+    expect(await rows()).toEqual([{ ...before!, id: second.grantId }, { account: p.accountId, kind: "key", id: "a-key", space: team, at: expect.any(String) }]);
+    expect((await second.publish()).structuredContent.space).toEqual({ id: team, name: "Team" });
+    expect((await first.call("whoami", {})).status).toBe(401);
+  });
+
+  it("an Allow whose code was never used still hands the default on to the next Allow", async () => {
+    const p = await person();
+    const id = client();
+    const team = await space(p);
+    const first = await allow(p, id);
+    await insert(p.accountId, "agent", first.grantId, team);
+    const unused = await allow(p, id);
+    expect((await rows()).map((r) => r.id)).toEqual([unused.grantId]);
+    const third = await connect(p, id);
+    expect((await rows()).map((r) => r.id)).toEqual([third.grantId]);
+    expect((await third.publish()).structuredContent.space).toEqual({ id: team, name: "Team" });
+  });
+
+  it("when several replaced grants have a default, the one set last is taken and every replaced row is removed", async () => {
+    const p = await person();
+    const id = client();
+    const api = authorizationServer(baseEnv).getOAuthApi(baseEnv);
+    // Two grants of one client, as only a failed revoke would leave them.
+    for (let i = 0; i < 2; i++) {
+      const request = await api.parseAuthRequest(new Request(`${APP}/authorize?${await query(id)}`));
+      await api.completeAuthorization({ request, userId: p.accountId, metadata: { clientName: "Old" }, scope: [], props: {}, revokeExistingGrants: false });
+    }
+    const old = (await grantsOf(p.accountId)).map((g) => g.grantId).sort();
+    expect(old).toHaveLength(2);
+    const [older, newer] = [await space(p, "Older"), await space(p, "Newer")];
+    // The later one has the id that sorts last, so that only `set_at` can pick it.
+    await insert(p.accountId, "agent", old[0]!, older, "2026-01-01T00:00:00.000Z");
+    await insert(p.accountId, "agent", old[1]!, newer, "2026-02-01T00:00:00.000Z");
+    const made = await allow(p, id);
+    expect(await rows()).toEqual([{ account: p.accountId, kind: "agent", id: made.grantId, space: newer, at: "2026-02-01T00:00:00.000Z" }]);
+  });
+
+  it("a different client, another account and a client revoked on Access start with none", async () => {
+    const [p, other] = [await person(), await person()];
+    const id = client("Mine");
+    const team = await space(p);
+    const first = await allow(p, id);
+    await insert(p.accountId, "agent", first.grantId, team);
+    const mine = await rows();
+    await allow(p, client("Different"));
+    await allow(other, id);
+    expect(await rows()).toEqual(mine);
+    const revoked = await worker.fetch(new Request(`${APP}/_api/agents/revoke`, { method: "POST", headers: { Cookie: sessionCookie(p), Origin: APP, "Content-Type": "application/json" }, body: JSON.stringify({ csrf: p.csrf, agentId: first.grantId }) }) as never, baseEnv);
+    expect(revoked.status).toBe(200);
+    await allow(p, id);
+    expect(await rows()).toEqual([]);
+  });
+
+  it("a default carried to a space the person has left refuses the publish as unusable", async () => {
+    const p = await person();
+    const id = client();
+    const team = await space(p);
+    const first = await allow(p, id);
+    await insert(p.accountId, "agent", first.grantId, team);
+    await DB.prepare("DELETE FROM space_members WHERE space_id = ?").bind(team).run();
+    const second = await connect(p, id);
+    expect((await rows()).map((r) => r.id)).toEqual([second.grantId]);
+    const refused = await second.publish();
+    expect(refused.isError).toBe(true);
+    expect(refused.structuredContent.error).toEqual({ code: "refused", message: DEFAULT_UNUSABLE });
+    expect((await DB.prepare("SELECT COUNT(*) AS n FROM space_members WHERE space_id = ?").bind(team).first<{ n: number }>())!.n).toBe(0);
+  });
+
+  it("when the carry fails, the Allow still succeeds and the new grant has no default", async () => {
+    const p = await person();
+    const id = client();
+    const team = await space(p);
+    const first = await allow(p, id);
+    await insert(p.accountId, "agent", first.grantId, team);
+    const before = await rows();
+    // The second statement of the batch fails: the first must not stay.
+    await DB.prepare("CREATE TRIGGER no_carry BEFORE DELETE ON agent_default_space BEGIN SELECT RAISE(ABORT, 'no'); END").run();
+    try {
+      const second = await connect(p, id);
+      expect(await rows()).toEqual(before);
+      expect((await second.publish()).structuredContent.space).toBeNull();
+    } finally {
+      await DB.prepare("DROP TRIGGER no_carry").run();
+    }
   });
 });
 

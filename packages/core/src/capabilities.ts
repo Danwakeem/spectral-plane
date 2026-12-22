@@ -4336,6 +4336,26 @@ export async function mayAllowAgent(
   }
 }
 
+/**
+ * A reconnect keeps the agent's default space (T-0231, FDN-098). The Allow page calls it after the new grant is made: `replace` is what `mayAllowAgent` answered for this account
+ * and client, `agentId` the new grant. The account is the session's. It copies only the row: no role is read or given, and a publish checks the role as always. A failure leaves
+ * the new grant with no default (and never a default on any other grant); the Allow stands.
+ */
+export async function carryAgentDefaultSpace(input: unknown, ctx: Pick<PersonContext, "store">): Promise<Result<{ agentId: string }>> {
+  const accountId = field(input, "accountId");
+  const agentId = field(input, "agentId");
+  const replace = field(input, "replace");
+  const isGrant = (id: unknown): id is string => typeof id === "string" && GRANT_ID.test(id);
+  if (typeof accountId !== "string" || !ACCOUNT_ID.test(accountId)) return fail("invalid_request", "accountId must be an account id");
+  if (!isGrant(agentId) || !Array.isArray(replace) || !replace.every(isGrant) || replace.includes(agentId)) return fail("invalid_request", "agentId and replace must be grant ids, apart");
+  try {
+    if (replace.length > 0) await ctx.store.carryAgentDefaultSpace(accountId, replace, agentId);
+    return { ok: true, value: { agentId } };
+  } catch {
+    return fail("unavailable", "the default space could not be carried over just now");
+  }
+}
+
 // The picture of a page (R-0018 §7.3 to §7.5, T-0110). The screenshot is of the page at its public address, as any visitor
 // sees it, taken once for each version after it is published, and shown only to the page's owner in the app. Browser Run
 // is the one thing here that can cost money: on Workers Free it refuses (429) past its daily allowance, and our own cap,
