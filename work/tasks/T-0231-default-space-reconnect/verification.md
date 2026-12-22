@@ -2,10 +2,12 @@
 task: T-0231
 reviewer: independent-review
 model: claude-opus-5-6
-reviewed_head: 3bfb86d39a7c5effda1649159c4dbd83dd24f09d
+reviewed_head: 360a9742f37598515f473a1a7f7af93180ff8d9f
 verdict: pass
 ---
 # T-0231 verification
+
+The sections before "Round 2" are about 3bfb86d. Where they speak of deleted rows or a batch, Round 2 replaces them.
 
 No blocking finding.
 
@@ -35,3 +37,29 @@ No blocking finding.
 - Production, a real MCP client's reconnect, and real KV delays. S-1's KV window is reasoned, not measured.
 - Two simultaneous Allows were reasoned, not run.
 - `npm run test:browser` was not run.
+
+## Round 2
+Reviewed `8db15ae..360a974`. Verdict: pass. No blocking finding.
+
+**What changed.** The carry copies the default to the new grant and leaves the replaced rows. The contract says so (Scope 1, Scope 7, "Stale rows"). `grantIdOfCode`, the capability and the Allow path are unchanged.
+
+**What I checked**
+- **The statement.** One `INSERT OR REPLACE ... SELECT`, with no delete. It is bound to the account, `kind = 'agent'` and the replaced ids, and takes the newest `set_at`. It writes only the row (account, agent, new grant). My probe had an agent row not named, a key row with the same id and another account's row, each with a later `set_at`: none was picked or changed. `OR REPLACE` can touch only the new grant's own row, which cannot exist yet in normal use.
+- **S-1 is closed.** A replaced grant that still answers keeps its row, so it publishes where it did before this task.
+- **S-2 is closed.** The new test fails when the account binding is made vacuous.
+- **S-3 is closed.** README matches the code. **S-4** is noted in the result, for the founder to know.
+- **Changed assertions.** Only in this task's own tests, and each follows from keeping the rows. The failing-carry trigger is now on the insert, as there is no delete.
+
+**What I ran**
+- `npm run check`: passed. `scripts/deploy-guard`: ok (2 wrangler configs).
+- `npx vitest run --project workers`: 67 files, 1704 passed.
+- `npx vitest run --project smoke`, alone: 1 file, 55 passed.
+- In the scratch copy, `allow.test.ts` with 2 new probes: 33 passed (31 of the branch, 2 mine).
+- Mutations, counting the worker's own tests that failed: no account binding 1; oldest `set_at` 1; no filter on the replaced ids **0** (both my probes failed). See S-7.
+
+**Suggestions (none blocks)**
+- **S-5. Rows now add up, one for each reconnect of an agent with a default.** `listDefaultSpaces` reads 100 rows with no order. An account past 100 rows could see "Personal" on Access for an agent or key that does have a default. Publishing is not affected: it reads its one row. This takes about 100 reconnects, so it is far off, but the copy makes it nearer. Later, read only the rows of live credentials.
+- **S-6. A cleared default can come back in one rare case.** If an older grant is still live because the library's revoke failed, and the person cleared the default on the newer grant, the next Allow takes the older grant's row (shown by my probe). KV delay could do the same for a short time. It is the same person, client and a space they chose before, the role is still checked, and the answer names the space. Without a failed revoke, a cleared default stays cleared (also in the probe).
+- **S-7. No test fails if the filter on the replaced ids is removed from the SQL.** One more row in the S-2 test, an agent of the same account that is not in `replace`, would cover it.
+
+**Not verified.** As in round 1: production, a real client's reconnect, real KV delays, two simultaneous Allows, and `npm run test:browser`.
