@@ -6,6 +6,7 @@ import type { Template, TemplateCategory } from "./index";
 /** Where each card stands, and one plain line for it. A page template's own `useWhen` is written for a model choosing, not for a person. */
 const WORDS: Record<string, { category: TemplateCategory; description: string; note?: string; spaceNote?: string; version?: number }> = {
   rsvp: {
+    version: 2,
     category: "Events",
     description: "Invite people to a party or dinner and see who is coming.",
     note: "To collect answers, the page has to be public, with “Anyone with the link can change its data” ticked.",

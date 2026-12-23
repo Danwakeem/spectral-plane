@@ -81,7 +81,7 @@ describe("the owner reads and writes a page's data from the app", () => {
       expect(await setSlot(a.key, artifactId, "board", { rev: 1 })).toBe(200);
       const first = await read(artifactId, a.token);
       expect(first.status).toBe(200);
-      expect(first.body).toEqual({ seq: 1, visitorsCanChange: false, slots: { board: { value: { rev: 1 }, seq: 1, at: expect.any(String), by: "agent" } } });
+      expect(first.body).toEqual({ seq: 1, visitorsCanChange: true, slots: { board: { value: { rev: 1 }, seq: 1, at: expect.any(String), by: "agent" } } });
       // The same shape the viewer gives a guest, for a public page; a restricted one is unknown there.
       const viewer = await viewState({ linkId }, { store });
       if (visibility === "public") expect(viewer.ok && Object.keys(viewer.value)).toEqual(Object.keys(first.body));

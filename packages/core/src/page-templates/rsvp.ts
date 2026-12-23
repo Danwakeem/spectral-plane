@@ -30,6 +30,8 @@ var address=new URL('/s/'+location.pathname.split('/').pop(),location.href);
 var status=document.getElementById('rsvp-status'),form=document.getElementById('rsvp-form'),people=document.getElementById('rsvp-people'),count=document.getElementById('rsvp-count'),send=document.getElementById('rsvp-send');
 function entries(slot){return slot&&Array.isArray(slot.value)?slot.value.filter(function(e){return e&&typeof e.n==='string'&&Object.prototype.hasOwnProperty.call(WORDS,e.a)}):[]}
 function read(){return fetch(address,{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;return r.json()})}
+var signin=document.getElementById('rsvp-signin'),path=location.pathname.split('/'),linkId=path.length===3&&path[1]==='a'&&path[2];
+if(linkId)signin.firstChild.href='https://app.speck.page/open/'+linkId;
 function draw(state){
  var all=[];SLOTS.forEach(function(k){all=all.concat(entries(state.slots[k]))});
  people.replaceChildren.apply(people,all.map(function(e){var li=document.createElement('li'),b=document.createElement('strong'),g=e.g>0&&e.a!=='no'?' +'+Math.floor(e.g):'';b.textContent=e.n;li.appendChild(b);li.appendChild(document.createTextNode(' · '+WORDS[e.a]+g));return li}));
@@ -37,7 +39,8 @@ function draw(state){
  count.textContent=all.length?going+' going':'No answers yet.';
  var ready=SLOTS.some(function(k){return state.slots[k]});
  form.hidden=!(ready&&state.visitorsCanChange);
- status.textContent=!state.visitorsCanChange?${JSON.stringify(CLOSED_WORDS)}:ready?'Anyone with the link can see the answers.':'Answers are not set up on this page yet.'}
+ signin.hidden=state.visitorsCanChange||!linkId;
+ status.textContent=!state.visitorsCanChange?${JSON.stringify(CLOSED_WORDS)}:ready?'Everyone who can open this page can see the answers.':'Answers are not set up on this page yet.'}
 function load(){return read().then(draw)}
 function save(entry,tries){
  return read().then(function(state){
@@ -110,7 +113,7 @@ export const RSVP: PageTemplate<Rsvp> = {
       "answers",
       "RSVP",
       (d.replyBy ? `<p><strong>Please answer by ${esc(longDate(d.replyBy))}.</strong></p>` : "") +
-        `<p id="rsvp-status" class="muted" role="status">${esc(CLOSED_WORDS)}</p>${form}<p id="rsvp-count"></p><ul id="rsvp-people" class="rows"></ul>`,
+        `<p id="rsvp-status" class="muted" role="status">${esc(CLOSED_WORDS)}</p><p id="rsvp-signin" hidden><a target="_top">Sign in to change this</a></p>${form}<p id="rsvp-count"></p><ul id="rsvp-people" class="rows"></ul>`,
     );
     return page({
       art: "rsvp",

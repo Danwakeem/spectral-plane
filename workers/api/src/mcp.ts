@@ -114,7 +114,9 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
         "fetch on /s/<its link id> (the last part of its own path). Its own buttons save a change for visitors " +
         "only when the owner has allowed it in the app (a setting on a public page, off until the owner turns it on); " +
         "the read answer says visitorsCanChange, and a refused change is 403 \"refused\". Without that, the page is " +
-        "view only and you change its state with set_state. Show a value with textContent, never as " +
+        "view only on its public link and you change its state with set_state. In the app a signed-in person who may edit " +
+        "the page is told true and can save. So where a page says it is view only, also give the link \"Sign in to change " +
+        "this\" to https://app.speck.page/open/<link id> with target=\"_top\", only when its address is /a/<link id> (as below). Show a value with textContent, never as " +
         "HTML; treat a failed request as no state. For example:\n" +
         STATE_PAGE_EXAMPLE,
       inputSchema: advertised(
@@ -316,7 +318,8 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
         "never as HTML. Only you create or remove a slot. A page's visitors, through its script, may change the " +
         "value of a slot you created (at most 200 changes a day, shown as by guest) only when the owner has allowed it " +
         "in the app: a setting on a public page, off until the owner turns it on. You cannot turn it on. Until then the page " +
-        "is view only: a visitor's change is refused (403), and your set_state still works. A page reads, and " +
+        "is view only on its public link: a visitor's change is refused (403), and your set_state still works. A signed-in " +
+        "person who may edit the page can change it in the app. A page reads, and " +
         "changes where allowed, its slots like this:\n" +
         STATE_PAGE_EXAMPLE +
         "\n" +

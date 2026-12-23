@@ -231,7 +231,8 @@ describe("4: visitors may change data only if the request says so, and never on 
     expect((await pagesOf(a))[0]).toMatchObject({ visibility: "restricted", visitorsCanChange: false });
     // Its state reads in the app, with the five lanes' cards; its public addresses answer as an unknown link; visitors cannot change it.
     const state = await (await app(`/_api/pages/${id}/state`, { token: a.token })).json<any>();
-    expect(state.visitorsCanChange).toBe(false);
+    // The app's read is about the owner looking, who may save (T-0250); the page's own setting stays off (above, and the guest below).
+    expect(state.visitorsCanChange).toBe(true);
     expect(Object.keys(state.slots).sort()).toEqual(["board", "c1"]);
     const linkId = await linkOf(id);
     const unknown = await viewState({ linkId: "x".repeat(linkId.length) }, { store });
@@ -380,7 +381,7 @@ describe("the nine page templates (T-0242)", () => {
       expect(made.status).toBe(200);
       expect(await guest(await linkOf(made.body.artifactId), "rsvp1", answer, 1)).toMatchObject({ ok: false });
       const state = await (await app(`/_api/pages/${made.body.artifactId}/state`, { token: a.token })).json<any>();
-      expect([state.visitorsCanChange, Object.keys(state.slots).sort()]).toEqual([false, ["rsvp1", "rsvp2", "rsvp3", "rsvp4"]]);
+      expect([state.visitorsCanChange, Object.keys(state.slots).sort()]).toEqual([true, ["rsvp1", "rsvp2", "rsvp3", "rsvp4"]]);
     }
   });
 });

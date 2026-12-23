@@ -67,7 +67,7 @@ import {
   setMatching,
   setPictureFromProvider,
   takeDownMyPage,
-  readMyPageState,
+  openMyPage, readMyPageState,
   writeMyPageState,
   type MyPage,
   type Result,
@@ -76,7 +76,7 @@ import {
 import manifest from "../app-dist/.vite/manifest.json";
 import { SKELETON_CSS } from "./app-style";
 import { skeletonFor } from "./skeleton";
-import { authorizeCookie, cookieOf, noSession, personContext, randomHex, redirect, SESSION, sessionOf } from "./app";
+import { authorizeCookie, cookieOf, noSession, notFound, personContext, randomHex, redirect, SESSION, sessionOf } from "./app";
 import type { Env } from "./env";
 import { FAVICON_ICO, FAVICON_SVG, ICON_LINKS } from "./favicon";
 import { agentGrants } from "./oauth";
@@ -712,11 +712,24 @@ const SCREENS = new Set(["/pages", "/browse", "/access", "/account"]);
 export const COMMENT_VIEW = /^\/pages\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** The screen to manage one space (T-0220): the shell at its own address. Whether the person may see it is the routes' business, not the shell's. */
 export const SPACE_VIEW = /^\/spaces\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** `/open/<linkId>` (T-0250): a page's own link, opened in the app by the person who is signed in. Exactly a link id's shape; every other path is an unknown route. */
+export const OPEN_VIEW = /^\/open\/[0-9a-hjkmnp-tv-z]{26}$/;
 /** Old addresses of a screen, each answered with a redirect to a fixed path of this origin. */
 const MOVED: Record<string, string> = { "/next/pages": "/pages", "/next/access": "/access", "/next/account": "/account", "/keys": "/access" };
 const isNext = (pathname: string) => pathname === "/next" || pathname.startsWith("/next/");
 const isApi = (pathname: string) => pathname.startsWith("/_api/");
 const isAsset = (pathname: string) => pathname.startsWith("/_app/");
+
+/**
+ * To the page view of the page behind a link, for a person who may see it (T-0250). Signed out, the link id is kept while they sign in, before anything is looked up,
+ * so the answer says nothing about the link. With no right to the page it is the app's answer for an address with nothing at it. The target is only ever our own page view.
+ */
+async function openRoute(request: Request, env: Env, linkId: string): Promise<Response> {
+  const token = cookieOf(request, SESSION);
+  if ((await sessionOf(request, env)) === null || token === null) return redirect("/", [authorizeCookie(`open=${linkId}`)]);
+  const found = await openMyPage({ token, linkId }, personContext(env));
+  return found.ok ? redirect(`/pages/${found.value.artifactId}`) : notFound();
+}
 
 /**
  * Answers a request for the React app, or null: not an address of it, or not one it answers (then the caller falls
@@ -726,6 +739,7 @@ export async function handleReact(request: Request, env: Env): Promise<Response 
   const { pathname, search } = new URL(request.url);
   if (pathname === "/favicon.svg" || pathname === "/favicon.ico") return favicon(request, pathname);
   if (isAsset(pathname)) return await asset(request, env, pathname);
+  if (request.method === "GET" && OPEN_VIEW.test(pathname)) return await openRoute(request, env, pathname.slice("/open/".length));
   const api = isApi(pathname);
   const frame = FRAME_ROUTE.exec(pathname);
   if (frame) return await frameRoute(request, env, frame[1]!, search);
