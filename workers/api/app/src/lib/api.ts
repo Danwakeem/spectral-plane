@@ -44,6 +44,10 @@ export interface TemplateData {
   id: string;
   title: string;
   description: string;
+  /** One of the headings of the Browse screen. */
+  category: "Events" | "Planning" | "Explain and share" | "Fun";
+  /** What a copy needs to work, shown before it is made. */
+  note?: string;
 }
 /** A folder of the person's. The name is the person's own text: draw it as text. */
 export interface FolderData {

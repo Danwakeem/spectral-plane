@@ -1,4 +1,4 @@
-// The page templates (T-0240, R-0028 §5): data in, checked, page out. Nothing calls them yet; the in-app agent will.
+// The page templates (T-0240, R-0028 §5): data in, checked, page out. Browse copies each with its example (../templates/pages.ts); the in-app agent will fill them in.
 import { CALENDAR } from "./calendar";
 import { COMPARISON } from "./comparison";
 import { applyDataEdit } from "./edit";

@@ -2,7 +2,7 @@ import { same, type AgentPrincipal, type KeyPath } from "./auth";
 import { isPageName, normalHost } from "./site-names";
 import { newLinkId, sha256Hex, uuidv7 } from "./ids";
 import { previewSlotOf } from "./preview-slot";
-import { TEMPLATES } from "./templates";
+import { TEMPLATES, type TemplateCategory } from "./templates";
 import { shareMetadataRefusal } from "./share-metadata";
 import { ownImageId } from "./own-image";
 import { LOOK_LINK } from "./look";
@@ -3308,13 +3308,15 @@ export interface ListedTemplate {
   id: string;
   title: string;
   description: string;
+  category: TemplateCategory;
+  note?: string;
 }
 
 /** The curated list. A session only; the same list for everyone. */
 export async function listTemplates(input: unknown, ctx: PersonContext): Promise<Result<{ templates: ListedTemplate[] }>> {
   const person = await personOf(input, ctx, false);
   if (!person.ok) return person;
-  return { ok: true, value: { templates: TEMPLATES.map(({ id, title, description }) => ({ id, title, description })) } };
+  return { ok: true, value: { templates: TEMPLATES.map(({ id, title, description, category, note }) => ({ id, title, description, category, ...(note === undefined ? {} : { note }) })) } };
 }
 
 /**
@@ -3370,7 +3372,7 @@ export async function copyTemplate(input: unknown, ctx: PersonContext): Promise<
   const refused = await ctx.store.create(
     {
       artifactId,
-      title: template.title,
+      title: template.pageTitle ?? template.title,
       version: 1,
       createdAt: ctx.now.toISOString(),
       createdBy: principal.label,
