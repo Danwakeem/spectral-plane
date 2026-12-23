@@ -599,6 +599,15 @@ export function artifactStore(env: Env): ArtifactStore {
       await env.DB.prepare("DELETE FROM agent_default_space WHERE account_id = ? AND kind = ? AND credential_id = ?").bind(account, kind, credentialId).run();
     },
 
+    async agentDefaultSpaceOf(account, from) {
+      // The same rows in the same order as the carry below.
+      return env.DB.prepare(
+        `SELECT space_id FROM agent_default_space WHERE account_id = ?1 AND kind = 'agent' AND credential_id IN (SELECT value FROM json_each(?2)) ORDER BY set_at DESC, credential_id LIMIT 1`,
+      )
+        .bind(account, JSON.stringify(from))
+        .first<string>("space_id");
+    },
+
     async carryAgentDefaultSpace(account, from, to) {
       // The ids go as one JSON array: one parameter however many grants are replaced. The replaced rows stay: a replaced grant that still answers keeps its space.
       await env.DB.prepare(

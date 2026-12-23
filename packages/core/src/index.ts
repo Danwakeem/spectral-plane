@@ -77,7 +77,7 @@ export {
   setMyCredentialDefaultSpace,
   listMyDefaultSpaces,
   DEFAULT_UNUSABLE,
-  mayAllowAgent, carryAgentDefaultSpace,
+  mayAllowAgent, carryAgentDefaultSpace, allowSpaces, setAllowedAgentDefaultSpace, type AllowSpaces,
   MAX_ALLOWED_AGENTS,
   AGENT_NAME_MAX,
   takeDownMyPage,

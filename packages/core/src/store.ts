@@ -533,6 +533,8 @@ export interface ArtifactStore {
   listDefaultSpaces(account: string): Promise<{ kind: DefaultKind; credentialId: string; space: string }[]>;
   /** Forgets the credential's default (it was revoked). */
   clearDefaultSpace(account: string, kind: DefaultKind, credentialId: string): Promise<void>;
+  /** The space `carryAgentDefaultSpace` would give a new grant from the grants `from` (T-0232): the default of the one set last, or null. */
+  agentDefaultSpaceOf(account: string, from: string[]): Promise<string | null>;
   /**
    * For agents of `account` only (T-0231): gives grant `to` the default of the grants `from` (the one set last, with its `set_at`, if several have one; none: nothing). The rows of
    * `from` are left as they are. One statement. Membership and role are not read or changed.

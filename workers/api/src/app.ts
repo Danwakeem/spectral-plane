@@ -14,7 +14,7 @@ import {
   INVITE_SECRET,
   readInvite,
   setDisplayName,
-  mayAllowAgent, carryAgentDefaultSpace,
+  mayAllowAgent, allowSpaces, setAllowedAgentDefaultSpace, type AllowSpaces,
   readFormSession,
   PROVIDER_LABELS,
   JOIN_QUESTION_SECONDS,
@@ -594,6 +594,22 @@ function wantsHop(request: Request, url: URL): boolean {
   return HOP_ADDRESSES.some((address) => address.test(url.pathname));
 }
 
+/** What the agent reaches, in the Allow page's words (T-0232): the person's own pages, pages shared with them and their spaces, each by their role. */
+const reachWords = (member: boolean) =>
+  member
+    ? "It can publish to your own pages and to any space where you can publish, and read, change and take down your own pages. In your spaces, and on pages shared with you, it can read and comment, and change or take down pages where your role allows it."
+    : "It can publish pages, and read, change and take down your pages. It can read and comment on pages shared with you, and change those you may edit. If you join a space later, it can publish and work there as your role allows.";
+
+/** The choice of the agent's default space (T-0232). Nothing where the person can publish in no shared space. No script: it travels in the form as `space`. */
+function spaceChoice({ choices, preselected }: AllowSpaces): string {
+  if (choices.length === 0) return "";
+  const options = choices.map((s) => `<option value="${esc(s.id)}"${s.id === preselected ? " selected" : ""}>${esc(cut(s.name, 100))}</option>`).join("");
+  // The spaces are in a group of their own, so that a space named like the first option cannot be taken for it.
+  return `<label class="choice">New pages go to<select name="space" autocomplete="off" aria-describedby="space-note"><option value="personal">Your own pages</option><optgroup label="Shared spaces">${options}</optgroup></select></label>
+<p class="note" id="space-note">The agent uses this when you name no space. You can change it on Access, and the agent can when you tell it.</p>
+`;
+}
+
 async function authorize(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const session = await sessionOf(request, env);
@@ -624,6 +640,9 @@ async function authorize(request: Request, env: Env): Promise<Response> {
       [authorizeCookie(query)],
     );
   }
+  const { store, now } = personContext(env);
+  const spaces = await allowSpaces({ accountId: session.accountId, clientId: authRequest.clientId }, { store, now, grants: agentGrants(env) });
+  if (!spaces.ok) throw new Error("the spaces of a session's account could not be read");
   const consent = await api.beginConsent(authRequest);
   const loopback = details.redirectIsLoopback
     ? `${alert("error", "<strong>This sends access to a program on your computer.</strong> Continue only if you just started connecting from it.")}\n`
@@ -633,11 +652,11 @@ async function authorize(request: Request, env: Env): Promise<Response> {
     `<h1>Allow this agent?</h1>
 ${whoAsks(details)}
 <p>It will publish pages as <strong>${esc(session.name)}</strong>. After you press Allow, access is sent to <strong>${esc(cut(details.redirectHost, 253))}</strong>.</p>
-${loopback}<p>It can publish pages, and read, change and take down your pages. It can never see your keys, your sign-in or other people's pages.</p>
+${loopback}<p>${reachWords(spaces.value.member)} It can never see your keys or your sign-in, or pages you cannot open.</p>
 <p class="note">You can stop it at any time under "Agents you allowed" on <a href="/access">Access</a>. An agent that goes unused for 30 days is stopped.</p>
 <form method="post" action="/authorize">
 <input type="hidden" name="csrf" value="${esc(session.csrf)}"><input type="hidden" name="handle" value="${esc(consent.handle)}">
-<p class="actions"><button type="submit" name="decision" value="approve">Allow</button> <button type="submit" name="decision" value="deny" class="outline">Deny</button></p>
+${spaceChoice(spaces.value)}<p class="actions"><button type="submit" name="decision" value="approve">Allow</button> <button type="submit" name="decision" value="deny" class="outline">Deny</button></p>
 </form>`,
     200,
     consent.headers.getSetCookie(),
@@ -714,8 +733,11 @@ async function decide(request: Request, env: Env): Promise<Response> {
       // A reconnect replaces this account's earlier grants of this client (review correction 6), as the rule decided.
       revokeExistingGrants: true,
     });
-    // The replaced agent's default space goes to the new grant (T-0231), before the client has its code. It answers, never throws: on a failure the Allow stands, with no default.
-    await carryAgentDefaultSpace({ accountId: session.value.accountId, agentId: grantIdOfCode(redirectTo, session.value.accountId), replace: may.value.replace }, { store: context.store });
+    // The new grant's default space, before the client has its code (T-0232): the person's choice on this form, or, with no `space` field, the replaced agent's (T-0231). It answers, never throws: on a failure the Allow stands, with no default.
+    await setAllowedAgentDefaultSpace(
+      { accountId: session.value.accountId, agentId: grantIdOfCode(redirectTo, session.value.accountId), replace: may.value.replace, space: form.get("space") ?? undefined },
+      { store: context.store, now: context.now },
+    );
     return backToClient(redirectTo, cookies);
   } catch (error) {
     // An expired, used or foreign page, or an agent that can no longer be checked: our page, and no grant.
