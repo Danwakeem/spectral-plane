@@ -69,13 +69,15 @@ function smoke(urls, env = {}) {
  * Passes requests on to one Worker, letting `mutate` alter each response.
  * A request `answer` gives a reply to never reaches the Worker.
  */
-async function proxy(target, mutate, answer = () => undefined) {
+async function proxy(target, mutate, answer = () => undefined, added = {}) {
   const drop = ["host", "connection", "content-length", "transfer-encoding", "keep-alive", "expect"];
   const keep = (entries) => Object.fromEntries(entries.filter(([name]) => !drop.includes(name)));
   const server = createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     request.body = Buffer.concat(chunks).toString();
+    // Headers the far end adds, as Cloudflare names the client's address.
+    Object.assign(request.headers, added);
     const own = answer(request, request.body);
     if (own?.drop) return request.socket.destroy();
     if (own) return response.writeHead(own.status, own.headers).end(own.body);
@@ -115,9 +117,8 @@ async function proxy(target, mutate, answer = () => undefined) {
 }
 
 /** Runs smoke through proxies that alter API (`api`) and viewer (`view`) responses. */
-async function smokeAgainst({ api = () => {}, view = () => {}, answer, shrink = false }, env = {}) {
-  const target = shrink ? workersShrink : workers;
-  const proxies = { api: await proxy(target.urls.api, api, answer), view: await proxy(target.urls.view, view) };
+async function smokeAgainst({ api = () => {}, view = () => {}, answer, shrink = false, target = shrink ? workersShrink : workers, added }, env = {}) {
+  const proxies = { api: await proxy(target.urls.api, api, answer, added), view: await proxy(target.urls.view, view, undefined, added) };
   try {
     return await smoke({ api: proxies.api.url, view: proxies.view.url }, env);
   } finally {
@@ -299,8 +300,11 @@ async function runGroup(group) {
 // One passing run, and one wrong answer per kind of check. The proof that smoke
 // works is its run after each deploy; these keep it from passing when it must not.
 describe("scripts/smoke", () => {
-  it.concurrent("passes against both Workers, runs every step, and prints no link or key", async () => {
-    const { code, output } = await smoke(workers.urls);
+  // With the rate limits of both configs at 60% of their numbers (T-0238) and every request from one address, as a deploy's smoke
+  // comes from one runner: it passes with room to spare, so a limit cannot roll a deploy back.
+  it.concurrent("passes against both Workers within 60% of the rate limits, runs every step, and prints no link or key", async () => {
+    const limited = await startWorkers({ outbound: farAnswer, production: true, limits: 0.6 });
+    const { code, output } = await smokeAgainst({ target: limited, added: { "cf-connecting-ip": "192.0.2.1" } }).finally(() => limited.dispose());
     for (const line of [
       "smoke: ok: API version: the deployed one answered 3 times in a row as e2e, then once as a guest",
       "smoke: ok: viewer ready",

@@ -146,7 +146,16 @@ function context(env: Env) {
   return { principal: null, store: artifactStore(env), now: new Date() };
 }
 
-export async function sessionOf(request: Request, env: Env): Promise<Session | null> {
+export function sessionOf(request: Request, env: Env): Promise<Session | null> {
+  // Read once for a request: the rate limit asks first (rate-limit.ts), the route after it.
+  let found = sessions.get(request);
+  if (!found) sessions.set(request, (found = findSession(request, env)));
+  return found;
+}
+
+const sessions = new WeakMap<Request, Promise<Session | null>>();
+
+async function findSession(request: Request, env: Env): Promise<Session | null> {
   const token = cookieOf(request, SESSION);
   if (token === null) return null;
   const session = await readSession({ token }, context(env));

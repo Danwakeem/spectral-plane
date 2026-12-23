@@ -1,7 +1,7 @@
 ---
 id: T-0238
 title: "A request rate limit per key, agent and session"
-status: ready
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

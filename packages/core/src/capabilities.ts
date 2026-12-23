@@ -539,6 +539,7 @@ const appAddress = (appBase: URL, artifactId: string): string => new URL(`/pages
 
 /**
  * What one person's account may hold and do (R-0010 S2, R-0014 §4): the only place these numbers are written.
+ * How often a caller may ask is the other limit, RATE_LIMITS in rate-limit.ts.
  * House keys and `e2e` are not limited. An account row may carry lower or higher numbers of its own for
  * storage, pages and writes (`limit_bytes`, `limit_pages`, `limit_per_day`); null there means these.
  */

@@ -100,15 +100,19 @@ export async function startWorkers({
   viewBase: viewBase_,
   // The Images binding, as Miniflare simulates it (sharp). Off unless asked for: the API then has no IMAGES.
   images = false,
+  // The rate limits (T-0238) of both configs, as Miniflare simulates the bindings. Off unless asked for: a suite sends
+  // far more from its one address than one caller may. A number scales each limit: 0.5 is half of what is deployed.
+  limits = false,
 } = {}) {
   let output = "";
   // Asset settings come from the real config, so a changed one changes the tests.
-  const { assets, vars: viewVars } = JSON.parse(await readFile(`${ROOT}workers/view/wrangler.jsonc`, "utf8"));
-  const { vars: apiVars, compatibility_flags: apiFlags = [], assets: apiAssets } = JSON.parse(await readFile(`${ROOT}workers/api/wrangler.jsonc`, "utf8"));
+  const { assets, vars: viewVars, ratelimits: viewLimits } = JSON.parse(await readFile(`${ROOT}workers/view/wrangler.jsonc`, "utf8"));
+  const { vars: apiVars, compatibility_flags: apiFlags = [], assets: apiAssets, ratelimits: apiLimits } = JSON.parse(await readFile(`${ROOT}workers/api/wrangler.jsonc`, "utf8"));
   // `production`: the origins the deployed configs name, so that the links and the
   // CSP are the ones prod serves. Otherwise a local one, that no test depends on.
   const viewBase = viewBase_ ?? (production ? apiVars.VIEW_BASE : VIEW_ORIGIN);
   const artifactOrigin = origin_ ?? (production ? viewVars.ARTIFACT_ORIGIN : VIEW_ORIGIN);
+  const limiting = (declared) => limits && { ratelimits: Object.fromEntries(declared.map((r) => [r.name, { namespace_id: r.namespace_id, simple: { ...r.simple, limit: Math.floor(r.simple.limit * Number(limits)) } }])) };
   const shared = { modules: true, compatibilityDate: "2026-11-01", outboundService: outbound };
   const instance = new Miniflare(
     convertV4MiniflareOptions({
@@ -127,6 +131,7 @@ export async function startWorkers({
           d1Databases: ["DB"],
           r2Buckets: ["ARTIFACTS"],
           kvNamespaces: ["OAUTH_KV"],
+          ...limiting(apiLimits),
           ...(images && { images: { binding: "IMAGES" } }),
           // The built React app (T-0107), as the real config names it. It is built before the tests (vitest.build-app.ts).
           assets: {
@@ -156,6 +161,7 @@ export async function startWorkers({
         {
           ...shared,
           name: "spectral-view",
+          ...limiting(viewLimits),
           script: await bundle("view", entries.view),
           unsafeDirectSockets: [{ port: viewPort }],
           // Reached on a loopback port, which it treats as its own host only when told to (T-0236). VIEW_ORIGIN stands in for its workers.dev host.

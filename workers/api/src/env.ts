@@ -33,6 +33,13 @@ export interface Env {
   /** For tests only: stand-ins for https://github.com and https://api.github.com. Never set in production. */
   GITHUB_WEB_URL?: string;
   GITHUB_API_URL?: string;
+  /** The rate limits (T-0238), Workers Rate Limiting bindings; numbers in packages/core/src/rate-limit.ts. Absent: that limit is off. */
+  LIMIT_KEY_BURST?: RateLimit;
+  LIMIT_KEY_SUSTAINED?: RateLimit;
+  LIMIT_SESSION_BURST?: RateLimit;
+  LIMIT_SESSION_SUSTAINED?: RateLimit;
+  LIMIT_GUESS?: RateLimit;
+  LIMIT_SIGN_IN?: RateLimit;
   /** The library's KV namespace for grants and tokens (R-0011). */
   OAUTH_KV?: KVNamespace;
   /** Cloudflare Images (Free plan). Used only while `IMAGE_SHRINK` (src/images.ts) is on, which it is; absent or failing, pictures are stored as sent. */

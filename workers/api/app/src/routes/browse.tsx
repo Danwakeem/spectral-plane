@@ -34,6 +34,7 @@ export interface Outcome {
 
 /** The words after a refused copy: fixed, chosen by the code, never the server's. */
 const FAILED: Record<string, string> = {
+  rate_limited: "Nothing was made: too many requests at once. Wait a moment and try again.",
   limit_reached: "Nothing was made: your account has reached one of its limits. Archive a page you no longer need, or try again tomorrow.",
   not_found: "Nothing was made: that template is not in the list any more. Reload the screen.",
   unavailable: "Your copy was made, but it could not be filled in. It is in your Pages: archive it and try again.",

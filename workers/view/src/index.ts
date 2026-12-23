@@ -5,6 +5,7 @@ import "@spectral/core/log-guard";
 // Logging goes through logEvent only: the path holds the capability (R-0003 §1.4).
 import { logEvent } from "@spectral/core/log";
 import { addPreviewTags, previewTags } from "@spectral/core/preview-tags";
+import { guessingBlocked, noteGuess, type RateLimiter } from "@spectral/core/rate-limit";
 import { SDK_FILES } from "@spectral/core/sdk-files";
 import { FAVICON_SVG, faviconIco } from "./favicon";
 import { FAVICON_HEADERS, STATE_ANSWER_HEADERS } from "./header-constants";
@@ -46,6 +47,8 @@ export interface Env {
   APP_ORIGIN: string;
   /** The vendored UI SDK and its _headers (assets/). Reached only through sdkFile. */
   ASSETS: { fetch(request: Request): Promise<Response> };
+  /** Unknown links asked for from one address (T-0238, packages/core/src/rate-limit.ts). Absent: not limited. */
+  LIMIT_GUESS?: RateLimiter;
 }
 
 /** What the API says of a page's state (workers/api/src/view.ts). */
@@ -262,6 +265,26 @@ async function siteRoute(request: Request, env: Env, host: string): Promise<Resp
   return viewed ? new Response(viewed.html, { headers: { "Content-Type": "text/html; charset=utf-8" } }) : notFound();
 }
 
+// The addresses that name a link: a page, its picture, its data and a preview image.
+const LINK_PATH = /^\/(?:a\/[^/]+(?:\/preview\.jpg)?|i\/[^/]+|s\/[^/]+)$/;
+
+/**
+ * A route, with guessing slowed (T-0238): the viewer's own, or a connected domain's. A reader of pages that exist is not counted at all: only an unknown link is, by the address
+ * Cloudflare reports. An address past the limit is refused before the API is asked, whether its link exists or not.
+ */
+async function guarded(request: Request, env: Env, route: () => Promise<Response>): Promise<Response> {
+  if (!LINK_PATH.test(new URL(request.url).pathname)) return route();
+  const limiters = { LIMIT_GUESS: env.LIMIT_GUESS };
+  const address = request.headers.get("cf-connecting-ip");
+  let limited = guessingBlocked(address, limiters, Date.now());
+  if (!limited) {
+    const response = await route();
+    limited = response.status === 404 ? await noteGuess(address, limiters, Date.now()) : null;
+    if (!limited) return response;
+  }
+  return text("Too many requests\n", 429, { "Retry-After": String(limited.retryAfter) });
+}
+
 export default {
   async fetch(request, env) {
     let response: Response;
@@ -279,7 +302,8 @@ export default {
       else {
         const file = await sdkFile(request, env);
         if (file) return file;
-        response = site ? await siteRoute(request, env, site.hostname) : await route(request, env);
+        const live = site;
+        response = await guarded(request, env, () => (live ? siteRoute(request, env, live.hostname) : route(request, env)));
       }
     } catch {
       // The error is deliberately not bound: nothing in it may be logged.
