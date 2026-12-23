@@ -1,7 +1,7 @@
 ---
 id: T-0232
 title: "Allow screen: choose the agent's default space, and say it can reach your spaces"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
