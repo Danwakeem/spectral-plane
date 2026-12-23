@@ -1,7 +1,7 @@
 ---
 id: T-0241
 title: "Try three Workers AI models on the page templates (R-0029)"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
