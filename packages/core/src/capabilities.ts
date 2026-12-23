@@ -3255,8 +3255,15 @@ export async function readMyPage(input: unknown, ctx: PersonContext): Promise<Re
   // A space's pages name no person: the owner is the space.
   const ownerName = state.owner === null || state.space !== null ? null : ((await ctx.store.displayNames([state.owner])).get(state.owner) ?? null);
   // Only a person who manages the page holds its public address, its take-down numbers and its sharing of data with visitors; a grantee gets none of them.
-  return { ok: true, value: { ...seenWith(page, role, inSpace), role, ownerName } };
+  const seen = seenWith(page, role, inSpace);
+  // The short name and domain go by the check `setPageName` authorizes with (T-0248): a space's Viewer with a grant to edit may not name the page.
+  const named = inSpace && !changesSpacePage(principal, state) ? { ...seen, shortName: null, domain: null } : seen;
+  return { ok: true, value: { ...named, role, ownerName } };
 }
+
+/** Whether this person may change who sees a space's page, and so name it: a member of the space who is a Contributor or an Admin, with a role to edit by the rule. A grant alone is not enough. */
+const changesSpacePage = (principal: AgentPrincipal, state: NonNullable<Awaited<ReturnType<ArtifactStore["stateOf"]>>>): boolean =>
+  (state.space?.role === "contributor" || state.space?.role === "admin") && atLeast(roleOfState(principal, state), "edit");
 
 /**
  * Where a page whose visibility a request changes lives (T-0209, T-0210): null for the person's own page (or one that does not exist, which the store's own owner check then refuses), or the
@@ -3269,8 +3276,7 @@ async function spacePageOf(principal: AgentPrincipal, artifactId: string, space:
   const state = await ctx.store.stateOf(artifactId, account);
   if (!inNamedSpace(state, space)) return noSuchArtifact();
   if (!state || state.space === null || state.owner === null || state.owner === account) return { ok: true, value: null };
-  const spaceRole = state.space.role;
-  if ((spaceRole !== "contributor" && spaceRole !== "admin") || !atLeast(roleOfState(principal, state), "edit")) return noSuchArtifact();
+  if (!changesSpacePage(principal, state)) return noSuchArtifact();
   return { ok: true, value: { owner: state.owner, publicPages: state.space.publicPages } };
 }
 

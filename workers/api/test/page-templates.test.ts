@@ -161,6 +161,26 @@ describe("the page templates", () => {
     expect(idsOf(rendered("summary", { title: "t", headline: "h", sections: [named("Links")] }).html)).toContain("links-2");
   });
 
+  // Over every entry of PAGE_TEMPLATES, so a new template that does not hand its fixed ids to `ids()` fails here (T-0248).
+  it("never repeat an id when a title is written like one of the template's own ids", () => {
+    const idsOf = (html: string) => [...html.matchAll(/ id="([^"]*)"/g)].map((m) => m[1]!);
+    const undated = (schema: Schema, data: any): any =>
+      schema.type === "array" ? data.map((item: unknown) => undated(schema.items, item))
+      : schema.type !== "object" ? data
+      : Object.fromEntries(Object.entries(schema.properties).filter(([key, s]) => schema.required.includes(key) || !(s.type === "string" && s.format === "date")).map(([key, s]) => [key, undated(s, data[key])]));
+    for (const template of PAGE_TEMPLATES) {
+      // Every part and every optional field there is, so that every id the template fixes is on the page. The "!"s keep texts apart and drop out of an id.
+      const data = (title: string) => agree(template.id, fill(template.schema, "two", (s, n) => (s.format === "uri" ? `https://example.org/${n}` : clip(`${title} ${"!".repeat(n)}`, s.maxLength))));
+      for (const own of new Set(idsOf(rendered(template.id, data("zz")).html))) {
+        // With its dates a section may be named for them; without, for its title.
+        for (const input of [data(own), undated(template.schema, data(own))]) {
+          const ids = idsOf(rendered(template.id, input).html);
+          expect(ids.filter((id, n) => ids.indexOf(id) !== n), `${template.id}, titles "${own}"`).toEqual([]);
+        }
+      }
+    }
+  });
+
   it("say what is wrong with bad data in words a model can act on", () => {
     expect(errorsOf("rsvp", {})).toBe("title: is required and is missing\ndate: is required and is missing");
     const data = example("rsvp");

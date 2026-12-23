@@ -441,9 +441,9 @@ export const setVisitorsCanChange = (csrf: string, artifactId: string, visitorsC
 /** `visitorsCanChange` is sent only for a public page, and only from the one-page "Make public" and "visitors" choices: left out, the page keeps what it has. */
 export const setVisibility = (csrf: string, artifactId: string, visibility: "public" | "restricted", visitorsCanChange?: boolean, space: string | null = null) =>
   post("/_api/pages/visibility", { csrf, artifactId, visibility, ...(visitorsCanChange === undefined ? {} : { visitorsCanChange }), ...inSpace(space) });
-/** Makes the person's own copy of a template. `visitorsCanChange` is sent only with a public copy. The answer names the new page. */
 /** Sets a page's short name on its owner's domain, or removes it (`null`). The person's own session only (T-0246). */
 export const setPageName = (csrf: string, artifactId: string, name: string | null, space: string | null = null) => post("/_api/pages/name", { csrf, artifactId, name, ...inSpace(space) });
+/** Makes the person's own copy of a template. `visitorsCanChange` is sent only with a public copy. The answer names the new page. */
 export const copyTemplate = (csrf: string, templateId: string, visibility: "public" | "restricted", visitorsCanChange: boolean, space: string | null = null) =>
   post("/_api/templates/copy", { csrf, templateId, visibility, ...(visibility === "public" ? { visitorsCanChange } : {}), ...inSpace(space) });
 export const setNewPages = (csrf: string, newPages: "public" | "restricted") => post("/_api/account/new-pages", { csrf, newPages });

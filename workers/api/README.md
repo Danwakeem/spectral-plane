@@ -125,7 +125,7 @@ A small day record of the signs that something is being abused, checked every ni
 | Refusals of callers with no valid credential (the guess and sign-in limits) | the founder | 100 |
 | Failed credential checks: a key, token or session cookie that was not accepted | the founder | 100 |
 | Sign-in callbacks that signed nobody in (a provider that did not answer is not counted) | the founder | 20 |
-| A key's or agent's requests (a JSON-RPC batch counts each message; `tasks/get`, the check a waiting agent makes every 30 s, is not counted) | that credential | at least 500, and at least 5 times its average of the 7 days before (a day without any counts as 0). Never for `e2e`. |
+| A key's or agent's requests (a JSON-RPC batch counts each message; `tasks/get`, the check a waiting agent makes every 30 s, is not counted, unless the rate limit refuses it: a refused request is not read) | that credential | at least 500, and at least 5 times its average of the 7 days before (a day without any counts as 0). Never for `e2e`. |
 
 **The thresholds are untested guesses**, chosen from the limits and from what one person does, not measured from real traffic.
 
@@ -484,7 +484,7 @@ A page whose owner (a space, or a person for Personal) has a `domains` row that 
 - **The name** is trimmed and lower-cased, then: 1 to 63 of `a-z`, `0-9` and `-`, no `-` at either end, not `a`, `i`, `s`, `sdk`, `cdn-cgi`, `favicon`, `robots` or `sitemap`, not shaped as a link id (`pageNameProblem`, the rule the viewer reads by). A broken rule is `400 invalid_request`; a name another page of the same owner has is `409 conflict`. Two owners may use one name.
 - **Changes are at once.** The old name answers as unknown and may be reused; there is no redirect. The long link never changes.
 - **What keeps a name.** A page of any visibility may hold one; the viewer serves it only while the page is public, live and its owner not suspended. Archive, take-down and becoming private keep it. A **move** to another space drops it, in the move's own batch; **deleting** the page (the daily clean-up of smoke-test pages) deletes it.
-- **Reads.** `GET /_api/pages` and `GET /_api/pages/<id>` add `domain` and `shortName` to a page only where the owner has a domain and the person may name the page. The app shows **Short name…** (under Organize, on the card and in the page view) only then, and the short address with a copy button once there is a name.
+- **Reads.** `GET /_api/pages` and `GET /_api/pages/<id>` add `domain` and `shortName` to a page only where the owner has a domain and the person may name the page (the check under **Who**; a space's Viewer with a grant to edit the page may not). The app shows **Short name…** (under Organize, on the card and in the page view) only then, and the short address with a copy button once there is a name.
 - **A short address given by an agent.** `get_artifact` and `/v1/artifacts/lookup` take `https://<domain>/<name>` as `link`, written as for a long link and with no port, when the domain is `live`. It only says which page is meant (`findByName`, never used to serve anything): the caller's right is judged as for any page, so a private page is found by those who may read it. A host that is not a live domain, or a name that is not that owner's, is an unknown link. `https://<domain>/a/<linkId>` works as any `/a/` link does.
 
 ### Roles (T-0166, R-0024 I1, R-0020 §5.3 and §5.4)
