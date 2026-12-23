@@ -1,8 +1,9 @@
 // Browse (T-0152, R-0022): the curated templates under their categories, a search over the list already loaded (T-0242), and "Make my copy". The words of a template are ours and are drawn as text, never as markup.
 // A copy is made by the person's own session and form token through the router's action; on success the router sends the person to the new page.
 import { useState } from "react";
-import { CalendarDaysIcon, CircleQuestionMarkIcon, FileTextIcon, GlobeIcon, LayoutTemplateIcon, LightbulbIcon, ListChecksIcon, LockIcon, MilestoneIcon, PartyPopperIcon, PlaneIcon, ScaleIcon, SearchIcon, type LucideIcon } from "lucide-react";
+import { GlobeIcon, LockIcon, SearchIcon } from "lucide-react";
 import { Link, redirect, useFetcher, useLoaderData, useRouteLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
+import { TemplatePreview } from "@/components/template-preview";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -65,46 +66,6 @@ export async function action({ request }: ActionFunctionArgs): Promise<Outcome |
     return redirect(link ?? `/pages/${encodeURIComponent(done.body.artifactId)}`);
   }
   return { ok: false, message: FAILED[done.ok ? "" : done.code] ?? "Nothing was made. Please try again." };
-}
-
-/** What a template looks like until it has a picture of its own: five lanes of small cards, drawn here. */
-function BoardMark() {
-  const lanes = [2, 1, 1, 2, 3];
-  return (
-    <div className="flex h-full w-full items-stretch gap-1.5 p-4" aria-hidden="true">
-      {lanes.map((cards, lane) => (
-        <div key={lane} className="flex min-w-0 flex-1 flex-col gap-1.5 rounded-md border bg-card/60 p-1.5">
-          <span className="h-1 w-3/4 rounded-full bg-primary/40" />
-          {Array.from({ length: cards }, (_, card) => (
-            <span key={card} className="h-5 rounded-sm border bg-card" />
-          ))}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-/** One icon for each page template, by its id. */
-const ICONS: Record<string, LucideIcon> = {
-  rsvp: PartyPopperIcon,
-  trip: PlaneIcon,
-  calendar: CalendarDaysIcon,
-  quiz: CircleQuestionMarkIcon,
-  explainer: LightbulbIcon,
-  plan: MilestoneIcon,
-  summary: FileTextIcon,
-  comparison: ScaleIcon,
-  list: ListChecksIcon,
-};
-
-function Mark({ template }: { template: TemplateData }) {
-  if (template.id === "board") return <BoardMark />;
-  const Icon = ICONS[template.id] ?? LayoutTemplateIcon;
-  return (
-    <div className="grid h-full place-items-center" aria-hidden="true">
-      <Icon className="size-10 text-primary/60" strokeWidth={1.5} />
-    </div>
-  );
 }
 
 /** The headings, in the order they are shown. */
@@ -207,7 +168,7 @@ export function Component() {
               <li key={template.id}>
                 <Card className="h-full overflow-hidden py-0 transition-shadow focus-within:ring-2 focus-within:ring-ring hover:shadow-md">
                   <button type="button" onClick={() => setPicked(template)} className="flex h-full w-full cursor-pointer flex-col text-left outline-none" aria-label={`${template.title}: make a copy`}>
-                    <div className="aspect-[5/2] w-full border-b bg-muted/50 sm:aspect-[16/9]"><Mark template={template} /></div>
+                    <div className="aspect-[5/2] w-full border-b bg-muted/50 sm:aspect-[16/9]"><TemplatePreview id={template.id} /></div>
                     <CardHeader className="py-4">
                       <CardTitle>{template.title}</CardTitle>
                       <CardDescription>{template.description}</CardDescription>
