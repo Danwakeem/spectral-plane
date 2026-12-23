@@ -1,7 +1,7 @@
 ---
 id: T-0246
 title: "Custom domains D2: a short name for a page"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
