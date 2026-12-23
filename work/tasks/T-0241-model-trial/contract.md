@@ -4,9 +4,9 @@ title: "Try three Workers AI models on the page templates (R-0029)"
 status: ready
 objective: INIT-003
 assignee: worker
-reviewer: independent-review
+reviewer: reviewer
 aps: [AP-017, AP-023, AP-025]
-risk: normal
+risk: standard
 ---
 
 # T-0241: try three Workers AI models on the page templates
@@ -25,7 +25,7 @@ In scope:
 
 Out of scope: any product code, binding, config or deploy; any other Cloudflare product; any other model provider; AI Gateway; anything that could charge.
 
-## Budget (AP-025, AP-023)
+## Budget / stopping condition
 
 - The account is on Workers Free: 10,000 neurons a day, and calls fail past it. Stay under **6,000 neurons in total** for this task. Count as you go from what each response reports; if a response does not report usage, estimate from tokens and the model's listed price and say it is an estimate.
 - At most 12 requests per model for the main trial, and at most 40 calls in all, retries included.
