@@ -292,12 +292,23 @@ function Crumb({ id, space, name, blocked, first, current = false }: { id: strin
   );
 }
 
+/** The pin write that was asked for last. */
+let lastPinWrite: Promise<unknown> = Promise.resolve();
+/** T-0253: the server dates a pin when its write arrives, and writes sent together can arrive in any order, so each one is sent after the one before is answered (or has failed). */
+function inClickOrder<T>(write: () => Promise<T>): Promise<T> {
+  const next = lastPinWrite.then(write, write);
+  lastPinWrite = next;
+  return next;
+}
+
 export function Component() {
   const data = useLoaderData() as Listed;
   // T-0193: the pins still being saved (or saved, but not yet in the list) live here, above the Screen that is keyed by place and search, so that opening
-  // a folder or searching does not forget them. An entry is dropped once the list itself says what it says (set while rendering, as React allows).
+  // a folder or searching does not forget them. The entries are dropped once the list itself says what they say (set while rendering, as React allows),
+  // and all together: one dropped alone would take the server's later time and jump ahead of a pin made after it that is still being saved (T-0253).
   const [chosen, setChosen] = useState<ReadonlyMap<string, Choice>>(new Map());
-  const agreed = [...chosen].filter(([id, c]) => c.saved && data.pages.some((p) => p.id === id && (p.pinnedAt !== null) === (c.at !== null)));
+  const listed = [...chosen].filter(([id]) => data.pages.some((p) => p.id === id));
+  const agreed = listed.every(([id, c]) => c.saved && data.pages.some((p) => p.id === id && (p.pinnedAt !== null) === (c.at !== null))) ? listed : [];
   if (agreed.length > 0) {
     setChosen((now) => {
       const next = new Map(now);
@@ -433,7 +444,7 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
     // A pin shows at once, on top of whatever the list says, and stays until the list agrees (also across a folder or a search).
     const mine: Choice = { at: pinning ? new Date().toISOString() : null, saved: false };
     setChosen((now) => new Map(now).set(page.id, mine));
-    const done = await setPinned(session.csrf, page.id, pinning, spaceId);
+    const done = await inClickOrder(() => setPinned(session.csrf, page.id, pinning, spaceId));
     if (done.ok) {
       setChosen((now) => (now.get(page.id) === mine ? new Map(now).set(page.id, { ...mine, saved: true }) : now));
       say(true, pinning ? `Pinned “${page.title}”.` : `Unpinned “${page.title}”.`);
