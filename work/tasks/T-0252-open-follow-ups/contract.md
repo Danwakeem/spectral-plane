@@ -1,7 +1,7 @@
 ---
 id: T-0252
 title: "Follow-ups to T-0250: close the opener channel, a tickable list, clearer view-only wording"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
