@@ -1,7 +1,7 @@
 ---
 id: T-0255
 title: "In-app agent B3a: the nodejs_compat flag, alone"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
