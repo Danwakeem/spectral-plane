@@ -57,6 +57,7 @@ export const EXPLAINER: PageTemplate<Explainer> = {
     }
     const links = d.links ? `<section id="links"><h2>Read more</h2><ul>${d.links.map((l) => `<li>${anchor(l.url, l.label)}</li>`).join("")}</ul></section>` : "";
     return page({
+      art: "explainer",
       title: d.title,
       description: d.intro ?? d.sections[0]!.text,
       lead: d.intro ? prose(d.intro) : "",

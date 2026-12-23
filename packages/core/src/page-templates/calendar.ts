@@ -103,6 +103,7 @@ export const CALENDAR: PageTemplate<Calendar> = {
         `</ul></section>`,
     );
     return page({
+      art: "calendar",
       title: d.title,
       description: d.intro ?? `${d.events.length} events from ${longDate(sorted[0]!.date)}.`,
       lead: d.intro ? prose(d.intro) : "",

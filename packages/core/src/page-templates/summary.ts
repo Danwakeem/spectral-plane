@@ -51,6 +51,7 @@ export const SUMMARY: PageTemplate<Summary> = {
     const sections = d.sections.map((s) => `<section id="${id(s.heading, "section")}"><h2>${esc(s.heading)}</h2>${s.text ? prose(s.text) : ""}${s.points ? bullets(s.points) : ""}</section>`);
     const links = d.links ? `<section id="links"><h2>Links</h2><ul>${d.links.map((l) => `<li>${anchor(l.url, l.label)}</li>`).join("")}</ul></section>` : "";
     return page({
+      art: "summary",
       title: d.title,
       description: d.headline,
       lead: `<p>${esc(d.headline)}</p>${d.date ? `<p class="muted">${esc(longDate(d.date))}</p>` : ""}`,

@@ -57,7 +57,7 @@ export const LIST: PageTemplate<List> = {
     const sections = [...groups].map(([group, items]) => {
       const rows = items
         .map((i) => {
-          const mark = ranked ? `<span class="mark">${++rank}.</span>` : `<span class="mark" role="img" aria-label="${i.done ? "Done" : "Not done"}">${i.done ? "☑" : "☐"}</span>`;
+          const mark = ranked ? `<span class="mark">${++rank}.</span>` : `<span class="tick" role="img" aria-label="${i.done ? "Done" : "Not done"}"></span>`;
           return `<li class="${!ranked && i.done ? "done" : "open"}">${mark}<div><strong>${esc(i.text)}</strong>${i.note ? `<small class="muted">${esc(i.note)}</small>` : ""}${i.link ? `<small>${anchor(i.link)}</small>` : ""}</div></li>`;
         })
         .join("");
@@ -65,11 +65,12 @@ export const LIST: PageTemplate<List> = {
     });
     const done = d.items.filter((i) => i.done).length;
     return page({
+      art: "list",
       title: d.title,
       description: d.intro ?? `A list of ${d.items.length} items.`,
       lead: (d.intro ? prose(d.intro) : "") + (ranked ? "" : `<p class="muted">${done} of ${d.items.length} done</p><progress max="${d.items.length}" value="${done}"></progress>`),
       body: sections.join("\n"),
-      style: ".rows>li{display:flex;gap:.75rem;align-items:baseline}.mark{font-family:var(--look-font-mono);min-width:1.75rem;font-size:1.25rem;line-height:1}li.done strong{text-decoration:line-through;font-weight:400;color:var(--muted-foreground)}",
+      style: ".rows>li{display:flex;gap:.75rem;align-items:flex-start}.mark{font-family:var(--look-font-mono);min-width:1.75rem;font-size:1.25rem;line-height:1.3;color:var(--tint)}.tick{box-sizing:border-box;flex:none;width:1.4375rem;height:1.4375rem;margin-top:.09375rem;border:2px solid var(--muted-foreground);border-radius:.3rem;position:relative;print-color-adjust:exact}li.done .tick{background:var(--tint);border-color:var(--tint)}li.done .tick::after{content:\"\";position:absolute;left:.375rem;top:.125rem;width:.375rem;height:.75rem;border:solid var(--background);border-width:0 3px 3px 0;transform:rotate(45deg)}li.done strong{text-decoration:line-through;font-weight:400;color:var(--muted-foreground)}",
     });
   },
 };

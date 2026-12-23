@@ -100,6 +100,7 @@ export const QUIZ: PageTemplate<Quiz> = {
         `<button type="button" id="quiz-check" hidden>Show my score</button><button type="button" id="quiz-again" data-look="quiet" hidden>Try again</button>`,
     );
     return page({
+      art: "quiz",
       title: d.title,
       description: d.intro ?? `A quiz of ${d.questions.length} questions.`,
       lead: d.intro ? prose(d.intro) : "",

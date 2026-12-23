@@ -37,6 +37,14 @@ In-app agent B1: nine page templates as a schema plus a renderer. Nothing calls 
 
 **`quiz`.** No saved state. Without script the questions show and there is no score button. Our fixed script reads answers and messages from an escaped JSON block and scores on the visitor's screen.
 
+## Founder's feedback on the screenshots
+
+- `rsvp` showed the date twice: the line under the title is gone, "When" stays.
+- Plain pages: `page-templates/art.ts` gives every template an inline SVG header on a tinted band (6rem tall, `aria-hidden`) and its own accent (also progress bars, markers and highlights), picked by template id alone.
+- `list`: the tick glyphs are now 23px drawn boxes, filled with the accent when done, level with the first line.
+
+Schemas, validator and edit are unchanged, and no test needed changing. Screenshots were retaken and looked at.
+
 ## Escaping rules and their tests
 
 `workers/api/test/page-templates.test.ts` (9 tests):

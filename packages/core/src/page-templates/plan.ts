@@ -88,6 +88,7 @@ export const PLAN: PageTemplate<Plan> = {
         `</ol></section>`,
     );
     return page({
+      art: "plan",
       title: d.title,
       description: d.goal ?? `A plan in ${d.stages.length} stages.`,
       lead: d.goal ? prose(d.goal) : "",

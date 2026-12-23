@@ -1,6 +1,7 @@
 // What every page template writes with (T-0240). Every value that reaches a page goes through `esc` (text and attributes), `json` (the one data block a script
 // reads) or `anchor` (a checked https: or mailto: link). No value is ever written into a script's code, a style or an event handler.
 import { LOOK_LINK } from "../look";
+import { artBand, artStyle, type ArtKind } from "./art";
 import { safeLink } from "./schema";
 
 export const esc = (value: string | number) =>
@@ -64,11 +65,13 @@ export const card = (id: string, heading: string, body: string) => `<section id=
 const STYLE =
   "h1{font-size:2rem;overflow-wrap:anywhere}h2{margin-top:0;font-size:1.375rem}section:not([data-look])>h2{margin-top:2rem}" +
   ".badge{display:inline-block;border:1px solid var(--border);border-radius:999px;padding:0 .6rem;font:600 .75rem/1.7 var(--look-font-mono);white-space:nowrap}" +
-  ".badge.on{background:var(--primary);color:var(--primary-foreground);border-color:var(--primary)}.muted{color:var(--muted-foreground)}" +
+  ".badge.on{background:var(--tint);color:var(--background);border-color:var(--tint)}.muted{color:var(--muted-foreground)}" +
   ".rows{list-style:none;padding:0}.rows>li{padding:.6rem 0;border-bottom:1px solid var(--border);margin:0}.rows>li:last-child{border-bottom:0}" +
   "li p,li small{margin:0}li small{display:block}li small.in{display:inline}";
 
 export interface Page {
+  /** The template's id: it picks the drawn header and the accent. */
+  art: ArtKind;
   title: string;
   /** Plain text for the link preview. */
   description: string;
@@ -89,8 +92,8 @@ export function page(p: Page): string {
   return (
     `<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n` +
     `<title>${esc(p.title)}</title>\n<meta name="description" content="${description}">\n<meta property="og:title" content="${esc(p.title)}">\n<meta property="og:description" content="${description}">\n` +
-    `${LOOK_LINK}\n<style>${STYLE}${p.style ?? ""}</style>\n</head>\n<body${p.wide ? ' data-look="wide"' : ""}>\n` +
-    `<header id="intro"><h1>${esc(p.title)}</h1>${p.lead ?? ""}</header>\n<main id="content">\n${p.body}\n</main>\n` +
+    `${LOOK_LINK}\n<style>${STYLE}${artStyle(p.art)}${p.style ?? ""}</style>\n</head>\n<body${p.wide ? ' data-look="wide"' : ""}>\n` +
+    `<header id="intro">${artBand(p.art)}<h1>${esc(p.title)}</h1>${p.lead ?? ""}</header>\n<main id="content">\n${p.body}\n</main>\n` +
     `${p.script ? `<script>\n${p.script}\n</script>\n` : ""}</body>\n</html>\n`
   );
 }

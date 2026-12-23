@@ -75,6 +75,7 @@ export const TRIP: PageTemplate<Trip> = {
     });
     const lists = [d.todo ? card("todo", "To do", bullets(d.todo)) : "", d.packing ? card("packing", "Packing", bullets(d.packing)) : ""];
     return page({
+      art: "trip",
       title: d.title,
       description: d.summary ?? `${d.days.length} days${d.where ? ` in ${d.where}` : ""}.`,
       lead: [d.where ? `<p>${esc(d.where)}</p>` : "", span ? `<p class="muted">${esc(span)}</p>` : ""].join(""),

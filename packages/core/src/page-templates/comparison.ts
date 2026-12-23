@@ -63,6 +63,7 @@ export const COMPARISON: PageTemplate<Comparison> = {
       .join("");
     const links = d.options.filter((o) => o.link).map((o) => `<li>${anchor(o.link!, o.name)}</li>`).join("");
     return page({
+      art: "comparison",
       title: d.title,
       description: d.intro ?? `${d.pick} is the pick. ${d.why}`,
       lead: d.intro ? prose(d.intro) : "",

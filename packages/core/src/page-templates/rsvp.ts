@@ -113,9 +113,9 @@ export const RSVP: PageTemplate<Rsvp> = {
         `<p id="rsvp-status" class="muted" role="status">${esc(CLOSED_WORDS)}</p>${form}<p id="rsvp-count"></p><ul id="rsvp-people" class="rows"></ul>`,
     );
     return page({
+      art: "rsvp",
       title: d.title,
       description: `${when}${d.place ? ` · ${d.place}` : ""}`,
-      lead: `<p>${esc(when)}</p>`,
       body: [about, bring, answers].join("\n"),
       style: ".facts{margin:0}.facts dd{color:var(--foreground)}.facts dd:last-child{margin-bottom:.5rem}",
       script: SCRIPT,
