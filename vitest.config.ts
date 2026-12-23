@@ -25,6 +25,8 @@ export default defineConfig({
               // No test reaches the network: anything not stubbed per test fails.
               outboundService: () => new Response("no network in tests", { status: 599 }),
               bindings: {
+                // The tests' stand-in for the Worker's own workers.dev host (ORIGIN in workers/api/test/helpers.ts).
+                API_ORIGIN: "https://spectral-api.example.workers.dev",
                 // Test-only: the real one is a Worker secret. GitHub itself is stubbed per test (sign-in.test.ts).
                 GITHUB_CLIENT_SECRET: "test-client-secret",
                 // Test-only: the real one is a Worker secret (R-0012).

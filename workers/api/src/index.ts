@@ -3,7 +3,7 @@ import "@spectral/core/log-guard";
 import { logEvent } from "@spectral/core/log";
 import { handleApp, isApiPath } from "./app";
 import { principalOf } from "./context";
-import { isAppHost } from "./host";
+import { isAppHost, isOwnHost } from "./host";
 import { challengeIfNeeded, handleOAuth, isOauthPath } from "./oauth";
 import { deleteExpiredE2e } from "./cleanup";
 import type { Env } from "./env";
@@ -16,6 +16,8 @@ export { ViewResolver } from "./view";
 export default {
   async fetch(request, env, ctx?: ExecutionContext) {
     try {
+      // T-0235: before any routing, storage read or authentication. Someone else's name that reaches this Worker gets nothing.
+      if (!isOwnHost(request, env)) return new Response(null, { status: 404 });
       const { pathname } = new URL(request.url);
       if (isAppHost(request, env)) {
         // R-0011: the authorization server's endpoints, and the 401 that tells a connector where to start.

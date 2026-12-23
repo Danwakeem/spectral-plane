@@ -142,6 +142,8 @@ export async function startWorkers({
             VIEW_BASE: viewBase,
             // The app's own host, as deployed: a test reaches it by sending that Host header.
             APP_ORIGIN: apiVars.APP_ORIGIN,
+            // The API is reached on a loopback port, which it answers only when told to (T-0235).
+            DEV_HOSTS: "127.0.0.1,localhost",
             GITHUB_CLIENT_ID: apiVars.GITHUB_CLIENT_ID,
             HOUSE_GITHUB_ID: apiVars.HOUSE_GITHUB_ID,
             ...(signIn && { GITHUB_CLIENT_SECRET: "smoke-test-client-secret" }),

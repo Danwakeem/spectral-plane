@@ -10,6 +10,10 @@ export interface Env {
   VIEW_BASE: string;
   /** The app's origin, https://app.speck.page: the host the sign-in pages answer on. Unset: there are none. */
   APP_ORIGIN?: string;
+  /** The Worker's own workers.dev origin, the other host it answers on (`isOwnHost`). */
+  API_ORIGIN?: string;
+  /** Local runs and tests only: further host names to answer on, comma-separated. Never set in production. */
+  DEV_HOSTS?: string;
   /** The OAuth App's client id (public by design). */
   GITHUB_CLIENT_ID?: string;
   /** Worker secret: the OAuth App's client secret. Unset: sign-in answers "not set up". */
