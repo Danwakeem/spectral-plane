@@ -390,7 +390,7 @@ async function startSignIn(request: Request, env: Env, provider: SignInProvider)
   return redirect(provider.authorizeUrl(env, { state, nonce: await nonceOf(state) }).toString(), [stateCookie(state), ...(cookieOf(request, LINK) !== null ? [noLink()] : [])], 302);
 }
 
-async function finishSignIn(request: Request, env: Env, provider: SignInProvider): Promise<Response> {
+async function finishSignIn(request: Request, env: Env, provider: SignInProvider, ctx: ExecutionContext | undefined): Promise<Response> {
   if (!provider.ready(env)) return notSetUp();
   // The browser began an attempt to add a way to a signed-in account: the binding cookie says so (Account, T-0091).
   // Without it this is a plain sign-in, which adds no identity to any account.
@@ -402,7 +402,7 @@ async function finishSignIn(request: Request, env: Env, provider: SignInProvider
   // The browser always leaves with the state cookie gone (one use) and without the code in its address.
   const to = async (reason: string, cookies: string[] = []) => {
     // T-0239: a callback that signs nobody in is a sign to count; a provider that did not answer is not.
-    if (!reason.startsWith("unreachable")) await note(env, { kind: "sign_in_failed", subject: ANYONE });
+    if (!reason.startsWith("unreachable")) await note(env, ctx, { kind: "sign_in_failed", subject: ANYONE });
     return redirect(`/?signin=${reason}`, [noState(), ...cookies]);
   };
   if (sent === null || given === null || sent.length !== 64 || !same(sent, given)) return to("failed");
@@ -787,13 +787,13 @@ async function renewed(request: Request, env: Env, pathname: string, response: R
   return again;
 }
 
-export async function handleApp(request: Request, env: Env): Promise<Response> {
+export async function handleApp(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
   if (wantsHop(request, url)) return hopPage(url, false);
-  return await renewed(request, env, url.pathname, await withLook(request, await answer(request, env)));
+  return await renewed(request, env, url.pathname, await withLook(request, await answer(request, env, ctx)));
 }
 
-async function answer(request: Request, env: Env): Promise<Response> {
+async function answer(request: Request, env: Env, ctx: ExecutionContext | undefined): Promise<Response> {
   try {
     const { pathname } = new URL(request.url);
     const route = `${request.method} ${pathname}`;
@@ -804,7 +804,7 @@ async function answer(request: Request, env: Env): Promise<Response> {
     if (route === "GET /") return (await sessionOf(request, env)) ? redirect("/pages") : await home(request, env);
     const auth = /^GET \/auth\/([a-z]+)(\/callback)?$/.exec(route);
     const provider = auth ? providerFor(auth[1]!) : undefined;
-    if (auth && provider) return auth[2] ? await finishSignIn(request, env, provider) : await startSignIn(request, env, provider);
+    if (auth && provider) return auth[2] ? await finishSignIn(request, env, provider, ctx) : await startSignIn(request, env, provider);
     const adding = /^POST \/account\/add\/([a-z]+)$/.exec(route);
     if (adding && providerFor(adding[1]!)) return await startAdd(request, env, providerFor(adding[1]!)!);
     const picture = /^GET \/account\/picture\/([0-9a-z]{1,64})$/.exec(route);

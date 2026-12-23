@@ -3660,7 +3660,7 @@ export async function setMyCommentResolved(input: unknown, ctx: PersonContext): 
 export interface AbuseNotice {
   kind: NoticeKind;
   count: number;
-  /** The requests of a usual day, for `unusual` only. */
+  /** The average requests of the 7 days before, for `unusual` only. 0 is none at all; an average under 0.5 is kept unrounded. */
   usual: number | null;
   /** 1 is yesterday (UTC). */
   daysAgo: number;

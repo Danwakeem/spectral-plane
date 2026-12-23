@@ -23,7 +23,7 @@ export default {
       if (!isOwnHost(request, env)) return new Response(null, { status: 404 });
       const { pathname } = new URL(request.url);
       // T-0238: before anything a route does. A limited request goes no further.
-      const limited = await rateLimit(request, env);
+      const limited = await rateLimit(request, env, ctx);
       if (limited) return limited;
       if (isAppHost(request, env)) {
         // R-0011: the authorization server's endpoints, and the 401 that tells a connector where to start.
@@ -35,7 +35,7 @@ export default {
       }
       // On the app's host everything but the API's own paths is a page of the app, even an unknown one. On any
       // other host the app's paths are unknown routes, answered by the API as before.
-      if (isAppHost(request, env) && !isApiPath(pathname)) return await handleApp(request, env);
+      if (isAppHost(request, env) && !isApiPath(pathname)) return await handleApp(request, env, ctx);
       return pathname === "/mcp"
         ? await handleMcp(request, env, ctx)
         : await handleHttp(request, env, ctx);

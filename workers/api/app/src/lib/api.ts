@@ -1,5 +1,6 @@
 // The only module that calls /_api/ (R-0018 §3.1). Same origin, the session cookie, JSON. A 401 means the person is signed out:
 // the browser goes to the home page (a real navigation, as the server-rendered pages redirect today) and the router waits for it.
+import type { NoticeWords } from "./notice-words";
 export interface SessionData {
   name: string;
   /** An address on this origin, or null: then the initial shows. */
@@ -97,13 +98,8 @@ export interface PreviewData {
   version: number;
   html: string;
 }
-/** One sign of abuse (T-0239), on the newest day it showed. `daysAgo` 1 is yesterday (UTC). */
-export interface NoticeData {
-  kind: "limited" | "refused" | "sign_in_failed" | "unusual";
-  count: number;
-  usual: number | null;
-  daysAgo: number;
-}
+/** One sign of abuse (T-0239). The words for it are in notice-words.ts. */
+export type NoticeData = NoticeWords;
 export interface NoticesData {
   credentials: (NoticeData & { credential: "key" | "agent"; id: string })[];
   sessions: NoticeData[];
