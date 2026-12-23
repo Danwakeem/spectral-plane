@@ -37,4 +37,4 @@ Read only. Create no cloud resources, call no Cloudflare API, run no `wrangler`/
 ## Budget / stopping condition
 One sitting. If a Cloudflare page cannot be read, say so and mark the fact not verified; do not guess prices.
 
-Review rounds: 0
+Review rounds: 1

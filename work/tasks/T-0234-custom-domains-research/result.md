@@ -21,9 +21,16 @@
 2. Public pages only on custom domains? (yes)
 3. Let search engines index custom domains? (no, for now)
 4. Packaging: free now, one domain per space, cap 50; paid package before inviting others.
-5. Turn on Cloudflare for SaaS, with payment details, at build D4? (yes; $0 under 100 domains)
-6. Which real subdomain to test with at D4?
+5. Which real subdomain to test with (step T)?
 
-## Lint
+(Enabling Cloudflare for SaaS was question 5; the founder enabled it on 2026-12-23.)
 
-`scripts/work-check lint` **fails** with one violation: this task's `contract.md` has no `## Scope` heading (it was committed that way, in `e6f1fca`). The assignee may change only the contract's `status:` line, so it is left for the executive: add the heading, then lint again. No other violation.
+## Round 2 (note revision 2)
+
+- **C1:** the two wrong reasons are gone. §1 says a subdomain of our zone can be a custom hostname, so `connectDomain` refuses our names itself. §7 says the boundary rests on the host check (`isAppHost`), not on routing. New build D0: `spectral-api` answers 404 on every host but the app's and `workers.dev`, before any route.
+- **C2:** §2 and §8: a row is kept and counted until Cloudflare confirms the delete; the place is reserved in one statement before the call; the nightly cron compares with Cloudflare's `used`. The "$0 whatever the app does" sentence is replaced by the remaining risk in numbers.
+- **Suggestions 1 to 13:** all taken into the note (founder already enabled; wildcard test before D3 with exact steps; rollback rule; decline paid add-ons; board page and `linkIdIn`; no preview tags on domains until D5; live-page policy; claim replacement takes over `cf_id`; account joins; suspended `/`; pinned links; host normalisation; "set it to DNS only").
+- Newly read for this round: the domain-support and custom-hostname status-code pages (S33, S34), and the quota section of S11 again.
+- Taken on the executive's word, not checked: that the founder enabled the product on 2026-12-23.
+
+`scripts/work-check lint` passes.
