@@ -1,7 +1,7 @@
 ---
 id: T-0249
 title: "Research: what the '-external' model name means for our users' words"
-status: ready
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
