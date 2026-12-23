@@ -357,9 +357,12 @@ describe("what a person or an agent can rely on", () => {
       await published("quiz", { title: "Long words", intro: long, questions: [{ question: long, choices: [long, "b"], answer: long, why: long }] }),
     ];
     for (const link of narrow) {
-      const { measured } = await visit(link, { width: 390 });
+      const { page, measured } = await visit(link, { width: 390 });
+      // Nor inside a card: nothing that shows its overflow is wider than its box.
+      const wide = await page.evaluate(() => [...document.querySelectorAll("header *, main *")].filter((n) => n.clientWidth > 0 && n.scrollWidth > n.clientWidth + 1).map((n) => n.tagName));
       await visit.last.close();
       expect(measured.overflow).toBeLessThanOrEqual(0);
+      expect(wide).toEqual([]);
     }
     const options = ["A", "B", "C", "D", "E"].map((name) => ({ name }));
     const link = await published("comparison", { title: "Five", options, criteria: [{ name: long, values: ["1", "2", "3", "4", "5"] }], pick: "B", why: "w" });
