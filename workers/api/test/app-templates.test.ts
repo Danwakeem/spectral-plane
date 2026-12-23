@@ -364,7 +364,7 @@ describe("the nine page templates (T-0242)", () => {
       expect(row, template.id).toEqual({ title: rendered.title, owner: a.accountId });
       expect(await (await env.ARTIFACTS.get(`artifacts/${id}/v1.html`))!.text(), template.id).toBe(rendered.html);
       const slots = await env.DB.prepare("SELECT key, value FROM state_slots WHERE artifact_id = ? ORDER BY key").bind(id).all<{ key: string; value: string }>();
-      expect(slots.results.map((s) => [s.key, JSON.parse(s.value)]), template.id).toEqual(rendered.slots.map((s) => [s.key, s.value]));
+      expect(slots.results.map((s) => [s.key, JSON.parse(s.value)]), template.id).toEqual(rendered.slots.map((s) => [s.key, s.value]).sort((x, y) => String(x[0]).localeCompare(String(y[0]))));
     }
     expect(await count("artifacts")).toBe(PAGE_TEMPLATES.length);
   });
@@ -382,6 +382,24 @@ describe("the nine page templates (T-0242)", () => {
       expect(await guest(await linkOf(made.body.artifactId), "rsvp1", answer, 1)).toMatchObject({ ok: false });
       const state = await (await app(`/_api/pages/${made.body.artifactId}/state`, { token: a.token })).json<any>();
       expect([state.visitorsCanChange, Object.keys(state.slots).sort()]).toEqual([true, ["rsvp1", "rsvp2", "rsvp3", "rsvp4"]]);
+    }
+  });
+
+  it("give a copied checklist a slot per item: an editor in the app ticks it, a guest only where visitors may (T-0252)", async () => {
+    const a = await person();
+    const tick = (linkId: string) => guest(linkId, "item-coffee", { done: true }, 4);
+    const open = await copy(a, { templateId: "list", visitorsCanChange: true });
+    const openLink = await linkOf(open.body.artifactId);
+    expect(await tick(openLink)).toMatchObject({ ok: true });
+    expect(await viewState({ linkId: openLink }, { store })).toMatchObject({ ok: true, value: { visitorsCanChange: true, slots: { "item-coffee": { value: { done: true }, by: "guest" } } } });
+    for (const fields of [{}, { visibility: "restricted" }]) {
+      const made = await copy(a, { templateId: "list", ...fields });
+      const link = await linkOf(made.body.artifactId);
+      expect(await tick(link)).toMatchObject({ ok: false });
+      const state = await (await app(`/_api/pages/${made.body.artifactId}/state`, { token: a.token })).json<any>();
+      expect([state.visitorsCanChange, state.slots["item-coffee"].value]).toEqual([true, { done: false }]);
+      const saved = await post("/_api/pages/state", a, { artifactId: made.body.artifactId, key: "item-coffee", baseSeq: state.slots["item-coffee"].seq, valueJson: '{"done":true}' });
+      expect(saved.status).toBe(200);
     }
   });
 });

@@ -181,6 +181,23 @@ describe("the page templates", () => {
     }
   });
 
+  it("give each item of a checklist a slot of its own, and leave a ranked list saving nothing (T-0252)", () => {
+    const items = [{ text: "Coffee", group: "Cooking", done: true }, { text: "Coffee" }, { text: "Ünï ⛺" }, { text: "Cooking" }, { text: "List view" }];
+    const checklist = rendered("list", { title: "t", items });
+    // The groups keep the ids they had before items had any; an item never takes one, and two of the same words stay apart.
+    expect([...checklist.html.matchAll(/<section id="([^"]*)"/g)].map((m) => m[1])).toEqual(["cooking", "items"]);
+    const keys = [...checklist.html.matchAll(/<li id="([^"]*)"/g)].map((m) => m[1]!);
+    expect(keys).toEqual(checklist.slots.map((s) => s.key));
+    expect(new Set(keys).size).toBe(items.length);
+    for (const key of keys) expect(key).toMatch(/^item[a-z0-9-]{0,59}$/);
+    expect(checklist.slots[0]).toEqual({ key: "item-coffee", value: { done: true } });
+    expect(checklist.slots[1]!.value).toEqual({ done: false });
+    const ranked = rendered("list", { title: "t", kind: "ranked", items });
+    expect(ranked.slots).toEqual([]);
+    expect(ranked.html).not.toMatch(/<script|<li id=|list-view/);
+    expect(rendered("list", { title: "t", items: Array.from({ length: 60 }, (_, n) => ({ text: `${"long ".repeat(29)}${n}` })) }).slots.every((s) => s.key.length <= 64)).toBe(true);
+  });
+
   it("say what is wrong with bad data in words a model can act on", () => {
     expect(errorsOf("rsvp", {})).toBe("title: is required and is missing\ndate: is required and is missing");
     const data = example("rsvp");
@@ -256,7 +273,7 @@ describe("the page templates", () => {
   it("give an rsvp page empty answer slots that can be saved while the page is still private", async () => {
     const made = rendered("rsvp", example("rsvp"));
     expect(made.slots.map((s) => s.key)).toEqual(["rsvp1", "rsvp2", "rsvp3", "rsvp4"]);
-    for (const id of IDS.filter((i) => i !== "rsvp")) expect(rendered(id, example(id)).slots, id).toEqual([]);
+    for (const id of IDS.filter((i) => i !== "rsvp" && i !== "list")) expect(rendered(id, example(id)).slots, id).toEqual([]);
     const account = await (await call("/v1/accounts", { method: "POST", headers: headers("founder-test-key", { "Content-Type": "application/json" }), body: "{}" })).json<{ key: string }>();
     const published = await httpPublish({ title: made.title, html: made.html, visibility: "restricted" }, account.key);
     const { artifactId } = await published.json<{ artifactId: string }>();

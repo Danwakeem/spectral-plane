@@ -115,8 +115,8 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
         "only when the owner has allowed it in the app (a setting on a public page, off until the owner turns it on); " +
         "the read answer says visitorsCanChange, and a refused change is 403 \"refused\". Without that, the page is " +
         "view only on its public link and you change its state with set_state. In the app a signed-in person who may edit " +
-        "the page is told true and can save. So where a page says it is view only, also give the link \"Sign in to change " +
-        "this\" to https://app.speck.page/open/<link id> with target=\"_top\", only when its address is /a/<link id> (as below). Show a value with textContent, never as " +
+        "the page is told true and can save. So where a page says it is view only, also give the link \"If you can edit this " +
+        "page, open it in Spectral Plane\" to https://app.speck.page/open/<link id> with target=\"_top\", only when its address is /a/<link id> (as below). Show a value with textContent, never as " +
         "HTML; treat a failed request as no state. For example:\n" +
         STATE_PAGE_EXAMPLE,
       inputSchema: advertised(

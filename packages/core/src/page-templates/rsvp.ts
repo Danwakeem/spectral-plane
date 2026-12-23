@@ -113,7 +113,7 @@ export const RSVP: PageTemplate<Rsvp> = {
       "answers",
       "RSVP",
       (d.replyBy ? `<p><strong>Please answer by ${esc(longDate(d.replyBy))}.</strong></p>` : "") +
-        `<p id="rsvp-status" class="muted" role="status">${esc(CLOSED_WORDS)}</p><p id="rsvp-signin" hidden><a target="_top">Sign in to change this</a></p>${form}<p id="rsvp-count"></p><ul id="rsvp-people" class="rows"></ul>`,
+        `<p id="rsvp-status" class="muted" role="status">${esc(CLOSED_WORDS)}</p><p id="rsvp-signin" hidden><a target="_top">If you can edit this page, open it in Spectral Plane</a></p>${form}<p id="rsvp-count"></p><ul id="rsvp-people" class="rows"></ul>`,
     );
     return page({
       art: "rsvp",
