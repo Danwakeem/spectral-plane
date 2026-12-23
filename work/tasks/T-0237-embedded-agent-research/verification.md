@@ -2,7 +2,7 @@
 task: T-0237
 reviewer: independent-review
 model: claude-opus-5-6
-reviewed_head: 4123a10c319f30d73705ca094ceccd5b4aade2e5
+reviewed_head: 463cda5d24412682c4ed5f0d7919b9326cfad1a5
 verdict: pass
 ---
 
@@ -102,6 +102,8 @@ I read the raw Cloudflare and OpenRouter pages, OpenRouter's public lists, the T
 ## Round 2
 
 Reviewed: `git diff 25a387e..4123a10`. I read the TanStack Advanced and WebSockets pages, the published TanStack packages, and the Cloudflare pages again. **Verdict: pass.** Nothing blocking is left.
+
+**Rebased:** the executive rebased the branch onto d261a1e after this review. The note, contract and result at 463cda5 are byte-identical to 4123a10, and d261a1e (T-0235, the API Worker's host rule) changes no statement in the note that I checked against the code.
 
 **C1, fixed and fair.**
 - The false statement is gone. The note now says what TanStack documents: the D1 recipe, the Durable Streams backend on Workers and Durable Objects, and replay on a second device.
