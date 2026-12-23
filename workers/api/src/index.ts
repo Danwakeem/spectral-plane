@@ -9,6 +9,7 @@ import { deleteExpiredE2e } from "./cleanup";
 import type { Env } from "./env";
 import { handleHttp, json } from "./http";
 import { handleMcp } from "./mcp";
+import { rateLimit } from "./rate-limit";
 import { FREQUENT_CRON, screenshotCatchUp, screenshotCatchUpOne } from "./screenshot";
 
 export { ViewResolver } from "./view";
@@ -19,6 +20,9 @@ export default {
       // T-0235: before any routing, storage read or authentication. Someone else's name that reaches this Worker gets nothing.
       if (!isOwnHost(request, env)) return new Response(null, { status: 404 });
       const { pathname } = new URL(request.url);
+      // T-0238: before anything a route does. A limited request goes no further.
+      const limited = await rateLimit(request, env);
+      if (limited) return limited;
       if (isAppHost(request, env)) {
         // R-0011: the authorization server's endpoints, and the 401 that tells a connector where to start.
         if (isOauthPath(pathname)) return await handleOAuth(request, env, ctx);

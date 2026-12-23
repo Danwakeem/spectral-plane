@@ -235,6 +235,8 @@ describe("criterion 2: routing and bindings", () => {
       },
       vars: { ARTIFACT_ORIGIN: "https://speck.page", APP_ORIGIN: "https://app.speck.page", VIEW_ORIGIN: "https://spectral-view.spectral-plane.workers.dev" },
       assets: { directory: "assets", binding: "ASSETS", html_handling: "none", run_worker_first: true },
+      // T-0238: the count of unknown links by address. It holds nothing and reads nothing.
+      ratelimits: [{ name: "LIMIT_GUESS", namespace_id: "1007", simple: { limit: 60, period: 60 } }],
       services: [{ binding: "API", service: "spectral-api", entrypoint: "ViewResolver" }],
     });
   });

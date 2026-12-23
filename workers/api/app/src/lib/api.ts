@@ -294,6 +294,8 @@ async function post(path: string, body: Record<string, unknown>): Promise<Change
   const answer = (await response.json().catch(() => null)) as (Record<string, unknown> & { error?: { code?: string; message?: string } }) | null;
   if (response.ok) return { ok: true, body: answer ?? {} };
   const { code, message } = answer?.error ?? {};
+  // Too many requests at once (T-0238), told apart from an account's own limits by the wait it names.
+  if (response.status === 429 && response.headers.has("Retry-After")) return { ok: false, code: "rate_limited", message: typeof message === "string" ? message : null };
   return { ok: false, code: typeof code === "string" ? code : "failed", message: typeof message === "string" ? message : null };
 }
 
@@ -489,6 +491,6 @@ export async function stateAnswer(path: string, body: Record<string, unknown> | 
   } catch {
     // Not ours to read: the fixed words below.
   }
-  const status = [400, 403, 404, 409, 413].includes(response.status) ? response.status : 500;
+  const status = [400, 403, 404, 409, 413, 429].includes(response.status) ? response.status : 500;
   return { status, body: JSON.stringify({ error: { code, ...(message === undefined ? {} : { message }) } }) };
 }

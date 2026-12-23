@@ -96,6 +96,24 @@ R-0010 S2, T-0062. Migration `0007_limits_suspension.sql` adds `accounts.suspend
 - **The founder's reach, `founder` key only**: `get_artifact`, `read_artifact`, `take_down_artifact` and `put_back_artifact` work on any page not made by `e2e`, whoever owns it (`mayReach`); revising, state and images stay with `mayActOn`, so the founder key cannot change a page's content. `list_artifacts` takes `accountId` (that account's pages) or `all` (`GET /v1/artifacts?accountId=…` or `?all=true`: every page not made by `e2e`, each entry with an `account`, null for a house page); both are an unknown route for any other caller, and `accountId` with `all` is `400`.
 - **A founder's take-down is the founder's to undo.** A put-back by any key but `founder` is refused with `409` ("taken down by the person who runs the service") while any take-down made by the `founder` label is still in force on the page, and that holds whichever take-down the owner names, and for older data where an owner's take-down came after the founder's. The refusal has its own code, `taken_down_by_founder` (`409`, HTTP and MCP alike), so that the app and agents choose their words by the code and not by the message. The founder's put-back ends all of its earlier take-downs of the page too. This applies to a house page as well: a house agent key cannot put back what the founder key took down.
 
+### Request rate limits (T-0238)
+
+How often a caller may ask, beside how much an account may hold. The numbers are written once, `RATE_LIMITS` in `packages/core/src/rate-limit.ts`, and declared as Workers Rate Limiting bindings in the two wrangler configs (a test holds them equal). `src/rate-limit.ts` counts before a route does its work.
+
+| Who, and by what identity | 10 s | 60 s |
+| --- | --- | --- |
+| A publish key or account key (the key's id; a house key, which has none, its label) or an allowed agent (its grant's id), on `/v1` and `/mcp`, both hosts together | 200 | 400 |
+| A signed-in session (a hash of its cookie), on every request of the app that reads it | 300 | 900 |
+| Refused credentials from one client address (a wrong or revoked key or token, a cookie that is no session); on `speck.page`, unknown links, counted by the viewer on its own | | 60 |
+| Sign-in, invite, Allow and token requests (`/auth/…`, `/invite/…`, `/authorize`, `/oauth/token`) from one client address, however they end | | 30 |
+
+- **The answer** is `429` with `Retry-After` (seconds) and `{"error":{"code":"limit_reached","message":"too many requests, so nothing was done. Wait a moment and try again."}}`, the same for `/v1` and `/mcp` (an HTTP answer there, before MCP), `/_api/` and `/oauth/token`. A screen of the app answers with a plain sentence; the viewer with `Too many requests`. It says nothing about whether a key, session or link exists. Nothing is looked up past the credential itself and nothing is stored.
+- **An address past the guess limit** is refused before any lookup for up to 60 seconds, a right key included. That is remembered in the isolate's memory, so another isolate looks one more credential up before it refuses too. People who share an address (one NAT) share this limit: that is its cost. A request with no key or cookie is not counted, and nothing is looked up for it.
+- **A JSON-RPC batch** counts each message, and may hold at most 10 (`400 invalid_request`).
+- **Not limited:** reads of pages, pictures and data that exist on `speck.page` (they are public by design; what protects them is that nothing is writable without the owner's setting, the per-page limits on visitors' changes, and Cloudflare's own flood protection), and `/healthz`, static files and requests with no credential.
+- **What this is not.** The binding counts per Cloudflare location, approximately, over at most 60 seconds: it slows a stolen key to 400 requests a minute in each location, and is no daily quota. If a binding is absent or fails, the request is let through.
+- **Tests** use `test/limiter-standin.ts` in place of the binding; the test configs leave the bindings out (`workers/view/test/api-test-config.mjs`). `scripts/smoke`'s passing run is made within 60% of every limit, from one address.
+
 ### The app: sign in with GitHub
 
 R-0010 §6.2 and §6.3, T-0063 (changed by the founder's decision of 2026-12-13: **anyone may sign in; there are no invitations**). `https://app.speck.page` is `spectral-api` on a second host (a Custom Domain attached by hand, `infra/MANUAL.md`). `workers/api/src/app.ts` is a third adapter beside `http.ts` and `mcp.ts`: it parses, calls a capability in `packages/core/src/capabilities.ts` (`signIn`, `readSession`, `signOut`) and renders. It answers only when the request's host is `APP_ORIGIN`'s; on the `workers.dev` host its paths are unknown routes (`404 not_found "no such route"`, JSON), and `/v1`, `/mcp` and `/healthz` answer on both of the Worker's [hosts](#hosts).

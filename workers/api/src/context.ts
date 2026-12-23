@@ -14,9 +14,23 @@ export const MAX_BODY_BYTES = 6 * 1_048_576 + 65_536;
  * key to anything a session's browser sends, and a page cannot set or remove these two headers.
  * curl, Node and MCP clients send neither.
  */
-export async function principalOf(request: Request, env: Env) {
+export function principalOf(request: Request, env: Env) {
+  // Looked up once for a request: the rate limit asks first (rate-limit.ts), the route after it. Nothing is kept between requests.
+  let found = principals.get(request);
+  if (!found) principals.set(request, (found = findPrincipal(request, env)));
+  return found;
+}
+
+const principals = new WeakMap<Request, ReturnType<typeof findPrincipal>>();
+
+/** The key or token a request offers, or null. */
+export function bearerOf(request: Request): string | null {
   if (request.headers.has("origin") || request.headers.has("sec-fetch-site")) return null;
-  const key = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1] ?? null;
+  return /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1] ?? null;
+}
+
+async function findPrincipal(request: Request, env: Env) {
+  const key = bearerOf(request);
   // No key has a colon, so only a value with one asks where tokens are accepted.
   const tokens = key?.includes(":") ? await tokenLookup(request, env) : undefined;
   return authenticate(key, env, (fingerprint) => artifactStore(env).findAccountKey(fingerprint), tokens);
