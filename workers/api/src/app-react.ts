@@ -63,6 +63,7 @@ import {
   setMyCommentResolved,
   setMyNewPages,
   setMyPageVisibility,
+  setPageName,
   setMatching,
   setPictureFromProvider,
   takeDownMyPage,
@@ -247,6 +248,8 @@ const pageOf = (page: MyPage) => ({
   pinnedAt: page.pinnedAt,
   visibility: page.visibility,
   visitorsCanChange: page.visitorsCanChange,
+  // Only where the person may name the page and its owner has a domain (T-0246): with none, the answer is as it always was.
+  ...(page.domain === null ? {} : { domain: page.domain, shortName: page.shortName }),
 });
 
 /** The routes, and the one capability each calls. A route not here is an unknown address: this adapter does not answer it. */
@@ -260,6 +263,7 @@ const KNOWN = new Set([
   "POST /_api/pages/comments/resolve",
   "POST /_api/pages/state",
   "POST /_api/pages/visibility",
+  "POST /_api/pages/name",
   "POST /_api/pages/pin",
   "POST /_api/pages/bulk",
   "POST /_api/pages/move-space",
@@ -456,6 +460,11 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
     // Who can see a page (R-0020 §8.4): the person's own session and form token, never a key. A write behind jsonBody's origin and Sec-Fetch-Site rules like every other.
     case "POST /_api/pages/visibility": {
       const done = await setMyPageVisibility({ token, csrf, artifactId: body.artifactId, visibility: body.visibility, visitorsCanChange: body.visitorsCanChange, space: spaceOf(body) }, context);
+      return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
+    }
+    // A page's short name on its owner's domain (T-0246): the person's own session and form token, as visibility; never a key. `name` is text, or null to remove it.
+    case "POST /_api/pages/name": {
+      const done = await setPageName({ token, csrf, artifactId: body.artifactId, name: body.name, space: spaceOf(body) }, context);
       return done.ok ? jsonAnswer(done.value) : errorAnswer(done.error, true);
     }
     // Sharing (T-0168): the person's own session and form token, never a key.

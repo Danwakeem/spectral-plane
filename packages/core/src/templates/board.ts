@@ -274,8 +274,8 @@ function draw(cards,at,done){
  if(openId){var again=document.getElementById(openId);if(again&&!again.matches(':popover-open')){try{again.showPopover()}catch(e){}}}
  stamp(at)}
 function ack(){note.classList.remove('ack');void note.offsetWidth;note.classList.add('ack')}
-// On the public address (under /a/) the page's own link is what the prompt shows; inside the app's page view the same fetch below is answered by the app (T-0157).
-var pub=location.pathname.indexOf('/a/')===0;
+// On a public address (under /a/, or a short name on a connected domain, one path part, T-0246) the page's own address is what the prompt shows; inside the app's page view the same fetch below is answered by the app (T-0157). A chat's preview (srcdoc) is neither.
+var pub=location.pathname.indexOf('/a/')===0||(/^https?:$/.test(location.protocol)&&/^\\/[a-z0-9-]+$/.test(location.pathname));
 function check(manual){
  if(busy||(!manual&&document.visibilityState!=='visible'))return;busy=true;var my=gen;
  if(manual){btn.disabled=true;btn.classList.add('spin')}
@@ -299,7 +299,7 @@ function back(){if(document.visibilityState!=='visible'||Date.now()-last<400)ret
 document.addEventListener('visibilitychange',back);window.addEventListener('focus',back);window.addEventListener('pageshow',back);
 btn.hidden=false;btn.addEventListener('click',function(){check(true)});
 var pre=document.getElementById('board-prompt'),copy=document.getElementById('board-copy'),help=document.getElementById('board-help');
-// On /a/ the page's own link is the address. In the app's frame (exactly /_frame/pages/<id>) the page is named by its id and says nothing about who can see it. Anywhere else (a chat's preview) there is no address to give.
+// On a public address the page's own address is given. In the app's frame (exactly /_frame/pages/<id>) the page is named by its id and says nothing about who can see it. Anywhere else (a chat's preview) there is no address to give.
 var fid=/^\\/_frame\\/pages\\/([0-9a-fA-F-]{36})$/.exec(location.pathname);
 if(pub){pre.textContent=pre.textContent.split('${ADDRESS_TOKEN}').join(location.origin+location.pathname)}
 else if(fid){var say=function(t){pre.textContent=${JSON.stringify(FRAME_PROMPT)}.split('${PAGE_ID_TOKEN}').join(fid[1]).split('${PAGE_TITLE_TOKEN}').join(t)};say('Board');

@@ -52,7 +52,7 @@ The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools
 
 **Finding and reading a page** (R-0005 §3.1 and §4).
 
-- **By link:** `link` is the full `https://…/a/<linkId>` or the bare link id. Only the link id is used: it is hashed and looked up, and no address is ever fetched, so any host works, the old `workers.dev` one included. A query or fragment after a full link is ignored. The link must be written as the URL parser reads it (only capitals in the scheme and host may differ): spaces or newlines around it, backslashes, a missing slash, user info, `:443`, `..` segments and non-ASCII hosts are refused. **Send links in the body, never in an API address**, where request logs would keep them.
+- **By link:** `link` is the full `https://…/a/<linkId>`, the bare link id, or a [short address](#a-pages-short-name-t-0246) on a connected domain. For the first two only the link id is used: it is hashed and looked up, and no address is ever fetched, so any host works, the old `workers.dev` one included. A query or fragment after a full link is ignored. The link must be written as the URL parser reads it (only capitals in the scheme and host may differ): spaces or newlines around it, backslashes, a missing slash, user info, `:443`, `..` segments and non-ASCII hosts are refused. **Send links in the body, never in an API address**, where request logs would keep them.
 - **Give exactly one** of `artifactId` or `link`. A revoked link is still found with a key; `link.revokedAt` says when it was revoked.
 - **History:** `versions` is the newest 100, newest first, each `{version, title, createdAt, createdBy, bytes, sha256}`. Older versions can still be read by number.
 - **Reading** returns `html` exactly as published, a leading byte order mark included (it is the first character of the string). A version whose file was erased by hand is `not_found`.
@@ -468,9 +468,21 @@ A page is **public** (served by the viewer at its `speck.page` link, as every pa
 
 ### A space's own domain: what the viewer reads (T-0236, R-0027 §7 and §8)
 
-Migration `0029_domains.sql` adds `domains` (one row per claim: owner, normalised host name, state) and `page_names` (a page's short name under its owner). **Nothing writes them yet** (naming a page and connecting a domain are later builds), and no route sends another host to the viewer, so this is inert. No HTTP route or MCP tool.
+Migration `0029_domains.sql` adds `domains` (one row per claim: owner, normalised host name, state) and `page_names` (a page's short name under its owner). Names are written as below; **nothing writes `domains` yet** (connecting a domain is a later build), and no route sends another host to the viewer, so in production this is inert. No HTTP publish route or MCP tool.
 
 `ViewResolver` gains, for the viewer only: `findSite(host)`, `siteHome(host)`, `sitePage(host, {linkId} | {name})`, `sitePreview(host, linkId)`, `siteImage(host, imageId)`, `siteReadState(host, page)` and `siteWriteState(host, page, body)`. They are methods of their own, not an extra argument to the old ones, so a viewer can never get an unlimited read from an API that does not know of domains. Each starts from the host name (`normalHost`), needs a row that is `live` and an owner (and space creator) not suspended, and reads only public pages of that owner, through the store's one rule for public reads (`servable`); the guest write holds the owner in its own statement. The capabilities are `viewSiteHost`, `viewSite`, `viewSitePage`, `viewSitePreview`, `viewSiteImage`, `viewSiteState` and `writeSiteState`. A short name resolves only while the page still belongs to the owner it was named under. The house's pages have no owner, so none is ever on a domain.
+
+#### A page's short name (T-0246)
+
+A page whose owner (a space, or a person for Personal) has a `domains` row that is not `removing` can be given a short name. On that domain the page is then at `https://<domain>/<name>` and, while public, on its home list.
+
+- **Route.** `POST /_api/pages/name` `{csrf, artifactId, name, space?}`, under every `/_api/` rule; `name` is text, or `null` to remove the name. It answers `{artifactId, name}`. The capability is `setPageName`. **Session only:** no key, agent, `/v1` route or MCP tool names a page.
+- **Who.** Whoever may change the page's visibility, by the same check (`spacePageOf`): the person for their own page, a Contributor (while the page is shown) or Admin for a space's page. Everyone else gets the unknown-page answer. Without a domain: `409 conflict`.
+- **The name** is trimmed and lower-cased, then: 1 to 63 of `a-z`, `0-9` and `-`, no `-` at either end, not `a`, `i`, `s`, `sdk`, `cdn-cgi`, `favicon`, `robots` or `sitemap`, not shaped as a link id (`pageNameProblem`, the rule the viewer reads by). A broken rule is `400 invalid_request`; a name another page of the same owner has is `409 conflict`. Two owners may use one name.
+- **Changes are at once.** The old name answers as unknown and may be reused; there is no redirect. The long link never changes.
+- **What keeps a name.** A page of any visibility may hold one; the viewer serves it only while the page is public, live and its owner not suspended. Archive, take-down and becoming private keep it. A **move** to another space drops it, in the move's own batch; **deleting** the page (the daily clean-up of smoke-test pages) deletes it.
+- **Reads.** `GET /_api/pages` and `GET /_api/pages/<id>` add `domain` and `shortName` to a page only where the owner has a domain and the person may name the page. The app shows **Short name…** (under Organize, on the card and in the page view) only then, and the short address with a copy button once there is a name.
+- **A short address given by an agent.** `get_artifact` and `/v1/artifacts/lookup` take `https://<domain>/<name>` as `link`, written as for a long link and with no port, when the domain is `live`. It only says which page is meant (`findByName`, never used to serve anything): the caller's right is judged as for any page, so a private page is found by those who may read it. A host that is not a live domain, or a name that is not that owner's, is an unknown link. `https://<domain>/a/<linkId>` works as any `/a/` link does.
 
 ### Roles (T-0166, R-0024 I1, R-0020 §5.3 and §5.4)
 

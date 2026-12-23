@@ -29,6 +29,7 @@ import { PinnedStrip } from "@/components/pinned-strip";
 import { copyLink } from "@/lib/copy-link";
 import { Planet, Star } from "@/components/planet";
 import { SharingDialog } from "@/components/sharing";
+import { ShortNameDialog } from "@/components/short-name";
 import { SpacePicker } from "@/components/space-picker";
 import { SpaceMoveDialog, type NotMoved } from "@/components/space-move-dialog";
 import { sharingChange } from "@/lib/sharing-change";
@@ -269,7 +270,8 @@ type Dialog =
   | { kind: "rename"; folder: FolderData }
   | { kind: "delete"; folder: FolderData }
   | { kind: "move"; keys: string[]; label: string; from: string | null }
-  | { kind: "space"; pages: PageData[] };
+  | { kind: "space"; pages: PageData[] }
+  | { kind: "name"; page: PageData };
 
 /** One step of the path above the folders: a link that also takes a drop, so a card can go up without a dialog. */
 function Crumb({ id, space, name, blocked, first, current = false }: { id: string | null; space: string | null; name: string; blocked: boolean; first: boolean; current?: boolean }) {
@@ -573,6 +575,8 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
             onVisitors={(p) => (p.visitorsCanChange ? send({ intent: "visitors", artifactId: p.id, allow: "no" }) : setAllowing(p))}
             onPin={(p, pinning) => void pin(p, pinning)}
             onCopyLink={(p) => copyLink(p, say)}
+            onName={(p) => setDialog({ kind: "name", page: p })}
+            say={say}
             onRestore={(p) => send({ intent: "restore", artifactId: p.id, putBackId: String(p.putBackId) })}
           />
         ))}
@@ -827,6 +831,18 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
           />
         )}
         {dialog?.kind === "space" && <SpaceMoveDialog pages={dialog.pages} targets={moveTo} run={(to) => moveToSpace(dialog.pages, to)} onClose={() => setDialog(null)} />}
+        {dialog?.kind === "name" && (
+          <ShortNameDialog
+            page={dialog.page}
+            csrf={session.csrf}
+            space={spaceId}
+            done={async (name) => {
+              say(true, name === null ? "The short name is removed." : "The short name is saved.");
+              await revalidator.revalidate();
+            }}
+            onClose={() => setDialog(null)}
+          />
+        )}
         {dialog?.kind === "move" && (
           <MoveDialog label={dialog.label} folders={folders} folderIds={idsOf(dialog.keys, "folder")} from={dialog.from} run={(to) => move(dialog.keys, to)} onClose={() => setDialog(null)} />
         )}

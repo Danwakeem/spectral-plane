@@ -1,6 +1,6 @@
 import { same, type AgentPrincipal, type KeyPath } from "./auth";
 import { ABUSE_SHOWN_DAYS, ANYONE, utcDay, type NoticeKind } from "./abuse";
-import { isPageName, normalHost } from "./site-names";
+import { isPageName, normalHost, pageNameProblem } from "./site-names";
 import { newLinkId, sha256Hex, uuidv7 } from "./ids";
 import { previewSlotOf } from "./preview-slot";
 import { TEMPLATES, type TemplateCategory } from "./templates";
@@ -272,10 +272,12 @@ async function spaceAccess(person: { principal: AgentPrincipal }, ctx: { store: 
 
 /**
  * What a person sees of a page they hold a role on but do not own: the address of its public link, a put-back number and the founder's mark are the owner's (and a space Admin's) alone, and
- * the setting "visitors can change data" is a grantee's to read only where they may change it (a space's Contributor may).
+ * the setting "visitors can change data", with the page's short name and its domain (T-0246), is a grantee's to read only where they may change it (a space's Contributor may).
  */
 const seenWith = (page: MyPage, role: Role, inSpace: boolean): MyPage =>
-  role === "manage" ? page : { ...page, openUrl: null, putBackId: null, takenDownByFounder: false, visitorsCanChange: inSpace && role === "edit" ? page.visitorsCanChange : false };
+  role === "manage" ? page
+  : inSpace && role === "edit" ? { ...page, openUrl: null, putBackId: null, takenDownByFounder: false }
+  : { ...page, openUrl: null, putBackId: null, takenDownByFounder: false, visitorsCanChange: false, shortName: null, domain: null };
 
 /**
  * A request that names a space with a page: the page must be in that space. With no space named it returns true (the page's own owner decides, by the rule). A personal page, a page
@@ -783,7 +785,30 @@ export async function listArtifacts(input: unknown, ctx: Context): Promise<Resul
 
 async function artifactIdByLink(link: string, store: ArtifactStore): Promise<string | null> {
   const linkId = linkIdIn(link);
-  return linkId === null ? null : store.findByLink(await sha256Hex(linkId));
+  if (linkId !== null) return store.findByLink(await sha256Hex(linkId));
+  // A short address (T-0246): only this shape reads a domain, so a link id or a `/a/` link costs what it did. The answer is only which page is meant:
+  // the caller's right to it is judged as for any other page, and a host that is not live or a name that is not its owner's is an unknown link.
+  const short = shortAddressIn(link);
+  const site = short ? await store.readLiveDomain(short.host) : null;
+  return short && site ? store.findByName(site.owner, short.name) : null;
+}
+
+/** The URL of a link as written, or null: the URL parser repairs a lot, and a link it had to repair is refused (`linkIdIn`). */
+function asWritten(link: string): URL | null {
+  if (!URL.canParse(link)) return null;
+  const url = new URL(link);
+  const parsed = url.origin + url.pathname;
+  const written = link.slice(0, parsed.length).replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+  return url.protocol === "https:" && written === parsed && /^(?:[?#].*)?$/.test(link.slice(parsed.length)) ? url : null;
+}
+
+/** `https://<host>/<name>`, the short address of a page on a connected domain, as the viewer reads one: no port, a name by the one rule. */
+function shortAddressIn(link: string): { host: string; name: string } | null {
+  const url = asWritten(link);
+  if (!url || url.port !== "") return null;
+  const host = normalHost(url.hostname);
+  const name = url.pathname.slice(1);
+  return host && isPageName(name) ? { host, name } : null;
 }
 
 /**
@@ -796,13 +821,10 @@ async function artifactIdByLink(link: string, store: ArtifactStore): Promise<str
  */
 function linkIdIn(link: string): string | null {
   if (LINK_ID.test(link)) return link;
-  if (!URL.canParse(link)) return null;
-  const url = new URL(link);
+  const url = asWritten(link);
+  if (!url || !url.pathname.startsWith("/a/")) return null;
   const linkId = url.pathname.slice("/a/".length);
-  if (url.protocol !== "https:" || !url.pathname.startsWith("/a/") || !LINK_ID.test(linkId)) return null;
-  const parsed = url.origin + url.pathname;
-  const written = link.slice(0, parsed.length).replace(/[A-Z]/g, (letter) => letter.toLowerCase());
-  return written === parsed && /^(?:[?#].*)?$/.test(link.slice(parsed.length)) ? linkId : null;
+  return LINK_ID.test(linkId) ? linkId : null;
 }
 
 /** The html of one version, exactly as it was published. */
@@ -2913,6 +2935,10 @@ export interface MyPage {
   visibility: "public" | "restricted";
   /** Whether the owner let visitors with the link change the page's data (T-0148). Always false on a restricted page. */
   visitorsCanChange: boolean;
+  /** The page's short name on its owner's domain (T-0246), or null. */
+  shortName: string | null;
+  /** The domain of the page's owner, or null: it has none, or the person may not name this page. A name can be set only where there is one. */
+  domain: string | null;
 }
 /** `readMyPage`'s answer: the page as the list shows it, and what the caller may do on it (R-0020 §5.3) and whose page it is. */
 export interface MyPageRead extends MyPage {
@@ -3143,6 +3169,9 @@ function myPageOf(row: MyListedPage, viewBase: URL): MyPage {
     pinnedAt: row.pinnedAt,
     visibility: restricted ? "restricted" : "public",
     visitorsCanChange: !restricted && row.visitorsCanChange,
+    // A stored name that today's rules refuse is not shown, as it does not resolve.
+    shortName: isPageName(row.shortName) ? row.shortName : null,
+    domain: row.domain,
   };
 }
 
@@ -3299,6 +3328,30 @@ export async function setMyPageVisibility(
     return { ok: true, value: { artifactId, visibility, visitorsCanChange: row?.visitorsCanChange === true } };
   }
   return { ok: true, value: { artifactId, visibility, visitorsCanChange: now } };
+}
+
+/**
+ * Sets, changes or clears (`name: null`) a page's short name on its owner's connected domain (T-0246, FDN-103, FDN-104). The session's token and its form token, as for
+ * visibility and by the same check (`spacePageOf`): no key, tool or `/v1` call names a page, so none can point a known address at other content. The name is trimmed and
+ * lower-cased, then held to the rule the viewer reads by (`pageNameProblem`). It changes nothing about who can see the page: the viewer serves it only while the page is public.
+ */
+export async function setPageName(input: unknown, ctx: PersonContext): Promise<Result<{ artifactId: string; name: string | null }>> {
+  const person = await personOf(input, ctx, true);
+  if (!person.ok) return person;
+  const artifactId = field(input, "artifactId");
+  const given = field(input, "name");
+  if (given !== null && typeof given !== "string") return fail("invalid_request", "name must be text, or null to remove the short name");
+  const name = given === null ? null : given.trim().toLowerCase();
+  const problem = name === null ? null : pageNameProblem(name);
+  if (problem !== null) return fail("invalid_request", `${problem}, so nothing was saved.`);
+  if (typeof artifactId !== "string" || !ARTIFACT_ID.test(artifactId)) return noSuchArtifact();
+  const placed = await spacePageOf(person.value.principal, artifactId, field(input, "space"), ctx);
+  if (!placed.ok) return placed;
+  const outcome = await ctx.store.setPageName({ artifactId, owner: placed.value?.owner ?? person.value.principal.account!, name, at: ctx.now.toISOString() });
+  if (outcome === "none") return noSuchArtifact();
+  if (outcome === "no_domain") return fail("conflict", "no domain is connected where this page is kept, so it cannot have a short name. Nothing was saved.");
+  if (outcome === "taken") return fail("conflict", "another page kept here already has that name, so nothing was saved. Choose another, or remove the name from that page first.");
+  return { ok: true, value: { artifactId, name } };
 }
 
 // Templates (T-0152, R-0022): first-party pages in the repository that a signed-in person copies from the app's Browse screen. Both capabilities need the person's session;

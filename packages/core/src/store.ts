@@ -250,6 +250,10 @@ export interface MyListedPage {
   visibility: "restricted" | null;
   /** Whether the owner let visitors with the link change the page's data (T-0148). Never true for a restricted page. */
   visitorsCanChange: boolean;
+  /** The page's short name, if it was named under the owner it still has (T-0246). */
+  shortName: string | null;
+  /** The host name of the owner's domain that is not being removed, or null (no domain, or no owner). */
+  domain: string | null;
 }
 
 /** One folder of an account (T-0118): where pages are kept on the app's Pages screen, and nowhere else. */
@@ -548,6 +552,16 @@ export interface ArtifactStore extends AbuseStore {
   moveItems(move: { owner: string; house: boolean; folderIds: string[]; pageIds: string[]; to: string | null }): Promise<"moved" | "exists" | "cycle">;
   /** Pins the page for `owner` at `at` (a page already pinned keeps its time), or unpins it (`at` null). The caller has checked the page is the owner's. */
   setPin(owner: string, artifactId: string, at: string | null): Promise<void>;
+  /**
+   * Sets (or, `name` null, removes) the short name of the page `owner` owns, only while `owner` has a domain that is not being removed, all in the statement that writes.
+   * "none": the page is not `owner`'s. "taken": another page of the owner has the name. The caller has checked who may, and the name's shape.
+   */
+  setPageName(input: { artifactId: string; owner: string; name: string | null; at: string }): Promise<"set" | "none" | "no_domain" | "taken">;
+  /**
+   * Which page of `owner` a short name means, whoever may see it, or null. For a link an agent gives (`getArtifact`), which then judges the caller's right: never
+   * for serving anything, which is `readNamedLink`.
+   */
+  findByName(owner: string, name: string): Promise<string | null>;
   /** The ids among `ids` that are pages `owner` may list (`house` as in `listMine`), taken down or not. */
   ownedPages(owner: string, house: boolean, ids: string[]): Promise<string[]>;
   /**

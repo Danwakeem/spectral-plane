@@ -3,7 +3,7 @@
 // that comes from the page or from a note (titles, snapshots, quotes, notes, names) is drawn here as text, and no node of the stored
 // page is ever put into this document.
 import { useCallback, useState, useSyncExternalStore } from "react";
-import { ArchiveRestoreIcon, ArrowLeftIcon, ArrowRightLeftIcon, BotIcon, ClipboardCopyIcon, ExternalLinkIcon, GlobeIcon, LinkIcon, LockIcon, MessageSquareIcon, MessageSquarePlusIcon, MoreHorizontalIcon, RefreshCwIcon, UsersIcon, XIcon } from "lucide-react";
+import { ArchiveRestoreIcon, ArrowLeftIcon, ArrowRightLeftIcon, BotIcon, ClipboardCopyIcon, ExternalLinkIcon, GlobeIcon, LinkIcon, LockIcon, MessageSquareIcon, MessageSquarePlusIcon, MoreHorizontalIcon, RefreshCwIcon, TagIcon, UsersIcon, XIcon } from "lucide-react";
 import { Link, useFetcher, useLoaderData, useRevalidator, useRouteLoaderData, useSearchParams, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +16,7 @@ import { SpaceMoveDialog, type NotMoved } from "@/components/space-move-dialog";
 import { canIn, moveTargets, pagesAddress } from "@/lib/spaces";
 import { copyLink } from "@/lib/copy-link";
 import { SharingDialog } from "@/components/sharing";
+import { ShortAddress, ShortNameDialog } from "@/components/short-name";
 import { sharingChange } from "@/lib/sharing-change";
 import { switchLabel, VisibilityBadge, VisibilityDialog } from "@/components/visibility";
 import { createCommentStore, NARROW, type CommentStore, type ViewState } from "@/lib/comment-view";
@@ -370,6 +371,8 @@ export function Component() {
   const [switching, setSwitching] = useState<PageData | null>(null);
   // "Move to a space…" (T-0214's dialog), open or not.
   const [moving, setMoving] = useState(false);
+  // "Short name…" (T-0246), open or not.
+  const [naming, setNaming] = useState(false);
   // The box of the page area: the popover keeps inside it.
   const [pageArea, setPageArea] = useState<HTMLDivElement | null>(null);
   // The copied-request notice the person closed: it stays closed until another request is copied (a new object).
@@ -486,6 +489,7 @@ export function Component() {
     </section>
   );
 
+  const say = (ok: boolean, text: string) => setLinkSaid((was) => ({ ok, text, n: (was?.n ?? 0) + 1 }));
   const status = fetcher.data;
   const notice = view.copied !== null && view.copied !== closedNotice ? view.copied : null;
 
@@ -621,15 +625,23 @@ export function Component() {
                 </DropdownMenuItem>
               )}
             </DropdownMenuGroup>
-            {canMoveSpace && (
+            {(canMoveSpace || page.domain !== undefined) && (
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuGroup>
                   <DropdownMenuLabel>Organize</DropdownMenuLabel>
-                  <DropdownMenuItem onSelect={() => setMoving(true)}>
-                    <ArrowRightLeftIcon />
-                    Move to a space…
-                  </DropdownMenuItem>
+                  {canMoveSpace && (
+                    <DropdownMenuItem onSelect={() => setMoving(true)}>
+                      <ArrowRightLeftIcon />
+                      Move to a space…
+                    </DropdownMenuItem>
+                  )}
+                  {page.domain !== undefined && (
+                    <DropdownMenuItem onSelect={() => setNaming(true)}>
+                      <TagIcon />
+                      Short name…
+                    </DropdownMenuItem>
+                  )}
                 </DropdownMenuGroup>
               </>
             )}
@@ -656,6 +668,8 @@ export function Component() {
           </DropdownMenuContent>
         </DropdownMenu>
       </header>
+
+      <ShortAddress page={page} say={say} className="border-b px-3 md:py-0.5" />
 
       {status && !status.ok && (
         <p role="alert" className="border-b border-destructive px-3 py-1.5 text-sm text-destructive">
@@ -827,6 +841,18 @@ export function Component() {
         </SheetContent>
       </Sheet>
       {manages && <SharingDialog page={page} access={access} csrf={session.csrf} onClose={() => setParams({}, { replace: true })} />}
+      {naming && (
+        <ShortNameDialog
+          page={page}
+          csrf={session.csrf}
+          space={spaceId}
+          done={async (name) => {
+            say(true, name === null ? "The short name is removed." : "The short name is saved.");
+            await revalidator.revalidate();
+          }}
+          onClose={() => setNaming(false)}
+        />
+      )}
       {moving && <SpaceMoveDialog pages={[page]} targets={moveTo} run={moveToSpace} onClose={() => setMoving(false)} />}
       <VisibilityDialog
         page={switching}

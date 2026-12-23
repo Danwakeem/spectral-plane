@@ -27,6 +27,8 @@ export async function deleteExpiredE2e(env: Env, now: Date): Promise<void> {
     await env.ARTIFACTS.delete(results.slice(i, i + 1000).map((r) => r.r2_key));
   }
   await env.DB.batch([
+    // A deleted page's short name goes with it (T-0246), so that the name can be used again.
+    env.DB.prepare(`DELETE FROM page_names WHERE artifact_id IN (${EXPIRED})`).bind(cutoff),
     env.DB.prepare(`DELETE FROM images WHERE artifact_id IN (${EXPIRED})`).bind(cutoff),
     env.DB.prepare(`DELETE FROM links WHERE artifact_id IN (${EXPIRED})`).bind(cutoff),
     env.DB.prepare(`DELETE FROM versions WHERE artifact_id IN (${EXPIRED})`).bind(cutoff),

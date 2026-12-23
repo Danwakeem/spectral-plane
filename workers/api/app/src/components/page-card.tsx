@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useDraggable } from "@dnd-kit/core";
-import { ArchiveIcon, ArchiveRestoreIcon, ArrowRightLeftIcon, FolderIcon, LinkIcon, GlobeIcon, ImageOffIcon, LockIcon, MessageSquareIcon, MoreHorizontalIcon, PencilIcon, PencilOffIcon, PinIcon, PinOffIcon, UsersIcon } from "lucide-react";
+import { ArchiveIcon, ArchiveRestoreIcon, ArrowRightLeftIcon, FolderIcon, LinkIcon, GlobeIcon, ImageOffIcon, LockIcon, TagIcon, MessageSquareIcon, MoreHorizontalIcon, PencilIcon, PencilOffIcon, PinIcon, PinOffIcon, UsersIcon } from "lucide-react";
 import { Link } from "react-router";
 import { DragHandle, Tick } from "@/components/drag-handle";
 import { Badge } from "@/components/ui/badge";
@@ -12,6 +12,7 @@ import type { Can } from "@/lib/spaces";
 import { when } from "@/lib/when";
 import { cn } from "@/lib/utils";
 import { Planet, Star } from "./planet";
+import { ShortAddress } from "./short-name";
 import { switchLabel, VisibilityBadge, visitorsLabel } from "./visibility";
 
 /** The picture area while there is no picture (T-0107, T-0110): the same words in both themes, a planet with stars in Arcade. */
@@ -50,6 +51,8 @@ export function PageCard({
   onShare,
   onPin,
   onCopyLink,
+  onName,
+  say,
 }: {
   page: PageData;
   busy: boolean;
@@ -73,6 +76,10 @@ export function PageCard({
   onPin: (page: PageData, pinned: boolean) => void;
   /** Copies the page's link (T-0188): the public address, or the app's address of the page for a private page. */
   onCopyLink: (page: PageData) => void;
+  /** Opens "Short name…" (offered only where the page's owner has a domain, T-0246). */
+  onName: (page: PageData) => void;
+  /** Says how a copy of the short address went. */
+  say: (ok: boolean, text: string) => void;
 }) {
   const drag = useDraggable({ id: `page:${page.id}`, data: { label: `the page ${page.title}` }, disabled: !can.file });
   const archived = page.state !== "published";
@@ -143,6 +150,7 @@ export function PageCard({
               </Badge>
             )}
           </div>
+          <ShortAddress page={page} say={say} className="mt-0.5" />
           {where !== null && (
             <p className="mt-1.5 flex items-center gap-1 text-xs text-muted-foreground">
               <FolderIcon className="size-3 shrink-0" aria-hidden="true" />
@@ -164,6 +172,7 @@ export function PageCard({
           onVisitors={onVisitors}
           onShare={onShare}
           onCopyLink={onCopyLink}
+          onName={onName}
           action={
             !can.archive
               ? null
@@ -233,7 +242,7 @@ function VisitorsButton({ page, onVisitors }: { page: PageData; onVisitors: (pag
   );
 }
 
-function ActionsMenu({ page, action, busy, can, onMove, onMoveSpace, onSwitch, onVisitors, onShare, onPin, onCopyLink }: { page: PageData; action: Action | null; busy: boolean; can: Can; onMove: (page: PageData) => void; onMoveSpace: (page: PageData) => void; onSwitch: (page: PageData) => void; onVisitors: (page: PageData) => void; onShare: (page: PageData) => void; onPin: (page: PageData, pinned: boolean) => void; onCopyLink: (page: PageData) => void }) {
+function ActionsMenu({ page, action, busy, can, onMove, onMoveSpace, onSwitch, onVisitors, onShare, onPin, onCopyLink, onName }: { onName: (page: PageData) => void; page: PageData; action: Action | null; busy: boolean; can: Can; onMove: (page: PageData) => void; onMoveSpace: (page: PageData) => void; onSwitch: (page: PageData) => void; onVisitors: (page: PageData) => void; onShare: (page: PageData) => void; onPin: (page: PageData, pinned: boolean) => void; onCopyLink: (page: PageData) => void }) {
   const published = page.state === "published";
   // The Access group has an item only for a published page, by what the person may do.
   const hasAccess = published && (can.share || can.visibility);
@@ -280,6 +289,12 @@ function ActionsMenu({ page, action, busy, can, onMove, onMoveSpace, onSwitch, o
             <DropdownMenuItem onSelect={() => onMoveSpace(page)}>
               <ArrowRightLeftIcon />
               Move to a space…
+            </DropdownMenuItem>
+          )}
+          {page.domain !== undefined && (
+            <DropdownMenuItem onSelect={() => onName(page)}>
+              <TagIcon />
+              Short name…
             </DropdownMenuItem>
           )}
         </DropdownMenuGroup>

@@ -476,7 +476,9 @@ export function artifactStore(env: Env): ArtifactStore {
                 pff.id AS folderId,
                 pin.pinned_at AS pinnedAt,
                 a.visibility AS visibility,
-                a.visitor_edits AS visitorEdits
+                a.visitor_edits AS visitorEdits,
+                (SELECT pn.name FROM page_names pn WHERE pn.artifact_id = a.id AND pn.owner = a.owner) AS shortName,
+                (SELECT dm.hostname FROM domains dm WHERE dm.owner = a.owner AND dm.state <> 'removing') AS domain
            FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.version = a.current_version
            LEFT JOIN page_folders pf ON pf.artifact_id = a.id AND pf.owner = ?1
            LEFT JOIN folders pff ON pff.id = pf.folder_id AND pff.owner = ?1
@@ -505,6 +507,8 @@ export function artifactStore(env: Env): ArtifactStore {
           pinnedAt: string | null;
           visibility: string | null;
           visitorEdits: string | null;
+          shortName: string | null;
+          domain: string | null;
         }>();
       return results.map(({ takedownId, visibility, visitorEdits, byFounder, live, ...row }): MyListedPage => ({
         ...row,
@@ -691,6 +695,8 @@ export function artifactStore(env: Env): ArtifactStore {
         ).bind(artifactId, from, to, caller, at, defaults.bytes, defaults.pages),
         // The filing is in the old owner's folders: whatever folder row of another owner than the page's now ties it is dropped (nothing is filed into the new owner's folders).
         env.DB.prepare(`DELETE FROM page_folders WHERE artifact_id = ?1 AND EXISTS (SELECT 1 FROM artifacts a WHERE a.id = ?1 AND a.owner <> page_folders.owner)`).bind(artifactId),
+        // A short name is the old owner's address for the page (T-0246): it goes with the move, so it never comes back with other content or on another owner's domain.
+        env.DB.prepare(`DELETE FROM page_names WHERE artifact_id = ?1 AND EXISTS (SELECT 1 FROM artifacts a WHERE a.id = ?1 AND a.owner <> page_names.owner)`).bind(artifactId),
         // Links made under the old owner's authority end. A person who accepted one earlier keeps their grant.
         env.DB.prepare(
           `UPDATE invites SET revoked_at = ?5 WHERE kind = 'page' AND target_id = ?1 AND used_at IS NULL AND revoked_at IS NULL
@@ -737,6 +743,37 @@ export function artifactStore(env: Env): ArtifactStore {
         ? env.DB.prepare("DELETE FROM page_pins WHERE owner = ? AND artifact_id = ?").bind(owner, artifactId)
         : env.DB.prepare("INSERT INTO page_pins (owner, artifact_id, pinned_at) VALUES (?1, ?2, ?3) ON CONFLICT (owner, artifact_id) DO NOTHING").bind(owner, artifactId, at)
       ).run();
+    },
+
+    async setPageName({ artifactId, owner, name, at }) {
+      // ?1 page, ?2 owner. The page's owner and the domain are read in the statement that writes, so a page moved in between gets no name.
+      const hasDomain = `EXISTS (SELECT 1 FROM domains d WHERE d.owner = ?2 AND d.state <> 'removing')`;
+      const mine = `EXISTS (SELECT 1 FROM artifacts a WHERE a.id = ?1 AND a.owner = ?2)`;
+      let changes: number;
+      try {
+        const done = await (name === null
+          ? env.DB.prepare(`DELETE FROM page_names WHERE artifact_id = ?1 AND ${mine} AND ${hasDomain}`).bind(artifactId, owner)
+          : env.DB.prepare(
+              `INSERT INTO page_names (artifact_id, owner, name, set_at) SELECT ?1, ?2, ?3, ?4 WHERE ${mine} AND ${hasDomain}
+               ON CONFLICT (artifact_id) DO UPDATE SET owner = excluded.owner, name = excluded.name, set_at = excluded.set_at`,
+            ).bind(artifactId, owner, name, at)
+        ).run();
+        changes = done.meta.changes;
+      } catch (error) {
+        if (/UNIQUE constraint/i.test(String(error instanceof Error ? error.message : error))) return "taken";
+        throw error;
+      }
+      if (changes > 0) return "set";
+      const why = await env.DB.prepare(`SELECT ${mine} AS mine, ${hasDomain} AS domain`).bind(artifactId, owner).first<{ mine: number; domain: number }>();
+      if (!why || why.mine === 0) return "none";
+      // Removing a name the page does not have changes nothing and is done.
+      return why.domain === 0 ? "no_domain" : "set";
+    },
+
+    async findByName(owner, name) {
+      return env.DB.prepare("SELECT a.id FROM page_names n JOIN artifacts a ON a.id = n.artifact_id AND a.owner = n.owner WHERE n.owner = ?1 AND n.name = ?2")
+        .bind(owner, name)
+        .first<string>("id");
     },
 
     async ownedPages(owner, house, ids) {
