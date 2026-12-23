@@ -1,7 +1,7 @@
 ---
 id: T-0247
 title: "Custom domains: the two DNS records and the founder's $0 test steps"
-status: ready
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
