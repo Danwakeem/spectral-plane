@@ -264,9 +264,10 @@ Both Workers log only through `packages/core/src/log.ts`. A line holds nothing b
 - The guard makes every `console` method inert and keeps the originals private. Its only writer checks each record against the closed sets, so direct, computed or aliased calls, other modules and dependencies are all silently dropped.
 - It **must be the first import of each Worker entry**: ES modules evaluate imports depth-first, in source order, before the importing module's body, so everything else loads after `console` is already inert.
 - Built-in modules load earlier still, and `node:console` copies the native functions as it loads. Each `wrangler.jsonc` therefore replaces `node:console` and `console` with `@spectral/core/inert-console` through `alias`.
+- Node compatibility is on through the compatibility date, so more built-ins can print (`process.stdout`, `util.debuglog`, `fs` writes to 1 and 2, warnings). In `workerd` they go through the `console` methods the guard made inert; `test/log-guard-builtins.test.mjs` holds that path by path (T-0255).
 - `scripts/deploy-guard` checks the first import, `main` and the alias. Its refusal of the word `console` (and `\u`/`\x` escapes) elsewhere in sources is only a cheap lint, which can be got round; do not rely on it.
 
-**Not covered:** lines the platform writes itself (uncaught exceptions, and request logs or live tail, which show URLs); code that patches `JSON.stringify` or a prototype's `toJSON`, which `workerd` uses to ship every line; and code that deliberately encodes data in valid records.
+**Not covered:** lines the platform writes itself (uncaught exceptions, and request logs or live tail, which show URLs); what is published on a `node:diagnostics_channel`, which goes to a Tail Worker without passing `console` (neither Worker has a tail consumer); code that patches `JSON.stringify` or a prototype's `toJSON`, which `workerd` uses to ship every line; and code that deliberately encodes data in valid records.
 
 The cost: a log line does not say what went wrong. Reproduce locally to find out.
 

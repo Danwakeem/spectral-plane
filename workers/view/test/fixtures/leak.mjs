@@ -3,6 +3,7 @@
 import { error, log } from "node:console";
 import * as bare from "console";
 import { createRequire } from "node:module";
+import { printing } from "./builtin-paths.mjs";
 
 // Kept while loading, as a dependency might.
 const early = console["lo" + "g"].bind(console);
@@ -31,6 +32,8 @@ export async function leak(secret) {
     () => process.getBuiltinModule(computed).log(line),
     () => process.stdout.write(line + "\n"),
     () => process.stderr.write(line + "\n"),
+    // What Node compatibility adds (T-0255).
+    ...Object.values(printing).map((path) => () => path(line)),
   ];
   let tried = 0;
   for (const way of ways) {
