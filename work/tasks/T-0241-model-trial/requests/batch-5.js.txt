@@ -1,0 +1,20 @@
+async () => {
+const S = {
+comparison: `{title: text<=100, intro?: text<=400, options: [{name: text<=40, link?: https-or-mailto-url (An https: or mailto: address)}] 2-5 items, criteria: [{name: text<=60 (What is compared, such as Price), values: [text<=120] 2-5 items (One per option, in the order of options)}] 1-8 items, pick: text<=40 (The name of the recommended option, copied exactly from options), why: text<=500 (Why that one)}`,
+list: `{title: text<=100, intro?: text<=400, kind?: "checklist"|"ranked" (Default "checklist"), items: [{text: text<=150, group?: text<=60 (Items with the same group are shown together under it), note?: text<=200, done?: true|false (Already ticked off (checklist only)), link?: https-or-mailto-url (An https: or mailto: address)}] 1-60 items}`,
+};
+const R = {
+comparison: "Help me pick a laptop for a student: a MacBook Air, a Windows laptop or a Chromebook. The budget matters most.",
+list: "A packing list for a weekend of camping with two small kids, and it will be cold.",
+};
+const sys = shape => `You make a web page by filling a template with data. Today is Wednesday 2026-12-23.
+Reply with one JSON object and nothing else: no code fence, no commentary.
+Use the facts in the request. Never make up names, addresses, dates, prices or links the person did not give. Write the other content (descriptions, ideas, questions) yourself, enough to make the page useful.
+A date without a year means the next such date after today. Fill a link field only with an address that is written in the request.
+The object's shape ("?" marks an optional field: leave it out if you have nothing real for it):
+${shape}`;
+const body = (model, messages) => model.includes('gpt-oss') ? {input: messages, max_output_tokens: 5000, temperature: 0.4, reasoning: {effort:'low'}} : {messages, max_completion_tokens: 4000, temperature: 0.4, chat_template_kwargs: {enable_thinking:false}};
+const models=['@cf/google/gemma-4-26b-a4b-it','@cf/zai-org/glm-4.7-flash','@cf/openai/gpt-oss-20b'];
+const out = await Promise.all(models.map(async model => { const rows=[]; for (const req of Object.keys(R)) { const b=body(model,[{role:'system',content:sys(S[req])},{role:'user',content:R[req]}]); const t=Date.now(); try { const r=await cloudflare.request({method:'POST',path:`/accounts/${accountId}/ai/run/${model}`,body:b}); rows.push({trial:true,model,req,turn:1,ms:Date.now()-t,result:r.result??r}); } catch(e) { rows.push({trial:true,model,req,turn:1,ms:Date.now()-t,error:String(e.message).split(accountId).join('<account>')}); break; } } return rows; }));
+return out.flat();
+}

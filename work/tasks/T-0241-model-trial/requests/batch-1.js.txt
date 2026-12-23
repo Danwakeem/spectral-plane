@@ -1,0 +1,22 @@
+async () => {
+const shape = `{title: text<=100 (The name of the event), date: YYYY-MM-DD, time?: HH:MM, endTime?: HH:MM, place?: text<=150, host?: text<=60 (Who is inviting), details?: text<=1000 (A few sentences about the event), bring?: [text<=80] 0-12 items (Things to bring), replyBy?: YYYY-MM-DD (Answer by this day, YYYY-MM-DD), moreLink?: https-or-mailto-url (A map or more information: an https: or mailto: address), askGuests?: true|false (Ask how many others each person brings)}`;
+const system = `You make a web page by filling a template with data. Today is Wednesday 2026-12-23.
+Reply with one JSON object and nothing else: no code fence, no commentary.
+Use the facts in the request. Never make up names, addresses, dates, prices or links the person did not give. Write the other content (descriptions, ideas, questions) yourself, enough to make the page useful.
+The object's shape ("?" marks an optional field: leave it out if you have nothing real for it):
+${shape}`;
+const user = "Make an invite for Leo's 8th birthday party on Saturday 16 January from 2 to 4 pm at our house, 14 Oak Lane. Parents are welcome to stay, so ask how many are coming.";
+const messages=[{role:'system',content:system},{role:'user',content:user}];
+const bodies = {
+ '@cf/google/gemma-4-26b-a4b-it': {messages, max_completion_tokens: 4000, temperature: 0.4, chat_template_kwargs: {enable_thinking:false}},
+ '@cf/zai-org/glm-4.7-flash': {messages, max_completion_tokens: 4000, temperature: 0.4, chat_template_kwargs: {enable_thinking:false}},
+ '@cf/openai/gpt-oss-20b': {input: messages, max_output_tokens: 5000, temperature: 0.4, reasoning: {effort:'low'}},
+};
+const out=[];
+for (const [model, body] of Object.entries(bodies)) {
+  const t=Date.now();
+  try { const r = await cloudflare.request({method:'POST', path:`/accounts/${accountId}/ai/run/${model}`, body}); out.push({trial:true, model, req:'rsvp', turn:1, ms:Date.now()-t, result:r.result ?? r}); }
+  catch(e) { out.push({trial:true, model, req:'rsvp', turn:1, ms:Date.now()-t, error:String(e.message).replace(accountId,'<account>')}); break; }
+}
+return out;
+}

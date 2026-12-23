@@ -1,0 +1,48 @@
+async () => {
+const shapes = {
+trip: `{title: text<=100, where?: text<=100 (Destination), summary?: text<=500, who?: [text<=60] 0-20 items (Names of the people going), days: [{title: text<=80 (What the day is about), date?: YYYY-MM-DD, events?: [{what: text<=120, time?: HH:MM, place?: text<=100, note?: text<=200, link?: https-or-mailto-url (An https: or mailto: address)}] 0-10 items}] 1-21 items, packing?: [text<=80] 0-30 items, todo?: [text<=120] 0-30 items (Things to sort out before going)}`,
+quiz: `{title: text<=100, intro?: text<=300, questions: [{question: text<=200, choices: [text<=100] 2-5 items, answer: text<=100 (The right choice, copied exactly from choices), why?: text<=200 (One line shown after answering)}] 1-20 items, results?: [{atLeast: int 0-100 (Lowest percent right that gets this message), message: text<=150}] 0-4 items}`,
+comparison: `{title: text<=100, intro?: text<=400, options: [{name: text<=40, link?: https-or-mailto-url (An https: or mailto: address)}] 2-5 items, criteria: [{name: text<=60 (What is compared, such as Price), values: [text<=120] 2-5 items (One per option, in the order of options)}] 1-8 items, pick: text<=40 (The name of the recommended option, copied exactly from options), why: text<=500 (Why that one)}`,
+};
+const R = {
+trip: "Plan a 3 day trip to Kyoto for me (Sam) and Priya, 9 to 11 April. We love temples and food and hate early mornings.",
+quiz: "Make a silly five question quiz about penguins for our office party.",
+comparison: "Help me pick a laptop for a student: a MacBook Air, a Windows laptop or a Chromebook. The budget matters most.",
+};
+const sys = shape => `You make a web page by filling a template with data. Today is Wednesday 2026-12-23.
+Reply with one JSON object and nothing else: no code fence, no commentary.
+Use the facts in the request. Never make up names, addresses, dates, prices or links the person did not give. Write the other content (descriptions, ideas, questions) yourself, enough to make the page useful.
+A date without a year means the next such date after today. Fill a link field only with an address that is written in the request.
+The object's shape ("?" marks an optional field: leave it out if you have nothing real for it):
+${shape}`;
+const fix = errors => `The page could not be made:\n${errors.map(e=>'- '+e).join('\n')}\nReply with the whole corrected JSON object only.`;
+const ev=(what,time,place,note)=>({what,time,place,note});
+const trip = {title:"Kyoto Temple & Food Adventure",where:"Kyoto, Japan",summary:"A relaxed 3‑day itinerary for Sam and Priya, focusing on temples, local cuisine, and avoiding early mornings. Enjoy leisurely visits, delicious street food, and cultural experiences at convenient times.",who:["Sam","Priya"],days:[
+{title:"Day 1 – Arrival & Kiyomizu‑dera",date:"2026-04-09",events:[ev("Check‑in at hotel","14:00","Hotel in central Kyoto","Relax after travel"),ev("Late‑afternoon visit to Kiyomizu‑dera","17:00","Kiyomizu‑dera Temple","Enjoy sunset views over Kyoto"),ev("Dinner at Nishiki Market","19:30","Nishiki Market","Try grilled yakitori, takoyaki, and matcha sweets")]},
+{title:"Day 2 – Arashiyama & Traditional Cuisine",date:"2026-04-10",events:[ev("Morning stroll in Arashiyama Bamboo Grove","10:00","Arashiyama Bamboo Grove","Avoid peak crowds"),ev("Visit Tenryu‑ji Temple","11:30","Tenryu‑ji Temple","Admire the Zen garden"),ev("Lunch at a local tofu restaurant","13:00","Yudofu Sagano","Fresh tofu dishes"),ev("Afternoon tea at a tea house","15:30","Camellia Garden","Experience matcha ceremony"),ev("Dinner at Gion district","19:00","Gion","Sample kaiseki cuisine")]},
+{title:"Day 3 – Fushimi Inari & Departure",date:"2026-04-11",events:[ev("Visit Fushimi Inari Shrine","10:30","Fushimi Inari Shrine","Walk through torii gates at a relaxed pace"),ev("Lunch at a local ramen shop","12:30","Ippudo Kyoto","Try tonkotsu ramen"),ev("Last‑minute shopping in Higashiyama","14:00","Higashiyama Shopping Street","Pick up souvenirs"),ev("Departure","17:00","Kyoto Station","Head to airport or next destination")]}],
+packing:["Comfortable walking shoes","Light jacket","Umbrella","Camera","Travel guide","Reusable water bottle"],todo:["Book hotel reservations","Purchase JR Pass or regional transport tickets","Reserve dinner at Gion kaiseki restaurant","Download Kyoto map app"]};
+// the model's answer left out the "]" that closes "days"
+const tripRaw = JSON.stringify(trip).replace('}]}],"packing"','}]},"packing"');
+const q=(question,choices,answer,why)=>({question,choices,answer,"why?":why});
+const quizRaw = JSON.stringify({title:"The Great Office Penguin Paradox Quiz",intro:"Think you know your flightless friends? Put down that lukewarm office coffee and test your knowledge of the tuxedoed wonders of the Antarctic! Perfect for a quick break during the holiday festivities.",questions:[
+q("If a penguin is wearing a tuxedo, what is it most likely doing?",["Attending a formal gala","Just being a penguin","Hiding a snack in its feathers","Trying to blend in with the HR department"],"Just being a penguin","It's their natural fashion sense, no invitation required!"),
+q("How do penguins stay warm in the freezing Antarctic?",["Wearing tiny heated vests","Huddling together for warmth","Drinking hot cocoa","Doing jumping jacks"],"Huddling together for warmth","Social distancing is strictly forbidden during a blizzard."),
+q("True or False: Penguins can fly through the air like eagles.",["True, they are secret aviators","False, they 'fly' through the water"],"False, they 'fly' through the water","They traded wings for fins to become underwater torpedoes."),
+q("What is a group of penguins called?",["A meeting","A waddle","A committee","A slide"],"A waddle","It perfectly describes their unique walking style."),
+q("Which of these is a penguin's favorite snack?",["Frozen peas","Fish","Office donuts","Ice cubes"],"Fish","A seafood diet is the only way to go for a penguin!")],
+results:[{atLeast:0,message:"You're a penguin enthusiast in training! Keep studying those icebergs."},{atLeast:80,message:"You are a Penguin Professor! You're ready to lead the colony."}]}, null, 2);
+const compRaw = JSON.stringify({title:"Choosing a Student Laptop: MacBook Air vs Windows vs Chromebook",intro:"When selecting a laptop for a student, budget often takes precedence, but other factors like battery life, software compatibility, and portability also matter. Below is a quick comparison to help you decide which device best fits a student’s needs while staying cost‑effective.",options:[{name:"MacBook Air",link:"https://www.apple.com/macbook-air/"},{name:"Windows Laptop",link:"https://www.microsoft.com/en-us/store/b/windows-laptops"},{name:"Chromebook",link:"https://store.google.com/us/category/chromebook"}],criteria:[{name:"Price",values:["$999","$800","$350"]},{name:"Battery Life",values:["15‑18 hrs","12‑14 hrs","10‑12 hrs"]},{name:"Software Compatibility",values:["macOS apps, Office 365, Adobe Creative Cloud","Windows 10/11 apps, Office 365, Adobe Creative Cloud","Chrome OS apps, Android apps, Office 365 (web)"]},{name:"Portability",values:["13.3\" 1.29kg","15\" 2.2kg","13\" 1.1kg"]}],pick:"Chromebook",why:"For students on a tight budget, a Chromebook offers the lowest upfront cost while still providing sufficient performance for web‑based coursework, cloud storage, and basic productivity apps. Its lightweight design and decent battery life make it highly portable, and the integration with Google Workspace and Office 365 (web) ensures compatibility with most school assignments. While it lacks full native desktop software, many students can rely on browser‑based tools and Android apps, making the Chromebook an ideal, budget‑friendly choice."});
+const jobs = [
+ ['@cf/google/gemma-4-26b-a4b-it','quiz',quizRaw, [0,1,2,3,4].map(i=>`questions[${i}]: has no field "why?"; its fields are question, choices, answer, why`)],
+ ['@cf/openai/gpt-oss-20b','trip',tripRaw, ["the reply was not valid JSON: Expected ',' or ']' after array element in JSON at position 1961 (line 1 column 1962)"]],
+ ['@cf/openai/gpt-oss-20b','comparison',compRaw, ["why: is 542 characters; shorten it to at most 500"]],
+];
+const rows=[];
+for (const [model,req,raw,errors] of jobs) {
+  const messages=[{role:'system',content:sys(shapes[req])},{role:'user',content:R[req]},{role:'assistant',content:raw},{role:'user',content:fix(errors)}];
+  const b = model.includes('gpt-oss') ? {input: messages, max_output_tokens: 5000, temperature: 0.4, reasoning: {effort:'low'}} : {messages, max_completion_tokens: 4000, temperature: 0.4, chat_template_kwargs: {enable_thinking:false}};
+  const t=Date.now(); try { const r=await cloudflare.request({method:'POST',path:`/accounts/${accountId}/ai/run/${model}`,body:b}); rows.push({trial:true,model,req,turn:2,ms:Date.now()-t,result:r.result??r}); } catch(e) { rows.push({trial:true,model,req,turn:2,ms:Date.now()-t,error:String(e.message).split(accountId).join('<account>')}); }
+}
+return rows;
+}

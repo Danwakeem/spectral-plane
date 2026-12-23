@@ -1,0 +1,20 @@
+async () => {
+const S = {
+plan: `{title: text<=100, goal?: text<=400 (What the whole plan is for), stages: [{title: text<=80, items: [{title: text<=120, status: "done"|"here"|"next"|"later" (Exactly one item in the whole plan is "here"), note?: text<=300, link?: https-or-mailto-url (For example the pull request: an https: address)}] 1-10 items}] 1-8 items}`,
+summary: `{title: text<=100, headline: text<=200 (The one sentence that matters most), date?: YYYY-MM-DD, numbers?: [{label: text<=40, value: text<=16 (Short, such as "42%" or "$1,200"), note?: text<=60}] 0-6 items, sections: [{heading: text<=80, text?: text<=1000, points?: [text<=200] 0-10 items}] 1-8 items, links?: [{label: text<=80, url: https-or-mailto-url (An https: or mailto: address)}] 0-8 items}`,
+};
+const R = {
+plan: "Show where my pull request fits. We're adding passkey sign-in: the database table and the server endpoints are done, this PR (number 212) is the sign-in button and screen, next is managing passkeys in account settings, and later we remove passwords.",
+summary: "Write up this week for the team: we shipped dark mode, fixed 14 bugs, sign-ups went from 120 to 156, and the payment provider move slipped to January.",
+};
+const sys = shape => `You make a web page by filling a template with data. Today is Wednesday 2026-12-23.
+Reply with one JSON object and nothing else: no code fence, no commentary.
+Use the facts in the request. Never make up names, addresses, dates, prices or links the person did not give. Write the other content (descriptions, ideas, questions) yourself, enough to make the page useful.
+A date without a year means the next such date after today. Fill a link field only with an address that is written in the request.
+The object's shape ("?" marks an optional field: leave it out if you have nothing real for it):
+${shape}`;
+const body = (model, messages) => model.includes('gpt-oss') ? {input: messages, max_output_tokens: 5000, temperature: 0.4, reasoning: {effort:'low'}} : {messages, max_completion_tokens: 4000, temperature: 0.4, chat_template_kwargs: {enable_thinking:false}};
+const models=['@cf/google/gemma-4-26b-a4b-it','@cf/zai-org/glm-4.7-flash','@cf/openai/gpt-oss-20b'];
+const out = await Promise.all(models.map(async model => { const rows=[]; for (const req of Object.keys(R)) { const b=body(model,[{role:'system',content:sys(S[req])},{role:'user',content:R[req]}]); const t=Date.now(); try { const r=await cloudflare.request({method:'POST',path:`/accounts/${accountId}/ai/run/${model}`,body:b}); rows.push({trial:true,model,req,turn:1,ms:Date.now()-t,result:r.result??r}); } catch(e) { rows.push({trial:true,model,req,turn:1,ms:Date.now()-t,error:String(e.message).split(accountId).join('<account>')}); break; } } return rows; }));
+return out.flat();
+}

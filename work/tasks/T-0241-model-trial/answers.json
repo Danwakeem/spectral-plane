@@ -1,0 +1,1912 @@
+[
+ {
+  "call": 1,
+  "model": "@cf/google/gemma-4-26b-a4b-it",
+  "request": "rsvp",
+  "turn": 1,
+  "ms": 4561,
+  "result": {
+   "object": "chat.completion",
+   "created": 1798048889,
+   "model": "@cf/google/gemma-4-26b-a4b-it-external",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "{\n  \"title\": \"Leo's 8th Birthday Party!\",\n  \"date\": \"2027-01-16\",\n  \"time\": \"14:00\",\n  \"endTime\": \"16:00\",\n  \"place\": \"14 Oak Lane\",\n  \"host\": \"Leo's Family\",\n  \"details\": \"Come help us celebrate Leo turning 8! We will have games, snacks, and plenty of birthday fun. Parents are more than welcome to stay and hang out with us during the festivities.\",\n  \"askGuests\": true\n}"
+     },
+     "finish_reason": "stop",
+     "logprobs": null
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 337,
+    "completion_tokens": 133,
+    "total_tokens": 470,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "neurons": 6.690909385681152
+   }
+  }
+ },
+ {
+  "call": 2,
+  "model": "@cf/zai-org/glm-4.7-flash",
+  "request": "rsvp",
+  "turn": 1,
+  "ms": 2135,
+  "result": {
+   "object": "chat.completion",
+   "created": 1798048894,
+   "model": "@cf/zai-org/glm-4.7-flash",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "{\n  \"title\": \"Leo's 8th Birthday Party\",\n  \"date\": \"2026-01-16\",\n  \"time\": \"14:00\",\n  \"endTime\": \"16:00\",\n  \"place\": \"14 Oak Lane\",\n  \"host\": \"Leo's Parents\",\n  \"details\": \"Join us for a fun afternoon celebrating Leo's 8th birthday! There will be games, snacks, and cake. Parents are welcome to stay and join in the festivities.\",\n  \"bring\": [\n    \"A swimsuit (if we have a water fight)\",\n    \"A change of clothes (just in case)\",\n    \"A smile\"\n  ],\n  \"replyBy\": \"2026-01-10\",\n  \"moreLink\": \"https://maps.google.com\",\n  \"askGuests\": true\n}",
+      "refusal": null,
+      "annotations": null,
+      "audio": null,
+      "function_call": null,
+      "reasoning": null,
+      "reasoning_content": null
+     },
+     "logprobs": null,
+     "finish_reason": "stop",
+     "stop_reason": 154827,
+     "token_ids": null,
+     "routed_experts": null
+    }
+   ],
+   "service_tier": null,
+   "usage": {
+    "prompt_tokens": 292,
+    "completion_tokens": 173,
+    "total_tokens": 465,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "neurons": 7.903200149536133
+   },
+   "prompt_logprobs": null,
+   "prompt_token_ids": null,
+   "prompt_text": null,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "metrics": null
+  }
+ },
+ {
+  "call": 3,
+  "model": "@cf/openai/gpt-oss-20b",
+  "request": "rsvp",
+  "turn": 1,
+  "ms": 1234,
+  "result": {
+   "created_at": 1798048896,
+   "incomplete_details": null,
+   "instructions": null,
+   "metadata": null,
+   "model": "@cf/openai/gpt-oss-20b",
+   "object": "response",
+   "output": [
+    {
+     "summary": [],
+     "type": "reasoning",
+     "content": [
+      {
+       "text": "Need JSON.",
+       "type": "reasoning_text"
+      }
+     ],
+     "encrypted_content": null,
+     "status": null
+    },
+    {
+     "content": [
+      {
+       "annotations": [],
+       "text": "{\"title\":\"Leo’s 8th Birthday Party\",\"date\":\"2026-01-16\",\"time\":\"14:00\",\"endTime\":\"16:00\",\"place\":\"14 Oak Lane\",\"host\":\"Leo’s Family\",\"details\":\"Join us for a fun-filled afternoon celebrating Leo’s 8th birthday! There will be games, cake, and plenty of snacks. Parents are welcome to stay and enjoy the festivities with their children.\",\"bring\":[],\"replyBy\":\"2026-01-10\",\"moreLink\":\"mailto:contact@example.com\",\"askGuests\":true}",
+       "type": "output_text",
+       "logprobs": null
+      }
+     ],
+     "role": "assistant",
+     "status": "completed",
+     "type": "message",
+     "phase": null
+    }
+   ],
+   "parallel_tool_calls": true,
+   "temperature": 0.4,
+   "tool_choice": "none",
+   "tools": [],
+   "top_p": 1,
+   "background": false,
+   "max_output_tokens": 5000,
+   "max_tool_calls": null,
+   "previous_response_id": null,
+   "prompt": null,
+   "reasoning": {
+    "context": null,
+    "effort": "low",
+    "generate_summary": null,
+    "mode": null,
+    "summary": null
+   },
+   "service_tier": "auto",
+   "status": "completed",
+   "text": null,
+   "top_logprobs": null,
+   "truncation": "disabled",
+   "usage": {
+    "input_tokens": 352,
+    "output_tokens": 127,
+    "total_tokens": 479,
+    "neurons": 9.572717666625977
+   },
+   "user": null,
+   "presence_penalty": 0,
+   "frequency_penalty": 0,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "input_messages": null,
+   "output_messages": null
+  }
+ },
+ {
+  "call": 4,
+  "model": "@cf/google/gemma-4-26b-a4b-it",
+  "request": "trip",
+  "turn": 1,
+  "ms": 17380,
+  "result": {
+   "object": "chat.completion",
+   "created": 1798048916,
+   "model": "@cf/google/gemma-4-26b-a4b-it-external",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "{\n  \"title\": \"Kyoto Temple & Food Retreat\",\n  \"where\": \"Kyoto, Japan\",\n  \"summary\": \"A relaxed 3-day exploration of Kyoto's most stunning temples and culinary delights, designed specifically for late sleepers who want to savor every bite and view without the rush of early morning crowds.\",\n  \"who\": [\n    \"Sam\",\n    \"Priya\"\n  ],\n  \"days\": [\n    {\n      \"title\": \"Zen Gardens and Evening Flavors\",\n      \"date\": \"2027-04-09\",\n      \"events\": [\n        {\n          \"what\": \"Late Brunch in Gion\",\n          \"time\": \"11:00\",\n          \"note\": \"Start the trip with a slow meal in the historic Gion district.\"\n        },\n        {\n          \"what\": \"Kiyomizu-dera Temple Visit\",\n          \"time\": \"14:30\",\n          \"note\": \"Enjoy the iconic wooden stage and views of the city as the afternoon light hits.\"\n        },\n        {\n          \"what\": \"Pontocho Alley Food Tour\",\n          \"time\": \"19:00\",\n          \"note\": \"Wander through the narrow alleys for an incredible dinner experience.\"\n        }\n      ]\n    },\n    {\n      \"title\": \"Golden Pavilions and Market Delights\",\n      \"date\": \"2027-04-10\",\n      \"events\": [\n        {\n          \"what\": \"Nishiki Market Food Crawl\",\n          \"time\": \"12:00\",\n          \"note\": \"Sample local delicacies like pickled vegetables, fresh seafood, and matcha sweets.\"\n        },\n        {\n          \"what\": \"Kinkaku-ji (Golden Pavilion)\",\n          \"time\": \"15:00\",\n          \"note\": \"Witness the stunning gold-leaf temple reflected in the surrounding pond.\"\n        },\n        {\n          \"what\": \"Kaiseki Dinner\",\n          \"time\": \"20:00\",\n          \"note\": \"A multi-course traditional Japanese dinner to celebrate the trip.\"\n        }\n      ]\n    },\n    {\n      \"title\": \"Arashiyama Bamboo and Riverside Relaxation\",\n      \"date\": \"2027-04-11\",\n      \"events\": [\n        {\n          \"what\": \"Arashiyama Bamboo Grove\",\n          \"time\": \"13:00\",\n          \"note\": \"A peaceful stroll through the towering bamboo stalks.\"\n        },\n        {\n          \"what\": \"Tenryu-ji Temple\",\n          \"time\": \"15:00\",\n          \"note\": \"Explore the beautiful Zen garden and landscape design.\"\n        },\n        {\n          \"what\": \"Farewell Riverside Dinner\",\n          \"time\": \"19:30\",\n          \"note\": \"A relaxing final meal overlooking the Katsura River.\"\n        }\n      ]\n    }\n  ],\n  \"packing\": [\n    \"Comfortable walking shoes\",\n    \"Modest clothing for temple visits\",\n    \"Portable power bank\",\n    \"Small umbrella or light raincoat\",\n    \"Hand sanitizer for street food\"\n  ],\n  \"todo\": [\n    \"Book accommodation near Gion or Kyoto Station\",\n    \"Make dinner reservations for Kaiseki\",\n    \"Check temple opening hours for late afternoon access\",\n    \"Arrange transport from the airport\"\n  ]\n}"
+     },
+     "finish_reason": "stop",
+     "logprobs": null
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 374,
+    "completion_tokens": 785,
+    "total_tokens": 1159,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "neurons": 24.80908966064453
+   }
+  }
+ },
+ {
+  "call": 5,
+  "model": "@cf/google/gemma-4-26b-a4b-it",
+  "request": "calendar",
+  "turn": 1,
+  "ms": 9827,
+  "result": {
+   "object": "chat.completion",
+   "created": 1798048933,
+   "model": "@cf/google/gemma-4-26b-a4b-it-external",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "{\n  \"title\": \"Running Club January Schedule\",\n  \"intro\": \"Get ready to hit the pavement this January! Join us for our weekly training sessions every Tuesday to build your endurance, and mark your calendars for our big 10k race at the end of the month.\",\n  \"view\": \"month\",\n  \"events\": [\n    {\n      \"date\": \"2027-01-05\",\n      \"title\": \"Weekly Training Session\",\n      \"time\": \"18:30\",\n      \"place\": \"Riverside Park\",\n      \"note\": \"Tuesday interval training to kick off the month.\"\n    },\n    {\n      \"date\": \"2027-01-12\",\n      \"title\": \"Weekly Training Session\",\n      \"time\": \"18:30\",\n      \"place\": \"Riverside Park\",\n      \"note\": \"Focusing on steady-state endurance runs.\"\n    },\n    {\n      \"date\": \"2027-01-19\",\n      \"title\": \"Weekly Training Session\",\n      \"time\": \"18:30\",\n      \"place\": \"Riverside Park\",\n      \"note\": \"Tempo run session to prepare for the race.\"\n    },\n    {\n      \"date\": \"2027-01-26\",\n      \"title\": \"Weekly Training Session\",\n      \"time\": \"18:30\",\n      \"place\": \"Riverside Park\",\n      \"note\": \"Final light recovery run before the big race.\"\n    },\n    {\n      \"date\": \"2027-01-31\",\n      \"title\": \"10k Race\",\n      \"note\": \"The main event! Good luck to all club members participating.\"\n    }\n  ]\n}"
+     },
+     "finish_reason": "stop",
+     "logprobs": null
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 344,
+    "completion_tokens": 412,
+    "total_tokens": 756,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "neurons": 14.363636016845703
+   }
+  }
+ },
+ {
+  "call": 6,
+  "model": "@cf/zai-org/glm-4.7-flash",
+  "request": "trip",
+  "turn": 1,
+  "ms": 8725,
+  "result": {
+   "object": "chat.completion",
+   "created": 1798048916,
+   "model": "@cf/zai-org/glm-4.7-flash",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "{\n  \"title\": \"Kyoto Temple & Food Trip\",\n  \"where\": \"Kyoto\",\n  \"summary\": \"A relaxed 3-day trip exploring Kyoto's famous temples and culinary scene. This itinerary avoids early mornings, focusing on late starts and leisurely afternoons.\",\n  \"who\": [\n    \"Sam\",\n    \"Priya\"\n  ],\n  \"days\": [\n    {\n      \"title\": \"Day 1: Fushimi Inari & Gion\",\n      \"date\": \"2027-04-09\",\n      \"events\": [\n        {\n          \"what\": \"Fushimi Inari Taisha\",\n          \"time\": \"10:00\",\n          \"place\": \"Fushimi Inari Taisha\",\n          \"note\": \"Start late to avoid crowds and heat. Walk through the torii gates at a leisurely pace.\"\n        },\n        {\n          \"what\": \"Lunch at Nishiki Market\",\n          \"time\": \"13:00\",\n          \"place\": \"Nishiki Market\",\n          \"note\": \"Try the fresh seafood and local street food.\"\n        },\n        {\n          \"what\": \"Evening stroll in Gion\",\n          \"time\": \"16:30\",\n          \"place\": \"Hanamikoji Street\",\n          \"note\": \"Look for geishas and traditional wooden machiya houses.\"\n        }\n      ]\n    },\n    {\n      \"title\": \"Day 2: Arashiyama Bamboo Grove\",\n      \"date\": \"2027-04-10\",\n      \"events\": [\n        {\n          \"what\": \"Arashiyama Bamboo Grove\",\n          \"time\": \"10:30\",\n          \"place\": \"Arashiyama\",\n          \"note\": \"Visit the grove mid-morning. It is less crowded than early morning.\"\n        },\n        {\n          \"what\": \"Tenryu-ji Temple\",\n          \"time\": \"12:30\",\n          \"place\": \"Arashiyama\",\n          \"note\": \"Enjoy the zen garden and temple grounds.\"\n        },\n        {\n          \"what\": \"Kaiseki Dinner\",\n          \"time\": \"19:00\",\n          \"place\": \"Arashiyama\",\n          \"note\": \"Book a traditional multi-course meal.\"\n        }\n      ]\n    },\n    {\n      \"title\": \"Day 3: Kiyomizu-dera & Departure\",\n      \"date\": \"2027-04-11\",\n      \"events\": [\n        {\n          \"what\": \"Kiyomizu-dera Temple\",\n          \"time\": \"10:00\",\n          \"place\": \"Eastern Kyoto\",\n          \"note\": \"Famous for its wooden stage and views of the city.\"\n        },\n        {\n          \"what\": \"Pontocho Alley\",\n          \"time\": \"13:00\",\n          \"place\": \"Pontocho Alley\",\n          \"note\": \"Explore the narrow alleyway and find a restaurant for lunch.\"\n        },\n        {\n          \"what\": \"Departure\",\n          \"time\": \"15:00\",\n          \"place\": \"Kyoto Station\",\n          \"note\": \"Head to the station for your return journey.\"\n        }\n      ]\n    }\n  ],\n  \"packing\": [\n    \"Walking shoes\",\n    \"Light jacket for evenings\",\n    \"Camera\",\n    \"Cash (many places prefer cash)\",\n    \"Water bottle\",\n    \"Portable charger\"\n  ],\n  \"todo\": [\n    \"Book a hotel near Kyoto Station or Gion\",\n    \"Reserve a Kaiseki dinner for Day 2\",\n    \"Check train schedules for the return trip\",\n    \"Confirm flight or train tickets\"\n  ]\n}",
+      "refusal": null,
+      "annotations": null,
+      "audio": null,
+      "function_call": null,
+      "reasoning": null,
+      "reasoning_content": null
+     },
+     "logprobs": null,
+     "finish_reason": "stop",
+     "stop_reason": 154827,
+     "token_ids": null,
+     "routed_experts": null
+    }
+   ],
+   "service_tier": null,
+   "usage": {
+    "prompt_tokens": 326,
+    "completion_tokens": 759,
+    "total_tokens": 1085,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "neurons": 29.42060089111328
+   },
+   "prompt_logprobs": null,
+   "prompt_token_ids": null,
+   "prompt_text": null,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "metrics": null
+  }
+ },
+ {
+  "call": 7,
+  "model": "@cf/zai-org/glm-4.7-flash",
+  "request": "calendar",
+  "turn": 1,
+  "ms": 7351,
+  "result": {
+   "object": "chat.completion",
+   "created": 1798048924,
+   "model": "@cf/zai-org/glm-4.7-flash",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "{\n  \"title\": \"Running Club Calendar\",\n  \"intro\": \"Join us for our training sessions every Tuesday at 6:30 pm at Riverside Park. We also have a 10k race scheduled for the end of January.\",\n  \"view\": \"month\",\n  \"events\": [\n    {\n      \"date\": \"2027-01-04\",\n      \"title\": \"Training\",\n      \"time\": \"18:30\",\n      \"place\": \"Riverside Park\"\n    },\n    {\n      \"date\": \"2027-01-11\",\n      \"title\": \"Training\",\n      \"time\": \"18:30\",\n      \"place\": \"Riverside Park\"\n    },\n    {\n      \"date\": \"2027-01-18\",\n      \"title\": \"Training\",\n      \"time\": \"18:30\",\n      \"place\": \"Riverside Park\"\n    },\n    {\n      \"date\": \"2027-01-25\",\n      \"title\": \"Training\",\n      \"time\": \"18:30\",\n      \"place\": \"Riverside Park\"\n    },\n    {\n      \"date\": \"2027-01-31\",\n      \"title\": \"10k Race\",\n      \"time\": \"09:00\",\n      \"place\": \"Riverside Park\"\n    }\n  ]\n}",
+      "refusal": null,
+      "annotations": null,
+      "audio": null,
+      "function_call": null,
+      "reasoning": null,
+      "reasoning_content": null
+     },
+     "logprobs": null,
+     "finish_reason": "stop",
+     "stop_reason": 154827,
+     "token_ids": null,
+     "routed_experts": null
+    }
+   ],
+   "service_tier": null,
+   "usage": {
+    "prompt_tokens": 296,
+    "completion_tokens": 276,
+    "total_tokens": 572,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "neurons": 11.674400329589844
+   },
+   "prompt_logprobs": null,
+   "prompt_token_ids": null,
+   "prompt_text": null,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "metrics": null
+  }
+ },
+ {
+  "call": 8,
+  "model": "@cf/openai/gpt-oss-20b",
+  "request": "trip",
+  "turn": 1,
+  "ms": 2633,
+  "result": {
+   "created_at": 1798048916,
+   "incomplete_details": null,
+   "instructions": null,
+   "metadata": null,
+   "model": "@cf/openai/gpt-oss-20b",
+   "object": "response",
+   "output": [
+    {
+     "summary": [],
+     "type": "reasoning",
+     "content": [
+      {
+       "text": "Need JSON with title, where, summary, who, days array, packing, todo. Dates 9-11 April. Provide events.",
+       "type": "reasoning_text"
+      }
+     ],
+     "encrypted_content": null,
+     "status": null
+    },
+    {
+     "content": [
+      {
+       "annotations": [],
+       "text": "{\"title\":\"Kyoto Temple & Food Adventure\",\"where\":\"Kyoto, Japan\",\"summary\":\"A relaxed 3‑day itinerary for Sam and Priya, focusing on temples, local cuisine, and avoiding early mornings. Enjoy leisurely visits, delicious street food, and cultural experiences at convenient times.\",\"who\":[\"Sam\",\"Priya\"],\"days\":[{\"title\":\"Day 1 – Arrival & Kiyomizu‑dera\",\"date\":\"2026-04-09\",\"events\":[{\"what\":\"Check‑in at hotel\",\"time\":\"14:00\",\"place\":\"Hotel in central Kyoto\",\"note\":\"Relax after travel\"},{\"what\":\"Late‑afternoon visit to Kiyomizu‑dera\",\"time\":\"17:00\",\"place\":\"Kiyomizu‑dera Temple\",\"note\":\"Enjoy sunset views over Kyoto\"},{\"what\":\"Dinner at Nishiki Market\",\"time\":\"19:30\",\"place\":\"Nishiki Market\",\"note\":\"Try grilled yakitori, takoyaki, and matcha sweets\"}]},{\"title\":\"Day 2 – Arashiyama & Traditional Cuisine\",\"date\":\"2026-04-10\",\"events\":[{\"what\":\"Morning stroll in Arashiyama Bamboo Grove\",\"time\":\"10:00\",\"place\":\"Arashiyama Bamboo Grove\",\"note\":\"Avoid peak crowds\"},{\"what\":\"Visit Tenryu‑ji Temple\",\"time\":\"11:30\",\"place\":\"Tenryu‑ji Temple\",\"note\":\"Admire the Zen garden\"},{\"what\":\"Lunch at a local tofu restaurant\",\"time\":\"13:00\",\"place\":\"Yudofu Sagano\",\"note\":\"Fresh tofu dishes\"},{\"what\":\"Afternoon tea at a tea house\",\"time\":\"15:30\",\"place\":\"Camellia Garden\",\"note\":\"Experience matcha ceremony\"},{\"what\":\"Dinner at Gion district\",\"time\":\"19:00\",\"place\":\"Gion\",\"note\":\"Sample kaiseki cuisine\"}]},{\"title\":\"Day 3 – Fushimi Inari & Departure\",\"date\":\"2026-04-11\",\"events\":[{\"what\":\"Visit Fushimi Inari Shrine\",\"time\":\"10:30\",\"place\":\"Fushimi Inari Shrine\",\"note\":\"Walk through torii gates at a relaxed pace\"},{\"what\":\"Lunch at a local ramen shop\",\"time\":\"12:30\",\"place\":\"Ippudo Kyoto\",\"note\":\"Try tonkotsu ramen\"},{\"what\":\"Last‑minute shopping in Higashiyama\",\"time\":\"14:00\",\"place\":\"Higashiyama Shopping Street\",\"note\":\"Pick up souvenirs\"},{\"what\":\"Departure\",\"time\":\"17:00\",\"place\":\"Kyoto Station\",\"note\":\"Head to airport or next destination\"}]},\"packing\":[\"Comfortable walking shoes\",\"Light jacket\",\"Umbrella\",\"Camera\",\"Travel guide\",\"Reusable water bottle\"],\"todo\":[\"Book hotel reservations\",\"Purchase JR Pass or regional transport tickets\",\"Reserve dinner at Gion kaiseki restaurant\",\"Download Kyoto map app\"]}",
+       "type": "output_text",
+       "logprobs": null
+      }
+     ],
+     "role": "assistant",
+     "status": "completed",
+     "type": "message",
+     "phase": null
+    }
+   ],
+   "parallel_tool_calls": true,
+   "temperature": 0.4,
+   "tool_choice": "none",
+   "tools": [],
+   "top_p": 1,
+   "background": false,
+   "max_output_tokens": 5000,
+   "max_tool_calls": null,
+   "previous_response_id": null,
+   "prompt": null,
+   "reasoning": {
+    "context": null,
+    "effort": "low",
+    "generate_summary": null,
+    "mode": null,
+    "summary": null
+   },
+   "service_tier": "auto",
+   "status": "completed",
+   "text": null,
+   "top_logprobs": null,
+   "truncation": "disabled",
+   "usage": {
+    "input_tokens": 386,
+    "output_tokens": 628,
+    "total_tokens": 1014,
+    "neurons": 23.854520797729492
+   },
+   "user": null,
+   "presence_penalty": 0,
+   "frequency_penalty": 0,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "input_messages": null,
+   "output_messages": null
+  }
+ },
+ {
+  "call": 9,
+  "model": "@cf/openai/gpt-oss-20b",
+  "request": "calendar",
+  "turn": 1,
+  "ms": 1479,
+  "result": {
+   "created_at": 1798048918,
+   "incomplete_details": null,
+   "instructions": null,
+   "metadata": null,
+   "model": "@cf/openai/gpt-oss-20b",
+   "object": "response",
+   "output": [
+    {
+     "summary": [],
+     "type": "reasoning",
+     "content": [
+      {
+       "text": "We need JSON. Title maybe \"January Running Club Calendar\". Intro optional. View default month. Events: training Tuesdays: Jan 2,9,16,23,30. Times 18:30. Place Riverside Park. Note maybe \"Training session\". Then race Sunday 31. Date 2027-01-31. Note \"10k race\". No link.",
+       "type": "reasoning_text"
+      }
+     ],
+     "encrypted_content": null,
+     "status": null
+    },
+    {
+     "content": [
+      {
+       "annotations": [],
+       "text": "{\"title\":\"January Running Club Calendar\",\"view\":\"month\",\"events\":[{\"date\":\"2027-01-02\",\"title\":\"Training Session\",\"time\":\"18:30\",\"place\":\"Riverside Park\",\"note\":\"Tuesday training\"},{\"date\":\"2027-01-09\",\"title\":\"Training Session\",\"time\":\"18:30\",\"place\":\"Riverside Park\",\"note\":\"Tuesday training\"},{\"date\":\"2027-01-16\",\"title\":\"Training Session\",\"time\":\"18:30\",\"place\":\"Riverside Park\",\"note\":\"Tuesday training\"},{\"date\":\"2027-01-23\",\"title\":\"Training Session\",\"time\":\"18:30\",\"place\":\"Riverside Park\",\"note\":\"Tuesday training\"},{\"date\":\"2027-01-30\",\"title\":\"Training Session\",\"time\":\"18:30\",\"place\":\"Riverside Park\",\"note\":\"Tuesday training\"},{\"date\":\"2027-01-31\",\"title\":\"10k Race\",\"place\":\"Riverside Park\",\"note\":\"Sunday race\"}]}",
+       "type": "output_text",
+       "logprobs": null
+      }
+     ],
+     "role": "assistant",
+     "status": "completed",
+     "type": "message",
+     "phase": null
+    }
+   ],
+   "parallel_tool_calls": true,
+   "temperature": 0.4,
+   "tool_choice": "none",
+   "tools": [],
+   "top_p": 1,
+   "background": false,
+   "max_output_tokens": 5000,
+   "max_tool_calls": null,
+   "previous_response_id": null,
+   "prompt": null,
+   "reasoning": {
+    "context": null,
+    "effort": "low",
+    "generate_summary": null,
+    "mode": null,
+    "summary": null
+   },
+   "service_tier": "auto",
+   "status": "completed",
+   "text": null,
+   "top_logprobs": null,
+   "truncation": "disabled",
+   "usage": {
+    "input_tokens": 357,
+    "output_tokens": 289,
+    "total_tokens": 646,
+    "neurons": 14.081804275512695
+   },
+   "user": null,
+   "presence_penalty": 0,
+   "frequency_penalty": 0,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "input_messages": null,
+   "output_messages": null
+  }
+ },
+ {
+  "call": 10,
+  "model": "@cf/google/gemma-4-26b-a4b-it",
+  "request": "quiz",
+  "turn": 1,
+  "ms": 23148,
+  "result": {
+   "object": "chat.completion",
+   "created": 1798048968,
+   "model": "@cf/google/gemma-4-26b-a4b-it-external",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "{\n  \"title\": \"The Great Office Penguin Paradox Quiz\",\n  \"intro\": \"Think you know your flightless friends? Put down that lukewarm office coffee and test your knowledge of the tuxedoed wonders of the Antarctic! Perfect for a quick break during the holiday festivities.\",\n  \"questions\": [\n    {\n      \"question\": \"If a penguin is wearing a tuxedo, what is it most likely doing?\",\n      \"choices\": [\n        \"Attending a formal gala\",\n        \"Just being a penguin\",\n        \"Hiding a snack in its feathers\",\n        \"Trying to blend in with the HR department\"\n      ],\n      \"answer\": \"Just being a penguin\",\n      \"why?\": \"It's their natural fashion sense, no invitation required!\"\n    },\n    {\n      \"question\": \"How do penguins stay warm in the freezing Antarctic?\",\n      \"choices\": [\n        \"Wearing tiny heated vests\",\n        \"Huddling together for warmth\",\n        \"Drinking hot cocoa\",\n        \"Doing jumping jacks\"\n      ],\n      \"answer\": \"Huddling together for warmth\",\n      \"why?\": \"Social distancing is strictly forbidden during a blizzard.\"\n    },\n    {\n      \"question\": \"True or False: Penguins can fly through the air like eagles.\",\n      \"choices\": [\n        \"True, they are secret aviators\",\n        \"False, they 'fly' through the water\"\n      ],\n      \"answer\": \"False, they 'fly' through the water\",\n      \"why?\": \"They traded wings for fins to become underwater torpedoes.\"\n    },\n    {\n      \"question\": \"What is a group of penguins called?\",\n      \"choices\": [\n        \"A meeting\",\n        \"A waddle\",\n        \"A committee\",\n        \"A slide\"\n      ],\n      \"answer\": \"A waddle\",\n      \"why?\": \"It perfectly describes their unique walking style.\"\n    },\n    {\n      \"question\": \"Which of these is a penguin's favorite snack?\",\n      \"choices\": [\n        \"Frozen peas\",\n        \"Fish\",\n        \"Office donuts\",\n        \"Ice cubes\"\n      ],\n      \"answer\": \"Fish\",\n      \"why?\": \"A seafood diet is the only way to go for a penguin!\"\n    }\n  ],\n  \"results\": [\n    {\n      \"atLeast\": 0,\n      \"message\": \"You're a penguin enthusiast in training! Keep studying those icebergs.\"\n    },\n    {\n      \"atLeast\": 80,\n      \"message\": \"You are a Penguin Professor! You're ready to lead the colony.\"\n    }\n  ]\n}"
+     },
+     "finish_reason": "stop",
+     "logprobs": null
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 292,
+    "completion_tokens": 603,
+    "total_tokens": 895,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "neurons": 19.099998474121094
+   }
+  }
+ },
+ {
+  "call": 11,
+  "model": "@cf/google/gemma-4-26b-a4b-it",
+  "request": "explainer",
+  "turn": 1,
+  "ms": 11854,
+  "result": {
+   "object": "chat.completion",
+   "created": 1798048991,
+   "model": "@cf/google/gemma-4-26b-a4b-it-external",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "{\n  \"title\": \"Understanding Heat Pumps: How They Work\",\n  \"intro\": \"Imagine a device that doesn't create heat by burning fuel, but instead moves heat from one place to another. That is exactly what a heat pump does. Whether it is freezing outside or sweltering hot, a heat pump can keep your home at the perfect temperature by transferring thermal energy through a clever cycle.\",\n  \"keyPoints\": [\n    \"Heat pumps move heat rather than generating it.\",\n    \"They can provide both heating and cooling.\",\n    \"They are highly efficient compared to traditional heaters.\",\n    \"They work by using a special refrigerant fluid.\"\n  ],\n  \"sections\": [\n    {\n      \"heading\": \"The Core Concept: Moving vs. Making\",\n      \"text\": \"Most people think of heating as a process of combustion—burning gas or wood to create warmth. A heat pump takes a different approach. It acts like a sponge for heat. Even in cold air, there is thermal energy present. The heat pump absorbs that energy from the outside environment and brings it indoors.\"\n    },\n    {\n      \"heading\": \"The Four-Step Cycle\",\n      \"text\": \"To move heat effectively, the system relies on a refrigerant that changes states between liquid and gas. This cycle repeats continuously to maintain your home's temperature.\",\n      \"steps\": [\n        \"Evaporation: The liquid refrigerant absorbs heat from the outside air and turns into a gas.\",\n        \"Compression: A compressor squeezes the gas, which significantly raises its temperature.\",\n        \"Condensation: The hot gas passes through indoor coils, releasing its heat into your home and turning back into a liquid.\",\n        \"Expansion: The liquid passes through an expansion valve, cooling it down so it can start the cycle again.\"\n      ]\n    },\n    {\n      \"heading\": \"Heating and Cooling Versatility\",\n      \"text\": \"One of the best features of a heat pump is its dual nature. In the summer, the process simply reverses. The system absorbs heat from inside your house and pumps it outside, acting exactly like an air conditioner. This makes it a complete climate control solution for all seasons.\"\n    }\n  ],\n  \"chart\": {\n    \"title\": \"Efficiency Comparison (Energy Input vs. Heat Output)\",\n    \"unit\": \"%\",\n    \"bars\": [\n      {\n        \"label\": \"Electric Resistance Heater\",\n        \"value\": 100\n      },\n      {\n        \"label\": \"Gas Furnace\",\n        \"value\": 95\n      },\n      {\n        \"label\": \"Heat Pump\",\n        \"value\": 300\n      }\n    ]\n  }\n}"
+     },
+     "finish_reason": "stop",
+     "logprobs": null
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 370,
+    "completion_tokens": 587,
+    "total_tokens": 957,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "neurons": 19.372726440429688
+   }
+  }
+ },
+ {
+  "call": 12,
+  "model": "@cf/zai-org/glm-4.7-flash",
+  "request": "quiz",
+  "turn": 1,
+  "ms": 6848,
+  "result": {
+   "object": "chat.completion",
+   "created": 1798048967,
+   "model": "@cf/zai-org/glm-4.7-flash",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "{\"title\":\"Penguin Party Trivia\",\"intro\":\"Get ready to waddle through some facts and fluff up your brain for our office party! Here are five questions about our flightless friends.\",\"questions\":[{\"question\":\"What is the primary food source for most penguins?\",\"choices\":[\"Ice Cream\",\"Krill and Fish\",\"Sushi\",\"Pizza\"],\"answer\":\"Krill and Fish\",\"why\":\"These little swimmers love to snack on tiny shrimp-like creatures and fish.\"},{\"question\":\"Which penguin species is the largest of all?\",\"choices\":[\"Emperor Penguin\",\"Little Penguin\",\"King Penguin\",\"Galapagos Penguin\"],\"answer\":\"Emperor Penguin\",\"why\":\"The Emperor is a true giant, standing tall at over a meter high.\"},{\"question\":\"How do penguins stay warm in freezing water?\",\"choices\":[\"They wear wetsuits\",\"They have thick blubber\",\"They use hand warmers\",\"They drink hot cocoa\"],\"answer\":\"They have thick blubber\",\"why\":\"Their layer of fat acts as an insulating blanket against the cold.\"},{\"question\":\"What is the main defense mechanism of a penguin against predators?\",\"choices\":[\"Flying away\",\"Flocking together\",\"Running very fast\",\"Biting\"],\"answer\":\"Flocking together\",\"why\":\"Safety in numbers helps protect them from hungry seals and orcas.\"},{\"question\":\"Why do penguins often slide on their bellies?\",\"choices\":[\"It is their favorite sport\",\"They are trying to reach a snack\",\"It is faster than walking\",\"They are practicing for a race\"],\"answer\":\"It is faster than walking\",\"why\":\"Sliding on ice is a super-efficient way for them to get from point A to point B.\"}]}",
+      "refusal": null,
+      "annotations": null,
+      "audio": null,
+      "function_call": null,
+      "reasoning": null,
+      "reasoning_content": null
+     },
+     "logprobs": null,
+     "finish_reason": "stop",
+     "stop_reason": 154827,
+     "token_ids": null,
+     "routed_experts": null
+    }
+   ],
+   "service_tier": null,
+   "usage": {
+    "prompt_tokens": 257,
+    "completion_tokens": 343,
+    "total_tokens": 600,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "neurons": 13.898700714111328
+   },
+   "prompt_logprobs": null,
+   "prompt_token_ids": null,
+   "prompt_text": null,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "metrics": null
+  }
+ },
+ {
+  "call": 13,
+  "model": "@cf/zai-org/glm-4.7-flash",
+  "request": "explainer",
+  "turn": 1,
+  "ms": 21382,
+  "result": {
+   "object": "chat.completion",
+   "created": 1798048974,
+   "model": "@cf/zai-org/glm-4.7-flash",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "{\n  \"title\": \"How a Heat Pump Works\",\n  \"intro\": \"A heat pump is a device that moves heat from one place to another. Unlike a standard furnace or air conditioner, it does not create heat; it moves existing heat. This makes it a very efficient way to warm or cool your home.\",\n  \"keyPoints\": [\n    \"It moves heat rather than creating it, making it very efficient.\",\n    \"It works like a refrigerator in reverse.\",\n    \"It can heat and cool your home using the same system.\",\n    \"It uses electricity to run a compressor and refrigerant.\"\n  ],\n  \"sections\": [\n    {\n      \"heading\": \"The Basic Concept\",\n      \"text\": \"Think of a heat pump as a water pump that moves water from a full bucket to an empty bucket. It moves thermal energy from a warm area to a cold area. In winter, it pulls heat from the outside air (even when it is cold) and moves it inside your home. In summer, it does the opposite, pulling heat out of your home and pushing it outside.\",\n      \"steps\": [\n        \"The system pulls heat from the outside air.\",\n        \"A compressor squeezes the refrigerant gas.\",\n        \"The gas gets very hot.\",\n        \"The heat is released inside your home.\",\n        \"The refrigerant cools down and returns outside.\",\n        \"The cycle repeats to keep your home warm.\"\n      ]\n    },\n    {\n      \"heading\": \"Inside the Unit\",\n      \"text\": \"The heart of the system is a sealed loop of refrigerant. This is a special fluid that changes state easily. It moves between a liquid and a gas. The compressor is the motor that pumps this fluid around the loop. The indoor and outdoor units contain coils that help transfer the heat to or from the air.\",\n      \"steps\": [\n        \"Refrigerant absorbs heat from the outside air.\",\n        \"It turns into a gas inside the outdoor unit.\",\n        \"The compressor squeezes the gas, making it very hot.\",\n        \"The indoor unit releases this heat into your home.\",\n        \"The refrigerant cools down and turns back into a liquid.\",\n        \"The liquid travels back outside to start the process again.\"\n      ]\n    },\n    {\n      \"heading\": \"Why It Is Efficient\",\n      \"text\": \"Because a heat pump moves heat rather than burning fuel to create it, it uses much less energy. For every unit of electricity used, a heat pump can move several units of heat. This is why it is often cheaper to run than a furnace that burns gas or oil. It is also much better for the environment because it produces fewer greenhouse gases.\"\n    }\n  ],\n  \"links\": [\n    {\n      \"label\": \"Learn more about heat pumps\",\n      \"url\": \"https://energy.gov/energysaver/heat-pump-water-heaters\"\n    }\n  ]\n}",
+      "refusal": null,
+      "annotations": null,
+      "audio": null,
+      "function_call": null,
+      "reasoning": null,
+      "reasoning_content": null
+     },
+     "logprobs": null,
+     "finish_reason": "stop",
+     "stop_reason": 154827,
+     "token_ids": null,
+     "routed_experts": null
+    }
+   ],
+   "service_tier": null,
+   "usage": {
+    "prompt_tokens": 323,
+    "completion_tokens": 599,
+    "total_tokens": 922,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "neurons": 23.580101013183594
+   },
+   "prompt_logprobs": null,
+   "prompt_token_ids": null,
+   "prompt_text": null,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "metrics": null
+  }
+ },
+ {
+  "call": 14,
+  "model": "@cf/openai/gpt-oss-20b",
+  "request": "quiz",
+  "turn": 1,
+  "ms": 1695,
+  "result": {
+   "created_at": 1798048967,
+   "incomplete_details": null,
+   "instructions": null,
+   "metadata": null,
+   "model": "@cf/openai/gpt-oss-20b",
+   "object": "response",
+   "output": [
+    {
+     "summary": [],
+     "type": "reasoning",
+     "content": [
+      {
+       "text": "Need JSON with title, intro optional, questions array 5 items, each with question, choices, answer, why. No results.",
+       "type": "reasoning_text"
+      }
+     ],
+     "encrypted_content": null,
+     "status": null
+    },
+    {
+     "content": [
+      {
+       "annotations": [],
+       "text": "{\"title\":\"Penguin Party Quiz\",\"intro\":\"Test your penguin knowledge with this silly five-question quiz. Good luck, and enjoy the office party!\",\"questions\":[{\"question\":\"What is the only penguin species that can actually swim underwater like a fish?\",\"choices\":[\"Emperor\",\"Adelie\",\"Little Blue\",\"Gentoo\"],\"answer\":\"Emperor\",\"why\":\"The Emperor penguin is the largest and most powerful swimmer among penguins.\"},{\"question\":\"Which penguin species is known for wearing a tuxedo?\",\"choices\":[\"King\",\"Macaroni\",\"Rockhopper\",\"Chinstrap\"],\"answer\":\"King\",\"why\":\"The King penguin has a striking black and white plumage that looks like a formal tuxedo.\"},{\"question\":\"Penguins cannot fly, but which of these is a penguin’s favorite sport?\",\"choices\":[\"Skiing\",\"Basketball\",\"Synchronized Swimming\",\"Tennis\"],\"answer\":\"Synchronized Swimming\",\"why\":\"Penguins are excellent swimmers and often perform coordinated swimming moves.\"},{\"question\":\"What is the typical diet of a penguin?\",\"choices\":[\"Fish and krill\",\"Insects\",\"Algae\",\"Mammals\"],\"answer\":\"Fish and krill\",\"why\":\"Penguins mainly feed on fish and krill found in the ocean.\"},{\"question\":\"Which penguin species is the smallest in the world?\",\"choices\":[\"Little Blue\",\"Little Penguin\",\"Adelie\",\"Gentoo\"],\"answer\":\"Little Penguin\",\"why\":\"The Little Penguin, also known as the Fairy Penguin, is the smallest penguin species.\"}]}",
+       "type": "output_text",
+       "logprobs": null
+      }
+     ],
+     "role": "assistant",
+     "status": "completed",
+     "type": "message",
+     "phase": null
+    }
+   ],
+   "parallel_tool_calls": true,
+   "temperature": 0.4,
+   "tool_choice": "none",
+   "tools": [],
+   "top_p": 1,
+   "background": false,
+   "max_output_tokens": 5000,
+   "max_tool_calls": null,
+   "previous_response_id": null,
+   "prompt": null,
+   "reasoning": {
+    "context": null,
+    "effort": "low",
+    "generate_summary": null,
+    "mode": null,
+    "summary": null
+   },
+   "service_tier": "auto",
+   "status": "completed",
+   "text": null,
+   "top_logprobs": null,
+   "truncation": "disabled",
+   "usage": {
+    "input_tokens": 316,
+    "output_tokens": 356,
+    "total_tokens": 672,
+    "neurons": 15.163620948791504
+   },
+   "user": null,
+   "presence_penalty": 0,
+   "frequency_penalty": 0,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "input_messages": null,
+   "output_messages": null
+  }
+ },
+ {
+  "call": 15,
+  "model": "@cf/openai/gpt-oss-20b",
+  "request": "explainer",
+  "turn": 1,
+  "ms": 2180,
+  "result": {
+   "created_at": 1798048969,
+   "incomplete_details": null,
+   "instructions": null,
+   "metadata": null,
+   "model": "@cf/openai/gpt-oss-20b",
+   "object": "response",
+   "output": [
+    {
+     "summary": [],
+     "type": "reasoning",
+     "content": [
+      {
+       "text": "We need to produce JSON with structure. Provide title, intro, keyPoints, sections. No links needed.",
+       "type": "reasoning_text"
+      }
+     ],
+     "encrypted_content": null,
+     "status": null
+    },
+    {
+     "content": [
+      {
+       "annotations": [],
+       "text": "{\"title\":\"How a Heat Pump Works\",\"intro\":\"A heat pump is a device that moves heat from one place to another using electricity, much like a refrigerator but in reverse. It can heat a home in winter and cool it in summer by transferring heat between the inside of the building and the outside air or ground.\",\"keyPoints\":[\"Heat is moved, not created.\",\"It uses a refrigerant cycle.\",\"Electricity powers a compressor.\",\"It works in both heating and cooling modes.\",\"It is energy‑efficient.\",\"It can be installed in many settings.\"],\"sections\":[{\"heading\":\"The Basic Cycle\",\"text\":\"A heat pump uses a refrigerant that circulates through four main components: the evaporator, compressor, condenser, and expansion valve.\\n\\n1. **Evaporator** – The refrigerant absorbs heat from the outside air or ground and evaporates.\\n2. **Compressor** – The compressor pressurizes the gas, raising its temperature.\\n3. **Condenser** – The hot gas releases heat into the building’s interior and condenses back into a liquid.\\n4. **Expansion Valve** – The liquid refrigerant expands, dropping in pressure and temperature, ready to absorb heat again.\"},{\"heading\":\"Heating Mode\",\"text\":\"During winter, the heat pump extracts heat from the outside (even when it’s cold) and delivers it inside. The refrigerant evaporates at low pressure, absorbing outdoor heat, then the compressor raises its temperature before it releases heat inside the home.\"},{\"heading\":\"Cooling Mode\",\"text\":\"In summer, the process reverses. The heat pump acts like a conventional air conditioner, pulling heat from inside the building and expelling it outside. The refrigerant evaporates inside, absorbing indoor heat, then the compressor raises its temperature and the condenser releases it outdoors.\"},{\"heading\":\"Why It’s Efficient\",\"text\":\"Because it moves existing heat rather than generating it, a heat pump can deliver 3–4 units of heating or cooling for every unit of electricity consumed. This makes it a highly efficient choice for both heating and cooling.\"},{\"heading\":\"Installation Options\",\"text\":\"Heat pumps can be air‑source, ground‑source (geothermal), or water‑source. Air‑source units are common for homes, while ground‑source systems use buried loops to tap into stable earth temperatures.\"}],\"chart\":null}",
+       "type": "output_text",
+       "logprobs": null
+      }
+     ],
+     "role": "assistant",
+     "status": "completed",
+     "type": "message",
+     "phase": null
+    }
+   ],
+   "parallel_tool_calls": true,
+   "temperature": 0.4,
+   "tool_choice": "none",
+   "tools": [],
+   "top_p": 1,
+   "background": false,
+   "max_output_tokens": 5000,
+   "max_tool_calls": null,
+   "previous_response_id": null,
+   "prompt": null,
+   "reasoning": {
+    "context": null,
+    "effort": "low",
+    "generate_summary": null,
+    "mode": null,
+    "summary": null
+   },
+   "service_tier": "auto",
+   "status": "completed",
+   "text": null,
+   "top_logprobs": null,
+   "truncation": "disabled",
+   "usage": {
+    "input_tokens": 382,
+    "output_tokens": 511,
+    "total_tokens": 893,
+    "neurons": 20.59088897705078
+   },
+   "user": null,
+   "presence_penalty": 0,
+   "frequency_penalty": 0,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "input_messages": null,
+   "output_messages": null
+  }
+ },
+ {
+  "call": 16,
+  "model": "@cf/google/gemma-4-26b-a4b-it",
+  "request": "plan",
+  "turn": 1,
+  "ms": 8239,
+  "result": {
+   "object": "chat.completion",
+   "created": 1798049034,
+   "model": "@cf/google/gemma-4-26b-a4b-it-external",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "{\n  \"title\": \"Passkey Sign-in Implementation\",\n  \"goal\": \"Transition the authentication system from traditional passwords to a seamless passkey-based sign-in experience.\",\n  \"stages\": [\n    {\n      \"title\": \"Backend Infrastructure\",\n      \"items\": [\n        {\n          \"title\": \"Database schema updates\",\n          \"status\": \"done\",\n          \"note\": \"Created necessary tables to store public key credentials.\"\n        },\n        {\n          \"title\": \"Server-side endpoints\",\n          \"status\": \"done\",\n          \"note\": \"Implemented registration and authentication logic.\"\n        }\n      ]\n    },\n    {\n      \"title\": \"Frontend Integration\",\n      \"items\": [\n        {\n          \"title\": \"Sign-in button and UI screen\",\n          \"status\": \"here\",\n          \"note\": \"Pull Request #212: Implementing the user-facing interface for passkey authentication.\",\n          \"link\": \"https://github.com/example/repo/pull/212\"\n        }\n      ]\n    },\n    {\n      \"title\": \"Account Management\",\n      \"items\": [\n        {\n          \"title\": \"Passkey management in settings\",\n          \"status\": \"next\",\n          \"note\": \"Allow users to view, add, and remove their registered passkeys.\"\n        }\n      ]\n    },\n    {\n      \"title\": \"Deprecation Phase\",\n      \"items\": [\n        {\n          \"title\": \"Remove password support\",\n          \"status\": \"later\",\n          \"note\": \"Final step to move to a passwordless authentication model.\"\n        }\n      ]\n    }\n  ]\n}"
+     },
+     "finish_reason": "stop",
+     "logprobs": null
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 335,
+    "completion_tokens": 385,
+    "total_tokens": 720,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "neurons": 13.545454025268555
+   }
+  }
+ },
+ {
+  "call": 17,
+  "model": "@cf/google/gemma-4-26b-a4b-it",
+  "request": "summary",
+  "turn": 1,
+  "ms": 7612,
+  "result": {
+   "object": "chat.completion",
+   "created": 1798049042,
+   "model": "@cf/google/gemma-4-26b-a4b-it-external",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "{\n  \"title\": \"Weekly Team Update\",\n  \"headline\": \"Major feature release with strong user growth despite a slight delay in payment migration.\",\n  \"date\": \"2026-12-23\",\n  \"numbers\": [\n    {\n      \"label\": \"Bugs Fixed\",\n      \"value\": \"14\",\n      \"note\": \"Stability improvements across the platform\"\n    },\n    {\n      \"label\": \"Sign-ups\",\n      \"value\": \"156\",\n      \"note\": \"Increased from 120 last week\"\n    }\n  ],\n  \"sections\": [\n    {\n      \"heading\": \"Product Releases\",\n      \"points\": [\n        \"Dark mode is officially live for all users!\",\n        \"Successfully resolved 14 critical and minor bugs to improve UX.\"\n      ]\n    },\n    {\n      \"heading\": \"Growth Metrics\",\n      \"text\": \"We are seeing a positive trend in user acquisition. Our weekly sign-ups jumped from 120 to 156, representing a significant increase in momentum.\"\n    },\n    {\n      \"heading\": \"Project Updates\",\n      \"text\": \"The transition to our new payment provider has been rescheduled. To ensure a seamless experience and avoid any billing disruptions, the move has slipped to January.\"\n    }\n  ]\n}"
+     },
+     "finish_reason": "stop",
+     "logprobs": null
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 361,
+    "completion_tokens": 305,
+    "total_tokens": 666,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "neurons": 11.600000381469727
+   }
+  }
+ },
+ {
+  "call": 18,
+  "model": "@cf/zai-org/glm-4.7-flash",
+  "request": "plan",
+  "turn": 1,
+  "ms": 4570,
+  "result": {
+   "object": "chat.completion",
+   "created": 1798049034,
+   "model": "@cf/zai-org/glm-4.7-flash",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "{\n  \"title\": \"Passkey Sign-in Feature\",\n  \"goal\": \"Implement a modern sign-in experience using passkeys, moving from password-based authentication to passwordless security.\",\n  \"stages\": [\n    {\n      \"title\": \"Database & Server\",\n      \"items\": [\n        {\n          \"title\": \"Passkey Database Table\",\n          \"status\": \"done\",\n          \"note\": \"Created the necessary table structure to store user passkey credentials securely.\"\n        },\n        {\n          \"title\": \"Server Endpoints\",\n          \"status\": \"done\",\n          \"note\": \"Implemented the API endpoints required to handle passkey registration and verification.\"\n        }\n      ]\n    },\n    {\n      \"title\": \"Client Sign-in\",\n      \"items\": [\n        {\n          \"title\": \"Sign-in Button & Screen (PR #212)\",\n          \"status\": \"here\",\n          \"link\": \"https://github.com/your-org/your-repo/pull/212\",\n          \"note\": \"The pull request adding the user interface for the sign-in button and the sign-in screen.\"\n        }\n      ]\n    },\n    {\n      \"title\": \"Account Management\",\n      \"items\": [\n        {\n          \"title\": \"Manage Passkeys in Settings\",\n          \"status\": \"next\",\n          \"note\": \"Feature to view, add, and remove registered passkeys from the user's account settings.\"\n        }\n      ]\n    },\n    {\n      \"title\": \"Future Work\",\n      \"items\": [\n        {\n          \"title\": \"Remove Passwords\",\n          \"status\": \"later\",\n          \"note\": \"Plan to deprecate and eventually remove password-based authentication entirely.\"\n        }\n      ]\n    }\n  ]\n}",
+      "refusal": null,
+      "annotations": null,
+      "audio": null,
+      "function_call": null,
+      "reasoning": null,
+      "reasoning_content": null
+     },
+     "logprobs": null,
+     "finish_reason": "stop",
+     "stop_reason": 154827,
+     "token_ids": null,
+     "routed_experts": null
+    }
+   ],
+   "service_tier": null,
+   "usage": {
+    "prompt_tokens": 298,
+    "completion_tokens": 355,
+    "total_tokens": 653,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "neurons": 14.56100082397461
+   },
+   "prompt_logprobs": null,
+   "prompt_token_ids": null,
+   "prompt_text": null,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "metrics": null
+  }
+ },
+ {
+  "call": 19,
+  "model": "@cf/zai-org/glm-4.7-flash",
+  "request": "summary",
+  "turn": 1,
+  "ms": 3250,
+  "result": {
+   "object": "chat.completion",
+   "created": 1798049038,
+   "model": "@cf/zai-org/glm-4.7-flash",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "{\n  \"title\": \"Weekly Update: Dark Mode & Bug Fixes\",\n  \"headline\": \"We shipped dark mode and fixed 14 bugs this week, with sign-ups up 30%.\",\n  \"sections\": [\n    {\n      \"heading\": \"Highlights\",\n      \"points\": [\n        \"Dark mode is now live and available to all users.\",\n        \"Fixed 14 bugs across the platform, improving stability.\",\n        \"Sign-ups increased from 120 to 156 this week.\"\n      ]\n    },\n    {\n      \"heading\": \"Updates & Delays\",\n      \"points\": [\n        \"The payment provider migration has slipped to January.\"\n      ]\n    }\n  ],\n  \"numbers\": [\n    {\n      \"label\": \"Bugs Fixed\",\n      \"value\": \"14\"\n    },\n    {\n      \"label\": \"Sign-ups\",\n      \"value\": \"+36\"\n    },\n    {\n      \"label\": \"Sign-up Growth\",\n      \"value\": \"+30%\"\n    }\n  ],\n  \"links\": [\n    {\n      \"label\": \"View Dark Mode\",\n      \"url\": \"https://app.example.com\"\n    }\n  ]\n}",
+      "refusal": null,
+      "annotations": null,
+      "audio": null,
+      "function_call": null,
+      "reasoning": null,
+      "reasoning_content": null
+     },
+     "logprobs": null,
+     "finish_reason": "stop",
+     "stop_reason": 154827,
+     "token_ids": null,
+     "routed_experts": null
+    }
+   ],
+   "service_tier": null,
+   "usage": {
+    "prompt_tokens": 312,
+    "completion_tokens": 236,
+    "total_tokens": 548,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "neurons": 10.306400299072266
+   },
+   "prompt_logprobs": null,
+   "prompt_token_ids": null,
+   "prompt_text": null,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "metrics": null
+  }
+ },
+ {
+  "call": 20,
+  "model": "@cf/openai/gpt-oss-20b",
+  "request": "plan",
+  "turn": 1,
+  "ms": 992,
+  "result": {
+   "created_at": 1798049034,
+   "incomplete_details": null,
+   "instructions": null,
+   "metadata": null,
+   "model": "@cf/openai/gpt-oss-20b",
+   "object": "response",
+   "output": [
+    {
+     "summary": [],
+     "type": "reasoning",
+     "content": [
+      {
+       "text": "We need JSON. title maybe \"Passkey Sign-In Implementation\". goal: description. stages: first stage \"Sign-In UI\" with items: PR 212 status here. Next stage \"Account Settings Passkey Management\" status next. Later stage \"Password Removal\" status later. Provide link to PR.",
+       "type": "reasoning_text"
+      }
+     ],
+     "encrypted_content": null,
+     "status": null
+    },
+    {
+     "content": [
+      {
+       "annotations": [],
+       "text": "{\"title\":\"Passkey Sign-In Implementation\",\"goal\":\"Implement passkey-based authentication by adding a sign‑in button and screen, then extend account settings to manage passkeys, and finally deprecate traditional passwords.\",\"stages\":[{\"title\":\"Sign‑In UI\",\"items\":[{\"title\":\"Add sign‑in button and screen\",\"status\":\"here\",\"note\":\"Pull request #212 adds the UI components for passkey sign‑in.\",\"link\":\"https://github.com/yourrepo/pull/212\"}]},{\"title\":\"Account Settings – Passkey Management\",\"items\":[{\"title\":\"Implement add/remove passkey functionality in account settings\",\"status\":\"next\"}]},{\"title\":\"Password Removal\",\"items\":[{\"title\":\"Deprecate and remove password authentication\",\"status\":\"later\"}]}]}",
+       "type": "output_text",
+       "logprobs": null
+      }
+     ],
+     "role": "assistant",
+     "status": "completed",
+     "type": "message",
+     "phase": null
+    }
+   ],
+   "parallel_tool_calls": true,
+   "temperature": 0.4,
+   "tool_choice": "none",
+   "tools": [],
+   "top_p": 1,
+   "background": false,
+   "max_output_tokens": 5000,
+   "max_tool_calls": null,
+   "previous_response_id": null,
+   "prompt": null,
+   "reasoning": {
+    "context": null,
+    "effort": "low",
+    "generate_summary": null,
+    "mode": null,
+    "summary": null
+   },
+   "service_tier": "auto",
+   "status": "completed",
+   "text": null,
+   "top_logprobs": null,
+   "truncation": "disabled",
+   "usage": {
+    "input_tokens": 357,
+    "output_tokens": 229,
+    "total_tokens": 586,
+    "neurons": 12.445442199707031
+   },
+   "user": null,
+   "presence_penalty": 0,
+   "frequency_penalty": 0,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "input_messages": null,
+   "output_messages": null
+  }
+ },
+ {
+  "call": 21,
+  "model": "@cf/openai/gpt-oss-20b",
+  "request": "summary",
+  "turn": 1,
+  "ms": 1930,
+  "result": {
+   "created_at": 1798049035,
+   "incomplete_details": null,
+   "instructions": null,
+   "metadata": null,
+   "model": "@cf/openai/gpt-oss-20b",
+   "object": "response",
+   "output": [
+    {
+     "summary": [],
+     "type": "reasoning",
+     "content": [
+      {
+       "text": "Need JSON.",
+       "type": "reasoning_text"
+      }
+     ],
+     "encrypted_content": null,
+     "status": null
+    },
+    {
+     "content": [
+      {
+       "annotations": [],
+       "text": "{\"title\":\"Weekly Team Update\",\"headline\":\"Dark mode shipped, 14 bugs fixed, sign‑ups up 30%, payment provider move delayed to January\",\"date\":\"2026-12-23\",\"numbers\":[{\"label\":\"Dark Mode\",\"value\":\"Shipped\"},{\"label\":\"Bugs Fixed\",\"value\":\"14\"},{\"label\":\"Sign‑ups\",\"value\":\"120 → 156\",\"note\":\"+30%\"},{\"label\":\"Payment Provider Move\",\"value\":\"January\"}],\"sections\":[{\"heading\":\"Highlights\",\"points\":[\"Dark mode released across all platforms\",\"Resolved 14 critical bugs impacting user flow\",\"Sign‑ups increased from 120 to 156 (+30%)\",\"Payment provider migration postponed to January\"]},{\"heading\":\"Bug Fixes\",\"text\":\"The 14 bugs addressed covered UI glitches, data sync issues, and payment processing errors. All fixes have been merged and deployed. No regressions reported in QA.\"},{\"heading\":\"Sign‑up Growth\",\"text\":\"The 30% increase in new sign‑ups is attributed to the new dark mode feature and improved onboarding flow. We are monitoring retention metrics to ensure the growth is sustainable.\"},{\"heading\":\"Payment Provider Migration\",\"text\":\"The migration to the new payment provider was delayed due to integration complexities. The new target date is January 2027. The team will focus on testing the new API endpoints and ensuring compliance with PCI standards.\"},{\"heading\":\"Next Steps\",\"points\":[\"Finalize dark mode styling for mobile devices\",\"Conduct regression testing on payment integration\",\"Prepare marketing assets to promote sign‑up growth\",\"Plan sprint for January payment provider rollout\"]}],\"links\":[{\"label\":\"Dark Mode Release Notes\",\"url\":\"https://example.com/releases/dark-mode\"},{\"label\":\"Bug Tracker\",\"url\":\"https://example.com/bugs\"},{\"label\":\"Sign‑up Analytics Dashboard\",\"url\":\"https://example.com/analytics/signup\"}]}",
+       "type": "output_text",
+       "logprobs": null
+      }
+     ],
+     "role": "assistant",
+     "status": "completed",
+     "type": "message",
+     "phase": null
+    }
+   ],
+   "parallel_tool_calls": true,
+   "temperature": 0.4,
+   "tool_choice": "none",
+   "tools": [],
+   "top_p": 1,
+   "background": false,
+   "max_output_tokens": 5000,
+   "max_tool_calls": null,
+   "previous_response_id": null,
+   "prompt": null,
+   "reasoning": {
+    "context": null,
+    "effort": "low",
+    "generate_summary": null,
+    "mode": null,
+    "summary": null
+   },
+   "service_tier": "auto",
+   "status": "completed",
+   "text": null,
+   "top_logprobs": null,
+   "truncation": "disabled",
+   "usage": {
+    "input_tokens": 372,
+    "output_tokens": 387,
+    "total_tokens": 759,
+    "neurons": 17.02725601196289
+   },
+   "user": null,
+   "presence_penalty": 0,
+   "frequency_penalty": 0,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "input_messages": null,
+   "output_messages": null
+  }
+ },
+ {
+  "call": 22,
+  "model": "@cf/google/gemma-4-26b-a4b-it",
+  "request": "comparison",
+  "turn": 1,
+  "ms": 7450,
+  "result": {
+   "object": "chat.completion",
+   "created": 1798049057,
+   "model": "@cf/google/gemma-4-26b-a4b-it",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "{\n  \"title\": \"Student Laptop Comparison Guide\",\n  \"intro\": \"Choosing the right laptop is a critical decision for any student. Whether you need a powerhouse for creative projects, a reliable machine for general coursework, or a budget-friendly tool for web-based learning, we have compared the three most popular categories to help you decide based on your budget and needs.\",\n  \"options\": [\n    {\n      \"name\": \"MacBook Air\"\n    },\n    {\n      \"name\": \"Windows laptop\"\n    },\n    {\n      \"name\": \"Chromebook\"\n    }\n  ],\n  \"criteria\": [\n    {\n      \"name\": \"Price\",\n      \"values\": [\n        \"Premium investment\",\n        \"Moderate to high range\",\n        \"Most affordable\"\n      ]\n    },\n    {\n      \"name\": \"Operating System\",\n      \"values\": [\n        \"macOS\",\n        \"Windows\",\n        \"ChromeOS\"\n      ]\n    },\n    {\n      \"name\": \"Best Use Case\",\n      \"values\": [\n        \"Creative work and longevity\",\n        \"Versatility and software compatibility\",\n        \"Web browsing and basic schoolwork\"\n      ]\n    }\n  ],\n  \"pick\": \"Chromebook\",\n  \"why\": \"Since budget matters most for this student, the Chromebook is the clear winner. It offers the lowest entry price and provides all the essential tools needed for most modern educational tasks through web-based applications.\"\n}",
+      "refusal": null,
+      "annotations": null,
+      "audio": null,
+      "function_call": null,
+      "reasoning": null
+     },
+     "logprobs": null,
+     "finish_reason": "stop",
+     "stop_reason": 106,
+     "token_ids": null,
+     "routed_experts": null
+    }
+   ],
+   "service_tier": null,
+   "usage": {
+    "prompt_tokens": 320,
+    "completion_tokens": 334,
+    "total_tokens": 654,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "neurons": 12.018181800842285
+   },
+   "prompt_logprobs": null,
+   "prompt_token_ids": null,
+   "prompt_text": null,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "metrics": null
+  }
+ },
+ {
+  "call": 23,
+  "model": "@cf/google/gemma-4-26b-a4b-it",
+  "request": "list",
+  "turn": 1,
+  "ms": 18579,
+  "result": {
+   "object": "chat.completion",
+   "created": 1798049065,
+   "model": "@cf/google/gemma-4-26b-a4b-it-external",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "{\n  \"title\": \"Cold Weather Family Camping Weekend\",\n  \"intro\": \"A specialized packing list designed for camping with two small children during freezing temperatures. Focus on layering, warmth, and keeping the little ones comfortable and fed.\",\n  \"kind\": \"checklist\",\n  \"items\": [\n    {\n      \"text\": \"Insulated sleeping bags (rated for sub-zero)\",\n      \"group\": \"Sleeping Gear\",\n      \"note\": \"Ensure bags are large enough for kids to wiggle in while staying warm.\"\n    },\n    {\n      \"text\": \"Thermal sleeping pads\",\n      \"group\": \"Sleeping Gear\",\n      \"note\": \"Crucial for preventing heat loss to the cold ground.\"\n    },\n    {\n      \"text\": \"Extra fleece blankets\",\n      \"group\": \"Sleeping Gear\",\n      \"note\": \"Can be used inside sleeping bags or for extra layering.\"\n    },\n    {\n      \"text\": \"Base layer thermals (merino wool preferred)\",\n      \"group\": \"Clothing: Layers\",\n      \"note\": \"Pack multiple sets for the kids in case of spills or dampness.\"\n    },\n    {\n      \"text\": \"Heavy insulated jackets\",\n      \"group\": \"Clothing: Layers\"\n    },\n    {\n      \"text\": \"Warm beanies and ear muffs\",\n      \"group\": \"Clothing: Layers\",\n      \"note\": \"Keep heads covered to prevent rapid heat loss.\"\n    },\n    {\n      \"text\": \"Waterproof mittens and gloves\",\n      \"group\": \"Clothing: Layers\"\n    },\n    {\n      \"text\": \"Thick wool socks\",\n      \"group\": \"Clothing: Layers\",\n      \"note\": \"Bring more pairs than you think you need.\"\n    },\n    {\n      \"text\": \"Warm pajamas\",\n      \"group\": \"Clothing: Layers\"\n    },\n    {\n      \"text\": \"Portable heater or hot water bottles\",\n      \"group\": \"Warmth & Comfort\",\n      \"note\": \"Fill bottles with hot water to place at the bottom of sleeping bags.\"\n    },\n    {\n      \"text\": \"High-calorie snacks\",\n      \"group\": \"Food & Fuel\",\n      \"note\": \"Kids need extra fuel to maintain body temperature in the cold.\"\n    },\n    {\n      \"text\": \"Thermoses with warm drinks\",\n      \"group\": \"Food & Fuel\",\n      \"note\": \"Hot cocoa or warm cider for morale and warmth.\"\n    },\n    {\n      \"text\": \"Easy-to-reheat meals\",\n      \"group\": \"Food & Fuel\"\n    },\n    {\n      \"text\": \"First aid kit with kid-specific items\",\n      \"group\": \"Safety & Essentials\",\n      \"note\": \"Include children's fever reducers and antiseptic wipes.\"\n    },\n    {\n      \"text\": \"Extra batteries and power banks\",\n      \"group\": \"Safety & Essentials\",\n      \"note\": \"Cold weather drains battery life significantly faster.\"\n    },\n    {\n      \"text\": \"Flashlights and headlamps\",\n      \"group\": \"Safety & Essentials\"\n    },\n    {\n      \"text\": \"Wet wipes and hand sanitizer\",\n      \"group\": \"Hygiene\",\n      \"note\": \"Avoid using cold water for cleaning hands if possible.\"\n    }\n  ]\n}"
+     },
+     "finish_reason": "stop",
+     "logprobs": null
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 287,
+    "completion_tokens": 754,
+    "total_tokens": 1041,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "neurons": 23.172727584838867
+   }
+  }
+ },
+ {
+  "call": 24,
+  "model": "@cf/zai-org/glm-4.7-flash",
+  "request": "comparison",
+  "turn": 1,
+  "ms": 4507,
+  "result": {
+   "object": "chat.completion",
+   "created": 1798049057,
+   "model": "@cf/zai-org/glm-4.7-flash",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "{\n  \"title\": \"Student Laptop Recommendations\",\n  \"intro\": \"Choosing the right laptop depends on your needs. Since your budget is the most important factor, we have compared three common options: a MacBook Air, a Windows laptop, and a Chromebook.\",\n  \"options\": [\n    {\n      \"name\": \"MacBook Air\",\n      \"link\": \"https://www.apple.com/macbook-air/\"\n    },\n    {\n      \"name\": \"Windows Laptop\",\n      \"link\": \"https://www.microsoft.com/en-us/windows/laptops\"\n    },\n    {\n      \"name\": \"Chromebook\",\n      \"link\": \"https://www.google.com/chromebook/\"\n    }\n  ],\n  \"criteria\": [\n    {\n      \"name\": \"Price\",\n      \"values\": [\n        \"Higher\",\n        \"Variable\",\n        \"Lowest\"\n      ]\n    },\n    {\n      \"name\": \"Software Compatibility\",\n      \"values\": [\n        \"macOS and iOS apps\",\n        \"Windows and Android apps\",\n        \"Web apps and Android apps\"\n      ]\n    },\n    {\n      \"name\": \"Battery Life\",\n      \"values\": [\n        \"Up to 18 hours\",\n        \"Up to 12 hours\",\n        \"Up to 10 hours\"\n      ]\n    },\n    {\n      \"name\": \"Best for Students\",\n      \"values\": [\n        \"Creative work and general use\",\n        \"Standard productivity and gaming\",\n        \"Light browsing and document editing\"\n      ]\n    }\n  ],\n  \"pick\": \"Chromebook\",\n  \"why\": \"A Chromebook is the most budget-friendly option and is perfectly capable of handling web-based learning, document editing, and streaming media, which covers the vast majority of student tasks.\"\n}",
+      "refusal": null,
+      "annotations": null,
+      "audio": null,
+      "function_call": null,
+      "reasoning": null,
+      "reasoning_content": null
+     },
+     "logprobs": null,
+     "finish_reason": "stop",
+     "stop_reason": 154827,
+     "token_ids": null,
+     "routed_experts": null
+    }
+   ],
+   "service_tier": null,
+   "usage": {
+    "prompt_tokens": 288,
+    "completion_tokens": 357,
+    "total_tokens": 645,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "neurons": 14.578800201416016
+   },
+   "prompt_logprobs": null,
+   "prompt_token_ids": null,
+   "prompt_text": null,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "metrics": null
+  }
+ },
+ {
+  "call": 25,
+  "model": "@cf/zai-org/glm-4.7-flash",
+  "request": "list",
+  "turn": 1,
+  "ms": 27771,
+  "result": {
+   "object": "chat.completion",
+   "created": 1798049062,
+   "model": "@cf/zai-org/glm-4.7-flash",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "```json\n{\n  \"title\": \"Winter Camping Packing List for Families\",\n  \"intro\": \"A checklist to help you pack for a cold weekend camping trip with two small children. Focus on warmth, safety, and keeping the kids comfortable.\",\n  \"kind\": \"checklist\",\n  \"items\": [\n    {\n      \"text\": \"High-quality sleeping bags for kids (rated for 10-20°F lower than expected temp)\",\n      \"group\": \"Sleeping & Bedding\",\n      \"note\": \"Layer up the kids with thermal underwear before they get in the bags.\"\n    },\n    {\n      \"text\": \"Sleeping pads for insulation under the bags\",\n      \"group\": \"Sleeping & Bedding\",\n      \"note\": \"R-value 3.0 or higher is recommended for cold ground.\"\n    },\n    {\n      \"text\": \"Warm sleeping bag for adults\",\n      \"group\": \"Sleeping & Bedding\",\n      \"note\": \"Consider a mummy style for better heat retention.\"\n    },\n    {\n      \"text\": \"Extra blankets and pillows\",\n      \"group\": \"Sleeping & Bedding\",\n      \"note\": \"Great for lounging during the day.\"\n    },\n    {\n      \"text\": \"Insulated sleeping pad for adults\",\n      \"group\": \"Sleeping & Bedding\",\n      \"note\": \"Don't forget your own comfort!\"\n    },\n    {\n      \"text\": \"Cold-weather clothing for kids (thermal tops/bottoms)\",\n      \"group\": \"Clothing\",\n      \"note\": \"Layers are key: base layer, mid-layer, and outer shell.\"\n    },\n    {\n      \"text\": \"Insulated jackets or parkas for kids\",\n      \"group\": \"Clothing\",\n      \"note\": \"Windproof and waterproof is ideal.\"\n    },\n    {\n      \"text\": \"Warm hats and gloves/mittens for kids\",\n      \"group\": \"Clothing\",\n      \"note\": \"Mittens keep fingers warmer together than gloves.\"\n    },\n    {\n      \"text\": \"Waterproof boots or hiking shoes for kids\",\n      \"group\": \"Clothing\",\n      \"note\": \"Traction is important for icy trails.\"\n    },\n    {\n      \"text\": \"Extra socks for kids (wool or synthetic)\",\n      \"group\": \"Clothing\",\n      \"note\": \"Change into dry socks if they get wet.\"\n    },\n    {\n      \"text\": \"Warm clothing for adults (thermal layers)\",\n      \"group\": \"Clothing\",\n      \"note\": \"Don't forget a warm hat and gloves for yourself.\"\n    },\n    {\n      \"text\": \"Insulated jacket for adults\",\n      \"group\": \"Clothing\",\n      \"note\": \"A puffy down jacket works great.\"\n    },\n    {\n      \"text\": \"Waterproof boots or hiking shoes for adults\",\n      \"group\": \"Clothing\",\n      \"note\": \"Break them in before the trip to avoid blisters.\"\n    },\n    {\n      \"text\": \"Extra socks for adults\",\n      \"group\": \"Clothing\",\n      \"note\": \"Keep your feet dry!\"\n    },\n    {\n      \"text\": \"Cold-weather tent with good ventilation\",\n      \"group\": \"Tent & Shelter\",\n      \"note\": \"A 4-season tent is recommended for very cold weather.\"\n    },\n    {\n      \"text\": \"Ground tarp or footprint\",\n      \"group\": \"Tent & Shelter\",\n      \"note\": \"Protects the bottom of your tent from moisture and rocks.\"\n    },\n    {\n      \"text\": \"Stove and fuel for cooking\",\n      \"group\": \"Cooking & Food\",\n      \"note\": \"Test it at home before you leave.\"\n    },\n    {\n      \"text\": \"Water bottles for kids (insulated to keep water from freezing)\",\n      \"group\": \"Cooking & Food\",\n      \"note\": \"Fill them with hot water before bed to warm the tent.\"\n    },\n    {\n      \"text\": \"Water bottles for adults\",\n      \"group\": \"Cooking & Food\",\n      \"note\": \"Stay hydrated!\"\n    },\n    {\n      \"text\": \"Food for the trip (easy to prepare)\",\n      \"group\": \"Cooking & Food\",\n      \"note\": \"Hot cocoa, oatmeal, and easy-to-eat snacks are kid favorites.\"\n    },\n    {\n      \"text\": \"Camp stove and fuel\",\n      \"group\": \"Cooking & Food\",\n      \"note\": \"Make sure you have enough fuel for the duration.\"\n    },\n    {\n      \"text\": \"Lighter or matches (in a waterproof container)\",\n      \"group\": \"Safety & Tools\",\n      \"note\": \"Keep them dry and accessible.\"\n    },\n    {\n      \"text\": \"Flashlights or headlamps for kids\",\n      \"group\": \"Safety & Tools\",\n      \"note\": \"Headlamps leave hands free for other activities.\"\n    },\n    {\n      \"text\": \"Flashlights or headlamps for adults\",\n      \"group\": \"Safety & Tools\",\n      \"note\": \"Essential for navigating at night.\"\n    },\n    {\n      \"text\": \"First aid kit\",\n      \"group\": \"Safety & Tools\",\n      \"note\": \"Include bandages, antiseptic, and pain relievers.\"\n    },\n    {\n      \"text\": \"Hand sanitizer and wet wipes\",\n      \"group\": \"Safety & Tools\",\n      \"note\": \"Hand washing is crucial in cold weather to prevent illness.\"\n    },\n    {\n      \"text\": \"Sunscreen and lip balm\",\n      \"group\": \"Safety & Tools\",\n      \"note\": \"UV rays are strong in winter, especially at high altitudes.\"\n    },\n    {\n      \"text\": \"Emergency blanket (space blanket)\",\n      \"group\": \"Safety & Tools\",\n      \"note\": \"Useful for reflecting body heat if someone gets too cold.\"\n    },\n    {\n      \"text\": \"Extra batteries for all lights\",\n      \"group\": \"Safety & Tools\",\n      \"note\": \"Cold weather can drain batteries faster.\"\n    },\n    {\n      \"text\": \"Portable power bank\",\n      \"group\": \"Safety & Tools\",\n      \"note\": \"For charging phones and cameras.\"\n    },\n    {\n      \"text\": \"Warm drinks (hot cocoa, tea)\",\n      \"group\": \"Food & Drink\",\n      \"note\": \"A morale booster for the whole family.\"\n    },\n    {\n      \"text\": \"Snacks for the kids\",\n      \"group\": \"Food & Drink\",\n      \"note\": \"Choose high-energy foods like nuts, granola bars, and fruit.\"\n    },\n    {\n      \"text\": \"Dinner and breakfast for the trip\",\n      \"group\": \"Food & Drink\",\n      \"note\": \"Pre-cooked or easy-to-prepare meals save time.\"\n    },\n    {\n      \"text\": \"Trash bags\",\n      \"group\": \"Cleanup\",\n      \"note\": \"Pack it in, pack it out.\"\n    },\n    {\n      \"text\": \"Biodegradable soap\",\n      \"group\": \"Cleanup\",\n      \"note\": \"Use away from water sources.\"\n    },\n    {\n      \"text\": \"Washcloth and small towel\",\n      \"group\": \"Cleanup\",\n      \"note\": \"For hand washing or face wiping.\"\n    },\n    {\n      \"text\": \"Portable camping toilet or wag bag system\",\n      \"group\": \"Sanitation\",\n      \"note\": \"Essential for privacy and hygiene with kids.\"\n    },\n    {\n      \"text\": \"Baby wipes (if applicable)\",\n      \"group\": \"Sanitation\",\n      \"note\": \"For quick cleanups.\"\n    },\n    {\n      \"text\": \"Baby carrier or stroller (if applicable)\",\n      \"group\": \"Gear\",\n      \"note\": \"Useful for hiking with a tired child.\"\n    },\n    {\n      \"text\": \"Toys and activities for the kids\",\n      \"group\": \"Ente --- TRUNCATED --- 7,550 chars",
+      "refusal": null,
+      "annotations": null,
+      "audio": null,
+      "function_call": null,
+      "reasoning": null,
+      "reasoning_content": null
+     },
+     "logprobs": null,
+     "finish_reason": "stop",
+     "stop_reason": 154827,
+     "token_ids": null,
+     "routed_experts": null
+    }
+   ],
+   "service_tier": null,
+   "usage": {
+    "prompt_tokens": 260,
+    "completion_tokens": 1971,
+    "total_tokens": 2231,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "neurons": 73.17440032958984
+   },
+   "prompt_logprobs": null,
+   "prompt_token_ids": null,
+   "prompt_text": null,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "metrics": null
+  }
+ },
+ {
+  "call": 26,
+  "model": "@cf/openai/gpt-oss-20b",
+  "request": "comparison",
+  "turn": 1,
+  "ms": 2286,
+  "result": {
+   "created_at": 1798049057,
+   "incomplete_details": null,
+   "instructions": null,
+   "metadata": null,
+   "model": "@cf/openai/gpt-oss-20b",
+   "object": "response",
+   "output": [
+    {
+     "summary": [],
+     "type": "reasoning",
+     "content": [
+      {
+       "text": "We need to output JSON with title, intro, options array, criteria array, pick, why. Use given info. Provide options: MacBook Air, Windows laptop, Chromebook. Criteria: Price, Battery life, Compatibility with student software, Portability. Provide values per option. Need realistic values. Use budget matters most. Provide pick: Chromebook maybe cheapest. Provide why.",
+       "type": "reasoning_text"
+      }
+     ],
+     "encrypted_content": null,
+     "status": null
+    },
+    {
+     "content": [
+      {
+       "annotations": [],
+       "text": "{\"title\":\"Choosing a Student Laptop: MacBook Air vs Windows vs Chromebook\",\"intro\":\"When selecting a laptop for a student, budget often takes precedence, but other factors like battery life, software compatibility, and portability also matter. Below is a quick comparison to help you decide which device best fits a student’s needs while staying cost‑effective.\",\"options\":[{\"name\":\"MacBook Air\",\"link\":\"https://www.apple.com/macbook-air/\"},{\"name\":\"Windows Laptop\",\"link\":\"https://www.microsoft.com/en-us/store/b/windows-laptops\"},{\"name\":\"Chromebook\",\"link\":\"https://store.google.com/us/category/chromebook\"}],\"criteria\":[{\"name\":\"Price\",\"values\":[\"$999\",\"$800\",\"$350\"]},{\"name\":\"Battery Life\",\"values\":[\"15‑18 hrs\",\"12‑14 hrs\",\"10‑12 hrs\"]},{\"name\":\"Software Compatibility\",\"values\":[\"macOS apps, Office 365, Adobe Creative Cloud\",\"Windows 10/11 apps, Office 365, Adobe Creative Cloud\",\"Chrome OS apps, Android apps, Office 365 (web)\"]},{\"name\":\"Portability\",\"values\":[\"13.3\\\" 1.29kg\",\"15\\\" 2.2kg\",\"13\\\" 1.1kg\"]}],\"pick\":\"Chromebook\",\"why\":\"For students on a tight budget, a Chromebook offers the lowest upfront cost while still providing sufficient performance for web‑based coursework, cloud storage, and basic productivity apps. Its lightweight design and decent battery life make it highly portable, and the integration with Google Workspace and Office 365 (web) ensures compatibility with most school assignments. While it lacks full native desktop software, many students can rely on browser‑based tools and Android apps, making the Chromebook an ideal, budget‑friendly choice.\"}",
+       "type": "output_text",
+       "logprobs": null
+      }
+     ],
+     "role": "assistant",
+     "status": "completed",
+     "type": "message",
+     "phase": null
+    }
+   ],
+   "parallel_tool_calls": true,
+   "temperature": 0.4,
+   "tool_choice": "none",
+   "tools": [],
+   "top_p": 1,
+   "background": false,
+   "max_output_tokens": 5000,
+   "max_tool_calls": null,
+   "previous_response_id": null,
+   "prompt": null,
+   "reasoning": {
+    "context": null,
+    "effort": "low",
+    "generate_summary": null,
+    "mode": null,
+    "summary": null
+   },
+   "service_tier": "auto",
+   "status": "completed",
+   "text": null,
+   "top_logprobs": null,
+   "truncation": "disabled",
+   "usage": {
+    "input_tokens": 348,
+    "output_tokens": 445,
+    "total_tokens": 793,
+    "neurons": 18.172710418701172
+   },
+   "user": null,
+   "presence_penalty": 0,
+   "frequency_penalty": 0,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "input_messages": null,
+   "output_messages": null
+  }
+ },
+ {
+  "call": 27,
+  "model": "@cf/openai/gpt-oss-20b",
+  "request": "list",
+  "turn": 1,
+  "ms": 3373,
+  "result": {
+   "created_at": 1798049059,
+   "incomplete_details": null,
+   "instructions": null,
+   "metadata": null,
+   "model": "@cf/openai/gpt-oss-20b",
+   "object": "response",
+   "output": [
+    {
+     "summary": [],
+     "type": "reasoning",
+     "content": [
+      {
+       "text": "We need JSON with title, intro optional, kind default checklist, items list. Provide items relevant.",
+       "type": "reasoning_text"
+      }
+     ],
+     "encrypted_content": null,
+     "status": null
+    },
+    {
+     "content": [
+      {
+       "annotations": [],
+       "text": "{\"title\":\"Weekend Camping Packing List for Two Small Kids\",\"intro\":\"A quick reference for packing a cold‑weather camping trip with two young children. Check off each item as you pack to ensure nothing is forgotten.\",\"kind\":\"checklist\",\"items\":[{\"text\":\"Warm sleeping bags (rated for cold temperatures)\",\"group\":\"Sleeping\",\"note\":\"Choose bags with a lower temperature rating than the forecast.\"},{\"text\":\"Sleeping pads or inflatable mattresses\",\"group\":\"Sleeping\",\"note\":\"Provide insulation from the cold ground.\"},{\"text\":\"Extra blankets or sleeping bag liners\",\"group\":\"Sleeping\",\"note\":\"Layering helps keep kids warm.\"},{\"text\":\"Child‑sized sleeping bags or blankets\",\"group\":\"Sleeping\",\"note\":\"If kids have their own bags, pack them too.\"},{\"text\":\"Waterproof tents with vestibules\",\"group\":\"Shelter\",\"note\":\"Vestibules keep gear dry and provide extra space.\"},{\"text\":\"Extra tent stakes and guylines\",\"group\":\"Shelter\",\"note\":\"Secure the tent against wind.\"},{\"text\":\"Portable stove and fuel\",\"group\":\"Cooking\",\"note\":\"Check that the stove is rated for cold use.\"},{\"text\":\"Child‑safe cooking utensils (spoons, forks, small pot)\",\"group\":\"Cooking\",\"note\":\"Make meal prep easy for kids.\"},{\"text\":\"Non‑perishable, easy‑to‑cook meals\",\"group\":\"Food\",\"note\":\"Canned soups, instant oatmeal, and dehydrated meals.\"},{\"text\":\"Snacks (nuts, dried fruit, granola bars)\",\"group\":\"Food\",\"note\":\"High‑energy snacks for active kids.\"},{\"text\":\"Water bottles and extra water jugs\",\"group\":\"Hydration\",\"note\":\"Keep kids hydrated; bring extra for cold weather.\"},{\"text\":\"Water purification tablets or filter\",\"group\":\"Hydration\",\"note\":\"Safe drinking water from streams.\"},{\"text\":\"Warm clothing (thermal base layers, hats, gloves, scarves)\",\"group\":\"Clothing\",\"note\":\"Pack enough for each child.\"},{\"text\":\"Waterproof jackets and pants\",\"group\":\"Clothing\",\"note\":\"Windproof and insulated.\"},{\"text\":\"Extra socks and underwear\",\"group\":\"Clothing\",\"note\":\"Keep feet dry and warm.\"},{\"text\":\"Child‑friendly first aid kit\",\"group\":\"Health\",\"note\":\"Include bandages, antiseptic wipes, and child‑sized pain relievers.\"},{\"text\":\"Hand warmers and foot warmers\",\"group\":\"Health\",\"note\":\"Useful for sudden cold snaps.\"},{\"text\":\"Flashlights or headlamps with extra batteries\",\"group\":\"Gear\",\"note\":\"Headlamps free up hands for kids.\"},{\"text\":\"Portable charger or power bank\",\"group\":\"Gear\",\"note\":\"Keep devices charged for safety.\"},{\"text\":\"Sunscreen and lip balm with SPF\",\"group\":\"Gear\",\"note\":\"Even in cold, UV can be strong.\"},{\"text\":\"Insect repellent (child‑safe)\",\"group\":\"Gear\",\"note\":\"Protect against bugs.\"},{\"text\":\"Trash bags\",\"group\":\"Cleanup\",\"note\":\"Leave no trace.\"},{\"text\":\"Child‑friendly emergency contact list\",\"group\":\"Safety\",\"note\":\"Include phone numbers and medical info.\"},{\"text\":\"Games or books for downtime\",\"group\":\"Entertainment\",\"note\":\"Keep kids engaged during quiet moments.\"},{\"text\":\"First aid manual or app\",\"group\":\"Safety\",\"note\":\"Know how to handle minor injuries.\"}]}",
+       "type": "output_text",
+       "logprobs": null
+      }
+     ],
+     "role": "assistant",
+     "status": "completed",
+     "type": "message",
+     "phase": null
+    }
+   ],
+   "parallel_tool_calls": true,
+   "temperature": 0.4,
+   "tool_choice": "none",
+   "tools": [],
+   "top_p": 1,
+   "background": false,
+   "max_output_tokens": 5000,
+   "max_tool_calls": null,
+   "previous_response_id": null,
+   "prompt": null,
+   "reasoning": {
+    "context": null,
+    "effort": "low",
+    "generate_summary": null,
+    "mode": null,
+    "summary": null
+   },
+   "service_tier": "auto",
+   "status": "completed",
+   "text": null,
+   "top_logprobs": null,
+   "truncation": "disabled",
+   "usage": {
+    "input_tokens": 320,
+    "output_tokens": 716,
+    "total_tokens": 1036,
+    "neurons": 25.054519653320312
+   },
+   "user": null,
+   "presence_penalty": 0,
+   "frequency_penalty": 0,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "input_messages": null,
+   "output_messages": null
+  }
+ },
+ {
+  "call": 28,
+  "model": "@cf/google/gemma-4-26b-a4b-it",
+  "request": "quiz",
+  "turn": 2,
+  "ms": 11854,
+  "result": {
+   "object": "chat.completion",
+   "created": 1798049236,
+   "model": "@cf/google/gemma-4-26b-a4b-it-external",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "{\n  \"title\": \"The Great Office Penguin Paradox Quiz\",\n  \"intro\": \"Think you know your flightless friends? Put down that lukewarm office coffee and test your knowledge of the tuxedoed wonders of the Antarctic! Perfect for a quick break during the holiday festivities.\",\n  \"questions\": [\n    {\n      \"question\": \"If a penguin is wearing a tuxedo, what is it most likely doing?\",\n      \"choices\": [\n        \"Attending a formal gala\",\n        \"Just being a penguin\",\n        \"Hiding a snack in its feathers\",\n        \"Trying to blend in with the HR department\"\n      ],\n      \"answer\": \"Just being a penguin\",\n      \"why?\": \"It's their natural fashion sense, no invitation required!\"\n    },\n    {\n      \"question\": \"How do penguins stay warm in the freezing Antarctic?\",\n      \"choices\": [\n        \"Wearing tiny heated vests\",\n        \"Huddling together for warmth\",\n        \"Drinking hot cocoa\",\n        \"Doing jumping jacks\"\n      ],\n      \"answer\": \"Huddling together for warmth\",\n      \"why?\": \"Social distancing is strictly forbidden during a blizzard.\"\n    },\n    {\n      \"question\": \"True or False: Penguins can fly through the air like eagles.\",\n      \"choices\": [\n        \"True, they are secret aviators\",\n        \"False, they 'fly' through the water\"\n      ],\n      \"answer\": \"False, they 'fly' through the water\",\n      \"why?\": \"They traded wings for fins to become underwater torpedoes.\"\n    },\n    {\n      \"question\": \"What is a group of penguins called?\",\n      \"choices\": [\n        \"A meeting\",\n        \"A waddle\",\n        \"A committee\",\n        \"A slide\"\n      ],\n      \"answer\": \"A waddle\",\n      \"why?\": \"It perfectly describes their unique walking style.\"\n    },\n    {\n      \"question\": \"Which of these is a penguin's favorite snack?\",\n      \"choices\": [\n        \"Frozen peas\",\n        \"Fish\",\n        \"Office donuts\",\n        \"Ice cubes\"\n      ],\n      \"answer\": \"Fish\",\n      \"why?\": \"A seafood diet is the only way to go for a penguin!\"\n    }\n  ],\n  \"results\": [\n    {\n      \"atLeast\": 0,\n      \"message\": \"You're a penguin enthusiast in training! Keep studying those icebergs.\"\n    },\n    {\n      \"atLeast\": 80,\n      \"message\": \"You are a Penguin Professor! You're ready to lead the colony.\"\n    }\n  ]\n}"
+     },
+     "finish_reason": "stop",
+     "logprobs": null
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 1031,
+    "completion_tokens": 603,
+    "total_tokens": 1634,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "neurons": 25.818180084228516
+   }
+  }
+ },
+ {
+  "call": 29,
+  "model": "@cf/openai/gpt-oss-20b",
+  "request": "trip",
+  "turn": 2,
+  "ms": 6243,
+  "result": {
+   "created_at": 1798049247,
+   "incomplete_details": null,
+   "instructions": null,
+   "metadata": null,
+   "model": "@cf/openai/gpt-oss-20b",
+   "object": "response",
+   "output": [
+    {
+     "summary": [],
+     "type": "reasoning",
+     "content": [
+      {
+       "text": "Need fix JSON: missing commas between events? Let's check. In events arrays, after each event object, need comma except last. I see each event has comma after note? For last event in each day, no comma. Check Day1 events: after first event, comma; second event, comma; third event, no comma. Good. Day2: events: first, comma; second, comma; third, comma; fourth, comma; fifth, no comma. Good. Day3: events: first, comma; second, comma; third, comma; fourth, no comma. Good. After days array, need comma before packing? I see days array ends with \"]},\" then packing array. That seems fine. After packing array, comma before todo? packing array ends with \"],\" then todo array. Good. After todo array, end with \"]}\". Looks fine. Maybe missing comma after \"who\" array? It's fine. Maybe missing comma after \"title\" in day objects? They have \"title\":\"Day 1 – Arrival & Kiyomizu‑dera\",\"date\":... okay. The error maybe due to non-ASCII characters? JSON should be fine. Let's output again.",
+       "type": "reasoning_text"
+      }
+     ],
+     "encrypted_content": null,
+     "status": null
+    },
+    {
+     "content": [
+      {
+       "annotations": [],
+       "text": "{\"title\":\"Kyoto Temple & Food Adventure\",\"where\":\"Kyoto, Japan\",\"summary\":\"A relaxed 3‑day itinerary for Sam and Priya, focusing on temples, local cuisine, and avoiding early mornings. Enjoy leisurely visits, delicious street food, and cultural experiences at convenient times.\",\"who\":[\"Sam\",\"Priya\"],\"days\":[{\"title\":\"Day 1 – Arrival & Kiyomizu‑dera\",\"date\":\"2026-04-09\",\"events\":[{\"what\":\"Check‑in at hotel\",\"time\":\"14:00\",\"place\":\"Hotel in central Kyoto\",\"note\":\"Relax after travel\"},{\"what\":\"Late‑afternoon visit to Kiyomizu‑dera\",\"time\":\"17:00\",\"place\":\"Kiyomizu‑dera Temple\",\"note\":\"Enjoy sunset views over Kyoto\"},{\"what\":\"Dinner at Nishiki Market\",\"time\":\"19:30\",\"place\":\"Nishiki Market\",\"note\":\"Try grilled yakitori, takoyaki, and matcha sweets\"}]},{\"title\":\"Day 2 – Arashiyama & Traditional Cuisine\",\"date\":\"2026-04-10\",\"events\":[{\"what\":\"Morning stroll in Arashiyama Bamboo Grove\",\"time\":\"10:00\",\"place\":\"Arashiyama Bamboo Grove\",\"note\":\"Avoid peak crowds\"},{\"what\":\"Visit Tenryu‑ji Temple\",\"time\":\"11:30\",\"place\":\"Tenryu‑ji Temple\",\"note\":\"Admire the Zen garden\"},{\"what\":\"Lunch at a local tofu restaurant\",\"time\":\"13:00\",\"place\":\"Yudofu Sagano\",\"note\":\"Fresh tofu dishes\"},{\"what\":\"Afternoon tea at a tea house\",\"time\":\"15:30\",\"place\":\"Camellia Garden\",\"note\":\"Experience matcha ceremony\"},{\"what\":\"Dinner at Gion district\",\"time\":\"19:00\",\"place\":\"Gion\",\"note\":\"Sample kaiseki cuisine\"}]},{\"title\":\"Day 3 – Fushimi Inari & Departure\",\"date\":\"2026-04-11\",\"events\":[{\"what\":\"Visit Fushimi Inari Shrine\",\"time\":\"10:30\",\"place\":\"Fushimi Inari Shrine\",\"note\":\"Walk through torii gates at a relaxed pace\"},{\"what\":\"Lunch at a local ramen shop\",\"time\":\"12:30\",\"place\":\"Ippudo Kyoto\",\"note\":\"Try tonkotsu ramen\"},{\"what\":\"Last‑minute shopping in Higashiyama\",\"time\":\"14:00\",\"place\":\"Higashiyama Shopping Street\",\"note\":\"Pick up souvenirs\"},{\"what\":\"Departure\",\"time\":\"17:00\",\"place\":\"Kyoto Station\",\"note\":\"Head to airport or next destination\"}]}],\"packing\":[\"Comfortable walking shoes\",\"Light jacket\",\"Umbrella\",\"Camera\",\"Travel guide\",\"Reusable water bottle\"],\"todo\":[\"Book hotel reservations\",\"Purchase JR Pass or regional transport tickets\",\"Reserve dinner at Gion kaiseki restaurant\",\"Download Kyoto map app\"]}",
+       "type": "output_text",
+       "logprobs": null
+      }
+     ],
+     "role": "assistant",
+     "status": "completed",
+     "type": "message",
+     "phase": null
+    }
+   ],
+   "parallel_tool_calls": true,
+   "temperature": 0.4,
+   "tool_choice": "none",
+   "tools": [],
+   "top_p": 1,
+   "background": false,
+   "max_output_tokens": 5000,
+   "max_tool_calls": null,
+   "previous_response_id": null,
+   "prompt": null,
+   "reasoning": {
+    "context": null,
+    "effort": "low",
+    "generate_summary": null,
+    "mode": null,
+    "summary": null
+   },
+   "service_tier": "auto",
+   "status": "completed",
+   "text": null,
+   "top_logprobs": null,
+   "truncation": "disabled",
+   "usage": {
+    "input_tokens": 1034,
+    "output_tokens": 844,
+    "total_tokens": 1878,
+    "neurons": 41.52722930908203
+   },
+   "user": null,
+   "presence_penalty": 0,
+   "frequency_penalty": 0,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "input_messages": null,
+   "output_messages": null
+  }
+ },
+ {
+  "call": 30,
+  "model": "@cf/openai/gpt-oss-20b",
+  "request": "comparison",
+  "turn": 2,
+  "ms": 2248,
+  "result": {
+   "created_at": 1798049254,
+   "incomplete_details": null,
+   "instructions": null,
+   "metadata": null,
+   "model": "@cf/openai/gpt-oss-20b",
+   "object": "response",
+   "output": [
+    {
+     "summary": [],
+     "type": "reasoning",
+     "content": [
+      {
+       "text": "Need shorten why to <=500 chars. Count current why length. Let's approximate: current why text ~ maybe 500+. Need reduce. Let's craft shorter.",
+       "type": "reasoning_text"
+      }
+     ],
+     "encrypted_content": null,
+     "status": null
+    },
+    {
+     "content": [
+      {
+       "annotations": [],
+       "text": "{\"title\":\"Choosing a Student Laptop: MacBook Air vs Windows vs Chromebook\",\"intro\":\"When selecting a laptop for a student, budget often takes precedence, but other factors like battery life, software compatibility, and portability also matter. Below is a quick comparison to help you decide which device best fits a student’s needs while staying cost‑effective.\",\"options\":[{\"name\":\"MacBook Air\",\"link\":\"https://www.apple.com/macbook-air/\"},{\"name\":\"Windows Laptop\",\"link\":\"https://www.microsoft.com/en-us/store/b/windows-laptops\"},{\"name\":\"Chromebook\",\"link\":\"https://store.google.com/us/category/chromebook\"}],\"criteria\":[{\"name\":\"Price\",\"values\":[\"$999\",\"$800\",\"$350\"]},{\"name\":\"Battery Life\",\"values\":[\"15‑18 hrs\",\"12‑14 hrs\",\"10‑12 hrs\"]},{\"name\":\"Software Compatibility\",\"values\":[\"macOS apps, Office 365, Adobe Creative Cloud\",\"Windows 10/11 apps, Office 365, Adobe Creative Cloud\",\"Chrome OS apps, Android apps, Office 365 (web)\"]},{\"name\":\"Portability\",\"values\":[\"13.3\\\" 1.29kg\",\"15\\\" 2.2kg\",\"13\\\" 1.1kg\"]}],\"pick\":\"Chromebook\",\"why\":\"For students on a tight budget, a Chromebook offers the lowest upfront cost while still providing sufficient performance for web‑based coursework, cloud storage, and basic productivity apps. Its lightweight design and decent battery life make it highly portable, and the integration with Google Workspace and Office 365 (web) ensures compatibility with most school assignments. While it lacks full native desktop software, many students can rely on browser‑based tools and Android apps, making the Chromebook an ideal, budget‑friendly choice.\"}",
+       "type": "output_text",
+       "logprobs": null
+      }
+     ],
+     "role": "assistant",
+     "status": "completed",
+     "type": "message",
+     "phase": null
+    }
+   ],
+   "parallel_tool_calls": true,
+   "temperature": 0.4,
+   "tool_choice": "none",
+   "tools": [],
+   "top_p": 1,
+   "background": false,
+   "max_output_tokens": 5000,
+   "max_tool_calls": null,
+   "previous_response_id": null,
+   "prompt": null,
+   "reasoning": {
+    "context": null,
+    "effort": "low",
+    "generate_summary": null,
+    "mode": null,
+    "summary": null
+   },
+   "service_tier": "auto",
+   "status": "completed",
+   "text": null,
+   "top_logprobs": null,
+   "truncation": "disabled",
+   "usage": {
+    "input_tokens": 750,
+    "output_tokens": 401,
+    "total_tokens": 1151,
+    "neurons": 21.954524993896484
+   },
+   "user": null,
+   "presence_penalty": 0,
+   "frequency_penalty": 0,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "input_messages": null,
+   "output_messages": null
+  }
+ },
+ {
+  "call": 31,
+  "model": "@cf/zai-org/glm-4.7-flash",
+  "request": "list",
+  "turn": 1,
+  "ms": 18338,
+  "result": {
+   "object": "chat.completion",
+   "created": 1798049273,
+   "model": "@cf/zai-org/glm-4.7-flash",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "content_chunks": [
+       "{\n\"title\": \"Winter Camping Packing List for Families\",\n\"intro\": \"Keep your weekend warm and safe with this essential checklist for camping with two small kids in cold weather.\",\n\"kind\": \"checklist\",\n\"items\": [\n{\n\"text\": \"Winter sleeping bags (two)\",\n\"group\": \"Sleeping & Bedding\",\n\"note\": \"Rated for temperatures well below freezing.\"\n},\n{\n\"text\": \"Sleeping pads (two)\",\n\"group\": \"Sleeping & Bedding\",\n\"note\": \"Insulation is critical when sleeping on the ground.\"\n},\n{\n\"text\": \"Thick sleeping bag liners\",\n\"group\": \"Sleeping & Bedding\",\n\"note\": \"Adds extra warmth and can act as a blanket.\"\n},\n{\n\"text\": \"Camping pillow for each child\",\n\"group\": \"Sleeping & Bedding\",\n\"note\": \"Helps them stay comfortable and warm.\"\n},\n{\n\"text\": \"Warm hats and beanies\",\n\"group\": \"Clothing\",\n\"note\": \"Keep heads covered; heat escapes through the scalp.\"\n},\n{\n\"text\": \"Insulated gloves or mittens\",\n\"group\": \"Clothing\",\n\"note\": \"Mittens keep fingers together for better heat retention.\"\n},\n{\n\"text\": \"Thermal base layers (tops and bottoms)\",\n\"group\": \"Clothing\",\n\"note\": \"Wear these as a base under everything else.\"\n},\n{\n\"text\": \"Fleece or wool sweaters\",\n\"group\": \"Clothing\",\n\"note\": \"Great for layering during the day.\"\n},\n{\n\"text\": \"Waterproof snow pants\",\n\"group\": \"Clothing\",\n\"note\": \"Keep legs dry and warm.\"\n},\n{\n\"text\": \"Warm socks (wool or synthetic)\",\n\"group\": \"Clothing\",\n\"note\": \"Change into dry socks at night.\"\n},\n{\n\"text\": \"Waterproof boots with good traction\",\n\"group\": \"Clothing\",\n\"note\": \"Essential ",
+       "for walking on snow or ice.\"\n},\n{\n\"text\": \"Extra sets of dry clothes\",\n\"group\": \"Clothing\",\n\"note\": \"In case kids get wet or sweaty.\"\n},\n{\n\"text\": \"Heavy winter coats\",\n\"group\": \"Clothing\",\n\"note\": \"For wearing around the campsite.\"\n},\n{\n\"text\": \"Neck gaiters or buffs\",\n\"group\": \"Clothing\",\n\"note\": \"Protects neck and face from wind.\"\n},\n{\n\"text\": \"Sunscreen and lip balm\",\n\"group\": \"Health & Safety\",\n\"note\": \"UV rays are strong when reflecting off snow.\"\n},\n{\n\"text\": \"Hand and foot warmers\",\n\"group\": \"Health & Safety\",\n\"note\": \"Place in pockets or boots for extra heat.\"\n},\n{\n\"text\": \"First aid kit\",\n\"group\": \"Health & Safety\",\n\"note\": \"Include bandages, antiseptic, and blister treatment.\"\n},\n{\n\"text\": \"Extra medications\",\n\"group\": \"Health & Safety\",\n\"note\": \"Prescription meds and any inhalers or epi-pens.\"\n},\n{\n\"text\": \"Flashlight or headlamp per person\",\n\"group\": \"Gear\",\n\"note\": \"Keep one near the sleeping bags for night use.\"\n},\n{\n\"text\": \"Portable camping stove\",\n\"group\": \"Gear\",\n\"note\": \"For melting snow or boiling water.\"\n},\n{\n\"text\": \"Camp chairs\",\n\"group\": \"Gear\",\n\"note\": \"Keep bottoms off the cold ground.\"\n},\n{\n\"text\": \"Portable camping toilet or trowel\",\n\"group\": \"Gear\",\n\"note\": \"Essential for kids who need privacy.\"\n},\n{\n\"text\": \"Campfire starter kit\",\n\"group\": \"Gear\",\n\"note\": \"Keep it dry and accessible.\"\n},\n{\n\"text\": \"Extra firewood\",\n\"group\": \"Gear\",\n\"note\": \"Bring more than you think you need.\"\n},\n{\n\"text\": \"Cooler with ice packs\",\n\"group\": \"Food & Supplies\",\n\"no",
+       "te\": \"Keep perishables and drinks cold.\"\n},\n{\n\"text\": \"Water bottles (insulated)\",\n\"group\": \"Food & Supplies\",\n\"note\": \"Pre-fill them before leaving home.\"\n},\n{\n\"text\": \"High-energy snacks\",\n\"group\": \"Food & Supplies\",\n\"note\": \"Granola bars, nuts, and dried fruit.\"\n},\n{\n\"text\": \"Non-perishable breakfast foods\",\n\"group\": \"Food & Supplies\",\n\"note\": \"Oatmeal packets or instant pancakes.\"\n},\n{\n\"text\": \"Baby wipes and hand sanitizer\",\n\"group\": \"Food & Supplies\",\n\"note\": \"For quick cleanups after using the toilet.\"\n},\n{\n\"text\": \"Trash bags\",\n\"group\": \"Food & Supplies\",\n\"note\": \"Pack out all trash to keep the site clean.\"\n},\n{\n\"text\": \"Campsite map\",\n\"group\": \"Miscellaneous\",\n\"note\": \"Know where the bathrooms and water are.\"\n},\n{\n\"text\": \"Phone charger\",\n\"group\": \"Miscellaneous\",\n\"note\": \"Bring a portable power bank.\"\n},\n{\n\"text\": \"Camera or phone\",\n\"group\": \"Miscellaneous\",\n\"note\": \"Capture the memories.\"\n},\n{\n\"text\": \"Entertainment for the kids\",\n\"group\": \"Miscellaneous\",\n\"note\": \"Books, coloring books, or small games.\"\n},\n{\n\"text\": \"Binoculars\",\n\"group\": \"Miscellaneous\",\n\"note\": \"Great for spotting birds or animals.\"\n},\n{\n\"text\": \"Whistle\",\n\"group\": \"Miscellaneous\",\n\"note\": \"Attach to each child's backpack.\"\n},\n{\n\"text\": \"Emergency blanket\",\n\"group\": \"Miscellaneous\",\n\"note\": \"Useful in case of an emergency.\"\n},\n{\n\"text\": \"Extra batteries\",\n\"group\": \"Miscellaneous\",\n\"note\": \"For all your electronic devices.\"\n},\n{\n\"text\": \"Duct tape\",\n\"group\": \"Miscellaneous\",\n\"note\": \"Can fix almo",
+       "st anything.\"\n},\n{\n\"text\": \"Campsite reservation confirmation\",\n\"group\": \"Miscellaneous\",\n\"note\": \"Keep it handy.\"\n},\n{\n\"text\": \"List of emergency contacts\",\n\"group\": \"Miscellaneous\",\n\"note\": \"Write down numbers for local emergency services.\"\n},\n{\n\"text\": \"Flashlight batteries\",\n\"group\": \"Miscellaneous\",\n\"note\": \"Check expiration dates.\"\n},\n{\n\"text\": \"Insect repellent\",\n\"group\": \"Miscellaneous\",\n\"note\": \"Less of a concern in winter, but still good to have.\"\n},\n{\n\"text\": \"Matches or lighter\",\n\"group\": \"Miscellaneous\",\n\"note\": \"Keep them in a waterproof container.\"\n},\n{\n\"text\": \"Rainfly for tent\",\n\"group\": \"Tent & Shelter\",\n\"note\": \"Even in winter, snow can melt and cause leaks.\"\n},\n{\n\"text\": \"Tent footprint\",\n\"group\": \"Tent & Shelter\",\n\"note\": \"Protects the floor of the tent.\"\n},\n{\n\"text\": \"Tent repair kit\",\n\"group\": \"Tent & Shelter\",\n\"note\": \"Includes patches and duct tape.\"\n},\n{\n\"text\": \"Tent stakes and mallet\",\n\"group\": \"Tent & Shelter\",\n\"note\": \"Snow can be hard to drive stakes into.\"\n},\n{\n\"text\": \"Tent\",\n\"group\": \"Tent & Shelter\",\n\"note\": \"Make sure it is rated for winter use.\"\n},\n{\n\"text\": \"Ground cloth\",\n\"group\": \"Tent & Shelter\",\n\"note\": \"Provides an extra layer of protection.\"\n},\n{\n\"text\": \"Snow shovel\",\n\"group\": \"Tent & Shelter\",\n\"note\": \"Useful for clearing snow around the tent.\"\n},\n{\n\"text\": \"Snowshoes\",\n\"group\": \"Tent & Shelter\",\n\"note\": \"Essential for getting around in deep snow.\"\n},\n{\n\"text\": \"Ice axe\",\n\"group\": \"Tent & Shelter\",\n\"note\": \"Useful for breaking ice",
+       " or cutting steps.\"\n},\n{\n\"text\": \"Crampons\",\n\"group\": \"Tent & Shelter\",\n\"note\": \"For walking on icy surfaces.\"\n},\n{\n\"text\": \"Snow goggles\",\n\"group\": \"Tent & Shelter\",\n\"note\": \"Protects eyes from snow blindness.\"\n},\n{\n\"text\": \"Sun glasses\",\n\"group\": \"Tent & Shelter\",\n\"note\": \"Polarized lenses are best.\"\n}\n]\n}"
+      ]
+     },
+     "logprobs": null,
+     "finish_reason": "stop",
+     "stop_reason": 154827,
+     "token_ids": null,
+     "routed_experts": null
+    }
+   ],
+   "service_tier": null,
+   "usage": {
+    "prompt_tokens": 260,
+    "completion_tokens": 1663,
+    "total_tokens": 1923,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "neurons": 61.96320343017578
+   },
+   "prompt_logprobs": null,
+   "prompt_token_ids": null,
+   "prompt_text": null,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "metrics": null
+  }
+ },
+ {
+  "call": 32,
+  "model": "@cf/google/gemma-4-26b-a4b-it",
+  "request": "choose-dinner",
+  "turn": 1,
+  "ms": 2344,
+  "result": {
+   "object": "chat.completion",
+   "created": 1798049360,
+   "model": "@cf/google/gemma-4-26b-a4b-it-external",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "{\"template\": \"rsvp\", \"data\": {\"title\": \"New Year's Eve Dinner\", \"date\": \"2026-12-31\", \"time\": \"19:00\", \"details\": \"Join us for a cozy dinner to ring in the New Year! We'll have good food, great drinks, and even better company as we count down to midnight.\", \"askGuests\": true}}"
+     },
+     "finish_reason": "stop",
+     "logprobs": null
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 1820,
+    "completion_tokens": 90,
+    "total_tokens": 1910,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "neurons": 19
+   }
+  }
+ },
+ {
+  "call": 33,
+  "model": "@cf/google/gemma-4-26b-a4b-it",
+  "request": "quiz-v3",
+  "turn": 1,
+  "ms": 12814,
+  "result": {
+   "object": "chat.completion",
+   "created": 1798049360,
+   "model": "@cf/google/gemma-4-26b-a4b-it-external",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "{\n  \"title\": \"The Ultimate Penguin Party Quiz!\",\n  \"intro\": \"Get ready to waddle into fun! Test your knowledge of our flightless, tuxedo-wearing friends to see if you're a true penguin expert or just a clumsy chick.\",\n  \"questions\": [\n    {\n      \"question\": \"What do you call a group of penguins when they are hanging out on land?\",\n      \"choices\": [\n        \"A waddle\",\n        \"A slide\",\n        \"A tuxedo\",\n        \"A chill\"\n      ],\n      \"answer\": \"A waddle\",\n      \"why\": \"It perfectly describes their adorable walking style!\"\n    },\n    {\n      \"question\": \"True or False: Penguins can fly through the air like seagulls.\",\n      \"choices\": [\n        \"True\",\n        \"False\"\n      ],\n      \"answer\": \"False\",\n      \"why\": \"They can't fly in the sky, but they are incredible 'flyers' underwater!\"\n    },\n    {\n      \"question\": \"Which of these is a real penguin species?\",\n      \"choices\": [\n        \"The Marshmallow Penguin\",\n        \"The Emperor Penguin\",\n        \"The Disco Penguin\",\n        \"The Flying Penguin\"\n      ],\n      \"answer\": \"The Emperor Penguin\",\n      \"why\": \"Emperor penguins are the largest of all living penguin species.\"\n    },\n    {\n      \"question\": \"How do penguins stay warm in freezing temperatures?\",\n      \"choices\": [\n        \"Wearing tiny sweaters\",\n        \"Huddling together\",\n        \"Using space heaters\",\n        \"Doing jumping jacks\"\n      ],\n      \"answer\": \"Huddling together\",\n      \"why\": \"Sharing body heat in a big group is their best survival strategy.\"\n    },\n    {\n      \"question\": \"What color is a penguin's belly?\",\n      \"choices\": [\n        \"Black\",\n        \"Blue\",\n        \"White\",\n        \"Pink\"\n      ],\n      \"answer\": \"White\",\n      \"why\": \"Their white bellies help camouflage them from predators looking up from below!\"\n    }\n  ],\n  \"results\": [\n    {\n      \"atLeast\": 0,\n      \"message\": \"A cute little chick! Keep learning about your feathered friends.\"\n    },\n    {\n      \"atLeast\": 60,\n      \"message\": \"Waddle on! You know your stuff.\"\n    },\n    {\n      \"atLeast\": 100,\n      \"message\": \"Penguin Royalty! You are the Emperor of this quiz!\"\n    }\n  ]\n}"
+     },
+     "finish_reason": "stop",
+     "logprobs": null
+    }
+   ],
+   "usage": {
+    "prompt_tokens": 316,
+    "completion_tokens": 592,
+    "total_tokens": 908,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "neurons": 19.01818084716797
+   }
+  }
+ },
+ {
+  "call": 34,
+  "model": "@cf/zai-org/glm-4.7-flash",
+  "request": "choose-dinner",
+  "turn": 1,
+  "ms": 21186,
+  "result": {
+   "object": "chat.completion",
+   "created": 1798049360,
+   "model": "@cf/zai-org/glm-4.7-flash",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "{\"template\": \"rsvp\", \"data\": {\"title\": \"New Year's Eve Dinner\", \"date\": \"2027-01-01\", \"time\": \"19:00\", \"place\": \"Home\", \"host\": \"You\", \"details\": \"Join us for a festive New Year's Eve dinner to ring in the new year together. We'll have great food, drinks, and company to celebrate the end of 2026 and the start of 2027.\", \"bring\": [\"A bottle of your favorite drink\", \"A small gift for the gift exchange\"], \"replyBy\": \"2026-12-30\", \"moreLink\": \"mailto:you@example.com?subject=RSVP%20for%20New%20Year's%20Eve%20Dinner\", \"askGuests\": true}}",
+      "refusal": null,
+      "annotations": null,
+      "audio": null,
+      "function_call": null,
+      "reasoning": null,
+      "reasoning_content": null
+     },
+     "logprobs": null,
+     "finish_reason": "stop",
+     "stop_reason": 154827,
+     "token_ids": null,
+     "routed_experts": null
+    }
+   ],
+   "service_tier": null,
+   "usage": {
+    "prompt_tokens": 1612,
+    "completion_tokens": 173,
+    "total_tokens": 1785,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "neurons": 15.163200378417969
+   },
+   "prompt_logprobs": null,
+   "prompt_token_ids": null,
+   "prompt_text": null,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "metrics": null
+  }
+ },
+ {
+  "call": 35,
+  "model": "@cf/zai-org/glm-4.7-flash",
+  "request": "rsvp-v2",
+  "turn": 1,
+  "ms": 16348,
+  "result": {
+   "object": "chat.completion",
+   "created": 1798049360,
+   "model": "@cf/zai-org/glm-4.7-flash",
+   "choices": [
+    {
+     "index": 0,
+     "message": {
+      "role": "assistant",
+      "content": "{\n  \"title\": \"Leo's 8th Birthday Party\",\n  \"date\": \"2027-01-16\",\n  \"time\": \"14:00\",\n  \"endTime\": \"16:00\",\n  \"place\": \"14 Oak Lane\",\n  \"host\": \"Leo's Parents\",\n  \"details\": \"Join us to celebrate Leo turning eight! There will be games, snacks, and cake. We hope you can make it to help celebrate this special milestone.\",\n  \"bring\": [\n    \"A change of clothes\",\n    \"A swimsuit (if applicable)\",\n    \"A smile\"\n  ],\n  \"replyBy\": \"2027-01-10\",\n  \"askGuests\": true\n}",
+      "refusal": null,
+      "annotations": null,
+      "audio": null,
+      "function_call": null,
+      "reasoning": null,
+      "reasoning_content": null
+     },
+     "logprobs": null,
+     "finish_reason": "stop",
+     "stop_reason": 154827,
+     "token_ids": null,
+     "routed_experts": null
+    }
+   ],
+   "service_tier": null,
+   "usage": {
+    "prompt_tokens": 320,
+    "completion_tokens": 149,
+    "total_tokens": 469,
+    "prompt_tokens_details": {
+     "cached_tokens": 0
+    },
+    "neurons": 7.183600425720215
+   },
+   "prompt_logprobs": null,
+   "prompt_token_ids": null,
+   "prompt_text": null,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "metrics": null
+  }
+ },
+ {
+  "call": 36,
+  "model": "@cf/openai/gpt-oss-20b",
+  "request": "choose-dinner",
+  "turn": 1,
+  "ms": 765,
+  "result": {
+   "created_at": 1798049360,
+   "incomplete_details": null,
+   "instructions": null,
+   "metadata": null,
+   "model": "@cf/openai/gpt-oss-20b",
+   "object": "response",
+   "output": [
+    {
+     "summary": [],
+     "type": "reasoning",
+     "content": [
+      {
+       "text": "Need rsvp.",
+       "type": "reasoning_text"
+      }
+     ],
+     "encrypted_content": null,
+     "status": null
+    },
+    {
+     "content": [
+      {
+       "annotations": [],
+       "text": "{\"template\":\"rsvp\",\"data\":{\"title\":\"New Year's Eve Dinner\",\"date\":\"2026-12-31\",\"time\":\"19:00\",\"place\":\"My House, 123 Main St, Springfield\",\"host\":\"John Doe\",\"details\":\"Join us for a cozy dinner to ring in the new year. We'll have a potluck style meal, drinks, and a toast at midnight. Feel free to bring a dish to share!\",\"bring\":[\"Dish to share\",\"Drink\"],\"replyBy\":\"2026-12-20\",\"askGuests\":true}}",
+       "type": "output_text",
+       "logprobs": null
+      }
+     ],
+     "role": "assistant",
+     "status": "completed",
+     "type": "message",
+     "phase": null
+    }
+   ],
+   "parallel_tool_calls": true,
+   "temperature": 0.4,
+   "tool_choice": "none",
+   "tools": [],
+   "top_p": 1,
+   "background": false,
+   "max_output_tokens": 5000,
+   "max_tool_calls": null,
+   "previous_response_id": null,
+   "prompt": null,
+   "reasoning": {
+    "context": null,
+    "effort": "low",
+    "generate_summary": null,
+    "mode": null,
+    "summary": null
+   },
+   "service_tier": "auto",
+   "status": "completed",
+   "text": null,
+   "top_logprobs": null,
+   "truncation": "disabled",
+   "usage": {
+    "input_tokens": 1671,
+    "output_tokens": 129,
+    "total_tokens": 1800,
+    "neurons": 33.60905838012695
+   },
+   "user": null,
+   "presence_penalty": 0,
+   "frequency_penalty": 0,
+   "kv_transfer_params": null,
+   "ec_transfer_params": null,
+   "input_messages": null,
+   "output_messages": null
+  }
+ }
+]

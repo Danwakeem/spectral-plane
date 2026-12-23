@@ -1,0 +1,45 @@
+async () => {
+const T = {
+rsvp: ["Invite people to a party, dinner or meetup: the date, place and details, with a way for them to say whether they are coming.", `{title: text<=100 (The name of the event), date: YYYY-MM-DD, time?: HH:MM, endTime?: HH:MM, place?: text<=150, host?: text<=60 (Who is inviting), details?: text<=1000 (A few sentences about the event), bring?: [text<=80] 0-12 items (Things to bring), replyBy?: YYYY-MM-DD (Answer by this day, YYYY-MM-DD), moreLink?: https-or-mailto-url (A map or more information: an https: or mailto: address), askGuests?: true|false (Ask how many others each person brings)}`],
+trip: ["Plan a trip with others: day by day events and places, who is going, and a packing or to-do list.", `{title: text<=100, where?: text<=100 (Destination), summary?: text<=500, who?: [text<=60] 0-20 items (Names of the people going), days: [{title: text<=80 (What the day is about), date?: YYYY-MM-DD, events?: [{what: text<=120, time?: HH:MM, place?: text<=100, note?: text<=200, link?: https-or-mailto-url (An https: or mailto: address)}] 0-10 items}] 1-21 items, packing?: [text<=80] 0-30 items, todo?: [text<=120] 0-30 items (Things to sort out before going)}`],
+calendar: ["Show several events on their dates, such as a schedule for a season, a course or a project, as a month view or an agenda.", `{title: text<=100, intro?: text<=400, view?: "month"|"agenda" ("month" shows month grids above the list; "agenda" is the list alone. Default "month"), events: [{date: YYYY-MM-DD, title: text<=120, endDate?: YYYY-MM-DD (Last day, for an event of several days, YYYY-MM-DD), time?: HH:MM, place?: text<=100, note?: text<=200, link?: https-or-mailto-url (An https: or mailto: address)}] 1-60 items}`],
+quiz: ["A light or serious quiz: questions with choices, one right answer each, and a score with a message at the end.", `{title: text<=100, intro?: text<=300, questions: [{question: text<=200, choices: [text<=100] 2-5 items, answer: text<=100 (The right choice, copied exactly from choices), why?: text<=200 (One line shown after answering)}] 1-20 items, results?: [{atLeast: int 0-100 (Lowest percent right that gets this message), message: text<=150}] 0-4 items}`],
+explainer: ["Explain a topic or how to do something: sections, numbered steps, a box of key points and an optional simple bar chart.", `{title: text<=100, intro?: text<=400, keyPoints?: [text<=160] 0-6 items (The few things to remember), sections: [{heading: text<=100, text: text<=1200 (A blank line starts a new paragraph), steps?: [text<=200] 0-10 items}] 1-10 items, chart?: {title: text<=80, unit?: text<=12 (Written after each number, such as "%" or "kg"; no space needed), bars: [{label: text<=40, value: number 0-1000000000}] 2-10 items}, links?: [{label: text<=80, url: https-or-mailto-url (An https: or mailto: address)}] 0-8 items}`],
+plan: ["Show a bigger plan as stages and items, with one marked “you are here”, so a task or pull request can be seen inside the whole.", `{title: text<=100, goal?: text<=400 (What the whole plan is for), stages: [{title: text<=80, items: [{title: text<=120, status: "done"|"here"|"next"|"later" (Exactly one item in the whole plan is "here"), note?: text<=300, link?: https-or-mailto-url (For example the pull request: an https: address)}] 1-10 items}] 1-8 items}`],
+summary: ["A short report or update: one headline, a few key numbers, and sections of text or bullet points.", `{title: text<=100, headline: text<=200 (The one sentence that matters most), date?: YYYY-MM-DD, numbers?: [{label: text<=40, value: text<=16 (Short, such as "42%" or "$1,200"), note?: text<=60}] 0-6 items, sections: [{heading: text<=80, text?: text<=1000, points?: [text<=200] 0-10 items}] 1-8 items, links?: [{label: text<=80, url: https-or-mailto-url (An https: or mailto: address)}] 0-8 items}`],
+comparison: ["Help choose between a few options by comparing them on the same points and saying which one you recommend and why.", `{title: text<=100, intro?: text<=400, options: [{name: text<=40, link?: https-or-mailto-url (An https: or mailto: address)}] 2-5 items, criteria: [{name: text<=60 (What is compared, such as Price), values: [text<=120] 2-5 items (One per option, in the order of options)}] 1-8 items, pick: text<=40 (The name of the recommended option, copied exactly from options), why: text<=500 (Why that one)}`],
+list: ["A checklist, packing list, menu or ranked list of favourites, optionally in groups.", `{title: text<=100, intro?: text<=400, kind?: "checklist"|"ranked" (Default "checklist"), items: [{text: text<=150, group?: text<=60 (Items with the same group are shown together under it), note?: text<=200, done?: true|false (Already ticked off (checklist only)), link?: https-or-mailto-url (An https: or mailto: address)}] 1-60 items}`],
+};
+const rules = `Use the facts in the request. Never make up names, addresses, dates, prices or links the person did not give. Write the other content (descriptions, ideas, questions) yourself, enough to make the page useful.
+A date without a year means the next such date after today. Fill a link field only with an address that is written in the request.`;
+const head = `You make a web page by filling a template with data. Today is Wednesday 2026-12-23.`;
+const chooseSys = `${head}
+Pick the one template that fits the request best. Reply with one JSON object and nothing else: no code fence, no commentary: {"template": "<id>", "data": <that template's data>}.
+${rules}
+In a data shape, "?" marks an optional field: leave it out if you have nothing real for it.
+The templates:
+${Object.entries(T).map(([id,[use,shape]])=>`- ${id}: ${use}\n  data: ${shape}`).join('\n')}`;
+const oneSys = shape => `${head}
+Reply with one JSON object and nothing else: no code fence, no commentary.
+${rules}
+The object's shape ("?" marks an optional field: leave it out if you have nothing real for it):
+${shape}`;
+const quizSys = `${head}
+Reply with one JSON object and nothing else: no code fence, no commentary.
+${rules}
+The object's shape. A field marked (optional) may be left out: leave it out if you have nothing real for it. A field's name is exactly the word before any space:
+${T.quiz[1].replace(/(\w+)\?:/g,'$1 (optional):')}`;
+const nye = "We're having people round for a New Year's Eve dinner at 7pm, can you make something so they can tell me if they're coming?";
+const jobs = [
+ ['@cf/google/gemma-4-26b-a4b-it','choose-dinner',chooseSys,nye],
+ ['@cf/google/gemma-4-26b-a4b-it','quiz-v3',quizSys,"Make a silly five question quiz about penguins for our office party."],
+ ['@cf/zai-org/glm-4.7-flash','choose-dinner',chooseSys,nye],
+ ['@cf/zai-org/glm-4.7-flash','rsvp-v2',oneSys(T.rsvp[1]),"Make an invite for Leo's 8th birthday party on Saturday 16 January from 2 to 4 pm at our house, 14 Oak Lane. Parents are welcome to stay, so ask how many are coming."],
+ ['@cf/openai/gpt-oss-20b','choose-dinner',chooseSys,nye],
+];
+return Promise.all(jobs.map(async ([model,req,system,user]) => {
+  const messages=[{role:'system',content:system},{role:'user',content:user}];
+  const b = model.includes('gpt-oss') ? {input: messages, max_output_tokens: 5000, temperature: 0.4, reasoning: {effort:'low'}} : {messages, max_completion_tokens: 4000, temperature: 0.4, chat_template_kwargs: {enable_thinking:false}};
+  const t=Date.now(); try { const r=await cloudflare.request({method:'POST',path:`/accounts/${accountId}/ai/run/${model}`,body:b}); return {trial:true,model,req,turn:1,ms:Date.now()-t,result:r.result??r}; } catch(e) { return {trial:true,model,req,turn:1,ms:Date.now()-t,error:String(e.message).split(accountId).join('<account>')}; }
+}));
+}
