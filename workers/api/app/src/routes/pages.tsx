@@ -444,7 +444,8 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
     // A pin shows at once, on top of whatever the list says, and stays until the list agrees (also across a folder or a search).
     const mine: Choice = { at: pinning ? new Date().toISOString() : null, saved: false };
     setChosen((now) => new Map(now).set(page.id, mine));
-    const done = await inClickOrder(() => setPinned(session.csrf, page.id, pinning, spaceId));
+    // A request that fails at the network is a write that did not happen: it is taken back with the words a refused one gets.
+    const done = await inClickOrder(() => setPinned(session.csrf, page.id, pinning, spaceId)).catch(() => ({ ok: false as const, code: "failed" }));
     if (done.ok) {
       setChosen((now) => (now.get(page.id) === mine ? new Map(now).set(page.id, { ...mine, saved: true }) : now));
       say(true, pinning ? `Pinned “${page.title}”.` : `Unpinned “${page.title}”.`);
@@ -487,6 +488,8 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
     }
     // The list is read again before the bar is freed, so the cards never show the old state next to the notice.
     if (done.size > 0) await revalidator.revalidate();
+    // The list just read says how these are now: what the pin buttons remembered of them would hide it (T-0253).
+    if (kind === "pin" || kind === "unpin") setChosen((now) => new Map([...now].filter(([id]) => !done.has(id))));
     setWorking(false);
     // What was done leaves the selection; what failed stays ticked, and so does anything else that was ticked.
     setSelected((now) => (failed.size === 0 ? new Set() : new Set([...now].filter((key) => !(key.startsWith("page:") && done.has(key.slice(5)))))));

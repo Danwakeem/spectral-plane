@@ -327,6 +327,23 @@ describe("pinned pages", () => {
     await page.unroute("**/_api/pages/pin");
     for (const t of ["Alpha", "Beta", "Gamma"]) await settled(page, () => tile(t).getByRole("button", { name: `Unpin ${t}` }).click());
     await count(section(), 0);
+    // A bulk Unpin of a saved pin, while a pin made after it is still being saved, takes its tile off without a reload (T-0253).
+    await page.route("**/_api/pages/pin", (route) => held.push(route));
+    for (const t of ["Alpha", "Beta"]) await card(t).getByRole("button", { name: `Pin ${t}`, exact: true }).click();
+    const alphaRead = read();
+    await releaseNewest();
+    await alphaRead;
+    await expect.poll(() => held.length).toBe(1);
+    await card("Alpha").getByLabel("Select the page Alpha").check();
+    await page.getByRole("region", { name: "Selected items" }).getByRole("button", { name: /^More actions/ }).click();
+    await page.getByRole("menuitem", { name: "Unpin" }).click();
+    await page.getByRole("status").filter({ hasText: "1 page unpinned." }).waitFor();
+    await count(tile("Alpha"), 0);
+    await see(tile("Beta"));
+    await releaseNewest();
+    await page.unroute("**/_api/pages/pin");
+    await settled(page, () => tile("Beta").getByRole("button", { name: "Unpin Beta" }).click());
+    await count(section(), 0);
     // 2. A pin, then a folder is opened before the save lands: the strip has the new pin the whole time.
     await page.route("**/_api/pages/pin", (route) => held.push(route));
     await card("Alpha").getByRole("button", { name: "Pin Alpha", exact: true }).click();

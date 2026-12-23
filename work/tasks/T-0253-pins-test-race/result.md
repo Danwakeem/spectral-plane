@@ -42,3 +42,18 @@ Cost: a waiting write is lost if the tab is closed or reloaded before it is sent
 - Not run: the `view` and `smoke` projects and `scripts/*.test.sh` (nothing they cover changed).
 
 No test was skipped or retried. `workers/api/README.md` says the writes go one at a time.
+
+## Fix round after the first review (rebased on `origin/main` at #310, no conflicts)
+
+The review found that keeping the optimistic entries until all of them agree left a tile on screen after a bulk Unpin, in two cases. Stored data was right.
+
+- `runBulk` now drops the entries of the pages it pinned or unpinned, once the list has been read again. This covers a bulk Unpin of a saved pin while a later single pin's write is still on its way.
+- A pin or unpin whose request fails at the network is now handled as a refused one: the entry is dropped and the screen says "Nothing was changed. Please try again." On `main` the request's error was not caught: the tile stayed shown as pinned, with no words, until a reload. If the server had saved it and only the answer was lost, the words are wrong until the list is next read.
+- `pins-react.test.mjs` has one new step in the T-0193 test for the first case. It passes, and fails without the `runBulk` line (the tile stays). The network case was checked once with a temporary copy of the test (the refused write replaced by an aborted one: 7 passed); no test was added for it.
+
+### Checks of this round
+
+- `pins-react`: 20 of 20 runs passed under 4 busy loops on 4 cores.
+- Full browser suite, once: 41 files, 374 passed, 3 skipped.
+- `npx vitest run --project workers`: 76 files, 1883 passed.
+- `npm run build:app`, `npm run check`, `npm run lint:react`, `scripts/work-check lint`: pass.
