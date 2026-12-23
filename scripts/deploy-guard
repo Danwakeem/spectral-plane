@@ -793,6 +793,26 @@ check_strictly_public() {
     fail "$1" "compatibility_flags must include \"global_fetch_strictly_public\" (the Worker fetches pictures from addresses)"
 }
 
+# --- compatibility flags (T-0255) ---
+# A flag changes the runtime under a whole Worker (its built-ins, and so what can print), so each is a reviewed change
+# to this line. Node compatibility needs none: both compatibility dates are past 2026-08-04, which turns it on.
+API_FLAGS='["global_fetch_strictly_public"]'
+
+# check_compat_flags CONFIG: the API Worker's flags are exactly API_FLAGS and the viewer has none, at the top level or
+# under `env`. A missing flag of the API's is check_strictly_public's to report.
+check_compat_flags() {
+  local want
+  case $1 in
+    "$API_CONFIG") want=$API_FLAGS ;;
+    "$VIEW_CONFIG") want='[]' ;;
+    *) return 0 ;;
+  esac
+  jq -e --argjson want "$want" \
+    '(.compatibility_flags // []) as $top
+     | ($top == $want or $top == []) and ([del(.compatibility_flags) | .. | objects | select(has("compatibility_flags"))] == [])' \
+    "$1" >/dev/null 2>&1 || fail "$1" "compatibility_flags must be exactly $want (any other flag is refused)"
+}
+
 check_workflows
 configs=0
 checked=' '
@@ -804,6 +824,7 @@ add_config() {
   check_assets_setting "$1"
   check_browser_setting "$1"
   check_durable_objects "$1"
+  check_compat_flags "$1"
 }
 while IFS= read -r f; do
   [ -f "$f" ] || continue

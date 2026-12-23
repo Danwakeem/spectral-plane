@@ -29,7 +29,7 @@ BS=$(printf '%b' '\0134') # one backslash, for the escape fixtures
 GATE="        if: steps.fresh.outputs.fresh == 'true'"
 ROLLBACK_IF="        if: failure() && steps.deploy_start.outputs.started == 'true'"
 # Raise or lower this with the cases: it fails a run that silently skips some.
-EXPECTED_CHECKS=604
+EXPECTED_CHECKS=614
 MAX_WORKERS=8
 
 passed=0
@@ -1051,6 +1051,24 @@ rejects "the API config without global_fetch_strictly_public" "$STRICT_MISSING"
 fixture
 jq 'del(.compatibility_flags)' "$ROOT/$CONFIG" >"$CONFIG"
 rejects "the API config with no compatibility flags" "$STRICT_MISSING"
+
+# No other flag on either Worker (T-0255).
+API_PINNED="$CONFIG: compatibility_flags must be exactly [\"global_fetch_strictly_public\"] (any other flag is refused)"
+VIEW_PINNED="$VIEW_CONFIG: compatibility_flags must be exactly [] (any other flag is refused)"
+for flag in nodejs_compat no_nodejs_compat nodejs_als global_fetch_strictly_public; do
+  fixture
+  jq --arg f "$flag" '.compatibility_flags += [$f]' "$ROOT/$CONFIG" >"$CONFIG"
+  rejects "the API config with a further flag: $flag" "$API_PINNED"
+  fixture
+  jq --arg f "$flag" '.compatibility_flags = [$f]' "$ROOT/$VIEW_CONFIG" >"$VIEW_CONFIG"
+  rejects "the viewer config with a flag: $flag" "$VIEW_PINNED"
+done
+fixture
+jq '.env.x.compatibility_flags = ["nodejs_compat"]' "$ROOT/$CONFIG" >"$CONFIG"
+rejects "a flag under env in the API config" "$API_PINNED"
+fixture
+jq '.env.x.compatibility_flags = ["nodejs_compat"]' "$ROOT/$VIEW_CONFIG" >"$VIEW_CONFIG"
+rejects "a flag under env in the viewer config" "$VIEW_PINNED"
 
 # The guard and the smoke each write the origin out; they must say the same.
 guard_origin=$(sed -n 's/^PRODUCTION_ORIGIN=//p' "$HERE/deploy-guard")
