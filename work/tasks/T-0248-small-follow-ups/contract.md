@@ -1,7 +1,7 @@
 ---
 id: T-0248
 title: "Small follow-ups from the reviews of T-0244, T-0245 and T-0246"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
