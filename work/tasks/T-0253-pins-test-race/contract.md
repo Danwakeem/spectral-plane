@@ -1,7 +1,7 @@
 ---
 id: T-0253
 title: "Find why pins-react failed on main and fix the cause"
-status: ready
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
