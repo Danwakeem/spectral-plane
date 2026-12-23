@@ -44,7 +44,7 @@ export const SUMMARY: PageTemplate<Summary> = {
   },
   check: (d) => d.sections.flatMap((s, n) => (s.text || s.points ? [] : [`sections[${n}]: give it text, points or both`])),
   render(d) {
-    const id = ids();
+    const id = ids(["numbers", "links"]);
     const numbers = d.numbers
       ? `<section id="numbers"><dl data-look="stats">${d.numbers.map((n) => `<div><dt>${esc(n.label)}</dt><dd>${esc(n.value)}${n.note ? `<small>${esc(n.note)}</small>` : ""}</dd></div>`).join("")}</dl></section>`
       : "";

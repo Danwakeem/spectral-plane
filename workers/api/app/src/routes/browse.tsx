@@ -78,6 +78,7 @@ function CopyBody({ template, space, onClose }: { template: TemplateData; space:
   const [visibility, setVisibility] = useState<"public" | "restricted">(space === null ? "public" : "restricted");
   const [visitors, setVisitors] = useState(false);
   const busy = fetcher.state !== "idle";
+  const note = space === null ? template.note : (template.spaceNote ?? template.note);
   const said = fetcher.data && "message" in fetcher.data ? fetcher.data : undefined;
   const make = () => void fetcher.submit({ csrf: session.csrf, templateId: template.id, visibility, ...(visibility === "public" && visitors ? { visitors: "yes" } : {}), ...(space === null ? {} : { space: space.id }) }, { method: "post" });
   return (
@@ -86,7 +87,7 @@ function CopyBody({ template, space, onClose }: { template: TemplateData; space:
         <DialogTitle>{template.title}</DialogTitle>
         <DialogDescription>{template.description}</DialogDescription>
       </DialogHeader>
-      {template.note !== undefined && <p className="rounded-md border bg-muted/50 px-3 py-2 text-sm">{template.note}</p>}
+      {note !== undefined && <p className="rounded-md border bg-muted/50 px-3 py-2 text-sm">{note}</p>}
       <RadioGroup value={visibility} onValueChange={(next) => setVisibility(next === "restricted" ? "restricted" : "public")} aria-label="Who can see your copy" className="gap-4">
         {space === null && <div className="flex items-start gap-3">
           <RadioGroupItem value="public" id="copy-public" className="mt-0.5" />
@@ -156,7 +157,9 @@ export function Component() {
 
       {found.length === 0 && (
         <p role="status" className="text-sm text-muted-foreground">
-          No templates match your search. <button type="button" onClick={() => setQuery("")} className="cursor-pointer underline">Clear search</button>
+          {category === null ? "No templates match your search." : `No templates in ${category} match your search.`}{" "}
+          {category !== null && <><button type="button" onClick={() => setCategory(null)} className="cursor-pointer underline">Search all categories</button>{" or "}</>}
+          <button type="button" onClick={() => setQuery("")} className="cursor-pointer underline">{category === null ? "Clear search" : "clear the search"}</button>
         </p>
       )}
 

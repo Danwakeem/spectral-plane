@@ -43,7 +43,7 @@ export const EXPLAINER: PageTemplate<Explainer> = {
     links: [{ label: "More about yeast", url: "https://en.wikipedia.org/wiki/Baker%27s_yeast" }],
   },
   render(d) {
-    const id = ids();
+    const id = ids(["key-points", "chart", "links"]);
     const points = d.keyPoints ? `<section id="key-points" data-look="card"><h2>Key points</h2>${bullets(d.keyPoints)}</section>` : "";
     const sections = d.sections.map((s) => `<section id="${id(s.heading, "section")}"><h2>${esc(s.heading)}</h2>${prose(s.text)}${s.steps ? bullets(s.steps, "ol") : ""}</section>`);
     let chart = "";

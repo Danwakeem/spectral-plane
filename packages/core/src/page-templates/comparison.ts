@@ -58,6 +58,8 @@ export const COMPARISON: PageTemplate<Comparison> = {
       .map((o, i) => `<th scope="col"${mark(i)}>${o.link ? anchor(o.link, o.name) : esc(o.name)}${i === picked ? ' <span class="badge on">Pick</span>' : ""}</th>`)
       .join("");
     // One row group for each criterion: its name heads the row of values under it, without a column of its own.
+    // Four or five options can be wider than a phone: the box that then scrolls takes the keyboard's focus and is named for a screen reader (T-0244).
+    const scroller = d.options.length > 3 ? ' tabindex="0" role="region" aria-label="Comparison table, scrolls sideways"' : "";
     const rows = d.criteria
       .map(
         (c) =>
@@ -72,16 +74,16 @@ export const COMPARISON: PageTemplate<Comparison> = {
       lead: d.intro ? prose(d.intro) : "",
       body: [
         `<section id="recommendation" data-look="card"><p><span class="badge on">Recommendation</span></p><h2>${esc(d.pick)}</h2>${prose(d.why)}</section>`,
-        `<section id="comparison-table"><div class="compare-box"><table class="compare n${d.options.length}"><thead><tr>${head}</tr></thead>${rows}</table></div></section>`,
+        `<section id="comparison-table"><div class="compare-box"${scroller}><table class="compare n${d.options.length}"><thead><tr>${head}</tr></thead>${rows}</table></div></section>`,
       ].join("\n"),
       wide: true,
       style:
-        ".compare-box{overflow-x:auto;border:1px solid var(--border);border-radius:var(--radius);margin-bottom:1.25rem}" +
+        ".compare-box{container-type:inline-size;overflow-x:auto;border:1px solid var(--border);border-radius:var(--radius);margin-bottom:1.25rem}" +
         "table.compare{display:table;table-layout:fixed;width:100%;margin:0}table.compare.n4{min-width:28rem}table.compare.n5{min-width:35rem}" +
         "table.compare th,table.compare td{white-space:normal;overflow-wrap:anywhere}table.compare thead th{color:var(--foreground)}" +
         "table.compare thead small{display:block;font-weight:400}table.compare tbody th{background:var(--muted);color:var(--foreground);padding-block:.4rem}" +
-        // The name stays in view while the columns scroll.
-        "table.compare tbody th span{position:sticky;left:.6rem}table.compare tbody:last-child tr:last-child td{border-bottom:0}" +
+        // The name stays in view while the columns scroll, and wraps to the width of the box, not of the table.
+        "table.compare tbody th span{display:inline-block;max-width:calc(100cqi - 2rem);position:sticky;left:.6rem}table.compare tbody:last-child tr:last-child td{border-bottom:0}" +
         // The pick: a tint and a line down both sides, so it shows without colour too; its header says the word.
         "table.compare .pick{background:var(--accent);box-shadow:inset 2px 0 var(--tint),inset -2px 0 var(--tint)}table.compare thead .pick{box-shadow:inset 2px 0 var(--tint),inset -2px 0 var(--tint),inset 0 2px var(--tint)}" +
         "@media (max-width:34rem){table.compare th,table.compare td{padding-inline:.6rem}}",

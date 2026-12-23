@@ -80,7 +80,7 @@ export const CALENDAR: PageTemplate<Calendar> = {
   },
   check: (d) => d.events.flatMap((e, n) => (e.endDate && (e.endDate < e.date || daysOf(e).length >= 62) ? [`events[${n}].endDate: must be after date, and within 60 days of it`] : [])),
   render(d) {
-    const id = ids();
+    const id = ids(["agenda"]);
     const sorted = [...d.events].sort((a, b) => `${a.date} ${a.time ?? ""}`.localeCompare(`${b.date} ${b.time ?? ""}`));
     const byDay = new Map<string, typeof sorted>();
     for (const event of sorted) byDay.set(event.date, [...(byDay.get(event.date) ?? []), event]);

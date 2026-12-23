@@ -18,6 +18,8 @@ export interface Template {
   pageTitle?: string;
   /** One more line shown before a copy is made: what the copy needs to work. */
   note?: string;
+  /** The line shown instead of `note` when the copy is made in a shared space, whose dialog offers less. */
+  spaceNote?: string;
   html: string;
   /** The page's starting slots, in the order they are written; `at` is the copy's time. Each value is at most 2,048 bytes as JSON. */
   slotsAt(at: string): { key: string; value: unknown }[];

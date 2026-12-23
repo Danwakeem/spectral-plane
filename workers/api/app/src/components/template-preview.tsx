@@ -158,21 +158,30 @@ function Summary() {
   );
 }
 
-/** A table of three options, one of them picked. */
+/** A table of three options, one of them picked: each criterion's name is a band across the table, above its row of values. */
 function Comparison() {
+  const row = (head: boolean) => (
+    <div className="grid flex-1 grid-cols-3">
+      {[0, 1, 2].map((column) => (
+        <span key={column} className={cn("flex items-center px-1.5", column === 1 && "border-x border-primary/60 bg-primary/20")}>
+          <Line className={head ? "h-1.5 w-full bg-primary/50" : "w-2/3"} />
+        </span>
+      ))}
+    </div>
+  );
   return (
     <Sheet>
       <Title />
-      <div className={cn(BOX, "grid flex-1 grid-cols-4 grid-rows-4 overflow-hidden")}>
-        {Array.from({ length: 16 }, (_, cell) => {
-          const column = cell % 4;
-          const head = cell < 4;
-          return (
-            <span key={cell} className={cn("flex items-center px-1.5", cell < 12 && "border-b", column === 2 && "bg-primary/20")}>
-              {!(head && column === 0) && <Line className={cn("w-full", head && "h-1.5 bg-primary/50")} />}
+      <div className={cn(BOX, "flex min-h-0 flex-1 flex-col overflow-hidden")}>
+        {row(true)}
+        {["w-1/4", "w-1/3", "w-1/5"].map((width) => (
+          <div key={width} className="flex flex-[2] flex-col border-t">
+            <span className="flex flex-1 items-center bg-muted px-1.5">
+              <Line className={cn("bg-muted-foreground/60", width)} />
             </span>
-          );
-        })}
+            {row(false)}
+          </div>
+        ))}
       </div>
     </Sheet>
   );
