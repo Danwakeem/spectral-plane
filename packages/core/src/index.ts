@@ -189,3 +189,4 @@ export { isPageName, normalHost, RESERVED_PAGE_NAMES } from "./site-names";
 export type * from "./store";
 
 export { TEMPLATES, type Template } from "./templates";
+export { checkPageTemplateData, PAGE_TEMPLATES, renderPageTemplate, type ObjectSchema, type PageTemplate, type RenderedTemplate, type Schema, type TemplateData } from "./page-templates";
