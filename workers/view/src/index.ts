@@ -1,14 +1,16 @@
 // First, before anything else loads: see packages/core/src/log-guard.ts.
 import "@spectral/core/log-guard";
-// The artifact origin (R-0003 §1.1): untrusted HTML is served here and nowhere
-// else. No storage bindings; links are resolved by spectral-api over RPC.
+// The artifact origin (R-0003 §1.1), and the public pages of a connected domain (R-0027 §7): untrusted HTML is served
+// here and nowhere else. No storage bindings; links are resolved by spectral-api over RPC.
 // Logging goes through logEvent only: the path holds the capability (R-0003 §1.4).
 import { logEvent } from "@spectral/core/log";
 import { addPreviewTags, previewTags } from "@spectral/core/preview-tags";
 import { SDK_FILES } from "@spectral/core/sdk-files";
 import { FAVICON_SVG, faviconIco } from "./favicon";
 import { FAVICON_HEADERS, STATE_ANSWER_HEADERS } from "./header-constants";
-import { withPageSecurityHeaders, withSecurityHeaders } from "./security-headers";
+import { isOwnHost } from "./host";
+import { withPageSecurityHeaders, withSecurityHeaders, withSitePageSecurityHeaders, withSiteSecurityHeaders } from "./security-headers";
+import { siteHomePage, type SitePage } from "./site-home";
 
 export interface Env {
   /** spectral-api's ViewResolver entrypoint. */
@@ -23,9 +25,23 @@ export interface Env {
     readState(linkId: string): Promise<StateAnswer>;
     /** A guest's change, from the request body as sent. Null as readState. */
     writeState(linkId: string, body: Uint8Array): Promise<StateAnswer>;
+    // A connected domain (T-0236). Each answers only for a live domain, and only with public pages of its owner.
+    /** The stored name of a live domain, or null. */
+    findSite(host: string): Promise<{ hostname: string } | null>;
+    siteHome(host: string): Promise<{ hostname: string; pages: SitePage[] } | null>;
+    sitePage(host: string, page: { linkId: string } | { name: string }): Promise<{ html: Uint8Array } | null>;
+    sitePreview(host: string, linkId: string): Promise<Uint8Array | null>;
+    siteImage(host: string, imageId: string): Promise<{ contentType: string; bytes: Uint8Array } | null>;
+    /** `page` is a link id or a short name. */
+    siteReadState(host: string, page: string): Promise<StateAnswer>;
+    siteWriteState(host: string, page: string, body: Uint8Array): Promise<StateAnswer>;
   };
   /** This Worker's public origin, named in the CSP. Never taken from the request. */
   ARTIFACT_ORIGIN: string;
+  /** This Worker's own workers.dev origin, the other host it serves as its own (`isOwnHost`). */
+  VIEW_ORIGIN?: string;
+  /** Local runs and tests only: further host names that are the viewer's own, comma-separated. Never set in production. */
+  DEV_HOSTS?: string;
   /** The management app's origin, where the bare root sends a visitor (T-0143). Configured; never taken from the request. */
   APP_ORIGIN: string;
   /** The vendored UI SDK and its _headers (assets/). Reached only through sdkFile. */
@@ -82,6 +98,13 @@ User-agent: *
 Disallow: /
 `;
 
+// On a connected domain nothing is for search engines either (FDN-106). The preview bots may fetch what a shared link leads to.
+const SITE_ROBOTS_TXT = `${PREVIEW_BOTS.map((bot) => `User-agent: ${bot}\n`).join("")}Allow: /
+
+User-agent: *
+Disallow: /
+`;
+
 const FAVICON_PATHS = new Set(["/favicon.svg", "/favicon.ico"]);
 
 const notFound = () => text("Not found\n", 404);
@@ -126,11 +149,12 @@ async function cappedBody(request: Request): Promise<Uint8Array> {
  * /a/. Everything else is JSON, never a redirect. Any origin may read the answer, because the page
  * runs in a sandbox whose origin is "null"; requests carry no cookie, and the API sends no such permission.
  */
-async function state(request: Request, env: Env, linkId: string): Promise<Response> {
-  const answer =
-    request.method === "POST"
-      ? await env.API.writeState(linkId, await cappedBody(request))
-      : await env.API.readState(linkId);
+async function state(
+  request: Request,
+  read: () => Promise<StateAnswer>,
+  write: (body: Uint8Array) => Promise<StateAnswer>,
+): Promise<Response> {
+  const answer = request.method === "POST" ? await write(await cappedBody(request)) : await read();
   let response: Response;
   if (!answer) response = notFound();
   else if (answer.ok) response = Response.json(answer.value);
@@ -179,7 +203,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   const stateId = /^\/s\/([^/]+)$/.exec(pathname)?.[1];
   if (stateId) {
     if (request.method === "GET" || request.method === "HEAD" || request.method === "POST") {
-      return state(request, env, stateId);
+      return state(request, () => env.API.readState(stateId), (body) => env.API.writeState(stateId, body));
     }
     return text("Method not allowed\n", 405, { Allow: "GET, HEAD, POST" });
   }
@@ -199,13 +223,64 @@ async function route(request: Request, env: Env): Promise<Response> {
   return linkId ? page(env, linkId) : notFound();
 }
 
+/**
+ * A request on a live connected domain (R-0027 §7): the home list, the owner's public pages by short name or link id,
+ * their pictures and state. Never the app, sign-in or a restricted page. `host` is the stored name. Another owner's
+ * page, a page that is not public and an unknown one are answered alike.
+ */
+async function siteRoute(request: Request, env: Env, host: string): Promise<Response> {
+  const { pathname } = new URL(request.url);
+  const statePage = /^\/s\/([^/]+)$/.exec(pathname)?.[1];
+  if (statePage) {
+    if (request.method === "GET" || request.method === "HEAD" || request.method === "POST") {
+      return state(request, () => env.API.siteReadState(host, statePage), (body) => env.API.siteWriteState(host, statePage, body));
+    }
+    return text("Method not allowed\n", 405, { Allow: "GET, HEAD, POST" });
+  }
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return text("Method not allowed\n", 405, { Allow: "GET, HEAD" });
+  }
+  if (pathname === "/") {
+    const home = await env.API.siteHome(host);
+    return home ? new Response(siteHomePage(home.hostname, home.pages), { headers: { "Content-Type": "text/html; charset=utf-8" } }) : notFound();
+  }
+  if (pathname === "/robots.txt") return text(SITE_ROBOTS_TXT, 200);
+  const icon = favicon(pathname);
+  if (icon) return icon;
+  const imageId = /^\/i\/([^/]+)$/.exec(pathname)?.[1];
+  if (imageId) return picture(await env.API.siteImage(host, imageId));
+  const previewOf = /^\/a\/([^/]+)\/preview\.jpg$/.exec(pathname)?.[1];
+  if (previewOf) {
+    const bytes = await env.API.sitePreview(host, previewOf);
+    return bytes ? new Response(bytes, { headers: { "Content-Type": "image/jpeg" } }) : notFound();
+  }
+  const linkId = /^\/a\/([^/]+)$/.exec(pathname)?.[1];
+  const name = /^\/([^/]+)$/.exec(pathname)?.[1];
+  if (!linkId && !name) return notFound();
+  // As stored, with no link preview tags: they would name the long link on speck.page.
+  const viewed = await env.API.sitePage(host, linkId ? { linkId } : { name: name! });
+  return viewed ? new Response(viewed.html, { headers: { "Content-Type": "text/html; charset=utf-8" } }) : notFound();
+}
+
 export default {
   async fetch(request, env) {
     let response: Response;
+    // Set only for a live connected domain: the stored name, and the origin its answers' policy may name.
+    let site: { hostname: string; origin: string } | null = null;
     try {
-      const file = await sdkFile(request, env);
-      if (file) return file;
-      response = await route(request, env);
+      // Before anything else, the SDK files included: a host that is not the viewer's own is a live domain or gets nothing.
+      const url = new URL(request.url);
+      const own = isOwnHost(url, env);
+      if (!own && url.port === "") {
+        const found = await env.API.findSite(url.hostname);
+        if (found) site = { hostname: found.hostname, origin: "https://" + found.hostname };
+      }
+      if (!own && !site) response = notFound();
+      else {
+        const file = await sdkFile(request, env);
+        if (file) return file;
+        response = site ? await siteRoute(request, env, site.hostname) : await route(request, env);
+      }
     } catch {
       // The error is deliberately not bound: nothing in it may be logged.
       logEvent("error", 500, "view_request");
@@ -215,7 +290,11 @@ export default {
     const { pathname } = new URL(request.url);
     // A live page, and nothing else, also lets the browser load the planet for its tab (T-0117). A taken-down or unknown link is a 404 and keeps the plain set.
     const livePage = response.status === 200 && /^\/a\/[^/]+$/.test(pathname);
-    const secured = (livePage ? withPageSecurityHeaders : withSecurityHeaders)(response, env.ARTIFACT_ORIGIN);
+    // On a connected domain a page also answers at its short name, the one other kind of 200 at a single plain segment.
+    const namedPage = response.status === 200 && /^\/[a-z0-9-]+$/.test(pathname);
+    const secured = site
+      ? (livePage || namedPage ? withSitePageSecurityHeaders : withSiteSecurityHeaders)(response, env.ARTIFACT_ORIGIN, site.origin)
+      : (livePage ? withPageSecurityHeaders : withSecurityHeaders)(response, env.ARTIFACT_ORIGIN);
     // The planet never changes under its address and holds nothing of anyone's: the one answer a browser may keep.
     if (response.status === 200 && FAVICON_PATHS.has(pathname)) {
       for (const [name, value] of FAVICON_HEADERS) secured.headers.set(name, value);

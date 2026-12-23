@@ -342,6 +342,8 @@ export type SlotChangeOutcome =
  * write. A guest never creates or removes a slot.
  */
 export interface GuestSlotChange {
+  /** As the `onSite` of the reads: the change is made only if the page is a public page of this owner. */
+  onSite?: string;
   linkHash: string;
   key: string;
   /** The value as JSON text. Never null: a guest's `null` is the value `null`, and the slot stays. */
@@ -652,11 +654,13 @@ export interface ArtifactStore {
   readVersion(artifactId: string, version: number): Promise<{ title: string; html: Uint8Array } | null>;
   /** The bytes an unrevoked link shows: its pinned version, else the current one. */
   readLinked(linkHash: string): Promise<Uint8Array | null>;
+  // The reads below that take `onSite` serve a connected domain (T-0236) when it is given: the same rule, and only a
+  // public page of that owner (an account id or a space id). Without it they are as they were.
   /**
    * What the viewer serves for a link that is live (the same rule as `readLinked`): the bytes, the version, what
    * is added to it and whether it has a screenshot (T-0112). Null for a link that is unknown, revoked or of a suspended account.
    */
-  readLinkedPage(linkHash: string): Promise<{
+  readLinkedPage(linkHash: string, onSite?: string): Promise<{
     html: Uint8Array;
     version: number;
     previewSlot: 0 | 1 | 2;
@@ -668,7 +672,7 @@ export interface ArtifactStore {
     pictureVersion: number | null;
   } | null>;
   /** The screenshot `readLinkedPage` counts (`pictureVersion`), under the same rule, or null. */
-  readLinkedScreenshot(linkHash: string): Promise<Uint8Array | null>;
+  readLinkedScreenshot(linkHash: string, onSite?: string): Promise<Uint8Array | null>;
   /**
    * Stores the file, then its row: never a row without a file. Images are never changed. With a guard, only
    * within the account's limits: it then names the limit reached and the file is removed again.
@@ -681,7 +685,13 @@ export interface ArtifactStore {
    */
   countImageFetch(count: { owner: string; at: string; since: string; max: number }): Promise<boolean>;
   /** The image's bytes and type, only while its artifact has a link that is not revoked. */
-  readImage(idHash: string): Promise<{ contentType: string; bytes: Uint8Array } | null>;
+  readImage(idHash: string, onSite?: string): Promise<{ contentType: string; bytes: Uint8Array } | null>;
+  /** The live domain of this normalised host name whose owner (or space creator) is not suspended, or null. */
+  readLiveDomain(hostname: string): Promise<{ hostname: string; owner: string } | null>;
+  /** The link hash of the page this owner gave this short name, if the viewer may show it and it is still this owner's, or null. */
+  readNamedLink(owner: string, name: string): Promise<string | null>;
+  /** The owner's named pages the viewer may show, newest first, at most `limit`. `date` is when the version shown was made. */
+  listSitePages(owner: string, limit: number): Promise<{ name: string; title: string; date: string }[]>;
   /** The screenshot facts of a page's current version, or null for no such page. */
   screenshotTargetOf(artifactId: string, account?: string | null): Promise<ScreenshotTarget | null>;
   /**
@@ -743,11 +753,11 @@ export interface ArtifactStore {
    */
   changeSlot(change: SlotChange): Promise<SlotChangeOutcome>;
   /** Whether a link exists and is not revoked. */
-  isLinkLive(linkHash: string): Promise<boolean>;
+  isLinkLive(linkHash: string, onSite?: string): Promise<boolean>;
   /** Like changeSlot, for a guest: one transaction that also requires the link live, the slot to exist and the daily limit. */
   changeSlotAsGuest(change: GuestSlotChange): Promise<GuestSlotOutcome>;
   /** The page's newest change number and its slots, read through a link that is not revoked; null if there is none. */
-  readLinkedSlots(linkHash: string): Promise<{ seq: number; slots: StoredSlot[]; visitorsCanChange: boolean } | null>;
+  readLinkedSlots(linkHash: string, onSite?: string): Promise<{ seq: number; slots: StoredSlot[]; visitorsCanChange: boolean } | null>;
   /** The page's newest change number (0 for none), its slots by key, and its changes after `afterSeq` (none for null). */
   readSlots(
     artifactId: string,

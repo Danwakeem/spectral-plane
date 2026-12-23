@@ -204,6 +204,8 @@ async function startStackOnce({ entries = {}, artifactOrigin, github, google, pi
       ...script(entries.view),
       "--persist-to", `${dir}/view-state`,
       "--var", `ARTIFACT_ORIGIN:${artifactOrigin ?? view}`,
+      // Its own hosts besides the deployed ones: it takes no other name for itself unless told to (T-0236).
+      "--var", "DEV_HOSTS:127.0.0.1,localhost",
     ]);
     // A 404 (not 500) for a well-formed id means the binding reaches the API.
     await ready(`${view}/a/${"0".repeat(26)}`, (r) => r.status === 404, "dev:view");

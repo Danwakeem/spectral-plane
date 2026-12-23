@@ -519,7 +519,8 @@ check_header_use() {
 
 # --- the viewer's page policy (T-0128) ---
 # What a live page is served with was settled in T-0117: the viewer's CSP, with exactly two favicon addresses
-# added to img-src, and every answer going through withSecurityHeaders or withPageSecurityHeaders. Pinned as text,
+# added to img-src, and every answer going through withSecurityHeaders or withPageSecurityHeaders (on a connected
+# domain, their Site twins, which name its stored origin beside the artifact origin: T-0236). Pinned as text,
 # line for line, in the same way as the header module above. Changing the policy on purpose is a reviewed change
 # to this block (the canonical lines below) together with the source.
 VIEW_INDEX='workers/view/src/index.ts'
@@ -563,19 +564,33 @@ check_page_policy() {
   need_line "$c" "the sdk placeholder" 'export const SDK_SOURCE = "{sdk}";'
   need_line "$c" "the state placeholder" 'export const STATE_SOURCE = "{state}";'
   need_line "$c" "the image placeholder" 'export const IMAGE_SOURCE = "{images}";'
-  need_line "$h" "the sdk expansion" '      .replaceAll(SDK_SOURCE, artifactOrigin + "/_sdk/")'
-  need_line "$h" "the state expansion" '      .replaceAll(STATE_SOURCE, artifactOrigin + "/s/")'
-  need_line "$h" "the image expansion" '      .replaceAll(IMAGE_SOURCE, artifactOrigin + "/i/")'
-  need_line "$h" "the favicon address" '      .replaceAll(FAVICON_ICO_SOURCE, artifactOrigin + "/favicon.ico")'
-  need_line "$h" "the favicon address" '      .replaceAll(FAVICON_SVG_SOURCE, artifactOrigin + "/favicon.svg"),'
+  need_line "$h" "the origins a source names" \
+    '  const sources = (path: string) => (siteOrigin === undefined ? artifactOrigin + path : artifactOrigin + path + " " + siteOrigin + path);'
+  [ "$(grep -c 'sources =' "$h")" -eq 1 ] || fail "$h" "page policy: the origins a source names must be defined once"
+  need_line "$h" "the sdk expansion" '      .replaceAll(SDK_SOURCE, sources("/_sdk/"))'
+  need_line "$h" "the state expansion" '      .replaceAll(STATE_SOURCE, sources("/s/"))'
+  need_line "$h" "the image expansion" '      .replaceAll(IMAGE_SOURCE, sources("/i/"))'
+  need_line "$h" "the favicon address" '      .replaceAll(FAVICON_ICO_SOURCE, sources("/favicon.ico"))'
+  need_line "$h" "the favicon address" '      .replaceAll(FAVICON_SVG_SOURCE, sources("/favicon.svg")),'
+  need_line "$h" "the domain's plain function" '  return secure(response, artifactOrigin, CSP, siteOrigin);'
+  need_line "$h" "the domain's live-page function" '  return secure(response, artifactOrigin, PAGE_CSP, siteOrigin);'
   need_line "$h" "the live-page function" 'export function withPageSecurityHeaders(response: Response, artifactOrigin: string): Response {'
   need_line "$h" "the live-page function" '  return secure(response, artifactOrigin, PAGE_CSP);'
   need_line "$h" "the plain function" 'export function withSecurityHeaders(response: Response, artifactOrigin: string): Response {'
   need_line "$h" "the plain function" '  return secure(response, artifactOrigin, CSP);'
-  need_line "$i" "the import" 'import { withPageSecurityHeaders, withSecurityHeaders } from "./security-headers";'
+  need_line "$i" "the import" 'import { withPageSecurityHeaders, withSecurityHeaders, withSitePageSecurityHeaders, withSiteSecurityHeaders } from "./security-headers";'
+  # A host that is not the viewer's own is a live domain or gets nothing, and the origin its policy names is the
+  # stored host name the API answered with, never one from the request.
+  need_line "$i" "the host rule" '      if (!own && !site) response = notFound();'
+  need_line "$i" "a domain's origin, from its stored name" '        if (found) site = { hostname: found.hostname, origin: "https://" + found.hostname };'
+  [ "$(grep -c 'site = ' "$i")" -eq 1 ] || fail "$i" "page policy: a domain's origin must be set in one place"
+  need_line "$i" "the short-name test" '    const namedPage = response.status === 200 && /^\/[a-z0-9-]+$/.test(pathname);'
   need_line "$i" "the live-page test" '    const livePage = response.status === 200 && /^\/a\/[^/]+$/.test(pathname);'
   need_line "$i" "every page answer going through withPageSecurityHeaders" \
-    '    const secured = (livePage ? withPageSecurityHeaders : withSecurityHeaders)(response, env.ARTIFACT_ORIGIN);'
+    '      : (livePage ? withPageSecurityHeaders : withSecurityHeaders)(response, env.ARTIFACT_ORIGIN);'
+  need_line "$i" "every domain answer going through the Site functions" \
+    '      ? (livePage || namedPage ? withSitePageSecurityHeaders : withSiteSecurityHeaders)(response, env.ARTIFACT_ORIGIN, site.origin)'
+  need_line "$i" "the two header sets" '    const secured = site'
   # The handler returns the SDK file (it carries its own header block) or the secured answer, nothing else.
   body=$(awk '/^export default \{$/{f=1} f && /return /' "$i" | sed 's/^[ \t]*//')
   [ "$body" = $'if (file) return file;\nreturn secured;' ] ||

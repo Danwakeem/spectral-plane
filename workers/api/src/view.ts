@@ -1,6 +1,23 @@
 // RPC adapter for the viewer (R-0003 §1.1). Reachable only through a service
 // binding, never over HTTP. The rules are in the core (AP-009).
-import { NO_SUCH_LINK, viewArtifact, viewImage, viewPage, viewPreview, viewState, writeState, type CapabilityError, type ViewedPage } from "@spectral/core";
+import {
+  NO_SUCH_LINK,
+  viewArtifact,
+  viewImage,
+  viewPage,
+  viewPreview,
+  viewSite,
+  viewSiteHost,
+  viewSiteImage,
+  viewSitePage,
+  viewSitePreview,
+  viewSiteState,
+  viewState,
+  writeSiteState,
+  writeState,
+  type CapabilityError,
+  type ViewedPage,
+} from "@spectral/core";
 import { logEvent } from "@spectral/core/log";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import type { Env } from "./env";
@@ -86,6 +103,68 @@ export class ViewResolver extends WorkerEntrypoint<Env> {
       logEvent("error", 500, "view_resolve");
       throw new Error("resolve failed");
     }
+  }
+
+  // A connected domain (T-0236). Separate methods, never an extra argument to the ones above: an API that does not
+  // know of domains must fail these, not answer them for the viewer's own host. `host` is the viewer's request host.
+
+  /** The stored host name of a live domain, or null. */
+  async findSite(host: string): Promise<{ hostname: string } | null> {
+    return siteRead((store) => viewSiteHost({ host }, { store }), this.env);
+  }
+
+  /** A live domain's home list, or null. */
+  async siteHome(host: string): Promise<{ hostname: string; pages: { name: string; title: string; date: string }[] } | null> {
+    const site = await siteRead((store) => viewSite({ host }, { store }), this.env);
+    // The owner's id stays here: the viewer has no use for it.
+    return site && { hostname: site.hostname, pages: site.pages };
+  }
+
+  /** A page of a live domain, by link id or short name, or null. Never log the arguments. */
+  async sitePage(host: string, page: { linkId: string } | { name: string }): Promise<ViewedPage | null> {
+    return siteRead((store) => viewSitePage({ host, ...page }, { store }), this.env);
+  }
+
+  /** The screenshot of a page of a live domain, or null. */
+  async sitePreview(host: string, linkId: string): Promise<Uint8Array | null> {
+    const preview = await siteRead((store) => viewSitePreview({ host, linkId }, { store }), this.env);
+    return preview && preview.bytes;
+  }
+
+  /** A picture of a public page of a live domain's owner, or null. */
+  async siteImage(host: string, imageId: string): Promise<{ contentType: string; bytes: Uint8Array } | null> {
+    return siteRead((store) => viewSiteImage({ host, imageId }, { store }), this.env);
+  }
+
+  /** `readState` on a live domain: `page` is a link id or a short name. */
+  async siteReadState(host: string, page: string): Promise<StateAnswer<unknown>> {
+    try {
+      return stateAnswer(await viewSiteState({ host, page }, { store: artifactStore(this.env) }));
+    } catch {
+      logEvent("error", 500, "view_resolve");
+      throw new Error("resolve failed");
+    }
+  }
+
+  /** `writeState` on a live domain. Never log the arguments. */
+  async siteWriteState(host: string, page: string, body: Uint8Array): Promise<StateAnswer<unknown>> {
+    try {
+      return stateAnswer(await writeSiteState({ host, page, body }, { store: artifactStore(this.env), now: new Date() }));
+    } catch {
+      logEvent("error", 500, "view_resolve");
+      throw new Error("resolve failed");
+    }
+  }
+}
+
+/** One read for a connected domain: the value, or null. A failure is logged and passed on without its details. */
+async function siteRead<T>(read: (store: ReturnType<typeof artifactStore>) => Promise<{ ok: true; value: T } | { ok: false }>, env: Env): Promise<T | null> {
+  try {
+    const result = await read(artifactStore(env));
+    return result.ok ? result.value : null;
+  } catch {
+    logEvent("error", 500, "view_resolve");
+    throw new Error("resolve failed");
   }
 }
 
