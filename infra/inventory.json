@@ -25,11 +25,13 @@
     "identity": { "zone_id": "1f1f3c43f6985ef5408b3439a07d11b3", "name": "speck.page", "type": "TXT" }
   },
   "cloudflare_dns_record.origin": {
-    "pending": true,
+    "import_id": "1f1f3c43f6985ef5408b3439a07d11b3/57ead1e853f7abc3378eff82e39e9e81",
+    "state_id": "57ead1e853f7abc3378eff82e39e9e81",
     "identity": { "zone_id": "1f1f3c43f6985ef5408b3439a07d11b3", "name": "origin.speck.page", "type": "AAAA" }
   },
   "cloudflare_dns_record.domains_wildcard": {
-    "pending": true,
+    "import_id": "1f1f3c43f6985ef5408b3439a07d11b3/1651e72919fa60fa0e9013c48a86abdd",
+    "state_id": "1651e72919fa60fa0e9013c48a86abdd",
     "identity": { "zone_id": "1f1f3c43f6985ef5408b3439a07d11b3", "name": "*.domains.speck.page", "type": "CNAME" }
   },
   "cloudflare_workers_kv_namespace.oauth": {

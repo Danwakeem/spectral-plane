@@ -33,6 +33,11 @@ resource "cloudflare_dns_record" "domains_wildcard" {
   }
 }
 
+import {
+  to = cloudflare_dns_record.domains_wildcard
+  id = "1f1f3c43f6985ef5408b3439a07d11b3/1651e72919fa60fa0e9013c48a86abdd"
+}
+
 resource "cloudflare_dns_record" "null_mx" {
   zone_id  = "1f1f3c43f6985ef5408b3439a07d11b3"
   name     = "speck.page"
@@ -63,6 +68,11 @@ resource "cloudflare_dns_record" "origin" {
   lifecycle {
     prevent_destroy = true
   }
+}
+
+import {
+  to = cloudflare_dns_record.origin
+  id = "1f1f3c43f6985ef5408b3439a07d11b3/57ead1e853f7abc3378eff82e39e9e81"
 }
 
 resource "cloudflare_dns_record" "spf" {
