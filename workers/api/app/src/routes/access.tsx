@@ -105,7 +105,7 @@ export function Component() {
                   icon={<KeyRoundIcon className="size-4" />}
                   title={key.name}
                   badge={<Badge variant={key.inUse ? "outline" : "secondary"}>{key.inUse ? "In use" : "Revoked"}</Badge>}
-                  meta={<>Made {when(key.createdAt)}<CredentialNotices notices={notices} credential="key" id={key.id} /></>}
+                  meta={<>Made {when(key.createdAt)}<CredentialNotices notices={notices} credential="key" id={key.id} madeAt={key.createdAt} inUse={key.inUse} /></>}
                   action={
                     key.inUse ? (
                       <div className="flex flex-wrap items-center gap-2">
@@ -150,7 +150,7 @@ export function Component() {
                   icon={<BotIcon className="size-4" />}
                   title={agent.name}
                   badge={<Badge variant="outline">Allowed</Badge>}
-                  meta={<>Allowed {when(agent.allowedAt)}<CredentialNotices notices={notices} credential="agent" id={agent.id} /></>}
+                  meta={<>Allowed {when(agent.allowedAt)}<CredentialNotices notices={notices} credential="agent" id={agent.id} madeAt={agent.allowedAt} inUse /></>}
                   action={
                     <div className="flex flex-wrap items-center gap-2">
                     <DefaultSpace current={agent.defaultSpace} spaces={spaces} disabled={busy} onChoose={(space) => send({ intent: "default-space", kind: "agent", id: agent.id, space: space ?? "" })} />

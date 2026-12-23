@@ -227,7 +227,9 @@ describe("what one check costs", () => {
     const batch = env.DB.batch.bind(env.DB);
     vi.spyOn(env.DB, "prepare").mockImplementation((query: string) => {
       const statement = prepare(query);
-      // T-0239: the day count of the caller's requests is written once a request, not by a check.
+      // T-0239: each check of a waiting agent is its own request. A `wait_for_state` call, as made here, costs 7 rows, one of them
+      // the day count of the caller's requests; that write is left out, so that what is measured is what the check itself reads.
+      // A later check by `tasks/get` is not counted (T-0245) and writes none.
       if (query.includes("abuse_counts")) return statement;
       const wrap = (s: D1PreparedStatement): D1PreparedStatement =>
         new Proxy(s, {

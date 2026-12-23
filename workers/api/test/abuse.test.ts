@@ -1,12 +1,13 @@
 // The signs of abuse (T-0239): what is counted for each, that the counting stays cheap, the nightly comparison, who sees a notice,
 // and that nothing secret is stored. The limiter is the stand-in of limiter-standin.ts.
-import { createScheduledController } from "cloudflare:test";
+import { createExecutionContext, createScheduledController, waitOnExecutionContext } from "cloudflare:test";
 import { ABUSE_THRESHOLDS, ANYONE, countAbuse, RATE_LIMITS, signIn, utcDay, type AbuseKind, type AbuseStore, type Tally } from "@spectral/core";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { credentialLine, serviceLine, SERVICE_EXPLANATION } from "../app/src/lib/notice-words";
 import { tally } from "../src/abuse";
 import worker from "../src/index";
 import { artifactStore } from "../src/store";
-import { env, headers, KEY, migrate, ORIGIN } from "./helpers";
+import { env, headers, KEY, META, migrate, ORIGIN } from "./helpers";
 import { limiters } from "./limiter-standin";
 
 const APP = "https://app.speck.page";
@@ -15,6 +16,7 @@ const WRONG = "w".repeat(64);
 const TODAY = utcDay(new Date());
 
 beforeAll(migrate);
+afterEach(() => vi.restoreAllMocks());
 beforeEach(async () => {
   tally.clear();
   await env.DB.batch(["abuse_counts", "abuse_notices"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
@@ -114,7 +116,126 @@ describe("what is counted", () => {
   });
 });
 
+describe("the count never slows a request (T-0245)", () => {
+  it("answers before a slow write ends, and the count is still written", async () => {
+    const prepare = env.DB.prepare.bind(env.DB);
+    const spy = vi.spyOn(env.DB, "prepare").mockImplementation((query: string) => {
+      const statement = prepare(query);
+      if (!query.startsWith("INSERT INTO abuse_counts")) return statement;
+      return {
+        bind: (...values: unknown[]) => {
+          const bound = statement.bind(...values);
+          return { first: async () => (await new Promise((resolve) => setTimeout(resolve, 1500)), bound.first()) };
+        },
+      } as unknown as D1PreparedStatement;
+    });
+    const ctx = createExecutionContext();
+    const request = new Request(`${ORIGIN}/v1/whoami`, { headers: headers(KEY) });
+    const started = Date.now();
+    const response = await worker.fetch(request as never, limitedEnv(), ctx);
+    const took = Date.now() - started;
+    expect(response.status).toBe(200);
+    expect(await countOf("requests", "label:agent:test")).toBe(0);
+    expect(took).toBeLessThan(1500);
+    await waitOnExecutionContext(ctx);
+    expect(await countOf("requests", "label:agent:test")).toBe(1);
+    spy.mockRestore();
+  });
+});
+
+describe("an agent that waits (T-0245)", () => {
+  const META_2026 = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" }, "io.modelcontextprotocol/clientCapabilities": { extensions: { "io.modelcontextprotocol/tasks": {} } } };
+  const mcp = async (method: string, params: Record<string, unknown>) => {
+    const response = await send(limitedEnv(), `${ORIGIN}/mcp`, {
+      method: "POST",
+      headers: headers(KEY, { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": method, "Mcp-Name": String(params.name ?? params.taskId) }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { ...params, _meta: META_2026 } }),
+    });
+    const text = await response.text();
+    expect(response.status, text).toBe(200);
+    return text;
+  };
+  const night = async () => {
+    await worker.scheduled(createScheduledController({ scheduledTime: new Date(Date.parse(TODAY) + 86_400_000 + 3 * 3_600_000), cron: "17 3 * * *" }), env);
+    return (await env.DB.prepare("SELECT kind, subject FROM abuse_notices").all()).results;
+  };
+
+  it("600 checks by tasks/get make no notice", async () => {
+    for (let i = 0; i < 600; i++) expect(await mcp("tasks/get", { taskId: "made-up" })).toContain("no such task");
+    expect(await countOf("requests", "label:agent:test")).toBe(0);
+    expect(await night()).toEqual([]);
+  }, 60_000);
+
+  it("600 publishes make one", async () => {
+    for (let i = 0; i < 600; i++) {
+      const published = await mcp("tools/call", { name: "publish_artifact", arguments: { title: "t", html: `<!doctype html>${META}<p>${i}</p>` } });
+      expect(published).toContain("artifactId");
+    }
+    expect(await night()).toEqual([{ kind: "unusual", subject: "label:agent:test" }]);
+  }, 120_000);
+
+  it("in a batch, every message but a check counts, and a refused check still counts as a refusal", async () => {
+    const batch = [{ jsonrpc: "2.0", id: 1, method: "tasks/get", params: { taskId: "a" } }, { jsonrpc: "2.0", id: 2, method: "tools/list" }, { jsonrpc: "2.0", id: 3, method: "tasks/get", params: { taskId: "b" } }];
+    const post = (e: Limited) => send(e, `${ORIGIN}/mcp`, { method: "POST", headers: headers(KEY, { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }), body: JSON.stringify(batch) });
+    await (await post(limitedEnv())).body?.cancel();
+    expect(await countOf("requests", "label:agent:test")).toBe(1);
+    const e = limitedEnv();
+    e.LIMIT_KEY_BURST.counts.set("label:agent:test", RATE_LIMITS.LIMIT_KEY_BURST.limit);
+    const refused = await send(e, `${ORIGIN}/mcp`, { method: "POST", headers: headers(KEY, { "Content-Type": "application/json" }), body: JSON.stringify(batch[0]) });
+    expect(refused.status).toBe(429);
+    expect(await countOf("limited", "label:agent:test")).toBe(1);
+    expect(await countOf("requests", "label:agent:test")).toBe(1);
+  });
+});
+
+describe("the words (T-0245)", () => {
+  const now = Date.parse("2026-07-20T12:00:00.000Z");
+  const unusual = (usual: number) => ({ kind: "unusual" as const, count: 600, usual, daysAgo: 1 });
+  const old = { madeAt: "2026-06-01T00:00:00.000Z", inUse: true };
+
+  it("callers with no valid credential are not called strangers, and the card says who else they are", () => {
+    const line = serviceLine({ kind: "refused", count: 200, usual: null, daysAgo: 1, label: null });
+    expect(line).toBe("Callers with no valid key or sign-in: 200 keys or sign-ins were refused yesterday.");
+    expect(SERVICE_EXPLANATION).toContain("your own expired agent tokens and ended sessions");
+  });
+
+  it("says none before only when there was none, and no usual yet in a credential's first week", async () => {
+    expect(credentialLine(unusual(0), old, now)).toContain("(none in the days before)");
+    expect(credentialLine(unusual(1 / 7), old, now)).toContain("(fewer than 1 a day in the days before)");
+    expect(credentialLine(unusual(70), old, now)).toContain("(about 70 a day)");
+    // The notice is of 19 July: a key made on the 13th is 6 days old then, one made on the 12th has its 7 days before it.
+    expect(credentialLine(unusual(0), { ...old, madeAt: "2026-07-13T23:00:00.000Z" }, now)).toBe("600 requests yesterday, in its first week, so there is no usual yet. Not you? Revoke it.");
+    expect(credentialLine(unusual(0), { ...old, madeAt: "2026-07-12T01:00:00.000Z" }, now)).toContain("(none in the days before)");
+  });
+
+  it("the nightly check keeps an average that rounds to 0 apart from none", async () => {
+    const put = (day: string, subject: string, units: number) => artifactStore(env).addAbuseCount({ day, kind: "requests", subject, account: "", units });
+    await put(TODAY, "key:some", 600);
+    await put(utcDay(new Date(), 3), "key:some", 1);
+    await put(TODAY, "key:none", 600);
+    await worker.scheduled(createScheduledController({ scheduledTime: new Date(Date.parse(TODAY) + 86_400_000 + 3 * 3_600_000), cron: "17 3 * * *" }), env);
+    const { results } = await env.DB.prepare("SELECT subject, usual FROM abuse_notices ORDER BY subject").all<{ subject: string; usual: number }>();
+    expect(results).toEqual([{ subject: "key:none", usual: 0 }, { subject: "key:some", usual: 1 / 7 }]);
+  });
+
+  it("does not say to revoke what is revoked", () => {
+    expect(credentialLine({ kind: "limited", count: 412, usual: null, daysAgo: 1 }, { ...old, inUse: false }, now)).toBe("Limited 412 times yesterday.");
+  });
+});
+
 describe("what counting costs", () => {
+  it("writes in flight are thinned too: a new isolate does not write every event before its first answer (T-0245)", async () => {
+    let writes = 0;
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    const store = { addAbuseCount: async ({ units }: { units: number }) => (writes++, await answered, units) } as unknown as AbuseStore;
+    const mine: Tally = new Map();
+    const all = Array.from({ length: 3000 }, () => countAbuse(mine, store, { kind: "requests", subject: "key:k" }, new Date()));
+    expect(writes).toBeLessThan(150);
+    answer();
+    await Promise.all(all);
+  });
+
   it("one row written for a hundred requests once a count is large, and the count stays close", async () => {
     let stored = 0;
     let writes = 0;

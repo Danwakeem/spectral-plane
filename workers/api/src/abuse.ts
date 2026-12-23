@@ -6,13 +6,19 @@ import { artifactStore } from "./store";
 
 export const tally: Tally = new Map();
 
-export function note(env: Env, event: { kind: AbuseKind; subject: string; account?: string; units?: number; seldom?: boolean }): Promise<void> {
-  return countAbuse(tally, artifactStore(env), event, new Date());
+/**
+ * Counts one event. The write is handed to `waitUntil`, so the answer never waits for it; a failed one is dropped by `countAbuse`.
+ * Without an execution context (a test calling `fetch` by hand) it is awaited.
+ */
+export async function note(env: Env, ctx: ExecutionContext | undefined, event: { kind: AbuseKind; subject: string; account?: string; units?: number; seldom?: boolean }): Promise<void> {
+  const written = countAbuse(tally, artifactStore(env), event, new Date());
+  if (ctx) ctx.waitUntil(written);
+  else await written;
 }
 
-/** A found key's or agent's request, and its refusal if the limit refused it. */
-export async function noteCaller(env: Env, principal: AgentPrincipal, units: number, limited: boolean): Promise<void> {
+/** A found key's or agent's requests that count (none for a waiting agent's check), and its refusal if the limit refused it. */
+export async function noteCaller(env: Env, ctx: ExecutionContext | undefined, principal: AgentPrincipal, units: number, limited: boolean): Promise<void> {
   const who = { subject: callerId(principal), account: principal.account };
-  await note(env, { ...who, kind: "requests", units });
-  if (limited) await note(env, { ...who, kind: "limited" });
+  if (units > 0) await note(env, ctx, { ...who, kind: "requests", units });
+  if (limited) await note(env, ctx, { ...who, kind: "limited" });
 }

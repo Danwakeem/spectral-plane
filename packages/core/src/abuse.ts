@@ -14,7 +14,10 @@ export type AbuseKind = "limited" | "refused" | "sign_in_failed" | "requests";
 /** A day's count worth a notice. `unusual` is what `requests` becomes when it is far above the credential's own days. */
 export type NoticeKind = "limited" | "refused" | "sign_in_failed" | "unusual";
 
-/** When a day's count becomes a notice. Argued in workers/api/README.md, "Signs of abuse". */
+/**
+ * When a day's count becomes a notice. Untested guesses from the limits and from what one person does, not measured from real
+ * traffic. Listed in workers/api/README.md, "Signs of abuse".
+ */
 export const ABUSE_THRESHOLDS = {
   /** Refusals of one key, agent or person's sessions. A client that bursts once stays under it. */
   limited: 20,
@@ -42,7 +45,7 @@ export const ANYONE = "";
 /**
  * What one isolate has not yet written, per kind and subject. Lost with the isolate, so a busy count is a little low, never high.
  */
-export type Tally = Map<string, { day: string; total: number; pending: number }>;
+export type Tally = Map<string, { day: string; total: number; seen: number; pending: number }>;
 const TALLY_MAX = 1000;
 
 const DAY_MS = 86_400_000;
@@ -50,8 +53,17 @@ const DAY_MS = 86_400_000;
 export const utcDay = (now: Date, daysBefore = 0): string => new Date(now.getTime() - daysBefore * DAY_MS).toISOString().slice(0, 10);
 
 /**
+ * The requests of an MCP body that count towards "unusual": every message but a `tasks/get`, the check an agent waiting with
+ * `wait_for_state` makes every 30 s. A check still counts against the rate limit.
+ */
+export const countedRequests = (messages: unknown[]): number =>
+  messages.filter((message) => (message as { method?: unknown } | null)?.method !== "tasks/get").length;
+
+/**
  * Counts `units` events, writing as seldom as it can while staying close: each event while the day's count is under 40, then in
- * steps of a twentieth of the count, never more than 100. So someone who hammers costs one row written for each 100 requests, not
+ * steps of a twentieth of the count, never more than 100. The count is the store's or what this isolate has itself seen, whichever
+ * is more, so events that arrive while a write is still on its way are thinned too: the write is not waited for, and a new isolate
+ * does not write every one of them. So someone who hammers costs one row written for each 100 requests, not
  * one for each (D1 allows 100,000 rows written a day, and past it every write of the service stops). `seldom` is for a caller who
  * is refused before any storage is read: nothing is written until a whole batch is waiting.
  * A count that cannot be written is dropped: counting never fails a request.
@@ -67,10 +79,12 @@ export async function countAbuse(
   let entry = tally.get(name);
   if (!entry || entry.day !== day) {
     if (!entry && tally.size >= TALLY_MAX) tally.delete(tally.keys().next().value!);
-    tally.set(name, (entry = { day, total: 0, pending: 0 }));
+    tally.set(name, (entry = { day, total: 0, seen: 0, pending: 0 }));
   }
+  const counted = Math.max(entry.total, entry.seen);
+  entry.seen += event.units ?? 1;
   entry.pending += event.units ?? 1;
-  const step = event.seldom ? ABUSE_BATCH_MAX : Math.min(ABUSE_BATCH_MAX, Math.max(1, Math.floor(entry.total / 20)));
+  const step = event.seldom ? ABUSE_BATCH_MAX : Math.min(ABUSE_BATCH_MAX, Math.max(1, Math.floor(counted / 20)));
   if (entry.pending < step) return;
   const units = entry.pending;
   entry.pending = 0;
@@ -99,7 +113,8 @@ export async function checkAbuse(ctx: { store: AbuseStore; now: Date }): Promise
     // A day with no row is a day with no requests, so a key that has lain idle is compared with nothing.
     const usual = (before.get(subject) ?? 0) / ABUSE_THRESHOLDS.unusualDays;
     const far = count >= ABUSE_THRESHOLDS.unusualAtLeast && count >= usual * ABUSE_THRESHOLDS.unusualTimes;
-    return far ? [{ day, kind: "unusual" as const, subject, account, count, usual: Math.round(usual) }] : [];
+    // An average that rounds to 0 is kept as it is, so that "none before" is said only of no request at all.
+    return far ? [{ day, kind: "unusual" as const, subject, account, count, usual: Math.round(usual) || usual }] : [];
   });
   await ctx.store.recordAbuseNotices(notices);
   await ctx.store.removeAbuseBefore(utcDay(ctx.now, ABUSE_KEEP_DAYS));

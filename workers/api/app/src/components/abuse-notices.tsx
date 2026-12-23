@@ -1,17 +1,8 @@
 // The signs of abuse on Access (T-0239): fixed words and numbers, beside the thing they concern and its Revoke.
 import { TriangleAlertIcon } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import type { NoticeData, NoticesData } from "@/lib/api";
-
-const day = (daysAgo: number) => (daysAgo <= 1 ? "yesterday" : `${daysAgo} days ago`);
-const n = (count: number) => count.toLocaleString("en");
-
-function words({ kind, count, usual, daysAgo }: NoticeData): string {
-  if (kind === "limited") return `Limited ${n(count)} times ${day(daysAgo)}`;
-  if (kind === "refused") return `${n(count)} keys or sign-ins were refused ${day(daysAgo)}`;
-  if (kind === "sign_in_failed") return `${n(count)} sign-ins did not complete ${day(daysAgo)}`;
-  return `${n(count)} requests ${day(daysAgo)}, far more than usual (${usual ? `about ${n(usual)} a day` : "none in the days before"})`;
-}
+import type { NoticesData } from "@/lib/api";
+import { credentialLine, serviceLine, SERVICE_EXPLANATION, sessionLine } from "@/lib/notice-words";
 
 function Line({ children }: { children: string }) {
   return (
@@ -23,12 +14,12 @@ function Line({ children }: { children: string }) {
 }
 
 /** The notices of one key or agent, for its row; nothing where there are none. */
-export function CredentialNotices({ notices, credential, id }: { notices: NoticesData | null; credential: "key" | "agent"; id: string }) {
+export function CredentialNotices({ notices, credential, id, madeAt, inUse }: { notices: NoticesData | null; credential: "key" | "agent"; id: string; madeAt: string; inUse: boolean }) {
   const found = notices?.credentials.filter((notice) => notice.credential === credential && notice.id === id) ?? [];
   if (found.length === 0) return null;
   return (
     <span className="mt-1.5 block space-y-1">
-      {found.map((notice) => <Line key={notice.kind}>{`${words(notice)}. Not you? Revoke it.`}</Line>)}
+      {found.map((notice) => <Line key={notice.kind}>{credentialLine(notice, { madeAt, inUse }, Date.now())}</Line>)}
     </span>
   );
 }
@@ -40,16 +31,16 @@ export function AccountNotices({ notices }: { notices: NoticesData | null }) {
   return (
     <>
       {notices.sessions.map((notice) => (
-        <p key={notice.kind} role="alert" className="rounded-md border border-destructive px-4 py-2.5"><Line>{`Your signed-in browser: ${words(notice).toLowerCase()}. If that was not you, check your ways to sign in on Account.`}</Line></p>
+        <p key={notice.kind} role="alert" className="rounded-md border border-destructive px-4 py-2.5"><Line>{sessionLine(notice)}</Line></p>
       ))}
       {service.length > 0 && (
         <Card className="border-destructive">
           <CardHeader>
             <CardTitle>Service warnings</CardTitle>
-            <CardDescription>Only you, the founder, see these. They count callers with no valid key or sign-in, and the service's own keys.</CardDescription>
+            <CardDescription>{SERVICE_EXPLANATION}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-2">
-            {service.map((notice) => <p key={`${notice.label} ${notice.kind}`}><Line>{`${notice.label === null ? "Strangers" : `Key “${notice.label}”`}: ${words(notice).toLowerCase()}.`}</Line></p>)}
+            {service.map((notice) => <p key={`${notice.label} ${notice.kind}`}><Line>{serviceLine(notice)}</Line></p>)}
           </CardContent>
         </Card>
       )}
