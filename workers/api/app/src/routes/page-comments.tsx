@@ -11,14 +11,14 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { addComment, getAccess, movePagesToSpace, getComments, getPage, getPreview, getSpaces, removePerson, restorePage, revokeInvite, setCommentResolved, setVisibility, type AccessData, type Change, type CommentData, type PageData, type SessionData, type SpaceData, type ThreadData } from "@/lib/api";
+import { addComment, getAccess, movePagesToSpace, getComments, getPage, getPreview, getSpaces, removePerson, restorePage, revokeInvite, setCommentResolved, setVisibility, setVisitorsCanChange, type AccessData, type Change, type CommentData, type PageData, type SessionData, type SpaceData, type ThreadData } from "@/lib/api";
 import { SpaceMoveDialog, type NotMoved } from "@/components/space-move-dialog";
 import { canIn, moveTargets, pagesAddress } from "@/lib/spaces";
 import { copyLink } from "@/lib/copy-link";
 import { SharingDialog } from "@/components/sharing";
 import { ShortAddress, ShortNameDialog } from "@/components/short-name";
 import { sharingChange } from "@/lib/sharing-change";
-import { switchLabel, VisibilityBadge, VisibilityDialog } from "@/components/visibility";
+import { switchLabel, VisibilityBadge, VisibilityDialog, VisitorsDialog } from "@/components/visibility";
 import { createCommentStore, NARROW, type CommentStore, type ViewState } from "@/lib/comment-view";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
@@ -85,6 +85,13 @@ export async function action({ request }: ActionFunctionArgs): Promise<Outcome> 
       return { ok: true, message: visitors ? "The page is public. Anyone with its link can see it and change what it saves." : "The page is public. Anyone with its link can see it." };
     }
     return { ok: false, message: FAILED[switched.code] ?? "Nothing was changed. Please try again." };
+  }
+  // The line about saved data (T-0252): only the setting is sent, with no `visibility`, so a page made private elsewhere stays private (T-0148).
+  if (intent === "visitors") {
+    const space = String(form.get("space") ?? "");
+    const set = await setVisitorsCanChange(csrf, artifactId, true, space === "" ? null : space);
+    if (set.ok) return { ok: true, message: "Anyone with the page's link can now change what it saves." };
+    return { ok: false, message: FAILED[set.code] ?? "Nothing was changed. Please try again." };
   }
   // Sharing (T-0168): a person removed or a link revoked. The router reads the access list again after.
   if (intent === "remove-person" || intent === "revoke-invite") return await sharingChange(intent, csrf, artifactId, form);
@@ -369,6 +376,8 @@ export function Component() {
   const fetcher = useFetcher<Outcome>();
   const writer = useFetcher<Outcome>();
   const [switching, setSwitching] = useState<PageData | null>(null);
+  // "Let visitors change data…", asked for from the line about saved data (T-0252).
+  const [allowing, setAllowing] = useState<PageData | null>(null);
   // "Move to a space…" (T-0214's dialog), open or not.
   const [moving, setMoving] = useState(false);
   // "Short name…" (T-0246), open or not.
@@ -410,6 +419,8 @@ export function Component() {
     if (narrow) store.setTab("page");
   };
   const published = page.state === "published";
+  // The owner works the controls of their own page whatever visitors may do (T-0250), so say what a guest on the link cannot do (T-0252).
+  const viewOnlyData = manages && framed && page.visibility === "public" && !page.visitorsCanChange && view.hasData;
   const hasOpenPage = manages && published && page.visibility === "public" && page.openUrl !== null;
   // The same offer rule as the Pages list: the person owns the page in Personal, or is Admin of its space, and there is a place to move it to.
   const moveTo = moveTargets(spaces, spaceId);
@@ -671,6 +682,15 @@ export function Component() {
 
       <ShortAddress page={page} say={say} className="border-b px-3 md:py-0.5" />
 
+      {viewOnlyData && (
+        <div data-view-only-data="" className="flex items-center gap-x-2 border-b px-3 py-0.5 text-sm text-muted-foreground max-md:text-xs">
+          <p className="min-w-0 py-1">Visitors can&rsquo;t change this page&rsquo;s data.</p>
+          <Button type="button" variant="link" size="sm" className="h-auto shrink-0 px-0 py-1 max-md:min-h-10 max-md:text-xs" disabled={fetcher.state !== "idle"} onClick={() => setAllowing(page)}>
+            Allow…
+          </Button>
+        </div>
+      )}
+
       {status && !status.ok && (
         <p role="alert" className="border-b border-destructive px-3 py-1.5 text-sm text-destructive">
           {status.message}
@@ -854,6 +874,11 @@ export function Component() {
         />
       )}
       {moving && <SpaceMoveDialog pages={[page]} targets={moveTo} run={moveToSpace} onClose={() => setMoving(false)} />}
+      <VisitorsDialog
+        page={allowing}
+        onClose={() => setAllowing(null)}
+        onConfirm={(p) => void fetcher.submit({ csrf: session.csrf, intent: "visitors", artifactId: p.id, space: spaceId ?? "" }, { method: "post" })}
+      />
       <VisibilityDialog
         page={switching}
         onClose={() => setSwitching(null)}

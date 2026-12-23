@@ -32,6 +32,17 @@ export function acceptStateAsk(raw: unknown): StateAsk | null {
 
 const failure = (id: number, status: number, code: string, message: string): StateReply => ({ id, status, body: JSON.stringify({ error: { code, message } }) });
 
+/** Whether an answer shows that the page has saved data (T-0252): a read with a slot in it, or a change that was saved. The body is our own server's. */
+export function showsSavedData(ask: StateAsk, reply: StateReply): boolean {
+  if (reply.status !== 200 || ask.method === "HEAD") return false;
+  if (ask.method === "POST") return true;
+  try {
+    return Object.keys((JSON.parse(reply.body ?? "") as { slots?: object }).slots ?? {}).length > 0;
+  } catch {
+    return false;
+  }
+}
+
 /** The answer to one ask for the page `artifactId`, in the status and shape /s/ gives. An ask over the page view's limit is refused here, with no request (T-0206). */
 export async function answerStateAsk(artifactId: string, ask: StateAsk, counter: StateAskCounter): Promise<StateReply> {
   if (!counter.allow(performance.now())) return failure(ask.id, 429, "rate_limited", "this page asked for its data too often; wait a moment and try again");

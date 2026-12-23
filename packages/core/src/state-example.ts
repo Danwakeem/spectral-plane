@@ -2,7 +2,7 @@
 // page's script does to read and change its own state. The platform injects nothing, so a page
 // needs these lines itself. A page's own button saves for visitors only when the owner allowed it in the app (T-0148). browser-test/state.test.mjs runs this very text in Chromium.
 export const STATE_PAGE_EXAMPLE = `<p id="out">loading</p><p id="view"></p><button id="take" hidden>Take it</button>
-<a id="signin" target="_top" hidden>Sign in to change this</a>
+<a id="signin" target="_top" hidden>If you can edit this page, open it in Spectral Plane</a>
 <script>
   // The page's own address for its state: /s/ and the last part of its own path (its link id).
   const address = new URL("/s/" + location.pathname.split("/").pop(), location.href);

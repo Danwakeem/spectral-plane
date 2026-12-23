@@ -790,10 +790,23 @@ async function renewed(request: Request, env: Env, pathname: string, response: R
   return again;
 }
 
+/**
+ * The paths a connecting client's popup passes through, from its Allow address to the client's callback: `/`, `/authorize` and `/auth/…`. One answer with
+ * an opener policy anywhere in that history would cut the popup off from the client for good, so none of them has one, errors and redirects included.
+ */
+const CONNECT_PATH = /^\/(?:authorize|auth\/.*)?$/;
+/**
+ * The rule (T-0252): every answer of the app says `Cross-Origin-Opener-Policy: same-origin` except at the paths a connecting client's popup passes through
+ * (`CONNECT_PATH`), none of whose answers depends on the visitor's access to a page or space. So a site that opens an address that does (`/open/…`,
+ * `/pages/…`, `/spaces/…`) gets a closed window and cannot count the frames in it (workers/api/README.md, "The opener of an app window").
+ */
 export async function handleApp(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
-  if (wantsHop(request, url)) return hopPage(url, false);
-  return await renewed(request, env, url.pathname, await withLook(request, await answer(request, env, ctx)));
+  const response = wantsHop(request, url)
+    ? hopPage(url, false)
+    : await renewed(request, env, url.pathname, await withLook(request, await answer(request, env, ctx)));
+  if (!CONNECT_PATH.test(url.pathname)) response.headers.set("Cross-Origin-Opener-Policy", "same-origin");
+  return response;
 }
 
 async function answer(request: Request, env: Env, ctx: ExecutionContext | undefined): Promise<Response> {

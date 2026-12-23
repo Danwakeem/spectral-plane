@@ -6,7 +6,7 @@ import type { Template, TemplateCategory } from "./index";
 /** Where each card stands, and one plain line for it. A page template's own `useWhen` is written for a model choosing, not for a person. */
 const WORDS: Record<string, { category: TemplateCategory; description: string; note?: string; spaceNote?: string; version?: number }> = {
   rsvp: {
-    version: 2,
+    version: 3,
     category: "Events",
     description: "Invite people to a party or dinner and see who is coming.",
     note: "To collect answers, the page has to be public, with “Anyone with the link can change its data” ticked.",
@@ -19,7 +19,7 @@ const WORDS: Record<string, { category: TemplateCategory; description: string; n
   plan: { category: "Planning", description: "The stages of a bigger plan, with where you are now." },
   summary: { category: "Explain and share", description: "A short report: a headline, key numbers and a few sections." },
   comparison: { version: 2, category: "Explain and share", description: "Compare a few options and say which one you would pick." },
-  list: { version: 2, category: "Planning", description: "A checklist, a packing list or your ranked favourites." },
+  list: { version: 3, category: "Planning", description: "A checklist, a packing list or your ranked favourites." },
 };
 
 export const PAGES: readonly Template[] = PAGE_TEMPLATES.map(({ id, title, example }) => {
