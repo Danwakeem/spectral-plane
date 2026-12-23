@@ -1,7 +1,7 @@
 ---
 id: T-0234
 title: "Research: connect your own domain to a space"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
