@@ -1,7 +1,7 @@
 ---
 id: T-0233
 title: "Connecting an agent: say when it replaces a connection, and help an agent reach your own pages"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
