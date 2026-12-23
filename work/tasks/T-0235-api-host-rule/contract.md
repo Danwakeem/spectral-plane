@@ -1,7 +1,7 @@
 ---
 id: T-0235
 title: "Custom domains D0: the API Worker answers only on its own hosts"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
