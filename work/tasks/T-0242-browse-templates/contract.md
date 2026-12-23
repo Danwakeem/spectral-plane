@@ -35,6 +35,13 @@ Out of scope: the in-app assistant, editing a copied page's content in the app, 
 5. The board template and everything else on Browse work as before.
 6. Tests: the rules in the workers project (the list has ten entries; each of the nine copies and its html equals the renderer's output for its example content; the rsvp copy has its slots). One browser test of the main path is enough: Browse shows the new entries and copying one opens the new page. If the existing Browse browser test can be extended instead of adding one, extend it. `npm run lint:react` passes (no `useEffect`, no timers).
 
+## Added by the founder (2026-12-23): categories and search
+
+- Every curated template has one category, kept in core beside its title and description and returned by `listTemplates` (`ListedTemplate` gains `category`). Use a short fixed list, in this order: "Events" (rsvp, calendar), "Planning" (trip, plan, list, the board), "Explain and share" (explainer, summary, comparison), "Fun" (quiz). A category is one of these fixed words, never free text from a template.
+- The Browse screen shows the templates grouped under their category headings, with a row of category filters ("All" first) and a search box that narrows the list as the person types, matching title, description and category, case-insensitively. With no match it says so in one line and offers to clear the search. Filtering and search happen in the browser over the list already loaded: no new route, no request per keystroke.
+- No `useEffect` and no timers (FDN-027): the filter is derived during render from the search text and the chosen category. The search box has a label a screen reader reads; the filters are buttons that say which one is chosen (`aria-pressed`).
+- Acceptance: (7) Browse shows the four category headings with the right templates under each; (8) choosing a category shows only its templates; (9) typing "trip" leaves the trip plan, and typing something that matches nothing shows the empty line; (10) the one browser test covers typing a search and copying the result; the workers test covers `category` in the list.
+
 ## Budget / stopping condition
 
 Stop and report, without building, if adding the entries needs a new capability, a migration, a change to the copy flow's authorization, or more than about 15 s of extra browser-test time.
