@@ -550,7 +550,7 @@ Done by hand by the founder; none of it is in OpenTofu or a workflow. Until step
 
 ### DNS records (managed by OpenTofu)
 
-`infra/dns.tf` declares five records, all with automatic TTL. Three say that `speck.page` neither sends nor receives email; they are DNS-only and **exist**: CI created them on 2026-12-07 (infra run 47910688723), and their IDs are recorded in `inventory.json` (T-0025). Two are for [custom domains](#custom-domains) (T-0247); they are **proxied**, are created by the `infra` run when T-0247 is merged, and stay `pending` in `inventory.json` until their IDs are recorded ([below](#recording-a-records-id)).
+`infra/dns.tf` declares five records, all with automatic TTL. Three say that `speck.page` neither sends nor receives email; they are DNS-only and **exist**: CI created them on 2026-12-07 (infra run 47910688723), and their IDs are recorded in `inventory.json` (T-0025). Two are for [custom domains](#custom-domains) (T-0247); they are **proxied** and **exist**: CI created them on 2026-12-23 (infra run 51446772064), and their IDs are recorded in `inventory.json` (T-0254).
 
 | Address (`cloudflare_dns_record.…`) | Name | Type | Content |
 | --- | --- | --- | --- |
@@ -567,7 +567,7 @@ Done by hand by the founder; none of it is in OpenTofu or a workflow. Until step
 
 #### Recording a record's ID
 
-Done for the three email records (T-0025); **still to do for `origin` and `domains_wildcard`** after the run that creates them. The recoveries below use the same steps. Right after a run that creates a record, the state holds IDs the inventory lacks, so **every later `infra` run is rejected** (`[state] … does not match an inventory state_id`) until a follow-up PR with this edit is merged. The executive reads each record's ID from Cloudflare (zone `speck.page`, DNS records; match name and type, never the `AAAA`), approves them as import targets (FDN-022) in the follow-up's task contract, and supplies them. For each record, with `<id>` its 32-digit ID and `<zone>` = `1f1f3c43f6985ef5408b3439a07d11b3`:
+Done for the three email records (T-0025) and for `origin` and `domains_wildcard` (T-0254). The recoveries below use the same steps. Right after a run that creates a record, the state holds IDs the inventory lacks, so **every later `infra` run is rejected** (`[state] … does not match an inventory state_id`) until a follow-up PR with this edit is merged. The executive reads each record's ID from Cloudflare (zone `speck.page`, DNS records; match name and type, never the `AAAA`), approves them as import targets (FDN-022) in the follow-up's task contract, and supplies them. For each record, with `<id>` its 32-digit ID and `<zone>` = `1f1f3c43f6985ef5408b3439a07d11b3`:
 
 1. `infra/inventory.json`: replace `"pending": true` with the two ID fields, leaving `identity` as it is:
    `"import_id": "<zone>/<id>", "state_id": "<id>",`
@@ -607,7 +607,7 @@ A customer's own subdomain, for example `pages.yourdomain.com`, pointed at `spec
 
 It checks that Cloudflare accepts a customer's subdomain pointed at a name under `*.domains.speck.page`. It changes nothing that is served. Use a domain of your own; `yourdomain.com` below is made up. Never write your real domain in this repository.
 
-1. **Merge the pull request** of T-0247 (it adds the two records in `infra/`). Wait for the `infra` run on `main` to pass. In the dashboard, open `speck.page` > DNS > Records and check that both are there and proxied:
+1. **The two records exist** (T-0247, created by CI on 2026-12-23). In the dashboard, open `speck.page` > DNS > Records and check that both are there and proxied:
    - `origin.speck.page`, AAAA, `100::`
    - `*.domains.speck.page`, CNAME, `origin.speck.page`
 
