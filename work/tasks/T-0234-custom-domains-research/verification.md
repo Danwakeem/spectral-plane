@@ -2,11 +2,15 @@
 task: T-0234
 reviewer: independent-review
 model: claude-opus-5-6
-reviewed_head: cc5e518c962bfbc19674cd1ae64c3e63b68be4d9
-verdict: fail
+reviewed_head: 997b716902e9195c90d17c89510f5dc1f935a6a0
+verdict: pass
 ---
 
 # T-0234 verification
+
+**Round 2 (at the end) is the current verdict: pass.** What follows first is round 1, on cc5e518, as written then.
+
+## Round 1 (verdict then: fail)
 
 The research is good and the design is sound. The verdict is `fail` only because one boundary statement is wrong and one cost guarantee does not hold as designed. Both are small edits to the note.
 
@@ -90,3 +94,42 @@ The research is good and the design is sound. The verdict is `fail` only because
 - That a hostname becomes Active without the `*/*` route.
 - That certificates are free: no page lists a charge, and none says "free".
 - The DNS providers' pages in §6. I did not re-read them; root domains are not in the first build.
+
+## Round 2 (verdict: pass)
+
+Reviewed: `git diff 9ee07b3..997b716` (note revision 2). Nothing blocking is left.
+
+**C1 is corrected.**
+- §1 says a subdomain of our zone can be a custom hostname (S33, which I read in round 1), and that `connectDomain` refuses our own names and `workers.dev`.
+- §7 rests the boundary on the host check, not on routing. It marks the O2O path to `spectral-api` as not tried.
+- D0 (404 on every host but the app's and `workers.dev`) comes first, and §5 B requires D0 and D1 before any route.
+
+**C2 is corrected.**
+- A row is held and counted until Cloudflare confirms the delete, and a new claim does not overwrite it.
+- The place is reserved in one conditional statement before the call. That is how `reserveScreenshot` works in `store.ts`.
+- The nightly cron compares with Cloudflare's `used`, and either number at 50 refuses new domains.
+- The remaining risk is stated correctly in numbers: 50 held and 51 unknown make 101, the first one charged; 49,900 × $0.10 = $4,990. The $1 budget alert is in `infra/MANUAL.md`.
+- "Nothing in Spectral Plane can add a hostname" today is true: no product code names the API.
+
+**Suggestions 1 to 13** are all in the note. I checked the new facts:
+- A second create is refused: S34 lists "409, 1406, Duplicate custom hostname found".
+- Search by name exists: S13, the `hostname` parameter of the list call.
+- Only an empty account is absorbed: `packages/core/src/store.ts`, no page in any state and no key.
+- A short name follows a pinned link: `readLinkedPage`.
+
+**Decisions.** Only FDN-101 to FDN-103 are marked decided. That the product is enabled is recorded as the founder's act of 2026-12-23, passed on by the executive. That matches the founder's words copied into my own task ("Just enabled and it says …"). I did not check the account.
+
+**Build order.** D0, D1, D2, T, D3, D4 is safe with no feature flag. T adds two DNS records, a fallback origin and one temporary hostname, with no route, so it serves nothing of ours and costs $0. D3 stays off until the token is set, and the token is set after the routes.
+
+**Lint.** `scripts/work-check lint`: `230 task(s) ok`.
+
+### Suggestions for the build contracts (none blocks)
+
+1. **D0 and D1, local hosts.** Browser tests and local runs use `127.0.0.1` and `localhost`. The host rule must let the configured origin through, or they all answer 404. Do it by configuration, not by a loopback exception in production code.
+2. **D3, reconnecting a name just removed.** The old row is `removing` and still holds the `cf_id`, so a create is refused as a duplicate. Rule 4's take-over must include `removing` rows. The old row must lose its `cf_id` and `held` in the same transaction, or the cron deletes the hostname the new row now uses.
+3. **D3, the lost-create check.** The cron must skip a create still in flight, or it frees a place that is about to be used. Only look at rows held for some minutes.
+4. **§7 text.** The sentence "On a live domain everything is limited to that domain's owner" slipped into the "Host names" paragraph. It belongs to the host rule. The meaning is intact.
+5. **§2 table.** "Paid add-ons" has no mark or source. S8 covers apex proxying; Advanced Certificate Manager needs its own.
+6. **§2, S9.** "A month" can now cite a primary page: blog.cloudflare.com/waf-for-saas.
+
+**Still not verified:** the list at the end of round 1 stands.
