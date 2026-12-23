@@ -143,6 +143,61 @@ describe("browse, and the board as a template", () => {
     expect(await visitor.evaluate(() => window.__violations)).toEqual([]);
   });
 
+  it("lists the nine page templates, and copies the RSVP, which takes a visitor's answer", async () => {
+    await page.goto(`${stack.app}/browse`);
+    const names = ["Board", "Event and RSVP", "Trip plan", "Calendar", "Quiz", "Explainer", "Plan", "Summary", "Comparison", "List"];
+    for (const name of names) await see(page.getByRole("button", { name: `${name}: make a copy`, exact: true }));
+    const cards = page.getByRole("button", { name: /: make a copy$/ });
+    const under = (category) => page.getByRole("region", { name: category }).getByRole("button", { name: /: make a copy$/ }).evaluateAll((all) => all.map((b) => b.getAttribute("aria-label").split(":")[0]));
+    expect(await page.getByRole("heading", { level: 2 }).allTextContents()).toEqual(["Events", "Planning", "Explain and share", "Fun"]);
+    expect(await under("Events")).toEqual(["Event and RSVP", "Calendar"]);
+    expect(await under("Planning")).toEqual(["Board", "Trip plan", "Plan", "List"]);
+    expect(await under("Explain and share")).toEqual(["Explainer", "Summary", "Comparison"]);
+    expect(await under("Fun")).toEqual(["Quiz"]);
+    // A category shows only its own; the search narrows the list as it is typed, and says so when nothing matches.
+    const filter = (name) => page.getByRole("group", { name: "Category" }).getByRole("button", { name, exact: true });
+    await filter("Fun").click();
+    expect(await filter("Fun").getAttribute("aria-pressed")).toBe("true");
+    expect(await cards.count()).toBe(1);
+    await filter("All").click();
+    const search = page.getByRole("searchbox", { name: "Search templates" });
+    await search.fill("zzz");
+    await see(page.getByText("No templates match your search."));
+    expect(await cards.count()).toBe(0);
+    await page.getByRole("button", { name: "Clear search" }).click();
+    expect(await cards.count()).toBe(10);
+    await search.fill("TRIP");
+    expect(await cards.count()).toBe(1);
+    await see(page.getByRole("button", { name: "Trip plan: make a copy" }));
+    await search.fill("rsvp");
+    await page.getByRole("button", { name: "Event and RSVP: make a copy" }).click();
+    const dialog = page.getByRole("dialog");
+    await see(dialog.getByText("To collect answers, the page has to be public"));
+    await dialog.getByRole("checkbox", { name: "Anyone with the link can change its data" }).click();
+    await dialog.getByRole("button", { name: "Make my copy" }).click();
+    await page.waitForURL(new RegExp(`^${stack.view.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/a/[A-Za-z0-9_-]+$`));
+    await see(page.getByRole("heading", { name: "Mara's 30th birthday" }));
+    await visitor.goto(page.url());
+    await visitor.getByLabel("Your name").fill("Alex");
+    await visitor.getByLabel("Going").check();
+    await visitor.getByRole("button", { name: "Send answer" }).click();
+    await see(visitor.getByText("Saved. Thank you!"));
+    await see(visitor.locator("#rsvp-people").getByText("Alex · Going"));
+    expect(violations).toEqual([]);
+    expect(await visitor.evaluate(() => window.__violations)).toEqual([]);
+    // A private copy opens in the app with the event and says why there is no form.
+    await page.goto(`${stack.app}/browse`);
+    await page.getByRole("button", { name: "Event and RSVP: make a copy" }).click();
+    await page.getByRole("dialog").getByRole("radio", { name: "Private" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Make my copy" }).click();
+    await page.waitForURL(/\/pages\/[0-9a-f-]{36}$/);
+    const frame = page.frameLocator('iframe[title="Your page"]');
+    await see(frame.getByRole("heading", { name: "Mara's 30th birthday" }));
+    await see(frame.getByText("Answers are not being collected here."));
+    expect(await frame.locator("#rsvp-form").isVisible()).toBe(false);
+    expect(violations).toEqual([]);
+  });
+
   it("makes a private copy, which lands in the app with its five lanes and a prompt that names the page and holds no link", async () => {
     await page.goto(`${stack.app}/browse`);
     await page.getByRole("button", { name: /^Board: make a copy/ }).click();

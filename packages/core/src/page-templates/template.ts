@@ -1,5 +1,5 @@
 // The shape of a page template (T-0240, R-0028 §5): a model fills in data as JSON, our code checks it and writes the page. Kept apart from ../templates/,
-// which are whole pages a person copies.
+// which are whole pages a person copies (../templates/pages.ts makes one of each example).
 import type { ObjectSchema } from "./schema";
 
 export interface PageTemplate<D = any> {

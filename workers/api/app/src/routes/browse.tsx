@@ -1,12 +1,13 @@
-// Browse (T-0152, R-0022): the curated templates, and "Make my copy". The words of a template are ours and are drawn as text, never as markup.
+// Browse (T-0152, R-0022): the curated templates under their categories, a search over the list already loaded (T-0242), and "Make my copy". The words of a template are ours and are drawn as text, never as markup.
 // A copy is made by the person's own session and form token through the router's action; on success the router sends the person to the new page.
 import { useState } from "react";
-import { GlobeIcon, LockIcon } from "lucide-react";
+import { CalendarDaysIcon, CircleQuestionMarkIcon, FileTextIcon, GlobeIcon, LayoutTemplateIcon, LightbulbIcon, ListChecksIcon, LockIcon, MilestoneIcon, PartyPopperIcon, PlaneIcon, ScaleIcon, SearchIcon, type LucideIcon } from "lucide-react";
 import { Link, redirect, useFetcher, useLoaderData, useRouteLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { copyTemplate, getSpaces, getTemplates, type SessionData, type SpaceData, type TemplateData } from "@/lib/api";
@@ -83,9 +84,31 @@ function BoardMark() {
   );
 }
 
+/** One icon for each page template, by its id. */
+const ICONS: Record<string, LucideIcon> = {
+  rsvp: PartyPopperIcon,
+  trip: PlaneIcon,
+  calendar: CalendarDaysIcon,
+  quiz: CircleQuestionMarkIcon,
+  explainer: LightbulbIcon,
+  plan: MilestoneIcon,
+  summary: FileTextIcon,
+  comparison: ScaleIcon,
+  list: ListChecksIcon,
+};
+
 function Mark({ template }: { template: TemplateData }) {
-  return template.id === "board" ? <BoardMark /> : <div className="grid h-full place-items-center text-muted-foreground" aria-hidden="true">{template.title}</div>;
+  if (template.id === "board") return <BoardMark />;
+  const Icon = ICONS[template.id] ?? LayoutTemplateIcon;
+  return (
+    <div className="grid h-full place-items-center" aria-hidden="true">
+      <Icon className="size-10 text-primary/60" strokeWidth={1.5} />
+    </div>
+  );
 }
+
+/** The headings, in the order they are shown. */
+const CATEGORIES: readonly TemplateData["category"][] = ["Events", "Planning", "Explain and share", "Fun"];
 
 /** The dialog's inside: mounted only while it is open, so the choices start at Public, unticked, every time. */
 function CopyBody({ template, space, onClose }: { template: TemplateData; space: SpaceData | null; onClose: () => void }) {
@@ -102,6 +125,7 @@ function CopyBody({ template, space, onClose }: { template: TemplateData; space:
         <DialogTitle>{template.title}</DialogTitle>
         <DialogDescription>{template.description}</DialogDescription>
       </DialogHeader>
+      {template.note !== undefined && <p className="rounded-md border bg-muted/50 px-3 py-2 text-sm">{template.note}</p>}
       <RadioGroup value={visibility} onValueChange={(next) => setVisibility(next === "restricted" ? "restricted" : "public")} aria-label="Who can see your copy" className="gap-4">
         {space === null && <div className="flex items-start gap-3">
           <RadioGroupItem value="public" id="copy-public" className="mt-0.5" />
@@ -139,6 +163,10 @@ function CopyBody({ template, space, onClose }: { template: TemplateData; space:
 export function Component() {
   const { templates, space, spaceMissing } = useLoaderData() as Listed;
   const [picked, setPicked] = useState<TemplateData | null>(null);
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState<TemplateData["category"] | null>(null);
+  const words = query.trim().toLowerCase();
+  const found = templates.filter((t) => (category === null || t.category === category) && `${t.title}\n${t.description}\n${t.category}`.toLowerCase().includes(words));
   return (
     <div className="space-y-6">
       <div className="sky relative">
@@ -152,21 +180,45 @@ export function Component() {
         </p>
       )}
 
-      <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {templates.map((template) => (
-          <li key={template.id}>
-            <Card className="h-full overflow-hidden py-0 transition-shadow focus-within:ring-2 focus-within:ring-ring hover:shadow-md">
-              <button type="button" onClick={() => setPicked(template)} className="flex h-full w-full cursor-pointer flex-col text-left outline-none" aria-label={`${template.title}: make a copy`}>
-                <div className="aspect-[16/9] w-full border-b bg-muted/50"><Mark template={template} /></div>
-                <CardHeader className="py-4">
-                  <CardTitle>{template.title}</CardTitle>
-                  <CardDescription>{template.description}</CardDescription>
-                </CardHeader>
-              </button>
-            </Card>
-          </li>
-        ))}
-      </ul>
+      <div className="space-y-3">
+        <div className="relative max-w-sm">
+          <Label htmlFor="template-search" className="sr-only">Search templates</Label>
+          <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+          <Input id="template-search" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search templates" autoComplete="off" className="pl-9 max-md:h-10" />
+        </div>
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Category">
+          {[null, ...CATEGORIES].map((name) => (
+            <Button key={name ?? "all"} type="button" size="sm" variant={category === name ? "default" : "outline"} aria-pressed={category === name} onClick={() => setCategory(name)}>{name ?? "All"}</Button>
+          ))}
+        </div>
+      </div>
+
+      {found.length === 0 && (
+        <p role="status" className="text-sm text-muted-foreground">
+          No templates match your search. <button type="button" onClick={() => setQuery("")} className="cursor-pointer underline">Clear search</button>
+        </p>
+      )}
+
+      {CATEGORIES.filter((name) => found.some((t) => t.category === name)).map((name) => (
+        <section key={name} aria-label={name} className="space-y-3">
+          <h2 className="font-heading text-xl font-semibold tracking-tight">{name}</h2>
+          <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {found.filter((t) => t.category === name).map((template) => (
+              <li key={template.id}>
+                <Card className="h-full overflow-hidden py-0 transition-shadow focus-within:ring-2 focus-within:ring-ring hover:shadow-md">
+                  <button type="button" onClick={() => setPicked(template)} className="flex h-full w-full cursor-pointer flex-col text-left outline-none" aria-label={`${template.title}: make a copy`}>
+                    <div className="aspect-[5/2] w-full border-b bg-muted/50 sm:aspect-[16/9]"><Mark template={template} /></div>
+                    <CardHeader className="py-4">
+                      <CardTitle>{template.title}</CardTitle>
+                      <CardDescription>{template.description}</CardDescription>
+                    </CardHeader>
+                  </button>
+                </Card>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
 
       <Dialog open={picked !== null} onOpenChange={(open) => !open && setPicked(null)}>
         <DialogContent>{picked && <CopyBody template={picked} space={space} onClose={() => setPicked(null)} />}</DialogContent>

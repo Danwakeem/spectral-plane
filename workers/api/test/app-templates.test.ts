@@ -2,7 +2,7 @@
 //   1 a key or agent cannot copy (session, Origin and form token are all needed; no /v1 route, no MCP tool)   2 the copy is the session's account's alone
 //   3 the page is the template's own text, served as any page   4 visitors may change data only if the request says so, and never on a restricted copy
 //   5 the limits of a publish apply, and a copy makes no Browser Run call   6 an archived or private copy answers as an unknown link
-import { copyTemplate, TEMPLATES, viewState, writeState, type PersonContext } from "@spectral/core";
+import { copyTemplate, PAGE_TEMPLATES, renderPageTemplate, TEMPLATES, viewState, writeState, type PersonContext } from "@spectral/core";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import worker from "../src/index";
 import { artifactStore } from "../src/store";
@@ -64,7 +64,7 @@ describe("the list", () => {
     const b = await person();
     const [one, two] = [await (await app("/_api/templates", { token: a.token })).json<any>(), await (await app("/_api/templates", { token: b.token })).json<any>()];
     expect(one).toEqual(two);
-    expect(one.templates).toEqual(TEMPLATES.map(({ id, title, description }) => ({ id, title, description })));
+    expect(one.templates).toEqual(TEMPLATES.map(({ id, title, description, category, note }) => ({ id, title, description, category, ...(note === undefined ? {} : { note }) })));
     expect(one.templates[0]).toMatchObject({ id: "board" });
     expect(JSON.stringify(one)).not.toMatch(new RegExp(`${a.accountId}|${b.accountId}|<html|<script`, "i"));
     const none = await app("/_api/templates");
@@ -331,5 +331,56 @@ describe("the copy works end to end", () => {
     const [page] = await pagesOf(a);
     expect(page).toMatchObject({ state: "published", visitorsCanChange: false });
     expect((await post("/_api/pages/take-down", a, { artifactId: page.id })).status).toBe(200);
+  });
+});
+
+describe("the nine page templates (T-0242)", () => {
+  it("are listed after the board, each with one plain line, and only the RSVP says what answers need", async () => {
+    const a = await person();
+    const { templates } = await (await app("/_api/templates", { token: a.token })).json<any>();
+    expect(templates.map((t: any) => t.id)).toEqual(["board", "rsvp", "trip", "calendar", "quiz", "explainer", "plan", "summary", "comparison", "list"]);
+    for (const t of templates.slice(1)) expect(t.description, t.id).toMatch(/^[^\n]{10,120}$/);
+    expect(templates.filter((t: any) => t.note).map((t: any) => t.id)).toEqual(["rsvp"]);
+    expect(templates[1].note).toContain("Anyone with the link can change its data");
+  });
+
+  it("say which of the four categories each is in", async () => {
+    const a = await person();
+    const { templates } = await (await app("/_api/templates", { token: a.token })).json<any>();
+    const under = (category: string) => templates.filter((t: any) => t.category === category).map((t: any) => t.id);
+    expect([under("Events"), under("Planning"), under("Explain and share"), under("Fun")]).toEqual([["rsvp", "calendar"], ["board", "trip", "plan", "list"], ["explainer", "summary", "comparison"], ["quiz"]]);
+  });
+
+  it("each copy to a page of the person's own, holding what the renderer makes of the template's example", async () => {
+    const a = await person();
+    for (const template of PAGE_TEMPLATES) {
+      const made = await copy(a, { templateId: template.id });
+      expect(made.status, `${template.id} ${JSON.stringify(made.body)}`).toBe(200);
+      const id: string = made.body.artifactId;
+      const rendered = renderPageTemplate(template.id, template.example);
+      if (!rendered.ok) throw new Error(rendered.errors.join("; "));
+      const row = await env.DB.prepare("SELECT title, owner FROM artifacts WHERE id = ?").bind(id).first<{ title: string; owner: string }>();
+      expect(row, template.id).toEqual({ title: rendered.title, owner: a.accountId });
+      expect(await (await env.ARTIFACTS.get(`artifacts/${id}/v1.html`))!.text(), template.id).toBe(rendered.html);
+      const slots = await env.DB.prepare("SELECT key, value FROM state_slots WHERE artifact_id = ? ORDER BY key").bind(id).all<{ key: string; value: string }>();
+      expect(slots.results.map((s) => [s.key, JSON.parse(s.value)]), template.id).toEqual(rendered.slots.map((s) => [s.key, s.value]));
+    }
+    expect(await count("artifacts")).toBe(PAGE_TEMPLATES.length);
+  });
+
+  it("give a copied RSVP its four answer slots: a public one with visitors' changes on takes an answer, the others refuse it", async () => {
+    const a = await person();
+    const answer = [{ n: "Alex", a: "yes" }];
+    const open = await copy(a, { templateId: "rsvp", visitorsCanChange: true });
+    const openLink = await linkOf(open.body.artifactId);
+    expect(await guest(openLink, "rsvp1", answer, 1)).toMatchObject({ ok: true });
+    expect(await viewState({ linkId: openLink }, { store })).toMatchObject({ ok: true, value: { visitorsCanChange: true, slots: { rsvp1: { value: answer }, rsvp4: { value: [] } } } });
+    for (const fields of [{}, { visibility: "restricted" }]) {
+      const made = await copy(a, { templateId: "rsvp", ...fields });
+      expect(made.status).toBe(200);
+      expect(await guest(await linkOf(made.body.artifactId), "rsvp1", answer, 1)).toMatchObject({ ok: false });
+      const state = await (await app(`/_api/pages/${made.body.artifactId}/state`, { token: a.token })).json<any>();
+      expect([state.visitorsCanChange, Object.keys(state.slots).sort()]).toEqual([false, ["rsvp1", "rsvp2", "rsvp3", "rsvp4"]]);
+    }
   });
 });

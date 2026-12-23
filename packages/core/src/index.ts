@@ -188,6 +188,6 @@ export { sha256Hex, newLinkId, uuidv7 } from "./ids";
 export { isPageName, normalHost, RESERVED_PAGE_NAMES } from "./site-names";
 export type * from "./store";
 
-export { TEMPLATES, type Template } from "./templates";
+export { TEMPLATES, type Template, type TemplateCategory } from "./templates";
 export { checkPageTemplateData, editPageTemplateData, PAGE_TEMPLATES, renderPageTemplate, type DataEdit, type ObjectSchema, type PageTemplate, type RenderedTemplate, type Schema, type TemplateData } from "./page-templates";
 export { countCaller, countSession, countSignIn, guessingBlocked, noteGuess, MCP_BATCH_MAX, RATE_LIMITS, RATE_LIMITED_MESSAGE, type Limited, type RateLimiter, type RateLimiters } from "./rate-limit";
