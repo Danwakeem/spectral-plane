@@ -20,6 +20,19 @@ import {
   id = "1f1f3c43f6985ef5408b3439a07d11b3/a7fbc740c6434044a669783093ea8d3c"
 }
 
+resource "cloudflare_dns_record" "domains_wildcard" {
+  zone_id = "1f1f3c43f6985ef5408b3439a07d11b3"
+  name    = "*.domains.speck.page"
+  type    = "CNAME"
+  content = "origin.speck.page"
+  ttl     = 1
+  proxied = true
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
 resource "cloudflare_dns_record" "null_mx" {
   zone_id  = "1f1f3c43f6985ef5408b3439a07d11b3"
   name     = "speck.page"
@@ -37,6 +50,19 @@ resource "cloudflare_dns_record" "null_mx" {
 import {
   to = cloudflare_dns_record.null_mx
   id = "1f1f3c43f6985ef5408b3439a07d11b3/5ad1fa2e07d011a7ef43b9c51a654bc1"
+}
+
+resource "cloudflare_dns_record" "origin" {
+  zone_id = "1f1f3c43f6985ef5408b3439a07d11b3"
+  name    = "origin.speck.page"
+  type    = "AAAA"
+  content = "100::"
+  ttl     = 1
+  proxied = true
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "cloudflare_dns_record" "spf" {

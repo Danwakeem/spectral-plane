@@ -32,10 +32,12 @@ cloudflare_workers_kv_namespace.oauth=90528c07259eef641944362705203ac4/0ddbd6a03
 APPROVED_ZONES=1f1f3c43f6985ef5408b3439a07d11b3
 # APPROVED-END
 
-# The only DNS records that may exist in a plan, by address (T-0023). Identity
+# The only DNS records that may exist in a plan, by address. Identity
 # (inventory.json) does not cover a record's value, so the value is pinned here:
-# the domain neither sends nor receives mail. scripts/infra-guard pins the same
-# values in the HCL; change both together. Outside the block above so that the
+# the domain neither sends nor receives mail (T-0023), and customers' subdomains
+# point at two proxied records (T-0247). A record is DNS-only unless its pin says
+# proxied. scripts/infra-guard pins the same values in the HCL; change both
+# together. Outside the block above so that the
 # tests run against these real values.
 APPROVED_RECORDS='{
   "cloudflare_dns_record.dmarc":
@@ -43,7 +45,11 @@ APPROVED_RECORDS='{
   "cloudflare_dns_record.null_mx":
     {"name": "speck.page", "type": "MX", "content": ".", "priority": 0},
   "cloudflare_dns_record.spf":
-    {"name": "speck.page", "type": "TXT", "content": "\"v=spf1 -all\"", "priority": null}
+    {"name": "speck.page", "type": "TXT", "content": "\"v=spf1 -all\"", "priority": null},
+  "cloudflare_dns_record.origin":
+    {"name": "origin.speck.page", "type": "AAAA", "content": "100::", "priority": null, "proxied": true},
+  "cloudflare_dns_record.domains_wildcard":
+    {"name": "*.domains.speck.page", "type": "CNAME", "content": "origin.speck.page", "priority": null, "proxied": true}
 }'
 
 # The only KV namespace there may be (T-0068, R-0011 §7), by resource address:
@@ -129,7 +135,7 @@ def entry_problems($address; $e):
        then "\($address): title lacks the spectral- prefix" else empty end),
       (if $type == "cloudflare_dns_record" and ($e.identity.type | test("\\A[A-Z][A-Z0-9]*\\z") | not)
        then "\($address): type must be an upper-case record type" else empty end),
-      (if $type == "cloudflare_dns_record" and ($e.identity.name | test("\\A([a-z0-9_-]+\\.)*speck\\.page\\z") | not)
+      (if $type == "cloudflare_dns_record" and ($e.identity.name | test("\\A(\\*\\.)?([a-z0-9_-]+\\.)*speck\\.page\\z") | not)
        then "\($address): name is not in speck.page" else empty end),
       (if $e.pending == true then empty
        else
@@ -452,7 +458,7 @@ $inv[0] as $inv | $state[0] as $state | $plan[0] as $plan | $listing[0] as $list
           # What the record would say after the apply, whatever the action.
           (if $type == "cloudflare_dns_record" and ($c.after | type) == "object" then
              $records[$a] as $pin
-             | {content: $pin.content, data: null, priority: $pin.priority, proxied: false, ttl: 1}
+             | {content: $pin.content, data: null, priority: $pin.priority, proxied: ($pin.proxied // false), ttl: 1}
              | to_entries[] | .key as $k | .value as $v
              | if (unknown($k) | not) and $c.after[$k] == $v then empty
                else "[record] after.\($k) is not the approved value" end

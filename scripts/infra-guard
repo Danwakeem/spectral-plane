@@ -21,13 +21,17 @@ PROVIDER_VERSION=5.29.0
 # The only line by which another workflow may mention OpenTofu.
 INSTALL_LINE='run: scripts/infra-install-tofu'
 FILES='.terraform.lock.hcl MANUAL.md dns.tf inventory.json kv.tf versions.tf workers.tf'
-# The only DNS records there may be (T-0023), by resource label: the domain
-# neither sends nor receives mail. The inventory must hold exactly these, and
-# dns.tf must say exactly this. scripts/infra-gate pins the same values.
+# The only DNS records there may be, by resource label: three that say the domain
+# neither sends nor receives mail (T-0023), and the two proxied ones customers'
+# subdomains point at (T-0247, R-0027 §5). A record is DNS-only unless it says
+# proxied. The inventory must hold exactly these, and dns.tf must say exactly
+# this. scripts/infra-gate pins the same values.
 DNS_RECORDS='{
   "dmarc": {"name": "_dmarc.speck.page", "type": "TXT", "content": "\"v=DMARC1; p=reject\""},
   "null_mx": {"name": "speck.page", "type": "MX", "content": ".", "priority": 0},
-  "spf": {"name": "speck.page", "type": "TXT", "content": "\"v=spf1 -all\""}
+  "spf": {"name": "speck.page", "type": "TXT", "content": "\"v=spf1 -all\""},
+  "origin": {"name": "origin.speck.page", "type": "AAAA", "content": "100::", "proxied": true},
+  "domains_wildcard": {"name": "*.domains.speck.page", "type": "CNAME", "content": "origin.speck.page", "proxied": true}
 }'
 # The only KV namespace there may be (T-0068, R-0011 §7), by resource label:
 # the inventory must hold exactly this one, and kv.tf must say exactly this.
@@ -119,7 +123,7 @@ workers_tf() {
   ' "$1"
 }
 
-# dns_tf INVENTORY: the three records, with the inventory's zone and import IDs.
+# dns_tf INVENTORY: the approved records, with the inventory's zone and import IDs.
 dns_tf() {
   jq -r --argjson records "$DNS_RECORDS" '
     . as $inv
@@ -138,7 +142,7 @@ dns_tf() {
          line("content"; $r.content | tojson),
          (if $r | has("priority") then line("priority"; $r.priority) else empty end),
          line("ttl"; 1),
-         line("proxied"; false),
+         line("proxied"; $r.proxied // false),
          "",
          "  lifecycle {",
          "    prevent_destroy = true",
@@ -352,7 +356,7 @@ check_inventory() {
     [to_entries[] | select(.key | startswith("cloudflare_dns_record."))
      | {key: (.key | ltrimstr("cloudflare_dns_record.")), value: {name: .value.identity.name, type: .value.identity.type}}]
     | from_entries == ($records | map_values({name, type}))' infra/inventory.json >/dev/null 2>&1 ||
-    fail infra/inventory.json "the DNS entries must be exactly the three approved records (address, name and type)"
+    fail infra/inventory.json "the DNS entries must be exactly the approved records (address, name and type)"
   jq -e --argjson kv "$KV_NAMESPACES" '
     [to_entries[] | select(.key | startswith("cloudflare_workers_kv_namespace."))
      | {key: (.key | ltrimstr("cloudflare_workers_kv_namespace.")), value: {title: .value.identity.title}}]
