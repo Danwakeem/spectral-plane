@@ -1,7 +1,7 @@
 ---
 id: T-0250
 title: "A signed-in person can change a page's saved data without the visitors setting"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
