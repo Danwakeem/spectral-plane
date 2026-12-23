@@ -267,7 +267,7 @@ Both Workers log only through `packages/core/src/log.ts`. A line holds nothing b
 - Node compatibility is on through the compatibility date, so more built-ins can print (`process.stdout`, `util.debuglog`, `fs` writes to 1 and 2, warnings). In `workerd` they go through the `console` methods the guard made inert; `test/log-guard-builtins.test.mjs` holds that path by path (T-0255).
 - `scripts/deploy-guard` checks the first import, `main` and the alias. Its refusal of the word `console` (and `\u`/`\x` escapes) elsewhere in sources is only a cheap lint, which can be got round; do not rely on it.
 
-**Not covered:** lines the platform writes itself (uncaught exceptions, and request logs or live tail, which show URLs); what is published on a `node:diagnostics_channel`, which goes to a Tail Worker without passing `console` (neither Worker has a tail consumer); code that patches `JSON.stringify` or a prototype's `toJSON`, which `workerd` uses to ship every line; and code that deliberately encodes data in valid records.
+**Not covered:** lines the platform writes itself (uncaught exceptions, and request logs or live tail, which show URLs); what is published on a `node:diagnostics_channel`, which goes to a Tail Worker without passing `console` (neither Worker has a tail consumer, and `scripts/deploy-guard` refuses one, and Logpush); code that patches `JSON.stringify` or a prototype's `toJSON`, which `workerd` uses to ship every line; and code that deliberately encodes data in valid records.
 
 The cost: a log line does not say what went wrong. Reproduce locally to find out.
 

@@ -73,6 +73,24 @@ async function write(p: { token: string | null; csrf?: string | null }, fields: 
 }
 const change = (p: Person, artifactId: string, key: string, value: unknown, baseSeq: number) => write(p, { artifactId, key, baseSeq, valueJson: JSON.stringify(value) });
 
+// The line "Visitors can't change this page's data." (T-0252) is drawn in React only for the role "manage", which this answer gives. For a grantee who may
+// edit, `visitorsCanChange` is false here too, so the role is what keeps the line from them.
+describe("the role the page view reads for the owner's line about visitors (T-0252)", () => {
+  it("is 'manage' for the owner and 'edit' for a person who may edit, on a public page with saved data and visitors off", async () => {
+    const owner = await person();
+    const editor = await person();
+    const { artifactId } = await publish(owner, "public");
+    expect(await setSlot(owner.key, artifactId, "board", 1)).toBe(200);
+    await env.DB.prepare("INSERT INTO page_grants (artifact_id, grantee_kind, grantee_id, role, granted_by, created_at) VALUES (?, 'account', ?, 'edit', ?, ?)")
+      .bind(artifactId, editor.accountId, owner.accountId, new Date().toISOString()).run();
+    const pageAs = async (p: Person) => (await (await app(`/_api/pages/${artifactId}`, { token: p.token })).json()) as Record<string, unknown>;
+    expect(await pageAs(owner)).toMatchObject({ role: "manage", visibility: "public", visitorsCanChange: false });
+    expect(await pageAs(editor)).toMatchObject({ role: "edit", visibility: "public", visitorsCanChange: false });
+    // Both see the saved data, the other half of what the screen needs to draw the line.
+    for (const p of [owner, editor]) expect(Object.keys((await read(artifactId, p.token)).body.slots)).toEqual(["board"]);
+  });
+});
+
 describe("the owner reads and writes a page's data from the app", () => {
   for (const visibility of ["public", "restricted"] as const) {
     it(`on a ${visibility} page: reads what an agent saved in the viewer's shape, writes, and conflicts as setState does`, async () => {
