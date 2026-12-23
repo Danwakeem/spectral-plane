@@ -1,7 +1,7 @@
 ---
 id: T-0237
 title: "Research: an agent inside the app that makes pages"
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
