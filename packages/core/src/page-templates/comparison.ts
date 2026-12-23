@@ -1,4 +1,5 @@
-// Options against criteria, with a recommendation (T-0240). One table, criteria down the side; on a phone each criterion is a block that names each option.
+// Options against criteria, with a recommendation (T-0240). One table at every width: the options are its columns, and each criterion's name is a full-width
+// line above that criterion's values, so the options stay side by side on a phone (T-0243). Past what fits, the table scrolls inside its own box.
 import { anchor, esc, page, prose } from "./html";
 import { link, list, object, paragraphs, text } from "./schema";
 import type { PageTemplate } from "./template";
@@ -52,16 +53,18 @@ export const COMPARISON: PageTemplate<Comparison> = {
   },
   render(d) {
     const picked = d.options.findIndex((o) => o.name === d.pick);
-    const head = d.options.map((o, i) => `<th scope="col">${o.link ? anchor(o.link, o.name) : esc(o.name)}${i === picked ? ' <span class="badge on">Pick</span>' : ""}</th>`).join("");
+    const mark = (i: number) => (i === picked ? ' class="pick"' : "");
+    const head = d.options
+      .map((o, i) => `<th scope="col"${mark(i)}>${o.link ? anchor(o.link, o.name) : esc(o.name)}${i === picked ? ' <span class="badge on">Pick</span>' : ""}</th>`)
+      .join("");
+    // One row group for each criterion: its name heads the row of values under it, without a column of its own.
     const rows = d.criteria
       .map(
         (c) =>
-          `<tr><th scope="row">${esc(c.name)}</th>` +
-          c.values.map((v, i) => `<td${i === picked ? ' class="pick"' : ""}><b class="opt">${esc(d.options[i]!.name)}${i === picked ? " (pick)" : ""}: </b>${esc(v)}</td>`).join("") +
-          `</tr>`,
+          `<tbody><tr><th scope="rowgroup" colspan="${d.options.length}"><span>${esc(c.name)}</span></th></tr>` +
+          `<tr>${c.values.map((v, i) => `<td${mark(i)}>${esc(v)}</td>`).join("")}</tr></tbody>`,
       )
       .join("");
-    const links = d.options.filter((o) => o.link).map((o) => `<li>${anchor(o.link!, o.name)}</li>`).join("");
     return page({
       art: "comparison",
       title: d.title,
@@ -69,14 +72,19 @@ export const COMPARISON: PageTemplate<Comparison> = {
       lead: d.intro ? prose(d.intro) : "",
       body: [
         `<section id="recommendation" data-look="card"><p><span class="badge on">Recommendation</span></p><h2>${esc(d.pick)}</h2>${prose(d.why)}</section>`,
-        `<section id="comparison-table"><table class="compare"><thead><tr><td></td>${head}</tr></thead><tbody>${rows}</tbody></table>${links ? `<div class="phone-links"><h2>Links</h2><ul>${links}</ul></div>` : ""}</section>`,
+        `<section id="comparison-table"><div class="compare-box"><table class="compare n${d.options.length}"><thead><tr>${head}</tr></thead>${rows}</table></div></section>`,
       ].join("\n"),
       wide: true,
       style:
-        "table.compare th{white-space:normal}td.pick{background:var(--accent)}.opt,.phone-links{display:none}" +
-        "@media (max-width:34rem){table.compare,table.compare tbody,table.compare tr,table.compare th,table.compare td{display:block;width:auto}table.compare thead{display:none}" +
-        "table.compare tr{border:1px solid var(--border);border-radius:var(--radius);margin-bottom:.75rem;overflow:hidden}table.compare th{background:var(--muted);color:var(--foreground)}" +
-        "table.compare td:last-child{border-bottom:0}.opt{display:inline}.phone-links{display:block}}",
+        ".compare-box{overflow-x:auto;border:1px solid var(--border);border-radius:var(--radius);margin-bottom:1.25rem}" +
+        "table.compare{display:table;table-layout:fixed;width:100%;margin:0}table.compare.n4{min-width:28rem}table.compare.n5{min-width:35rem}" +
+        "table.compare th,table.compare td{white-space:normal;overflow-wrap:anywhere}table.compare thead th{color:var(--foreground)}" +
+        "table.compare thead small{display:block;font-weight:400}table.compare tbody th{background:var(--muted);color:var(--foreground);padding-block:.4rem}" +
+        // The name stays in view while the columns scroll.
+        "table.compare tbody th span{position:sticky;left:.6rem}table.compare tbody:last-child tr:last-child td{border-bottom:0}" +
+        // The pick: a tint and a line down both sides, so it shows without colour too; its header says the word.
+        "table.compare .pick{background:var(--accent);box-shadow:inset 2px 0 var(--tint),inset -2px 0 var(--tint)}table.compare thead .pick{box-shadow:inset 2px 0 var(--tint),inset -2px 0 var(--tint),inset 0 2px var(--tint)}" +
+        "@media (max-width:34rem){table.compare th,table.compare td{padding-inline:.6rem}}",
     });
   },
 };
