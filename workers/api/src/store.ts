@@ -1,6 +1,8 @@
 import type {
   ArtifactRecord,
   ArtifactStore,
+  StoredAbuseCount,
+  StoredAbuseNotice,
   CommentOutcome,
   CommentWrite,
   FolderRow,
@@ -1832,6 +1834,41 @@ export function artifactStore(env: Env): ArtifactStore {
       await env.DB.prepare("DELETE FROM sessions WHERE fingerprint = ?").bind(fingerprint).run();
     },
 
+    async addAbuseCount({ day, kind, subject, account, units }) {
+      const row = await env.DB.prepare(
+        `INSERT INTO abuse_counts (day, kind, subject, account, n) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (day, kind, subject) DO UPDATE SET n = n + excluded.n RETURNING n`,
+      )
+        .bind(day, kind, subject, account, units)
+        .first<{ n: number }>();
+      return row!.n;
+    },
+    async listAbuseCounts(day) {
+      const { results } = await env.DB.prepare("SELECT kind, subject, account, n AS count FROM abuse_counts WHERE day = ?").bind(day).all<StoredAbuseCount>();
+      return results;
+    },
+    async sumAbuseRequests(from, before) {
+      const { results } = await env.DB.prepare("SELECT subject, SUM(n) AS n FROM abuse_counts WHERE day >= ?1 AND day < ?2 AND kind = 'requests' GROUP BY subject")
+        .bind(from, before)
+        .all<{ subject: string; n: number }>();
+      return new Map(results.map((r) => [r.subject, r.n]));
+    },
+    async recordAbuseNotices(notices) {
+      if (notices.length === 0) return;
+      const insert = env.DB.prepare("INSERT OR REPLACE INTO abuse_notices (day, kind, subject, account, n, usual) VALUES (?1, ?2, ?3, ?4, ?5, ?6)");
+      await env.DB.batch(notices.map((n) => insert.bind(n.day, n.kind, n.subject, n.account, n.count, n.usual)));
+    },
+    async listAbuseNotices(account, since) {
+      const { results } = await env.DB.prepare(
+        "SELECT day, kind, subject, account, n AS count, usual FROM abuse_notices WHERE account = ?1 AND day >= ?2 ORDER BY day DESC, kind, subject",
+      )
+        .bind(account, since)
+        .all<StoredAbuseNotice>();
+      return results;
+    },
+    async removeAbuseBefore(day) {
+      await env.DB.batch([env.DB.prepare("DELETE FROM abuse_counts WHERE day < ?").bind(day), env.DB.prepare("DELETE FROM abuse_notices WHERE day < ?").bind(day)]);
+    },
     async listAccountKeys(accountId) {
       const rows = await env.DB.prepare(
         "SELECT id, name, created_at, revoked_at FROM account_keys WHERE account_id = ? ORDER BY created_at DESC, id LIMIT 100",

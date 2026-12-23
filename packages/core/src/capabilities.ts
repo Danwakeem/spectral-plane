@@ -1,4 +1,5 @@
 import { same, type AgentPrincipal, type KeyPath } from "./auth";
+import { ABUSE_SHOWN_DAYS, ANYONE, utcDay, type NoticeKind } from "./abuse";
 import { isPageName, normalHost } from "./site-names";
 import { newLinkId, sha256Hex, uuidv7 } from "./ids";
 import { previewSlotOf } from "./preview-slot";
@@ -3600,6 +3601,52 @@ export async function setMyCommentResolved(input: unknown, ctx: PersonContext): 
   if (!person.ok) return person;
   const asked = { artifactId: field(input, "artifactId"), threadId: field(input, "threadId"), resolved: field(input, "resolved") };
   return setCommentResolved(asked, { principal: person.value.principal, store: ctx.store, now: ctx.now });
+}
+
+/** One notice (T-0239): what crossed a threshold on the newest day it did, of the last days shown. */
+export interface AbuseNotice {
+  kind: NoticeKind;
+  count: number;
+  /** The requests of a usual day, for `unusual` only. */
+  usual: number | null;
+  /** 1 is yesterday (UTC). */
+  daysAgo: number;
+}
+
+export interface MyAbuseNotices {
+  /** Of the person's own keys and allowed agents, by the id the list of each has. */
+  credentials: (AbuseNotice & { credential: "key" | "agent"; id: string })[];
+  /** Of the person's own signed-in browsers. */
+  sessions: AbuseNotice[];
+  /** Of the whole service: callers with no valid credential and the house's own keys. Only the house account's session has it; else null. */
+  service: (AbuseNotice & { label: string | null })[] | null;
+}
+
+/** What the nightly check found about the person's own credentials, and, for the founder, about the service. Nobody else's, ever. */
+export async function listMyAbuseNotices(input: unknown, ctx: PersonContext): Promise<Result<MyAbuseNotices>> {
+  const person = await personOf(input, ctx, false);
+  if (!person.ok) return person;
+  const since = utcDay(ctx.now, ABUSE_SHOWN_DAYS);
+  const today = Date.parse(utcDay(ctx.now));
+  // Newest first from the store: the first of a kind and subject is the one shown.
+  const newest = async (account: string) => {
+    const seen = new Set<string>();
+    return (await ctx.store.listAbuseNotices(account, since)).flatMap(({ day, kind, subject, count, usual }) => {
+      if (seen.has(`${kind} ${subject}`)) return [];
+      seen.add(`${kind} ${subject}`);
+      return [{ subject, notice: { kind, count, usual, daysAgo: Math.round((today - Date.parse(day)) / 86_400_000) } }];
+    });
+  };
+  const mine: MyAbuseNotices = { credentials: [], sessions: [], service: null };
+  for (const { subject, notice } of await newest(person.value.session.accountId)) {
+    const found = /^(key|agent):(.+)$/.exec(subject);
+    if (found) mine.credentials.push({ ...notice, credential: found[1] as "key" | "agent", id: found[2]! });
+    else mine.sessions.push(notice);
+  }
+  if (person.value.principal.house) {
+    mine.service = (await newest("")).map(({ subject, notice }) => ({ ...notice, label: subject === ANYONE ? null : subject.replace(/^label:/, "") }));
+  }
+  return { ok: true, value: mine };
 }
 
 /** Puts one of the person's own pages back, by the take-down's number. The founder's take-down is not theirs to undo. */

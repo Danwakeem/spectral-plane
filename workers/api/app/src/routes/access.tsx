@@ -1,6 +1,7 @@
 import { BanIcon, BotIcon, KeyRoundIcon } from "lucide-react";
 import { useState } from "react";
 import { useFetcher, useLoaderData, useRevalidator, useRouteLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
+import { AccountNotices, CredentialNotices } from "@/components/abuse-notices";
 import { ConfirmButton, ListRow, Said, type Outcome } from "@/components/list-row";
 import { MakeKeyDialog } from "@/components/make-key-dialog";
 import { Notices, dismiss } from "@/components/notices";
@@ -9,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { DefaultSpace } from "@/components/default-space";
-import { getAgents, getKeys, getLanding, getSpaces, heldWords, revokeAgent, revokeKey, setDefaultSpace, type AgentData, type KeysData, type LandingData, type SessionData, type SpaceData } from "@/lib/api";
+import { getAgents, getKeys, getLanding, getNotices, getSpaces, heldWords, revokeAgent, revokeKey, setDefaultSpace, type AgentData, type KeysData, type LandingData, type NoticesData, type SessionData, type SpaceData } from "@/lib/api";
 import { when } from "@/lib/when";
 
 interface Data {
@@ -20,11 +21,13 @@ interface Data {
   spaces: SpaceData[];
   /** The notice of a way added by address, or null. */
   landing: LandingData | null;
+  /** The signs of abuse (T-0239), or null: they could not be read just now. */
+  notices: NoticesData | null;
 }
 
 export const loader = async (_: LoaderFunctionArgs): Promise<Data> => {
-  const [keys, agents, landing, spaces] = await Promise.all([getKeys(), getAgents(), getLanding(new URLSearchParams()), getSpaces()]);
-  return { keys, agents, landing, spaces };
+  const [keys, agents, landing, spaces, notices] = await Promise.all([getKeys(), getAgents(), getLanding(new URLSearchParams()), getSpaces(), getNotices()]);
+  return { keys, agents, landing, spaces, notices };
 };
 
 /** The words after a change: fixed, chosen by the code, never the server's. */
@@ -56,7 +59,7 @@ export async function action({ request }: ActionFunctionArgs): Promise<Outcome> 
 }
 
 export function Component() {
-  const { keys, agents, landing, spaces } = useLoaderData() as Data;
+  const { keys, agents, landing, spaces, notices } = useLoaderData() as Data;
   const session = useRouteLoaderData("root") as SessionData;
   const fetcher = useFetcher<Outcome>();
   const busy = fetcher.state !== "idle";
@@ -75,6 +78,8 @@ export function Component() {
       <Said outcome={fetcher.data} />
 
       <Notices landing={landing} csrf={session.csrf} busy={busy} onDismiss={(provider) => send({ intent: "dismiss", provider })} />
+
+      <AccountNotices notices={notices} />
 
       <Card>
         <CardHeader>
@@ -100,7 +105,7 @@ export function Component() {
                   icon={<KeyRoundIcon className="size-4" />}
                   title={key.name}
                   badge={<Badge variant={key.inUse ? "outline" : "secondary"}>{key.inUse ? "In use" : "Revoked"}</Badge>}
-                  meta={<>Made {when(key.createdAt)}</>}
+                  meta={<>Made {when(key.createdAt)}<CredentialNotices notices={notices} credential="key" id={key.id} /></>}
                   action={
                     key.inUse ? (
                       <div className="flex flex-wrap items-center gap-2">
@@ -145,7 +150,7 @@ export function Component() {
                   icon={<BotIcon className="size-4" />}
                   title={agent.name}
                   badge={<Badge variant="outline">Allowed</Badge>}
-                  meta={<>Allowed {when(agent.allowedAt)}</>}
+                  meta={<>Allowed {when(agent.allowedAt)}<CredentialNotices notices={notices} credential="agent" id={agent.id} /></>}
                   action={
                     <div className="flex flex-wrap items-center gap-2">
                     <DefaultSpace current={agent.defaultSpace} spaces={spaces} disabled={busy} onChoose={(space) => send({ intent: "default-space", kind: "agent", id: agent.id, space: space ?? "" })} />

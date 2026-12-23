@@ -1,6 +1,7 @@
 // Where each request is counted (T-0238), before any route does its work. An adapter (AP-009): which limit, by which identity and at
 // what number is decided in packages/core/src/rate-limit.ts; this file says which requests carry which credential.
-import { countCaller, countSession, countSignIn, guessingBlocked, MCP_BATCH_MAX, noteGuess, type Limited } from "@spectral/core";
+import { ANYONE, countCaller, countSession, countSignIn, guessingBlocked, MCP_BATCH_MAX, noteGuess, type AgentPrincipal, type Limited } from "@spectral/core";
+import { note, noteCaller } from "./abuse";
 import { cookieOf, html, SESSION, sessionOf } from "./app";
 import { bearerOf, principalOf, readBody } from "./context";
 import type { Env } from "./env";
@@ -21,10 +22,14 @@ export async function rateLimit(request: Request, env: Env): Promise<Response | 
     // With no key or token nothing is looked up, and the route answers as it always did.
     if (bearerOf(request) === null) return null;
     const blocked = guessingBlocked(address, env, Date.now());
-    if (blocked) return refused(blocked);
+    if (blocked) {
+      await note(env, { kind: "limited", subject: ANYONE, seldom: true });
+      return refused(blocked);
+    }
     const principal = await principalOf(request, env);
-    if (!principal) return refusedOrNull(await noteGuess(address, env, Date.now()));
+    if (!principal) return refusedOrNull(await noteRefused(address, env));
     const limited = await countCaller(principal, env);
+    await noteCaller(env, principal, 1, limited !== null);
     if (limited) return refused(limited);
     return pathname === "/mcp" && request.method === "POST" ? await countBatch(request, env, principal) : null;
   }
@@ -33,18 +38,38 @@ export async function rateLimit(request: Request, env: Env): Promise<Response | 
   const app = pathname !== "/oauth/token" && !pathname.startsWith("/_api/");
   if (SIGN_IN.test(pathname)) {
     const limited = await countSignIn(address, env);
-    if (limited) return refused(limited, app);
+    if (limited) {
+      await note(env, { kind: "limited", subject: ANYONE });
+      return refused(limited, app);
+    }
   }
   const token = cookieOf(request, SESSION);
   if (token === null) return null;
   const blocked = guessingBlocked(address, env, Date.now());
-  if (blocked) return refused(blocked, app);
-  const limited = (await sessionOf(request, env)) ? await countSession(token, env) : await noteGuess(address, env, Date.now());
+  if (blocked) {
+    await note(env, { kind: "limited", subject: ANYONE, seldom: true });
+    return refused(blocked, app);
+  }
+  const session = await sessionOf(request, env);
+  if (!session) {
+    const guess = await noteRefused(address, env);
+    return guess ? refused(guess, app) : null;
+  }
+  const limited = await countSession(token, env);
+  // A browser is not one credential to revoke, so its refusals are kept by the person's account.
+  if (limited) await note(env, { kind: "limited", subject: `account:${session.accountId}`, account: session.accountId });
   return limited ? refused(limited, app) : null;
 }
 
+/** A key, token or cookie that was not accepted: counted against the address, and in the day's signs as one refusal of either sort. */
+async function noteRefused(address: string | null, env: Env): Promise<Limited | null> {
+  const limited = await noteGuess(address, env, Date.now());
+  await note(env, { kind: limited ? "limited" : "refused", subject: ANYONE });
+  return limited;
+}
+
 /** Each message of a JSON-RPC batch counts, and a batch has a most. */
-async function countBatch(request: Request, env: Env, principal: NonNullable<Awaited<ReturnType<typeof principalOf>>>): Promise<Response | null> {
+async function countBatch(request: Request, env: Env, principal: AgentPrincipal): Promise<Response | null> {
   // A copy: the body stays for the MCP handler. One over the transport cap is that handler's to refuse.
   const body = await readBody(request.clone());
   if (body === null || !body.trimStart().startsWith("[")) return null;
@@ -58,7 +83,9 @@ async function countBatch(request: Request, env: Env, principal: NonNullable<Awa
   if (messages.length > MCP_BATCH_MAX) {
     return Response.json({ error: { code: "invalid_request", message: `one request may hold at most ${MCP_BATCH_MAX} messages` } }, { status: 400, headers: { "Cache-Control": "no-store" } });
   }
-  return refusedOrNull(await countCaller(principal, env, messages.length - 1));
+  const limited = await countCaller(principal, env, messages.length - 1);
+  await noteCaller(env, principal, messages.length - 1, limited !== null);
+  return refusedOrNull(limited);
 }
 
 const refusedOrNull = (limited: Limited | null) => (limited ? refused(limited) : null);

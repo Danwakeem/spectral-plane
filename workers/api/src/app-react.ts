@@ -20,6 +20,7 @@ import {
   listMyFolders,
   frameHeaders,
   stillHeaders,
+  listMyAbuseNotices,
   listMyAgents,
   listMyComments,
   listMyKeys,
@@ -283,6 +284,7 @@ const KNOWN = new Set([
   "POST /_api/folders/rename",
   "POST /_api/folders/delete",
   "POST /_api/folders/move",
+  "GET /_api/notices",
   "GET /_api/keys",
   "POST /_api/keys/make",
   "POST /_api/keys/revoke",
@@ -527,6 +529,11 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
       return done.ok ? jsonAnswer(done.value) : stateError(done.error);
     }
     // Spaces (T-0210): the shared spaces the person belongs to, and making one. The answers carry the space's id, name and the person's own role: never another member.
+    // The signs of abuse (T-0239): the person's own credentials', and the service's for the house account's session only.
+    case "GET /_api/notices": {
+      const listed = await listMyAbuseNotices({ token }, context);
+      return listed.ok ? jsonAnswer(listed.value) : errorAnswer(listed.error);
+    }
     case "GET /_api/spaces": {
       const listed = await listMySpaces({ token }, context);
       return listed.ok ? jsonAnswer({ spaces: listed.value.spaces }) : errorAnswer(listed.error);

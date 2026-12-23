@@ -227,6 +227,8 @@ describe("what one check costs", () => {
     const batch = env.DB.batch.bind(env.DB);
     vi.spyOn(env.DB, "prepare").mockImplementation((query: string) => {
       const statement = prepare(query);
+      // T-0239: the day count of the caller's requests is written once a request, not by a check.
+      if (query.includes("abuse_counts")) return statement;
       const wrap = (s: D1PreparedStatement): D1PreparedStatement =>
         new Proxy(s, {
           get(target, name) {

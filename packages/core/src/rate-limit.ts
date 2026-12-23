@@ -66,9 +66,12 @@ async function window(limiters: RateLimiters, burst: keyof typeof RATE_LIMITS, s
  * agent by its grant's id, a house key (which has no id) by its label.
  */
 export function countCaller(principal: AgentPrincipal, limiters: RateLimiters, units = 1): Promise<Limited | null> {
-  const who = principal.credential ? `${principal.credential.kind}:${principal.credential.id}` : `label:${principal.label}`;
-  return window(limiters, "LIMIT_KEY_BURST", "LIMIT_KEY_SUSTAINED", who, units);
+  return window(limiters, "LIMIT_KEY_BURST", "LIMIT_KEY_SUSTAINED", callerId(principal), units);
 }
+
+/** Who a found key or agent is, for counting: never the secret. */
+export const callerId = (principal: AgentPrincipal): string =>
+  principal.credential ? `${principal.credential.kind}:${principal.credential.id}` : `label:${principal.label}`;
 
 /** Counts a request of a signed-in session, by the id the store keeps it under (a hash of its cookie), never by the cookie. */
 export async function countSession(token: string, limiters: RateLimiters): Promise<Limited | null> {

@@ -107,12 +107,30 @@ How often a caller may ask, beside how much an account may hold. The numbers are
 | Refused credentials from one client address (a wrong or revoked key or token, a cookie that is no session); on `speck.page`, unknown links, counted by the viewer on its own | | 60 |
 | Sign-in, invite, Allow and token requests (`/auth/…`, `/invite/…`, `/authorize`, `/oauth/token`) from one client address, however they end | | 30 |
 
-- **The answer** is `429` with `Retry-After` (seconds) and `{"error":{"code":"limit_reached","message":"too many requests, so nothing was done. Wait a moment and try again."}}`, the same for `/v1` and `/mcp` (an HTTP answer there, before MCP), `/_api/` and `/oauth/token`. A screen of the app answers with a plain sentence; the viewer with `Too many requests`. It says nothing about whether a key, session or link exists. Nothing is looked up past the credential itself and nothing is stored.
+- **The answer** is `429` with `Retry-After` (seconds) and `{"error":{"code":"limit_reached","message":"too many requests, so nothing was done. Wait a moment and try again."}}`, the same for `/v1` and `/mcp` (an HTTP answer there, before MCP), `/_api/` and `/oauth/token`. A screen of the app answers with a plain sentence; the viewer with `Too many requests`. It says nothing about whether a key, session or link exists. Nothing is looked up past the credential itself and nothing of the request is stored (it is only [counted](#signs-of-abuse-t-0239)).
 - **An address past the guess limit** is refused before any lookup for up to 60 seconds, a right key included. That is remembered in the isolate's memory, so another isolate looks one more credential up before it refuses too. People who share an address (one NAT) share this limit: that is its cost. A request with no key or cookie is not counted, and nothing is looked up for it.
 - **A JSON-RPC batch** counts each message, and may hold at most 10 (`400 invalid_request`).
 - **Not limited:** reads of pages, pictures and data that exist on `speck.page` (they are public by design; what protects them is that nothing is writable without the owner's setting, the per-page limits on visitors' changes, and Cloudflare's own flood protection), and `/healthz`, static files and requests with no credential.
 - **What this is not.** The binding counts per Cloudflare location, approximately, over at most 60 seconds: it slows a stolen key to 400 requests a minute in each location, and is no daily quota. If a binding is absent or fails, the request is let through.
 - **Tests** use `test/limiter-standin.ts` in place of the binding; the test configs leave the bindings out (`workers/view/test/api-test-config.mjs`). `scripts/smoke`'s passing run is made within 60% of every limit, from one address.
+
+### Signs of abuse (T-0239)
+
+A small day record of the signs that something is being abused, checked every night and shown on **Access**. Numbers only: a key's or agent grant's id, a house key's label, an account id, or nothing at all (callers with no valid credential). Never a key, token, cookie, client address or anything from a request. Counting, thresholds and the check are in `packages/core/src/abuse.ts`; `src/abuse.ts` and `src/rate-limit.ts` call it; tables `abuse_counts` and `abuse_notices` (migration `0030`).
+
+| Counted per UTC day | Who it is kept for | A notice at |
+| --- | --- | --- |
+| Refusals by the [rate limit](#request-rate-limits-t-0238) of a key or agent | that credential | 20 |
+| The same for a person's signed-in browsers (kept by account, not by session) | that person | 20 |
+| Refusals of callers with no valid credential (the guess and sign-in limits) | the founder | 100 |
+| Failed credential checks: a key, token or session cookie that was not accepted | the founder | 100 |
+| Sign-in callbacks that signed nobody in (a provider that did not answer is not counted) | the founder | 20 |
+| A key's or agent's requests (a JSON-RPC batch counts each message) | that credential | at least 500, and at least 5 times its average of the 7 days before (a day without any counts as 0). Never for `e2e`. |
+
+- **Not counted:** unknown links refused by the viewer on `speck.page` (it has no storage), a signed-in browser's ordinary requests, and requests with no key or cookie. A failed credential check includes ordinary ones: an OAuth access token that ran out (the connector then renews it) and a session that ended.
+- **What it costs.** One row written for each event while a day's count is under 40, then in steps of a twentieth of the count, at most one row for 100 events (about 1,100 rows for 100,000 requests, the most Workers Free takes in a day; D1 allows 100,000 rows written). Refusals answered from the isolate's memory, with no lookup, write nothing until 100 wait. What an isolate has not written is lost with it, so a busy count is a little low, never high. A count that cannot be written is dropped and the request goes on.
+- **The check** runs in the nightly cron (`03:17 UTC`) on the day before, records what crossed, and removes counts and notices older than 30 days. A failure in it holds back nothing else.
+- **Where it shows.** `GET /_api/notices` (session only) and the Access screen, for 7 days, the newest day of each sign: beside the key or agent it concerns, next to **Revoke**, visible only to its owner; a line at the top for the person's browsers; and, for the house account's session only, **Service warnings** (the callers with no credential and the house keys). Nothing is revoked or blocked by it, and there is no email or push.
 
 ### The app: sign in with GitHub
 
@@ -814,7 +832,7 @@ Its tests (`scripts/agent-artifact.test.sh`) stub `curl`: no network, no call to
 | `BROWSER` | browser binding | Browser Run, for screenshots ([A screenshot of each page](#a-screenshot-of-each-page-on-its-card-t-0110-r-0018-b2)). Absent in a test: no screenshot is taken. |
 | `VIEW_BASE` | var, required | Artifact origin, `https://speck.page` in `wrangler.jsonc`. Every `viewUrl` is built on it, never on the request's host. It must equal the viewer's `ARTIFACT_ORIGIN`: `scripts/deploy-guard` fails if the two differ. Unset, requests that build a context fail. |
 
-A daily cron (`17 3 * * *`; a second one every 10 minutes only takes missing screenshots) deletes artifacts created by the `e2e` label (smoke test data) once they are 24 hours old, with every version and image and the files their rows name, drops day counts of screenshot calls older than 30 days, and then takes the screenshots that are still missing within the day's cap.
+A daily cron (`17 3 * * *`; a second one every 10 minutes only takes missing screenshots) deletes artifacts created by the `e2e` label (smoke test data) once they are 24 hours old, with every version and image and the files their rows name, drops day counts of screenshot calls older than 30 days, checks yesterday's [signs of abuse](#signs-of-abuse-t-0239), and then takes the screenshots that are still missing within the day's cap.
 
 ## No feature flags
 

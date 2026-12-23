@@ -96,6 +96,7 @@ describe("migration 0002", () => {
       "0027_space_limit.sql",
       "0028_default_space.sql",
       "0029_domains.sql",
+      "0030_abuse.sql",
     ]);
     // `title` (0002), the two nullable columns of 0018 (T-0110) and `preview_slot` of 0019 (T-0112): every later column is nullable and has no default.
     expect(after).toEqual([
