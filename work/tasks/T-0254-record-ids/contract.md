@@ -1,7 +1,7 @@
 ---
 id: T-0254
 title: "Record the IDs of the two custom-domain DNS records"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
