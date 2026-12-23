@@ -265,21 +265,25 @@ describe("pinned pages", () => {
     await goTop();
     await newFolder("Hold");
     const cards = await page.locator("[data-page-card]").count();
-    // Records the fewest tiles and cards that were on screen since it was armed (a tile that blinks out for one frame counts).
+    // Records the fewest tiles and cards that were on screen since it was armed (a tile that blinks out for one frame counts), and every order the tiles were in.
     // Armed, it starts from what is on screen at that moment, so "fewest seen" is right also when no mutation fires.
     await page.evaluate(() => {
       const w = window;
       const now = () => ({ tiles: document.querySelectorAll("[data-pin-tile]").length, cards: document.querySelectorAll("[data-page-card]").length });
+      const order = () => [...document.querySelectorAll("[data-pin-tile] h3 a")].map((a) => a.textContent.replace(" (opens in a new tab)", "")).join();
       w.__now = now;
+      w.__order = order;
       w.__low = now();
+      w.__orders = [];
       w.__watching = new MutationObserver(() => {
         const n = now();
         w.__low.tiles = Math.min(w.__low.tiles, n.tiles);
         w.__low.cards = Math.min(w.__low.cards, n.cards);
+        if (!w.__orders.includes(order())) w.__orders.push(order());
       });
       w.__watching.observe(document.body, { childList: true, subtree: true });
     });
-    const arm = (floor) => page.evaluate((f) => (window.__low = { ...window.__now(), tiles: f ?? window.__now().tiles }), floor);
+    const arm = (floor) => page.evaluate((f) => ((window.__orders = [window.__order()]), (window.__low = { ...window.__now(), tiles: f ?? window.__now().tiles })), floor);
     const low = () => page.evaluate(() => window.__low);
     // The pin requests are held until the test lets them go.
     const held = [];
@@ -290,17 +294,24 @@ describe("pinned pages", () => {
       await answered;
     };
     const read = () => page.waitForResponse((r) => r.request().method() === "GET" && /\/_api\/pages(\?|$)/.test(r.url()));
-    // 1. Three pins with no pause between them: all three tiles are there at once, and stay while they are saved one after the other.
+    // The newest of the held writes is let go first: the server dates a pin when its write arrives, so an app that sent them together would have them dated out of order (T-0253).
+    const releaseNewest = async () => {
+      await expect.poll(() => held.length).toBeGreaterThan(0);
+      await release(held.pop());
+    };
+    // 1. Three pins with no pause between them: all three tiles are there at once, newest first, and stay so while they are saved one after the other.
     for (const t of ["Alpha", "Beta", "Gamma"]) await card(t).getByRole("button", { name: `Pin ${t}`, exact: true }).click();
     await count(page.locator("[data-pin-tile]"), 3);
-    await expect.poll(() => held.length).toBe(3);
     await arm(3);
-    // The list reads that follow each save are held too, so that each save lands while the read after the one before is still on its way.
+    // The first save is read back while the other two are not saved yet.
+    const firstRead = read();
+    await releaseNewest();
+    await firstRead;
+    // The list reads that follow each later save are held, so that a save lands while the read after the one before is still on its way.
     const reads = [];
     await page.route(/\/_api\/pages(\?|$)/, (route) => (route.request().method() === "GET" ? reads.push(route) : route.fallback()));
-    const wrote = held.map(() => page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/_api/pages/pin"));
-    for (const r of held.splice(0)) await r.continue();
-    await Promise.all(wrote);
+    await releaseNewest();
+    await releaseNewest();
     await expect.poll(() => reads.length).toBeGreaterThan(0);
     await page.unroute(/\/_api\/pages(\?|$)/);
     const lastRead = read();
@@ -308,9 +319,30 @@ describe("pinned pages", () => {
     await lastRead;
     await count(page.locator("[data-pin-tile]"), 3);
     expect(await titles(section())).toEqual(["Gamma", "Beta", "Alpha"]);
+    expect(await page.evaluate(() => window.__orders)).toEqual(["Gamma,Beta,Alpha"]);
     expect(await low()).toEqual({ tiles: 3, cards: cards });
+    // What is stored says the same, so a reload would too.
+    const stored = await stack.query("SELECT a.title FROM page_pins p JOIN artifacts a ON a.id = p.artifact_id ORDER BY p.pinned_at DESC");
+    expect(stored.map((r) => r.title)).toEqual(["Gamma", "Beta", "Alpha"]);
     await page.unroute("**/_api/pages/pin");
     for (const t of ["Alpha", "Beta", "Gamma"]) await settled(page, () => tile(t).getByRole("button", { name: `Unpin ${t}` }).click());
+    await count(section(), 0);
+    // A bulk Unpin of a saved pin, while a pin made after it is still being saved, takes its tile off without a reload (T-0253).
+    await page.route("**/_api/pages/pin", (route) => held.push(route));
+    for (const t of ["Alpha", "Beta"]) await card(t).getByRole("button", { name: `Pin ${t}`, exact: true }).click();
+    const alphaRead = read();
+    await releaseNewest();
+    await alphaRead;
+    await expect.poll(() => held.length).toBe(1);
+    await card("Alpha").getByLabel("Select the page Alpha").check();
+    await page.getByRole("region", { name: "Selected items" }).getByRole("button", { name: /^More actions/ }).click();
+    await page.getByRole("menuitem", { name: "Unpin" }).click();
+    await page.getByRole("status").filter({ hasText: "1 page unpinned." }).waitFor();
+    await count(tile("Alpha"), 0);
+    await see(tile("Beta"));
+    await releaseNewest();
+    await page.unroute("**/_api/pages/pin");
+    await settled(page, () => tile("Beta").getByRole("button", { name: "Unpin Beta" }).click());
     await count(section(), 0);
     // 2. A pin, then a folder is opened before the save lands: the strip has the new pin the whole time.
     await page.route("**/_api/pages/pin", (route) => held.push(route));
@@ -341,6 +373,8 @@ describe("pinned pages", () => {
   });
 
   it("works on a phone: the strip, the always-visible pin button and targets of at least 40 px", async () => {
+    // Starts with nothing pinned, whatever an earlier test left (T-0253).
+    await stack.query("DELETE FROM page_pins");
     // The folder the phone walk goes into (made here since the wide folder test was cut, T-0154).
     await goTop();
     await newFolder("Work");
