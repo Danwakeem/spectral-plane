@@ -1,7 +1,7 @@
 ---
 id: T-0240
 title: "In-app agent B1: page templates as a schema plus a renderer"
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

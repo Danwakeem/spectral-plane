@@ -35,7 +35,7 @@ export const MAX_ERRORS = 8;
 
 /** An address that may be a link's target, written the way the URL parser writes it, or null. Only https: and mailto:, with no user name or password in it. */
 export function safeLink(value: string): string | null {
-  if (/[\u0000- \u007f-\u009f\\]/.test(value) || !/^(https:\/\/|mailto:)/i.test(value)) return null;
+  if (/[\p{Cc}\p{Z}\\]/u.test(value) || !/^(https:\/\/|mailto:)/i.test(value)) return null;
   let url: URL;
   try {
     url = new URL(value);
@@ -80,9 +80,9 @@ function walk(schema: Schema, value: unknown, at: string, errors: string[]): unk
     case "string": {
       if (typeof value !== "string") return fail(`must be text in quotes, not ${show(value)}`);
       let result = value.replace(/\r\n?/g, "\n");
-      result = (schema.multiline ? result.replace(/\t/g, " ") : result.replace(/[\n\t\u2028\u2029]+/g, " ")).trim();
+      result = (schema.multiline ? result.replace(/\t/g, " ") : result.replace(/[\n\t\p{Zl}\p{Zp}]+/gu, " ")).trim();
       if (result === "") return fail("must not be empty");
-      if (/[\u0000-\u0009\u000b-\u001f\u007f]/.test(result) || !result.isWellFormed()) return fail("holds characters that cannot be shown; use plain text");
+      if (/\p{Cc}/u.test(result.replace(/\n/g, "")) || !result.isWellFormed()) return fail("holds characters that cannot be shown; use plain text");
       if (schema.enum) return schema.enum.includes(result) ? result : fail(`must be one of ${schema.enum.map((e) => `"${e}"`).join(", ")}, not ${show(value)}`);
       if (schema.format === "date") return realDate(result) ? result : fail(`${show(value)} is not a date; write it as YYYY-MM-DD, for example 2027-03-14`);
       if (schema.format === "time") return /^([01]\d|2[0-3]):[0-5]\d$/.test(result) ? result : fail(`${show(value)} is not a time; write it as 24-hour HH:MM, for example 18:30`);

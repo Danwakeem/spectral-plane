@@ -1,14 +1,22 @@
 // The page templates (T-0240, R-0028 §5): data in, checked, page out. Nothing calls them yet; the in-app agent will.
+import { CALENDAR } from "./calendar";
+import { COMPARISON } from "./comparison";
+import { applyDataEdit } from "./edit";
+import { EXPLAINER } from "./explainer";
+import { LIST } from "./list";
 import { PLAN } from "./plan";
 import { QUIZ } from "./quiz";
 import { RSVP } from "./rsvp";
 import { checkSchema } from "./schema";
+import { SUMMARY } from "./summary";
 import type { PageTemplate } from "./template";
+import { TRIP } from "./trip";
 
+export type { DataEdit } from "./edit";
 export type { PageTemplate } from "./template";
 export type { ObjectSchema, Schema } from "./schema";
 
-export const PAGE_TEMPLATES: readonly PageTemplate[] = [RSVP, QUIZ, PLAN];
+export const PAGE_TEMPLATES: readonly PageTemplate[] = [RSVP, TRIP, CALENDAR, QUIZ, EXPLAINER, PLAN, SUMMARY, COMPARISON, LIST];
 
 export type TemplateData = { ok: true; data: Record<string, unknown> } | { ok: false; errors: string[] };
 export type RenderedTemplate =
@@ -35,4 +43,15 @@ export function renderPageTemplate(templateId: unknown, input: unknown): Rendere
   if (!checked.ok) return checked;
   const template = find(templateId)!;
   return { ok: true, data: checked.data, title: checked.data.title as string, html: template.render(checked.data), slots: template.slots?.(checked.data) ?? [] };
+}
+
+/**
+ * One small change to a page's data, checked like the first data. Ask `renderPageTemplate` for the page again with the data it returns.
+ * The data given is checked first, so an edit is only ever made to data the template accepts.
+ */
+export function editPageTemplateData(templateId: unknown, data: unknown, edit: unknown): TemplateData {
+  const current = checkPageTemplateData(templateId, data);
+  if (!current.ok) return current;
+  const changed = applyDataEdit(current.data, edit);
+  return changed.ok ? checkPageTemplateData(templateId, changed.data) : changed;
 }

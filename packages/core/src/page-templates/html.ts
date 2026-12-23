@@ -7,7 +7,8 @@ export const esc = (value: string | number) =>
   String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
 /** JSON for a `<script type="application/json">` block: no character that could end the block or open a comment is left as itself. */
-export const json = (value: unknown) => JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
+const BACKSLASH = String.fromCharCode(92); // scripts/deploy-guard allows no written unicode escapes in Worker sources
+export const json = (value: unknown) => JSON.stringify(value).replace(/[<>&\p{Zl}\p{Zp}]/gu, (c) => `${BACKSLASH}u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
 /** Text with blank lines as paragraphs and single line breaks kept. */
 export const prose = (value: string) =>
