@@ -693,12 +693,14 @@ The owner of a published public page whose visitors setting is off, once the pag
 
 ### The opener of an app window (T-0252)
 
-Every answer `handleApp` gives carries `Cross-Origin-Opener-Policy: same-origin`. Without it another site could open `/open/<linkId>` or `/pages/<id>` and count the frames in the window to learn whether its visitor may see that page. The viewer's headers are unchanged, and the chat preview is not an answer of the app (it is an MCP resource).
+The rule: every answer `handleApp` gives says `Cross-Origin-Opener-Policy: same-origin` except at the paths a connecting client's popup passes through, none of whose answers depends on the visitor's access to a page or space.
 
-Two things follow from it, both the browser's own rules:
+- **With the header:** `/open/…`, `/pages` and `/pages/…`, `/spaces/…`, `/browse`, `/access`, `/account` (and `/account/…`), `/invite/…`, `/next…`, `/keys`, `/_api/…`, `/_frame/…` (where a browser ignores it), `/_app/…`, `/app.css`, the icons and every unknown address, with their errors and redirects.
+- **Without it:** `/` (the signed-out home, and the redirect to `/pages`), `/authorize` (the hop, the sign-in page, the Allow screen, its errors and the way back to the client) and `/auth/…` (to the provider, its callback, the join question and its answer, sign-out). `CONNECT_PATH` in `app.ts`.
 
-- A window that passes through the app loses `window.opener` for good, and whoever opened it sees it as closed. That includes a client that runs the Allow page (`/authorize`) in a popup and expects its callback page to talk to the window that opened it. A client that sends the whole tab, or the system browser, is not affected.
-- A link to the app opened in a new window from inside a sandboxed frame that lacks `allow-popups-to-escape-sandbox` does not load. A page on `speck.page` moving its own window (`target="_top"`) does.
+So another site that opens `/open/<linkId>` or `/pages/<id>` gets a closed window and cannot count the frames in it, also when it first opened a page without the header and then sent the window on. A client that connects through a popup keeps `window.opener` on its callback page. The viewer's headers are unchanged, and the chat preview is not an answer of the app (it is an MCP resource).
+
+What follows, by the browser's own rules: a client's popup in which the person goes on to another screen of the app (for example the Access link on the Allow screen) is cut off from then on; a link to a path with the header, opened in a new window from inside a sandboxed frame that lacks `allow-popups-to-escape-sandbox`, does not load (a `speck.page` page moving its own window with `target="_top"` does). Signed in, `/` leads on to `/pages`, so a site that opens `/` can tell that its visitor is signed in, though nothing about any page.
 
 ### Waiting for a change of state (MCP only)
 

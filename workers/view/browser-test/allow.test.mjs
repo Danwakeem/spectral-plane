@@ -59,7 +59,8 @@ async function loopbackClient() {
   const server = createServer((request, response) => {
     const url = new URL(request.url, "http://client");
     response.setHeader("Content-Type", "text/html");
-    if (url.pathname === "/start") return response.end(`<!doctype html><a id="connect" href="${startLink.replaceAll("&", "&amp;")}">Connect</a>`);
+    // `#popup` opens the same address in a window of its own and keeps hold of it, as a web client that connects through a popup does (T-0252).
+    if (url.pathname === "/start") return response.end(`<!doctype html><a id="connect" href="${startLink.replaceAll("&", "&amp;")}">Connect</a><button id="popup" onclick="window.opened = window.open(document.getElementById('connect').href)">Connect in a popup</button>`);
     if (url.pathname === "/callback") {
       reached.push(url.pathname + url.search);
       return response.end("<!doctype html><p>Back in the agent</p>");
@@ -235,4 +236,27 @@ describe("the Allow page, in a browser", () => {
     expect(new URL(page.url()).origin).toBe(new URL(stack.app).origin);
     expect(await page.textContent("main")).toContain("This cannot be allowed");
   });
+
+  it("in a popup, signed out and then signed in: the client's callback still has its opener, which never saw the popup as closed (T-0252)", async () => {
+    const own = await browser.newContext();
+    try {
+      const site = await own.newPage();
+      for (const signedOut of [true, false]) {
+        startLink = authorization().url;
+        await site.goto(`${loopbackBase()}/start`);
+        const [popup] = await Promise.all([own.waitForEvent("page"), site.click("#popup")]);
+        if (signedOut) await popup.getByRole("link", { name: "Continue with GitHub" }).click();
+        await popup.getByRole("button", { name: "Allow" }).waitFor();
+        expect(await site.evaluate(() => window.opened.closed)).toBe(false);
+        await popup.getByRole("button", { name: "Allow" }).click();
+        await popup.waitForURL(`${loopbackBase()}/callback?**`);
+        expect(await popup.evaluate(() => window.opener !== null)).toBe(true);
+        expect(await site.evaluate(() => window.opened.closed)).toBe(false);
+        await popup.close();
+      }
+    } finally {
+      await own.close();
+    }
+  });
 });
+

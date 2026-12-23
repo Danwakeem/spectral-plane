@@ -252,7 +252,7 @@ describe("a signed-in person changes a page without the visitors setting", () =>
 
   it("gives another site that opens the app's address nothing to count (T-0252)", async () => {
     // The open address answers with the page view, which holds a frame, only to someone who may see the page: the count told a site which its visitor was.
-    const to = `${stack.app}/open/${linkId}`;
+    let to;
     const site = await context.newPage();
     const opened = async () => {
       await site.goto(`http://127.0.0.1:${otherSite.address().port}/?to=${encodeURIComponent(to)}`);
@@ -263,7 +263,18 @@ describe("a signed-in person changes a page without the visitors setting", () =>
       await window_.close();
       return seen;
     };
-    expect(await opened()).toEqual({ closed: true, frames: 0 });
+    const addresses = [`${stack.app}/open/${linkId}`, `${stack.app}/pages/${todo}`];
+    for (to of addresses) expect(await opened(), to).toEqual({ closed: true, frames: 0 });
+    // By way of an address with no opener policy, which the connect path has, and on from there: the first page with one still cuts the window off.
+    await site.goto(`http://127.0.0.1:${otherSite.address().port}/?to=${encodeURIComponent(`${stack.app}/authorize?client_id=nobody`)}`);
+    const [passing] = await Promise.all([context.waitForEvent("page"), site.getByRole("button", { name: "open" }).click()]);
+    await see(passing.getByText("This cannot be allowed"));
+    expect(await site.evaluate(() => window.opened.closed)).toBe(false);
+    await site.evaluate((address) => void (window.opened.location = address), addresses[0]);
+    await passing.waitForURL(`${stack.app}/pages/${todo}`);
+    await see(frameOf(passing).locator("#item1"));
+    expect(await site.evaluate(() => ({ closed: window.opened.closed, frames: window.opened.length }))).toEqual({ closed: true, frames: 0 });
+    await passing.close();
     // The same site against the app's answers without the header, which is what it could do before.
     const strip = async (route) => {
       // The frame's address is left alone: it answers only a browser's own request for a frame, and no opener policy acts inside a frame.
@@ -277,7 +288,7 @@ describe("a signed-in person changes a page without the visitors setting", () =>
     };
     await context.route(`${stack.app}/**`, strip);
     try {
-      expect(await opened()).toEqual({ closed: false, frames: 1 });
+      for (to of addresses) expect(await opened(), to).toEqual({ closed: false, frames: 1 });
     } finally {
       await context.unroute(`${stack.app}/**`, strip);
     }

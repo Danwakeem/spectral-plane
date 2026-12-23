@@ -791,16 +791,21 @@ async function renewed(request: Request, env: Env, pathname: string, response: R
 }
 
 /**
- * Every answer of the app (T-0252), set in the one place they all pass: a page opened from another site is put in a browsing context group of its own,
- * so that site gets a closed window and cannot count the frames in it, which told it whether its visitor may open a page. It also means no window that
- * passes through the app keeps its `opener`, the Allow page included (workers/api/README.md, "The opener of an app window").
+ * The paths a connecting client's popup passes through, from its Allow address to the client's callback: `/`, `/authorize` and `/auth/…`. One answer with
+ * an opener policy anywhere in that history would cut the popup off from the client for good, so none of them has one, errors and redirects included.
+ */
+const CONNECT_PATH = /^\/(?:authorize|auth\/.*)?$/;
+/**
+ * The rule (T-0252): every answer of the app says `Cross-Origin-Opener-Policy: same-origin` except at the paths a connecting client's popup passes through
+ * (`CONNECT_PATH`), none of whose answers depends on the visitor's access to a page or space. So a site that opens an address that does (`/open/…`,
+ * `/pages/…`, `/spaces/…`) gets a closed window and cannot count the frames in it (workers/api/README.md, "The opener of an app window").
  */
 export async function handleApp(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
   const response = wantsHop(request, url)
     ? hopPage(url, false)
     : await renewed(request, env, url.pathname, await withLook(request, await answer(request, env, ctx)));
-  response.headers.set("Cross-Origin-Opener-Policy", "same-origin");
+  if (!CONNECT_PATH.test(url.pathname)) response.headers.set("Cross-Origin-Opener-Policy", "same-origin");
   return response;
 }
 
