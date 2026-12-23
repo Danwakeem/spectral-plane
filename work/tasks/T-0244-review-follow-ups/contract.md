@@ -1,7 +1,7 @@
 ---
 id: T-0244
 title: "Follow-ups from the reviews of T-0238, T-0240, T-0242 and T-0243"
-status: ready
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
