@@ -251,6 +251,8 @@ const roleOfState = (principal: AgentPrincipal, state: ArtifactState): Role | nu
 
 /** The one answer for a shared space that is not the caller's to see: no such space, a space the caller is not a member of, a role that is too low, and a space that is not served. */
 const noSuchSpace = () => fail("not_found", "no such space");
+/** The same one answer as `publishArtifact` and `setMyDefaultSpace` give it (T-0233): for every unusable value alike, with the way to the person's own pages. */
+const noSuchSpaceToAgent = () => fail("not_found", 'no such space. For the person\'s own pages pass space "personal"; whoami lists the spaces.');
 
 /**
  * A shared space named in a request (T-0210), as the caller may use it, or the one unknown answer. The caller's role in it is read as `roleOf` reads it for a page the space
@@ -463,10 +465,10 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
   let intoName: string | null = null;
   let byDefault = false;
   if (named !== undefined) {
-    if (ctx.principal.account === undefined) return noSuchSpace();
+    if (ctx.principal.account === undefined) return noSuchSpaceToAgent();
     if (!isPersonal(named)) {
       const access = await spaceAccess({ principal: ctx.principal }, ctx, named, "edit");
-      if (!access.ok) return access;
+      if (!access.ok) return noSuchSpaceToAgent();
       into = access.value.id;
       intoName = access.value.name;
     }
@@ -513,7 +515,7 @@ export async function publishArtifact(input: unknown, ctx: PublishContext): Prom
     // The role is read again in the statement that writes: a person removed since the check above publishes nothing.
     ...(into !== null ? { intoSpaceBy: ctx.principal.account! } : {}),
   }, guard ?? undefined);
-  if (refused === "no_space") return byDefault ? fail("refused", DEFAULT_UNUSABLE) : noSuchSpace();
+  if (refused === "no_space") return byDefault ? fail("refused", DEFAULT_UNUSABLE) : noSuchSpaceToAgent();
   if (refused) return limitRefusal(refused, ctx.store, guard!.owner, false, into !== null);
   const viewUrl = restricted ? appAddress(ctx.appBase!, artifactId) : new URL(`/a/${linkId}`, ctx.viewBase).href;
   return { ok: true, value: { artifactId, version: 1, viewUrl, visibility: restricted ? "restricted" : "public", space: into === null ? null : { id: into, name: intoName! } } };
@@ -4230,19 +4232,19 @@ export type DefaultSpace = { id: string; name: string } | null;
 export async function setMyDefaultSpace(input: unknown, ctx: PublishContext): Promise<Result<{ space: DefaultSpace }>> {
   const { principal } = ctx;
   if (!principal) return unauthorized();
-  if (principal.account === undefined || principal.credential === undefined) return noSuchSpace();
+  if (principal.account === undefined || principal.credential === undefined) return noSuchSpaceToAgent();
   const named = field(input, "space");
   // A `space` that is not a string is the unknown-space answer, as an explicit `space` on a publish is (T-0230, S-3).
-  if (typeof named !== "string") return noSuchSpace();
+  if (typeof named !== "string") return noSuchSpaceToAgent();
   const { kind, id } = principal.credential;
   if (isPersonal(named)) {
     await ctx.store.setDefaultSpace({ account: principal.account, kind, credentialId: id, space: null, at: ctx.now.toISOString() });
     return { ok: true, value: { space: null } };
   }
   const access = await spaceAccess({ principal }, ctx, named, "edit");
-  if (!access.ok) return access;
+  if (!access.ok) return noSuchSpaceToAgent();
   // The role is read again in the statement that writes: a person removed since the check above sets nothing.
-  if (!(await ctx.store.setDefaultSpace({ account: principal.account, kind, credentialId: id, space: access.value.id, at: ctx.now.toISOString() }))) return noSuchSpace();
+  if (!(await ctx.store.setDefaultSpace({ account: principal.account, kind, credentialId: id, space: access.value.id, at: ctx.now.toISOString() }))) return noSuchSpaceToAgent();
   return { ok: true, value: { space: { id: access.value.id, name: access.value.name } } };
 }
 
@@ -4356,32 +4358,43 @@ export async function carryAgentDefaultSpace(input: unknown, ctx: Pick<PersonCon
   }
 }
 
-/** What the Allow page shows about spaces (T-0232). Names are text written by people, not instructions. */
+/** What the Allow page shows about spaces (T-0232) and about an earlier connection (T-0233). Names are text written by people, not instructions. */
 export interface AllowSpaces {
-  /** Whether the person belongs to any shared space, in any role: an agent reaches what they reach. */
+  /** Whether the person belongs to any shared space, in any role: an agent reaches what they reach. True where the spaces cannot be read. */
   member: boolean;
   /** The spaces the person may publish in now (Contributor or Admin): the choices for the agent's default. Empty: no control is shown. */
   choices: { id: string; name: string }[];
   /** The default a reconnect would carry (T-0231), if it is one of `choices`; else null (the person's own pages). */
   preselected: string | null;
+  /** This account already allows this client: an Allow replaces that connection. */
+  replaces: boolean;
+  /** The replaced connection has a default space that the person can no longer publish in. */
+  lostDefault: boolean;
 }
 
 /**
  * What the Allow page offers (T-0232, FDN-099), for the signed-in account and the client that asks. Nothing of the request but the client id is read, so a client cannot
- * preselect a space. The grants are read only when there is something to choose. Where they cannot be read, or the Allow would be refused, there are no choices, so the form
- * carries no `space` field and an Allow does what it did before (a reconnect carries its default).
+ * preselect a space, and only this account's grants are looked at. Where the grants, the spaces or the carried default cannot be read, or the Allow would be refused, there
+ * are no choices and no lost default, so the form carries no `space` field and an Allow does what it did before (a reconnect carries its default).
  */
 export async function allowSpaces(input: unknown, ctx: Pick<PersonContext, "store" | "now"> & { grants: AgentGrants }): Promise<Result<AllowSpaces>> {
   const accountId = field(input, "accountId");
   if (typeof accountId !== "string" || !ACCOUNT_ID.test(accountId)) return fail("invalid_request", "accountId must be an account id");
-  const spaces = await ctx.store.listSpaces(accountId);
-  const choices = spaces.filter((s) => s.role === "admin" || s.role === "contributor").map(({ id, name }) => ({ id, name }));
-  const none: AllowSpaces = { member: spaces.length > 0, choices: [], preselected: null };
-  if (choices.length === 0) return { ok: true, value: none };
   const may = await mayAllowAgent(input, ctx);
-  if (!may.ok || !may.value.allowed) return { ok: true, value: none };
-  const carried = may.value.replace.length > 0 ? await ctx.store.agentDefaultSpaceOf(accountId, may.value.replace) : null;
-  return { ok: true, value: { member: true, choices, preselected: choices.some((s) => s.id === carried) ? carried : null } };
+  const replace = may.ok && may.value.allowed ? may.value.replace : [];
+  const replaces = replace.length > 0;
+  let member = true;
+  try {
+    const spaces = await ctx.store.listSpaces(accountId);
+    member = spaces.length > 0;
+    if (!may.ok || !may.value.allowed) return { ok: true, value: { member, choices: [], preselected: null, replaces, lostDefault: false } };
+    const choices = spaces.filter((s) => s.role === "admin" || s.role === "contributor").map(({ id, name }) => ({ id, name }));
+    const carried = replaces ? await ctx.store.agentDefaultSpaceOf(accountId, replace) : null;
+    const usable = choices.some((s) => s.id === carried);
+    return { ok: true, value: { member, choices, preselected: usable ? carried : null, replaces, lostDefault: carried !== null && !usable } };
+  } catch {
+    return { ok: true, value: { member, choices: [], preselected: null, replaces, lostDefault: false } };
+  }
 }
 
 /**

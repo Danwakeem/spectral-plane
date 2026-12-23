@@ -120,7 +120,7 @@ describe("the Allow page, signed in", () => {
     expect(page.html).toContain("access is sent to <strong>127.0.0.1</strong>");
     expect(page.html).toContain("This sends access to a program on your computer.");
     expect(page.html).toContain(
-      "<p>It can publish pages, and read, change and take down your pages. It can read and comment on pages shared with you, and change those you may edit. If you join a space later, it can publish and work there as your role allows. It can never see your keys or your sign-in, or pages you cannot open.</p>",
+      "<p>It publishes pages as you, and reads, comments on, changes and takes down pages where you can. It can never see your keys or your sign-in, or pages you cannot open.</p>",
     );
     expect(page.html).not.toContain("<select");
     expect(page.html).toContain('"Agents you allowed" on <a href="/access">Access</a>');
@@ -277,7 +277,7 @@ describe("a reconnect keeps the agent's default space (T-0231, FDN-098)", () => 
       await spaceOf(p, null, "Strangers");
       const page = await allowPage(p, client());
       expect(page.html).toContain(
-        "<p>It can publish to your own pages and to any space where you can publish, and read, change and take down your own pages. In your spaces, and on pages shared with you, it can read and comment, and change or take down pages where your role allows it. It can never see your keys or your sign-in, or pages you cannot open.</p>",
+        "<p>It publishes to your own pages and your spaces, and reads, comments on, changes and takes down pages, as your role allows. It can never see your keys or your sign-in, or pages you cannot open.</p>",
       );
       expect(page.html).toMatch(/<label class="choice">New pages go to<select name="space"/);
       expect(page.html).toContain("The agent uses this when you name no space. You can change it on Access, and the agent can when you tell it.");
@@ -296,7 +296,7 @@ describe("a reconnect keeps the agent's default space (T-0231, FDN-098)", () => 
       const p = await person();
       await spaceOf(p, "viewer", "Viewed only");
       const page = await allowPage(p, client());
-      expect(page.html).toContain("In your spaces, and on pages shared with you");
+      expect(page.html).toContain("It publishes to your own pages and your spaces");
       expect(page.html).not.toContain("<select");
       expect(page.html).not.toContain("New pages go to");
     });
@@ -378,6 +378,85 @@ describe("a reconnect keeps the agent's default space (T-0231, FDN-098)", () => 
         expect(await rowOf(await allowWith(p, id, forged)), forged).toBeNull();
       }
     });
+
+    const REPLACES = "<p>You already allow this agent. Allowing again replaces that connection: the old one stops working.</p>";
+    const LOST = "The old connection's default space can no longer be used";
+
+    it("says it replaces a connection only when this account already allows this client (T-0233)", async () => {
+      const [p, other] = [await person(), await person()];
+      const id = client();
+      // Another account's grant of the same client, and this account's grant of another one.
+      await allowWith(other, id);
+      await allowWith(p, client());
+      expect((await allowPage(p, id)).html).not.toContain("You already allow");
+      await allowWith(p, id);
+      const page = await allowPage(p, id);
+      expect(page.html).toContain(REPLACES);
+      expect(page.html).not.toContain(LOST);
+    });
+
+    it("says an old default cannot be used, names no space, and Allow as the form stands leaves none (T-0233)", async () => {
+      const p = await person();
+      const id = client();
+      const team = await spaceOf(p, "contributor", "Old team");
+      await spaceOf(p, "admin", "Alpha");
+      await allowWith(p, id, team);
+      expect((await allowPage(p, id)).html).not.toContain(LOST);
+      await DB.prepare("DELETE FROM space_members WHERE space_id = ? AND account_id = ?").bind(team, p.accountId).run();
+      const page = await allowPage(p, id);
+      expect(page.html).toContain(`<p class="note">${LOST}, so new pages go to your own pages unless you choose a space.</p>`);
+      expect(page.html).not.toContain("Old team");
+      expect(chosenOf(page.html)).toBe("personal");
+      expect(await rowOf(await allowWith(p, id, chosenOf(page.html)))).toBeNull();
+    });
+
+    it("with no space to publish in, an unusable default is not carried: the form itself says personal (T-0233)", async () => {
+      const p = await person();
+      const id = client();
+      const team = await spaceOf(p, "contributor", "Old team");
+      await allowWith(p, id, team);
+      await DB.prepare("UPDATE space_members SET role = 'viewer' WHERE space_id = ? AND account_id = ?").bind(team, p.accountId).run();
+      const page = await allowPage(p, id);
+      expect(page.html).not.toContain("<select");
+      expect(page.html).toContain(`<p class="note">${LOST}, so new pages will go to your own pages.</p>`);
+      expect(page.html).not.toContain("Old team");
+      const hidden = /<input type="hidden" name="space" value="([^"]*)">/.exec(page.html)?.[1];
+      expect(hidden).toBe("personal");
+      expect(await rowOf(await allowWith(p, id, hidden))).toBeNull();
+    });
+
+    /** The real bindings, but a statement whose text holds `part` fails. */
+    const withFailing = (part: string) =>
+      ({
+        ...baseEnv,
+        DB: new Proxy(baseEnv.DB, {
+          get(target, name) {
+            if (name === "prepare") return (sql: string) => { if (sql.includes(part)) throw new Error("D1 is not answering"); return target.prepare(sql); };
+            const value = Reflect.get(target, name) as unknown;
+            return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+          },
+        }),
+      }) as typeof baseEnv;
+
+    for (const [what, part] of [["the spaces", "SELECT sp.id AS id, sp.name AS name, sm.role AS role"], ["the carried default", "SELECT space_id FROM agent_default_space WHERE account_id = ?1"]] as const) {
+      it(`still shows the page, with no control, when ${what} cannot be read; Allow then carries as with no field (T-0233)`, async () => {
+        const p = await person();
+        const id = client();
+        const team = await spaceOf(p, "contributor", "Team");
+        await allowWith(p, id, team);
+        const failing = withFailing(part);
+        const page = await allowPage(p, id, {}, failing);
+        expect(page.response.status).toBe(200);
+        expect(page.html).toContain(REPLACES);
+        expect(page.html).toContain("It publishes to your own pages and your spaces");
+        expect(page.html).not.toMatch(/name="space"/);
+        expect(page.html).not.toContain(LOST);
+        const before = new Set((await grantsOf(p.accountId)).map((g) => g.grantId));
+        expect((await decide(p, page, {}, failing)).status).toBe(200);
+        const made = (await grantsOf(p.accountId)).find((g) => !before.has(g.grantId))!;
+        expect(await rowOf(made.grantId)).toBe(team);
+      });
+    }
 
     it("nothing in the authorize address preselects or sets a space", async () => {
       const p = await person();

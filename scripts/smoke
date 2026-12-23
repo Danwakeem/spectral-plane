@@ -611,7 +611,7 @@ echo "smoke: ok: restricted: published with an app address and no public link, p
 # What a member's key may do is proved by the workers' tests, which hold the rows.
 request "space: publish into an unknown space" yes /v1/artifacts "${json[@]}" -X POST --data "{\"title\":\"[e2e] smoke unknownspace-zq9x7\",\"html\":\"$restricted_html\",\"space\":\"01a29f00-0000-7000-8000-000000000000\"}"
 want "space: publish into an unknown space" 404
-check "space: publish into an unknown space: the unknown answer" '. == {"error":{"code":"not_found","message":"no such space"}}'
+check "space: publish into an unknown space: the unknown answer" '. == {"error":{"code":"not_found","message":"no such space. For the person\u0027s own pages pass space \"personal\"; whoami lists the spaces."}}'
 request "space: pages after" yes "/v1/artifacts?query=unknownspace-zq9x7"
 want "space: pages after" 200
 check "space: nothing was published" '.artifacts == [] and .next == null'
@@ -620,7 +620,7 @@ echo "smoke: ok: space: publishing into an unknown space is refused as unknown, 
 # A stored default space (T-0229). The e2e key acts for no person, so a made-up space as its default is the same unknown answer, and whoami names no default (the e2e key has none to change; this checks only that).
 request "default space: set an unknown space" yes /v1/default-space "${json[@]}" -X PUT --data '{"space":"01a29f00-0000-7000-8000-000000000000"}'
 want "default space: set an unknown space" 404
-check "default space: set an unknown space: the unknown answer" '. == {"error":{"code":"not_found","message":"no such space"}}'
+check "default space: set an unknown space: the unknown answer" '. == {"error":{"code":"not_found","message":"no such space. For the person\u0027s own pages pass space \"personal\"; whoami lists the spaces."}}'
 request "default space: whoami after" yes /v1/whoami
 want "default space: whoami after" 200
 check "default space: whoami names no default" 'has("defaultSpace") | not'
