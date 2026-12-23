@@ -594,19 +594,23 @@ function wantsHop(request: Request, url: URL): boolean {
   return HOP_ADDRESSES.some((address) => address.test(url.pathname));
 }
 
-/** What the agent reaches, in the Allow page's words (T-0232): the person's own pages, pages shared with them and their spaces, each by their role. */
+/** What the agent reaches, in the Allow page's words (T-0232, T-0233): the person's own pages, pages shared with them and their spaces, each by their role. */
 const reachWords = (member: boolean) =>
   member
-    ? "It can publish to your own pages and to any space where you can publish, and read, change and take down your own pages. In your spaces, and on pages shared with you, it can read and comment, and change or take down pages where your role allows it."
-    : "It can publish pages, and read, change and take down your pages. It can read and comment on pages shared with you, and change those you may edit. If you join a space later, it can publish and work there as your role allows.";
+    ? "It publishes to your own pages and your spaces, and reads, comments on, changes and takes down pages, as your role allows."
+    : "It publishes pages as you, and reads, comments on, changes and takes down pages where you can.";
 
-/** The choice of the agent's default space (T-0232). Nothing where the person can publish in no shared space. No script: it travels in the form as `space`. */
-function spaceChoice({ choices, preselected }: AllowSpaces): string {
-  if (choices.length === 0) return "";
+/**
+ * The choice of the agent's default space (T-0232). No control where the person can publish in no shared space. No script: it travels in the form as `space`.
+ * Where the replaced connection's default can no longer be used, a line says so, naming no space; with no control, `space=personal` keeps it from being carried (T-0233).
+ */
+function spaceChoice({ choices, preselected, lostDefault }: AllowSpaces): string {
+  const lost = "The old connection's default space can no longer be used, so new pages";
+  if (choices.length === 0) return lostDefault ? `<p class="note">${lost} will go to your own pages.</p>\n<input type="hidden" name="space" value="personal">\n` : "";
   const options = choices.map((s) => `<option value="${esc(s.id)}"${s.id === preselected ? " selected" : ""}>${esc(cut(s.name, 100))}</option>`).join("");
   // The spaces are in a group of their own, so that a space named like the first option cannot be taken for it.
   return `<label class="choice">New pages go to<select name="space" autocomplete="off" aria-describedby="space-note"><option value="personal">Your own pages</option><optgroup label="Shared spaces">${options}</optgroup></select></label>
-<p class="note" id="space-note">The agent uses this when you name no space. You can change it on Access, and the agent can when you tell it.</p>
+${lostDefault ? `<p class="note">${lost} go to your own pages unless you choose a space.</p>\n` : ""}<p class="note" id="space-note">The agent uses this when you name no space. You can change it on Access, and the agent can when you tell it.</p>
 `;
 }
 
@@ -652,7 +656,7 @@ async function authorize(request: Request, env: Env): Promise<Response> {
     `<h1>Allow this agent?</h1>
 ${whoAsks(details)}
 <p>It will publish pages as <strong>${esc(session.name)}</strong>. After you press Allow, access is sent to <strong>${esc(cut(details.redirectHost, 253))}</strong>.</p>
-${loopback}<p>${reachWords(spaces.value.member)} It can never see your keys or your sign-in, or pages you cannot open.</p>
+${spaces.value.replaces ? "<p>You already allow this agent. Allowing again replaces that connection: the old one stops working.</p>\n" : ""}${loopback}<p>${reachWords(spaces.value.member)} It can never see your keys or your sign-in, or pages you cannot open.</p>
 <p class="note">You can stop it at any time under "Agents you allowed" on <a href="/access">Access</a>. An agent that goes unused for 30 days is stopped.</p>
 <form method="post" action="/authorize">
 <input type="hidden" name="csrf" value="${esc(session.csrf)}"><input type="hidden" name="handle" value="${esc(consent.handle)}">

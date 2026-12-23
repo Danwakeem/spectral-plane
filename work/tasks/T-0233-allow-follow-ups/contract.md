@@ -1,7 +1,7 @@
 ---
 id: T-0233
 title: "Connecting an agent: say when it replaces a connection, and help an agent reach your own pages"
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
@@ -16,6 +16,7 @@ The founder connected ChatGPT twice to the same account (2026-12-23), hoping for
 1. **Allow page: say when it replaces.** When the Allow rule's `replace` list is not empty (this account already allows this client), the Allow page (`workers/api/src/app.ts`) shows one plain note, for example: "You already allow this agent. Allowing again replaces that connection: the old one stops working." Not shown otherwise. Text only, no script.
 2. **Allow page: an old default that cannot be used** (T-0232 review S-1). When the replaced connection's default space can no longer be used, say so in one short line near the choice (the old default space can no longer be used, so new pages go to your own pages unless you choose), without naming a space the person can no longer see. When the person can publish in no space at all (no control shown), the unusable default must not be carried: the new grant starts with no default.
 3. **Allow page: the paragraph** (S-3). Split the long paragraph for space members into two or three short sentences or a short list, and say the agent can comment on the person's own pages too if that is true. Keep every claim true; do not add or drop a right.
+   - Changed (the founder, 2026-12-23: "Make the Allow page paragraph shorter"): shorter replaces "split into two or three sentences": two short sentences, for a member and for a person in no shared space.
 4. **Allow page: a failed read** (S-5). If reading the spaces or the carried default fails, the page still shows, without the control (and the Allow then behaves as with no field).
 5. **Access screen wording** (S-2): `workers/api/app/src/routes/access.tsx`, the sentence under "Agents you allowed" ("An agent you allow can publish, read, change and take down your pages…") gets the same truth in one sentence: your own pages and the spaces you belong to, as your role allows. Add that connecting the same agent again replaces its earlier connection. FDN-027 applies (no effects, no timers).
 6. **The unknown-space answer helps.** On `publish_artifact` / `POST /v1/artifacts` and `set_default_space` / `PUT /v1/default-space` only, the unknown-space answer's message becomes: `no such space. For the person's own pages pass space "personal"; whoami lists the spaces.` It must stay ONE answer for every unusable value (not a member, Viewer, unknown, an account id, junk), byte for byte the same among them, over HTTP and MCP, so it tells nothing about whether a space exists. Other routes keep `no such space`. Update the tests that pin the bytes for these two routes, and say which.

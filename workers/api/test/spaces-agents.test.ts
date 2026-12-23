@@ -66,6 +66,8 @@ const whoMcp = (key: string) => viaMcp(key, "whoami", {});
 
 /** The answer for something that does not exist, as each transport gives it. */
 const UNKNOWN_SPACE = { error: { code: "not_found", message: "no such space" } };
+/** A publish's (T-0233): the same one answer, with the way to the person's own pages. */
+const UNKNOWN_PUBLISH_SPACE = { error: { code: "not_found", message: 'no such space. For the person\'s own pages pass space "personal"; whoami lists the spaces.' } };
 const UNKNOWN_PAGE = { error: { code: "not_found", message: "no such artifact" } };
 
 /** Ada (Admin and creator), Cy (Contributor), Vic (Viewer), Nia (member of another space only), Sam (member of nothing). */
@@ -146,18 +148,18 @@ describe("who may publish into a space, over HTTP and MCP (criterion 2, threat m
     for (const publish of [publishHttp, publishMcp]) {
       const unknown = await publish(w.cy.key, { space: newId() });
       expect(unknown.ok).toBe(false);
-      expect(unknown.body).toEqual(UNKNOWN_SPACE);
+      expect(unknown.body).toEqual(UNKNOWN_PUBLISH_SPACE);
       for (const [label, key] of stranger) {
-        expect((await keep(publish(key, { space: w.spaceId }))).body, label).toEqual(UNKNOWN_SPACE);
+        expect((await keep(publish(key, { space: w.spaceId }))).body, label).toEqual(UNKNOWN_PUBLISH_SPACE);
       }
       // Naming an account id, the caller's own or another's, or something that is not an id at all, is the unknown answer too.
       for (const named of [w.cy.accountId, accountOfOther, w.ada.accountId, "", "not-an-id", 7, null, [w.spaceId], { id: w.spaceId }]) {
         const got = await publish(w.cy.key, { space: named });
         expect(got.ok, JSON.stringify(named)).toBe(false);
-        expect(got.body, JSON.stringify(named)).toEqual(UNKNOWN_SPACE);
+        expect(got.body, JSON.stringify(named)).toEqual(UNKNOWN_PUBLISH_SPACE);
       }
       // A house key and the founder key have no person: no space is theirs.
-      for (const key of [KEY, FOUNDER]) expect((await publish(key, { space: w.spaceId })).body, key).toEqual(UNKNOWN_SPACE);
+      for (const key of [KEY, FOUNDER]) expect((await publish(key, { space: w.spaceId })).body, key).toEqual(UNKNOWN_PUBLISH_SPACE);
     }
     expect(await artifactCount()).toBe(before);
   });
@@ -169,7 +171,7 @@ describe("who may publish into a space, over HTTP and MCP (criterion 2, threat m
       const h = await call("/v1/artifacts", { method: "POST", headers: headers(key, { "Content-Type": "application/json" }), body: JSON.stringify({ title: "Plan", html: HTML("x"), space: id }) });
       answers.add(`${h.status} ${await h.text()}`);
     }
-    expect([...answers]).toEqual([`404 ${JSON.stringify(UNKNOWN_SPACE)}`]);
+    expect([...answers]).toEqual([`404 ${JSON.stringify(UNKNOWN_PUBLISH_SPACE)}`]);
   });
 });
 
@@ -196,8 +198,8 @@ describe("publishing never makes a public page, and counts against the space (cr
   it("a space's unknown answer comes before any word about visibility: a stranger asking for public learns nothing", async () => {
     const w = await world();
     for (const publish of [publishHttp, publishMcp]) {
-      expect((await publish(w.sam.key, { space: w.spaceId, visibility: "public" })).body).toEqual(UNKNOWN_SPACE);
-      expect((await publish(w.vic.key, { space: w.spaceId, visibility: "public" })).body).toEqual(UNKNOWN_SPACE);
+      expect((await publish(w.sam.key, { space: w.spaceId, visibility: "public" })).body).toEqual(UNKNOWN_PUBLISH_SPACE);
+      expect((await publish(w.vic.key, { space: w.spaceId, visibility: "public" })).body).toEqual(UNKNOWN_PUBLISH_SPACE);
     }
   });
 
@@ -242,7 +244,7 @@ describe("a role taken away ends the key's access at the next call (criterion 4)
     const id = made.body.artifactId as string;
     expect((await viaHttp(w.cy.key, "GET", `/v1/artifacts/${id}`)).ok).toBe(true);
     await unmember(w.spaceId, w.cy);
-    for (const publish of [publishHttp, publishMcp]) expect((await publish(w.cy.key, { space: w.spaceId })).body).toEqual(UNKNOWN_SPACE);
+    for (const publish of [publishHttp, publishMcp]) expect((await publish(w.cy.key, { space: w.spaceId })).body).toEqual(UNKNOWN_PUBLISH_SPACE);
     expect((await listHttp(w.cy.key, `?space=${w.spaceId}`)).body).toEqual(UNKNOWN_SPACE);
     expect((await listMcp(w.cy.key, { space: w.spaceId })).body).toEqual(UNKNOWN_SPACE);
     expect((await whoHttp(w.cy.key)).body.spaces).toBeUndefined();
@@ -270,7 +272,7 @@ describe("a role taken away ends the key's access at the next call (criterion 4)
     const w = await world();
     const id = (await publishHttp(w.cy.key, { space: w.spaceId })).body.artifactId as string;
     await member(w.spaceId, w.cy, "viewer");
-    expect((await publishHttp(w.cy.key, { space: w.spaceId })).body).toEqual(UNKNOWN_SPACE);
+    expect((await publishHttp(w.cy.key, { space: w.spaceId })).body).toEqual(UNKNOWN_PUBLISH_SPACE);
     expect((await viaHttp(w.cy.key, "POST", `/v1/artifacts/${id}/versions`, { baseVersion: 1, html: HTML("late") })).body).toEqual(UNKNOWN_PAGE);
     expect((await viaHttp(w.cy.key, "GET", `/v1/artifacts/${id}`)).ok).toBe(true);
     expect((await whoHttp(w.cy.key)).body.spaces).toEqual([{ id: w.spaceId, name: "Team", role: "viewer" }]);
@@ -520,7 +522,7 @@ describe("list_artifacts with space (scope item 3)", () => {
     expect((await listHttp(bea.key, `?space=${w.spaceId}`)).ok).toBe(true);
     for (const key of [w.cy.key, w.vic.key]) {
       expect((await listHttp(key, `?space=${w.spaceId}`)).body).toEqual(UNKNOWN_SPACE);
-      expect((await publishHttp(key, { space: w.spaceId })).body).toEqual(UNKNOWN_SPACE);
+      expect((await publishHttp(key, { space: w.spaceId })).body).toEqual(UNKNOWN_PUBLISH_SPACE);
     }
   });
 });
@@ -561,8 +563,8 @@ describe("whoami spaces (scope item 4)", () => {
     await env.DB.prepare("INSERT INTO spaces (id, name, created_by, created_at) VALUES (?, 'Ghost', ?, ?)").bind(w.sam.accountId, w.ada.accountId, new Date().toISOString()).run();
     await member(w.sam.accountId, w.cy, "admin");
     expect((await whoHttp(w.cy.key)).body.spaces.map((s: any) => s.name)).toEqual(["Team"]);
-    expect((await publishHttp(w.cy.key, { space: w.sam.accountId })).body).toEqual(UNKNOWN_SPACE);
-    expect((await publishHttp(w.sam.key, { space: w.sam.accountId })).body).toEqual(UNKNOWN_SPACE);
+    expect((await publishHttp(w.cy.key, { space: w.sam.accountId })).body).toEqual(UNKNOWN_PUBLISH_SPACE);
+    expect((await publishHttp(w.sam.key, { space: w.sam.accountId })).body).toEqual(UNKNOWN_PUBLISH_SPACE);
   });
 });
 

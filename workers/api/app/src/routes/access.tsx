@@ -128,7 +128,7 @@ export function Component() {
         <CardHeader>
           <CardTitle>Agents you allowed</CardTitle>
           <CardDescription>
-            An agent you allow can publish, read, change and take down your pages, until you revoke it or it goes unused for 30 days. A revoked agent can keep working for up to about a minute.
+            An agent you allow can publish, read, change and take down your own pages, and pages in the spaces you belong to as your role allows, until you revoke it or it goes unused for 30 days. Connecting the same agent again replaces its earlier connection. A revoked agent can keep working for up to about a minute.
           </CardDescription>
         </CardHeader>
         <CardContent className="p-0">

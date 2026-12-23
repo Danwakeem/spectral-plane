@@ -107,6 +107,9 @@ const inApp = (who: Person, path: string, body?: Record<string, unknown>) =>
 const keyIdOf = async (who: Person) => (await inApp(who, "/_api/keys")).body.keys[0].id as string;
 const agentIdsOf = async (who: Person) => ((await inApp(who, "/_api/agents")).body.agents as { id: string }[]).map((a) => a.id);
 
+/** The unknown-space answer of a publish and of setting a default (T-0233). */
+const UNKNOWN_SPACE = { error: { code: "not_found", message: 'no such space. For the person\'s own pages pass space "personal"; whoami lists the spaces.' } };
+
 /** Ada (Admin, creator), Cy (Contributor), Vic (Viewer), Nia (member of another space only), Sam (nothing). */
 async function world() {
   const [ada, cy, vic, nia, sam] = [await person("Ada"), await person("Cy"), await person("Vic"), await person("Nia"), await person("Sam")];
@@ -136,7 +139,7 @@ describe("who may set a default, and the one unknown-space answer", () => {
     it(`${via}: a Viewer, a non-member, an unknown id, an account's id, a house key and a wrong shape get the answer an unknown space gets, byte for byte, and nothing is stored`, async () => {
       const w = await world();
       const unknown = await set(w.cy.key, crypto.randomUUID());
-      expect(unknown.body).toEqual({ error: { code: "not_found", message: "no such space" } });
+      expect(unknown.body).toEqual(UNKNOWN_SPACE);
       for (const [label, key, space] of [
         ["viewer", w.vic.key, w.spaceId],
         ["not a member", w.sam.key, w.spaceId],
@@ -153,6 +156,30 @@ describe("who may set a default, and the one unknown-space answer", () => {
       expect(await rows()).toEqual([]);
     });
   }
+
+  it("every unusable value gets the same bytes on publish and on set, over HTTP and over MCP (T-0233)", async () => {
+    const w = await world();
+    const http = async (method: string, path: string, body: unknown) => {
+      const r = await call(path, { method, headers: headers(w.vic.key, { "Content-Type": "application/json" }), body: JSON.stringify(body) });
+      return `${r.status} ${await r.text()}`;
+    };
+    const mcp = async (name: string, args: unknown) => JSON.stringify((await viaMcp(w.vic.key, name, args)).body);
+    const said = new Map<string, Set<string>>();
+    const keep = (route: string, answer: string) => said.set(route, (said.get(route) ?? new Set()).add(answer));
+    // A Viewer's own space, another's space, an id that is nothing, an account's id, junk, empty and a value that is not a string.
+    for (const space of [w.spaceId, w.otherSpace, crypto.randomUUID(), w.ada.accountId, "junk", "", 5]) {
+      keep("publish HTTP", await http("POST", "/v1/artifacts", { title: "Plan", html: HTML("x"), space }));
+      keep("set HTTP", await http("PUT", "/v1/default-space", { space }));
+      // A `space` that is not a string never reaches the tool: MCP's own schema refuses it.
+      if (typeof space !== "string") continue;
+      keep("publish MCP", await mcp("publish_artifact", { title: "Plan", html: HTML("x"), space }));
+      keep("set MCP", await mcp("set_default_space", { space }));
+    }
+    for (const route of ["publish HTTP", "set HTTP"]) expect([...said.get(route)!], route).toEqual([`404 ${JSON.stringify(UNKNOWN_SPACE)}`]);
+    for (const route of ["publish MCP", "set MCP"]) expect([...said.get(route)!], route).toEqual([JSON.stringify(UNKNOWN_SPACE)]);
+    expect(await artifactCount()).toBe(0);
+    expect(await rows()).toEqual([]);
+  });
 
   it("a space is the answer's name, not another: the key and the viewer see each their own", async () => {
     const w = await world();
@@ -175,7 +202,7 @@ describe("publishing with no space named", () => {
       expect(own.body.space).toBeNull();
       expect(await ownerOf(own.body.artifactId)).toBe(w.cy.accountId);
       // An explicit space still wins, and an explicit one the person cannot use is the unknown answer, not the default.
-      expect((await publish(w.cy.key, { space: w.otherSpace })).body).toEqual({ error: { code: "not_found", message: "no such space" } });
+      expect((await publish(w.cy.key, { space: w.otherSpace })).body).toEqual(UNKNOWN_SPACE);
       await set(w.cy.key, "personal");
       const back = await publish(w.cy.key);
       expect(back.body.space).toBeNull();
