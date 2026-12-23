@@ -178,10 +178,15 @@ describe("the Allow page, in a browser", () => {
     await page.getByText("Browser Test Agent", { exact: true }).first().waitFor();
   });
 
-  it("signed in: from another site the hop carries the session, and a second Allow by the same client leaves one row", async () => {
+  it("signed in: from another site the hop carries the session, a second Allow by the same client leaves one row, and the space chosen is its default", async () => {
+    // A shared space the person may publish in (T-0232): the page offers it.
+    const spaceId = crypto.randomUUID();
+    await stack.query("INSERT INTO spaces (id, name, created_by, created_at) VALUES (?, 'Browser team', ?, ?)", spaceId, accountId, new Date().toISOString());
+    await stack.query("INSERT INTO space_members (space_id, account_id, role, added_at) VALUES (?, ?, 'contributor', ?)", spaceId, accountId, new Date().toISOString());
     const auth = authorization();
     await connect(auth);
     await page.getByRole("button", { name: "Allow" }).waitFor();
+    await page.getByLabel("New pages go to").selectOption({ label: "Browser team" });
     // Signed in, the same hop carried the Strict session cookie: the Allow page, not the sign-in page.
     expect(page.url()).toContain("_hop=1");
     expect(await page.textContent("main")).toContain("allow-person");
@@ -192,7 +197,9 @@ describe("the Allow page, in a browser", () => {
     expect(await agentsNamed()).toBe(1);
     // The new grant's token works.
     const second = await exchange(auth, codeOf(reached.at(-1)));
-    expect((await mcp(second, "whoami", {})).status).toBe(200);
+    const published = await mcp(second, "publish_artifact", { title: "Made in the space", html: `<!doctype html>${META}<p>hello</p>` });
+    expect(published.status).toBe(200);
+    expect(published.text).toContain("Browser team");
   });
 
   it("Deny gives the client the denial, and no grant is made", async () => {

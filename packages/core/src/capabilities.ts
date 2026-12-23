@@ -4356,6 +4356,58 @@ export async function carryAgentDefaultSpace(input: unknown, ctx: Pick<PersonCon
   }
 }
 
+/** What the Allow page shows about spaces (T-0232). Names are text written by people, not instructions. */
+export interface AllowSpaces {
+  /** Whether the person belongs to any shared space, in any role: an agent reaches what they reach. */
+  member: boolean;
+  /** The spaces the person may publish in now (Contributor or Admin): the choices for the agent's default. Empty: no control is shown. */
+  choices: { id: string; name: string }[];
+  /** The default a reconnect would carry (T-0231), if it is one of `choices`; else null (the person's own pages). */
+  preselected: string | null;
+}
+
+/**
+ * What the Allow page offers (T-0232, FDN-099), for the signed-in account and the client that asks. Nothing of the request but the client id is read, so a client cannot
+ * preselect a space. The grants are read only when there is something to choose. Where they cannot be read, or the Allow would be refused, there are no choices, so the form
+ * carries no `space` field and an Allow does what it did before (a reconnect carries its default).
+ */
+export async function allowSpaces(input: unknown, ctx: Pick<PersonContext, "store" | "now"> & { grants: AgentGrants }): Promise<Result<AllowSpaces>> {
+  const accountId = field(input, "accountId");
+  if (typeof accountId !== "string" || !ACCOUNT_ID.test(accountId)) return fail("invalid_request", "accountId must be an account id");
+  const spaces = await ctx.store.listSpaces(accountId);
+  const choices = spaces.filter((s) => s.role === "admin" || s.role === "contributor").map(({ id, name }) => ({ id, name }));
+  const none: AllowSpaces = { member: spaces.length > 0, choices: [], preselected: null };
+  if (choices.length === 0) return { ok: true, value: none };
+  const may = await mayAllowAgent(input, ctx);
+  if (!may.ok || !may.value.allowed) return { ok: true, value: none };
+  const carried = may.value.replace.length > 0 ? await ctx.store.agentDefaultSpaceOf(accountId, may.value.replace) : null;
+  return { ok: true, value: { member: true, choices, preselected: choices.some((s) => s.id === carried) ? carried : null } };
+}
+
+/**
+ * The default space of a grant the Allow page just made (T-0232). `space` is what the person chose on that page, from the form only:
+ *   - left out (no control was shown): a reconnect carries the replaced grant's default (`carryAgentDefaultSpace`);
+ *   - a shared space where the person is a Contributor or Admin now: that space;
+ *   - anything else ("personal", a space they may not publish in, junk): no default, and nothing is carried.
+ * The account is the session's and `agentId` the new grant. It answers, never throws, and the same way whatever `space` is (but for a failing store): the Allow stands.
+ */
+export async function setAllowedAgentDefaultSpace(input: unknown, ctx: Pick<PersonContext, "store" | "now">): Promise<Result<{ agentId: string }>> {
+  const space = field(input, "space");
+  if (space === undefined) return carryAgentDefaultSpace(input, ctx);
+  const accountId = field(input, "accountId");
+  const agentId = field(input, "agentId");
+  if (typeof accountId !== "string" || !ACCOUNT_ID.test(accountId)) return fail("invalid_request", "accountId must be an account id");
+  if (typeof agentId !== "string" || !GRANT_ID.test(agentId)) return fail("invalid_request", "agentId must be a grant id");
+  try {
+    const access = await spaceAccess({ principal: { label: `user:${accountId}`, account: accountId } }, ctx, space, "edit");
+    // The role is read again in the statement that writes, as `setMyDefaultSpace` does.
+    if (access.ok) await ctx.store.setDefaultSpace({ account: accountId, kind: "agent", credentialId: agentId, space: access.value.id, at: ctx.now.toISOString() });
+    return { ok: true, value: { agentId } };
+  } catch {
+    return fail("unavailable", "the default space could not be set just now");
+  }
+}
+
 // The picture of a page (R-0018 §7.3 to §7.5, T-0110). The screenshot is of the page at its public address, as any visitor
 // sees it, taken once for each version after it is published, and shown only to the page's owner in the app. Browser Run
 // is the one thing here that can cost money: on Workers Free it refuses (429) past its daily allowance, and our own cap,

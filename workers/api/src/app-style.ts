@@ -238,6 +238,11 @@ input[type=text]:focus-visible { outline: none; border-color: var(--ring); box-s
 @media (prefers-color-scheme: dark) { :root:not([data-mode="light"]) input[type=text] { background: color-mix(in srgb, var(--input) 30%, transparent); } }
 :root[data-mode="dark"] input[type=text] { background: color-mix(in srgb, var(--input) 30%, transparent); }
 
+label.choice { margin: 1.25rem 0 0.5rem; }
+select { width: 100%; min-width: 0; height: 2.25rem; padding: 0.25rem 0.5rem; border: 1px solid var(--input); border-radius: var(--radius-md); background: var(--card); color: var(--foreground); font: 400 1rem/1.5rem var(--font); }
+select:focus-visible { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 50%, transparent); }
+@media (min-width: 48rem) { select { font-size: 0.875rem; } }
+
 /* The key shown once, and commands to copy. */
 pre { margin: 0.75rem 0; padding: 0.875rem 1rem; background: var(--muted); color: var(--foreground); border: 1px solid var(--border); border-radius: var(--radius-lg); font: 0.8125rem/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
 main pre:first-of-type { border-width: 2px; border-color: var(--foreground); font-size: 0.9375rem; }

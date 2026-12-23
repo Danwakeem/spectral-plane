@@ -93,12 +93,13 @@ async function allowPage(p: Person, clientId: string, over: Record<string, strin
   const html = await response.text();
   return { response, html, handle: /name="handle" value="([^"]+)"/.exec(html)?.[1] ?? "", cookies: [sessionCookie(p), ...pairs(response)] };
 }
-interface Over { csrf?: string | null; origin?: string | null; handle?: string | null; decision?: string; cookies?: string[]; type?: string }
+interface Over { csrf?: string | null; origin?: string | null; handle?: string | null; decision?: string; cookies?: string[]; type?: string; space?: string }
 function decide(p: Person, page: { handle: string; cookies: string[] }, over: Over = {}, e = baseEnv) {
   const form = new URLSearchParams();
   if (over.csrf !== null) form.set("csrf", over.csrf ?? p.csrf);
   if (over.handle !== null) form.set("handle", over.handle ?? page.handle);
   form.set("decision", over.decision ?? "approve");
+  if (over.space !== undefined) form.set("space", over.space);
   return app("/authorize", {
     method: "POST",
     headers: { "Content-Type": over.type ?? "application/x-www-form-urlencoded", ...(over.origin === null ? {} : { Origin: over.origin ?? APP }) },
@@ -118,7 +119,10 @@ describe("the Allow page, signed in", () => {
     expect(page.html).toContain("publish pages as <strong>allower</strong>");
     expect(page.html).toContain("access is sent to <strong>127.0.0.1</strong>");
     expect(page.html).toContain("This sends access to a program on your computer.");
-    expect(page.html).toContain("never see your keys");
+    expect(page.html).toContain(
+      "<p>It can publish pages, and read, change and take down your pages. It can read and comment on pages shared with you, and change those you may edit. If you join a space later, it can publish and work there as your role allows. It can never see your keys or your sign-in, or pages you cannot open.</p>",
+    );
+    expect(page.html).not.toContain("<select");
     expect(page.html).toContain('"Agents you allowed" on <a href="/access">Access</a>');
     expect(page.html).toContain(`name="csrf" value="${p.csrf}"`);
     expect(page.html).toMatch(/name="decision" value="approve">Allow<\/button>/);
@@ -236,6 +240,170 @@ describe("a reconnect keeps the agent's default space (T-0231, FDN-098)", () => 
     const publish = async () => (await call("publish_artifact", { title: "Plan", html: `<!doctype html>${META}<p>x</p>` })).result;
     return { ...made, call, publish };
   }
+
+  describe("the Allow page offers the default space (T-0232, FDN-099)", () => {
+    /** A space of someone else's in which `p` has `role` (none: not a member). */
+    async function spaceOf(p: Person, role: "viewer" | "contributor" | "admin" | null, name: string) {
+      const owner = await person();
+      const id = crypto.randomUUID();
+      await DB.prepare("INSERT INTO spaces (id, name, created_by, created_at) VALUES (?, ?, ?, ?)").bind(id, name, owner.accountId, new Date().toISOString()).run();
+      if (role !== null) await DB.prepare("INSERT INTO space_members (space_id, account_id, role, added_at) VALUES (?, ?, ?, ?)").bind(id, p.accountId, role, new Date().toISOString()).run();
+      return id;
+    }
+    const controlOf = (html: string) => /<select name="space"[^>]*>(.*?)<\/select>/.exec(html)?.[1] ?? null;
+    const optionsOf = (html: string) => [...(controlOf(html) ?? "").matchAll(/<option value="([^"]*)"( selected)?>([^<]*)<\/option>/g)].map((m) => ({ value: m[1]!, selected: m[2] !== undefined, text: m[3]! }));
+    const chosenOf = (html: string) => optionsOf(html).find((o) => o.selected)?.value ?? optionsOf(html)[0]?.value;
+    const agentRows = async () => (await rows()).filter((r) => r.kind === "agent");
+    const rowOf = async (grantId: string) => (await rows()).find((r) => r.id === grantId)?.space ?? null;
+
+    /** One Allow of this client with `space` in the form (or none); the new grant's id. */
+    async function allowWith(p: Person, clientId: string, space?: string) {
+      const before = new Set((await grantsOf(p.accountId)).map((g) => g.grantId));
+      const done = await decide(p, await allowPage(p, clientId), space === undefined ? {} : { space });
+      expect(done.status).toBe(200);
+      const back = new URL(refreshTarget(await done.text())!);
+      expect(back.searchParams.get("code")).toBeTruthy();
+      expect([...back.searchParams.keys()].sort()).not.toContain("space");
+      const made = (await grantsOf(p.accountId)).filter((g) => !before.has(g.grantId));
+      expect(made).toHaveLength(1);
+      return made[0]!.grantId;
+    }
+
+    it("says it reaches the person's spaces, and lists only the spaces where they are Contributor or Admin, names as text", async () => {
+      const p = await person();
+      const contributor = await spaceOf(p, "contributor", "Apples <b>&\"</b>");
+      const admin = await spaceOf(p, "admin", "Bread");
+      await spaceOf(p, "viewer", "Viewed only");
+      await spaceOf(p, null, "Strangers");
+      const page = await allowPage(p, client());
+      expect(page.html).toContain(
+        "<p>It can publish to your own pages and to any space where you can publish, and read, change and take down your own pages. In your spaces, and on pages shared with you, it can read and comment, and change or take down pages where your role allows it. It can never see your keys or your sign-in, or pages you cannot open.</p>",
+      );
+      expect(page.html).toMatch(/<label class="choice">New pages go to<select name="space"/);
+      expect(page.html).toContain("The agent uses this when you name no space. You can change it on Access, and the agent can when you tell it.");
+      expect(optionsOf(page.html)).toEqual([
+        { value: "personal", selected: false, text: "Your own pages" },
+        { value: contributor, selected: false, text: "Apples &lt;b&gt;&amp;&quot;&lt;/b&gt;" },
+        { value: admin, selected: false, text: "Bread" },
+      ]);
+      expect(page.html).not.toContain("<b>&");
+      expect(page.html).not.toContain("Viewed only");
+      expect(page.html).not.toContain("Strangers");
+      expect(page.html).not.toMatch(/<script/i);
+    });
+
+    it("shows no control to a person who can publish in no space, and the space words to a Viewer of one", async () => {
+      const p = await person();
+      await spaceOf(p, "viewer", "Viewed only");
+      const page = await allowPage(p, client());
+      expect(page.html).toContain("In your spaces, and on pages shared with you");
+      expect(page.html).not.toContain("<select");
+      expect(page.html).not.toContain("New pages go to");
+    });
+
+    it("a chosen space is the new agent's default: a publish with no space lands there", async () => {
+      const p = await person();
+      const id = client();
+      const team = await spaceOf(p, "contributor", "Team");
+      const before = new Set((await grantsOf(p.accountId)).map((g) => g.grantId));
+      const done = await decide(p, await allowPage(p, id), { space: team });
+      const code = new URL(refreshTarget(await done.text())!).searchParams.get("code")!;
+      const grantId = (await grantsOf(p.accountId)).find((g) => !before.has(g.grantId))!.grantId;
+      expect(await rowOf(grantId)).toBe(team);
+      const answer = await worker.fetch(
+        new Request(`${APP}/oauth/token`, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: LOOPBACK, client_id: id, code_verifier: "v".repeat(43), resource: RESOURCE }).toString(),
+        }) as never,
+        baseEnv,
+      );
+      const token = ((await answer.json()) as { access_token: string }).access_token;
+      const published = await worker.fetch(
+        new Request(RESOURCE, {
+          method: "POST",
+          headers: headers(token, { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }),
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "publish_artifact", arguments: { title: "Plan", html: `<!doctype html>${META}<p>x</p>` } } }),
+        }) as never,
+        baseEnv,
+      );
+      const text = await published.text();
+      const result = JSON.parse(text.startsWith("{") ? text : /^data: ([^\r\n]*)/m.exec(text)![1]!).result;
+      expect(result.structuredContent.space).toEqual({ id: team, name: "Team" });
+    });
+
+    it("on a reconnect the carried default is preselected, sending the form as it is keeps it, and \"Your own pages\" clears it", async () => {
+      const p = await person();
+      const id = client();
+      const team = await spaceOf(p, "contributor", "Team");
+      const other = await spaceOf(p, "admin", "Alpha");
+      // A first Allow: nothing is preselected but the first option, the person's own pages.
+      expect(chosenOf((await allowPage(p, id)).html)).toBe("personal");
+      const first = await allowWith(p, id, team);
+      const page = await allowPage(p, id);
+      expect(chosenOf(page.html)).toBe(team);
+      // Another client has no default to carry.
+      expect(chosenOf((await allowPage(p, client())).html)).toBe("personal");
+      const second = await allowWith(p, id, chosenOf(page.html));
+      expect(await rowOf(second)).toBe(team);
+      const third = await allowWith(p, id, "personal");
+      expect(await rowOf(third)).toBeNull();
+      const fourth = await allowWith(p, id, other);
+      expect(await rowOf(fourth)).toBe(other);
+      expect(await rowOf(first)).toBe(team);
+    });
+
+    it("a default the person may no longer publish to is not preselected, and the field left out still carries it", async () => {
+      const p = await person();
+      const id = client();
+      const team = await spaceOf(p, "contributor", "Team");
+      await spaceOf(p, "admin", "Alpha");
+      await allowWith(p, id, team);
+      await DB.prepare("UPDATE space_members SET role = 'viewer' WHERE space_id = ? AND account_id = ?").bind(team, p.accountId).run();
+      expect(chosenOf((await allowPage(p, id)).html)).toBe("personal");
+      // An old open page, or one with no control: no `space` field, so the carry of T-0231.
+      expect(await rowOf(await allowWith(p, id))).toBe(team);
+    });
+
+    it("a forged value sets nothing and carries nothing, and the Allow answers as for any other", async () => {
+      const p = await person();
+      const team = await spaceOf(p, "contributor", "Team");
+      const viewed = await spaceOf(p, "viewer", "Viewed");
+      const strange = await spaceOf(p, null, "Strangers");
+      const stranger = await person();
+      for (const forged of [viewed, strange, crypto.randomUUID(), stranger.accountId, p.accountId, "junk", "", "x".repeat(500)]) {
+        const id = client();
+        // The client has a default already, so that a forged value is seen to carry nothing as well.
+        await insert(p.accountId, "agent", await allowWith(p, id), team);
+        expect(await rowOf(await allowWith(p, id, forged)), forged).toBeNull();
+      }
+    });
+
+    it("nothing in the authorize address preselects or sets a space", async () => {
+      const p = await person();
+      const team = await spaceOf(p, "contributor", "Team");
+      const id = client();
+      const page = await allowPage(p, id, { space: team, default_space: team, state: team });
+      expect(chosenOf(page.html)).toBe("personal");
+      expect((await decide(p, page, { space: chosenOf(page.html)! })).status).toBe(200);
+      expect(await agentRows()).toEqual([]);
+    });
+
+    it("Deny, a refused form and a held session set nothing", async () => {
+      const p = await person();
+      const team = await spaceOf(p, "contributor", "Team");
+      const id = client();
+      expect((await decide(p, await allowPage(p, id), { decision: "deny", space: team })).status).toBe(200);
+      expect((await decide(p, await allowPage(p, id), { csrf: "wrong", space: team })).status).toBe(403);
+      expect((await decide(p, await allowPage(p, id), { origin: "https://evil.example", space: team })).status).toBe(403);
+      await DB.prepare("UPDATE accounts SET email_joined_at = ? WHERE id = ?").bind(new Date(Date.now() - 60_000).toISOString(), p.accountId).run();
+      await DB.prepare("UPDATE identities SET created_at = ? WHERE account_id = ?").bind(new Date().toISOString(), p.accountId).run();
+      const page = await allowPage(p, id);
+      expect((await decide(p, page, { space: team })).status).toBe(403);
+      expect(await grantsOf(p.accountId)).toEqual([]);
+      expect(await agentRows()).toEqual([]);
+    });
+  });
 
   it("a publish with no space through the new connection lands in the space; the old grant's row stays and a key's row is untouched", async () => {
     const p = await person();
