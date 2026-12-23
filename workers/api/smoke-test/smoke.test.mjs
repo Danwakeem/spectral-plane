@@ -642,7 +642,8 @@ describe("scripts/smoke waits for the versions it deployed", { timeout: 30_000 }
   const healthz = (q) => q.url === "/healthz" && Boolean(q.headers.authorization);
   const page = (q) => q.method === "GET" && /^\/a\/(?!0{26})/.test(q.url);
 
-  it.concurrent("waits out two answers from the previous API and viewer", async () => {
+  // A whole passing run, so it gets the time the other passing runs get: on a busy CI runner one takes close to 30 s (T-0236).
+  it.concurrent("waits out two answers from the previous API and viewer", { timeout: 90_000 }, async () => {
     const seen = { api: 0, view: 0 };
     const { code, output } = await smokeAgainst(
       {
