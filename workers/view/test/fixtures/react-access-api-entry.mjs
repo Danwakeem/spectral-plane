@@ -4,6 +4,9 @@
 import worker, { ViewResolver } from "../../../api/src/index.ts";
 import { authorizationServer } from "../../../api/src/oauth.ts";
 
+// The config binds this class (T-0251), so wrangler dev wants it from the entry.
+export { AgentChat } from "../../../api/src/agent-chat.ts";
+
 export { ViewResolver };
 
 /** A 1 by 1 PNG: valid to a browser, and inside every limit. */

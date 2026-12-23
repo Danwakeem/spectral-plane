@@ -3,6 +3,9 @@
 import worker, { ViewResolver as Real } from "../../../api/src/index.ts";
 import { leak } from "./leak.mjs";
 
+// The config binds this class (T-0251), so wrangler dev wants it from the entry.
+export { AgentChat } from "../../../api/src/agent-chat.ts";
+
 export class ViewResolver extends Real {
   async resolve(linkId) {
     await leak(linkId);

@@ -679,6 +679,30 @@ check_browser_setting() {
     "$1" >/dev/null 2>&1 || fail "$1" "browser must be exactly $BROWSER_CONFIG, and only on the API Worker (it is the one binding that can cost money)"
 }
 
+# --- the Durable Object (T-0251, R-0028 section 3) ---
+# One class, SQLite-backed (the key-value backend, `new_classes`, is billed), declared once and in one shape on the API
+# Worker and nowhere else. A deploy that changes a class's lifecycle cannot be rolled back across, so any further
+# binding, class or migration (a rename or a deletion included) is a reviewed change to these two lines.
+DO_BINDINGS='{"bindings":[{"name":"AGENT_CHAT","class_name":"AgentChat"}]}'
+DO_MIGRATIONS='[{"tag":"v1","new_sqlite_classes":["AgentChat"]}]'
+
+# check_durable_objects CONFIG: the API Worker has exactly the binding and migration above; no other config has any.
+# `exports` is Cloudflare's other way to declare classes, and would get round both.
+check_durable_objects() {
+  jq -e --argjson bindings "$DO_BINDINGS" --argjson migrations "$DO_MIGRATIONS" \
+    --arg api "$([ "$1" = "$API_CONFIG" ] && echo yes || echo no)" \
+    '([paths | .[-1] | select(. == "durable_objects" or . == "migrations" or . == "exports")] | length) as $count
+     | if $api == "yes" then .durable_objects == $bindings and .migrations == $migrations and $count == 2
+       else $count == 0 end' \
+    "$1" >/dev/null 2>&1 || {
+    if [ "$1" = "$API_CONFIG" ]; then
+      fail "$1" "Durable Objects must be exactly durable_objects $DO_BINDINGS and migrations $DO_MIGRATIONS"
+    else
+      fail "$1" "only $API_CONFIG may declare Durable Objects"
+    fi
+  }
+}
+
 check_view_assets() {
   local entry name
   if [ ! -d "$VIEW_ASSETS" ] || [ -L "$VIEW_ASSETS" ]; then
@@ -779,6 +803,7 @@ add_config() {
   check_wrangler_config "$1"
   check_assets_setting "$1"
   check_browser_setting "$1"
+  check_durable_objects "$1"
 }
 while IFS= read -r f; do
   [ -f "$f" ] || continue

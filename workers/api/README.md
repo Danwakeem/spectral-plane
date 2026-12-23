@@ -22,6 +22,10 @@ npm test        # Worker tests in local workerd, and scripts/smoke against the W
 
 The Worker answers only on its own hosts: the app's (`APP_ORIGIN`) and its `workers.dev` host (`API_ORIGIN`), judged from the request's address and never from a header; a local run or a test names further ones in `DEV_HOSTS`, which no deploy sets. A request on any other host gets an empty `404` before anything is routed, read or authenticated, so another name pointed at this Worker reaches nothing (T-0235).
 
+## Durable Object
+
+The Worker declares one SQLite-backed Durable Object class, `AgentChat` (binding `AGENT_CHAT`), where the in-app agent's chats will live (FDN-111, R-0028). It is empty: no route, tool or RPC names it, and `test/agent-chat.test.ts` reads the sources to hold that. It shipped alone (T-0251) because a deploy that adds a class cannot be rolled back across: see `infra/MANUAL.md`, "Durable Objects".
+
 ## Publish API
 
 The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools; MCP `initialize` and `tools/list` do not. A request that carries an `Origin` or a `Sec-Fetch-Site` header is answered as if it had no key (`401 unauthorized`, or the same `isError` result over MCP), whatever key it holds: browsers add those headers themselves and a page cannot remove them, and the network may add a key to a page's requests. `curl`, Node and MCP clients send neither. One check in `src/context.ts` covers both adapters. `/healthz` needs no key. Send a descriptive `User-Agent`: Cloudflare's Browser Integrity Check rejects some library defaults with error 1010 before the Worker runs.
