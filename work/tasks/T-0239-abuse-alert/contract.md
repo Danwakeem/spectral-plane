@@ -1,7 +1,7 @@
 ---
 id: T-0239
 title: "Tell the founder when something is being abused"
-status: ready
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

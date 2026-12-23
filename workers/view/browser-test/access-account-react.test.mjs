@@ -188,6 +188,12 @@ describe("Access", () => {
   });
 
   it("asks before revoking; Cancel changes nothing; Revoke ends the key at once and the row says Revoked", async () => {
+    // T-0239: what the nightly check recorded is on the key's row, beside Revoke.
+    const [{ id }] = await stack.query("SELECT id FROM account_keys WHERE name = 'laptop'");
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    await stack.query("INSERT INTO abuse_notices (day, kind, subject, account, n) VALUES (?, 'limited', ?, ?, 412)", yesterday, `key:${id}`, accountId);
+    await page.reload();
+    await see(row("laptop").getByText("Limited 412 times yesterday. Not you? Revoke it."));
     await row("laptop").getByRole("button", { name: "Revoke" }).click();
     const dialog = page.getByRole("alertdialog");
     await see(dialog.getByRole("heading", { name: /Revoke the key/ }));

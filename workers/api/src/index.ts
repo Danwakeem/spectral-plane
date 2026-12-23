@@ -1,6 +1,7 @@
 // First, before anything else loads: see packages/core/src/log-guard.ts.
 import "@spectral/core/log-guard";
 import { logEvent } from "@spectral/core/log";
+import { checkAbuse } from "@spectral/core";
 import { handleApp, isApiPath } from "./app";
 import { principalOf } from "./context";
 import { isAppHost, isOwnHost } from "./host";
@@ -10,6 +11,7 @@ import type { Env } from "./env";
 import { handleHttp, json } from "./http";
 import { handleMcp } from "./mcp";
 import { rateLimit } from "./rate-limit";
+import { artifactStore } from "./store";
 import { FREQUENT_CRON, screenshotCatchUp, screenshotCatchUpOne } from "./screenshot";
 
 export { ViewResolver } from "./view";
@@ -52,6 +54,12 @@ export default {
       return;
     }
     await deleteExpiredE2e(env, now);
+    // T-0239: yesterday's signs of abuse against the thresholds. Its own failure holds nothing back.
+    try {
+      await checkAbuse({ store: artifactStore(env), now });
+    } catch {
+      logEvent("error", 500, "api_request");
+    }
     // After the clean-up, which it never holds back (T-0110): the pages that still lack a picture, within the day's cap.
     await screenshotCatchUp(env, now);
   },

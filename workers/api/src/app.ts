@@ -9,6 +9,7 @@ import { AuthorizationError, CimdFetchError, type AuthRequest, type ConsentDescr
 import {
   acceptInvite,
   AGENT_NAME_MAX,
+  ANYONE,
   declineInvite,
   INVITE_PUBLIC_SENTENCE,
   INVITE_SECRET,
@@ -32,6 +33,7 @@ import {
   type Session,
 } from "@spectral/core";
 import { logEvent } from "@spectral/core/log";
+import { note } from "./abuse";
 import { readBody } from "./context";
 import type { Env } from "./env";
 import { google } from "./google";
@@ -398,7 +400,11 @@ async function finishSignIn(request: Request, env: Env, provider: SignInProvider
   const given = query.get("state");
   const code = query.get("code");
   // The browser always leaves with the state cookie gone (one use) and without the code in its address.
-  const to = (reason: string, cookies: string[] = []) => redirect(`/?signin=${reason}`, [noState(), ...cookies]);
+  const to = async (reason: string, cookies: string[] = []) => {
+    // T-0239: a callback that signs nobody in is a sign to count; a provider that did not answer is not.
+    if (!reason.startsWith("unreachable")) await note(env, { kind: "sign_in_failed", subject: ANYONE });
+    return redirect(`/?signin=${reason}`, [noState(), ...cookies]);
+  };
   if (sent === null || given === null || sent.length !== 64 || !same(sent, given)) return to("failed");
   if (query.get("error") !== null || !provider.isCode(code)) return to("failed");
   const person = await provider.person(env, { code, nonce: await nonceOf(sent) });

@@ -1,3 +1,4 @@
+import type { AbuseKind, NoticeKind } from "./abuse";
 export interface NewArtifact {
   artifactId: string;
   title: string;
@@ -439,7 +440,39 @@ export interface ScreenshotReservation {
   pageNotAfter?: string;
 }
 
-export interface ArtifactStore {
+/** One day's count of one sign of abuse (T-0239). `account` is the owner of the credential, or "" where nobody's. */
+export interface StoredAbuseCount {
+  kind: AbuseKind;
+  subject: string;
+  account: string;
+  count: number;
+}
+
+export interface StoredAbuseNotice {
+  day: string;
+  kind: NoticeKind;
+  subject: string;
+  account: string;
+  count: number;
+  /** The requests of a usual day, for `unusual` only. */
+  usual: number | null;
+}
+
+export interface AbuseStore {
+  /** Adds to the day's count and returns what it is now: one row written. */
+  addAbuseCount(add: { day: string; kind: AbuseKind; subject: string; account: string; units: number }): Promise<number>;
+  listAbuseCounts(day: string): Promise<StoredAbuseCount[]>;
+  /** The requests of each subject over the days `from` <= day < `before`. */
+  sumAbuseRequests(from: string, before: string): Promise<Map<string, number>>;
+  /** Records notices; one of the same day, kind and subject is replaced. */
+  recordAbuseNotices(notices: StoredAbuseNotice[]): Promise<void>;
+  /** The notices of one account ("" for those of nobody) from `since` on, newest day first. */
+  listAbuseNotices(account: string, since: string): Promise<StoredAbuseNotice[]>;
+  /** Removes counts and notices of days before this one. */
+  removeAbuseBefore(day: string): Promise<void>;
+}
+
+export interface ArtifactStore extends AbuseStore {
   /**
    * Stores the version bytes and all rows, all rows or none. With a guard, only if the account stays within
    * its limits: it then names the limit reached, and nothing is stored.

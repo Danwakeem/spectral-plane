@@ -91,6 +91,19 @@ export interface PreviewData {
   version: number;
   html: string;
 }
+/** One sign of abuse (T-0239), on the newest day it showed. `daysAgo` 1 is yesterday (UTC). */
+export interface NoticeData {
+  kind: "limited" | "refused" | "sign_in_failed" | "unusual";
+  count: number;
+  usual: number | null;
+  daysAgo: number;
+}
+export interface NoticesData {
+  credentials: (NoticeData & { credential: "key" | "agent"; id: string })[];
+  sessions: NoticeData[];
+  /** Only for the founder; else null. `label` names a house key; null is callers with no valid key or sign-in. */
+  service: (NoticeData & { label: string | null })[] | null;
+}
 /** A shared space the person belongs to, with their own role in it (`GET /_api/spaces`). The name is the person's or a member's own text: draw it as text. No other member is ever named. */
 export interface SpaceData {
   id: string;
@@ -264,6 +277,12 @@ export const getAgents = async (): Promise<AgentData[] | null> => {
   if (response.status === 401) return await signedOut();
   return response.ok ? ((await response.json()) as { agents: AgentData[] }).agents : null;
 };
+/** What the nightly check found (T-0239). Null: it could not be read just now; the rest of the screen is not affected. */
+export async function getNotices(): Promise<NoticesData | null> {
+  const response = await fetch("/_api/notices", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+  if (response.status === 401) return await signedOut();
+  return response.ok ? ((await response.json()) as NoticesData) : null;
+}
 export const getAccount = () => get<AccountData>("/_api/account");
 /**
  * The landing notices for the address the screen was opened at: only `joined=1` and an `offer` that looks like a provider's id are passed on (the
