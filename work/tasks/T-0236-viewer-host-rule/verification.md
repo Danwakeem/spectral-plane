@@ -2,7 +2,7 @@
 task: T-0236
 reviewer: independent-review
 model: claude-opus-5-6
-reviewed_head: a6d2f7a1651b3b8425e921c2722bf194abfb5b66
+reviewed_head: c1862581f3c9c723b741687b02bbe23f995d3bd1
 verdict: pass
 ---
 
@@ -82,3 +82,26 @@ The worker's claim about the moved-page check is true. The name lookup returns o
 
 - That Cloudflare gives the Worker a custom hostname in `request.url`, and the real account's current workers.dev subdomain (read from `infra/MANUAL.md` only). Smoke does not check the viewer's workers.dev host, so a mistake there would only show on old links.
 - The other browser test files; CI runs them.
+
+## Re-check after the CI timeout fix
+
+**What changed.** The review above was of a6d2f7a. After it, CI failed twice on one smoke test, "waits out two answers from the previous API and viewer", at its 30 s limit. Commit c186258 gives that one test 90 s and a comment. From a6d2f7a to c186258 the only other differences are this file and the contract's `status:` line. No product code and no line of `scripts/smoke` changed.
+
+**Is the test weaker?** No.
+- It still puts in two stale answers, runs the whole script, and asserts `smoke: PASS` and exit code 0.
+- It checks no speed, so the limit only catches a hang. It is a whole passing run, and the other passing runs already have the smoke project's 90 s. `scripts/smoke` still ends each request at 20 s and each wait for a version at its own budget (30 s in this test).
+- The two failing-gate tests beside it keep 30 s.
+
+**Does it hide a slowdown from this task?** I found no sign of one. The smoke tests run the real Workers, so the new viewer code is in them. I ran three passing-run tests on main 5b23794 and on c186258, taking turns on one machine (4 cores), three times each:
+
+| Test | main | c186258 |
+| --- | --- | --- |
+| waits out two answers | 8.2, 7.4, 7.3 s | 6.8, 7.4, 7.5 s |
+| passes against both Workers | 8.1, 6.7, 6.5 s | 7.0, 6.6, 7.1 s |
+| passes, says nothing of the mode | 7.0, 6.9, 6.4 s | 6.3, 6.7, 6.4 s |
+
+The full smoke project also passed once on c186258: 55 tests, 131 s.
+
+**Not explained.** Why CI took 26 to 32 s on this branch, against 10 to 15 s on the pull request before; those CI times were given to me, I did not read the logs. A slower runner fits, but is not proven. Running main's smoke job again on CI now, beside this branch's, would settle it.
+
+**Verdict: pass.**
