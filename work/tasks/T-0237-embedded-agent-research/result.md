@@ -21,8 +21,18 @@
 1. Run the free tier on Workers AI's daily allowance instead of OpenRouter's free models? (Yes. It differs from the founder's suggestion: 50 requests a day for the whole account without credit, 7 of 12 free models may train on prompts, and the models come and go.)
 2. Spend $10.80 once on OpenRouter for a paid, capped option? (Not yet; decide after trying models.)
 3. Add a Durable Object for chats and sync, $0 on Workers Free? (Yes.)
-4. Cloudflare Agents SDK, AI SDK and shadcn chat components rather than TanStack AI? (Yes.)
+4. Cloudflare Agents SDK, AI SDK and shadcn chat components rather than TanStack AI, which you named? (Yes, though either works: TanStack needs a second Worker, leaves us the storage code, stops a reply when a WebSocket drops, and does not describe live updates to a device already open.)
 5. Pages the assistant makes are always private, whatever the "new pages" setting says? (Yes.)
 6. Templates filled with data only, no free HTML at first, starting with summary, plan, comparison and list? (Yes; each template needs a go-ahead.)
 7. Let people bring their own model key? (Not now.)
 8. How to try models before building (the dashboard playground, or the executive calling Workers AI inside the free allowance)? (Either; $0.)
+
+## Round 2
+
+R-0028 revision 2, answering `verification.md`. Same rules: reading only, no model call, account, key or resource.
+
+- **C1:** the TanStack statement was wrong. I had read only the overview pages. Read today: the resumable-streams Advanced page, the adapter page and the D1 recipe in the published `ai-persistence` package. §4 now states what TanStack documents, compares both, and says either works; choice 4 is restated.
+- **C2:** `nodejs_compat`, its own build (B3a) and the checks to rerun.
+- **C3:** the three ways it could still charge; B3 adds the `deploy-guard` rule and `infra/MANUAL.md` section. **Proposal for the executive:** when B3 lands, change the `AGENTS.md` line "Browser Run (screenshots) is the one product in the code that could charge" to name Workers AI and Durable Objects too (on a plan change).
+- **C4:** the CPU risk now applies to the recommended design; B4 measures one streamed turn.
+- **Suggestions 1 to 8:** all taken, and 87 is now 88.
