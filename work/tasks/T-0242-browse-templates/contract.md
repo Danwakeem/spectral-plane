@@ -1,7 +1,7 @@
 ---
 id: T-0242
 title: "The nine page templates on the Browse screen"
-status: ready
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
