@@ -5,13 +5,28 @@
 export const RESERVED_PAGE_NAMES: ReadonlySet<string> = new Set(["a", "i", "s", "sdk", "cdn-cgi", "favicon", "robots", "sitemap"]);
 
 // No dot and no "_", so robots.txt, favicon.*, .well-known and _sdk are never names.
-const PAGE_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+const NAME_CHARACTERS = /^[a-z0-9-]+$/;
+const MAX_PAGE_NAME = 63;
 // The shape of a link id: reserved, so that /s/<…> is never ambiguous.
 const LINK_ID_SHAPE = /^[0-9a-hjkmnp-tv-z]{26}$/;
 
-/** Whether `name` may be a page's short name: 1 to 63 of a-z, 0-9 and "-", no "-" at either end, not reserved, not shaped as a link id. */
+/**
+ * Why `name` may not be a page's short name, in words for the person, or null if it may: 1 to 63 of a-z, 0-9 and "-", no "-" at either end, not reserved, not shaped as a
+ * link id. The one rule, for setting a name and for reading one.
+ */
+export function pageNameProblem(name: string): string | null {
+  if (name === "") return "a short name needs at least one character";
+  if (!NAME_CHARACTERS.test(name)) return 'a short name may use only the letters a to z, the digits 0 to 9 and "-"';
+  if (name.startsWith("-") || name.endsWith("-")) return 'a short name cannot start or end with "-"';
+  if (name.length > MAX_PAGE_NAME) return `a short name is at most ${MAX_PAGE_NAME} characters`;
+  if (RESERVED_PAGE_NAMES.has(name)) return `"${name}" is a word the service keeps for itself`;
+  if (LINK_ID_SHAPE.test(name)) return "a short name cannot have the shape of a link id (26 letters and digits)";
+  return null;
+}
+
+/** Whether `name` may be a page's short name (`pageNameProblem`). */
 export function isPageName(name: unknown): name is string {
-  return typeof name === "string" && PAGE_NAME.test(name) && !RESERVED_PAGE_NAMES.has(name) && !LINK_ID_SHAPE.test(name);
+  return typeof name === "string" && pageNameProblem(name) === null;
 }
 
 // Two labels or more; the last starts with a letter, so no IP address passes.

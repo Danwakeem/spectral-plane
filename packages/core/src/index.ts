@@ -62,6 +62,7 @@ export {
   BULK_PAGES_MAX,
   readMyPage,
   setMyPageVisibility,
+  setPageName,
   listTemplates,
   copyTemplate,
   type ListedTemplate,

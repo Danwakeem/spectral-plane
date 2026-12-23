@@ -28,6 +28,10 @@ export interface PageData {
   visibility: "public" | "restricted";
   /** Whether anyone with the link can change what a public page saves (its state). Off unless the owner turned it on; never on for a private page. */
   visitorsCanChange: boolean;
+  /** The domain of the page's owner (T-0246): sent only where it has one and the person may name the page. Without it no short-name control shows. */
+  domain?: string;
+  /** The page's short name on that domain, or null. */
+  shortName?: string | null;
   /** What the person may do on this page (R-0020 §5.3): only the one-page read says; a listed page is always the person's own (manage). */
   role?: "manage" | "edit" | "view";
   /** Whose page it is, as that person chose to be called (null: no name chosen). Never an account id. Only the one-page read says. */
@@ -442,6 +446,8 @@ export const setVisitorsCanChange = (csrf: string, artifactId: string, visitorsC
 export const setVisibility = (csrf: string, artifactId: string, visibility: "public" | "restricted", visitorsCanChange?: boolean, space: string | null = null) =>
   post("/_api/pages/visibility", { csrf, artifactId, visibility, ...(visitorsCanChange === undefined ? {} : { visitorsCanChange }), ...inSpace(space) });
 /** Makes the person's own copy of a template. `visitorsCanChange` is sent only with a public copy. The answer names the new page. */
+/** Sets a page's short name on its owner's domain, or removes it (`null`). The person's own session only (T-0246). */
+export const setPageName = (csrf: string, artifactId: string, name: string | null, space: string | null = null) => post("/_api/pages/name", { csrf, artifactId, name, ...inSpace(space) });
 export const copyTemplate = (csrf: string, templateId: string, visibility: "public" | "restricted", visitorsCanChange: boolean, space: string | null = null) =>
   post("/_api/templates/copy", { csrf, templateId, visibility, ...(visibility === "public" ? { visitorsCanChange } : {}), ...inSpace(space) });
 export const setNewPages = (csrf: string, newPages: "public" | "restricted") => post("/_api/account/new-pages", { csrf, newPages });
