@@ -18,7 +18,7 @@
 // the live frame was scrolled from the two numbers the frame last reported. The view draws the frame again when writing ends.
 import { pageCommentsLib, type PageCommentsLib } from "../../../src/page-comments-lib.js";
 import type { PreviewData, ThreadData } from "@/lib/api";
-import { acceptStateAsk, answerStateAsk, type StateReply } from "@/lib/state-bridge";
+import { acceptStateAsk, answerStateAsk, showsSavedData, type StateReply } from "@/lib/state-bridge";
 import { stateAskCounter } from "@/lib/state-limit";
 
 // The library is called once. It is used for what does not need a page: the words of a request and the checks of what the frame says.
@@ -63,6 +63,8 @@ export interface ViewState {
   tab: "page" | "comments";
   /** The thread shown in a popover beside its bubble (a wide screen), and where: the bubble's box inside the frame's box, or null for the top middle of the page. */
   popover: { number: number; at: Rect | null } | null;
+  /** The page has been seen to have saved data: its own read of it, through this view, held a slot, or a change of it was saved (T-0252). */
+  hasData: boolean;
 }
 
 /** A box in the frame's own pixels: where a bubble is, clamped to the frame's box. */
@@ -203,6 +205,7 @@ export function createCommentStore(artifactId: string): CommentStore {
     copied: null,
     tab: "page",
     popover: null,
+    hasData: false,
   };
   const listeners = new Set<() => void>();
   let html: string | null = null;
@@ -368,6 +371,7 @@ export function createCommentStore(artifactId: string): CommentStore {
           const sender = frame;
           void answerStateAsk(artifactId, ask, askCounter).catch((): StateReply => ({ id: ask.id, status: 500, body: null })).then((reply) => {
             if (frame === sender) sender.contentWindow?.postMessage({ speckState: reply }, "*");
+            if (!state.hasData && showsSavedData(ask, reply)) emit({ hasData: true });
           });
         } else if (Object.hasOwn(data, "speckScroll")) {
           // Kept outside the state: it changes with every scroll and only the still copy reads it, when it is drawn.
