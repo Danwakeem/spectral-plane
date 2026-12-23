@@ -29,7 +29,7 @@ BS=$(printf '%b' '\0134') # one backslash, for the escape fixtures
 GATE="        if: steps.fresh.outputs.fresh == 'true'"
 ROLLBACK_IF="        if: failure() && steps.deploy_start.outputs.started == 'true'"
 # Raise or lower this with the cases: it fails a run that silently skips some.
-EXPECTED_CHECKS=590
+EXPECTED_CHECKS=604
 MAX_WORKERS=8
 
 passed=0
@@ -526,7 +526,7 @@ for form in "--config $other" "--config=$other" "-c $other" "-c$other" "-c=$othe
   done
 done
 fixture
-jq 'del(.assets)' "$CONFIG" >"$other"
+jq 'del(.assets, .durable_objects, .migrations)' "$CONFIG" >"$other"
 dev_script "--config $other"
 passes "a selected config that satisfies the rules"
 fixture
@@ -926,6 +926,24 @@ done
 fixture
 jq 'del(.browser)' "$ROOT/$CONFIG" >"$CONFIG"
 passes "API config without the browser binding"
+# The one Durable Object (T-0251): SQLite-backed, on the API Worker only. The unmodified copy passes (above).
+for filter in 'del(.durable_objects)' 'del(.migrations)' \
+  '.migrations[0] |= {tag, new_classes: .new_sqlite_classes}' '.migrations += [{"tag": "v2", "new_classes": ["X"]}]' \
+  '.durable_objects.bindings += [{"name": "OTHER", "class_name": "Other"}]' '.migrations[0].new_sqlite_classes += ["Other"]' \
+  '.durable_objects.bindings[0].script_name = "spectral-other"' \
+  '.migrations += [{"tag": "v2", "deleted_classes": ["AgentChat"]}]' \
+  '.migrations += [{"tag": "v2", "renamed_classes": [{"from": "AgentChat", "to": "Chat"}]}]' \
+  '.exports = {"Other": {"type": "durable-object", "storage": "sqlite"}}' '.env.x.durable_objects = .durable_objects'; do
+  fixture
+  jq "$filter" "$ROOT/$CONFIG" >"$CONFIG"
+  rejects "API config: $filter" "$CONFIG: Durable Objects must be exactly"
+done
+for filter in '.durable_objects = {"bindings": [{"name": "AGENT_CHAT", "class_name": "AgentChat", "script_name": "spectral-api"}]}' \
+  '.migrations = [{"tag": "v1", "new_sqlite_classes": ["X"]}]' '.exports = {"X": {"type": "durable-object", "storage": "sqlite"}}'; do
+  fixture
+  jq "$filter" "$ROOT/$VIEW_CONFIG" >"$VIEW_CONFIG"
+  rejects "viewer config: $filter" "$VIEW_CONFIG: only $CONFIG may declare Durable Objects"
+done
 # The built app is never committed (T-0107).
 fixture
 mkdir -p workers/api/app-dist

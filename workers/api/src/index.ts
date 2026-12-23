@@ -14,6 +14,7 @@ import { rateLimit } from "./rate-limit";
 import { artifactStore } from "./store";
 import { FREQUENT_CRON, screenshotCatchUp, screenshotCatchUpOne } from "./screenshot";
 
+export { AgentChat } from "./agent-chat";
 export { ViewResolver } from "./view";
 
 export default {
