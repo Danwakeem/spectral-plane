@@ -6,6 +6,7 @@ import { mkdir } from "node:fs/promises";
 import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { LOOK_LINK, LOOK_PATH, LOOK_WORDS } from "../../../packages/core/src/look.ts";
+import { renderPageTemplate } from "../../../packages/core/src/page-templates";
 import { KEY, startStack } from "./stack.mjs";
 
 const SHOTS = process.env.LOOK_SHOTS;
@@ -338,6 +339,49 @@ describe("what a person or an agent can rely on", () => {
       });
       expect(scrolls).toBe(true);
       expect(box).toBeLessThanOrEqual(360);
+    } finally {
+      await visit.last.close();
+    }
+  });
+
+  // T-0244: the page templates that take long words on a phone, and the comparison table that scrolls there.
+  it("keeps the list and quiz pages within a phone, and lets the keyboard scroll a wide comparison", async () => {
+    const word = "Pneumonoultramicroscopicsilicovolcanoconiosisandthensomemore".slice(0, 60);
+    const long = word.padEnd(60, "x");
+    const published = async (template, data) => {
+      const made = renderPageTemplate(template, data);
+      return publishOverMcp(stack.api, made.html);
+    };
+    const narrow = [
+      await published("list", { title: "Long words", intro: long, items: [{ text: long, group: long, note: long }, { text: long, done: true }] }),
+      await published("quiz", { title: "Long words", intro: long, questions: [{ question: long, choices: [long, "b"], answer: long, why: long }] }),
+    ];
+    for (const link of narrow) {
+      const { page, measured } = await visit(link, { width: 390 });
+      // Nor inside a card: nothing that shows its overflow is wider than its box.
+      const wide = await page.evaluate(() => [...document.querySelectorAll("header *, main *")].filter((n) => n.clientWidth > 0 && n.scrollWidth > n.clientWidth + 1).map((n) => n.tagName));
+      await visit.last.close();
+      expect(measured.overflow).toBeLessThanOrEqual(0);
+      expect(wide).toEqual([]);
+    }
+    const options = ["A", "B", "C", "D", "E"].map((name) => ({ name }));
+    const link = await published("comparison", { title: "Five", options, criteria: [{ name: long, values: ["1", "2", "3", "4", "5"] }], pick: "B", why: "w" });
+    const { page, measured } = await visit(link, { width: 390 });
+    try {
+      expect(measured.overflow).toBeLessThanOrEqual(0);
+      const box = page.getByRole("region", { name: "Comparison table, scrolls sideways" });
+      await page.keyboard.press("Tab");
+      expect(await box.evaluate((n) => n === document.activeElement)).toBe(true);
+      await page.keyboard.press("ArrowRight");
+      await page.waitForFunction(() => document.querySelector(".compare-box").scrollLeft > 0);
+      await box.evaluate((n) => (n.scrollLeft = n.scrollWidth));
+      const [scrolled, outside] = await box.evaluate((n) => {
+        const name = n.querySelector("tbody th span").getBoundingClientRect();
+        const at = n.getBoundingClientRect();
+        return [n.scrollLeft, Math.max(at.left - name.left, name.right - at.right)];
+      });
+      expect(scrolled).toBeGreaterThan(0);
+      expect(outside).toBeLessThanOrEqual(0);
     } finally {
       await visit.last.close();
     }

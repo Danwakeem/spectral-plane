@@ -3317,7 +3317,7 @@ export interface ListedTemplate {
 export async function listTemplates(input: unknown, ctx: PersonContext): Promise<Result<{ templates: ListedTemplate[] }>> {
   const person = await personOf(input, ctx, false);
   if (!person.ok) return person;
-  return { ok: true, value: { templates: TEMPLATES.map(({ id, title, description, category, note }) => ({ id, title, description, category, ...(note === undefined ? {} : { note }) })) } };
+  return { ok: true, value: { templates: TEMPLATES.map(({ id, title, description, category, note, spaceNote }) => ({ id, title, description, category, ...(note === undefined ? {} : { note }), ...(spaceNote === undefined ? {} : { spaceNote }) })) } };
 }
 
 /**

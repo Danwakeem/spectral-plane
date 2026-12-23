@@ -105,7 +105,7 @@ export const QUIZ: PageTemplate<Quiz> = {
       description: d.intro ?? `A quiz of ${d.questions.length} questions.`,
       lead: d.intro ? prose(d.intro) : "",
       body: [...questions, end, `<script type="application/json" id="quiz-data">${json(data)}</script>`].join("\n"),
-      style: "fieldset{margin-bottom:1.25rem}.verdict{margin:.75rem 0 0;font-weight:600}",
+      style: "header,section{overflow-wrap:anywhere}fieldset{min-width:0;margin-bottom:1.25rem}.verdict{margin:.75rem 0 0;font-weight:600}",
       script: SCRIPT,
     });
   },

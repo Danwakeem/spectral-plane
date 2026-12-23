@@ -47,9 +47,12 @@ export function clock(value: string): string {
   return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour < 12 ? "am" : "pm"}`;
 }
 
-/** Ids for one page's parts, named after what each part is, never repeated. Only a-z, 0-9 and "-". */
-export function ids(): (name: string, fallback?: string) => string {
-  const used = new Set<string>(["intro", "content"]);
+/**
+ * Ids for one page's parts, named after what each part is, never repeated. Only a-z, 0-9 and "-". `fixed` are the ids the template writes itself: they are
+ * taken whether or not this page has that part, so that a part named like one of them keeps its id when the fixed part is added later.
+ */
+export function ids(fixed: readonly string[] = []): (name: string, fallback?: string) => string {
+  const used = new Set<string>(["intro", "content", ...fixed]);
   return (name, fallback = "part") => {
     const slug = name.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "") || fallback;
     let id = /^[a-z]/.test(slug) ? slug : `${fallback}-${slug}`;

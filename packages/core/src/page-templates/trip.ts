@@ -54,7 +54,7 @@ export const TRIP: PageTemplate<Trip> = {
     todo: ["Book the flat", "Check in online"],
   },
   render(d) {
-    const id = ids();
+    const id = ids(["overview", "todo", "packing"]);
     const dates = d.days.map((day) => day.date).filter((x): x is string => !!x).sort();
     const span = dates.length ? (dates[0] === dates.at(-1) ? longDate(dates[0]!) : `${longDate(dates[0]!)} to ${longDate(dates.at(-1)!)}`) : "";
     const top = [d.summary ? prose(d.summary) : "", d.who ? `<p><strong>Who:</strong> ${d.who.map(esc).join(", ")}</p>` : ""].join("");

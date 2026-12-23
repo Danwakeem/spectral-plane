@@ -66,7 +66,7 @@ export const PLAN: PageTemplate<Plan> = {
     return here === 1 ? [] : [`stages: exactly one item must have status "here", ${here} have it`];
   },
   render(d) {
-    const id = ids();
+    const id = ids(["where-we-are"]);
     const items = d.stages.flatMap((s) => s.items);
     const done = items.filter((i) => i.status === "done").length;
     const current = d.stages.findIndex((s) => s.items.some((i) => i.status === "here"));

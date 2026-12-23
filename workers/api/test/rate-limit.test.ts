@@ -196,6 +196,41 @@ describe("callers with no valid credential, by client address", () => {
   });
 });
 
+describe("when counting fails, or its window is over (T-0244)", () => {
+  const WRONG = "w".repeat(64);
+  it.each([
+    ["throws", (): Promise<never> => { throw new Error("no counter"); }],
+    ["rejects", () => Promise.reject(new Error("no counter"))],
+  ])("a binding that %s refuses nobody", async (_how, fail) => {
+    const token = await session();
+    const e = limitedEnv();
+    let asked = 0;
+    for (const name of Object.keys(RATE_LIMITS) as (keyof typeof RATE_LIMITS)[]) e[name].limit = () => (asked++, fail());
+    expect((await whoami(e, KEY)).status).toBe(200);
+    expect((await whoami(e, WRONG)).status).toBe(401);
+    expect((await send(e, `${APP}/_api/session`, { headers: { Cookie: `__Host-session=${token}` } })).status).toBe(200);
+    expect((await send(e, `${APP}/auth/github`)).status).not.toBe(429);
+    expect(asked).toBeGreaterThanOrEqual(6);
+  });
+
+  it("a blocked address is let in again after the window, and not before", async () => {
+    const e = limitedEnv();
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      for (let i = 0; i < RATE_LIMITS.LIMIT_GUESS.limit; i++) await (await whoami(e, WRONG)).body?.cancel();
+      await expectLimited(await whoami(e, WRONG), 60);
+      e.LIMIT_GUESS.reset();
+      clock.mockReturnValue(start + 59_000);
+      await expectLimited(await whoami(e, KEY), 1);
+      clock.mockReturnValue(start + 60_000);
+      expect((await whoami(e, KEY)).status).toBe(200);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+});
+
 describe("the configs", () => {
   it("declare each limit at the core's number, each in a namespace of its own", () => {
     const api = JSON.parse(apiConfig).ratelimits as { name: string; namespace_id: string; simple: unknown }[];

@@ -64,7 +64,7 @@ describe("the list", () => {
     const b = await person();
     const [one, two] = [await (await app("/_api/templates", { token: a.token })).json<any>(), await (await app("/_api/templates", { token: b.token })).json<any>()];
     expect(one).toEqual(two);
-    expect(one.templates).toEqual(TEMPLATES.map(({ id, title, description, category, note }) => ({ id, title, description, category, ...(note === undefined ? {} : { note }) })));
+    expect(one.templates).toEqual(TEMPLATES.map(({ id, title, description, category, note, spaceNote }) => ({ id, title, description, category, ...(note === undefined ? {} : { note }), ...(spaceNote === undefined ? {} : { spaceNote }) })));
     expect(one.templates[0]).toMatchObject({ id: "board" });
     expect(JSON.stringify(one)).not.toMatch(new RegExp(`${a.accountId}|${b.accountId}|<html|<script`, "i"));
     const none = await app("/_api/templates");

@@ -76,7 +76,7 @@ Rules for changing this code:
 
 ## Guessing links (T-0238)
 
-A page that exists is never counted. A `404` for `/a/…`, `/a/…/preview.jpg`, `/i/…` or `/s/…` is counted against the client address (`LIMIT_GUESS`, 60 in 60 seconds); past it that address gets `429 Too many requests` with `Retry-After`, for links that exist too, before the API is asked. See [the API's rate limits](../api/README.md#request-rate-limits-t-0238).
+A page that exists is never counted. A `404` for `/a/…`, `/a/…/preview.jpg`, `/i/…` or `/s/…` is counted against the client address (`LIMIT_GUESS`, 60 in 60 seconds); past it that address gets `429 Too many requests` with `Retry-After`, for links that exist too, before the API is asked. See [the API's rate limits](../api/README.md#request-rate-limits-t-0238). On `/s/…` that `429` carries the `Access-Control-Allow-Origin: *` of every other answer there, so a page's script reads it as a `429` and not as a network error (T-0244).
 
 ## Images (`/i/`)
 

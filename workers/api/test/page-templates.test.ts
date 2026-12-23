@@ -1,7 +1,9 @@
 // Page templates (T-0240, R-0028 §5): data in, checked, page out. What matters: every string comes out as text, a link is only ever https: or mailto:,
 // bad data gets words a model can act on, an edit is checked like the first data, and the largest page a schema allows can still be published.
 import { checkPageTemplateData, editPageTemplateData, MAX_HTML_BYTES, PAGE_TEMPLATES, renderPageTemplate, type DataEdit, type Schema } from "@spectral/core";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { anchor } from "../../../packages/core/src/page-templates/html";
+import { safeLink } from "../../../packages/core/src/page-templates/schema";
 import { call, headers, httpPublish, migrate } from "./helpers";
 
 beforeAll(migrate);
@@ -116,6 +118,47 @@ describe("the page templates", () => {
     data.links[0].url = "mailto:sam@example.org";
     expect(rendered("explainer", data).html).toContain('href="mailto:sam@example.org"');
     expect(rendered("plan", example("plan")).html).toContain('<a href="https://github.com/example/site/pull/42" rel="noopener noreferrer nofollow">github.com</a>');
+  });
+
+  // T-0244: each of the two checks of `safeLink`, and the one `anchor` makes again at writing, with nothing else to catch what it refuses.
+  it("check a link's written start, its parsed scheme and the writing of it, each on its own", () => {
+    // The parser reads this as https://example.org/, so only the look at how it is written refuses it.
+    expect(safeLink("https:example.org")).toBeNull();
+    // Written rightly, and read by a parser as another scheme: only the look at what was parsed refuses it. No real parser does that, so one stands in.
+    vi.stubGlobal("URL", class { protocol = "javascript:"; username = ""; password = ""; pathname = "a@b"; href = "javascript:alert(1)"; });
+    try {
+      expect([safeLink("https://example.org/"), safeLink("mailto:a@example.org")]).toEqual([null, null]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    // A value that reached the writer unchecked is text, with no link.
+    expect(anchor("javascript:alert('x')")).toBe("javascript:alert(&#39;x&#39;)");
+    expect(anchor("http://example.org/", "<b>")).toBe("&lt;b&gt;");
+  });
+
+  it("refuse control characters in any text", () => {
+    for (const code of [0, 7, 27, 127, 133]) {
+      const bad = `a${String.fromCharCode(code)}b`;
+      expect(errorsOf("list", { title: bad, items: [{ text: "x" }] }), `code ${code}`).toContain("title: holds characters that cannot be shown");
+      expect(errorsOf("rsvp", { title: "t", date: "2027-02-20", details: bad }), `code ${code}`).toContain("details: holds characters");
+    }
+  });
+
+  it("give a part named like a fixed part another id, whether or not the fixed part is there", () => {
+    const idsOf = (html: string) => [...html.matchAll(/ id="([^"]*)"/g)].map((m) => m[1]!);
+    const named = (heading: string) => ({ heading, text: "x" });
+    const cases: [string, unknown, string[]][] = [
+      ["explainer", { title: "t", keyPoints: ["a"], sections: ["Key points", "Chart", "Links"].map(named), chart: { title: "c", bars: [{ label: "a", value: 1 }, { label: "b", value: 2 }] }, links: [{ label: "l", url: "https://example.org/" }] }, ["key-points", "chart", "links"]],
+      ["summary", { title: "t", headline: "h", numbers: [{ label: "a", value: "1" }], sections: ["Numbers", "Links"].map(named), links: [{ label: "l", url: "https://example.org/" }] }, ["numbers", "links"]],
+      ["trip", { title: "t", summary: "s", days: [{ title: "Overview" }, { title: "Todo" }, { title: "Packing" }], todo: ["a"], packing: ["b"] }, ["overview", "todo", "packing"]],
+      ["plan", { title: "t", stages: [{ title: "Where we are", items: [{ title: "a", status: "here" }] }] }, ["where-we-are"]],
+    ];
+    for (const [template, data, fixed] of cases) {
+      const ids = idsOf(rendered(template, data).html);
+      expect(new Set(ids).size, `${template}: ${ids.join(" ")}`).toBe(ids.length);
+      for (const id of fixed) expect(ids, template).toEqual(expect.arrayContaining([id, `${id}-2`]));
+    }
+    expect(idsOf(rendered("summary", { title: "t", headline: "h", sections: [named("Links")] }).html)).toContain("links-2");
   });
 
   it("say what is wrong with bad data in words a model can act on", () => {
