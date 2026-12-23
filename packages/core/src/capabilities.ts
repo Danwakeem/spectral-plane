@@ -3571,26 +3571,33 @@ async function myStatePage(input: unknown, ctx: PersonContext, needCsrf: boolean
 
 /**
  * The saved data of one of the person's own pages, in the shape the viewer's /s/ gives a guest (T-0157), for the app's page view. Any visibility, live pages only.
- * A slot a guest last wrote says "guest", as /s/ does; every other is "agent" (the owner's own writes are not a guest's, and no account id is passed on). `visitorsCanChange` is what the page's owner set, as /s/ would say it.
+ * A slot a guest last wrote says "guest", as /s/ does; every other is "agent" (the owner's own writes are not a guest's, and no account id is passed on). `visitorsCanChange` is about this person here (T-0250): true when their role lets `writeMyPageState` save,
+ * whatever the owner set for visitors (which `readMyPage` and the list tell). The name is the one published pages already read.
  */
 export async function readMyPageState(input: unknown, ctx: PersonContext): Promise<Result<GuestState>> {
   const page = await myStatePage(input, ctx, false);
   if (!page.ok) return page;
   const read = await readState({ artifactId: page.value.artifactId }, { principal: page.value.principal, store: ctx.store, authorKeySecret: ctx.authorKeySecret ?? "" });
   if (!read.ok) return read;
-  // What the owner set for visitors is the owner's to see: a grantee's view of the page says false.
-  const [row] =
-    page.value.role === "manage"
-      ? await ctx.store.listMine({ owner: page.value.principal.account!, house: page.value.principal.house === true, words: [], before: null, limit: 1, only: page.value.artifactId })
-      : [];
   return {
     ok: true,
     value: {
       seq: read.value.seq,
-      visitorsCanChange: row ? myPageOf(row, ctx.viewBase).visitorsCanChange : false,
+      visitorsCanChange: atLeast(page.value.role, "edit"),
       slots: Object.fromEntries(read.value.slots.map((s) => [s.key, { value: s.value, seq: s.seq, at: s.at, by: s.by === "guest" ? ("guest" as const) : ("agent" as const) }])),
     },
   };
+}
+
+/**
+ * The page a link id stands for, for a signed-in person who may see it in the app (T-0250): what `/open/<linkId>` sends them to. The link only says which page is
+ * meant; the right to it is the rule of `readMyPageState` (a view role, a live page), and every other case is the one "not found".
+ */
+export async function openMyPage(input: unknown, ctx: PersonContext): Promise<Result<{ artifactId: string }>> {
+  const linkId = field(input, "linkId");
+  const artifactId = typeof linkId === "string" && LINK_ID.test(linkId) ? await artifactIdByLink(linkId, ctx.store) : null;
+  const page = await myStatePage({ token: field(input, "token"), artifactId }, ctx, false);
+  return page.ok ? { ok: true, value: { artifactId: page.value.artifactId } } : page;
 }
 
 /**

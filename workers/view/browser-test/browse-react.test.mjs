@@ -185,7 +185,7 @@ describe("browse, and the board as a template", () => {
     await see(visitor.locator("#rsvp-people").getByText("Alex · Going"));
     expect(violations).toEqual([]);
     expect(await visitor.evaluate(() => window.__violations)).toEqual([]);
-    // A private copy opens in the app with the event and says why there is no form.
+    // A private copy opens in the app with the event, and its owner, who may save, has the form there (T-0250).
     await page.goto(`${stack.app}/browse`);
     await page.getByRole("button", { name: "Event and RSVP: make a copy" }).click();
     await page.getByRole("dialog").getByRole("radio", { name: "Private" }).click();
@@ -193,8 +193,8 @@ describe("browse, and the board as a template", () => {
     await page.waitForURL(/\/pages\/[0-9a-f-]{36}$/);
     const frame = page.frameLocator('iframe[title="Your page"]');
     await see(frame.getByRole("heading", { name: "Mara's 30th birthday" }));
-    await see(frame.getByText("Answers are not being collected here."));
-    expect(await frame.locator("#rsvp-form").isVisible()).toBe(false);
+    await see(frame.locator("#rsvp-form"));
+    expect(await frame.getByText("Answers are not being collected here.").count()).toBe(0);
     expect(violations).toEqual([]);
   });
 

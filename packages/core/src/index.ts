@@ -83,6 +83,7 @@ export {
   AGENT_NAME_MAX,
   takeDownMyPage,
   readMyPageState,
+  openMyPage,
   writeMyPageState,
   previewMyPage,
   listMyComments,
