@@ -1,4 +1,5 @@
 import { same, type AgentPrincipal, type KeyPath } from "./auth";
+import { isPageName, normalHost } from "./site-names";
 import { newLinkId, sha256Hex, uuidv7 } from "./ids";
 import { previewSlotOf } from "./preview-slot";
 import { TEMPLATES } from "./templates";
@@ -1341,8 +1342,13 @@ export async function readState(input: unknown, ctx: Context): Promise<Result<Pa
  */
 export async function viewState(input: unknown, ctx: Pick<Context, "store">): Promise<Result<GuestState>> {
   const linkId = field(input, "linkId");
-  const read =
-    typeof linkId === "string" && LINK_ID.test(linkId) ? await ctx.store.readLinkedSlots(await sha256Hex(linkId)) : null;
+  if (typeof linkId !== "string" || !LINK_ID.test(linkId)) return fail("not_found", NO_SUCH_LINK);
+  return linkedState(await sha256Hex(linkId), undefined, ctx);
+}
+
+/** The state of the page behind a link, for a guest of the viewer's own host or, with `onSite`, of a connected domain. */
+async function linkedState(linkHash: string, onSite: string | undefined, ctx: Pick<Context, "store">): Promise<Result<GuestState>> {
+  const read = await ctx.store.readLinkedSlots(linkHash, onSite);
   if (!read) return fail("not_found", NO_SUCH_LINK);
   return {
     ok: true,
@@ -1373,11 +1379,14 @@ const VISITORS_MAY_NOT_CHANGE = "this page is view only: its owner has not let v
 
 export async function writeState(input: unknown, ctx: GuestContext): Promise<Result<GuestStateSet>> {
   const linkId = field(input, "linkId");
-  const body = field(input, "body");
   if (typeof linkId !== "string" || !LINK_ID.test(linkId)) return fail("not_found", NO_SUCH_LINK);
-  const linkHash = await sha256Hex(linkId);
+  return writeLinkedState(await sha256Hex(linkId), undefined, field(input, "body"), ctx);
+}
+
+/** As `writeState`, for a link already resolved, on the viewer's own host or, with `onSite`, on a connected domain. */
+async function writeLinkedState(linkHash: string, onSite: string | undefined, body: unknown, ctx: GuestContext): Promise<Result<GuestStateSet>> {
   // First, so that a link that is gone answers 404 whatever the body says.
-  if (!(await ctx.store.isLinkLive(linkHash))) return fail("not_found", NO_SUCH_LINK);
+  if (!(await ctx.store.isLinkLive(linkHash, onSite))) return fail("not_found", NO_SUCH_LINK);
   if (!(body instanceof Uint8Array)) return fail("invalid_request", "the body must be JSON text");
   if (body.byteLength > MAX_STATE_BODY_BYTES) return fail("too_large", `the body must be at most ${MAX_STATE_BODY_BYTES} bytes`);
   let parsed: unknown;
@@ -1402,6 +1411,7 @@ export async function writeState(input: unknown, ctx: GuestContext): Promise<Res
 
   const outcome = await ctx.store.changeSlotAsGuest({
     linkHash,
+    onSite,
     key,
     value: text,
     baseSeq,
@@ -2020,6 +2030,89 @@ export async function viewPreview(input: unknown, ctx: Pick<Context, "store">): 
   const bytes =
     typeof linkId === "string" && LINK_ID.test(linkId) ? await ctx.store.readLinkedScreenshot(await sha256Hex(linkId)) : null;
   return bytes ? { ok: true, value: { bytes } } : fail("not_found", NO_SUCH_LINK);
+}
+
+// ---- A space's own domain (R-0027 §7 and §8, T-0236) --------------------------------------------------------------
+// What the viewer reads for a host that is not its own. Each read starts from the host name, so that nothing is served
+// without a live domain, and is limited to public pages of that domain's owner by the store's one rule for public reads.
+// Nothing here says why something is missing: another owner's page is answered as an unknown one.
+
+/** At most this many pages on a domain's home list. */
+export const SITE_LIST_LIMIT = 100;
+
+/** The live domain of a host name (`{ host }`), or null. Its `hostname` is the stored one, which is normalised. */
+async function liveSite(input: unknown, ctx: Pick<Context, "store">): Promise<{ hostname: string; owner: string } | null> {
+  const host = normalHost(field(input, "host"));
+  return host ? ctx.store.readLiveDomain(host) : null;
+}
+
+/** The page of a live domain that `{ linkId }` or `{ name }` names, as its link hash and the domain's owner, or null. */
+async function sitePageRef(input: unknown, ctx: Pick<Context, "store">): Promise<{ linkHash: string; owner: string } | null> {
+  const site = await liveSite(input, ctx);
+  if (!site) return null;
+  const linkId = field(input, "linkId");
+  const name = field(input, "name");
+  if (typeof linkId === "string" && LINK_ID.test(linkId)) return { linkHash: await sha256Hex(linkId), owner: site.owner };
+  const linkHash = isPageName(name) ? await ctx.store.readNamedLink(site.owner, name) : null;
+  return linkHash ? { linkHash, owner: site.owner } : null;
+}
+
+/** The last part of `/s/<…>` on a domain: a link id, or a short name. The two shapes never overlap. */
+const statePage = (input: unknown) => {
+  const page = field(input, "page");
+  return { host: field(input, "host"), ...(typeof page === "string" && LINK_ID.test(page) ? { linkId: page } : { name: page }) };
+};
+
+/** Whether a host name is a live domain, and the stored name to answer with. */
+export async function viewSiteHost(input: unknown, ctx: Pick<Context, "store">): Promise<Result<{ hostname: string }>> {
+  const site = await liveSite(input, ctx);
+  return site ? { ok: true, value: { hostname: site.hostname } } : fail("not_found", "no such site");
+}
+
+/** A live domain's home list: the owner's named, public, live pages, newest first. */
+export async function viewSite(
+  input: unknown,
+  ctx: Pick<Context, "store">,
+): Promise<Result<{ hostname: string; owner: string; pages: { name: string; title: string; date: string }[] }>> {
+  const site = await liveSite(input, ctx);
+  if (!site) return fail("not_found", "no such site");
+  // A stored name that today's rules refuse is not listed, as it does not resolve.
+  const pages = (await ctx.store.listSitePages(site.owner, SITE_LIST_LIMIT)).filter((page) => isPageName(page.name));
+  return { ok: true, value: { ...site, pages } };
+}
+
+/** `viewPage` on a domain: `{ host, linkId }` or `{ host, name }`. */
+export async function viewSitePage(input: unknown, ctx: Pick<Context, "store">): Promise<Result<ViewedPage>> {
+  const ref = await sitePageRef(input, ctx);
+  const page = ref ? await ctx.store.readLinkedPage(ref.linkHash, ref.owner) : null;
+  return page ? { ok: true, value: page } : fail("not_found", NO_SUCH_LINK);
+}
+
+/** `viewPreview` on a domain: `{ host, linkId }`. */
+export async function viewSitePreview(input: unknown, ctx: Pick<Context, "store">): Promise<Result<{ bytes: Uint8Array }>> {
+  const ref = await sitePageRef(input, ctx);
+  const bytes = ref ? await ctx.store.readLinkedScreenshot(ref.linkHash, ref.owner) : null;
+  return bytes ? { ok: true, value: { bytes } } : fail("not_found", NO_SUCH_LINK);
+}
+
+/** `viewImage` on a domain (`{ host, imageId }`): only a picture of a public, live page of the domain's owner. */
+export async function viewSiteImage(input: unknown, ctx: Pick<Context, "store">): Promise<Result<{ contentType: string; bytes: Uint8Array }>> {
+  const site = await liveSite(input, ctx);
+  const imageId = field(input, "imageId");
+  const image = site && typeof imageId === "string" && LINK_ID.test(imageId) ? await ctx.store.readImage(await sha256Hex(imageId), site.owner) : null;
+  return image ? { ok: true, value: image } : fail("not_found", "no such image");
+}
+
+/** `viewState` on a domain: `{ host, page }`. */
+export async function viewSiteState(input: unknown, ctx: Pick<Context, "store">): Promise<Result<GuestState>> {
+  const ref = await sitePageRef(statePage(input), ctx);
+  return ref ? linkedState(ref.linkHash, ref.owner, ctx) : fail("not_found", NO_SUCH_LINK);
+}
+
+/** `writeState` on a domain: `{ host, page, body }`. */
+export async function writeSiteState(input: unknown, ctx: GuestContext): Promise<Result<GuestStateSet>> {
+  const ref = await sitePageRef(statePage(input), ctx);
+  return ref ? writeLinkedState(ref.linkHash, ref.owner, field(input, "body"), ctx) : fail("not_found", NO_SUCH_LINK);
 }
 
 // Accounts and personal keys (R-0010 §6.1, T-0061). Only the key labelled `founder` may use them. Everyone

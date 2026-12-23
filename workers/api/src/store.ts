@@ -81,6 +81,19 @@ const grantRole = (value: unknown): PageGrantRole | null => (value === "view" ||
 
 /** True (as SQL) when the page is public: `visibility` NULL (R-0020 §5.1). A restricted page is served only in the app and the chat view, never by the viewer. */
 const isPublic = (artifactId: string) => `(SELECT pv.visibility FROM artifacts pv WHERE pv.id = ${artifactId}) IS NULL`;
+/**
+ * The one rule for what the viewer may show of a page by its link (aliases `l` of links and `a` of artifacts): a link that is not revoked (a take-down revokes
+ * them), a public page, and neither its owner nor its space's creator suspended. Every public read and listing uses it.
+ */
+const servable = (l: string, a: string) => `${l}.revoked_at IS NULL AND ${a}.visibility IS NULL AND NOT ${suspended(`${a}.id`)}`;
+/** The one live link of a page a short name shows (`a` is the artifacts alias): the oldest, if it has several. */
+const nameLink = (a: string) => `(SELECT nl.link_hash FROM links nl WHERE nl.artifact_id = ${a}.id AND nl.revoked_at IS NULL ORDER BY nl.created_at, nl.link_hash LIMIT 1)`;
+/**
+ * On a connected domain (T-0236), `owner` (an SQL parameter) holds the domain's owner and the page must be a public page of theirs; on the viewer's own
+ * host it is NULL and this adds nothing. `artifactId` is an SQL expression.
+ */
+const onSiteSql = (artifactId: string, owner: string) =>
+  `(${owner} IS NULL OR EXISTS (SELECT 1 FROM artifacts os WHERE os.id = ${artifactId} AND os.owner = ${owner} AND os.visibility IS NULL))`;
 /** True (as SQL) when the owner let visitors change the page's data: `visitor_edits` is 'on' (T-0148). NULL, and anything else, is off. */
 const visitorsMayEdit = (artifactId: string) => `(SELECT ve.visitor_edits FROM artifacts ve WHERE ve.id = ${artifactId}) = 'on'`;
 
@@ -1941,15 +1954,55 @@ export function artifactStore(env: Env): ArtifactStore {
       return counted.meta.changes === 1;
     },
 
-    async readImage(idHash) {
+    async readLiveDomain(hostname) {
+      return env.DB.prepare(
+        `SELECT d.hostname, d.owner FROM domains d
+          WHERE d.hostname = ?1 AND d.state = 'live'
+            AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = d.owner AND ac.suspended_at IS NOT NULL)
+            AND NOT (NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = d.owner) AND ${creatorSuspendedSql("d.owner")})`,
+      )
+        .bind(hostname)
+        .first<{ hostname: string; owner: string }>();
+    },
+
+    async readNamedLink(owner, name) {
+      const row = await env.DB.prepare(
+        `SELECT l.link_hash AS linkHash
+           FROM page_names n
+           JOIN artifacts a ON a.id = n.artifact_id AND a.owner = n.owner
+           JOIN links l ON l.link_hash = ${nameLink("a")}
+          WHERE n.owner = ?1 AND n.name = ?2 AND ${servable("l", "a")}`,
+      )
+        .bind(owner, name)
+        .first<{ linkHash: string }>();
+      return row?.linkHash ?? null;
+    },
+
+    async listSitePages(owner, limit) {
+      const { results } = await env.DB.prepare(
+        `SELECT n.name, COALESCE(v.title, a.title) AS title, v.created_at AS date
+           FROM page_names n
+           JOIN artifacts a ON a.id = n.artifact_id AND a.owner = n.owner
+           JOIN links l ON l.link_hash = ${nameLink("a")}
+           JOIN versions v ON v.artifact_id = a.id AND v.version = COALESCE(l.pinned_version, a.current_version)
+          WHERE n.owner = ?1 AND ${servable("l", "a")}
+          ORDER BY v.created_at DESC, n.name LIMIT ?2`,
+      )
+        .bind(owner, limit)
+        .all<{ name: string; title: string; date: string }>();
+      return results;
+    },
+
+    async readImage(idHash, onSite) {
       const row = await env.DB.prepare(
         `SELECT i.r2_key, i.content_type
            FROM images i
-          WHERE i.id_hash = ?
+          WHERE i.id_hash = ?1
             AND EXISTS (SELECT 1 FROM links l WHERE l.artifact_id = i.artifact_id AND l.revoked_at IS NULL)
-            AND NOT ${suspended("i.artifact_id")}`,
+            AND NOT ${suspended("i.artifact_id")}
+            AND ${onSiteSql("i.artifact_id", "?2")}`,
       )
-        .bind(idHash)
+        .bind(idHash, onSite ?? null)
         .first<{ r2_key: string; content_type: string }>();
       // A file erased by hand leaves its row behind; that image is gone.
       const object = row && (await env.ARTIFACTS.get(row.r2_key));
@@ -2099,7 +2152,7 @@ export function artifactStore(env: Env): ArtifactStore {
            FROM links l
            JOIN artifacts a ON a.id = l.artifact_id
            JOIN versions v ON v.artifact_id = a.id AND v.version = COALESCE(l.pinned_version, a.current_version)
-          WHERE l.link_hash = ? AND l.revoked_at IS NULL AND a.visibility IS NULL AND NOT ${suspended("a.id")}`,
+          WHERE l.link_hash = ? AND ${servable("l", "a")}`,
       )
         .bind(linkHash)
         .first<{ r2_key: string }>();
@@ -2110,16 +2163,16 @@ export function artifactStore(env: Env): ArtifactStore {
       return new Uint8Array(await object.arrayBuffer());
     },
 
-    async readLinkedPage(linkHash) {
+    async readLinkedPage(linkHash, onSite) {
       const row = await env.DB.prepare(
         `SELECT v.r2_key, v.version, v.preview_slot AS previewSlot, v.screenshot_key IS NOT NULL AS hasScreenshot,
                 ${earlierPictureSql("a", "v")} AS earlierVersion
            FROM links l
            JOIN artifacts a ON a.id = l.artifact_id
            JOIN versions v ON v.artifact_id = a.id AND v.version = COALESCE(l.pinned_version, a.current_version)
-          WHERE l.link_hash = ? AND l.revoked_at IS NULL AND a.visibility IS NULL AND NOT ${suspended("a.id")}`,
+          WHERE l.link_hash = ?1 AND ${servable("l", "a")} AND ${onSiteSql("a.id", "?2")}`,
       )
-        .bind(linkHash)
+        .bind(linkHash, onSite ?? null)
         .first<{ r2_key: string; version: number; previewSlot: number; hasScreenshot: number; earlierVersion: number | null }>();
       if (!row) return null;
       const object = await env.ARTIFACTS.get(row.r2_key);
@@ -2136,15 +2189,15 @@ export function artifactStore(env: Env): ArtifactStore {
       };
     },
 
-    async readLinkedScreenshot(linkHash) {
+    async readLinkedScreenshot(linkHash, onSite) {
       const row = await env.DB.prepare(
         `SELECT COALESCE(v.screenshot_key, ${earlierPictureSql("a", "v", "key")}) AS key
            FROM links l
            JOIN artifacts a ON a.id = l.artifact_id
            JOIN versions v ON v.artifact_id = a.id AND v.version = COALESCE(l.pinned_version, a.current_version)
-          WHERE l.link_hash = ? AND l.revoked_at IS NULL AND a.visibility IS NULL AND NOT ${suspended("a.id")}`,
+          WHERE l.link_hash = ?1 AND ${servable("l", "a")} AND ${onSiteSql("a.id", "?2")}`,
       )
-        .bind(linkHash)
+        .bind(linkHash, onSite ?? null)
         .first<{ key: string | null }>();
       // A file erased by hand leaves its name behind: that screenshot is gone.
       const object = row?.key ? await env.ARTIFACTS.get(row.key) : null;
@@ -2243,11 +2296,11 @@ export function artifactStore(env: Env): ArtifactStore {
       return (count!.results[0]!.n as number) >= c.maxSlots ? { kind: "full" } : { kind: "conflict", seq: held?.seq ?? 0 };
     },
 
-    async isLinkLive(linkHash) {
+    async isLinkLive(linkHash, onSite) {
       const row = await env.DB.prepare(
-        `SELECT 1 AS live FROM links WHERE link_hash = ? AND revoked_at IS NULL AND ${isPublic("artifact_id")} AND NOT ${suspended("artifact_id")}`,
+        `SELECT 1 AS live FROM links WHERE link_hash = ?1 AND revoked_at IS NULL AND ${isPublic("artifact_id")} AND NOT ${suspended("artifact_id")} AND ${onSiteSql("artifact_id", "?2")}`,
       )
-        .bind(linkHash)
+        .bind(linkHash, onSite ?? null)
         .first();
       return row !== null;
     },
@@ -2257,37 +2310,41 @@ export function artifactStore(env: Env): ArtifactStore {
       // revoked, in the very statement that records the change. The slot must exist. And the page
       // must have fewer than maxSince guest changes since `since`. Nothing here can create a slot.
       // The owner's setting "visitors can change data" (T-0148) is checked in these same statements, so turning it off cannot race a write.
-      const live = `l.link_hash = ?1 AND l.revoked_at IS NULL AND ${isPublic("l.artifact_id")} AND NOT ${suspended("l.artifact_id")} AND ${visitorsMayEdit("l.artifact_id")}`;
-      const artifact = `(SELECT artifact_id FROM links WHERE link_hash = ?1 AND revoked_at IS NULL AND ${isPublic("artifact_id")} AND NOT ${suspended("artifact_id")} AND ${visitorsMayEdit("artifact_id")})`;
-      const newest = `(SELECT MAX(seq) FROM state_changes WHERE artifact_id = ${artifact})`;
+      const onSite = c.onSite ?? null;
+      const live = (owner: string) =>
+        `l.link_hash = ?1 AND l.revoked_at IS NULL AND ${isPublic("l.artifact_id")} AND NOT ${suspended("l.artifact_id")} AND ${visitorsMayEdit("l.artifact_id")} AND ${onSiteSql("l.artifact_id", owner)}`;
+      const artifact = (owner: string) =>
+        `(SELECT artifact_id FROM links WHERE link_hash = ?1 AND revoked_at IS NULL AND ${isPublic("artifact_id")} AND NOT ${suspended("artifact_id")} AND ${visitorsMayEdit("artifact_id")} AND ${onSiteSql("artifact_id", owner)})`;
+      const newest = (owner: string) => `(SELECT MAX(seq) FROM state_changes WHERE artifact_id = ${artifact(owner)})`;
       const results = await env.DB.batch<{ seq: number }>([
         env.DB.prepare(
           `INSERT INTO state_changes (artifact_id, seq, key, value, created_at, created_by)
            SELECT l.artifact_id, COALESCE((SELECT MAX(seq) FROM state_changes WHERE artifact_id = l.artifact_id), 0) + 1,
                   ?2, ?3, ?4, 'guest'
              FROM links l
-            WHERE ${live}
+            WHERE ${live("?8")}
               AND ?5 > 0
               AND (SELECT seq FROM state_slots WHERE artifact_id = l.artifact_id AND key = ?2) = ?5
               AND NOT EXISTS (SELECT 1 FROM state_slots WHERE artifact_id = l.artifact_id AND key = ?2 AND value = ?3)
               AND (SELECT COUNT(*) FROM state_changes
                     WHERE artifact_id = l.artifact_id AND created_by = 'guest' AND created_at >= ?6) < ?7
            RETURNING seq`,
-        ).bind(c.linkHash, c.key, c.value, c.at, c.baseSeq, c.since, c.maxSince),
+        ).bind(c.linkHash, c.key, c.value, c.at, c.baseSeq, c.since, c.maxSince, onSite),
         env.DB.prepare(
           `INSERT INTO state_slots (artifact_id, key, value, seq, updated_at, updated_by)
            SELECT n.artifact_id, n.key, n.value, n.seq, n.created_at, n.created_by
              FROM state_changes n
-            WHERE n.artifact_id = ${artifact} AND n.key = ?2 AND n.value IS NOT NULL AND n.seq = ${newest}
+            WHERE n.artifact_id = ${artifact("?3")} AND n.key = ?2 AND n.value IS NOT NULL AND n.seq = ${newest("?3")}
               AND EXISTS (SELECT 1 FROM state_slots WHERE artifact_id = n.artifact_id AND key = ?2)
            ON CONFLICT (artifact_id, key) DO UPDATE
               SET value = excluded.value, seq = excluded.seq,
                   updated_at = excluded.updated_at, updated_by = excluded.updated_by
             WHERE excluded.seq > state_slots.seq`,
-        ).bind(c.linkHash, c.key),
-        env.DB.prepare(`DELETE FROM state_changes WHERE artifact_id = ${artifact} AND seq <= ${newest} - ?2`).bind(
+        ).bind(c.linkHash, c.key, onSite),
+        env.DB.prepare(`DELETE FROM state_changes WHERE artifact_id = ${artifact("?3")} AND seq <= ${newest("?3")} - ?2`).bind(
           c.linkHash,
           c.keepChanges,
+          onSite,
         ),
       ]);
       const seq = results[0]!.results[0]?.seq;
@@ -2296,8 +2353,8 @@ export function artifactStore(env: Env): ArtifactStore {
       // Nothing was written. Why is read now, only for the answer.
       const [page, slot, count] = await env.DB.batch<Record<string, string | number | null>>([
         env.DB.prepare(
-          `SELECT artifact_id AS id, ${visitorsMayEdit("artifact_id")} AS editable FROM links WHERE link_hash = ? AND revoked_at IS NULL AND ${isPublic("artifact_id")} AND NOT ${suspended("artifact_id")}`,
-        ).bind(c.linkHash),
+          `SELECT artifact_id AS id, ${visitorsMayEdit("artifact_id")} AS editable FROM links WHERE link_hash = ?1 AND revoked_at IS NULL AND ${isPublic("artifact_id")} AND NOT ${suspended("artifact_id")} AND ${onSiteSql("artifact_id", "?2")}`,
+        ).bind(c.linkHash, onSite),
         env.DB.prepare(
           `SELECT s.value, s.seq FROM state_slots s JOIN links l ON l.artifact_id = s.artifact_id
             WHERE l.link_hash = ? AND l.revoked_at IS NULL AND s.key = ?`,
@@ -2316,12 +2373,12 @@ export function artifactStore(env: Env): ArtifactStore {
       return (count!.results[0]!.n as number) >= c.maxSince ? { kind: "limit" } : { kind: "conflict", seq: held.seq };
     },
 
-    async readLinkedSlots(linkHash) {
+    async readLinkedSlots(linkHash, onSite) {
       // One transaction: the check that the link is live and the reads agree.
       const [live, newest, slots] = await env.DB.batch<Record<string, string | number | null>>([
         env.DB.prepare(
-          `SELECT artifact_id AS id, ${visitorsMayEdit("artifact_id")} AS editable FROM links WHERE link_hash = ? AND revoked_at IS NULL AND ${isPublic("artifact_id")} AND NOT ${suspended("artifact_id")}`,
-        ).bind(linkHash),
+          `SELECT artifact_id AS id, ${visitorsMayEdit("artifact_id")} AS editable FROM links WHERE link_hash = ?1 AND revoked_at IS NULL AND ${isPublic("artifact_id")} AND NOT ${suspended("artifact_id")} AND ${onSiteSql("artifact_id", "?2")}`,
+        ).bind(linkHash, onSite ?? null),
         env.DB.prepare(
           `SELECT MAX(c.seq) AS seq FROM state_changes c JOIN links l ON l.artifact_id = c.artifact_id
             WHERE l.link_hash = ? AND l.revoked_at IS NULL`,
