@@ -29,10 +29,14 @@ export async function rateLimit(request: Request, env: Env, ctx?: ExecutionConte
     const principal = await principalOf(request, env);
     if (!principal) return refusedOrNull(await noteRefused(address, env, ctx));
     const limited = await countCaller(principal, env);
+    if (limited) {
+      // Refused unread, so it counts as one request, a waiting agent's check too.
+      await noteCaller(env, ctx, principal, 1, true);
+      return refused(limited);
+    }
     const messages = pathname === "/mcp" && request.method === "POST" ? await messagesOf(request) : [];
     // The first message, or the request itself where there is no message to read.
-    await noteCaller(env, ctx, principal, messages.length ? countedRequests(messages.slice(0, 1)) : 1, limited !== null);
-    if (limited) return refused(limited);
+    await noteCaller(env, ctx, principal, messages.length ? countedRequests(messages.slice(0, 1)) : 1, false);
     return await countBatch(env, ctx, principal, messages);
   }
 

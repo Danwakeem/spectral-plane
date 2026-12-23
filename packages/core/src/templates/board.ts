@@ -363,7 +363,7 @@ function slotsAt(at: string): { key: string; value: unknown }[] {
 
 export const BOARD_TEMPLATE: Template = {
   id: "board",
-  version: 1,
+  version: 2,
   title: "Board",
   description: "Five lanes for work in progress: backlog, figuring out, waiting on you, working on and done. Its cards are the page's saved data, so your agent can keep them up to date.",
   category: "Planning",

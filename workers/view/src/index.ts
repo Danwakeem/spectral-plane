@@ -282,7 +282,7 @@ async function guarded(request: Request, env: Env, route: () => Promise<Response
     limited = response.status === 404 ? await noteGuess(address, limiters, Date.now()) : null;
     if (!limited) return response;
   }
-  // A page's script may read this answer as it may every other one of its data address (STATE_ANSWER_HEADERS), so that it sees a 429 and not a network error.
+  // A page's script may read this answer as it may the other answers for a page's state (STATE_ANSWER_HEADERS; the data address's 405 has none), so that it sees a 429 and not a network error.
   const readable = /^\/s\//.test(new URL(request.url).pathname) ? Object.fromEntries(STATE_ANSWER_HEADERS) : {};
   return text("Too many requests\n", 429, { "Retry-After": String(limited.retryAfter), ...readable });
 }

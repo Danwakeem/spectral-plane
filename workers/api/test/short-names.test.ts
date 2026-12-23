@@ -232,6 +232,26 @@ describe("who may name", () => {
     expect((await setName(contributor, made.id, "other")).status).toBe(404);
   });
 
+  it("sends a space's Viewer who may edit a page by a grant no name or domain on any read, and an Admin both (T-0248)", async () => {
+    const [admin, viewer] = [await person(), await person()];
+    const space = await spaceOf(admin);
+    await member(space, viewer, "viewer");
+    await domain(space);
+    const made = await page(admin, "one", space);
+    await named(admin, made.id, "team-plan");
+    await sql("INSERT INTO page_grants (artifact_id, grantee_kind, grantee_id, role, granted_by, created_at) VALUES (?, 'account', ?, 'edit', ?, ?)", made.id, viewer.accountId, admin.accountId, AT);
+    const one = (await app(`/_api/pages/${made.id}`, viewer)).body;
+    expect(one.role).toBe("edit");
+    for (const read of [one, (await app(`/_api/pages/${made.id}?space=${space}`, viewer)).body, (await app(`/_api/pages?space=${space}`, viewer)).body.pages[0]]) {
+      expect(read.id).toBe(made.id);
+      expect(Object.keys(read)).not.toContain("domain");
+      expect(Object.keys(read)).not.toContain("shortName");
+    }
+    expect((await setName(viewer, made.id, "other")).status).toBe(404);
+    expect((await app(`/_api/pages/${made.id}`, admin)).body).toMatchObject({ domain: HOST, shortName: "team-plan" });
+    expect((await app(`/_api/pages?space=${space}`, admin)).body.pages[0]).toMatchObject({ domain: HOST, shortName: "team-plan" });
+  });
+
   it("needs a domain that is not being removed where the page is kept", async () => {
     const p = await person();
     const made = await page(p);

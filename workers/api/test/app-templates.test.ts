@@ -127,7 +127,7 @@ describe("2: the copy is the session's account's alone", () => {
     const made = await copy(a, { owner: b.accountId, accountId: b.accountId, createdBy: "founder", artifactId: "00000000-0000-4000-8000-000000000000" });
     expect(made.status, JSON.stringify(made.body)).toBe(200);
     const id: string = made.body.artifactId;
-    expect(made.body).toMatchObject({ templateId: "board", templateVersion: 1, visibility: "public", visitorsCanChange: false });
+    expect(made.body).toMatchObject({ templateId: "board", templateVersion: 2, visibility: "public", visitorsCanChange: false });
     expect(id).not.toBe("00000000-0000-4000-8000-000000000000");
     // The answer carries the page's public link on the viewer's origin, the address its card on Pages opens; a request cannot choose it.
     expect(made.body.viewUrl).toBe(new URL(`/a/${await linkOf(id)}`, env.VIEW_BASE).href);

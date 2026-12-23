@@ -184,7 +184,28 @@ describe("an agent that waits (T-0245)", () => {
     const refused = await send(e, `${ORIGIN}/mcp`, { method: "POST", headers: headers(KEY, { "Content-Type": "application/json" }), body: JSON.stringify(batch[0]) });
     expect(refused.status).toBe(429);
     expect(await countOf("limited", "label:agent:test")).toBe(1);
-    expect(await countOf("requests", "label:agent:test")).toBe(1);
+    // Refused unread (T-0248), so it is not known to be a check and counts as a request.
+    expect(await countOf("requests", "label:agent:test")).toBe(2);
+  });
+
+  it("a refused request is answered without its body being read, and an unrefused check is read and left out", async () => {
+    const check = new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tasks/get", params: { taskId: "a" } }));
+    let read = false;
+    const post = async (e: Limited) => {
+      read = false;
+      // No high water mark: nothing is pulled until someone reads.
+      const body = new ReadableStream({ pull: (c) => { read = true; c.enqueue(check); c.close(); } }, { highWaterMark: 0 });
+      const response = await send(e, `${ORIGIN}/mcp`, { method: "POST", headers: headers(KEY, { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }), body, duplex: "half" } as RequestInit);
+      await response.body?.cancel();
+      return response.status;
+    };
+    expect(await post(limitedEnv())).not.toBe(429);
+    expect(read).toBe(true);
+    expect(await countOf("requests", "label:agent:test")).toBe(0);
+    const e = limitedEnv();
+    e.LIMIT_KEY_BURST.counts.set("label:agent:test", RATE_LIMITS.LIMIT_KEY_BURST.limit);
+    expect(await post(e)).toBe(429);
+    expect(read).toBe(false);
   });
 });
 
