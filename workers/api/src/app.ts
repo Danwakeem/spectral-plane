@@ -790,10 +790,18 @@ async function renewed(request: Request, env: Env, pathname: string, response: R
   return again;
 }
 
+/**
+ * Every answer of the app (T-0252), set in the one place they all pass: a page opened from another site is put in a browsing context group of its own,
+ * so that site gets a closed window and cannot count the frames in it, which told it whether its visitor may open a page. It also means no window that
+ * passes through the app keeps its `opener`, the Allow page included (workers/api/README.md, "The opener of an app window").
+ */
 export async function handleApp(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
-  if (wantsHop(request, url)) return hopPage(url, false);
-  return await renewed(request, env, url.pathname, await withLook(request, await answer(request, env, ctx)));
+  const response = wantsHop(request, url)
+    ? hopPage(url, false)
+    : await renewed(request, env, url.pathname, await withLook(request, await answer(request, env, ctx)));
+  response.headers.set("Cross-Origin-Opener-Policy", "same-origin");
+  return response;
 }
 
 async function answer(request: Request, env: Env, ctx: ExecutionContext | undefined): Promise<Response> {

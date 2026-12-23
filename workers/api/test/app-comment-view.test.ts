@@ -103,6 +103,7 @@ describe("the frame address", () => {
         ["cache-control", "no-store, no-transform"],
         ["content-security-policy", framePolicy(VIEW)],
         ["content-type", "text/html; charset=utf-8"],
+        ["cross-origin-opener-policy", "same-origin"],
         ["permissions-policy", "camera=(), microphone=(), geolocation=(), usb=(), payment=(), clipboard-read=()"],
         ["referrer-policy", "no-referrer"],
         ["x-content-type-options", "nosniff"],

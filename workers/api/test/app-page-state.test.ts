@@ -209,7 +209,7 @@ describe("the frame document", () => {
     const r = await app(`/_frame/pages/${artifactId}?v=1`, { token: a.token, headers: { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin" } });
     expect(r.status).toBe(200);
     expect([...r.headers].sort()).toEqual(
-      [...frameHeaders(VIEW).map(([n, v]) => [n.toLowerCase(), v]), ["cache-control", "no-store, no-transform"]].filter((h, i, all) => all.findIndex((x) => x[0] === h[0]) === i).sort() as [string, string][],
+      [...frameHeaders(VIEW).map(([n, v]) => [n.toLowerCase(), v]), ["cache-control", "no-store, no-transform"], ["cross-origin-opener-policy", "same-origin"]].filter((h, i, all) => all.findIndex((x) => x[0] === h[0]) === i).sort() as [string, string][],
     );
     expect(r.headers.get("content-security-policy")).toBe(framePolicy(VIEW));
     expect(framePolicy(VIEW)).toContain("connect-src 'none'");
