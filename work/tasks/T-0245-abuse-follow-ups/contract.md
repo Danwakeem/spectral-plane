@@ -1,7 +1,7 @@
 ---
 id: T-0245
 title: "Follow-ups from the review of the abuse alert (T-0239)"
-status: ready
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
