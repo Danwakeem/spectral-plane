@@ -42,6 +42,13 @@ Out of scope: the in-app assistant, editing a copied page's content in the app, 
 - No `useEffect` and no timers (FDN-027): the filter is derived during render from the search text and the chosen category. The search box has a label a screen reader reads; the filters are buttons that say which one is chosen (`aria-pressed`).
 - Acceptance: (7) Browse shows the four category headings with the right templates under each; (8) choosing a category shows only its templates; (9) typing "trip" leaves the trip plan, and typing something that matches nothing shows the empty line; (10) the one browser test covers typing a search and copying the result; the workers test covers `category` in the list.
 
+## Added by the founder (2026-12-23): a small preview on each card
+
+- Each of the nine cards shows a small drawn preview of its page in the card's picture area, in the style of the board's existing one: simple shapes in the app's own colours that show the page's layout at a glance (for example: rsvp, a title, a details box and three choice circles with a button; trip, a day-by-day timeline with dots; calendar, a month grid with a few marked days; quiz, a question with three option rows; explainer, a heading, text lines and a small bar chart; plan, stages with a "you are here" marker and a progress bar; summary, three number tiles and text lines; comparison, a three-column table with one marked column; list, ticked and unticked rows with a progress bar).
+- The previews are components in the React app keyed by template id (as the board's is), decorative (`aria-hidden`), with no text from any template in them, working in every app theme (light, dark, arcade) through the app's colour tokens, and readable at the card's size on a phone and on a desktop. A template with no preview of its own falls back to the icon.
+- No iframe, no screenshot, no image file, no request: nothing loads. No `useEffect`, no timers.
+- Acceptance (11): every one of the ten cards shows a preview that is recognisably its own page's layout, on phone and desktop, in light and dark.
+
 ## Budget / stopping condition
 
 Stop and report, without building, if adding the entries needs a new capability, a migration, a change to the copy flow's authorization, or more than about 15 s of extra browser-test time.
