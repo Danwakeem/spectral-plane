@@ -1,7 +1,7 @@
 ---
 id: T-0251
 title: "In-app agent B2: the empty Durable Object class, alone"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
