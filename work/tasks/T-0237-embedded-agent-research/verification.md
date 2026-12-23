@@ -2,11 +2,15 @@
 task: T-0237
 reviewer: independent-review
 model: claude-opus-5-6
-reviewed_head: 12f52c318d06a30fdf923d01ffea2520f63528a4
-verdict: fail
+reviewed_head: 4123a10c319f30d73705ca094ceccd5b4aade2e5
+verdict: pass
 ---
 
 # T-0237 verification
+
+**Round 2 (at the end) is the current verdict: pass.** What follows first is round 1, on 12f52c3, as written then.
+
+## Round 1 (verdict then: fail)
 
 The research is good. The numbers hold, the $0 claim holds on Workers Free, and the four code findings are right. The verdict is `fail` for one reason: the case against TanStack AI, which the founder named and is asked to decide on (choice 4), rests partly on a false statement marked as verified. The fix is a small edit. I expect the recommendation to survive it.
 
@@ -94,3 +98,30 @@ I read the raw Cloudflare and OpenRouter pages, OpenRouter's public lists, the T
 - That `connect-src 'self'` admits our WebSocket in every browser; that the deploy token may create the namespace; bundle size.
 - I did not re-read OpenRouter's pages on key limits, OAuth, provider selection and prompt storage (S10, S11, S13, S15, S24), JSON mode (S21), Workflows (S31), Think (S32), AI Elements' `code-block`, or assistant-ui (S40).
 - That the Cloudflare account is on Workers Free today. `infra/MANUAL.md` records the founder's check of 2026-12-15.
+
+## Round 2
+
+Reviewed: `git diff 25a387e..4123a10`. I read the TanStack Advanced and WebSockets pages, the published TanStack packages, and the Cloudflare pages again. **Verdict: pass.** Nothing blocking is left.
+
+**C1, fixed and fair.**
+- The false statement is gone. The note now says what TanStack documents: the D1 recipe, the Durable Streams backend on Workers and Durable Objects, and replay on a second device.
+- The reasons kept for the Agents SDK are true: a separate Worker for the stream log, an adapter that is ours, and a dropped WebSocket that stops the reply (use SSE or NDJSON to keep it going).
+- The point about `waitUntil` and 30 seconds is marked not verified and as the author's reading.
+- TanStack's advantages are listed. I confirmed that the published code of the four packages imports no Node module.
+- TanStack is named as the fallback. Choice 4 says "either works" and stays an open choice.
+
+**C2, fixed.** `nodejs_compat` has its own build (B3a) with checks to rerun. The browser `log-guard.test.mjs` does bundle with the real config, as the note says.
+
+**C3, fixed.** The three ways to be charged are named. B3 carries the `deploy-guard` rule and the `infra/MANUAL.md` section. The `AGENTS.md` change is only a proposal.
+
+**C4, fixed.** The CPU risk is now held against the recommended design too. B4 measures one streamed turn before the screen is built, and stops for the founder if it does not fit.
+
+**Suggestions 1 to 8:** all taken. The new page ranges recompute. `needsApproval` can be a server function. Auto top-up of gateway credits exists. Nothing is presented as decided. `scripts/work-check lint`: 231 tasks ok.
+
+**Suggestions left, none needs another round:**
+1. The leaking fixture was written for `console`. B3a should add the outputs that `nodejs_compat` may open, such as `process.stdout`, or the rerun may pass without testing them. It should also run the `view` project, which holds the other `log-guard.test.mjs`.
+2. The Agents SDK retries a provider `429` only if our code lets that error through. By default the error is replaced by a general text and the turn ends. The note's rule is still right as a safeguard.
+3. The dollar columns are the low case. With 3,000 more output tokens, a small page on Gemma costs about $0.0018, not $0.00085. Say so beside the table.
+4. B4's measurement needs one real model call on the deployed Worker, and no test may make one. Say who makes it.
+
+**Still not verified:** the list in round 1, except that I have now read the pages behind S42 to S45.
