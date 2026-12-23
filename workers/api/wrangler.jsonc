@@ -13,6 +13,7 @@
   "vars": {
     "VIEW_BASE": "https://speck.page",
     "APP_ORIGIN": "https://app.speck.page",
+    "API_ORIGIN": "https://spectral-api.spectral-plane.workers.dev",
     "GITHUB_CLIENT_ID": "Ov23livGiGF5NZepztQF",
     "GOOGLE_CLIENT_ID": "700115855936-cedsugj9vj1he1f2b8aojoigchbvcct7.apps.googleusercontent.com",
     "HOUSE_GITHUB_ID": "1753824"

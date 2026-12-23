@@ -21,6 +21,12 @@ describe("the deployed artifact origin", () => {
     expect(vars.ARTIFACT_ORIGIN).not.toMatch(/workers\.dev/);
   });
 
+  it("names the API's own workers.dev host exactly, and allows no local host (T-0235)", async () => {
+    const { vars } = await config("api");
+    expect(vars.API_ORIGIN).toBe("https://spectral-api.spectral-plane.workers.dev");
+    expect(vars).not.toHaveProperty("DEV_HOSTS");
+  });
+
   it("keeps the viewer reachable on workers.dev, and routes unset (the Custom Domain is manual)", async () => {
     const view = await config("view");
     expect(view.workers_dev).toBe(true);

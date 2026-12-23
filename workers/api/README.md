@@ -15,7 +15,12 @@ npm test        # Worker tests in local workerd, and scripts/smoke against the W
 `npm run dev` serves the Worker locally. For it to accept a key and have tables:
 
 - put `PUBLISH_KEY_HASHES={"agent:me":"<sha256 hex>"}` in `workers/api/.dev.vars` (ignored by git);
+- add `DEV_HOSTS=localhost,127.0.0.1` there too, or every request answers `404` ([Hosts](#hosts));
 - apply `migrations/` to the local database with Wrangler's `d1 migrations apply spectral-prod --local` (agents' harness denies direct Wrangler commands; the tests don't need this).
+
+## Hosts
+
+The Worker answers only on its own hosts: the app's (`APP_ORIGIN`) and its `workers.dev` host (`API_ORIGIN`), judged from the request's address and never from a header; a local run or a test names further ones in `DEV_HOSTS`, which no deploy sets. A request on any other host gets an empty `404` before anything is routed, read or authenticated, so another name pointed at this Worker reaches nothing (T-0235).
 
 ## Publish API
 
@@ -93,7 +98,7 @@ R-0010 S2, T-0062. Migration `0007_limits_suspension.sql` adds `accounts.suspend
 
 ### The app: sign in with GitHub
 
-R-0010 §6.2 and §6.3, T-0063 (changed by the founder's decision of 2026-12-13: **anyone may sign in; there are no invitations**). `https://app.speck.page` is `spectral-api` on a second host (a Custom Domain attached by hand, `infra/MANUAL.md`). `workers/api/src/app.ts` is a third adapter beside `http.ts` and `mcp.ts`: it parses, calls a capability in `packages/core/src/capabilities.ts` (`signIn`, `readSession`, `signOut`) and renders. It answers only when the request's host is `APP_ORIGIN`'s; everywhere else its paths are unknown routes (`404 not_found "no such route"`, JSON), and `/v1`, `/mcp` and `/healthz` answer as before on every host.
+R-0010 §6.2 and §6.3, T-0063 (changed by the founder's decision of 2026-12-13: **anyone may sign in; there are no invitations**). `https://app.speck.page` is `spectral-api` on a second host (a Custom Domain attached by hand, `infra/MANUAL.md`). `workers/api/src/app.ts` is a third adapter beside `http.ts` and `mcp.ts`: it parses, calls a capability in `packages/core/src/capabilities.ts` (`signIn`, `readSession`, `signOut`) and renders. It answers only when the request's host is `APP_ORIGIN`'s; on the `workers.dev` host its paths are unknown routes (`404 not_found "no such route"`, JSON), and `/v1`, `/mcp` and `/healthz` answer on both of the Worker's [hosts](#hosts).
 
 | Request | Answer |
 | --- | --- |
@@ -757,6 +762,8 @@ Its tests (`scripts/agent-artifact.test.sh`) stub `curl`: no network, no call to
 | `PUBLISH_KEY_HASHES` | Worker secret | The old way to hold keys: a JSON object of key label to lowercase SHA-256 hex of the key, e.g. `{"agent:claude":"…","e2e":"…"}`. The label is recorded as `createdBy`. Missing or malformed disables only this list (keys in `KEY_…` secrets still work). Hash a key with `printf %s "$KEY" \| shasum -a 256`. Use long random keys. |
 | `KEY_E2E`, `KEY_FOUNDER`, `KEY_AGENT_<NAME>` | Worker secrets | One publish key each ([Publish keys](#publish-keys)). |
 | `APP_ORIGIN` | var | The app's origin, `https://app.speck.page` ([The app](#the-app-sign-in-with-github)). The sign-in pages answer only on its host. Unset: there is no app. |
+| `API_ORIGIN` | var | The Worker's `workers.dev` origin, `https://spectral-api.spectral-plane.workers.dev` ([Hosts](#hosts)). |
+| `DEV_HOSTS` | var, local and tests only | Further host names to answer on, comma-separated, at any port ([Hosts](#hosts)). Never set in `wrangler.jsonc`. |
 | `GITHUB_CLIENT_ID` | var | The GitHub OAuth App's client id (public by design), `Ov23livGiGF5NZepztQF`. |
 | `GITHUB_CLIENT_SECRET` | Worker secret | The OAuth App's client secret. Missing: sign-in is "not set up" and nothing else changes. Set and replaced by hand (`infra/MANUAL.md`, "Sign in with GitHub"). |
 | `HOUSE_GITHUB_ID` | var | GitHub's number for the founder, `"1753824"`: the account that is the house account. Public. |

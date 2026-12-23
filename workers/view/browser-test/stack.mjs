@@ -176,6 +176,8 @@ async function startStackOnce({ entries = {}, artifactOrigin, github, google, pi
         ...(github ? { founder: createHash("sha256").update(FOUNDER_KEY).digest("hex") } : {}),
       })}`,
       "--var", `VIEW_BASE:${view}`,
+      // Both local names the API is reached by: it answers on no other host than its own unless told to (T-0235).
+      "--var", "DEV_HOSTS:127.0.0.1,localhost",
       ...(github
         ? [
             "--var", `APP_ORIGIN:${app}`,
