@@ -93,6 +93,8 @@ export async function startWorkers({
   persist,
   migrate = true,
   viewPort = 0,
+  /** The further hosts the viewer takes for its own (its DEV_HOSTS). */
+  viewDevHosts = "127.0.0.1,localhost",
   artifactOrigin: origin_,
   /** The origin the API builds links on (its VIEW_BASE), if not `production`'s or the local default: the viewer's own, for a browser. */
   viewBase: viewBase_,
@@ -156,7 +158,8 @@ export async function startWorkers({
           name: "spectral-view",
           script: await bundle("view", entries.view),
           unsafeDirectSockets: [{ port: viewPort }],
-          bindings: { ARTIFACT_ORIGIN: artifactOrigin, APP_ORIGIN: viewVars.APP_ORIGIN },
+          // Reached on a loopback port, which it treats as its own host only when told to (T-0236). VIEW_ORIGIN stands in for its workers.dev host.
+          bindings: { ARTIFACT_ORIGIN: artifactOrigin, APP_ORIGIN: viewVars.APP_ORIGIN, VIEW_ORIGIN, DEV_HOSTS: viewDevHosts },
           assets: {
             directory: `${ROOT}workers/view/${assets.directory}`,
             binding: assets.binding,

@@ -2,7 +2,19 @@
 
 The artifact origin (R-0003 §1). Published HTML is untrusted, so it is served by its own Worker on its own origin, with no storage bindings. It reads through RPC methods on `spectral-api`'s `ViewResolver` entrypoint: `env.API.resolvePage(linkId)` (a page, with what its link preview needs; `resolve(linkId)`, the bytes alone, is kept for the viewer before it), `env.API.resolvePreview(linkId)` (its screenshot), `env.API.resolveImage(imageId)`, a [preview image](#images-i), and `readState(linkId)` and `writeState(linkId, body)`, a page's [state](#state-s). They call the core's `viewArtifact`, `viewImage`, `viewState` and `writeState` capabilities (AP-009).
 
+## Hosts
+
+(T-0236, [R-0027 §7](../../docs/research/R-0027-custom-domains.md).) The viewer judges every request by the host of its address, never by a header, **before anything else**, the SDK files included (`src/host.ts`, `isOwnHost`):
+
+- **Its own hosts**, the artifact origin's (`ARTIFACT_ORIGIN`) and its `workers.dev` host (`VIEW_ORIGIN`), with one trailing dot taken as the same name and the port compared: [the routes below](#routes). A local run or a test names further ones in `DEV_HOSTS`, which no deploy sets.
+- **Any other host** with no port is looked up (`ViewResolver.findSite`). Not a **live** domain, or one whose owner (or space creator) is suspended: `404 Not found` for every path and method, with the security headers naming only the artifact origin.
+- **A live [connected domain](#a-connected-domain)**: its own, smaller set of routes.
+
+Nothing sends another host to the viewer yet (no route), and nothing can write a live domain yet, so in production only the first case happens.
+
 ## Routes
+
+The viewer's own hosts.
 
 | Request | Answer |
 | --- | --- |
@@ -26,16 +38,37 @@ The artifact origin (R-0003 §1). Published HTML is untrusted, so it is served b
 
 Holding the link id is the whole authorization.
 
+## A connected domain
+
+A space's own domain shows **public pages of its owner only** (the account or space in `domains.owner`), under the same rule as `/a/` (a live link, public, not taken down or archived, owner and space creator not suspended). Another owner's page, a page that is not public and an unknown one get the same `404`, byte for byte.
+
+| Request | Answer |
+| --- | --- |
+| `GET`/`HEAD /` | `200`, the home list (`src/site-home.ts`): the owner's **named** public pages, title (escaped) and date of the version shown, newest first, at most 100, under the domain's name. Server-built, no script |
+| `GET`/`HEAD /<name>` | `200`, the page with that short name, as stored |
+| `GET`/`HEAD /a/<linkId>` | `200`, the page, as stored |
+| `GET`/`HEAD /a/<linkId>/preview.jpg` | the screenshot, as on the viewer's own host |
+| `GET`/`HEAD`/`POST /s/<linkId>` or `/s/<name>` | the page's [state](#state-s): a page's script asks for `/s/` and the last part of its own path |
+| `GET`/`HEAD /i/<imageId>` | a picture of a public, live page of the owner. A restricted page's pictures are **not** served here |
+| `GET`/`HEAD /robots.txt` | link-preview bots may fetch everything, everyone else nothing; pages keep `noindex` |
+| `GET`/`HEAD /favicon.svg`, `/favicon.ico`, a vendored SDK file | as on the viewer's own host |
+| anything else, `/v1`, `/mcp`, `/_api/` and sign-in paths included | `404` (they are not names of pages unless a page is so named); other methods `405` |
+
+- **No link preview tags** are added: they would put the long `speck.page` link into the page.
+- **Headers:** the same set on every answer, `sandbox` included. The CSP names **both** origins, the artifact origin's and the domain's, the latter built from the **stored** host name (`withSiteSecurityHeaders`, `withSitePageSecurityHeaders`). The live-page policy covers `/<name>` as well as `/a/<linkId>`.
+- **Short names:** 1 to 63 of `a-z`, `0-9` and `-`, no `-` at either end, not `a`, `i`, `s`, `sdk`, `cdn-cgi`, `favicon`, `robots` or `sitemap`, and not shaped like a link id (`packages/core/src/site-names.ts`).
+- Cookies the visitor's browser holds for the domain's parent are never read or logged.
+
 ## Security headers
 
-**Every** response the Worker generates (that is, all but the SDK files it passes through) carries the R-0003 §1.5 set: the CSP (`sandbox allow-scripts; default-src 'none'; …`), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Robots-Tag: noindex, nofollow`, `Cache-Control: no-store, no-transform`, `Cross-Origin-Opener-Policy: same-origin` and the `Permissions-Policy`. None of these carries `Access-Control-*` except the `/s/` answers, which carry `Access-Control-Allow-Origin: *` and nothing more; no response at all carries `Set-Cookie`. Non-200 bodies are fixed text. **One answer differs:** a live page (`200` at `/a/<linkId>`) has two more sources in its CSP's `img-src`, `<ARTIFACT_ORIGIN>/favicon.ico` and `<ARTIFACT_ORIGIN>/favicon.svg`, so that the browser may load the tab's icon ([the favicon](#the-favicon), T-0117); every other answer has the CSP above exactly.
+**Every** response the Worker generates (that is, all but the SDK files it passes through) carries the R-0003 §1.5 set: the CSP (`sandbox allow-scripts; default-src 'none'; …`), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Robots-Tag: noindex, nofollow`, `Cache-Control: no-store, no-transform`, `Cross-Origin-Opener-Policy: same-origin` and the `Permissions-Policy`. None of these carries `Access-Control-*` except the `/s/` answers, which carry `Access-Control-Allow-Origin: *` and nothing more; no response at all carries `Set-Cookie`. Non-200 bodies are fixed text. A [connected domain](#a-connected-domain)'s answers name its origin beside the artifact origin. **One answer differs:** a live page (`200` at `/a/<linkId>`, and on a domain at `/<name>`) has two more sources in its CSP's `img-src`, `<ARTIFACT_ORIGIN>/favicon.ico` and `<ARTIFACT_ORIGIN>/favicon.svg`, so that the browser may load the tab's icon ([the favicon](#the-favicon), T-0117); every other answer has the CSP above exactly.
 
 `no-transform` tells Cloudflare's proxy not to rewrite the page: without it, the proxy added a Web Analytics script to artifacts requested by browsers (R-0003 §1.5). Do not remove it. It also turns off edge compression for these responses.
 
 Rules for changing this code:
 
 - `withSecurityHeaders` and `withPageSecurityHeaders` (the page's, from `PAGE_CSP`) live in `src/security-headers.ts` and may import only `src/header-constants.ts`, which imports nothing. Both are ASCII with no backslashes or template literals. `scripts/deploy-guard` enforces this. It also pins the page policy (T-0128): every directive of `CSP`, `PAGE_CSP` as `CSP` plus exactly the two favicon addresses in `img-src`, the two functions, and `index.ts` sending every answer but an SDK file through one of them. To change the policy on purpose, change the source and the canonical lines in `check_page_policy` in `scripts/deploy-guard` in the same reviewed change.
-- One of the two is applied once, around the whole handler including its `catch`, in `src/index.ts`: the page's for a `200` at `/a/<linkId>`, the other for everything else.
+- One of the two (on a live domain, one of their `Site` twins) is applied once, around the whole handler including its `catch`, in `src/index.ts`: the page's for a live page, the other for everything else. `check_page_policy` also pins the host rule's `404` and where a domain's origin comes from.
 - **Headers and link checks are what they are for every request** (R-0003 §3.5). There are no feature flags in the product (T-0109).
 - **Never set a cookie** on any `workers.dev` or `speck.page` host (R-0003 decision 7), and never inject anything into an artifact except the one fixed link-preview string described [below](#the-link-preview-a-linkidpreviewjpg) (FDN-061).
 - **Log nothing taken from a request or an error.** The path holds the capability, and an error may repeat it. See [Logging](#logging). Workers observability is off in `wrangler.jsonc`.
@@ -251,6 +284,8 @@ See R-0003 §1.5 for N2 and N3. The list is not exhaustive.
 | `API` | service binding | `spectral-api`, entrypoint `ViewResolver`. `spectral-api` must be deployed first. |
 | `APP_ORIGIN` | var | The management app's origin, where `GET /` redirects: `https://app.speck.page`. Configured, never taken from the request. It must equal `spectral-api`'s `APP_ORIGIN`; `scripts/deploy-guard` fails if either differs from that literal. |
 | `ASSETS` | assets binding | `assets/`, with `html_handling: "none"` and `run_worker_first: true`. Read only by `sdkFile`. |
+| `VIEW_ORIGIN` | var | This Worker's `workers.dev` origin, `https://spectral-view.spectral-plane.workers.dev` ([Hosts](#hosts)). |
+| `DEV_HOSTS` | var, local and tests only | Further host names treated as the viewer's own, comma-separated, at any port ([Hosts](#hosts)). Never set in `wrangler.jsonc`. |
 | `ARTIFACT_ORIGIN` | var | This Worker's public origin, named in the CSP. Configured, never taken from the request: `https://speck.page`, the Custom Domain attached by hand (no `routes` in the config; [`infra/MANUAL.md`](../../infra/MANUAL.md)). It must equal `spectral-api`'s `VIEW_BASE`; `scripts/deploy-guard` and `test/origin.test.mjs` fail if they differ. |
 
 **At the old address.** `workers_dev` stays on, so `https://spectral-view.spectral-plane.workers.dev` still answers with the same code and headers. But the CSP names only `https://speck.page/_sdk/`, so an artifact that loads the SDK by a relative path does **not** render its components there: the browser blocks the stylesheet and script, because they come from the old host (`browser-test/old-address.test.mjs`). Pages that load nothing from `/_sdk/` render normally. A link id works on both hosts, so the same artifact renders in full at `https://speck.page/a/<linkId>`. New links name `speck.page`; links issued before the switch name the old host. An absolute `https://speck.page/_sdk/…` URL loads on either host (checked in T-0022's review, not by a maintained test); publishing refuses an SDK URL that names the old host.
@@ -268,7 +303,7 @@ npm test               # both Workers in local workerd over the real service bin
 npm run test:browser   # Chromium against both Workers under local dev servers (downloads Chromium once)
 ```
 
-To try it by hand, run `npm run dev` (API) and `npm run dev:view` (viewer) in two terminals; they find each other. Pass the viewer's local origin to both, for example `npm run dev -- --var VIEW_BASE:http://localhost:8788` and `npm run dev:view -- --port 8788 --var ARTIFACT_ORIGIN:http://localhost:8788`. See [`workers/api`](../api/README.md#local-loop) for the publish key and local tables.
+To try it by hand, run `npm run dev` (API) and `npm run dev:view` (viewer) in two terminals; they find each other. Pass the viewer's local origin to both, for example `npm run dev -- --var VIEW_BASE:http://localhost:8788` and `npm run dev:view -- --port 8788 --var ARTIFACT_ORIGIN:http://localhost:8788`. The viewer answers `404` on a host that is not its own ([Hosts](#hosts)), so add `--var DEV_HOSTS:localhost,127.0.0.1` to the viewer's command (or put it in `workers/view/.dev.vars`). See [`workers/api`](../api/README.md#local-loop) for the publish key and local tables.
 
 | Tests | What they cover |
 | --- | --- |
@@ -282,6 +317,8 @@ To try it by hand, run `npm run dev` (API) and `npm run dev:view` (viewer) in tw
 | `test/preview.test.mjs` | The link preview: the added string (byte equality), `preview.jpg`, take-down, put-back, suspension, and the favicon |
 | `test/images.test.mjs` | `/i/`: bytes, type and headers; take-down; a rollback to the Workers from before images (`test/fixtures/before-images/`) |
 | `browser-test/images.test.mjs` | a PNG holding HTML runs nothing at `/i/`; a page shows its own picture; a take-down makes it a 404, also in another page, and a put-back restores it; a page still cannot load a picture from another site or read `/i/` bytes through a canvas |
+| `test/sites.test.mjs` | [hosts](#hosts) and a [connected domain](#a-connected-domain): every other host `404`, the routes, headers, owner limits, the home list. The rules are in `workers/api/test/sites.test.ts` |
+| `browser-test/sites.test.mjs` | a named page on a domain in Chromium, from the home list: styles, a picture, state |
 | `test/security-headers.test.mjs` | the header function ignores extra arguments and reads no other global |
 | `test/origin.test.mjs` | `ARTIFACT_ORIGIN` equals `VIEW_BASE` in the configs; both Workers on those values: HTTP and MCP links on `https://speck.page`, a CSP naming `https://speck.page/_sdk/` and no `workers.dev` |
 | `browser-test/old-address.test.mjs` | an SDK artifact opened where the CSP names another origin (the old `workers.dev` address) loses its components; a plain page renders |

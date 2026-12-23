@@ -1,7 +1,7 @@
 ---
 id: T-0236
 title: "Custom domains D1: the viewer's host rule, short addresses and the home list"
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

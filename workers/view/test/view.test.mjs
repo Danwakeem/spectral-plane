@@ -128,7 +128,7 @@ describe("criterion 1: every response carries the exact header set", () => {
   // T-0143: exactly "/" sends a visitor to the app's configured origin; nothing of the request is in the target.
   it.each(["GET", "HEAD"])("%s on the bare root: 302 to the app, no query, no cookie, the header set", async (method) => {
     for (const path of ["/", "/?x=1", "/?next=https://evil.example"]) {
-      const response = await view(method, path, { Host: "evil.example", "X-Forwarded-Host": "evil.example" });
+      const response = await view(method, path, { "X-Forwarded-Host": "evil.example" });
       expect(response.status, path).toBe(302);
       exactly(response.headers, undefined, { location: "https://app.speck.page/" });
       expect(response.body).toBe("");
@@ -160,7 +160,6 @@ describe("criterion 1: every response carries the exact header set", () => {
 
   it("takes the CSP origin from configuration, whatever the request says", async () => {
     const response = await view("GET", `/a/${ids.valid}?origin=https://evil.example`, {
-      Host: "evil.example",
       "X-Forwarded-Host": "evil.example",
       Origin: "https://evil.example",
     });
@@ -234,7 +233,7 @@ describe("criterion 2: routing and bindings", () => {
         "node:console": "@spectral/core/inert-console",
         console: "@spectral/core/inert-console",
       },
-      vars: { ARTIFACT_ORIGIN: "https://speck.page", APP_ORIGIN: "https://app.speck.page" },
+      vars: { ARTIFACT_ORIGIN: "https://speck.page", APP_ORIGIN: "https://app.speck.page", VIEW_ORIGIN: "https://spectral-view.spectral-plane.workers.dev" },
       assets: { directory: "assets", binding: "ASSETS", html_handling: "none", run_worker_first: true },
       services: [{ binding: "API", service: "spectral-api", entrypoint: "ViewResolver" }],
     });
@@ -429,7 +428,8 @@ describe("contract criterion 4: injected errors through the real RPC binding", (
 // R-0005 §6 and Task D, criteria 1 and 5, through the real API and the real viewer.
 describe("a taken-down page", () => {
   it("answers as a link that never existed on both hosts, then shows the page again", async () => {
-    const instance = await startWorkers();
+    // speck.page is not this local viewer's artifact origin, so it is named as one of its own hosts (T-0236).
+    const instance = await startWorkers({ viewDevHosts: "127.0.0.1,speck.page" });
     try {
       const linkId = await instance.publish(PAGE);
       const artifactId = await instance.db.prepare("SELECT id FROM artifacts").first("id");

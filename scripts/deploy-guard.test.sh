@@ -29,7 +29,7 @@ BS=$(printf '%b' '\0134') # one backslash, for the escape fixtures
 GATE="        if: steps.fresh.outputs.fresh == 'true'"
 ROLLBACK_IF="        if: failure() && steps.deploy_start.outputs.started == 'true'"
 # Raise or lower this with the cases: it fails a run that silently skips some.
-EXPECTED_CHECKS=587
+EXPECTED_CHECKS=590
 MAX_WORKERS=8
 
 passed=0
@@ -756,9 +756,10 @@ rejects "PAGE_CSP widened" "$C: $PAGE_POLICY the page policy (img-src"
 fixture
 replace "$C" 'export const PAGE_CSP = CSP.replace' 'export const PAGE_CSP = CSP.replaceAll("{sdk}", "*").replace'
 rejects "PAGE_CSP rewritten" "$C: $PAGE_POLICY the page policy (img-src"
-for expansion in 'SDK_SOURCE, artifactOrigin + "/_sdk/"|SDK_SOURCE, "*"|the sdk expansion' \
-  'STATE_SOURCE, artifactOrigin + "/s/"|STATE_SOURCE, "*"|the state expansion' \
-  'IMAGE_SOURCE, artifactOrigin + "/i/"|IMAGE_SOURCE, artifactOrigin + "/"|the image expansion'; do
+for expansion in 'SDK_SOURCE, sources("/_sdk/")|SDK_SOURCE, "*"|the sdk expansion' \
+  'STATE_SOURCE, sources("/s/")|STATE_SOURCE, "*"|the state expansion' \
+  'IMAGE_SOURCE, sources("/i/")|IMAGE_SOURCE, sources("/")|the image expansion' \
+  '" " + siteOrigin + path|" " + siteOrigin + "/"|the origins a source names'; do
   fixture
   replace workers/view/src/security-headers.ts "${expansion%%|*}" "$(cut -d'|' -f2 <<<"$expansion")"
   rejects "$(cut -d'|' -f3 <<<"$expansion") widened" "$H: $PAGE_POLICY $(cut -d'|' -f3 <<<"$expansion")"
@@ -773,8 +774,14 @@ fixture
 replace "$PAGE_SRC" '(livePage ? withPageSecurityHeaders : withSecurityHeaders)(response' 'withSecurityHeaders(response'
 rejects "a page answer that skips withPageSecurityHeaders" "$PAGE_SRC: $PAGE_POLICY every page answer going through withPageSecurityHeaders"
 fixture
-replace "$PAGE_SRC" 'const secured = (livePage ? withPageSecurityHeaders : withSecurityHeaders)(response, env.ARTIFACT_ORIGIN);' 'const secured = response;'
-rejects "a page answer that skips both functions" "$PAGE_SRC: $PAGE_POLICY every page answer going through"
+replace "$PAGE_SRC" 'const secured = site' 'const secured = response; void site'
+rejects "a page answer that skips both functions" "$PAGE_SRC: $PAGE_POLICY the two header sets"
+fixture
+replace "$PAGE_SRC" 'origin: "https://" + found.hostname' 'origin: url.origin'
+rejects "a domain's origin taken from the request" "$PAGE_SRC: $PAGE_POLICY a domain's origin"
+fixture
+replace "$PAGE_SRC" 'if (!own && !site) response = notFound();' 'if (!own && !site) response = await route(request, env);'
+rejects "a host that is neither own nor a domain is served" "$PAGE_SRC: $PAGE_POLICY the host rule"
 fixture
 replace "$PAGE_SRC" '    return secured;' '    return response;'
 rejects "the handler returns an unsecured answer" "$PAGE_SRC: $PAGE_POLICY the viewer's handler may return only"
