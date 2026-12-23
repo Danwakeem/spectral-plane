@@ -1,7 +1,7 @@
 ---
 id: T-0243
 title: "The comparison template shows its options side by side on a phone"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
