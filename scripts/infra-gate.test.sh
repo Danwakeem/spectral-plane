@@ -1354,12 +1354,12 @@ jq -n --slurpfile inv "$TMP/inv.json" --arg zone "$SPECK" '
      dns: {($zone): [{name: "speck.page", type: "AAAA"}]}, kv_namespaces: []}' >"$TMP/listing.json"
 out=$("$BASH" "$SOURCE" plan "$TMP/inv.json" "$TMP/state.json" "$TMP/plan.json" "$TMP/listing.json" 2>&1)
 code=$?
-if [ "$code" -eq 0 ] && [ "$(grep -c '| \["create"\] |.*| ok |$' <<<"$out")" = 4 ] &&
-  [ "$(grep -c '^| cloudflare_dns_record\..*| \["create"\] |.*| ok |$' <<<"$out")" = 3 ] &&
+if [ "$code" -eq 0 ] && [ "$(grep -c '| \["create"\] |.*| ok |$' <<<"$out")" = 6 ] &&
+  [ "$(grep -c '^| cloudflare_dns_record\..*| \["create"\] |.*| ok |$' <<<"$out")" = 5 ] &&
   [ "$(grep -c '^| cloudflare_workers_kv_namespace\.oauth | \["create"\] |.*| ok |$' <<<"$out")" = 1 ]; then
   good
 else
-  not_ok "the committed gate passes the three creates that infra/dns.tf declares, and the one that infra/kv.tf declares (exit $code)"
+  not_ok "the committed gate passes the five creates that infra/dns.tf declares, and the one that infra/kv.tf declares (exit $code)"
 fi
 
 echo "infra-gate.test: $passed passed, $failed failed"

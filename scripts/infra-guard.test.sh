@@ -231,7 +231,7 @@ rejects "name differing from the inventory" "$TF: differs"
 fixture
 printf '\nimport {\n  to = cloudflare_worker.api\n  id = "%s/sst-state"\n}\n' "$ACCT" >>"$TF"
 rejects "a second import block" "import id differs"
-# --- the three DNS records (T-0023) ---
+# --- the DNS records (T-0023, T-0247) ---
 D=cloudflare_dns_record
 ZONE=1f1f3c43f6985ef5408b3439a07d11b3
 dns_regenerate() { "$BASH" "$GUARD" --dns "$INV" >"$DNS"; }
@@ -275,7 +275,7 @@ together() { # together LABEL INVENTORY_FILTER MESSAGE
   dns_regenerate
   rejects "$1" "$3"
 }
-THREE="the DNS entries must be exactly the three approved records"
+THREE="the DNS entries must be exactly the approved records"
 together "a record removed" "del(.\"$D.spf\")" "$THREE"
 together "all records removed" "with_entries(select(.key | startswith(\"$D.\") | not))" "$THREE"
 together "a fourth record" ".\"$D.apex\" = {pending: true, identity: {zone_id: \"$ZONE\", name: \"speck.page\", type: \"AAAA\"}}" "$THREE"

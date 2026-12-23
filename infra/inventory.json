@@ -24,6 +24,14 @@
     "state_id": "987bbd4fa38e53b7fc86bee476c800b0",
     "identity": { "zone_id": "1f1f3c43f6985ef5408b3439a07d11b3", "name": "speck.page", "type": "TXT" }
   },
+  "cloudflare_dns_record.origin": {
+    "pending": true,
+    "identity": { "zone_id": "1f1f3c43f6985ef5408b3439a07d11b3", "name": "origin.speck.page", "type": "AAAA" }
+  },
+  "cloudflare_dns_record.domains_wildcard": {
+    "pending": true,
+    "identity": { "zone_id": "1f1f3c43f6985ef5408b3439a07d11b3", "name": "*.domains.speck.page", "type": "CNAME" }
+  },
   "cloudflare_workers_kv_namespace.oauth": {
     "import_id": "90528c07259eef641944362705203ac4/0ddbd6a0328c41e991045bad17a77343",
     "state_id": "0ddbd6a0328c41e991045bad17a77343",

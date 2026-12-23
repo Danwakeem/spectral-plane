@@ -1,6 +1,6 @@
 # Manually managed resources
 
-Everything here was set up by hand (by the founder, or once by the executive through the API) and is not applied by any pipeline, with three exceptions declared in OpenTofu and applied by CI: the **existence** of the two Workers, the three [anti-spoofing DNS records](#dns-records-managed-by-opentofu) of `speck.page`, and the [OAuth KV namespace](#kv-namespace-for-oauth-managed-by-opentofu) ([OpenTofu](#opentofu-applied-by-ci); FDN-018, FDN-019, R-0004 §3).
+Everything here was set up by hand (by the founder, or once by the executive through the API) and is not applied by any pipeline, with three exceptions declared in OpenTofu and applied by CI: the **existence** of the two Workers, five [DNS records](#dns-records-managed-by-opentofu) of `speck.page`, and the [OAuth KV namespace](#kv-namespace-for-oauth-managed-by-opentofu) ([OpenTofu](#opentofu-applied-by-ci); FDN-018, FDN-019, R-0004 §3).
 
 **Never write a secret value in this file, a PR, an issue or a chat.** The repository is public.
 
@@ -17,6 +17,7 @@ Everything here was set up by hand (by the founder, or once by the executive thr
 | Environments `production` and `infra` | [GitHub](#github) |
 | Flag key, billing limits, flags | [PostHog](#posthog) |
 | Domain and DNS | [Domain](#domain) |
+| Customers' own domains: what is set up, the founder's test | [Custom domains](#custom-domains) |
 | KV namespace `spectral-oauth-prod` | [KV namespace for OAuth](#kv-namespace-for-oauth-managed-by-opentofu) |
 
 ## Cloudflare
@@ -549,20 +550,24 @@ Done by hand by the founder; none of it is in OpenTofu or a workflow. Until step
 
 ### DNS records (managed by OpenTofu)
 
-`speck.page` neither sends nor receives email. `infra/dns.tf` declares three records, all DNS-only with automatic TTL. They **exist**: CI created them on 2026-12-07 (infra run 47910688723), and their IDs are recorded in `inventory.json` (T-0025).
+`infra/dns.tf` declares five records, all with automatic TTL. Three say that `speck.page` neither sends nor receives email; they are DNS-only and **exist**: CI created them on 2026-12-07 (infra run 47910688723), and their IDs are recorded in `inventory.json` (T-0025). Two are for [custom domains](#custom-domains) (T-0247); they are **proxied**, are created by the `infra` run when T-0247 is merged, and stay `pending` in `inventory.json` until their IDs are recorded ([below](#recording-a-records-id)).
 
 | Address (`cloudflare_dns_record.…`) | Name | Type | Content |
 | --- | --- | --- | --- |
 | `null_mx` | `speck.page` | MX, priority 0 | `.` (null MX, RFC 7505) |
 | `spf` | `speck.page` | TXT | `"v=spf1 -all"` |
 | `dmarc` | `_dmarc.speck.page` | TXT | `"v=DMARC1; p=reject"` |
+| `origin` | `origin.speck.page` | AAAA, proxied | `100::` |
+| `domains_wildcard` | `*.domains.speck.page` | CNAME, proxied | `origin.speck.page` |
 
 - **Do not edit or delete them in the dashboard.** The next `infra` run puts an edited value back; a deleted record is **not** recreated (below). Runs happen only on merges that change `infra/`, `scripts/infra-*` or the workflow.
 - **Every `infra` run needs the Custom Domain's `AAAA` at `speck.page` in the zone's record list.** Without it the gate treats the list as incomplete and rejects (`[r0b] the DNS listing lacks the AAAA record …`). If the Custom Domain was detached, attach it again.
 - **Changing a value, or adding a record,** means changing `scripts/infra-guard` (`DNS_RECORDS`), `scripts/infra-gate` (`APPROVED_RECORDS`), `inventory.json` and `dns.tf` in one reviewed change. Anything that sends or receives mail for the domain needs this first.
 - **Check what the world sees:** `dig +short MX speck.page`, `dig +short TXT speck.page`, `dig +short TXT _dmarc.speck.page`.
 
-**Recording a record's ID.** Done for all three (T-0025); the recoveries below use the same steps. Right after a run that creates a record, the state holds IDs the inventory lacks, so **every later `infra` run is rejected** (`[state] … does not match an inventory state_id`) until a follow-up PR with this edit is merged. The executive reads each record's ID from Cloudflare (zone `speck.page`, DNS records; match name and type, never the `AAAA`), approves them as import targets (FDN-022) in the follow-up's task contract, and supplies them. For each record, with `<id>` its 32-digit ID and `<zone>` = `1f1f3c43f6985ef5408b3439a07d11b3`:
+#### Recording a record's ID
+
+Done for the three email records (T-0025); **still to do for `origin` and `domains_wildcard`** after the run that creates them. The recoveries below use the same steps. Right after a run that creates a record, the state holds IDs the inventory lacks, so **every later `infra` run is rejected** (`[state] … does not match an inventory state_id`) until a follow-up PR with this edit is merged. The executive reads each record's ID from Cloudflare (zone `speck.page`, DNS records; match name and type, never the `AAAA`), approves them as import targets (FDN-022) in the follow-up's task contract, and supplies them. For each record, with `<id>` its 32-digit ID and `<zone>` = `1f1f3c43f6985ef5408b3439a07d11b3`:
 
 1. `infra/inventory.json`: replace `"pending": true` with the two ID fields, leaving `identity` as it is:
    `"import_id": "<zone>/<id>", "state_id": "<id>",`
@@ -570,7 +575,7 @@ Done by hand by the founder; none of it is in OpenTofu or a workflow. Until step
 3. Regenerate the file, which adds the `import` blocks: `scripts/infra-guard --dns infra/inventory.json >infra/dns.tf`
 4. Check: `scripts/infra-guard`, `bash scripts/infra-gate.test.sh` and `bash scripts/infra-guard.test.sh`.
 
-The run after that merge must show all five resources `["no-op"]`. An `["update"]` there means Cloudflare returns a value in another form than `dns.tf` writes it: fix the written form, do not leave it updating on every run.
+The run after that merge must show every resource as `["no-op"]`. An `["update"]` there means Cloudflare returns a value in another form than `dns.tf` writes it: fix the written form, do not leave it updating on every run.
 
 **If the apply created only some records and then failed.** Nothing is deleted or recreated by hand.
 
@@ -582,8 +587,47 @@ The same steps cover a record that exists at Cloudflare but is missing from the 
 
 **If a managed record was deleted in the dashboard.** The run is rejected (`[rule6] create for an address that is not pending`), or fails at `plan` on its `import` block. Marking it `pending` again does **not** work: the stored state still holds the old record, so the gate rejects it. Instead:
 
-1. First confirm that the record is really gone: no record with that name and type is in the zone (the gate does not look for duplicates of records already recorded). Then the founder, or the executive with the founder's confirmation, creates the record again in the dashboard exactly as in the table above (TXT content with its quotes, DNS only, TTL Auto).
+1. First confirm that the record is really gone: no record with that name and type is in the zone (the gate does not look for duplicates of records already recorded). Then the founder, or the executive with the founder's confirmation, creates the record again in the dashboard exactly as in the table above (TXT content with its quotes; DNS only or proxied as the table says; TTL Auto).
 2. A PR replaces the old ID with the new one in `inventory.json` and `APPROVED_IMPORTS`, and regenerates `dns.tf` (steps 1 to 4 above). Every other record must be recorded too, none `pending`.
-3. Before merging it, delete the state object `spectral-plane/infra.tfstate` in the bucket, after checking that no `infra` run is in progress. The run then rebuilds the state: all five resources `["no-op"]` imports.
+3. Before merging it, delete the state object `spectral-plane/infra.tfstate` in the bucket, after checking that no `infra` run is in progress. The run then rebuilds the state: every resource a `["no-op"]` import.
 
 This follows the gate's rules as tested with synthetic plans; it has not been tried for real.
+
+## Custom domains
+
+A customer's own subdomain, for example `pages.yourdomain.com`, pointed at `speck.page` (R-0027). It is not built for customers yet. Dashboard names below are from Cloudflare's documentation and have not been checked in a live dashboard. If a choice named here is not offered, stop and tell the executive.
+
+### Already done by hand
+
+- **2026-12-23:** Cloudflare for SaaS is enabled on the zone `speck.page` (payment information entered, as Cloudflare requires).
+- The **fallback origin is left unset** until step 2 of the test below.
+- **No route was added.**
+
+### The founder's test ($0)
+
+It checks that Cloudflare accepts a customer's subdomain pointed at a name under `*.domains.speck.page`. It changes nothing that is served. Use a domain of your own; `yourdomain.com` below is made up. Never write your real domain in this repository.
+
+1. **Merge the pull request** of T-0247 (it adds the two records in `infra/`). Wait for the `infra` run on `main` to pass. In the dashboard, open `speck.page` > DNS > Records and check that both are there and proxied:
+   - `origin.speck.page`, AAAA, `100::`
+   - `*.domains.speck.page`, CNAME, `origin.speck.page`
+
+   If Cloudflare offers **Advanced Certificate Manager** (for `*.domains`), **decline**. It is paid, and nobody opens that name.
+2. Open `speck.page` > SSL/TLS > Custom Hostnames > Fallback Origin. Enter `origin.speck.page`. Wait until it shows **Active**.
+3. Go to wherever the DNS of your own domain is managed. Add a CNAME record: name `test`, target `test.domains.speck.page`. If there is a proxy choice, pick **DNS only**. This makes `test.yourdomain.com`.
+4. Back in `speck.page` > SSL/TLS > Custom Hostnames, press **Add Custom Hostname**. Hostname: `test.yourdomain.com`. Certificate validation: **HTTP**. Leave the other fields as they are. No custom origin.
+5. Refresh until **Hostname status** and **Certificate status** are both **Active**. Note how long it took. Opening `test.yourdomain.com` shows an error page. That is expected: there is no route yet.
+6. **Delete** the custom hostname `test.yourdomain.com`. Remove the `test` record at your own DNS. **Keep** the fallback origin and the two records under `speck.page`.
+
+**Then tell the executive:** did both statuses reach Active, how long it took, and any message Cloudflare showed. If a status never reaches Active, do step 6 anyway and report what it showed.
+
+### Not yet: no routes
+
+**Add no Workers route by hand**, and above all not `*/*` to `spectral-view`, until the go-live step (D4; R-0027 §5 B). Routes are no part of this test. `*/*` is only safe once D0 and D1 (the code that makes `spectral-api` and the viewer refuse hosts that are not theirs) are deployed: a viewer without that would serve every public page on any host that reaches it. The API token for custom hostnames also waits for D4.
+
+### Cost
+
+$0. The test uses **one custom hostname of the 100 included** and deletes it at the end. Pending and active hostnames count until deleted, and each one past 100 is charged (R-0027 §2). Buy no add-on. If the dashboard asks for any payment during the test, stop and tell the executive.
+
+### Rollback (from D4, not now)
+
+Once the `*/*` route exists, **remove `*/*` first** before rolling the viewer back to any version older than D1, and before rolling `spectral-api` back past D0. An old viewer serves every public page on every connected domain. Until D4 there is no `*/*` route and nothing to remove.
