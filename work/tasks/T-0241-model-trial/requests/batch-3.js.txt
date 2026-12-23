@@ -1,0 +1,20 @@
+async () => {
+const S = {
+quiz: `{title: text<=100, intro?: text<=300, questions: [{question: text<=200, choices: [text<=100] 2-5 items, answer: text<=100 (The right choice, copied exactly from choices), why?: text<=200 (One line shown after answering)}] 1-20 items, results?: [{atLeast: int 0-100 (Lowest percent right that gets this message), message: text<=150}] 0-4 items}`,
+explainer: `{title: text<=100, intro?: text<=400, keyPoints?: [text<=160] 0-6 items (The few things to remember), sections: [{heading: text<=100, text: text<=1200 (A blank line starts a new paragraph), steps?: [text<=200] 0-10 items}] 1-10 items, chart?: {title: text<=80, unit?: text<=12 (Written after each number, such as "%" or "kg"; no space needed), bars: [{label: text<=40, value: number 0-1000000000}] 2-10 items}, links?: [{label: text<=80, url: https-or-mailto-url (An https: or mailto: address)}] 0-8 items}`,
+};
+const R = {
+quiz: "Make a silly five question quiz about penguins for our office party.",
+explainer: "Explain how a heat pump works to someone who has never heard of one.",
+};
+const sys = shape => `You make a web page by filling a template with data. Today is Wednesday 2026-12-23.
+Reply with one JSON object and nothing else: no code fence, no commentary.
+Use the facts in the request. Never make up names, addresses, dates, prices or links the person did not give. Write the other content (descriptions, ideas, questions) yourself, enough to make the page useful.
+A date without a year means the next such date after today. Fill a link field only with an address that is written in the request.
+The object's shape ("?" marks an optional field: leave it out if you have nothing real for it):
+${shape}`;
+const body = (model, messages) => model.includes('gpt-oss') ? {input: messages, max_output_tokens: 5000, temperature: 0.4, reasoning: {effort:'low'}} : {messages, max_completion_tokens: 4000, temperature: 0.4, chat_template_kwargs: {enable_thinking:false}};
+const models=['@cf/google/gemma-4-26b-a4b-it','@cf/zai-org/glm-4.7-flash','@cf/openai/gpt-oss-20b'];
+const out = await Promise.all(models.map(async model => { const rows=[]; for (const req of Object.keys(R)) { const b=body(model,[{role:'system',content:sys(S[req])},{role:'user',content:R[req]}]); const t=Date.now(); try { const r=await cloudflare.request({method:'POST',path:`/accounts/${accountId}/ai/run/${model}`,body:b}); rows.push({trial:true,model,req,turn:1,ms:Date.now()-t,result:r.result??r}); } catch(e) { rows.push({trial:true,model,req,turn:1,ms:Date.now()-t,error:String(e.message).split(accountId).join('<account>')}); break; } } return rows; }));
+return out.flat();
+}
