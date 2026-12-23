@@ -681,7 +681,24 @@ The public viewer keeps no cookie and does not know who is looking, so a page on
 - **Signed out:** `303` to `/`, keeping exactly `open=<linkId>` through sign-in, then back to `/open/<linkId>`. Nothing is looked up first.
 - **No right to the page** (another person's private page, a public page they have no role on, archived or removed, unknown): the same `404` "There is nothing at this address." as any unknown route.
 - Only a link id's exact shape is an address; a query is ignored; the redirect target is built from the stored id, never from the request. Invocation logs are off, so the path is not logged.
-- **In a page:** the documented example and the RSVP page template show "Sign in to change this" only where view only and only when the page's path is `/a/<linkId>` (a connected domain's short address has no link id). It uses `target="_top"`: the viewer's policy is `sandbox allow-scripts`, so a new window (`_blank`) is blocked, while the page may navigate its own window. Pages already published, and copies, keep their old text until revised.
+- **In a page:** the documented example and the RSVP and list page templates show "If you can edit this page, open it in Spectral Plane" (before T-0252, "Sign in to change this", which sent guests to make an account for nothing) only where view only and only when the page's path is `/a/<linkId>` (a connected domain's short address has no link id). It uses `target="_top"`: the viewer's policy is `sandbox allow-scripts`, so a new window (`_blank`) is blocked, while the page may navigate its own window. Pages already published, and copies, keep their old text until revised.
+
+### The list template's ticks (T-0252)
+
+A copy of the `list` template with `kind` "checklist" (the default) has one slot per item, `{"done": true|false}`, named by the item's id on the page (`item-<its words>`, a number added for the same words again). Two people ticking different items never conflict, and a tick stays with its item if a revision moves it. Writes are the ordinary `/s/` ones: whoever may edit ticks in the app, a guest on the link only where visitors may change the page, and everyone else sees it view only. A `ranked` list has nothing to tick and saves nothing. An item with no slot (added by a later revision) is drawn as before until its slot is made with `set_state`.
+
+### The owner's line in the page view (T-0252)
+
+The owner of a published public page whose visitors setting is off, once the page's frame has been seen to have saved data (its own read held a slot, or a change was saved), gets one line under the bar: "Visitors can't change this page's data." with **Allow…**, which asks as the Pages list does and sends only the setting (`POST /_api/pages/visibility` with no `visibility`). No new route or capability.
+
+### The opener of an app window (T-0252)
+
+Every answer `handleApp` gives carries `Cross-Origin-Opener-Policy: same-origin`. Without it another site could open `/open/<linkId>` or `/pages/<id>` and count the frames in the window to learn whether its visitor may see that page. The viewer's headers are unchanged, and the chat preview is not an answer of the app (it is an MCP resource).
+
+Two things follow from it, both the browser's own rules:
+
+- A window that passes through the app loses `window.opener` for good, and whoever opened it sees it as closed. That includes a client that runs the Allow page (`/authorize`) in a popup and expects its callback page to talk to the window that opened it. A client that sends the whole tab, or the system browser, is not affected.
+- A link to the app opened in a new window from inside a sandboxed frame that lacks `allow-popups-to-escape-sandbox` does not load. A page on `speck.page` moving its own window (`target="_top"`) does.
 
 ### Waiting for a change of state (MCP only)
 
