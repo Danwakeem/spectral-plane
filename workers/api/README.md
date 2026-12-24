@@ -22,13 +22,32 @@ npm test        # Worker tests in local workerd, and scripts/smoke against the W
 
 The Worker answers only on its own hosts: the app's (`APP_ORIGIN`) and its `workers.dev` host (`API_ORIGIN`), judged from the request's address and never from a header; a local run or a test names further ones in `DEV_HOSTS`, which no deploy sets. A request on any other host gets an empty `404` before anything is routed, read or authenticated, so another name pointed at this Worker reaches nothing (T-0235).
 
-## Durable Object
+## The assistant's chats (T-0263)
 
-The Worker declares one SQLite-backed Durable Object class, `AgentChat` (binding `AGENT_CHAT`), where the in-app agent's chats will live (FDN-111, R-0028). It is empty: no route, tool or RPC names it, and `test/agent-chat.test.ts` reads the sources to hold that. It shipped alone (T-0251) because a deploy that adds a class cannot be rolled back across: see `infra/MANUAL.md`, "Durable Objects".
+A signed-in person sends words; the assistant makes a private page from a [page template](#page-templates-for-the-in-app-agent-t-0240-r-0028-5) and answers, and a later message changes that page. There is no screen yet. **Only the operator's own account may use it** (`HOUSE_GITHUB_ID`); everyone else gets `403` `{"error":{"code":"refused","message":"The assistant is not available yet."}}` on every route, and nothing of theirs is stored or sent.
+
+Routes (`app-react.ts`, session only: no publish key, `/v1` route or MCP tool reaches a chat). Every `POST` needs the form token, the app's exact `Origin` and JSON, like the other `/_api/` writes.
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /_api/agent/chats` | | `{chats: [{id, title, status, artifactId, createdAt, updatedAt}]}`, newest first. `status` is `new`, `made` or `refused` |
+| `POST /_api/agent/chats` | `{csrf}` | `{chat}`. At most 50 an account (`429`) |
+| `GET /_api/agent/chats/<id>` | | `{chat, messages}` |
+| `POST /_api/agent/chats/<id>/messages` | `{csrf, words, localDate?}` | `{messages}`: the chat's, ending with this message and the reply. `409` while the chat's previous turn runs |
+| `POST /_api/agent/chats/<id>/delete` | `{csrf}` | `{deleted: true}`. Removes the row and the messages; the page stays |
+| `GET /_api/agent/chats/<id>/socket` | | A WebSocket. Needs the app's exact `Origin` |
+
+A message is `{id, role: "user"|"assistant", text, at}`, and a reply that made or changed a page also has `artifactId` and `url`. **The socket only sends:** `{"type":"messages","messages":[…]}` on connect, then `{"type":"message","message":…}` for each new one. Whatever a client sends on it is ignored. It is closed with `1008` when its session can no longer use the assistant (signed out, expired, suspended, held) and `1000` when the chat is deleted.
+
+- **Where messages live.** The chat's row is in D1 (`agent_chats`, migration `0033`); its messages and the page's data are in one SQLite-backed Durable Object per chat (`AgentChat`, an `Agent` of the Cloudflare Agents SDK). `src/agent.ts` alone names an object, from the account and chat id that a capability has checked; the SDK's `/agents/…` routing is not used, so it is not reachable. The object never holds a session token or form token: each socket is tagged with the session token's SHA-256 so that it can be checked again.
+- **Why not `AIChatAgent`.** It takes messages, history and tool results from the client over the socket and starts turns from there, around the form-token route. Neither it nor the AI SDK is installed; the model call is the one below.
+- **The turn** (`runChatTurn` in `capabilities.ts`). With no page yet, one call picks a template and fills it (the "choose" prompt), and `publishArtifact` publishes it as the assistant for the person: **always `restricted`, in Personal**. With a page, one call gets the stored data and the new words and returns new data, and the page is revised, **only while it is restricted, shared with nobody (invites included), in Personal, not archived and last written by the assistant**; otherwise the reply says why and no model is called. The write itself repeats the privacy condition. Replies are written by our code, never model text.
+- **Logs:** `{"event":"assistant_turn","outcome":"made|changed|refused|failed"}` and, per model call, `{"event":"model_call","failed","textAt","finish","thought","bound","ms","neurons","promptTokens","completionTokens"}`. Numbers and closed words only.
+- **Limits:** a restricted page has no state, so an `rsvp`'s answers and a `list`'s ticks work only once the person makes it public. A page made here gets its screenshot from the nightly catch-up.
 
 ## The assistant's model call (T-0257)
 
-`src/model.ts`, `makeTemplateData(env, {accountId, templateId, words})`: "make this [page template](#page-templates-for-the-in-app-agent-t-0240-r-0028-5)'s data from these words", answered with checked data or a refusal to show the person. No route, tool or screen calls it yet (`test/model.test.ts` reads the sources to hold that).
+`src/model.ts`, `makeTemplateData(env, {accountId, templateId?, words, localDate?, current?})`: "make [page template](#page-templates-for-the-in-app-agent-t-0240-r-0028-5) data from these words", answered with checked data or a refusal to show the person. With no `templateId` the model picks one of the nine; with `current` (the page's stored data) it changes that data, which counts neurons and no new page, and dates the data already holds may stay. Only a chat's turn calls it (`test/model.test.ts` reads the sources to hold that).
 
 - **Model and cost:** `@cf/google/gemma-4-26b-a4b-it` on Workers AI's free allowance, through the `AI` binding, with no AI Gateway (`infra/MANUAL.md`, "Workers AI").
 - **Caps per UTC day** (`MODEL_CAP`, FDN-119): 10 pages and 400 neurons an account, 8,000 neurons overall. Each call is reserved in D1 at its worst case before it is made, in one statement, then settled with the figure the answer reports, never above what was reserved; with no figure, or after a failure, the worst case stays. A page is counted when its first call is, whatever comes of it. A suspended or unknown account is refused.
@@ -350,7 +369,7 @@ A signed-in person opens **Browse** (`/browse`, in the top bar and the phone men
 
 ### Page templates for the in-app agent (T-0240, R-0028 §5)
 
-A second kind of template, in `packages/core/src/page-templates/`: a model fills in **data as JSON**, our code checks it and writes the page. Nothing fills them in yet: there is no route or MCP tool for that. A person can copy each one with its `example` from Browse (above).
+A second kind of template, in `packages/core/src/page-templates/`: a model fills in **data as JSON**, our code checks it and writes the page. [The assistant's chats](#the-assistants-chats-t-0263) fill them in; there is no MCP tool for that. A person can copy each one with its `example` from Browse (above).
 
 - **The nine:** `rsvp`, `trip`, `calendar`, `quiz`, `explainer`, `plan`, `summary`, `comparison`, `list`. Each in `PAGE_TEMPLATES` has `id`, `title`, `useWhen` (for a model choosing), a JSON Schema `schema` and an `example`.
 - **`renderPageTemplate(id, data)`** checks `data` and answers `{ok: true, data, title, html, slots}` or `{ok: false, errors}` (up to 8 plain sentences naming the field, for one retry). `title` and `html` are what `publishArtifact` takes. `""`, `null` and `[]` in an optional field mean left out. `checkPageTemplateData(id, data)` only checks.
