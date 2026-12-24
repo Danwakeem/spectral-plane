@@ -3,7 +3,7 @@
 // components/page-card.tsx) in the default theme, written as plain CSS. What a visitor cannot use is left out.
 // HTML built here, with no script, served under the same headers as every other answer. Titles and names are what the
 // owner or an agent wrote: always text, never markup.
-import { GEIST, OPEN_MONO, OPEN_MONO_BOLD, PIXELIFY } from "./site-fonts";
+import { GEIST, OPEN_MONO, PIXELIFY } from "./site-fonts";
 
 export interface SitePage {
   name: string;
@@ -64,7 +64,6 @@ const PLANET =
 const STYLE = `@font-face{font-family:"Geist Variable";font-weight:100 900;font-display:swap;src:url(data:font/woff2;base64,${GEIST}) format("woff2")}
 @font-face{font-family:OpenMono;font-weight:400;font-display:swap;src:url(data:font/woff2;base64,${OPEN_MONO}) format("woff2")}
 @font-face{font-family:"Pixelify Sans";font-weight:600;font-display:swap;src:url(data:font/woff2;base64,${PIXELIFY}) format("woff2")}
-@font-face{font-family:OpenMono;font-weight:700;font-display:swap;src:url(data:font/woff2;base64,${OPEN_MONO_BOLD}) format("woff2")}
 :root{color-scheme:light dark;--background:#faf7ff;--foreground:#1b1736;--card:#fff;--muted:#efe8fb;--muted-foreground:#5f4f8a;--border:#ddd0f5;--ring:#7854ae}
 @media (prefers-color-scheme:dark){:root{--background:#100f25;--foreground:#f4eefc;--card:#1b1736;--muted:#291d45;--muted-foreground:#b4a3d9;--border:#3a3160;--ring:#bd80ee}}
 *{box-sizing:border-box}
