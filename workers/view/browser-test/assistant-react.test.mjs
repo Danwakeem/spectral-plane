@@ -123,6 +123,91 @@ describe("the assistant's screen", () => {
     await context.close();
   });
 
+  it("keeps the keyboard in the box, draws the words once, and takes a lost answer that arrived as sent", async () => {
+    const { context, page } = await signedIn({ id: HOUSE, login: "operator" }, { width: 1280, height: 800 });
+    await page.goto(`${stack.app}/assistant/new`);
+    const box = page.getByLabel("Your message to the assistant");
+    const send = page.getByRole("button", { name: "Send" });
+    const log = page.getByRole("log", { name: "Messages" });
+    const replies = log.getByRole("listitem").filter({ hasText: /^Assistant/ });
+    const posts = [];
+    page.on("request", (r) => r.method() === "POST" && posts.push(r.url()));
+    const over = () => page.locator("#assistant-words:not([readonly])").waitFor();
+    const focused = () => box.evaluate((node) => node === document.activeElement);
+
+    // An Enter that ends a composition, as most browsers report it and as Safari does, is left to the input method.
+    await box.fill("A list of camping things");
+    const taken = await box.evaluate((node) =>
+      [{ isComposing: true }, { keyCode: 229 }].map((shape) => !node.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...shape }))),
+    );
+    expect(taken).toEqual([false, false]);
+    expect(await box.inputValue()).toBe("A list of camping things");
+    expect(posts).toEqual([]);
+
+    // A new chat, sent with the button: the box of the new chat has the keyboard, through the turn and after the reply.
+    await send.click();
+    await page.waitForURL(/\/assistant\/[0-9a-f-]{36}$/);
+    await see(replies.nth(0));
+    await over();
+    expect(await focused()).toBe(true);
+
+    // The answer is held back until the socket has shown the reply. Every change of the list is counted.
+    const words = "Add a torch";
+    await log.evaluate((node, mine) => {
+      window.seen = [];
+      new MutationObserver(() => window.seen.push([...node.querySelectorAll("li")].filter((li) => li.textContent === `You${mine}`).length))
+        .observe(node, { subtree: true, childList: true, characterData: true });
+    }, words);
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    await page.route(/\/messages$/, async (route) => {
+      const response = await route.fetch();
+      await held;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    await box.fill(words);
+    await send.click();
+    await see(replies.nth(1));
+    expect(await focused()).toBe(true);
+    expect(await box.getAttribute("readonly")).not.toBeNull();
+    release();
+    await over();
+    expect(await focused()).toBe(true);
+    expect([...new Set(await page.evaluate(() => window.seen))]).toEqual([1]);
+
+    // The turn runs and its answer is lost: the reply is there, so nothing is put back or warned of.
+    await page.route(/\/messages$/, async (route) => {
+      await route.fetch();
+      await route.abort();
+    }, { times: 1 });
+    await box.fill("And a map");
+    await box.press("Enter");
+    await see(replies.nth(2));
+    await over();
+    expect(await box.inputValue()).toBe("");
+    expect(await page.getByRole("alert").count()).toBe(0);
+    expect(await focused()).toBe(true);
+
+    // Lost before the turn ran: the words are back in the box, with why.
+    await page.route(/\/messages$/, (route) => route.abort(), { times: 1 });
+    await box.fill("And a stove");
+    await box.press("Enter");
+    await see(page.getByRole("alert").filter({ hasText: "No answer came back." }));
+    expect(await box.inputValue()).toBe("And a stove");
+
+    // Another window of the chat still hears that it was deleted.
+    const second = await context.newPage();
+    second.setDefaultTimeout(8_000);
+    const socket = second.waitForEvent("websocket").then((ws) => ws.waitForEvent("framereceived"));
+    await second.goto(page.url());
+    await socket;
+    await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: /^Delete the chat/ }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete chat" }).click();
+    await see(second.getByText("This chat was deleted."));
+    expect(violations).toEqual([]);
+    await context.close();
+  });
+
   it("is not there for another account", async () => {
     const { context, page } = await signedIn({ id: 71264, login: "someone-else" }, { width: 1280, height: 800 });
     const asked = [];
