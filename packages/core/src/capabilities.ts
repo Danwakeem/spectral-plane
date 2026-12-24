@@ -4695,7 +4695,7 @@ export function checkModelRequest(input: unknown): Result<{ accountId: string; t
 function wordsOf(given: unknown): Result<string> {
   const words = typeof given === "string" ? given.trim() : "";
   if (words === "" || !words.isWellFormed()) return fail("invalid_request", "say in words what the page should hold");
-  if ([...words].length > MODEL_CAP.maxWords) return fail("too_large", `that is too long; say it in at most ${MODEL_CAP.maxWords} characters`);
+  if ([...words].length > MODEL_CAP.maxWords) return fail("too_large", `That is too long; say it in at most ${MODEL_CAP.maxWords} characters`);
   return { ok: true, value: words };
 }
 

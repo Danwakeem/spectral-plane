@@ -141,15 +141,16 @@ function Chat({ chat, at, className }: { chat: ChatData | null; at: string | nul
   const scroller = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const working = view.pending !== null;
-  const last = view.messages.at(-1);
-  // The socket usually brings the words back before the turn is over: then they are not drawn twice.
-  const unheard = view.pending !== null && !(last?.role === "user" && last.text === view.pending) ? view.pending : null;
+  // The socket usually brings the words, and the reply, back before the turn is over: then they are not drawn twice.
+  const unheard = view.heard === "nothing" ? view.pending : null;
   const empty = view.messages.length === 0 && !working;
 
   async function send(event?: FormEvent) {
     event?.preventDefault();
     const words = view.draft.trim();
     if (words === "" || working) return;
+    // The box keeps the keyboard through the turn: the Send button that may hold it now is about to be disabled.
+    box.current?.focus();
     // The newest message: the list is laid out from its end, so the start of its scroll is the bottom.
     scroller.current?.scrollTo({ top: 0 });
     if (chat !== null) {
@@ -159,7 +160,10 @@ function Chat({ chat, at, className }: { chat: ChatData | null; at: string | nul
       const made = await startChat(session.csrf).catch(() => null);
       if (made === null || !made.ok) return store.refused(words, made?.message ?? null);
       const id = (made.body.chat as ChatData).id;
-      const turn = chatStore(id).send(session.csrf, words);
+      const theirs = chatStore(id);
+      const turn = theirs.send(session.csrf, words);
+      // The new chat has a box of its own: it takes the keyboard, unless the person has moved it elsewhere meanwhile.
+      if (document.activeElement === box.current) theirs.focusNext();
       await navigate(`/assistant/${id}`, { replace: true });
       // Cleared only now, so that the start screen does not come back for a moment on the way there.
       store.sent();
@@ -170,7 +174,8 @@ function Chat({ chat, at, className }: { chat: ChatData | null; at: string | nul
   }
 
   const keys = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+    // The Enter that ends an input method's composition is not a send. Safari reports it after the composition, as keyCode 229.
+    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
     event.preventDefault();
     void send();
   };
@@ -191,7 +196,7 @@ function Chat({ chat, at, className }: { chat: ChatData | null; at: string | nul
             <ul className="flex flex-col gap-4">
               {view.messages.map((message) => <Message key={message.id} message={message} />)}
               {unheard !== null && <Message message={{ id: "pending", role: "user", text: unheard, at: "" }} />}
-              {working && (
+              {working && view.heard !== "reply" && (
                 <li className="flex items-center gap-2 text-sm text-muted-foreground">
                   <span className="flex gap-1" aria-hidden="true">
                     {["", "[animation-delay:150ms]", "[animation-delay:300ms]"].map((delay) => <span key={delay} className={cn("size-1.5 animate-bounce rounded-full bg-primary motion-reduce:animate-none", delay)} />)}
@@ -210,14 +215,19 @@ function Chat({ chat, at, className }: { chat: ChatData | null; at: string | nul
           <label htmlFor="assistant-words" className="sr-only">Your message to the assistant</label>
           <textarea
             id="assistant-words"
-            ref={box}
+            ref={(node) => {
+              box.current = node;
+              if (node && store.takeFocus()) node.focus();
+            }}
             rows={2}
             value={view.draft}
-            disabled={working || view.deleted}
+            // Read only, not disabled, while a turn runs: a disabled box loses the keyboard.
+            readOnly={working}
+            disabled={view.deleted}
             onChange={(event) => store.write(event.target.value)}
             onKeyDown={keys}
             placeholder="Say what to make or change"
-            className="block max-h-40 min-w-0 flex-1 resize-none rounded-md border border-input bg-transparent px-3 py-2 text-base shadow-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50 md:text-sm dark:bg-input/30"
+            className="block max-h-40 min-w-0 flex-1 resize-none rounded-md border border-input bg-transparent px-3 py-2 text-base shadow-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 read-only:opacity-50 disabled:opacity-50 md:text-sm dark:bg-input/30"
           />
           <Button type="submit" size="icon" className="size-10 shrink-0" aria-label="Send" disabled={working || view.deleted || view.draft.trim() === ""}>
             <ArrowUpIcon />
