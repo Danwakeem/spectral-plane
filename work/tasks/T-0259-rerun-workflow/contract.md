@@ -1,7 +1,7 @@
 ---
 id: T-0259
 title: "A comment that re-runs a pull request's failed checks, once"
-status: ready
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
