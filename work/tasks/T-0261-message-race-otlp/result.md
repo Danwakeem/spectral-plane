@@ -79,3 +79,30 @@ not say it in so many words.
 
 The whole browser suite was not run here; CI runs it. The local `node_modules` holds Wrangler 4.170.0, older than the
 lockfile's 4.176.0, so the browser and workers runs used it.
+
+## Fix round 1
+
+The review failed on two points. Both are fixed; a sentence was added to the manual.
+
+- **B1, the browser run exited 1.** `folders-react.test.mjs` unrouted right after releasing the held read, so the held
+  request was answered twice. It now unroutes after the card has left. The other three held reads already unroute only
+  after something the answer draws. Runs are judged by exit code; the figures above were read from test counts.
+- **B2, an older action's late words replaced a newer action's.** Every action now takes a number as it starts, kept in a
+  ref, and words that come later (after an answer or a re-read) are drawn only if no newer action has started
+  (`pages.tsx`: pin, bulk, move, move to a space, the folder actions, short name; `page-comments.tsx`: move to a space,
+  short name). `ShortNameDialog` takes `start` in place of `done`, so its number is taken at Save. No effect, no timer.
+  New test in `app-react.test.mjs`: a drag move with its re-read held, then an archive answered 503; the refusal is what
+  shows. It failed before the change (the refusal never stayed on screen) and passes after. The page view's guard has no
+  test of its own.
+- A consequence: an older action's words are dropped, a refusal too, when the person has started something newer. What
+  they were about still shows (a refused card stays where it was, pages a bulk action refused stay ticked).
+- `infra/MANUAL.md` also says that Cloudflare Traces for `speck.page` can be exported from the dashboard alone, and not to
+  without a founder decision. This is as the coordinator gave it; the documentation was not read again for it.
+
+| Check, on the branch rebased over T-0260 and T-0262 | Exit | Result |
+| --- | --- | --- |
+| Browser, three times: `access-account-react app-react folders-react app-comments-react bulk-react pins-react spaces-react short-names-react page-view-react` | 0, 0, 0 | 77 passed each |
+| `npm run check`, `npm run lint:react` | 0, 0 | pass |
+| `npx vitest run --project workers` | 0 | 79 files, 2006 passed |
+| `scripts/deploy-guard` | 0 | ok |
+| `bash scripts/deploy-guard.test.sh` | 0 | 723 passed, 0 failed |
