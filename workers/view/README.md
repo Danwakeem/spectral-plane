@@ -44,7 +44,7 @@ A space's own domain shows **public pages of its owner only** (the account or sp
 
 | Request | Answer |
 | --- | --- |
-| `GET`/`HEAD /` | `200`, the home ([cards](#the-home-of-a-domain), `src/site-home.ts`): the owner's **named** public pages, newest first, at most 100, under the domain's name. Server-built, no script |
+| `GET`/`HEAD /` | `200`, the home ([cards](#the-home-of-a-domain), `src/site-home.ts`): the owner's **named** public pages, newest first, at most 100, under the heading "Spectral Plane" with the domain's name as its subtitle. Server-built, no script |
 | `GET`/`HEAD /i/<name>/preview.jpg` | a card's picture: the screenshot of the listed page with that short name, by the rule of `/a/<linkId>/preview.jpg`. Unknown, restricted, unnamed, another owner's and no screenshot are one `404` |
 | `GET`/`HEAD /<name>` | `200`, the page with that short name, as stored |
 | `GET`/`HEAD /a/<linkId>` | `200`, the page, as stored |

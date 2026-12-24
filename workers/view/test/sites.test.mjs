@@ -148,7 +148,8 @@ describe("a live domain", () => {
     const home = await ask(`${SITE}/`);
     expect(home.status).toBe(200);
     expect(home.headers).toEqual({ ...SECURITY, "content-security-policy": policy(SITE), "content-type": "text/html; charset=utf-8" });
-    expect(home.text).toContain(`<h1>${HOST}</h1>`);
+    expect(home.text).toContain(`<h1>Spectral Plane</h1>\n<p class="host">${HOST}</p>`);
+    expect(home.text).toContain(`<title>${HOST} · Spectral Plane</title>`);
     expect(cards(home.text)).toEqual([
       { href: "/roadmap", picture: "/i/roadmap/preview.jpg", title: "Roadmap &lt;b&gt;&quot;A&quot; &amp; co&lt;/b&gt;", date: AT },
     ]);
