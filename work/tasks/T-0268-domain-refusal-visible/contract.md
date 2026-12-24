@@ -1,7 +1,7 @@
 ---
 id: T-0268
 title: "Custom domains: say why Cloudflare refused, and drop a stale record message"
-status: ready
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

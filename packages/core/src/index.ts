@@ -150,6 +150,8 @@ export {
   checkDomain,
   removeDomain,
   tendDomains,
+  hostnameFailure,
+  type HostnameFailureKind,
   type DnsReader,
   type DomainAnswer,
   type DomainClients,

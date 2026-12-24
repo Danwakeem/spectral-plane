@@ -5504,7 +5504,12 @@ export interface HostnameRecord {
   sslStatus: string;
 }
 
-/** Cloudflare's custom hostnames of our one zone. Every method throws when Cloudflare did not give an answer to rely on. */
+/** Why a call to Cloudflare gave nothing to rely on: it refused our credentials (401, 403), or anything else. */
+export type HostnameFailureKind = "refused" | "silent";
+export const hostnameFailure = (kind: HostnameFailureKind): Error & { kind: HostnameFailureKind } => Object.assign(new Error("hostname call failed"), { kind });
+const wasRefused = (error: unknown): boolean => (error as { kind?: unknown } | null)?.kind === "refused";
+
+/** Cloudflare's custom hostnames of our one zone. Every method throws a `hostnameFailure` when Cloudflare did not give an answer to rely on. */
 export interface HostnameProvider {
   create(hostname: string): Promise<HostnameRecord>;
   /** Null: Cloudflare says it does not have it. */
@@ -5554,6 +5559,7 @@ const NO_DOMAIN = "no domain is connected here";
 const NO_ROOM = "Spectral Plane has no room for another domain just now, so nothing was set up.";
 const DNS_UNREADABLE = "DNS could not be read just now, so nothing was changed. Please try again.";
 const CLOUDFLARE_SILENT = "the certificate service did not answer just now. Please try again in a moment.";
+const CLOUDFLARE_REFUSED = "custom domains are not set up correctly on our side yet. Nothing is wrong with your record. The problem has been logged for the operator.";
 
 const WHY = {
   noRecord: "There is no DNS record at this name yet. Add the record below, then check again. A new record can take a while to show.",
@@ -5566,7 +5572,11 @@ const WHY = {
   inactive: "The certificate service no longer says this name is active.",
   replaced: "Another claim for this name passed the DNS check, so the name moved there.",
   notSetUp: "The name could not be set up. Check again to try once more.",
+  recordFound: "Your record was found. The certificate has not been set up yet, so check again later.",
 } as const;
+
+/** The reasons that tell the person to change their record. */
+const RECORD_PROBLEMS: readonly (string | null)[] = [WHY.noRecord, WHY.proxied, WHY.wrongTarget];
 
 const targetOf = (row: StoredDomain): string => `${row.token}.${DOMAIN_TARGET_SUFFIX}`;
 const settledBefore = (now: Date): string => new Date(now.getTime() - DOMAIN_SETTLE_MS).toISOString();
@@ -5642,12 +5652,28 @@ async function followCloudflare(row: StoredDomain, ctx: Pick<DomainContext, "sto
   await ctx.store.setDomainState({ id: row.id, ...stateFrom(row, found), at: ctx.now.toISOString() });
 }
 
-/** Sends the create for a row that holds a place. A failure keeps the place: the cron looks the name up and records or frees it. */
+/**
+ * The record was just found right and the Cloudflare step failed: the row no longer says the record is wrong. With `nothingMade` (the
+ * create itself was refused) it does not say the certificate is being issued either. State and reason only: no place is taken or freed.
+ */
+async function recordWasFound(owner: string, id: string, ctx: Pick<DomainContext, "store" | "now">, nothingMade = false): Promise<void> {
+  const row = await ctx.store.domainOf(owner);
+  if (row?.id !== id) return;
+  if (nothingMade || (row.state === "failed" && RECORD_PROBLEMS.includes(row.reason))) {
+    await ctx.store.setDomainState({ id, state: "failed", reason: WHY.recordFound, at: ctx.now.toISOString() });
+  }
+}
+
+/**
+ * Sends the create for a row that holds a place. A failure keeps the place: the cron looks the name up and records or frees it.
+ * Only a refusal is thrown, so that the person is told.
+ */
 async function createAt(row: StoredDomain, ctx: Pick<DomainContext, "store">, domains: DomainClients): Promise<void> {
   try {
     const made = await domains.hostnames.create(row.hostname);
     await ctx.store.setDomainHostnameId(row.id, made.id);
-  } catch {
+  } catch (error) {
+    if (wasRefused(error)) throw error;
     // It may have arrived. Nothing is assumed.
   }
 }
@@ -5722,6 +5748,12 @@ export async function checkDomain(input: unknown, ctx: DomainContext): Promise<R
     await ctx.store.setDomainState({ id: row.id, state: "failed", reason: problem, at });
     return domainAnswer(owner, ctx);
   }
+  let createRefused = false;
+  const create = () =>
+    createAt(row, ctx, domains).catch((error: unknown) => {
+      createRefused = true;
+      throw error;
+    });
   try {
     if (!row.held) {
       // A takeover creates nothing, so only a new place asks how many there are. No answer, no create.
@@ -5730,16 +5762,17 @@ export async function checkDomain(input: unknown, ctx: DomainContext): Promise<R
       if (outcome === "refused") {
         // Also what a second check at the same moment gets, once the first has the place.
         if (!(await ctx.store.domainOf(owner))?.held) return fail("limit_reached", NO_ROOM);
-      } else if (outcome === "reserved") await createAt(row, ctx, domains);
+      } else if (outcome === "reserved") await create();
     } else if (row.cfId === null) {
       const found = await domains.hostnames.find(row.hostname);
       if (found) await ctx.store.setDomainHostnameId(row.id, found.id);
-      else if (await ctx.store.retryDomainCreate({ id: row.id, before: settledBefore(ctx.now), at })) await createAt(row, ctx, domains);
+      else if (await ctx.store.retryDomainCreate({ id: row.id, before: settledBefore(ctx.now), at })) await create();
     } else if (row.state === "failed") {
       await domains.hostnames.recheck(row.cfId);
     }
-  } catch {
-    return fail("unavailable", CLOUDFLARE_SILENT);
+  } catch (error) {
+    await recordWasFound(owner, row.id, ctx, createRefused);
+    return fail("unavailable", wasRefused(error) ? CLOUDFLARE_REFUSED : CLOUDFLARE_SILENT);
   }
   const now = await ctx.store.domainOf(owner);
   if (now?.held && now.id === row.id) {
@@ -5747,8 +5780,10 @@ export async function checkDomain(input: unknown, ctx: DomainContext): Promise<R
     if (now.cfId === null) await ctx.store.setDomainState({ id: now.id, state: "issuing", reason: null, at });
     try {
       await followCloudflare(now, ctx, domains);
-    } catch {
-      // The cron, or the next check, reads it.
+    } catch (error) {
+      await recordWasFound(owner, row.id, ctx);
+      if (wasRefused(error)) return fail("unavailable", CLOUDFLARE_REFUSED);
+      // Else the cron, or the next check, reads it.
     }
   }
   return domainAnswer(owner, ctx);

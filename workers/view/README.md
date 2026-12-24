@@ -257,7 +257,7 @@ A single share or progress value needs no block: `<progress value="72" max="100"
 
 ## Logging
 
-Both Workers log only through `packages/core/src/log.ts`. A line holds nothing but an event (`publish`, `revise`, `take_down`, `put_back`, `image`, `error`), an HTTP status and, for errors, a class naming where it was caught (`view_request`, `view_resolve`, `api_request`). `view_resolve` means the API failed to resolve a link: its `ViewResolver` passes the viewer a fixed error, never the original.
+Both Workers log only through `packages/core/src/log.ts`. A line holds nothing but an event (`publish`, `revise`, `take_down`, `put_back`, `image`, `error`), an HTTP status and, for errors, a class naming where it was caught (`view_request`, `view_resolve`, `api_request`). `view_resolve` means the API failed to resolve a link: its `ViewResolver` passes the viewer a fixed error, never the original. A custom domain's outside calls that fail have two lines of their own, fixed words and numbers only ([the API's domain section](../api/README.md#connecting-a-domain-t-0260)).
 
 **The control is at run time** (`packages/core/src/log-guard.ts`):
 

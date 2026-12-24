@@ -664,14 +664,16 @@ $0 while no more than 100 custom hostnames exist on the zone. Each one past 100 
 
 Only after D0, D1 and the deploy with T-0260 are on production. The founder's steps, in order:
 
-State: the founder reported steps 1 to 3 done on 2026-12-24 (the token's expiry is not yet recorded here). Step 4 is T-0266. Steps 5 to 7 follow its deploy.
+State: the founder reported steps 1 to 3 done on 2026-12-24 (the token has no expiry). Step 4 is T-0266. Steps 5 to 7 follow its deploy.
 
 1. Workers Routes: add `app.speck.page/*` → `spectral-api`. Then add `*/*` → `spectral-view`. Both **fail closed**.
 2. Check at once that `https://app.speck.page` signs in and a `https://speck.page/a/…` link opens.
-3. Manage Account > Account API Tokens: create `spectral-hostnames`, with **Zone, SSL and Certificates, Edit**, for the zone `speck.page` only. Add it on the Worker `spectral-api` as a **Secret** (never a plain variable) named `CF_HOSTNAMES_TOKEN`, with no deploy running. Record its expiry here.
+3. Manage Account > Account API Tokens: create `spectral-hostnames`, with **Zone, SSL and Certificates, Edit**, for the zone `speck.page` only. Add it on the Worker `spectral-api` as a **Secret** (never a plain variable) named `CF_HOSTNAMES_TOKEN`, with no deploy running. It has **no expiry** (founder, 2026-12-24).
 4. A pull request adds `"CF_ZONE_ID"` to `vars` in `workers/api/wrangler.jsonc`, with the zone `speck.page`'s id from [Public identifiers](#public-identifiers). Its deploy turns the feature on: the screen stops saying domains are not available.
 5. After that deploy, check that both routes are still there (`wrangler deploy` is not expected to remove them; this has not been seen).
 6. Connect one real subdomain from the app and check, in this order: the record is shown; **Check again** goes to issuing, then live; the address serves only public named pages; **Remove** makes it answer 404 and the hostname is gone under Custom Hostnames.
+
+   If **Check again** says the service is not set up: Workers Logs of `spectral-api`, the `domain_cloudflare` line shows the status; 403 means the token's permission or scope, 401 its value.
 
 7. After deleting a hostname (the app's **Remove**, or by hand), check that it is gone from the Custom Hostnames list and that `used` dropped (the quota read, `GET /zones/<zone id>/custom_hostnames/quota`, or the count on the Custom Hostnames page).
 
