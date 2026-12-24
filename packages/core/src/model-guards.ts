@@ -166,11 +166,18 @@ function pastDatesMessage(past: string[]): string {
 
 export type Guarded = { ok: true; data: Record<string, unknown>; droppedLinks: string[] } | { ok: false; message: string };
 
-/** `data` must have passed `checkPageTemplateData(templateId, …)`. `words` is what the person wrote, `today` their date (`personsDay`). */
-export function guardTemplateData(templateId: string, data: Record<string, unknown>, words: string, today: string): Guarded {
+/** The dates a template's data holds in the fields the date guard covers. */
+export const datesOf = (templateId: string, data: unknown): string[] =>
+  (COVERED_DATES[templateId] ?? []).flatMap((path) => valuesAt(data, path)).filter((day): day is string => typeof day === "string");
+
+/**
+ * `data` must have passed `checkPageTemplateData(templateId, …)`. `words` is what the person wrote, `today` their date (`personsDay`).
+ * For a change to a page (T-0263), `kept` are the dates the page already held, which may stay though they have passed.
+ */
+export function guardTemplateData(templateId: string, data: Record<string, unknown>, words: string, today: string, kept: readonly string[] = []): Guarded {
   const template = PAGE_TEMPLATES.find((t) => t.id === templateId);
   if (!template) return { ok: false, message: "no such template" };
-  const past = (COVERED_DATES[templateId] ?? []).flatMap((path) => valuesAt(data, path)).filter((day): day is string => typeof day === "string" && day < today);
+  const past = datesOf(templateId, data).filter((day) => day < today && !kept.includes(day));
   if (past.length) return { ok: false, message: pastDatesMessage(past) };
   const droppedLinks: string[] = [];
   const cleaned = dropLinks(template.schema, data, addressesIn(words), droppedLinks);

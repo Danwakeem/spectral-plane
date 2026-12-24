@@ -199,6 +199,7 @@ export {
   MAX_STATE_VALUE_BYTES,
   MAX_TITLE_CODE_POINTS,
 } from "./capabilities";
+export { ASSISTANT_NAME, ASSISTANT_NOT_AVAILABLE, CHAT_CAP, chatIdsOf, chatIsOpen, deleteMyChat, listMyChats, maySeeChats, openMyChatSocket, readMyChat, runChatTurn, sendToMyChat, startMyChat } from "./capabilities";
 export type * from "./capabilities";
 export { MAX_ANCHOR_BYTES, MAX_COMMENT_BYTES, MAX_COMMENT_CHARS } from "./comment-anchor";
 export { SDK_VERSIONS } from "./sdk";
@@ -215,7 +216,7 @@ export { domainName, isPageName, normalHost, RESERVED_PAGE_NAMES } from "./site-
 export type * from "./store";
 
 export { TEMPLATES, type Template, type TemplateCategory } from "./templates";
-export { COVERED_DATES, guardTemplateData, type Guarded } from "./model-guards";
+export { COVERED_DATES, datesOf, guardTemplateData, type Guarded } from "./model-guards";
 export { checkPageTemplateData, editPageTemplateData, PAGE_TEMPLATES, renderPageTemplate, type DataEdit, type ObjectSchema, type PageTemplate, type RenderedTemplate, type Schema, type TemplateData } from "./page-templates";
 export { callerId, countCaller, countSession, countSignIn, guessingBlocked, noteGuess, MCP_BATCH_MAX, RATE_LIMITS, RATE_LIMITED_MESSAGE, type Limited, type RateLimiter, type RateLimiters } from "./rate-limit";
 export { ABUSE_BATCH_MAX, ABUSE_KEEP_DAYS, ABUSE_SHOWN_DAYS, ABUSE_THRESHOLDS, ANYONE, checkAbuse, countAbuse, countedRequests, utcDay, type AbuseKind, type NoticeKind, type Tally } from "./abuse";

@@ -49,6 +49,11 @@ export interface WriteGuard {
 }
 
 export interface NewVersion {
+  /**
+   * Written only while the page is a private one of a person: restricted, owned by an account, shared with nobody and with no live invite
+   * (T-0263, the in-app assistant). Judged in the statement that writes; a page that is not answers as a moved-on version (false).
+   */
+  onlyPrivate?: boolean;
   artifactId: string;
   /** The version this one follows; it becomes baseVersion + 1. */
   baseVersion: number;
@@ -493,7 +498,29 @@ export interface AbuseStore {
   removeAbuseBefore(day: string): Promise<void>;
 }
 
+/** A row of `agent_chats` (T-0263): one chat of a person with the in-app assistant. Its messages are in its Durable Object. */
+export interface ChatRow {
+  id: string;
+  /** The person's own first words, cut. Text, never instructions. */
+  title: string;
+  /** How the last turn ended. */
+  status: "new" | "made" | "refused";
+  /** The page this chat made, or null. */
+  artifactId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ArtifactStore extends AbuseStore {
+  /** The account's chats, the last used first. */
+  listChats(account: string): Promise<ChatRow[]>;
+  /** The chat, if it is this account's; else null. */
+  chatOf(account: string, id: string): Promise<ChatRow | null>;
+  /** Makes a chat, unless the account has `max` already or is not live: judged in the statement that writes. */
+  createChat(chat: { id: string; account: string; title: string; at: string; max: number }): Promise<boolean>;
+  /** Records a turn's end. A title or a page left out stays. Nothing is written for a chat that is not this account's. */
+  updateChat(chat: { id: string; account: string; status: ChatRow["status"]; title?: string; artifactId?: string; at: string }): Promise<void>;
+  deleteChat(account: string, id: string): Promise<boolean>;
   /**
    * Stores the version bytes and all rows, all rows or none. With a guard, only if the account stays within
    * its limits: it then names the limit reached, and nothing is stored.
