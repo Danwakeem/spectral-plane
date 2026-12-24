@@ -1,7 +1,7 @@
 ---
 id: T-0267
 title: "Assistant: on a phone only the messages scroll; say what a change can and cannot do"
-status: ready
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
