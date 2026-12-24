@@ -17,7 +17,7 @@ Everything here was set up by hand (by the founder, or once by the executive thr
 | Environments `production` and `infra` | [GitHub](#github) |
 | Flag key, billing limits, flags | [PostHog](#posthog) |
 | Domain and DNS | [Domain](#domain) |
-| Customers' own domains: what is set up, the founder's test | [Custom domains](#custom-domains) |
+| Customers' own domains: what is set up, the founder's test, going live | [Custom domains](#custom-domains) |
 | KV namespace `spectral-oauth-prod` | [KV namespace for OAuth](#kv-namespace-for-oauth-managed-by-opentofu) |
 
 ## Cloudflare
@@ -624,7 +624,7 @@ This follows the gate's rules as tested with synthetic plans; it has not been tr
 
 ## Custom domains
 
-A customer's own subdomain, for example `pages.yourdomain.com`, pointed at `speck.page` (R-0027). It is not built for customers yet. Dashboard names below are from Cloudflare's documentation and have not been checked in a live dashboard. If a choice named here is not offered, stop and tell the executive.
+A customer's own subdomain, for example `pages.yourdomain.com`, pointed at `speck.page` (R-0027). The code to connect one is built (T-0260) and **off**: it needs the token and the zone id of [Going live](#going-live-d4), and no route sends a customer's host to the viewer yet. Dashboard names below are from Cloudflare's documentation and have not been checked in a live dashboard. If a choice named here is not offered, stop and tell the executive.
 
 ### Already done by hand
 
@@ -633,6 +633,8 @@ A customer's own subdomain, for example `pages.yourdomain.com`, pointed at `spec
 - **No route was added.**
 
 ### The founder's test ($0)
+
+**Done, passed (2026-12-24):** Cloudflare accepted a subdomain pointed at a name under `*.domains.speck.page`, and the custom hostname was Active in about one second. So a customer adds one record, `CNAME <name> → <token>.domains.speck.page`, DNS only. The steps are kept for another test.
 
 It checks that Cloudflare accepts a customer's subdomain pointed at a name under `*.domains.speck.page`. It changes nothing that is served. Use a domain of your own; `yourdomain.com` below is made up. Never write your real domain in this repository.
 
@@ -651,11 +653,24 @@ It checks that Cloudflare accepts a customer's subdomain pointed at a name under
 
 ### Not yet: no routes
 
-**Add no Workers route by hand**, and above all not `*/*` to `spectral-view`, until the go-live step (D4; R-0027 §5 B). Routes are no part of this test. `*/*` is only safe once D0 and D1 (the code that makes `spectral-api` and the viewer refuse hosts that are not theirs) are deployed: a viewer without that would serve every public page on any host that reaches it. The API token for custom hostnames also waits for D4.
+**Add no Workers route by hand** until [Going live](#going-live-d4), and above all not `*/*` to `spectral-view` before D0 and D1 (the code that makes `spectral-api` and the viewer refuse hosts that are not theirs) are deployed: a viewer without that would serve every public page on any host that reaches it.
 
 ### Cost
 
-$0. The test uses **one custom hostname of the 100 included** and deletes it at the end. Pending and active hostnames count until deleted, and each one past 100 is charged (R-0027 §2). Buy no add-on. If the dashboard asks for any payment during the test, stop and tell the executive.
+$0 while no more than 100 custom hostnames exist on the zone. Each one past 100 is charged (R-0027 §2), and Cloudflare does not stop at 100. **The only stop is our own cap of 50** (`DOMAIN_CAP` in `packages/core/src/capabilities.ts`): a place is taken in D1 before each create and freed only when Cloudflare no longer has the name. Raising it past 100 is a founder decision (AP-025). Do not add custom hostnames by hand: our rows do not count them (the nightly run logs `domain_quota` if Cloudflare counts more than we do). The test used one hostname and deletes it. Buy no add-on. If the dashboard asks for any payment, stop and tell the executive.
+
+### Going live (D4)
+
+Only after D0, D1 and the deploy with T-0260 are on production. The founder's steps, in order:
+
+1. Workers Routes: add `app.speck.page/*` → `spectral-api`. Then add `*/*` → `spectral-view`. Both **fail closed**.
+2. Check at once that `https://app.speck.page` signs in and a `https://speck.page/a/…` link opens.
+3. Manage Account > Account API Tokens: create `spectral-hostnames`, with **Zone, SSL and Certificates, Edit**, for the zone `speck.page` only. Add it on the Worker `spectral-api` as a **Secret** (never a plain variable) named `CF_HOSTNAMES_TOKEN`, with no deploy running. Record its expiry here.
+4. A pull request adds `"CF_ZONE_ID"` to `vars` in `workers/api/wrangler.jsonc`, with the zone `speck.page`'s id from [Public identifiers](#public-identifiers). Its deploy turns the feature on: the screen stops saying domains are not available.
+5. After that deploy, check that both routes are still there (`wrangler deploy` is not expected to remove them; this has not been seen).
+6. Connect one real subdomain from the app and check, in this order: the record is shown; **Check again** goes to issuing, then live; the address serves only public named pages; **Remove** makes it answer 404 and the hostname is gone under Custom Hostnames.
+
+**To turn it off:** delete the secret. Nothing new can be connected and nothing is checked or removed, but **domains already live stay served**; delete their hostnames under Custom Hostnames, or remove the `*/*` route.
 
 ### Rollback (from D4, not now)
 
