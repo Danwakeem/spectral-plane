@@ -3,7 +3,7 @@
 // components/page-card.tsx) in the default theme, written as plain CSS. What a visitor cannot use is left out.
 // HTML built here, with no script, served under the same headers as every other answer. Titles and names are what the
 // owner or an agent wrote: always text, never markup.
-import { GEIST, OPEN_MONO, OPEN_MONO_BOLD } from "./site-fonts";
+import { GEIST, OPEN_MONO, OPEN_MONO_BOLD, PIXELIFY } from "./site-fonts";
 
 export interface SitePage {
   name: string;
@@ -48,8 +48,22 @@ function card(page: SitePage, now: number): string {
   );
 }
 
+// The planet of docs/brand/prism-orbit.svg, as the app's `Planet` draws it (workers/api/app/src/components/planet.tsx).
+const PLANET =
+  '<svg viewBox="9 27 78 49" shape-rendering="crispEdges" aria-hidden="true"><defs>' +
+  '<path id="ring" d="M9 59h3v-4h4v-4h6v-3h5v3h-4v4h-5v4h-3v4h14v-2h11v-3h11v-4h10v-4h9v-4h7v-4h4v-5h6v8h-4v5h-7v4h-9v4H57v4H46v4H34v3H21v1h-8v-3H9z"/></defs>' +
+  '<use href="#ring" fill="#7854ae" transform="rotate(180 48 51.5)"/><g transform="translate(4 1)">' +
+  '<path fill="#592e94" d="M34 26h20v4h8v4h4v8h4v17h-4v8h-4v4h-8v4H34v-4h-8v-4h-4v-8h-4V42h4v-8h4v-4h8z"/>' +
+  '<path fill="#9663df" d="M34 27h20v4h8v4h4v15h-7v4h-9v4H36v-4H25v-5h-6v-7h4v-8h4v-4h7z"/>' +
+  '<path fill="#d89cfa" d="M34 30h17v4h-6v4H32v4h-8v-5h4v-4h6z"/>' +
+  '<path fill="#bd80ee" d="M43 42h19v4H51v4H37v-4h6zM52 66h9v3h-9z"/></g>' +
+  '<use href="#ring" fill="#fa8caa"/>' +
+  '<path fill="#ffcfac" d="M15 63h14v-2h11v-3h11v-4h10v-4h9v-4h7v-4h4v-4h3v7h-4v4h-8v4h-9v4H53v4H42v3H31v2H15z"/>' +
+  '<path fill="#9ff1ee" d="M27 66h15v-2h11v-3h10v-4h9v-4h7v2h-7v4h-9v4H53v3H42v2H27z"/></svg>';
+
 const STYLE = `@font-face{font-family:"Geist Variable";font-weight:100 900;font-display:swap;src:url(data:font/woff2;base64,${GEIST}) format("woff2")}
 @font-face{font-family:OpenMono;font-weight:400;font-display:swap;src:url(data:font/woff2;base64,${OPEN_MONO}) format("woff2")}
+@font-face{font-family:"Pixelify Sans";font-weight:600;font-display:swap;src:url(data:font/woff2;base64,${PIXELIFY}) format("woff2")}
 @font-face{font-family:OpenMono;font-weight:700;font-display:swap;src:url(data:font/woff2;base64,${OPEN_MONO_BOLD}) format("woff2")}
 :root{color-scheme:light dark;--background:#faf7ff;--foreground:#1b1736;--card:#fff;--muted:#efe8fb;--muted-foreground:#5f4f8a;--border:#ddd0f5;--ring:#7854ae}
 @media (prefers-color-scheme:dark){:root{--background:#100f25;--foreground:#f4eefc;--card:#1b1736;--muted:#291d45;--muted-foreground:#b4a3d9;--border:#3a3160;--ring:#bd80ee}}
@@ -58,7 +72,8 @@ html{background:var(--background)}
 body{margin:0;background:var(--background);color:var(--foreground);font:1rem/1.5 "Geist Variable",ui-sans-serif,system-ui,sans-serif}
 main{max-width:72rem;margin:0 auto;padding:2rem 1rem}
 h1,h2{font-family:OpenMono,ui-monospace,SFMono-Regular,Menlo,monospace}
-h1{margin:0;font-size:1.875rem;line-height:2.25rem;font-weight:700;letter-spacing:-.025em}
+h1{display:flex;align-items:center;gap:.625rem;margin:0;font:600 1.875rem/2.25rem "Pixelify Sans","Geist Variable",sans-serif;letter-spacing:-.025em}
+h1 svg{height:2rem;width:auto;flex:none;image-rendering:pixelated}
 .host{margin:.25rem 0 1.5rem;font-size:.875rem;line-height:1.25rem;color:var(--muted-foreground);overflow-wrap:anywhere}
 ul{display:grid;grid-template-columns:minmax(0,1fr);gap:1.25rem;list-style:none;margin:0;padding:0}
 @media (min-width:40rem){main{padding-inline:1.5rem}ul{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -93,7 +108,7 @@ ${STYLE}
 </head>
 <body>
 <main>
-<h1>Spectral Plane</h1>
+<h1>${PLANET}Spectral Plane</h1>
 <p class="host">${escaped(hostname)}</p>
 ${list}
 </main>
