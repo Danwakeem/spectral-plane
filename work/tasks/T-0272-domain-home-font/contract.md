@@ -1,7 +1,7 @@
 ---
 id: T-0272
 title: "Custom domains: drop the font the home page no longer uses"
-status: in-review
+status: done
 objective: INIT-003
 assignee: executive
 reviewer: reviewer
