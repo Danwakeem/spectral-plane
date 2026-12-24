@@ -143,6 +143,20 @@ describe("connect, check, live", () => {
     expect([cloud.creates(), await served()]).toEqual([1, true]);
   });
 
+  it("takes no empty DNS answer for a claim that is not live", async () => {
+    const a = await person();
+    await domainOf(connect(a));
+    // The name exists and neither question returns a record.
+    cloud.dns.set(HOST, {});
+    // A waiting claim, then the failed one it becomes.
+    for (let i = 0; i < 2; i++) expect(await domainOf(check(a))).toMatchObject({ state: "failed", reason: expect.stringMatching(/no DNS record/) });
+    expect([cloud.creates(), await held()]).toEqual([0, 0]);
+    await pointAt(a);
+    expect((await domainOf(check(a)))!.state).toBe("issuing");
+    cloud.dns.set(HOST, {});
+    expect((await domainOf(check(a)))!.state).toBe("failed");
+  });
+
   it("changes nothing when DNS or the quota cannot be read", async () => {
     const a = await person();
     await domainOf(connect(a));
@@ -293,6 +307,44 @@ describe("the cap", () => {
   });
 });
 
+describe("a lost create, while the zone has other hostnames", () => {
+  /** A claim whose create was lost, on a zone where `total_count` is more than the list by name returns. */
+  async function lostCreate(lost: "before" | "after") {
+    cloud.hostnames.set("other", { id: "other", hostname: "other.example.org", status: "active", sslStatus: "active" });
+    const a = await person();
+    await domainOf(connect(a));
+    await pointAt(a);
+    cloud.failCreate = lost;
+    await domainOf(check(a));
+    cloud.failCreate = null;
+    return a;
+  }
+
+  it("is recorded by the cron when it arrived, and freed by the cron when it did not", async () => {
+    await lostCreate("after");
+    await tend("frequent", 10 * MINUTE);
+    expect((await rows())[0]).toMatchObject({ held: 1, cfId: cloud.named(HOST)[0]!.id });
+    await env.DB.prepare("DELETE FROM domains").run();
+    cloud.hostnames.clear();
+
+    await lostCreate("before");
+    await tend("frequent", 10 * MINUTE);
+    expect([(await rows())[0]!.held, await held()]).toEqual([0, 0]);
+  });
+
+  it("lets Check again send another", async () => {
+    const a = await lostCreate("before");
+    expect((await domainOf(check(a, {}, 10 * MINUTE)))!.state).toBe("issuing");
+    expect([cloud.creates(), cloud.named(HOST).length]).toEqual([2, 1]);
+  });
+
+  it.each(["before", "after"] as const)("lets Remove finish (lost %s it arrived)", async (lost) => {
+    const a = await lostCreate(lost);
+    await removeDomain(input(a), ctx(10 * MINUTE));
+    expect([await rows(), cloud.named(HOST).length]).toEqual([[], 0]);
+  });
+});
+
 describe("removal and the cron", () => {
   it("stops serving in the same write, keeps the place until the delete is confirmed, and lets the owner connect another", async () => {
     const a = await person();
@@ -390,6 +442,8 @@ describe("removal and the cron", () => {
     { total_pages: 2 },
     { total_count: 21 },
     undefined,
+    // A full page, though the paging says it is the only one.
+    { page: 1, per_page: 1000, count: 1000, total_count: 1000, total_pages: 1 },
   ])("keeps the place when the list that lacks the name may not be all of it (%j)", async (result_info) => {
     const a = await person();
     await domainOf(connect(a));
@@ -397,7 +451,7 @@ describe("removal and the cron", () => {
     cloud.failCreate = "after";
     await check(a);
     cloud.failCreate = null;
-    const others = Array.from({ length: 20 }, (_, i) => ({ id: `z${i}`, hostname: `z${i}.example.org`, status: "active", ssl: { status: "active" } }));
+    const others = Array.from({ length: result_info?.count ?? 20 }, (_, i) => ({ id: `z${i}`, hostname: `z${i}.example.org`, status: "active", ssl: { status: "active" } }));
     const partial = otherwise((url) => (url.includes("custom_hostnames?") ? Response.json({ success: true, errors: [], result: others, result_info }) : undefined));
     await tendDomains("frequent", ctx(10 * MINUTE, partial));
     await removeDomain(input(a), ctx(20 * MINUTE, partial));
@@ -430,6 +484,43 @@ describe("removal and the cron", () => {
     const hooked = {
       ...base.store,
       removeDomain: async (id: string) => {
+        checking = checkDomain(input(a), ctx(10 * MINUTE, slow));
+        await posted;
+        await base.store.removeDomain(id);
+      },
+    };
+    await removeDomain(input(a), { ...base, store: hooked });
+    arrive();
+    await checking;
+    expect([await held(), cloud.hostnames.size]).toEqual([1, 1]);
+    await tend("frequent", 20 * MINUTE);
+    expect([await held(), cloud.hostnames.size]).toEqual([0, 0]);
+  });
+
+  it("does not delete a removed row whose id was cleared and whose create was sent again since it was read", async () => {
+    const a = await person();
+    await live(a);
+    // Forced order: the removal reads the row and its id; one check finds the hostname gone and clears the id, the next sends a create,
+    // which is held on its way; the removal then writes, deletes the old id and deletes the row.
+    let arrive!: () => void;
+    const gate = new Promise<void>((resolve) => (arrive = resolve));
+    let sent!: () => void;
+    const posted = new Promise<void>((resolve) => (sent = resolve));
+    const slow = otherwise(async (_url, init) => {
+      if (init.method === "POST") {
+        sent();
+        await gate;
+      }
+      return undefined;
+    });
+    let checking!: ReturnType<typeof checkDomain>;
+    const base = ctx(10 * MINUTE);
+    const hooked = {
+      ...base.store,
+      removeDomain: async (id: string) => {
+        cloud.hostnames.clear();
+        await domainOf(check(a, {}, 10 * MINUTE));
+        expect((await rows())[0]).toMatchObject({ held: 1, cfId: null });
         checking = checkDomain(input(a), ctx(10 * MINUTE, slow));
         await posted;
         await base.store.removeDomain(id);

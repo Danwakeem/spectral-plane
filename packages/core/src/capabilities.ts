@@ -5369,7 +5369,8 @@ async function releaseRemoved(row: StoredDomain, ctx: Pick<DomainContext, "store
     id = found.id;
   }
   await domains.hostnames.remove(id);
-  await ctx.store.deleteRemovedDomain(row.id);
+  // A row that had an id is deleted only while it still has that one: a create sent since may have given it another, or none yet.
+  await ctx.store.deleteRemovedDomain(row.id, undefined, row.cfId ?? undefined);
 }
 
 /** The domain of the person's own space, or of `space`, if any. */

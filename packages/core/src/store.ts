@@ -607,9 +607,10 @@ export interface ArtifactStore extends AbuseStore {
   removeDomain(id: string): Promise<void>;
   /**
    * Deletes a 'removing' row once Cloudflare no longer has its hostname: this frees the place. With `unsentSince`, for a row that was not
-   * found by name: only while it has no id and no create has been sent for it since then, in the statement that deletes.
+   * found by name: only while it has no id and no create has been sent for it since then, in the statement that deletes. With `cfId`, for a row
+   * whose id was known: only while it still has that id.
    */
-  deleteRemovedDomain(id: string, unsentSince?: string): Promise<void>;
+  deleteRemovedDomain(id: string, unsentSince?: string, cfId?: string): Promise<void>;
   /**
    * Held rows for the cron, least lately looked at first: 'pending' (being removed, being issued, or with no id) or 'settled' (live or failed,
    * with an id, last looked at before `before`).
