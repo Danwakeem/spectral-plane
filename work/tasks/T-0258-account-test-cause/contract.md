@@ -1,7 +1,7 @@
 ---
 id: T-0258
 title: "Find why the Account browser test failed on #313 and fix the cause"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
