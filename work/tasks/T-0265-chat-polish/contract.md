@@ -1,7 +1,7 @@
 ---
 id: T-0265
 title: "Assistant chat: keep focus, no doubled words, a lost answer that arrived"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
