@@ -30,7 +30,7 @@ BS=$(printf '%b' '\0134') # one backslash, for the escape fixtures
 GATE="        if: steps.fresh.outputs.fresh == 'true'"
 ROLLBACK_IF="        if: failure() && steps.deploy_start.outputs.started == 'true'"
 # Raise or lower this with the cases: it fails a run that silently skips some.
-EXPECTED_CHECKS=710
+EXPECTED_CHECKS=711
 MAX_WORKERS=8
 
 passed=0
@@ -1083,6 +1083,10 @@ BAD_KEY_VAR="vars holds KEY_AGENT_CLAUDE_CODE_DESK: a publish key under vars wou
 fixture
 jq '.vars.KEY_AGENT_CLAUDE_CODE_DESK = "made-up-not-a-key"' "$ROOT/$CONFIG" >"$CONFIG"
 rejects "a KEY_ var in the API config" "$CONFIG: $BAD_KEY_VAR"
+# Nor the token of the custom hostnames (T-0260).
+fixture
+jq '.vars.CF_HOSTNAMES_TOKEN = "made-up-not-a-token"' "$ROOT/$CONFIG" >"$CONFIG"
+rejects "the hostnames token under vars" "$CONFIG: vars holds CF_HOSTNAMES_TOKEN: an API token under vars would be public"
 fixture
 jq '.env.staging.vars.KEY_AGENT_CLAUDE_CODE_DESK = "made-up-not-a-key"' "$ROOT/$CONFIG" >"$CONFIG"
 rejects "a KEY_ var in an environment of the API config" "$CONFIG: $BAD_KEY_VAR"

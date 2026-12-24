@@ -1,6 +1,7 @@
 import { ImageIcon, LogOutIcon, PlusIcon, ShieldCheckIcon, UnlinkIcon } from "lucide-react";
 import { useFetcher, useLoaderData, useRouteLoaderData, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { ConfirmButton, ListRow, Said, type Outcome } from "@/components/list-row";
+import { DomainCard } from "@/components/domain-card";
 import { accountResult, dismiss } from "@/components/notices";
 import { SignOut } from "@/components/top-bar";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -12,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import {
   getAccount,
+  getDomain,
   leave,
   removePicture,
   removeWay,
@@ -21,6 +23,7 @@ import {
   pictureFrom,
   type AccountData,
   type Change,
+  type DomainLoad,
   type SessionData,
 } from "@/lib/api";
 
@@ -28,11 +31,14 @@ interface Data {
   account: AccountData;
   /** What the server-rendered "Add a way" said when it brought the person back (`?done=`), or null. */
   came: Outcome | null;
+  /** The person's own space's domain (T-0260). */
+  domain: DomainLoad;
 }
 
 export async function loader({ request }: LoaderFunctionArgs): Promise<Data> {
   const search = new URL(request.url).searchParams;
-  return { account: await getAccount(), came: accountResult(search.get("done"), search.get("p")) };
+  const [account, domain] = await Promise.all([getAccount(), getDomain(null)]);
+  return { account, came: accountResult(search.get("done"), search.get("p")), domain };
 }
 
 const HOW = { first: "Made this account", link: "Added by you", email: "Added because its address matched" } as const;
@@ -108,7 +114,7 @@ export async function action({ request }: ActionFunctionArgs): Promise<Outcome> 
 const initial = (name: string) => Array.from(name.trim())[0]?.toUpperCase() ?? "?";
 
 export function Component() {
-  const { account, came } = useLoaderData() as Data;
+  const { account, came, domain } = useLoaderData() as Data;
   const session = useRouteLoaderData("root") as SessionData;
   const fetcher = useFetcher<Outcome>();
   const busy = fetcher.state !== "idle";
@@ -258,6 +264,8 @@ export function Component() {
           </div>
         </CardFooter>
       </Card>
+
+      <DomainCard load={domain} space={null} csrf={session.csrf} />
 
       <Card>
         <CardHeader>

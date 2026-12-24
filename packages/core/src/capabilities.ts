@@ -1,6 +1,6 @@
 import { same, type AgentPrincipal, type KeyPath } from "./auth";
 import { ABUSE_SHOWN_DAYS, ANYONE, utcDay, type NoticeKind } from "./abuse";
-import { isPageName, normalHost, pageNameProblem } from "./site-names";
+import { domainName, isPageName, normalHost, pageNameProblem } from "./site-names";
 import { newLinkId, sha256Hex, uuidv7 } from "./ids";
 import { previewSlotOf } from "./preview-slot";
 import { TEMPLATES, type TemplateCategory } from "./templates";
@@ -15,7 +15,7 @@ import { anchorOf, MAX_ANCHOR_BYTES, MAX_COMMENT_BYTES, MAX_COMMENT_CHARS, noteO
 import { checkProfilePicture, MAX_PROFILE_PICTURE_BYTES, pictureHostAllowed, sizedPictureAddress, type PictureProvider } from "./profile-picture";
 import { stripJpegMetadata } from "./jpeg";
 import { stripPngMetadata } from "./png";
-import type { ArtifactRecord, ArtifactState, ArtifactStore, CommentGuard, CommentOutcome, FolderRow, ImageFetcher, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, MyListedPage, PageGrantRole, PageSpace, SharedListedPage, SpaceRole, StoredComment, StoredPicture, StoredWay, WriteGuard } from "./store";
+import type { ArtifactRecord, ArtifactState, ArtifactStore, CommentGuard, CommentOutcome, FolderRow, ImageFetcher, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, MyListedPage, PageGrantRole, PageSpace, SharedListedPage, SpaceRole, StoredComment, StoredDomain, StoredPicture, StoredWay, WriteGuard } from "./store";
 
 export const MAX_HTML_BYTES = 1_048_576;
 export const MAX_TITLE_CODE_POINTS = 200;
@@ -4728,6 +4728,13 @@ export async function settleModelCall(input: { callId: number; neurons?: unknown
 // counted in the store before every call, keeps a paid plan inside what it includes. No input of a caller reaches it:
 // the adapter calls `takeScreenshot` only after a publish or revise succeeded, and the nightly job calls `catchUpScreenshots`.
 
+/**
+ * The most custom hostnames that may exist at Cloudflare (R-0027 §2, FDN-107). 100 are included on the zone and Cloudflare does not stop
+ * there, so this is the only stop before a charge: a place is taken in one statement before the create call and freed only when Cloudflare
+ * no longer has the name. Raising it past 100 is a founder decision (AP-025).
+ */
+export const DOMAIN_CAP = 50;
+
 /** Our cap on Browser Run, per UTC day (R-0018 §7.5). Cloudflare's own allowance on Workers Free is 10 minutes (600,000 ms). */
 export const SCREENSHOT_CAP = {
   calls: 40,
@@ -5176,3 +5183,350 @@ export async function declineInvite(input: unknown, ctx: PersonContext): Promise
   if (typeof secret !== "string" || !INVITE_SECRET.test(secret)) return noSuchInvite();
   return { ok: true, value: { declined: true } };
 }
+
+// ---- A space's own domain: connect, check, remove (R-0027 §2 to §5, T-0260) ----------------------------------------
+// Session only: no key, connection, `/v1` route or MCP tool reaches these. An Admin of a space, or the person for their own.
+// States: 'waiting' (the claim; nothing at Cloudflare) → 'issuing' (the CNAME named this claim, a place was taken, the create was
+// sent) → 'live' (both of Cloudflare's statuses active). 'failed' carries why and may be checked again. 'removing' is not served
+// and waits for Cloudflare to confirm the delete. Only 'live' is ever served (`readLiveDomain`).
+
+/** The CNAME target of a claim is `<its token>.` this. */
+export const DOMAIN_TARGET_SUFFIX = "domains.speck.page";
+/** How long a create that did not answer is waited for before "not there" is believed. */
+export const DOMAIN_SETTLE_MS = 5 * 60_000;
+/** The most domains, verified or not, one account may have claimed at once, across its spaces. */
+export const DOMAIN_CLAIMS_PER_ACCOUNT = 10;
+/** Rows one cron run looks at: each costs up to two or three outside requests, and a run on Workers Free has 50. */
+export const DOMAIN_JOB_ROWS = { frequent: 10, nightly: 20 } as const;
+/** A live domain the nightly run did not reach is looked at by the ten-minute run after this long. */
+const DOMAIN_RECHECK_MS = 25 * 3_600_000;
+
+/** A custom hostname as Cloudflare reports it. */
+export interface HostnameRecord {
+  id: string;
+  status: string;
+  sslStatus: string;
+}
+
+/** Cloudflare's custom hostnames of our one zone. Every method throws when Cloudflare did not give an answer to rely on. */
+export interface HostnameProvider {
+  create(hostname: string): Promise<HostnameRecord>;
+  /** Null: Cloudflare says it does not have it. */
+  get(id: string): Promise<HostnameRecord | null>;
+  find(hostname: string): Promise<HostnameRecord | null>;
+  /** Asks for validation to be tried again. */
+  recheck(id: string): Promise<void>;
+  /** Resolves once Cloudflare no longer has it. */
+  remove(id: string): Promise<void>;
+  /** How many custom hostnames count against the quota. */
+  quotaUsed(): Promise<number>;
+}
+
+/** The public DNS records of one name. Throws when they could not be read, which says nothing about them. */
+export interface DnsReader {
+  /** `noName`: the resolver says there is no such name at all; without it, an empty answer only says no record was seen. */
+  read(hostname: string): Promise<{ cname: string | null; addresses: boolean; noName: boolean }>;
+}
+
+export interface DomainClients {
+  hostnames: HostnameProvider;
+  dns: DnsReader;
+}
+
+/** `domains` is absent where no token is configured: then every capability here refuses and nothing is asked of anyone. */
+export interface DomainContext extends PersonContext {
+  domains?: DomainClients;
+  /** For the opaque handles `spaceToManage` shares with the other space capabilities. */
+  authorKeySecret?: string;
+}
+
+export interface DomainView {
+  hostname: string;
+  state: "waiting" | "issuing" | "live" | "failed";
+  /** Why, when failed; our own words. */
+  reason: string | null;
+  /** The one record to add at the domain's DNS host. */
+  record: { type: "CNAME"; name: string; target: string };
+}
+
+export interface DomainAnswer {
+  domain: DomainView | null;
+}
+
+const DOMAINS_UNAVAILABLE = "domains are not available yet";
+const NO_DOMAIN = "no domain is connected here";
+const NO_ROOM = "Spectral Plane has no room for another domain just now, so nothing was set up.";
+const DNS_UNREADABLE = "DNS could not be read just now, so nothing was changed. Please try again.";
+const CLOUDFLARE_SILENT = "the certificate service did not answer just now. Please try again in a moment.";
+
+const WHY = {
+  noRecord: "There is no DNS record at this name yet. Add the record below, then check again. A new record can take a while to show.",
+  proxied: "This name answers with an address and no CNAME record. If you added the record, set it to DNS only (no proxy), then check again.",
+  wrongTarget: "The CNAME record at this name points somewhere else. Change its target to the one below, then check again.",
+  moved: "The name no longer points here, so it is not served.",
+  blocked: "The certificate service refused this name.",
+  deleted: "The certificate service dropped this name.",
+  timedOut: "No certificate was issued in time. A CAA record on your domain can stop it.",
+  inactive: "The certificate service no longer says this name is active.",
+  replaced: "Another claim for this name passed the DNS check, so the name moved there.",
+  notSetUp: "The name could not be set up. Check again to try once more.",
+} as const;
+
+const targetOf = (row: StoredDomain): string => `${row.token}.${DOMAIN_TARGET_SUFFIX}`;
+const settledBefore = (now: Date): string => new Date(now.getTime() - DOMAIN_SETTLE_MS).toISOString();
+const settled = (row: StoredDomain, now: Date): boolean => row.heldAt === null || row.heldAt < settledBefore(now);
+
+async function domainAnswer(owner: string, ctx: DomainContext): Promise<Result<DomainAnswer>> {
+  const row = await ctx.store.domainOf(owner);
+  if (!row || row.state === "removing") return { ok: true, value: { domain: null } };
+  return {
+    ok: true,
+    value: {
+      domain: {
+        hostname: row.hostname,
+        state: row.state,
+        reason: row.state === "failed" ? row.reason : null,
+        record: { type: "CNAME", name: row.hostname, target: targetOf(row) },
+      },
+    },
+  };
+}
+
+/** Whose domain a request is about, or why the caller may not touch it. Who the caller is comes first, so nobody else learns whether domains are on. */
+async function domainOwner(input: unknown, ctx: DomainContext, write: boolean): Promise<Result<{ owner: string; by: string; domains: DomainClients }>> {
+  const person = await personOf(input, ctx, write);
+  if (!person.ok) return person;
+  const by = person.value.principal.account!;
+  let owner = by;
+  const named = field(input, "space");
+  if (named !== undefined && named !== null) {
+    const space = await spaceToManage(person.value, ctx, named, "manage its domain");
+    if (!space.ok) return space;
+    owner = space.value.id;
+  }
+  if (write && person.value.session.held) return fail("held", "this session may not change a domain yet");
+  if (!ctx.domains) return fail("unavailable", DOMAINS_UNAVAILABLE);
+  return { ok: true, value: { owner, by, domains: ctx.domains } };
+}
+
+/**
+ * What the public DNS says is wrong with the claim's record, or null. Null means its CNAME is exactly this claim's target, or, for a live
+ * domain only, that the answer says nothing definite (the name exists and no record came back): one such answer takes nothing down.
+ * Throws if DNS could not be read.
+ */
+async function recordProblem(row: StoredDomain, domains: DomainClients): Promise<string | null> {
+  const found = await domains.dns.read(row.hostname);
+  if (found.cname !== null) return found.cname.toLowerCase().replace(/\.$/, "") === targetOf(row) ? null : WHY.wrongTarget;
+  if (found.addresses) return WHY.proxied;
+  return row.state === "live" && !found.noName ? null : WHY.noRecord;
+}
+
+/** Where Cloudflare's two statuses leave a row whose record is right. A live row stays live through a certificate renewal. */
+function stateFrom(row: StoredDomain, found: HostnameRecord): { state: "issuing" | "live" | "failed"; reason: string | null } {
+  const failed = (reason: string) => ({ state: "failed" as const, reason });
+  if (found.status === "moved") return failed(WHY.moved);
+  if (found.status === "blocked") return failed(WHY.blocked);
+  if (found.status === "deleted") return failed(WHY.deleted);
+  if (found.sslStatus.endsWith("_timed_out")) return failed(WHY.timedOut);
+  const active = found.status === "active" || found.status === "active_redeploying";
+  if (row.state === "live") return active ? { state: "live", reason: null } : failed(WHY.inactive);
+  return { state: active && found.sslStatus === "active" ? "live" : "issuing", reason: null };
+}
+
+/** Reads a held row's hostname from Cloudflare and moves the row to what it says. Only for a row whose record was just found right. */
+async function followCloudflare(row: StoredDomain, ctx: Pick<DomainContext, "store" | "now">, domains: DomainClients): Promise<void> {
+  if (row.cfId === null) return;
+  const found = await domains.hostnames.get(row.cfId);
+  if (!found) {
+    await ctx.store.clearDomainHostnameId(row.id, row.cfId);
+    // A live row whose hostname is gone is a deleted one: it stops being served now.
+    if (row.state === "live") await ctx.store.setDomainState({ id: row.id, state: "failed", reason: WHY.deleted, at: ctx.now.toISOString() });
+    return;
+  }
+  await ctx.store.setDomainState({ id: row.id, ...stateFrom(row, found), at: ctx.now.toISOString() });
+}
+
+/** Sends the create for a row that holds a place. A failure keeps the place: the cron looks the name up and records or frees it. */
+async function createAt(row: StoredDomain, ctx: Pick<DomainContext, "store">, domains: DomainClients): Promise<void> {
+  try {
+    const made = await domains.hostnames.create(row.hostname);
+    await ctx.store.setDomainHostnameId(row.id, made.id);
+  } catch {
+    // It may have arrived. Nothing is assumed.
+  }
+}
+
+/** Deletes a removed row's hostname at Cloudflare and then the row. Throws, or leaves the row, when that is not yet confirmed. */
+async function releaseRemoved(row: StoredDomain, ctx: Pick<DomainContext, "store" | "now">, domains: DomainClients): Promise<void> {
+  let id = row.cfId;
+  if (id === null) {
+    const found = await domains.hostnames.find(row.hostname);
+    if (!found) {
+      // A create still on its way may yet arrive: "not there" is believed only after a while, judged on the row as it is when deleted.
+      await ctx.store.deleteRemovedDomain(row.id, settledBefore(ctx.now));
+      return;
+    }
+    id = found.id;
+  }
+  await domains.hostnames.remove(id);
+  await ctx.store.deleteRemovedDomain(row.id);
+}
+
+/** The domain of the person's own space, or of `space`, if any. */
+export async function getDomain(input: unknown, ctx: DomainContext): Promise<Result<DomainAnswer>> {
+  const who = await domainOwner(input, ctx, false);
+  return who.ok ? domainAnswer(who.value.owner, ctx) : who;
+}
+
+/** Records a claim on `hostname` and answers with the record to add. Nothing is created at Cloudflare. */
+export async function connectDomain(input: unknown, ctx: DomainContext): Promise<Result<DomainAnswer>> {
+  const who = await domainOwner(input, ctx, true);
+  if (!who.ok) return who;
+  const { owner, by, domains } = who.value;
+  const name = domainName(field(input, "hostname"));
+  if ("problem" in name) return fail("invalid_request", `${name.problem}, so nothing was saved.`);
+  const at = ctx.now.toISOString();
+  // Said early where there is plainly no room. The place itself is taken by the check, which reads both numbers again.
+  let used = 0;
+  try {
+    used = await domains.hostnames.quotaUsed();
+    await ctx.store.setDomainQuota(used, at);
+  } catch {
+    // Read again before anything is created.
+  }
+  const places = await ctx.store.domainPlaces(name.hostname);
+  if (!places.hostnameHeld && (places.held >= DOMAIN_CAP || used >= DOMAIN_CAP)) return fail("limit_reached", NO_ROOM);
+  // The claim's secret half of the DNS target: 130 random bits, one DNS label.
+  const outcome = await ctx.store.claimDomain({ id: crypto.randomUUID(), owner, hostname: name.hostname, token: newLinkId(), by, at, maxPerAccount: DOMAIN_CLAIMS_PER_ACCOUNT });
+  if (outcome === "exists") return fail("conflict", "a domain is already connected here. Remove it first to connect another.");
+  if (outcome === "too_many") return fail("limit_reached", `you have ${DOMAIN_CLAIMS_PER_ACCOUNT} domains already, the most there can be, so nothing was saved.`);
+  if (outcome === "refused") return fail("conflict", "nothing was saved. Reload and try again.");
+  return domainAnswer(owner, ctx);
+}
+
+/**
+ * Reads the claim's CNAME and, only if it is exactly this claim's target, takes a place under the cap and asks Cloudflare for the hostname,
+ * or follows the one already asked for. A newer claim that passes takes an older one's hostname, and its place, over.
+ */
+export async function checkDomain(input: unknown, ctx: DomainContext): Promise<Result<DomainAnswer>> {
+  const who = await domainOwner(input, ctx, true);
+  if (!who.ok) return who;
+  const { owner, domains } = who.value;
+  const row = await ctx.store.domainOf(owner);
+  if (!row) return fail("not_found", NO_DOMAIN);
+  const at = ctx.now.toISOString();
+  let problem: string | null;
+  try {
+    problem = await recordProblem(row, domains);
+  } catch {
+    return fail("unavailable", DNS_UNREADABLE);
+  }
+  if (problem !== null) {
+    await ctx.store.setDomainState({ id: row.id, state: "failed", reason: problem, at });
+    return domainAnswer(owner, ctx);
+  }
+  try {
+    if (!row.held) {
+      // A takeover creates nothing, so only a new place asks how many there are. No answer, no create.
+      if (!(await ctx.store.domainPlaces(row.hostname)).hostnameHeld) await ctx.store.setDomainQuota(await domains.hostnames.quotaUsed(), at);
+      const outcome = await ctx.store.reserveDomain({ id: row.id, max: DOMAIN_CAP, at, replaced: WHY.replaced });
+      if (outcome === "refused") {
+        // Also what a second check at the same moment gets, once the first has the place.
+        if (!(await ctx.store.domainOf(owner))?.held) return fail("limit_reached", NO_ROOM);
+      } else if (outcome === "reserved") await createAt(row, ctx, domains);
+    } else if (row.cfId === null) {
+      const found = await domains.hostnames.find(row.hostname);
+      if (found) await ctx.store.setDomainHostnameId(row.id, found.id);
+      else if (await ctx.store.retryDomainCreate({ id: row.id, before: settledBefore(ctx.now), at })) await createAt(row, ctx, domains);
+    } else if (row.state === "failed") {
+      await domains.hostnames.recheck(row.cfId);
+    }
+  } catch {
+    return fail("unavailable", CLOUDFLARE_SILENT);
+  }
+  const now = await ctx.store.domainOf(owner);
+  if (now?.held && now.id === row.id) {
+    // A row whose create has not answered shows as being issued, not as the failure it had before.
+    if (now.cfId === null) await ctx.store.setDomainState({ id: now.id, state: "issuing", reason: null, at });
+    try {
+      await followCloudflare(now, ctx, domains);
+    } catch {
+      // The cron, or the next check, reads it.
+    }
+  }
+  return domainAnswer(owner, ctx);
+}
+
+/** Removes the domain: it stops being served at once; the hostname is deleted at Cloudflare now, or by the cron until it is confirmed. */
+export async function removeDomain(input: unknown, ctx: DomainContext): Promise<Result<DomainAnswer>> {
+  const who = await domainOwner(input, ctx, true);
+  if (!who.ok) return who;
+  const { owner, domains } = who.value;
+  const row = await ctx.store.domainOf(owner);
+  if (row) {
+    await ctx.store.removeDomain(row.id);
+    if (row.held) {
+      try {
+        await releaseRemoved({ ...row, state: "removing" }, ctx, domains);
+      } catch {
+        // The row keeps its place; the cron tries again.
+      }
+    }
+  }
+  return { ok: true, value: { domain: null } };
+}
+
+/**
+ * The cron's part. 'frequent' finishes removals, creates that did not answer and hostnames being issued; 'nightly' reads Cloudflare's own
+ * count and looks again at live and failed ones. One row's failure holds no other back. `uncounted`: Cloudflare has more hostnames than our
+ * rows, which the caller logs.
+ */
+export async function tendDomains(
+  run: "frequent" | "nightly",
+  ctx: Pick<DomainContext, "store" | "now" | "domains">,
+): Promise<{ uncounted: boolean }> {
+  const domains = ctx.domains;
+  if (!domains) return { uncounted: false };
+  const at = ctx.now.toISOString();
+  let uncounted = false;
+  let rows: StoredDomain[];
+  if (run === "nightly") {
+    try {
+      const used = await domains.hostnames.quotaUsed();
+      await ctx.store.setDomainQuota(used, at);
+      uncounted = used > (await ctx.store.domainPlaces("")).held;
+    } catch {
+      // The count of before stays, and a new place reads it again.
+    }
+    rows = await ctx.store.domainsDue({ kind: "settled", before: at, limit: DOMAIN_JOB_ROWS.nightly });
+  } else {
+    rows = await ctx.store.domainsDue({ kind: "pending", before: at, limit: DOMAIN_JOB_ROWS.frequent });
+    if (rows.length < DOMAIN_JOB_ROWS.frequent) {
+      const before = new Date(ctx.now.getTime() - DOMAIN_RECHECK_MS).toISOString();
+      rows = [...rows, ...(await ctx.store.domainsDue({ kind: "settled", before, limit: DOMAIN_JOB_ROWS.frequent - rows.length }))];
+    }
+  }
+  for (const row of rows) {
+    await ctx.store.touchDomain(row.id, at);
+    try {
+      if (row.state === "removing") await releaseRemoved(row, ctx, domains);
+      else if (row.cfId === null) {
+        if (!settled(row, ctx.now)) continue;
+        const found = await domains.hostnames.find(row.hostname);
+        if (found) await ctx.store.setDomainHostnameId(row.id, found.id);
+        else await ctx.store.freeDomainPlace({ id: row.id, before: settledBefore(ctx.now), reason: WHY.notSetUp, at });
+      } else if (row.state === "failed") {
+        // Only whether Cloudflare still has it: a failed domain moves on when its person checks it.
+        if (!(await domains.hostnames.get(row.cfId))) await ctx.store.clearDomainHostnameId(row.id, row.cfId);
+      } else {
+        const problem = await recordProblem(row, domains);
+        if (problem !== null) await ctx.store.setDomainState({ id: row.id, state: "failed", reason: problem, at });
+        else await followCloudflare(row, ctx, domains);
+      }
+    } catch {
+      // Tried again at a later run.
+    }
+  }
+  return { uncounted };
+}
+

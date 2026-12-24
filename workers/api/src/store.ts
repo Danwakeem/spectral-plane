@@ -17,6 +17,7 @@ import type {
   StoredChange,
   StoredComment,
   StoredCommentThread,
+  StoredDomain,
   StoredSlot,
   StoredVersion,
   Takedown,
@@ -72,6 +73,9 @@ const otherLiveAdminSql = (space: string, account: string) =>
             WHERE oa.space_id = ${space} AND oa.role = 'admin' AND oa.account_id <> ${account} AND oac.suspended_at IS NULL AND oac.absorbed_into IS NULL)`;
 /** True (as SQL) when the creator of shared space `space` is suspended: the space is not served, so nothing joins it. */
 const creatorSuspendedSql = (space: string) => `EXISTS (SELECT 1 FROM spaces cs JOIN accounts cc ON cc.id = cs.created_by WHERE cs.id = ${space} AND cc.suspended_at IS NOT NULL)`;
+const DOMAIN_COLUMNS = "id, owner, hostname, token, state, held, cf_id AS cfId, held_at AS heldAt, reason";
+type DomainRow = Omit<StoredDomain, "held"> & { held: number };
+const domainRow = (row: DomainRow): StoredDomain => ({ ...row, held: row.held === 1 });
 /** A space role's rank as SQL (`role` is an SQL expression): admin 3, contributor 2, viewer 1, anything else 0. */
 const roleRank = (role: string) => `(CASE ${role} WHEN 'admin' THEN 3 WHEN 'contributor' THEN 2 WHEN 'viewer' THEN 1 ELSE 0 END)`;
 const spaceRole = (value: unknown): SpaceRole | null => (value === "viewer" || value === "contributor" || value === "admin" ? value : null);
@@ -478,7 +482,7 @@ export function artifactStore(env: Env): ArtifactStore {
                 a.visibility AS visibility,
                 a.visitor_edits AS visitorEdits,
                 (SELECT pn.name FROM page_names pn WHERE pn.artifact_id = a.id AND pn.owner = a.owner) AS shortName,
-                (SELECT dm.hostname FROM domains dm WHERE dm.owner = a.owner AND dm.state <> 'removing') AS domain
+                (SELECT dm.hostname FROM domains dm WHERE dm.owner = a.owner AND dm.state = 'live') AS domain
            FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.version = a.current_version
            LEFT JOIN page_folders pf ON pf.artifact_id = a.id AND pf.owner = ?1
            LEFT JOIN folders pff ON pff.id = pf.folder_id AND pff.owner = ?1
@@ -1136,6 +1140,9 @@ export function artifactStore(env: Env): ArtifactStore {
         env.DB.prepare(`DELETE FROM page_folders WHERE owner = ?1 AND ${gone} AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = ?1)`).bind(c.space),
         env.DB.prepare(`DELETE FROM folders WHERE owner = ?1 AND ${gone} AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = ?1)`).bind(c.space),
         env.DB.prepare(`DELETE FROM page_pins WHERE owner = ?1 AND ${gone} AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = ?1)`).bind(c.space),
+        // Its domain goes too (T-0260, R-0027 §4): a held one stops being served here and the cron deletes it at Cloudflare.
+        env.DB.prepare(`DELETE FROM domains WHERE owner = ?1 AND held = 0 AND ${gone} AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = ?1)`).bind(c.space),
+        env.DB.prepare(`UPDATE domains SET state = 'removing', reason = NULL WHERE owner = ?1 AND held = 1 AND ${gone} AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = ?1)`).bind(c.space),
       ]);
       if (results[0]!.meta.changes === 1) return "deleted";
       const row = await env.DB.prepare(
@@ -1743,6 +1750,14 @@ export function artifactStore(env: Env): ArtifactStore {
           env.DB.prepare(`UPDATE OR IGNORE space_members SET account_id = ?1 WHERE account_id = ?2 AND ${marked}`).bind(survivor, absorbed),
           env.DB.prepare(`DELETE FROM space_members WHERE account_id = ?2 AND ${marked}`).bind(survivor, absorbed),
           env.DB.prepare(`UPDATE spaces SET created_by = ?1 WHERE created_by = ?2 AND ${marked}`).bind(survivor, absorbed),
+          // 18 to 21. (T-0260, R-0027 §8) The absorbed account's own domain moves to the survivor if that has none; else it is removed.
+          env.DB.prepare(
+            `UPDATE domains SET owner = ?1 WHERE owner = ?2 AND state <> 'removing' AND ${marked}
+               AND NOT EXISTS (SELECT 1 FROM domains s WHERE s.owner = ?1 AND s.state <> 'removing')`,
+          ).bind(survivor, absorbed),
+          env.DB.prepare(`DELETE FROM domains WHERE owner = ?2 AND held = 0 AND ${marked}`).bind(survivor, absorbed),
+          env.DB.prepare(`UPDATE domains SET state = 'removing', reason = NULL WHERE owner = ?2 AND held = 1 AND ${marked}`).bind(survivor, absorbed),
+          env.DB.prepare(`UPDATE domains SET created_by = ?1 WHERE created_by = ?2 AND ${marked}`).bind(survivor, absorbed),
         ]);
       } catch {
         // A constraint (a GitHub number already on another account) rolls the whole batch back.
@@ -2026,6 +2041,139 @@ export function artifactStore(env: Env): ArtifactStore {
         .bind(owner, at, since, max)
         .run();
       return counted.meta.changes === 1;
+    },
+
+    // A space's own domain (T-0260). `held = 2` exists only inside `reserveDomain`'s batch.
+    async domainOf(owner) {
+      const row = await env.DB.prepare(`SELECT ${DOMAIN_COLUMNS} FROM domains WHERE owner = ? AND state <> 'removing'`).bind(owner).first<DomainRow>();
+      return row ? domainRow(row) : null;
+    },
+
+    async claimDomain({ id, owner, hostname, token, by, at, maxPerAccount }) {
+      // ?1 id, ?2 owner, ?3 hostname, ?4 token, ?5 who, ?6 at, ?7 the most claims. Who may claim is read in the statement that writes.
+      const done = await env.DB.prepare(
+        `INSERT OR IGNORE INTO domains (id, owner, hostname, token, state, held, created_by, created_at)
+         SELECT ?1, ?2, ?3, ?4, 'waiting', 0, ?5, ?6
+          WHERE (?2 = ?5 OR ${spaceAdminSql("?2", "?5")})
+            AND (SELECT COUNT(*) FROM domains WHERE created_by = ?5 AND state <> 'removing') < ?7`,
+      )
+        .bind(id, owner, hostname, token, by, at, maxPerAccount)
+        .run();
+      if (done.meta.changes === 1) return "claimed";
+      const why = await env.DB.prepare(
+        `SELECT EXISTS (SELECT 1 FROM domains WHERE owner = ?1 AND state <> 'removing') AS has,
+                (SELECT COUNT(*) FROM domains WHERE created_by = ?2 AND state <> 'removing') AS claims`,
+      )
+        .bind(owner, by)
+        .first<{ has: number; claims: number }>();
+      return why?.has === 1 ? "exists" : why && why.claims >= maxPerAccount ? "too_many" : "refused";
+    },
+
+    async domainPlaces(hostname) {
+      const row = await env.DB.prepare(
+        `SELECT (SELECT COUNT(*) FROM domains WHERE held = 1) AS held, EXISTS (SELECT 1 FROM domains WHERE held = 1 AND hostname = ?) AS has`,
+      )
+        .bind(hostname)
+        .first<{ held: number; has: number }>();
+      return { held: row?.held ?? 0, hostnameHeld: row?.has === 1 };
+    },
+
+    async setDomainQuota(used, at) {
+      await env.DB.prepare("INSERT OR REPLACE INTO domain_quota (id, used, read_at) VALUES (1, ?, ?)").bind(used, at).run();
+    },
+
+    async reserveDomain({ id, max, at, replaced }) {
+      // ?1 the claim. Its donor: another row that holds a place for the same hostname.
+      const claim = `d.id = ?1 AND d.held = 0 AND d.state IN ('waiting', 'failed')`;
+      const donor = `EXISTS (SELECT 1 FROM domains h WHERE h.hostname = d.hostname AND h.id <> d.id AND h.held = 1)`;
+      const taken = `(SELECT t.hostname FROM domains t WHERE t.id = ?1 AND t.held = 2)`;
+      const results = await env.DB.batch([
+        // A takeover: the claim gets Cloudflare's id while it still counts for nothing (the one-live-row-per-hostname index), then the other row lets go.
+        env.DB.prepare(
+          `UPDATE domains AS d SET held = 2, cf_id = (SELECT h.cf_id FROM domains h WHERE h.hostname = d.hostname AND h.id <> d.id AND h.held = 1 LIMIT 1)
+            WHERE ${claim} AND ${donor}`,
+        ).bind(id),
+        env.DB.prepare(
+          `UPDATE domains SET state = 'failed', held = 0, cf_id = NULL, reason = ?2, checked_at = ?3
+            WHERE hostname = ${taken} AND id <> ?1 AND held = 1 AND state <> 'removing'`,
+        ).bind(id, replaced, at),
+        env.DB.prepare(`DELETE FROM domains WHERE hostname = ${taken} AND id <> ?1 AND state = 'removing'`).bind(id),
+        env.DB.prepare(`UPDATE domains SET held = 1, state = 'issuing', reason = NULL, held_at = ?2, checked_at = ?2 WHERE id = ?1 AND held = 2`).bind(id, at),
+        // A new place: the cap, in the statement that takes it. Ours counts every row Cloudflare may have; theirs is as last read.
+        env.DB.prepare(
+          `UPDATE domains AS d SET held = 1, state = 'issuing', reason = NULL, held_at = ?2, checked_at = ?2
+            WHERE ${claim} AND NOT ${donor}
+              AND (SELECT COUNT(*) FROM domains WHERE held = 1) < ?3
+              AND COALESCE((SELECT used FROM domain_quota WHERE id = 1), 0) < ?3`,
+        ).bind(id, at, max),
+      ]);
+      return results[3]!.meta.changes === 1 ? "taken_over" : results[4]!.meta.changes === 1 ? "reserved" : "refused";
+    },
+
+    async setDomainHostnameId(id, cfId) {
+      await env.DB.prepare("UPDATE domains SET cf_id = ?2 WHERE id = ?1 AND held = 1").bind(id, cfId).run();
+    },
+
+    async clearDomainHostnameId(id, cfId) {
+      await env.DB.prepare("UPDATE domains SET cf_id = NULL WHERE id = ?1 AND cf_id = ?2").bind(id, cfId).run();
+    },
+
+    async setDomainState({ id, state, reason, at }) {
+      // The guard that keeps a row whose place another claim took from ever being served again.
+      await env.DB.prepare("UPDATE domains SET state = ?2, reason = ?3, checked_at = ?4 WHERE id = ?1 AND state <> 'removing' AND (?2 = 'failed' OR held = 1)")
+        .bind(id, state, reason, at)
+        .run();
+    },
+
+    async retryDomainCreate({ id, before, at }) {
+      const done = await env.DB.prepare(
+        "UPDATE domains SET held_at = ?3 WHERE id = ?1 AND held = 1 AND cf_id IS NULL AND state <> 'removing' AND (held_at IS NULL OR held_at < ?2)",
+      )
+        .bind(id, before, at)
+        .run();
+      return done.meta.changes === 1;
+    },
+
+    async freeDomainPlace({ id, before, reason, at }) {
+      await env.DB.prepare(
+        `UPDATE domains SET held = 0, state = 'failed', reason = ?3, checked_at = ?4
+          WHERE id = ?1 AND held = 1 AND cf_id IS NULL AND state <> 'removing' AND (held_at IS NULL OR held_at < ?2)`,
+      )
+        .bind(id, before, reason, at)
+        .run();
+    },
+
+    async removeDomain(id) {
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM domains WHERE id = ? AND held = 0").bind(id),
+        // This one statement is also what stops the viewer: only a 'live' row is served.
+        env.DB.prepare("UPDATE domains SET state = 'removing', reason = NULL WHERE id = ? AND held = 1").bind(id),
+      ]);
+    },
+
+    async deleteRemovedDomain(id, unsentSince) {
+      await env.DB.prepare(
+        "DELETE FROM domains WHERE id = ?1 AND state = 'removing' AND (?2 IS NULL OR (cf_id IS NULL AND (held_at IS NULL OR held_at < ?2)))",
+      )
+        .bind(id, unsentSince ?? null)
+        .run();
+    },
+
+    async domainsDue({ kind, before, limit }) {
+      const which =
+        kind === "pending"
+          ? "(state IN ('removing', 'issuing') OR cf_id IS NULL)"
+          : "state IN ('live', 'failed') AND cf_id IS NOT NULL AND (checked_at IS NULL OR checked_at < ?2)";
+      const { results } = await env.DB.prepare(
+        `SELECT ${DOMAIN_COLUMNS} FROM domains WHERE held = 1 AND ${which} AND ?2 IS NOT NULL ORDER BY checked_at, id LIMIT ?1`,
+      )
+        .bind(limit, before)
+        .all<DomainRow>();
+      return results.map(domainRow);
+    },
+
+    async touchDomain(id, at) {
+      await env.DB.prepare("UPDATE domains SET checked_at = ?2 WHERE id = ?1").bind(id, at).run();
     },
 
     async readLiveDomain(hostname) {

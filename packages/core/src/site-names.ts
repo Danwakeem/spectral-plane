@@ -47,3 +47,30 @@ export function normalHost(input: unknown): string | null {
   host = host.replace(/\.$/, "");
   return HOST_NAME.test(host) ? host : null;
 }
+
+// ---- The name a person may connect (T-0260, FDN-101) --------------------------------------------------------------
+
+/** Names under these are ours or nobody's: never a customer's domain. */
+const REFUSED_SUFFIXES = ["speck.page", "workers.dev", "localhost", "local", "internal", "arpa", "onion", "invalid"];
+// Common two-part public suffixes, under which three labels are still a whole domain. Not the full public suffix list: a whole domain
+// under a rarer suffix passes here and then cannot pass the DNS check (no DNS host serves a CNAME at a domain's own name beside its
+// name servers, and one that flattens it answers with addresses), so nothing is created for it.
+const TWO_PART_SUFFIXES: ReadonlySet<string> = new Set(
+  ("co.uk org.uk me.uk ac.uk gov.uk net.uk com.au net.au org.au co.nz org.nz co.jp ne.jp or.jp co.in co.za com.br com.cn com.mx com.ar com.tr " +
+    "com.sg com.hk co.kr com.tw").split(" "),
+);
+const WHOLE_DOMAIN_WORDS = "that is a whole domain, and only a subdomain of one can be connected, such as pages.yourdomain.com";
+
+/**
+ * The host name a person asked to connect, as it is stored and compared, or why it is refused. It goes through `normalHost` (so no wildcard,
+ * IP address, port, path, user or single label passes), then must be a subdomain that is not ours and not a name that is never public.
+ */
+export function domainName(input: unknown): { hostname: string } | { problem: string } {
+  if (typeof input !== "string" || input.trim() === "") return { problem: "type the name to connect, such as pages.yourdomain.com" };
+  const hostname = normalHost(input.trim());
+  if (hostname === null) return { problem: "that is not a host name. Type only the name, such as pages.yourdomain.com, without https://, a path, a port or *" };
+  if (REFUSED_SUFFIXES.some((s) => hostname === s || hostname.endsWith(`.${s}`))) return { problem: "that name cannot be connected. Use a subdomain of a domain you own" };
+  const labels = hostname.split(".");
+  if (labels.length < 3 || (labels.length === 3 && TWO_PART_SUFFIXES.has(labels.slice(1).join(".")))) return { problem: WHOLE_DOMAIN_WORDS };
+  return { hostname };
+}

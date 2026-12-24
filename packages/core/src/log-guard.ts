@@ -32,7 +32,7 @@ for (let on: object | null = console; on && on !== Object.prototype; on = Object
 
 export type LogEvent = "publish" | "revise" | "take_down" | "put_back" | "image" | "error";
 /** Where a failure was caught. Chosen by the call site, never read from the error. */
-export type ErrorClass = "api_request" | "view_request" | "view_resolve";
+export type ErrorClass = "api_request" | "view_request" | "view_resolve" | "domain_quota";
 
 /**
  * Prints `{event, status, errorClass?}` if
@@ -56,7 +56,7 @@ export function writeRecord(record: unknown): void {
   if (typeof status !== "number" || !isInteger(status) || status < 100 || status > 599) return;
   let line = '{"event":"' + event + '","status":' + status;
   if (errorClass !== undefined) {
-    if (errorClass !== "api_request" && errorClass !== "view_request" && errorClass !== "view_resolve") return;
+    if (errorClass !== "api_request" && errorClass !== "view_request" && errorClass !== "view_resolve" && errorClass !== "domain_quota") return;
     line += ',"errorClass":"' + errorClass + '"';
   }
   (event === "error" ? original.error : original.log)(line + "}");

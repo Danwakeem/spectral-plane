@@ -269,6 +269,14 @@ describe("who may name", () => {
     await domain(p.accountId, HOST, "waiting");
     await named(p, made.id, "x1");
     expect(await listed()).toBeNull();
+    // Nor does any read show an address on a domain that is not live: a claim proves nothing (T-0260).
+    for (const state of ["waiting", "issuing", "failed"]) {
+      await sql("UPDATE domains SET state = ? WHERE owner = ? AND state <> 'removing'", state, p.accountId);
+      expect(Object.keys((await app(`/_api/pages/${made.id}`, p)).body)).not.toContain("domain");
+      expect(Object.keys((await app("/_api/pages", p)).body.pages[0])).not.toContain("shortName");
+    }
+    await sql("UPDATE domains SET state = 'live' WHERE owner = ? AND state <> 'removing'", p.accountId);
+    expect((await app(`/_api/pages/${made.id}`, p)).body).toMatchObject({ domain: HOST, shortName: "x1" });
   });
 });
 
