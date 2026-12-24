@@ -58,7 +58,8 @@ html{background:var(--background)}
 body{margin:0;background:var(--background);color:var(--foreground);font:1rem/1.5 "Geist Variable",ui-sans-serif,system-ui,sans-serif}
 main{max-width:72rem;margin:0 auto;padding:2rem 1rem}
 h1,h2{font-family:OpenMono,ui-monospace,SFMono-Regular,Menlo,monospace}
-h1{margin:0 0 1.5rem;font-size:1.875rem;line-height:2.25rem;font-weight:700;letter-spacing:-.025em;overflow-wrap:anywhere}
+h1{margin:0;font-size:1.875rem;line-height:2.25rem;font-weight:700;letter-spacing:-.025em}
+.host{margin:.25rem 0 1.5rem;font-size:.875rem;line-height:1.25rem;color:var(--muted-foreground);overflow-wrap:anywhere}
 ul{display:grid;grid-template-columns:minmax(0,1fr);gap:1.25rem;list-style:none;margin:0;padding:0}
 @media (min-width:40rem){main{padding-inline:1.5rem}ul{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (min-width:64rem){ul{grid-template-columns:repeat(3,minmax(0,1fr))}}
@@ -85,14 +86,15 @@ export function siteHomePage(hostname: string, pages: SitePage[], now = Date.now
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>${escaped(hostname)}</title>
+<title>${escaped(hostname)} · Spectral Plane</title>
 <style>
 ${STYLE}
 </style>
 </head>
 <body>
 <main>
-<h1>${escaped(hostname)}</h1>
+<h1>Spectral Plane</h1>
+<p class="host">${escaped(hostname)}</p>
 ${list}
 </main>
 </body>
