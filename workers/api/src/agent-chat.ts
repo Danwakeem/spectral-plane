@@ -27,6 +27,8 @@ export class AgentChat extends Agent<Env> implements ChatObject {
   override observability = undefined;
   /** A turn is running. Kept in memory only, so an object that was evicted is never left busy. */
   private running = false;
+  /** The chat's row is gone: nothing more is kept. In memory is enough, as an evicted object has no turn running and a new one finds no row. */
+  private gone = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -67,8 +69,9 @@ export class AgentChat extends Agent<Env> implements ChatObject {
     }
   }
 
-  async clear(): Promise<"cleared" | "busy"> {
-    if (this.running) return "busy";
+  async clear(rowGone = false): Promise<"cleared" | "busy"> {
+    if (rowGone) this.gone = true;
+    else if (this.running) return "busy";
     this.sql`DELETE FROM chat_messages`;
     this.sql`DELETE FROM chat_made`;
     for (const connection of [...this.getConnections()]) connection.close(1000, "deleted");
@@ -118,7 +121,7 @@ export class AgentChat extends Agent<Env> implements ChatObject {
       logAssistantTurn("failed");
       return [asked, await this.add({ role: "assistant", ...done.reply, at: new Date().toISOString() })];
     }
-    if (done.made) this.sql`INSERT OR REPLACE INTO chat_made (one, body) VALUES (1, ${JSON.stringify(done.made)})`;
+    if (done.made && !this.gone) this.sql`INSERT OR REPLACE INTO chat_made (one, body) VALUES (1, ${JSON.stringify(done.made)})`;
     logAssistantTurn(done.made ? (made ? "changed" : "made") : "refused");
     return [asked, await this.add({ role: "assistant", ...done.reply, at: new Date().toISOString() })];
   }
@@ -135,6 +138,7 @@ export class AgentChat extends Agent<Env> implements ChatObject {
   /** Keeps a message and sends it to every socket that may hear it. */
   private async add(message: Omit<ChatMessage, "id">): Promise<ChatMessage> {
     const full: ChatMessage = { id: crypto.randomUUID(), ...message };
+    if (this.gone) return full;
     this.sql`INSERT INTO chat_messages (body) VALUES (${JSON.stringify(full)})`;
     this.sql`DELETE FROM chat_messages WHERE seq NOT IN (SELECT seq FROM chat_messages ORDER BY seq DESC LIMIT ${CHAT_MESSAGES_KEPT})`;
     for (const connection of [...this.getConnections()]) await this.send(connection, { type: "message", message: full });

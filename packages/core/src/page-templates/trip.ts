@@ -17,6 +17,7 @@ export const TRIP: PageTemplate<Trip> = {
   id: "trip",
   title: "Trip plan",
   useWhen: "Plan a trip with others: day by day events and places, who is going, and a packing or to-do list.",
+  suggestion: "A plan for a weekend trip to the coast, with a packing list",
   schema: object(
     {
       title: text(100),

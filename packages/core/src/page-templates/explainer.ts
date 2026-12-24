@@ -16,6 +16,7 @@ export const EXPLAINER: PageTemplate<Explainer> = {
   id: "explainer",
   title: "Explainer",
   useWhen: "Explain a topic or how to do something: sections, numbered steps, a box of key points and an optional simple bar chart.",
+  suggestion: "Explain how to make sourdough bread, step by step",
   schema: object(
     {
       title: text(100),

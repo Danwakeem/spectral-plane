@@ -43,6 +43,7 @@ export const CALENDAR: PageTemplate<Calendar> = {
   id: "calendar",
   title: "Calendar",
   useWhen: "Show several events on their dates, such as a schedule for a season, a course or a project, as a month view or an agenda.",
+  suggestion: "A calendar of our practices: every Tuesday and Thursday next month",
   schema: object(
     {
       title: text(100),

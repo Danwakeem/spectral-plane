@@ -66,6 +66,7 @@ export const RSVP: PageTemplate<Rsvp> = {
   id: "rsvp",
   title: "Event and RSVP",
   useWhen: "Invite people to a party, dinner or meetup: the date, place and details, with a way for them to say whether they are coming.",
+  suggestion: "Invite friends to dinner at my place next Saturday at 7, and let them say if they are coming",
   schema: object(
     {
       title: text(100, { description: "The name of the event" }),

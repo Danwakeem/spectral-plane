@@ -1,5 +1,5 @@
 // The React app (R-0018, T-0107, T-0113): the management screens of the app's host. It serves
-//   GET /pages, /browse, /access, /account, /pages/<id>, /spaces/<id>   the shell: one HTML file written here, with a fresh style nonce (the policy of R-0018 §5.1)
+//   GET /pages, /browse, /access, /account, /pages/<id>, /spaces/<id>, /assistant, /assistant/<chat>   the shell: one HTML file written here, with a fresh style nonce (the policy of R-0018 §5.1)
 //   GET /_frame/pages/<id>?v=<n>    a page's document for the commenting view's frame, sandboxed by its own header (R-0019 §4.2, T-0119)
 //   GET /keys, /next/…              a redirect to the screen's main address, keeping the query; with no session, `/` as every screen does
 //   GET /_app/assets/…      the built files, from Static Assets (the binding ASSETS), under their own path only
@@ -22,6 +22,7 @@ import {
   deleteMyChat,
   listMyChats,
   openMyChatSocket,
+  readMyAssistant,
   readMyChat,
   sendToMyChat,
   startMyChat,
@@ -500,8 +501,12 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
     return listed.ok ? jsonAnswer(listed.value) : errorAnswer(listed.error);
   }
   switch (route) {
-    case "GET /_api/session":
-      return jsonAnswer({ name: session.displayName ?? session.name, picture: session.picture === null ? null : `/account/picture/${session.picture.id}`, csrf: session.csrf });
+    case "GET /_api/session": {
+      // `assistant` is sent only to a session that may use it (T-0264), by the chats' own rule: the app shows the tab only then.
+      const told = await readMyAssistant({ token }, context);
+      const assistant = told.ok ? told.value.assistant : null;
+      return jsonAnswer({ name: session.displayName ?? session.name, picture: session.picture === null ? null : `/account/picture/${session.picture.id}`, csrf: session.csrf, ...(assistant ? { assistant } : {}) });
+    }
     case "GET /_api/landing": {
       // What a person lands on after a sign-in (A5), and the notice of a way added by address. Words are the screen's; nothing from the address is
       // ever an answer but a provider's name from the fixed table, and only when the offer is real for this account (T-0091, N5).
@@ -810,6 +815,8 @@ export const COMMENT_VIEW = /^\/pages\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 export const SPACE_VIEW = /^\/spaces\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** `/open/<linkId>` (T-0250): a page's own link, opened in the app by the person who is signed in. Exactly a link id's shape; every other path is an unknown route. */
 export const OPEN_VIEW = /^\/open\/[0-9a-hjkmnp-tv-z]{26}$/;
+/** The assistant's screen (T-0264): its list, a new chat, and one chat. Whether the person may use it is the routes' business, not the shell's. */
+export const ASSISTANT_VIEW = /^\/assistant(?:\/(?:new|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))?$/;
 /** Old addresses of a screen, each answered with a redirect to a fixed path of this origin. */
 const MOVED: Record<string, string> = { "/next/pages": "/pages", "/next/access": "/access", "/next/account": "/account", "/keys": "/access" };
 const isNext = (pathname: string) => pathname === "/next" || pathname.startsWith("/next/");
@@ -840,13 +847,13 @@ export async function handleReact(request: Request, env: Env): Promise<Response 
   const frame = FRAME_ROUTE.exec(pathname);
   if (frame) return await frameRoute(request, env, frame[1]!, search);
   // Only a GET of a screen or of an old address is the app's.
-  if (!api && (request.method !== "GET" || !(SCREENS.has(pathname) || COMMENT_VIEW.test(pathname) || SPACE_VIEW.test(pathname) || pathname === "/keys" || isNext(pathname)))) return null;
+  if (!api && (request.method !== "GET" || !(SCREENS.has(pathname) || COMMENT_VIEW.test(pathname) || SPACE_VIEW.test(pathname) || ASSISTANT_VIEW.test(pathname) || pathname === "/keys" || isNext(pathname)))) return null;
   const session = await sessionOf(request, env);
   if (api) return await apiRoute(request, env, `${request.method} ${pathname}`, session);
   // A visitor with no session is sent home from every one of these addresses, as `/pages` always did.
   // A page's own address is kept while the person signs in, and they come back to it (R-0020 S12): exactly `/pages/<uuid>`, which `resumeTarget` checks again.
   if (session === null) return COMMENT_VIEW.test(pathname) ? redirect("/", [authorizeCookie(`page=${pathname.slice("/pages/".length)}`)]) : SPACE_VIEW.test(pathname) ? redirect("/", [authorizeCookie(`space=${pathname.slice("/spaces/".length)}`)]) : redirect("/");
-  if (SCREENS.has(pathname) || COMMENT_VIEW.test(pathname) || SPACE_VIEW.test(pathname)) return shell(env, pathname);
+  if (SCREENS.has(pathname) || COMMENT_VIEW.test(pathname) || SPACE_VIEW.test(pathname) || ASSISTANT_VIEW.test(pathname)) return shell(env, pathname);
   // An old address goes to the screen's main address with the query it came with (`?q=`, `?done=`); the target is never taken from the request.
   return redirect(Object.hasOwn(MOVED, pathname) ? `${MOVED[pathname]}${search}` : "/pages");
 }

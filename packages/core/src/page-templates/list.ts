@@ -69,6 +69,7 @@ export const LIST: PageTemplate<List> = {
   id: "list",
   title: "List",
   useWhen: "A checklist, packing list, menu or ranked list of favourites, optionally in groups.",
+  suggestion: "A packing list for a weekend camping trip",
   schema: object(
     {
       title: text(100),

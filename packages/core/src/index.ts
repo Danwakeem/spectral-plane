@@ -199,7 +199,7 @@ export {
   MAX_STATE_VALUE_BYTES,
   MAX_TITLE_CODE_POINTS,
 } from "./capabilities";
-export { ASSISTANT_NAME, ASSISTANT_NOT_AVAILABLE, CHAT_CAP, chatIdsOf, chatIsOpen, deleteMyChat, listMyChats, maySeeChats, openMyChatSocket, readMyChat, runChatTurn, sendToMyChat, startMyChat } from "./capabilities";
+export { ASSISTANT_NAME, ASSISTANT_NOT_AVAILABLE, CHAT_CAP, chatIdsOf, chatIsOpen, deleteMyChat, listMyChats, maySeeChats, openMyChatSocket, readMyAssistant, readMyChat, runChatTurn, sendToMyChat, startMyChat } from "./capabilities";
 export type * from "./capabilities";
 export { MAX_ANCHOR_BYTES, MAX_COMMENT_BYTES, MAX_COMMENT_CHARS } from "./comment-anchor";
 export { SDK_VERSIONS } from "./sdk";

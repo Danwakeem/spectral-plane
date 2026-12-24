@@ -17,7 +17,7 @@ export function assistantContext(env: Env): AssistantContext {
     ...personContext(env),
     chat: (accountId, chatId): ChatObject => {
       const stub = stubOf(env, accountId, chatId);
-      return { history: () => stub.history(), turn: (input) => stub.turn(input), clear: () => stub.clear() };
+      return { history: () => stub.history(), turn: (input) => stub.turn(input), clear: (rowGone) => stub.clear(rowGone) };
     },
   };
 }

@@ -15,6 +15,7 @@ export const PLAN: PageTemplate<Plan> = {
   id: "plan",
   title: "Plan",
   useWhen: "Show a bigger plan as stages and items, with one marked “you are here”, so a task or pull request can be seen inside the whole.",
+  suggestion: "A plan for Saturday’s move, showing where we are now",
   schema: object(
     {
       title: text(100),

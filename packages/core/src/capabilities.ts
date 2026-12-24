@@ -4777,8 +4777,11 @@ export interface ChatObject {
   history(): Promise<ChatMessage[]>;
   /** One turn. `busy`: another is still running and nothing was taken. */
   turn(input: { words: string; localDate?: string }): Promise<{ busy: true } | { busy: false; messages: ChatMessage[] }>;
-  /** Removes the messages and closes the sockets. "busy": a turn is running and nothing was removed. */
-  clear(): Promise<"cleared" | "busy">;
+  /**
+   * Removes the messages and closes the sockets. "busy": a turn is running and nothing was removed. With `rowGone` (the chat's row is
+   * removed) it removes them whatever is running, and nothing of a turn that ends later is kept.
+   */
+  clear(rowGone?: boolean): Promise<"cleared" | "busy">;
 }
 export interface AssistantContext extends PersonContext {
   chat: (accountId: string, chatId: string) => ChatObject;
@@ -4788,9 +4791,27 @@ export interface AssistantContext extends PersonContext {
 async function assistantPerson(input: unknown, ctx: PersonContext, changes: boolean): Promise<Result<{ accountId: string }>> {
   const person = await personOf(input, ctx, changes);
   if (!person.ok) return person;
-  if (!person.value.session.house) return fail("refused", ASSISTANT_NOT_AVAILABLE);
-  if (person.value.session.held) return fail("held", "this session cannot use the assistant yet");
+  const refused = assistantRefusal(person.value.session);
+  if (refused) return refused;
   return { ok: true, value: { accountId: person.value.session.accountId } };
+}
+
+/** The one rule of who may use the assistant: the chats' capabilities refuse by it, and `readMyAssistant` tells the app by it. */
+function assistantRefusal(session: Pick<Session, "house" | "held">) {
+  if (!session.house) return fail("refused", ASSISTANT_NOT_AVAILABLE);
+  if (session.held) return fail("held", "this session cannot use the assistant yet");
+  return null;
+}
+
+/**
+ * What the app is told of the assistant for this session (T-0264): null where it may not use it (the app then shows no tab), else the
+ * words its start screen offers to tap, one of each page template.
+ */
+export async function readMyAssistant(input: unknown, ctx: PersonContext): Promise<Result<{ assistant: { suggestions: { templateId: string; words: string }[] } | null }>> {
+  const person = await personOf(input, ctx, false);
+  if (!person.ok) return person;
+  if (assistantRefusal(person.value.session)) return { ok: true, value: { assistant: null } };
+  return { ok: true, value: { assistant: { suggestions: PAGE_TEMPLATES.map((t) => ({ templateId: t.id, words: t.suggestion })) } } };
 }
 
 const noSuchChat = () => fail("not_found", "no such chat");
@@ -4849,6 +4870,9 @@ export async function deleteMyChat(input: unknown, ctx: AssistantContext): Promi
   // The messages first: if this fails the chat is still listed and can be deleted again.
   if ((await ctx.chat(me.value.accountId, chat.value.id).clear()) === "busy") return chatBusy();
   await ctx.store.deleteChat(me.value.accountId, chat.value.id);
+  // Again, now that the row is gone: a message sent between the two passed the "chat is open" check, and would be left in an object
+  // nobody lists.
+  await ctx.chat(me.value.accountId, chat.value.id).clear(true);
   return { ok: true, value: { deleted: true } };
 }
 

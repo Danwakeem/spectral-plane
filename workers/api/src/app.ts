@@ -46,7 +46,7 @@ import { pictureRequest, finishAddWay, LINK, noLink, startAdd } from "./account"
 import { artifactStore } from "./store";
 import { keepPicture } from "./profile";
 import { imageFetcher } from "./fetch-image";
-import { COMMENT_VIEW, handleReact, OPEN_VIEW, SPACE_VIEW } from "./app-react";
+import { ASSISTANT_VIEW, COMMENT_VIEW, handleReact, OPEN_VIEW, SPACE_VIEW } from "./app-react";
 import { ICON_LINKS } from "./favicon";
 import { skeletonFor } from "./skeleton";
 
@@ -599,7 +599,7 @@ export function hopPage(url: URL, mark = true): Response {
  * That second navigation is begun by our own document, so it is `same-origin` and the browser sends the cookie; if there is still none it is
  * answered exactly as before. These addresses answer differently with and without a session, and a GET of each changes nothing.
  */
-export const HOP_ADDRESSES: RegExp[] = [/^\/$/, /^\/(?:pages|access|account|keys)$/, COMMENT_VIEW, SPACE_VIEW, OPEN_VIEW, /^\/next(?:\/.*)?$/, INVITE_ADDRESS];
+export const HOP_ADDRESSES: RegExp[] = [/^\/$/, /^\/(?:pages|access|account|keys)$/, COMMENT_VIEW, SPACE_VIEW, ASSISTANT_VIEW, OPEN_VIEW, /^\/next(?:\/.*)?$/, INVITE_ADDRESS];
 /**
  * Which `Sec-Fetch-Site` values start a hop. `cross-site`: a chat, a mail or another site's page, where the cookie is surely held back. `same-site`:
  * a page on a sibling host such as speck.page; browsers already send the cookie there, so it is a harmless extra step that does not rely on each

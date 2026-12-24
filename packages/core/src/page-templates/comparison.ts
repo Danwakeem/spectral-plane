@@ -17,6 +17,7 @@ export const COMPARISON: PageTemplate<Comparison> = {
   id: "comparison",
   title: "Comparison",
   useWhen: "Help choose between a few options by comparing them on the same points and saying which one you recommend and why.",
+  suggestion: "Compare a gas, a charcoal and an electric grill for a small balcony",
   schema: object(
     {
       title: text(100),

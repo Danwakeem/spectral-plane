@@ -7,6 +7,7 @@ import { createBrowserRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import * as access from "./routes/access";
 import * as account from "./routes/account";
+import * as assistant from "./routes/assistant";
 import * as browse from "./routes/browse";
 import * as domain from "./routes/domain";
 import * as layout from "./routes/layout";
@@ -33,6 +34,8 @@ const router = createBrowserRouter(
         { path: "spaces/:spaceId", loader: spaceManage.loader, Component: spaceManage.Component },
         { path: "browse", loader: browse.loader, action: browse.action, Component: browse.Component },
         { path: "pages/:artifactId", handle: { bare: true }, loader: pageComments.loader, action: pageComments.action, Component: pageComments.Component },
+        // One route for both addresses, so that the screen stays mounted as a chat is opened.
+        { path: "assistant/:chatId?", loader: assistant.loader, action: assistant.action, Component: assistant.Component },
         { path: "access", loader: access.loader, action: access.action, Component: access.Component },
         { path: "account", loader: account.loader, action: account.action, Component: account.Component },
         // No screen and no address of its own: the domain card on the Account page and in a space's settings sends its changes here (T-0260).

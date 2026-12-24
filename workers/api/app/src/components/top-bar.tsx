@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { MenuIcon, MonitorIcon, MoonIcon, PaletteIcon, SunIcon, UserIcon, LogOutIcon, FileTextIcon, KeyRoundIcon, LayoutTemplateIcon } from "lucide-react";
+import { MenuIcon, MonitorIcon, MoonIcon, PaletteIcon, SunIcon, UserIcon, LogOutIcon, FileTextIcon, KeyRoundIcon, LayoutTemplateIcon, MessageSquareIcon } from "lucide-react";
 import { Link, useMatch } from "react-router";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -97,6 +97,7 @@ export function TopBar({ session }: { session: SessionData }) {
   const onBrowse = useMatch("/browse") !== null;
   const onAccess = useMatch("/access") !== null;
   const onAccount = useMatch("/account") !== null;
+  const onAssistant = useMatch("/assistant/*") !== null;
   return (
     <header className="sticky top-0 z-30 bg-background/85 backdrop-blur">
       <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-4 sm:px-6">
@@ -119,6 +120,11 @@ export function TopBar({ session }: { session: SessionData }) {
               <Button asChild variant={onBrowse ? "secondary" : "ghost"} className="h-10 justify-start gap-3 px-3 text-base">
                 <Link to="/browse" aria-current={onBrowse ? "page" : undefined} onClick={() => setOpen(false)}><LayoutTemplateIcon />Browse</Link>
               </Button>
+              {session.assistant && (
+                <Button asChild variant={onAssistant ? "secondary" : "ghost"} className="h-10 justify-start gap-3 px-3 text-base">
+                  <Link to="/assistant" aria-current={onAssistant ? "page" : undefined} onClick={() => setOpen(false)}><MessageSquareIcon />Assistant</Link>
+                </Button>
+              )}
               <Button asChild variant={onAccess ? "secondary" : "ghost"} className="h-10 justify-start gap-3 px-3 text-base">
                 <Link to="/access" aria-current={onAccess ? "page" : undefined} onClick={() => setOpen(false)}><KeyRoundIcon />Access</Link>
               </Button>
@@ -147,6 +153,11 @@ export function TopBar({ session }: { session: SessionData }) {
           <Button asChild variant="ghost" size="sm" className="h-8 px-3 text-sm">
             <Link to="/browse" aria-current={onBrowse ? "page" : undefined} className={cn(onBrowse ? "bg-muted text-foreground" : "text-muted-foreground")}>Browse</Link>
           </Button>
+          {session.assistant && (
+            <Button asChild variant="ghost" size="sm" className="h-8 px-3 text-sm">
+              <Link to="/assistant" aria-current={onAssistant ? "page" : undefined} className={cn(onAssistant ? "bg-muted text-foreground" : "text-muted-foreground")}>Assistant</Link>
+            </Button>
+          )}
           <Button asChild variant="ghost" size="sm" className="h-8 px-3 text-sm">
             <Link to="/access" aria-current={onAccess ? "page" : undefined} className={cn(onAccess ? "bg-muted text-foreground" : "text-muted-foreground")}>Access</Link>
           </Button>
