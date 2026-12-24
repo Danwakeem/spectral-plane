@@ -28,14 +28,14 @@ Rates for `@cf/google/gemma-4-26b-a4b-it`: 9,091 neurons per million input token
 
 - One statement (`INSERT … SELECT … WHERE`) judges the account (exists, not suspended, not absorbed), the account's pages and neurons and the day's neurons, and writes the row. Tested against D1 in workerd: eight reservations sent at once with room for one, for each of the three caps, give one. With the store temporarily rewritten as read-then-insert, all three tests failed (8 passed instead of 1); then restored.
 - A page is counted with its first call, whatever comes of it (a refused date, two bad answers, a failure of the platform). The repair call adds neurons, not a page.
-- No figure, a failed call, or a settle that fails: the worst case stays. A figure of 0 or less counts as none.
+- No figure, a failed call, or a settle that fails: the worst case stays. A figure of 0 or less counts as none. A figure above the reservation is not recorded (fix round 1).
 - A day is the UTC day the request started; a repair made just after midnight counts to it.
 
 ## The guards
 
-- **Links.** A link field, or an address inside a text, stays only if it appears in the person's words. "Appears": the same address after trimming, scheme and host in lower case, no scheme read as `https:`, a bare e-mail as `mailto:`, path, query and fragment exactly the same (`www.` and a trailing slash on a path matter; `http` is not `https`). In the model's text an address is `http(s):`, `mailto:`, `www.`, an e-mail address, or a name with a common ending followed by a path. **Not covered:** a bare name such as `example.com` in a text (the templates do not make it a link) and made-up street addresses.
+- **Links.** A link field, or an address inside a text, stays only if it appears in the person's words: the same address after trimming, scheme and host in lower case, no scheme read as `https:`, a bare e-mail as `mailto:`, port, path, query and fragment exactly the same. How an address is read was changed in fix round 1 (below).
 - A dropped link's text stays; a text that was only an address becomes `(link removed)` if required or in a list, and is left out otherwise. The `links` entries of `summary` and `explainer` need their address, so the whole entry goes.
-- **Dates.** `rsvp.date`, `rsvp.replyBy`, `trip.days[].date`, `calendar.events[].date` (its `endDate` is never earlier). Before today (UTC): the request fails, naming up to three dates, with no repair call. `summary.date` is a report's date and is not covered; the other templates have no date (a `plan` has none).
+- **Dates.** `rsvp.date`, `rsvp.replyBy`, `trip.days[].date`, `calendar.events[].date` (its `endDate` is never earlier). Before the person's today (fix round 1): the request fails, naming up to three dates, with no repair call. `summary.date` is a report's date and is not covered; the other templates have no date (a `plan` has none).
 - **Consequence to judge:** a calendar cannot hold a past event even when the person wrote its date, as the contract says.
 
 ## Verified and not
@@ -76,3 +76,33 @@ The worktree's shared `node_modules` is older than the lockfile (wrangler 4.170.
 | `log-guard` browser test | 1 of 1 |
 | `wrangler deploy --dry-run` of the API (4.176.0) | accepted; lists `env.AI` |
 | `scripts/work-check lint` | pass |
+
+## Fix round 1
+
+For the independent review of `17139ac` (verdict: fail). No model, Workers AI, Browser Run or Cloudflare call.
+
+1. **Blocking: the link guard cut addresses.** In the person's words a name with no scheme is now read a whole word at a time: every dotted label and a port, with any ending of two letters or more (or punycode), and nothing counts that is only part of a longer name or run of characters (`a.com_b`, `foo-www.example.com`, `sam@example.com` out of `sam@example.com.au`). In the model's text, a name followed by a path takes any ending too. **An apostrophe inside an address is part of it, on purpose**; only punctuation at the end is taken off. So `https://good.com's` in the words allows neither `https://good.com/` nor anything else a model would write. Each row of the review has a test in both directions.
+2. **Code fence.** Taken off with string steps; a test sends 20,000 spaces, fenced whole and unfinished.
+3. **Reported figure.** Never recorded above the reservation; the row's outcome is then `over` (no new column; `0031`'s comment names it). Tested with 500 and 1e300 against 69.
+4. **A cleaned text** is cleaned again until nothing changes, so `https:<https://bad.com>//evil.com` leaves no `https://evil.com`.
+5. **The person's date** (contract amendment by the executive): `makeTemplateData` takes an optional `localDate`, used for the prompt and the date guard only if it is the UTC date or a day either side (`personsDay`, in the core). Caps stay per UTC day.
+
+### Known limits, not changed
+
+- A bare name such as `evil.com` in a text stays as plain text; no template makes it a link. So do other unlinked forms the review named (`//evil.com`, `javascript:…`, an address broken by a zero-width space).
+- In the words, a name run together with other text is not read (for example straight after Chinese or Japanese characters, or after `site:`), so a link the person wrote that way is dropped. It errs on the side of dropping.
+- A calendar event or trip already under way is refused: only its start date is judged.
+- Old rows of `model_calls` are never removed, and the call has no time limit of ours.
+
+### Checks
+
+In a clone after `npm ci --ignore-scripts` (lockfile versions), on Node 22.
+
+| Check | Result |
+| --- | --- |
+| `build:app`, `check`, `lint:react`, `scripts/deploy-guard` | pass |
+| `vitest --project workers` / `view` / `smoke` | 1928 / 517 / 55, all pass |
+| `rollback.test` alone | 10 of 10 |
+| `deploy-guard.test.sh` | 689 passed, 0 failed |
+
+The `log-guard` browser test and the dry run were not run again: no config, binding or logging changed.
