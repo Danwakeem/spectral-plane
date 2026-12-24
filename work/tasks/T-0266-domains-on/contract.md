@@ -1,7 +1,7 @@
 ---
 id: T-0266
 title: "Custom domains: switch the feature on (CF_ZONE_ID)"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
