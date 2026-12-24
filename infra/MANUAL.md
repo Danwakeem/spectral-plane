@@ -51,6 +51,10 @@ The account also holds unrelated founder resources (other Workers, and the R2 bu
 - CI may look up by ID, or import, only the IDs pinned in `scripts/infra-gate` ("APPROVED"), which are those above and the three [DNS records](#dns-records-managed-by-opentofu). Adding one needs a change there and approval: under FDN-022 the executive may approve Spectral Plane's own targets within approved scope, recorded in the task contract; the founder approves anything else.
 - OpenTofu declares only that these two exist. It ignores every setting, so Wrangler stays their only writer.
 
+### Logs stay in Workers Logs (T-0256)
+
+A Worker's logs must not be exported (a Tail Worker, Logpush, an `observability` destination) without a decision: what is published on a `node:diagnostics_channel`, as the Agents SDK does with its events, reaches a Tail Worker without passing the log guard. `scripts/deploy-guard` refuses these in both Wrangler configs, so allowing one is a reviewed change to the guard. The guard reads only the repository: add no Tail Worker or Logpush job by hand in the dashboard either.
+
 ### D1 database
 
 - **Name:** `spectral-prod`. **ID:** `07ee53db-49de-49d3-88de-391c5c5a160c` (also in `workers/api/wrangler.jsonc`; not a secret).
@@ -83,14 +87,14 @@ Added to `spectral-api` as the Worker binding `BROWSER` (`"browser": {"binding":
 
 ### Durable Objects (T-0251, FDN-111, R-0028 §3)
 
-`spectral-api` declares one Durable Object class, `AgentChat` (`workers/api/src/agent-chat.ts`), bound as `AGENT_CHAT` in `workers/api/wrangler.jsonc` with the migration `v1`, `new_sqlite_classes`. It is where the in-app agent's chats will live. **Today it is empty and nothing calls it.** `wrangler deploy` creates the namespace; nothing is made by hand or by OpenTofu. `scripts/deploy-guard` allows exactly this binding, class and migration, on this Worker only.
+`spectral-api` declares one Durable Object class, `AgentChat` (`workers/api/src/agent-chat.ts`), bound as `AGENT_CHAT` in `workers/api/wrangler.jsonc` with the migration `v1`, `new_sqlite_classes`. It is where the in-app agent's chats will live. **Today it is empty and nothing calls it.** `wrangler deploy` creates the namespace; nothing is made by hand or by OpenTofu. The first deploy with the class (PR #309) succeeded with the existing deploy token, so no further permission was needed. `scripts/deploy-guard` allows exactly this binding, class and migration, on this Worker only.
 
 - **Cost: $0 on Workers Free, with the SQLite backend only** (the key-value backend, `new_classes`, is billed and is refused by the guard). Free limits, as read on 2026-12-23: 100,000 requests a day, 13,000 GB-s a day of duration, 5 million rows read and 100,000 written a day, 5 GB stored in all. Past a limit, operations fail; daily limits reset at 00:00 UTC.
 - **On any plan change (to Workers Paid), the caps must be judged again before the change:** Paid bills Durable Objects past their included amounts, and we have no cap of our own on them.
 - **Rollback rule: `spectral-api` cannot be rolled back to a version from before the class was added.** This holds for `deploy.yml`'s automatic rollback, `wrangler rollback` and the dashboard. Later versions roll back among themselves as before, until another change of a class (a new, renamed, deleted or transferred one) draws a new line.
 - **Do not revert the commit that added the class**: a config without the class would not remove it, and deleting it takes a `deleted_classes` migration, which deletes its stored data and is a founder's decision.
 
-**If the smoke of the deploy that adds the class fails.** The founder sees a red `deploy` run whose `rollback` step says `FAIL: api: wrangler rollback failed` (Cloudflare refuses), while the viewer is rolled back to its previous version. Production is then the new API (the old behaviour plus an empty class) with the previous viewer. Nobody rolls back by hand: the executive is told, reads the `smoke` step for what failed, and fixes forward (a flaky failure: re-run the workflow while the commit is still the head of `main`; the applied migration is not applied again). If the `deploy` step itself failed on the API (for example the token may not create the namespace), nothing changed and both Workers stay as they were; record the permission the error names under "Deploy token" below.
+**If the smoke of the deploy that adds the class fails.** The founder sees a red `deploy` run whose `rollback` step says `FAIL: api: wrangler rollback failed` (Cloudflare refuses), while the viewer is rolled back to its previous version. Production is then the new API (the old behaviour plus an empty class) with the previous viewer. Nobody rolls back by hand: the executive is told, reads the `smoke` step for what failed, and fixes forward (a flaky failure: re-run the workflow while the commit is still the head of `main`; the applied migration is not applied again). If a future deploy that adds or changes a class is refused at the `deploy` step on the API (for example the token may not create a namespace), nothing changed and both Workers stay as they were; record the permission the error names under "Deploy token" below.
 
 ### Pictures by address (T-0088, R-0014 §5)
 
@@ -578,7 +582,7 @@ Done by hand by the founder; none of it is in OpenTofu or a workflow. Until step
 
 #### Recording a record's ID
 
-Done for the three email records (T-0025) and for `origin` and `domains_wildcard` (T-0254). The recoveries below use the same steps. Right after a run that creates a record, the state holds IDs the inventory lacks, so **every later `infra` run is rejected** (`[state] … does not match an inventory state_id`) until a follow-up PR with this edit is merged. The executive reads each record's ID from Cloudflare (zone `speck.page`, DNS records; match name and type, never the `AAAA`), approves them as import targets (FDN-022) in the follow-up's task contract, and supplies them. For each record, with `<id>` its 32-digit ID and `<zone>` = `1f1f3c43f6985ef5408b3439a07d11b3`:
+Done for the three email records (T-0025) and for `origin` and `domains_wildcard` (T-0254). The recoveries below use the same steps. Right after a run that creates a record, the state holds IDs the inventory lacks, so **every later `infra` run is rejected** (`[state] … does not match an inventory state_id`) until a follow-up PR with this edit is merged. The executive reads each new record's ID first from the `apply` step's log of that `infra` run (`Creation complete … [id=…]`), or else from Cloudflare (zone `speck.page`, DNS records; match name and type, and never take the `AAAA` at `speck.page` itself, which is the Custom Domain's), approves them as import targets (FDN-022) in the follow-up's task contract, and supplies them. For each record, with `<id>` its 32-digit ID and `<zone>` = `1f1f3c43f6985ef5408b3439a07d11b3`:
 
 1. `infra/inventory.json`: replace `"pending": true` with the two ID fields, leaving `identity` as it is:
    `"import_id": "<zone>/<id>", "state_id": "<id>",`

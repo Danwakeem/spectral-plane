@@ -301,6 +301,9 @@ check_workflows() {
 }
 
 # Config refusals and the spectral- name prefix (R-0003 §2, §3.4).
+# A Worker's logs leave it only by a reviewed change here (T-0256): no Tail Worker (`tail_consumers`,
+# `streaming_tail_consumers`), which would also get what `node:diagnostics_channel` publishes past the log guard, no
+# Logpush, and no `unsafe`, which hands wrangler's upload any binding or setting unchecked (T-0251's review).
 check_wrangler_config() {
   local f=$1 problems
   # -s: jq alone would read a second document that Wrangler rejects.
@@ -311,8 +314,11 @@ check_wrangler_config() {
   problems=$(jq -r '
     def prefixed(what): if type == "string" and startswith("spectral-") then empty
       else "\(what) lacks the spectral- prefix" end;
-    ([paths | .[-1] | select(. == "build" or . == "routes" or . == "route" or . == "custom_domain")]
+    ([paths | .[-1] | select(. == "build" or . == "routes" or . == "route" or . == "custom_domain"
+        or . == "tail_consumers" or . == "streaming_tail_consumers" or . == "unsafe")]
       | unique[] | "has a forbidden \"\(.)\" setting"),
+    ([.. | objects | select(has("logpush")) | .logpush] | select(any(. != false))
+      | "has a forbidden \"logpush\" setting (only false is allowed)"),
     (.name | prefixed("name")),
     (.. | objects | select(has("vars")) | .vars | select(type == "object") | keys[]
       | select(ascii_upcase | startswith("KEY_")) | "vars holds \(.): a publish key under vars would be public (use a secret)"),
@@ -786,6 +792,40 @@ check_artifact_origin() {
   check_origin "$VIEW_CONFIG" APP_ORIGIN "$PRODUCTION_APP_ORIGIN"
 }
 
+# --- log settings and the compatibility date (T-0256) ---
+# Workers Logs only: the API Worker keeps its own lines and no invocation log (an address can hold a link id), the viewer
+# keeps none. Pinned whole, because `observability` can also name export destinations and turn on traces.
+API_OBSERVABILITY='{"enabled":true,"logs":{"invocation_logs":false}}'
+VIEW_OBSERVABILITY='{"enabled":false}'
+# Node compatibility is on by default from this date; the log-guard tests and the Agents SDK rely on it.
+MIN_COMPAT_DATE=2026-08-04
+
+# check_log_settings CONFIG: each Worker's `observability` is exactly the one above, at the top level and under `env`.
+check_log_settings() {
+  local want
+  case $1 in
+    "$API_CONFIG") want=$API_OBSERVABILITY ;;
+    "$VIEW_CONFIG") want=$VIEW_OBSERVABILITY ;;
+    *) return 0 ;;
+  esac
+  jq -e --argjson want "$want" \
+    '.observability == $want and ([.. | objects | select(has("observability")) | .observability] | all(. == $want))' \
+    "$1" >/dev/null 2>&1 || fail "$1" "observability must be exactly $want (no other log or trace setting, and no destination)"
+}
+
+# check_compat_date CONFIG: each Worker names a real date, not before MIN_COMPAT_DATE, and no other one under `env`.
+check_compat_date() {
+  [ "$1" = "$API_CONFIG" ] || [ "$1" = "$VIEW_CONFIG" ] || return 0
+  # The round trip refuses a day that is none (30 February) and anything written another way.
+  jq -e --arg min "$MIN_COMPAT_DATE" \
+    '.compatibility_date as $d
+     | ($d | type) == "string" and ($d | strptime("%Y-%m-%d") | mktime | strftime("%Y-%m-%d")) == $d and $d >= $min' \
+    "$1" >/dev/null 2>&1 || fail "$1" "compatibility_date must be a date (YYYY-MM-DD), $MIN_COMPAT_DATE or later"
+  jq -e '.compatibility_date as $d
+     | [del(.compatibility_date) | .. | objects | select(has("compatibility_date")) | .compatibility_date] | all(. == $d)' \
+    "$1" >/dev/null 2>&1 || fail "$1" "compatibility_date must not differ under env"
+}
+
 # The API Worker fetches pictures from addresses agents give (T-0088): `global_fetch_strictly_public` makes its fetch
 # route as from the public internet (Cloudflare's compatibility-flags page), and must not be dropped.
 check_strictly_public() {
@@ -825,6 +865,8 @@ add_config() {
   check_browser_setting "$1"
   check_durable_objects "$1"
   check_compat_flags "$1"
+  check_log_settings "$1"
+  check_compat_date "$1"
 }
 while IFS= read -r f; do
   [ -f "$f" ] || continue

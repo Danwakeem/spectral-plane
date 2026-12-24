@@ -46,6 +46,11 @@ function aliases(worker) {
   };
 }
 
+/** The compatibility date a Worker deploys with, from its own config, so that a test runs under production's. */
+export async function compatibilityDate(worker) {
+  return JSON.parse(await readFile(`${ROOT}workers/${worker}/wrangler.jsonc`, "utf8")).compatibility_date;
+}
+
 /** Bundles a test's own Worker source, which may import the real modules. */
 export async function bundleSource(contents) {
   const stdin = { contents, resolveDir: ROOT, loader: "js" };
@@ -113,7 +118,8 @@ export async function startWorkers({
   const viewBase = viewBase_ ?? (production ? apiVars.VIEW_BASE : VIEW_ORIGIN);
   const artifactOrigin = origin_ ?? (production ? viewVars.ARTIFACT_ORIGIN : VIEW_ORIGIN);
   const limiting = (declared) => limits && { ratelimits: Object.fromEntries(declared.map((r) => [r.name, { namespace_id: r.namespace_id, simple: { ...r.simple, limit: Math.floor(r.simple.limit * Number(limits)) } }])) };
-  const shared = { modules: true, compatibilityDate: "2026-11-01", outboundService: outbound };
+  const shared = { modules: true, outboundService: outbound };
+  const dates = { api: await compatibilityDate("api"), view: await compatibilityDate("view") };
   const instance = new Miniflare(
     convertV4MiniflareOptions({
       ...(persist && { resourcePersistencePath: persist }),
@@ -123,6 +129,7 @@ export async function startWorkers({
       workers: [
         {
           ...shared,
+          compatibilityDate: dates.api,
           name: "spectral-api",
           script: apiScript ?? (await bundle("api", entries.api)),
           unsafeDirectSockets: [{ port: 0 }],
@@ -160,6 +167,7 @@ export async function startWorkers({
         },
         {
           ...shared,
+          compatibilityDate: dates.view,
           name: "spectral-view",
           ...limiting(viewLimits),
           script: await bundle("view", entries.view),

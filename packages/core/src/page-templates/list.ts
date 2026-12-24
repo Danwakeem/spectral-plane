@@ -1,6 +1,8 @@
 // A checklist or ranked list (T-0240), with optional group headings. A checklist is ticked on the page (T-0252): each item has a slot of its own, named by
 // the item's id, holding {done}. So two people who tick different items never conflict, a value is a few bytes, 60 items stay under the 100 slots of a page,
-// and a tick stays with its item when a revision moves it. A ranked list has nothing to tick and saves nothing. With no slot the page shows the maker's ticks.
+// and a tick stays with its item when a revision moves it, as long as the item keeps its id. The id is made from the first Latin letters and digits of its
+// words, so items in other scripts, with a long common beginning or with the same words are numbered by position, and a tick can then move to another item.
+// A ranked list has nothing to tick and saves nothing. With no slot the page shows the maker's ticks.
 import { anchor, esc, ids, page, prose } from "./html";
 import { flag, link, list, object, oneOf, paragraphs, text } from "./schema";
 import type { PageTemplate } from "./template";

@@ -4,7 +4,7 @@
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { closing, printing, silent } from "./fixtures/builtin-paths.mjs";
-import { bundleSource, startWorkers } from "./workers.mjs";
+import { bundleSource, compatibilityDate, startWorkers } from "./workers.mjs";
 
 const GUARD = 'import "./packages/core/src/log-guard.ts";';
 const source = (first) => `
@@ -69,7 +69,7 @@ describe("diagnostics_channel", () => {
 
   it("reaches a Tail Worker and not the log", async () => {
     let output = "";
-    const shared = { modules: true, compatibilityDate: "2026-11-01" };
+    const shared = { modules: true, compatibilityDate: await compatibilityDate("api") };
     instance = new Miniflare(
       convertV4MiniflareOptions({
         handleStructuredLogs: (log) => (output += `${log.message}\n`),

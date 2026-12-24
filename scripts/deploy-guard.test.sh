@@ -29,7 +29,7 @@ BS=$(printf '%b' '\0134') # one backslash, for the escape fixtures
 GATE="        if: steps.fresh.outputs.fresh == 'true'"
 ROLLBACK_IF="        if: failure() && steps.deploy_start.outputs.started == 'true'"
 # Raise or lower this with the cases: it fails a run that silently skips some.
-EXPECTED_CHECKS=614
+EXPECTED_CHECKS=679
 MAX_WORKERS=8
 
 passed=0
@@ -1069,6 +1069,67 @@ rejects "a flag under env in the API config" "$API_PINNED"
 fixture
 jq '.env.x.compatibility_flags = ["nodejs_compat"]' "$ROOT/$VIEW_CONFIG" >"$VIEW_CONFIG"
 rejects "a flag under env in the viewer config" "$VIEW_PINNED"
+
+# No export of a Worker's logs, and no `unsafe` (T-0256): on both Workers, at the top level and under env.
+TAIL='[{"service": "spectral-tail"}]'
+for config in "$CONFIG" "$VIEW_CONFIG"; do
+  for at in '' '.env.x'; do
+    for filter in "tail_consumers = $TAIL" 'tail_consumers = []' "streaming_tail_consumers = $TAIL" \
+      'unsafe = {"bindings": [{"name": "X", "type": "plain_text", "text": "x"}]}'; do
+      fixture
+      jq "$at.$filter" "$ROOT/$config" >"$config"
+      rejects "$config: $at.$filter" "$config: has a forbidden \"${filter%% *}\" setting"
+    done
+    for value in true '"false"' null; do
+      fixture
+      jq "$at.logpush = $value" "$ROOT/$config" >"$config"
+      rejects "$config: $at.logpush = $value" "$config: has a forbidden \"logpush\" setting"
+    done
+    fixture
+    jq "$at.logpush = false" "$ROOT/$config" >"$config"
+    passes "$config: $at.logpush = false"
+  done
+done
+
+# `observability` is pinned (T-0256): it can name export destinations.
+API_LOGS="$CONFIG: observability must be exactly {\"enabled\":true,\"logs\":{\"invocation_logs\":false}}"
+VIEW_LOGS="$VIEW_CONFIG: observability must be exactly {\"enabled\":false}"
+for filter in '.observability.logs.destinations = ["x"]' '.observability.logs.invocation_logs = true' \
+  '.observability.traces = {"enabled": true, "destinations": ["x"]}' 'del(.observability)' \
+  '.env.x.observability = {"enabled": true}'; do
+  fixture
+  jq "$filter" "$ROOT/$CONFIG" >"$CONFIG"
+  rejects "API config: $filter" "$API_LOGS"
+done
+for filter in '.observability.enabled = true' '.observability.logs = {"enabled": true, "destinations": ["x"]}' \
+  'del(.observability)' '.env.x.observability = {"enabled": true}'; do
+  fixture
+  jq "$filter" "$ROOT/$VIEW_CONFIG" >"$VIEW_CONFIG"
+  rejects "viewer config: $filter" "$VIEW_LOGS"
+done
+
+# The compatibility date's floor (T-0256).
+for config in "$CONFIG" "$VIEW_CONFIG"; do
+  bad_date="$config: compatibility_date must be a date (YYYY-MM-DD), 2026-08-04 or later"
+  for filter in '.compatibility_date = "2026-08-03"' 'del(.compatibility_date)' '.compatibility_date = "2026-9-1"' \
+    '.compatibility_date = "2027-02-30"' '.compatibility_date = "2026-11-01\n"' '.compatibility_date = "latest"' \
+    '.compatibility_date = 20261101'; do
+    fixture
+    jq "$filter" "$ROOT/$config" >"$config"
+    rejects "$config: $filter" "$bad_date"
+  done
+  for date in 2026-08-03 2026-12-01; do
+    fixture
+    jq --arg d "$date" '.env.x.compatibility_date = $d' "$ROOT/$config" >"$config"
+    rejects "$config: compatibility_date $date under env" "$config: compatibility_date must not differ under env"
+  done
+  for filter in '.compatibility_date = "2026-08-04"' '.compatibility_date = "2027-01-15"' \
+    '.env.x.compatibility_date = .compatibility_date'; do
+    fixture
+    jq "$filter" "$ROOT/$config" >"$config"
+    passes "$config: $filter"
+  done
+done
 
 # The guard and the smoke each write the origin out; they must say the same.
 guard_origin=$(sed -n 's/^PRODUCTION_ORIGIN=//p' "$HERE/deploy-guard")
