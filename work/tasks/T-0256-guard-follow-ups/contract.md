@@ -1,7 +1,7 @@
 ---
 id: T-0256
 title: "Deploy guard: no log export, a date floor; small follow-ups from today's reviews"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
