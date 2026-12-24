@@ -98,7 +98,7 @@ describe("migration 0002", () => {
       "0029_domains.sql",
       "0030_abuse.sql",
       "0031_model_calls.sql",
-      "0032_domain_connect.sql",
+      "0032_domain_connect.sql", "0033_agent_chats.sql",
     ]);
     // `title` (0002), the two nullable columns of 0018 (T-0110) and `preview_slot` of 0019 (T-0112): every later column is nullable and has no default.
     expect(after).toEqual([

@@ -31,6 +31,7 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { context, MAX_BODY_BYTES, readBody } from "./context";
 import { AMBIGUOUS_RECEIPT, isUnambiguousJson } from "./strict-json";
+import { recheckChats } from "./agent";
 import type { Env } from "./env";
 import { addImage } from "./images";
 import { registerWait } from "./wait";
@@ -436,7 +437,12 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
         "restore_account.",
       inputSchema: advertised({ accountId: "The id create_account gave" }),
     },
-    async (input) => toolResult(await suspendAccount(input, await context(request, env))),
+    async (input) => {
+      const done = await suspendAccount(input, await context(request, env));
+      // Its open chat sockets close (T-0263).
+      if (done.ok) await recheckChats(env, done.value.accountId);
+      return toolResult(done);
+    },
   );
   mcp.registerTool(
     "restore_account",

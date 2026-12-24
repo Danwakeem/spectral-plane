@@ -34,6 +34,7 @@ import {
 } from "@spectral/core";
 import { logEvent } from "@spectral/core/log";
 import { note } from "./abuse";
+import { recheckChats } from "./agent";
 import { readBody } from "./context";
 import type { Env } from "./env";
 import { google } from "./google";
@@ -490,8 +491,11 @@ async function signOutRequest(request: Request, env: Env): Promise<Response> {
   const body = await readBody(request);
   if (body === null || body.length > MAX_FORM_BYTES) return refused();
   const token = cookieOf(request, SESSION);
+  const session = await sessionOf(request, env);
   const result = await signOut({ token, csrf: new URLSearchParams(body).get("csrf") }, context(env));
   if (!result.ok) return refused();
+  // The session's chat sockets close with it (T-0263).
+  if (session) await recheckChats(env, session.accountId);
   return redirect("/", [noSession()]);
 }
 
@@ -777,6 +781,8 @@ const NO_RENEWAL = /^\/(?:_app\/|_frame\/|favicon\.|app\.css$)/;
  * (sign-in, sign-out, a way removed) is left as it is, and a session those ended finds nothing to renew.
  */
 async function renewed(request: Request, env: Env, pathname: string, response: Response): Promise<Response> {
+  // A WebSocket upgrade's answer (T-0263) holds the socket: it is passed on as it is.
+  if (response.status === 101) return response;
   const token = cookieOf(request, SESSION);
   if (token === null || NO_RENEWAL.test(pathname) || response.headers.getSetCookie().some((c) => c.startsWith(`${SESSION}=`))) return response;
   try {
@@ -805,7 +811,8 @@ export async function handleApp(request: Request, env: Env, ctx?: ExecutionConte
   const response = wantsHop(request, url)
     ? hopPage(url, false)
     : await renewed(request, env, url.pathname, await withLook(request, await answer(request, env, ctx)));
-  if (!CONNECT_PATH.test(url.pathname)) response.headers.set("Cross-Origin-Opener-Policy", "same-origin");
+  // The headers of a socket upgrade's answer cannot be changed, and it opens no window.
+  if (response.status !== 101 && !CONNECT_PATH.test(url.pathname)) response.headers.set("Cross-Origin-Opener-Policy", "same-origin");
   return response;
 }
 
