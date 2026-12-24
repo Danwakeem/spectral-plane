@@ -8,6 +8,7 @@ import { RouterProvider } from "react-router/dom";
 import * as access from "./routes/access";
 import * as account from "./routes/account";
 import * as browse from "./routes/browse";
+import * as domain from "./routes/domain";
 import * as layout from "./routes/layout";
 import * as pageComments from "./routes/page-comments";
 import * as pages from "./routes/pages";
@@ -34,6 +35,8 @@ const router = createBrowserRouter(
         { path: "pages/:artifactId", handle: { bare: true }, loader: pageComments.loader, action: pageComments.action, Component: pageComments.Component },
         { path: "access", loader: access.loader, action: access.action, Component: access.Component },
         { path: "account", loader: account.loader, action: account.action, Component: account.Component },
+        // No screen and no address of its own: the domain card on the Account page and in a space's settings sends its changes here (T-0260).
+        { path: "domain", action: domain.action },
       ],
     },
   ],

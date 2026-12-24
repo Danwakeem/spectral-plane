@@ -300,6 +300,26 @@ export async function getLanding(search: URLSearchParams): Promise<LandingData |
   return response.ok ? ((await response.json()) as LandingData) : null;
 }
 
+/** A space's own domain (T-0260). The names and words are the server's, drawn as text. */
+export interface DomainData {
+  hostname: string;
+  state: "waiting" | "issuing" | "live" | "failed";
+  reason: string | null;
+  record: { type: "CNAME"; name: string; target: string };
+}
+/** 'unavailable': this service has not turned domains on. 'failed': it could not be read just now. */
+export type DomainLoad = { kind: "ok"; domain: DomainData | null } | { kind: "unavailable" } | { kind: "failed" };
+/** The domain of the person's own space (`space` null) or of a space they are an Admin of. A failure never takes the screen around it down. */
+export async function getDomain(space: string | null): Promise<DomainLoad> {
+  const response = await fetch(space === null ? "/_api/domain" : `/_api/domain?${new URLSearchParams({ space })}`, { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+  if (response.status === 401) return await signedOut();
+  if (response.status === 503) return { kind: "unavailable" };
+  return response.ok ? { kind: "ok", domain: ((await response.json()) as { domain: DomainData | null }).domain } : { kind: "failed" };
+}
+export const connectDomain = (csrf: string, hostname: string, space: string | null) => post("/_api/domain/connect", { csrf, hostname, ...inSpace(space) });
+export const checkDomain = (csrf: string, space: string | null) => post("/_api/domain/check", { csrf, ...inSpace(space) });
+export const removeDomain = (csrf: string, space: string | null) => post("/_api/domain/remove", { csrf, ...inSpace(space) });
+
 export type Change = { ok: true; body: Record<string, unknown> } | { ok: false; code: string; message: string | null };
 
 /** The server's bounds on a comment write (20,480 bytes of request, 4,000 characters of note), here only to say so before or after a refusal. */

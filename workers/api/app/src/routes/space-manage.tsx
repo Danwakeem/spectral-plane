@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { ArrowLeftIcon, LogOutIcon, PencilIcon, Trash2Icon, UserMinusIcon, UserPlusIcon } from "lucide-react";
 import { Link, useLoaderData, useNavigate, useRevalidator, useRouteLoaderData, type LoaderFunctionArgs } from "react-router";
+import { DomainCard } from "@/components/domain-card";
 import { Frame, NameDialog, Said } from "@/components/folder-dialogs";
 import { ROLE_LINES, SpaceInviteDialog } from "@/components/space-invite-dialog";
 import { AlertDialogCancel, AlertDialogFooter } from "@/components/ui/alert-dialog";
@@ -12,7 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { deleteSpace, heldWords, getSpaceAccess, getSpaces, leaveSpace, removeSpaceMember, renameSpace, revokeSpaceInvite, setSpaceMemberRole, setSpacePublicPages, type Change, type SessionData, type SpaceAccessData, type SpaceData } from "@/lib/api";
+import { deleteSpace, getDomain, heldWords, getSpaceAccess, getSpaces, leaveSpace, removeSpaceMember, renameSpace, revokeSpaceInvite, setSpaceMemberRole, setSpacePublicPages, type Change, type DomainLoad, type SessionData, type SpaceAccessData, type SpaceData } from "@/lib/api";
 import { pagesAddress } from "@/lib/spaces";
 import { cn } from "@/lib/utils";
 import { when } from "@/lib/when";
@@ -22,12 +23,16 @@ interface Data {
   space: SpaceData | null;
   /** Only for an Admin; null for every other role (the server would refuse), and when the Admin's list could not be read. */
   access: SpaceAccessData | null;
+  /** Only for an Admin, as `access` (T-0260). */
+  domain: DomainLoad | null;
 }
 
 export async function loader({ params }: LoaderFunctionArgs): Promise<Data> {
   const id = params.spaceId ?? "";
   const space = (await getSpaces()).find((s) => s.id === id) ?? null;
-  return { space, access: space?.role === "admin" ? await getSpaceAccess(space.id) : null };
+  if (space?.role !== "admin") return { space, access: null, domain: null };
+  const [access, domain] = await Promise.all([getSpaceAccess(space.id), getDomain(space.id)]);
+  return { space, access, domain };
 }
 
 const dayOf = (iso: string) => new Date(iso).toLocaleDateString("en", { month: "short", day: "numeric" });
@@ -37,10 +42,10 @@ const said = (done: Change, what = "manage this space") => (done.ok ? null : don
 type Dialog = { kind: "invite" } | { kind: "rename" } | { kind: "delete" } | { kind: "remove"; handle: string; name: string | null } | { kind: "leave" } | { kind: "public-off" };
 
 export function Component() {
-  const { space, access } = useLoaderData() as Data;
+  const { space, access, domain } = useLoaderData() as Data;
   if (space === null) return <Missing />;
   // Another space's screen starts fresh: nothing said or opened before follows the person from one space to another.
-  return <Screen key={space.id} space={space} access={access} />;
+  return <Screen key={space.id} space={space} access={access} domain={domain} />;
 }
 
 function Missing() {
@@ -57,7 +62,7 @@ function Missing() {
   );
 }
 
-function Screen({ space, access }: { space: SpaceData; access: SpaceAccessData | null }) {
+function Screen({ space, access, domain }: { space: SpaceData; access: SpaceAccessData | null; domain: DomainLoad | null }) {
   const session = useRouteLoaderData("root") as SessionData;
   const revalidator = useRevalidator();
   const navigate = useNavigate();
@@ -241,6 +246,8 @@ function Screen({ space, access }: { space: SpaceData; access: SpaceAccessData |
           </Card>
         </>
       )}
+
+      {admin && domain !== null && <DomainCard key={space.id} load={domain} space={space.id} csrf={session.csrf} />}
 
       <Card>
         <CardHeader>
