@@ -664,6 +664,8 @@ $0 while no more than 100 custom hostnames exist on the zone. Each one past 100 
 
 Only after D0, D1 and the deploy with T-0260 are on production. The founder's steps, in order:
 
+State: the founder reported steps 1 to 3 done on 2026-12-24 (the token's expiry is not yet recorded here). Step 4 is T-0266. Steps 5 to 7 follow its deploy.
+
 1. Workers Routes: add `app.speck.page/*` → `spectral-api`. Then add `*/*` → `spectral-view`. Both **fail closed**.
 2. Check at once that `https://app.speck.page` signs in and a `https://speck.page/a/…` link opens.
 3. Manage Account > Account API Tokens: create `spectral-hostnames`, with **Zone, SSL and Certificates, Edit**, for the zone `speck.page` only. Add it on the Worker `spectral-api` as a **Secret** (never a plain variable) named `CF_HOSTNAMES_TOKEN`, with no deploy running. Record its expiry here.
