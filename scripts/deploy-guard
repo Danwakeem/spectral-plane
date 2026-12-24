@@ -277,6 +277,63 @@ check_other_workflow() {
   if uncommented "$f" | grep -qE 'uses:.*\.github/'; then fail "$f" "reusable or local workflows are not allowed"; fi
 }
 
+# rerun.yml holds the only write permission outside deploy.yml's and infra.yml's secrets, on a public
+# repository where anyone can comment, so it is pinned whole (T-0259): its trigger, who may start it,
+# its permissions (exactly actions: write, contents: read, pull-requests: read) and what it runs.
+RERUN_WORKFLOW=.github/workflows/rerun.yml
+
+canonical_rerun_workflow() {
+  cat <<'YAML'
+name: rerun
+on:
+  issue_comment:
+    types: [created]
+permissions:
+  actions: write
+  contents: read
+  pull-requests: read
+jobs:
+  rerun-failed:
+    if: github.event.issue.pull_request && github.event.comment.author_association == 'OWNER' && (github.event.comment.body == '/rerun-failed' || startsWith(github.event.comment.body, fromJSON('"/rerun-failed\n"')) || startsWith(github.event.comment.body, fromJSON('"/rerun-failed\r\n"')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: rerun-failed-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Re-run the failed jobs, once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+        run: scripts/rerun-failed
+YAML
+}
+
+check_rerun_workflow() {
+  if grep -q "$(printf '[\t\r]')" "$1"; then fail "$1" "tabs or carriage returns"; fi
+  [ "$(uncommented "$1")" = "$(canonical_rerun_workflow)" ] ||
+    fail "$1" "differs from its required content (trigger issue_comment only; permissions exactly actions: write, contents: read, pull-requests: read; change it and scripts/deploy-guard together)"
+}
+
+# No other workflow may write to Actions: by name, through write-all, or by having no permissions
+# block and so whatever the repository's default is. Any value of an 'actions' key that is not
+# plainly read or none is refused, which covers a value on the next line, an anchor or an alias.
+check_no_actions_write() {
+  local f=$1 text
+  text=$(uncommented "$f" | tr -d "\"'")
+  grep -q '^permissions:' <<<"$text" || fail "$f" "needs a top-level permissions block"
+  if grep -q 'write-all' <<<"$text" ||
+    sed -E 's/(^|[{,[:space:]])actions[[:space:]]*:[[:space:]]*(read|none)[[:space:]]*($|[,}#])/\1\3/g' <<<"$text" |
+    grep -qE '(^|[{,[:space:]])actions[[:space:]]*:|\?[[:space:]]+actions'; then
+    fail "$f" "only $RERUN_WORKFLOW may hold actions: write"
+  fi
+}
+
 check_workflows() {
   local f seen=0
   for f in .github/workflows/*.yml .github/workflows/*.yaml; do
@@ -295,6 +352,11 @@ check_workflows() {
     else
       check_other_workflow "$f"
       check_tofu "$f"
+      if [ "$f" = "$RERUN_WORKFLOW" ]; then
+        check_rerun_workflow "$f"
+      else
+        check_no_actions_write "$f"
+      fi
     fi
   done
   [ "$seen" -eq 1 ] || fail .github/workflows/deploy.yml "missing"

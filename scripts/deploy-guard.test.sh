@@ -21,6 +21,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 DEPLOY=.github/workflows/deploy.yml
 CI=.github/workflows/work-check.yml
+RERUN=.github/workflows/rerun.yml
 CONFIG=workers/api/wrangler.jsonc
 VIEW_CONFIG=workers/view/wrangler.jsonc
 ASSETS=workers/view/assets
@@ -29,7 +30,7 @@ BS=$(printf '%b' '\0134') # one backslash, for the escape fixtures
 GATE="        if: steps.fresh.outputs.fresh == 'true'"
 ROLLBACK_IF="        if: failure() && steps.deploy_start.outputs.started == 'true'"
 # Raise or lower this with the cases: it fails a run that silently skips some.
-EXPECTED_CHECKS=679
+EXPECTED_CHECKS=700
 MAX_WORKERS=8
 
 passed=0
@@ -45,7 +46,7 @@ not_ok() {
 build_template() {
   local t=$TMP/template
   mkdir -p "$t/.github/workflows" "$t/workers/api/src" "$t/packages/core"
-  cp "$ROOT/$DEPLOY" "$ROOT/$CI" "$t/.github/workflows/"
+  cp "$ROOT/$DEPLOY" "$ROOT/$CI" "$ROOT/$RERUN" "$t/.github/workflows/"
   cp "$ROOT/$CONFIG" "$t/$CONFIG"
   mkdir -p "$t/workers/view/src"
   cp "$ROOT/$VIEW_CONFIG" "$t/$VIEW_CONFIG"
@@ -287,6 +288,45 @@ rejects "deploy from CI" "only deploy.yml may reference 'wrangler'"
 fixture
 replace "$CI" 'run: scripts/work-check lint' 'run: echo ${{ secrets.CLOUDFLARE_API_TOKEN }}'
 rejects "secret in CI" "only deploy.yml may reference 'secrets'"
+
+# --- the re-run workflow, and no other writer of Actions (T-0259) ---
+SHAPE="$RERUN: differs from its required content"
+# Each line: what is replaced in rerun.yml, and with what.
+rerun_case() { # rerun_case LABEL FROM TO [MESSAGE]
+  fixture
+  replace "$RERUN" "$2" "$3"
+  rejects "rerun.yml: $1" "${4-$SHAPE}"
+}
+rerun_case "a further permission" '  actions: write' $'  actions: write\n  issues: write'
+rerun_case "contents: write" 'contents: read' 'contents: write'
+rerun_case "write-all" $'permissions:\n  actions: write\n  contents: read\n  pull-requests: read' 'permissions: write-all'
+rerun_case "job permissions" '    timeout-minutes: 5' $'    timeout-minutes: 5\n    permissions: write-all'
+rerun_case "pull_request_target" '  issue_comment:' '  pull_request_target:' "$RERUN: uses pull_request_target"
+rerun_case "another trigger" 'on:'$'\n' $'on:\n  workflow_dispatch:\n'
+rerun_case "edited comments" 'types: [created]' 'types: [created, edited]'
+rerun_case "anyone's comment" " && github.event.comment.author_association == 'OWNER'" ''
+rerun_case "a ref from the event" '          persist-credentials: false' $'          persist-credentials: false\n          ref: refs/pull/${{ github.event.issue.number }}/head'
+rerun_case "the comment in a shell line" 'run: scripts/rerun-failed' 'run: scripts/rerun-failed ${{ github.event.comment.body }}'
+
+# Each replaces work-check.yml's permissions block.
+CI_PERMISSIONS=$'permissions:\n  contents: read'
+for block in $'permissions:\n  contents: read\n  actions: write' $'permissions:\n  "actions": \'write\'' \
+  'permissions: {contents: read, actions: write}' 'permissions: write-all' $'permissions:\n  actions:\n    write' \
+  $'permissions:\n  contents: read\n  actions: &w write' 'permissions: {"actions":write}' \
+  'permissions: {"contents":read,"actions":"write"}'; do
+  fixture
+  replace "$CI" "$CI_PERMISSIONS" "$block"
+  rejects "work-check.yml with $block" "$CI: only $RERUN may hold actions: write"
+done
+fixture
+replace "$CI" '    timeout-minutes: 15' $'    timeout-minutes: 15\n    permissions:\n      actions: write'
+rejects "actions: write on a job of another workflow" "$CI: only $RERUN may hold actions: write"
+fixture
+replace "$CI" "$CI_PERMISSIONS"$'\n' ''
+rejects "another workflow without a permissions block" "$CI: needs a top-level permissions block"
+fixture
+replace "$CI" "$CI_PERMISSIONS" "$CI_PERMISSIONS"$'\n  actions: read'
+passes "actions: read in another workflow"
 
 # --- deploy.yml triggers, concurrency, checkout ---
 for extra in '  workflow_dispatch:' '  pull_request:' '  schedule: [{cron: "0 0 * * *"}]'; do

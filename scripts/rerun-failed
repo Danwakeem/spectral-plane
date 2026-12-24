@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Re-run the failed jobs of a pull request's latest work-check run, only if it is
+# that run's first attempt (T-0259). Run by .github/workflows/rerun.yml.
+# Needs gh and jq.
+set -u
+
+usage() {
+  cat <<'USAGE'
+Usage: rerun-failed
+Takes no arguments. Reads from the environment:
+  REPO          owner/name
+  PR_NUMBER     the pull request commented on
+  COMMENT_BODY  the comment; only a first line of exactly '/rerun-failed' does anything
+  GH_TOKEN      read by gh
+Exit codes: 0 re-run asked for, or nothing to do (the log says why),
+1 GitHub could not be read or refused, 2 usage error
+USAGE
+}
+
+WORKFLOW=.github/workflows/work-check.yml
+
+nothing() {
+  echo "rerun-failed: nothing re-run: $1"
+  exit 0
+}
+broken() {
+  echo "rerun-failed: $1" >&2
+  exit 1
+}
+
+case ${1-} in
+  -h | --help)
+    usage
+    exit 0
+    ;;
+esac
+[ $# -eq 0 ] &&
+  [[ ${REPO-} =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] &&
+  [[ ${PR_NUMBER-} =~ ^[1-9][0-9]*$ ]] || {
+  usage >&2
+  exit 2
+}
+
+# The comment is never printed: a log line can be a workflow command.
+line=${COMMENT_BODY-}
+line=${line%%$'\n'*}
+line=${line%$'\r'}
+[ "$line" = /rerun-failed ] || nothing "the comment's first line is not exactly /rerun-failed"
+
+pull=$(gh api "repos/$REPO/pulls/$PR_NUMBER") || broken "cannot read pull request $PR_NUMBER"
+sha=$(jq -r '.head.sha // empty' <<<"$pull") || broken "cannot parse pull request $PR_NUMBER"
+[[ $sha =~ ^[0-9a-f]{40}$ ]] || broken "pull request $PR_NUMBER has no head commit"
+
+runs=$(gh api "repos/$REPO/actions/workflows/${WORKFLOW##*/}/runs?head_sha=$sha&event=pull_request&per_page=100") ||
+  broken "cannot list the work-check runs of $sha"
+# The filters in the address are checked again here. A path may carry '@ref'. The API
+# does not promise an order, so the latest is the highest run number.
+run=$(jq -r --arg path "$WORKFLOW" --arg sha "$sha" '
+  [.workflow_runs[]
+   | select(.event == "pull_request" and .head_sha == $sha and ((.path // "") | split("@")[0]) == $path)]
+  | max_by(.run_number)
+  | if . == null then "" else "\(.id) \(.run_attempt) \(.status) \(.conclusion)" end
+' <<<"$runs") || broken "cannot parse the work-check runs of $sha"
+[ -n "$run" ] || nothing "no work-check run of a pull request was found for $sha"
+
+read -r id attempt status conclusion <<<"$run"
+[[ $id =~ ^[1-9][0-9]*$ ]] || broken "the run of $sha has no id"
+echo "rerun-failed: run $id of $sha: attempt $attempt, status $status, conclusion $conclusion"
+[ "$status" = completed ] || nothing "the run has not finished"
+[ "$conclusion" = failure ] || nothing "the run did not fail"
+[ "$attempt" = 1 ] || nothing "the run was already re-run; once is the limit"
+
+gh api --method POST "repos/$REPO/actions/runs/$id/rerun-failed-jobs" >/dev/null ||
+  broken "GitHub refused to re-run run $id"
+echo "rerun-failed: asked GitHub to re-run the failed jobs of run $id"

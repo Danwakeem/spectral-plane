@@ -1,0 +1,40 @@
+# Re-runs the failed jobs of a pull request's work-check run, once, when the repository's owner
+# comments on the pull request with `/rerun-failed` as the first line (T-0259; work/README.md, "CI").
+#
+# `issue_comment` always runs this file as it is on the default branch, never a pull request's.
+# This repository is public, so anyone can comment: the job's `if:` lets only the owner's
+# command start it. No pull request code is checked out or run, and nothing from the comment or
+# the pull request reaches a shell line. scripts/deploy-guard holds the shape of this file;
+# change both together.
+name: rerun
+on:
+  issue_comment:
+    types: [created]
+permissions:
+  actions: write
+  contents: read
+  pull-requests: read
+jobs:
+  rerun-failed:
+    # The command is the comment's first line (the executive's comments carry a footer).
+    # GitHub compares strings ignoring case; the script compares that line again, exactly.
+    if: github.event.issue.pull_request && github.event.comment.author_association == 'OWNER' && (github.event.comment.body == '/rerun-failed' || startsWith(github.event.comment.body, fromJSON('"/rerun-failed\n"')) || startsWith(github.event.comment.body, fromJSON('"/rerun-failed\r\n"')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # One at a time per pull request, so two comments cannot both see a first attempt. On the
+    # job, not the workflow, so that a comment that starts nothing takes no place in the queue.
+    concurrency:
+      group: rerun-failed-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    steps:
+      # The default branch at this event's commit (no `ref:`), for the script alone.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Re-run the failed jobs, once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+        run: scripts/rerun-failed
