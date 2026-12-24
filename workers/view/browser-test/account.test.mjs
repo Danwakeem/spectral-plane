@@ -216,9 +216,28 @@ describe("the Account page in a browser", () => {
     await page.goto(`${stack.app}/account`);
     await loaded();
     expect(await removeButtons().count()).toBe(2);
+    const googleRows = async () => (await identities()).filter((i) => i.provider === "google" && i.accountId === mine);
+    const [{ accountId: mine }] = (await identities()).filter((i) => i.provider === "github" && i.subject === "56100");
+    expect(await googleRows()).toHaveLength(1);
+    // Hold the account's next read: the way is gone from the database, the screen's list is still the old one, so the screen
+    // must not say it was removed yet (T-0258).
+    let release, held;
+    const gate = new Promise((resolve) => (release = resolve));
+    const asked = new Promise((resolve) => (held = resolve));
+    await page.route("**/_api/account", async (route) => {
+      held();
+      await gate;
+      await route.continue();
+    });
     await removeWay("Google");
+    await asked;
+    expect(await googleRows()).toEqual([]);
+    expect(await page.getByText("The way was removed.").count()).toBe(0);
+    release();
     await said("The way was removed.");
     expect(await removeButtons().count()).toBe(0);
+    await page.unroute("**/_api/account");
+    expect(await googleRows()).toEqual([]);
     expect((await identities()).filter((i) => i.provider === "github" && i.subject === "56100")).toHaveLength(1);
     await signOut();
   });
