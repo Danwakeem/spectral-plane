@@ -162,6 +162,18 @@ const goTop = async () => {
 };
 
 let key, pages = {};
+/** Holds the reads of `pattern`: `asked` resolves when the first one is made, and none is answered before `release()`. */
+async function holdRead(pattern) {
+  let release, held;
+  const gate = new Promise((resolve) => (release = resolve));
+  const asked = new Promise((resolve) => (held = resolve));
+  await page.route(pattern, async (route) => {
+    held();
+    await gate;
+    await route.continue();
+  });
+  return { asked, release };
+}
 const opened = [];
 
 describe("folders on the Pages screen", () => {
@@ -237,8 +249,16 @@ describe("folders on the Pages screen", () => {
     await shot("folders-desktop-dark");
     await page.emulateMedia({ colorScheme: "light" });
     await count(page.locator("html.dark"), 0);
+    // Hold the folders' next read (T-0261): the page is moved already, its card is still on the screen, so the screen must not say so yet.
+    const read = await holdRead("**/_api/folders");
     await drag(card("Alpha"), folderCard("Work"));
+    await read.asked;
+    await see(card("Alpha"));
+    expect(await page.getByText("Moved the page Alpha to Work.").count()).toBe(0);
+    read.release();
     await count(card("Alpha"), 0);
+    // Only now: unrouting while the held read is still going on would answer it twice.
+    await page.unroute("**/_api/folders");
     await see(page.getByRole("status").filter({ hasText: "Moved the page Alpha to Work." }));
     await text(folderCard("Work"), "1 page");
     expect(opened.map((p) => p.url())).toEqual([]);

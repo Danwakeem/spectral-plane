@@ -124,6 +124,18 @@ const shot = async (name, p = page) => {
 const row2 = (p, title) => p.locator("li").filter({ has: p.getByText(title, { exact: true }) });
 const row = (title) => row2(page, title);
 let accountId, key, secondKey;
+/** Holds the reads of `pattern`: `asked` resolves when the first one is made, and none is answered before `release()`. */
+async function holdRead(pattern) {
+  let release, held;
+  const gate = new Promise((resolve) => (release = resolve));
+  const asked = new Promise((resolve) => (held = resolve));
+  await page.route(pattern, async (route) => {
+    held();
+    await gate;
+    await route.continue();
+  });
+  return { asked, release };
+}
 
 describe("Access", () => {
   it("opens from the top bar, says the lists are empty, and sends a visitor with no session home", async () => {
@@ -201,9 +213,17 @@ describe("Access", () => {
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await count(dialog, 0);
     expect(await keyStatus(key)).toBe(201);
+    // Hold the keys' next read (T-0261): the key is revoked already, the row still says "In use", so the screen must not say it was revoked yet.
+    const read = await holdRead("**/_api/keys");
     await row("laptop").getByRole("button", { name: "Revoke" }).click();
     await dialog.getByRole("button", { name: "Revoke" }).click();
+    await read.asked;
+    expect(await keyStatus(key)).toBe(401);
+    await see(row("laptop").getByText("In use"));
+    expect(await page.getByText("The key was revoked.").count()).toBe(0);
+    read.release();
     await text(page.getByRole("status"), "The key was revoked.");
+    await page.unroute("**/_api/keys");
     await see(row("laptop").getByText("Revoked"));
     await count(row("laptop").getByRole("button", { name: "Revoke" }), 0);
     expect(await keyStatus(key)).toBe(401);

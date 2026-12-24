@@ -2,7 +2,7 @@
 // (`/_frame/pages/<id>?v=<n>`): the frame's own header makes it a sandbox, and the app's policy lets it frame nothing else. Everything
 // that comes from the page or from a note (titles, snapshots, quotes, notes, names) is drawn here as text, and no node of the stored
 // page is ever put into this document.
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { startTransition, useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { ArchiveRestoreIcon, ArrowLeftIcon, ArrowRightLeftIcon, BotIcon, ClipboardCopyIcon, ExternalLinkIcon, GlobeIcon, LinkIcon, LockIcon, MessageSquareIcon, MessageSquarePlusIcon, MoreHorizontalIcon, RefreshCwIcon, TagIcon, UsersIcon, XIcon } from "lucide-react";
 import { Link, useFetcher, useLoaderData, useRevalidator, useRouteLoaderData, useSearchParams, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -404,7 +404,16 @@ export function Component() {
   // (the store's tab, which a pin or a saved comment sets too), and on a wide screen also while a note is being written, because the
   // note's card is in them. On a phone the note has a sheet of its own.
   const panelOpen = framed && (view.tab === "comments" || (!narrow && view.mode === "composing"));
-  const send = (fields: Record<string, string>) => void writer.submit({ ...fields, csrf: session.csrf, artifactId: page.id }, { method: "post" });
+  // Every action has a number, given as it starts: words that come after a read are drawn only if no newer action has started since (T-0261).
+  const actions = useRef(0);
+  const change = (fields: Record<string, string>) => {
+    actions.current += 1;
+    void fetcher.submit({ ...fields, csrf: session.csrf }, { method: "post" });
+  };
+  const send = (fields: Record<string, string>) => {
+    actions.current += 1;
+    void writer.submit({ ...fields, csrf: session.csrf, artifactId: page.id }, { method: "post" });
+  };
   const save = () => {
     const draft = store.beginSave();
     if (draft !== null) send({ intent: "comment", version: String(draft.version), text: draft.text, anchor: draft.anchor === null ? "" : JSON.stringify(draft.anchor) });
@@ -429,12 +438,13 @@ export function Component() {
   const canMoveSpace = manages && published && canIn(spaceId === null ? null : (spaces.find((x) => x.id === spaceId) ?? null), spaces).moveSpace;
   // After a move the router reads the page again: it answers in its new space, so "Pages" leads back to that space's list. The person stays on the page.
   async function moveToSpace(to: string | null): Promise<NotMoved[]> {
+    const sayLater = begin();
     const answer = await movePagesToSpace(session.csrf, [page.id], to);
     const result = answer.ok ? answer.results.get(page.id) : undefined;
     if (result?.ok === true) {
       const name = to === null ? "Personal" : (spaces.find((x) => x.id === to)?.name ?? "the space");
-      setLinkSaid((was) => ({ ok: true, text: `Moved to ${name}.`, n: (was?.n ?? 0) + 1 }));
       await revalidator.revalidate();
+      sayLater(true, `Moved to ${name}.`);
       return [];
     }
     return [{ title: page.title, message: (answer.ok ? (result?.ok === false ? result.message : null) : answer.message) ?? "Nothing was moved. Please try again." }];
@@ -457,7 +467,7 @@ export function Component() {
                 size="sm"
                 className="max-md:h-10"
                 disabled={fetcher.state !== "idle"}
-                onClick={() => void fetcher.submit({ csrf: session.csrf, artifactId: page.id, putBackId: String(page.putBackId) }, { method: "post" })}
+                onClick={() => change({ artifactId: page.id, putBackId: String(page.putBackId) })}
               >
                 <ArchiveRestoreIcon />
                 Restore
@@ -500,8 +510,18 @@ export function Component() {
     </section>
   );
 
-  const say = (ok: boolean, text: string) => setLinkSaid((was) => ({ ok, text, n: (was?.n ?? 0) + 1 }));
-  const status = fetcher.data;
+  const begin = () => {
+    const mine = ++actions.current;
+    return (ok: boolean, text: string) => {
+      if (mine !== actions.current) return;
+      // In a transition, so words said after a read are drawn with the page that was read, not one frame before it (T-0261).
+      startTransition(() => setLinkSaid((was) => ({ ok, text, n: (was?.n ?? 0) + 1 })));
+    };
+  };
+  /** An action whose words are known at once (Copy link). */
+  const say = (ok: boolean, text: string) => begin()(ok, text);
+  // Not while the page is read again after a change: the words and the view they speak of are drawn together (T-0261).
+  const status = fetcher.state === "loading" ? undefined : fetcher.data;
   const notice = view.copied !== null && view.copied !== closedNotice ? view.copied : null;
 
   return (
@@ -559,7 +579,7 @@ export function Component() {
           )}
         </div>
         {published && (
-          <Button type="button" variant="outline" size="sm" className="shrink-0 max-md:hidden" onClick={() => copyLink(page, (ok, text) => setLinkSaid((was) => ({ ok, text, n: (was?.n ?? 0) + 1 })))}>
+          <Button type="button" variant="outline" size="sm" className="shrink-0 max-md:hidden" onClick={() => copyLink(page, say)}>
             <LinkIcon />
             Copy link
           </Button>
@@ -597,7 +617,7 @@ export function Component() {
                   </DropdownMenuItem>
                 )}
                 {published && (
-                  <DropdownMenuItem onSelect={() => copyLink(page, (ok, text) => setLinkSaid((was) => ({ ok, text, n: (was?.n ?? 0) + 1 })))}>
+                  <DropdownMenuItem onSelect={() => copyLink(page, say)}>
                     <LinkIcon />
                     Copy link
                   </DropdownMenuItem>
@@ -866,9 +886,12 @@ export function Component() {
           page={page}
           csrf={session.csrf}
           space={spaceId}
-          done={async (name) => {
-            say(true, name === null ? "The short name is removed." : "The short name is saved.");
-            await revalidator.revalidate();
+          start={() => {
+            const sayLater = begin();
+            return async (name) => {
+              await revalidator.revalidate();
+              sayLater(true, name === null ? "The short name is removed." : "The short name is saved.");
+            };
           }}
           onClose={() => setNaming(false)}
         />
@@ -877,12 +900,12 @@ export function Component() {
       <VisitorsDialog
         page={allowing}
         onClose={() => setAllowing(null)}
-        onConfirm={(p) => void fetcher.submit({ csrf: session.csrf, intent: "visitors", artifactId: p.id, space: spaceId ?? "" }, { method: "post" })}
+        onConfirm={(p) => change({ intent: "visitors", artifactId: p.id, space: spaceId ?? "" })}
       />
       <VisibilityDialog
         page={switching}
         onClose={() => setSwitching(null)}
-        onConfirm={(p, to, visitors) => void fetcher.submit({ csrf: session.csrf, intent: "visibility", artifactId: p.id, visibility: to, ...(visitors ? { visitors: "yes" } : {}) }, { method: "post" })}
+        onConfirm={(p, to, visitors) => change({ intent: "visibility", artifactId: p.id, visibility: to, ...(visitors ? { visitors: "yes" } : {}) })}
       />
     </div>
   );

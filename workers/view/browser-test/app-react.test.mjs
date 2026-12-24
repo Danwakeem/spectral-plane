@@ -121,6 +121,18 @@ const shot = async (name) => {
 
 const MARKUP = `<img src=x onerror="window.pwned=1"> "Q3" & <b>plan</b>`;
 let key, accountId, plain, marked, third;
+/** Holds the reads of `pattern`: `asked` resolves when the first one is made, and none is answered before `release()`. */
+async function holdRead(pattern) {
+  let release, held;
+  const gate = new Promise((resolve) => (release = resolve));
+  const asked = new Promise((resolve) => (held = resolve));
+  await page.route(pattern, async (route) => {
+    held();
+    await gate;
+    await route.continue();
+  });
+  return { asked, release };
+}
 
 describe("the Pages screen", () => {
   it("shows an empty state to a new person, and sends a visitor with no session home", async () => {
@@ -235,8 +247,17 @@ describe("the Pages screen", () => {
     // Confirmed.
     await card("Lisbon").getByRole("button", { name: /Actions for/ }).click();
     await page.getByRole("menuitem", { name: "Archive" }).click();
+    // Hold the list's next read (T-0261): the page is archived already, its card is still listed, so the screen must not say so yet.
+    const list = /\/_api\/pages(\?[^/]*)?$/;
+    const read = await holdRead(list);
     await page.getByRole("alertdialog").getByRole("button", { name: "Archive" }).click();
+    await read.asked;
+    expect(await status(third.viewUrl)).toBe(404);
+    await see(page.getByRole("tab", { name: /Published 3/ }));
+    expect(await page.getByText("The page is archived.").count()).toBe(0);
+    read.release();
     await text(page.getByRole("status"), "The page is archived. Its link now answers as an unknown link.");
+    await page.unroute(list);
     await see(page.getByRole("tab", { name: /Published 2/ }));
     await see(page.getByRole("tab", { name: /Archived 1/ }));
     expect(await status(third.viewUrl)).toBe(404);
@@ -294,6 +315,42 @@ describe("the Pages screen", () => {
     expect(result[0]).toBe("blocked");
     await attacker.close();
     expect(await status(plain.viewUrl)).toBe(200);
+  });
+
+  it("keeps a newer action's refusal when an earlier move's list is read late (T-0261)", async () => {
+    await page.goto(`${stack.app}/pages`);
+    await page.getByRole("button", { name: "New folder" }).click();
+    await page.getByRole("alertdialog").getByLabel("Folder name").fill("Plans");
+    await page.getByRole("alertdialog").getByRole("button", { name: "Create folder" }).click();
+    await count(page.getByRole("alertdialog"), 0);
+    const folder = page.locator("[data-folder-card]").filter({ hasText: "Plans" });
+    const from = await card("Back garden plan").boundingBox();
+    const to = await folder.boundingBox();
+    const read = await holdRead("**/_api/folders");
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from.x + from.width / 2 + 14, from.y + from.height / 2 + 14, { steps: 4 });
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+    await see(page.locator("[data-folder-card].ring-primary"));
+    await page.mouse.up();
+    await read.asked;
+    // While the list is still being read, an archive is refused.
+    await page.route("**/_api/pages/take-down", (route) => route.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
+    await card("Lisbon").getByRole("button", { name: /Actions for/ }).click();
+    await page.getByRole("menuitem", { name: "Archive" }).click();
+    await Promise.all([page.waitForResponse("**/_api/pages/take-down"), page.getByRole("alertdialog").getByRole("button", { name: "Archive" }).click()]);
+    read.release();
+    await count(card("Back garden plan"), 0);
+    await see(page.getByRole("alert").filter({ hasText: "Nothing was changed. Please try again." }));
+    expect(await page.getByText(/^Moved the page/).count()).toBe(0);
+    await page.unroute("**/_api/folders");
+    await page.unroute("**/_api/pages/take-down");
+    // Back as it was: deleting the folder moves the page up.
+    await folder.getByRole("button", { name: /^Actions for/ }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete folder" }).click();
+    await count(page.getByRole("alertdialog"), 0);
+    await count(card("Back garden plan"), 1);
   });
 
   it("holds no publish key in anything the app sent", async () => {

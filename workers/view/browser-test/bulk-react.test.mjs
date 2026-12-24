@@ -266,6 +266,30 @@ describe("bulk actions", () => {
     await noViolations("bulk actions");
   });
 
+  it("shows a bulk refusal that arrives after a newer action (T-0261)", async () => {
+    await goTop();
+    let release, held;
+    const gate = new Promise((resolve) => (release = resolve));
+    const asked = new Promise((resolve) => (held = resolve));
+    await page.route("**/_api/pages/bulk", async (route) => {
+      held();
+      await gate;
+      await route.fulfill({ status: 503, contentType: "application/json", body: "{}" });
+    });
+    await tick("Alpha", "Beta");
+    await bar().getByRole("button", { name: "Archive…" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Archive" }).click();
+    await asked;
+    // While the request is out, something newer is done and says so.
+    await card("Gamma").first().getByRole("button", { name: "Pin Gamma" }).click();
+    await finished("Pinned “Gamma”.");
+    release();
+    await page.getByRole("alert").filter({ hasText: "0 of 2 pages archived. 2 pages were not changed because something went wrong. They stay ticked." }).waitFor();
+    await page.unroute("**/_api/pages/bulk");
+    await page.getByRole("button", { name: "Unpin Gamma" }).first().click();
+    await finished("Unpinned “Gamma”.");
+  });
+
   it("on a phone the bar is one row with one Actions menu that holds every action", async () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await goTop();

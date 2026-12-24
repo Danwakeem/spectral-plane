@@ -23,8 +23,8 @@ export function ShortAddress({ page, say, className }: { page: PageData; say: (o
   );
 }
 
-/** "Short name…": the name, the address it gives, Save and Remove name. `done` is called after a change the server made (null: the name was removed). */
-export function ShortNameDialog({ page, csrf, space, done, onClose }: { page: PageData; csrf: string; space: string | null; done: (name: string | null) => Promise<void>; onClose: () => void }) {
+/** "Short name…": the name, the address it gives, Save and Remove name. `start` is called as a change starts, and what it gives back after a change the server made (null: the name was removed). */
+export function ShortNameDialog({ page, csrf, space, start, onClose }: { page: PageData; csrf: string; space: string | null; start: () => (name: string | null) => Promise<void>; onClose: () => void }) {
   const [name, setName] = useState(page.shortName ?? "");
   const [said, setSaid] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -32,6 +32,7 @@ export function ShortNameDialog({ page, csrf, space, done, onClose }: { page: Pa
   const read = name.trim().toLowerCase();
   async function send(to: string | null) {
     setBusy(true);
+    const done = start();
     const answer: Change = await setPageName(csrf, page.id, to, space);
     if (answer.ok) {
       await done(to === null ? null : read);
