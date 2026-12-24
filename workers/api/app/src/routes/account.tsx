@@ -123,7 +123,8 @@ export function Component() {
         <p className="mt-1 text-sm text-muted-foreground">How you look and how you sign in. Each way opens this same account, with the same pages, keys and agents.</p>
       </div>
 
-      <Said outcome={fetcher.data ?? came ?? undefined} />
+      {/* Not while the account is read again after a change: the words and the lists they speak of are drawn together (T-0258). */}
+      <Said outcome={fetcher.state === "loading" ? undefined : (fetcher.data ?? came ?? undefined)} />
 
       {account.notice !== null && (
         <Card>
