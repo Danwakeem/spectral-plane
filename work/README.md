@@ -143,4 +143,14 @@ The test suite's final count is a number of checks (assertions), not of test cas
 
 Before pushing, run only the tests for what you changed (`AGENTS.md`, "Code map"). CI is the full check.
 
+### Re-running a failed check
+
+(T-0259.) To re-run the failed jobs of a pull request's `work-check` run, comment `/rerun-failed`, alone, on the pull request from the repository owner's account. A comment from anyone else, the agents' bot included, does nothing.
+
+Use it only when you know the cause of the failure is not the pull request's (LES-047, LES-048), and say what the cause is. It is not a way to retry a failure you haven't understood.
+
+It works once per run: only a finished, failed run on its first attempt is re-run. So a run that was already re-run (by this or by hand), passed, was cancelled or is still running is left alone, and so are `deploy`, `infra` and runs on `main`. A new push starts a new run. The log of the `rerun` workflow (Actions tab) says what it did or why not; nothing is posted on the pull request.
+
+`.github/workflows/rerun.yml` does this with `scripts/rerun-failed`. It is the only workflow that may hold `actions: write` (`scripts/deploy-guard`), and it runs as it is on `main`, so a change to it takes effect after the merge.
+
 A separate workflow, `.github/workflows/deploy.yml`, deploys pushes to `main` to production (see `workers/api/README.md`). Another, `.github/workflows/infra.yml`, plans, gates and applies `infra/` on pushes to `main` that change it ([`infra/MANUAL.md`](../infra/MANUAL.md)); agents never run `tofu plan` or `apply`.
