@@ -17,7 +17,7 @@ The founder (2026-12-24) wants serving the whole app at a customer's domain to s
 
 Write `docs/research/R-0031-dns-setup-and-app-on-a-domain.md`: evidence and options, no decisions (candidates are marked as candidates).
 
-## Questions
+## Scope
 
 1. **One-click DNS set-up.** Domain Connect (the open protocol): how the synchronous and asynchronous flows work, what a service provider must publish (template, where templates are hosted and reviewed), which DNS providers support it today as DNS providers (check GoDaddy, Cloudflare, IONOS, Squarespace/Google Domains' successor, Namecheap, AWS Route 53, Vercel, Netlify DNS, Porkbun, name.com and any other large ones) with a source and a date for each, what share of domains that plausibly covers, onboarding steps and cost for a service provider (per provider, including any review, contract or fee), and whether one template can add two records at once.
 2. **Provider APIs with the customer's consent** (OAuth to Cloudflare, GoDaddy API, Route 53 through an IAM role or access keys, others): what each needs from the customer, what we would have to hold (tokens, keys) and for how long, and the security and support cost of holding them. Compare with Domain Connect.
@@ -37,5 +37,9 @@ Write `docs/research/R-0031-dns-setup-and-app-on-a-domain.md`: evidence and opti
 
 1. The note answers the six questions, with sources, and its summary lets the founder choose a next step without reading the rest.
 2. `scripts/work-check lint` passes.
+
+## Budget / stopping condition
+
+Stop and report if answering a question would need a sign-up, an API call to a provider or a charge.
 
 Review rounds: 1
