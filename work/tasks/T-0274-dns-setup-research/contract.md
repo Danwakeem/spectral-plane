@@ -1,7 +1,7 @@
 ---
 id: T-0274
 title: "Research R-0031: setting up a customer's DNS for them, and the whole app at a customer's domain"
-status: in-review
+status: done
 objective: INIT-003
 assignee: researcher
 reviewer: reviewer
