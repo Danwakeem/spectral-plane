@@ -30,7 +30,7 @@ BS=$(printf '%b' '\0134') # one backslash, for the escape fixtures
 GATE="        if: steps.fresh.outputs.fresh == 'true'"
 ROLLBACK_IF="        if: failure() && steps.deploy_start.outputs.started == 'true'"
 # Raise or lower this with the cases: it fails a run that silently skips some.
-EXPECTED_CHECKS=700
+EXPECTED_CHECKS=710
 MAX_WORKERS=8
 
 passed=0
@@ -566,7 +566,7 @@ for form in "--config $other" "--config=$other" "-c $other" "-c$other" "-c=$othe
   done
 done
 fixture
-jq 'del(.assets, .durable_objects, .migrations)' "$CONFIG" >"$other"
+jq 'del(.assets, .durable_objects, .migrations, .ai)' "$CONFIG" >"$other"
 dev_script "--config $other"
 passes "a selected config that satisfies the rules"
 fixture

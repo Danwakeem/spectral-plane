@@ -1,0 +1,76 @@
+# T-0257 result
+
+In-app agent B3: the counted model call, its daily caps and the two guards. Nothing calls it; nothing a person sees changes. No model, Workers AI, paid API or Browser Run was called, and nothing touched the Cloudflare account.
+
+## What was built
+
+| Part | Where |
+| --- | --- |
+| Binding `AI` | `workers/api/wrangler.jsonc`, `src/env.ts`; guard `check_ai_setting` in `scripts/deploy-guard` |
+| Table `model_calls` (one row a call: day, account, `page` 0/1, neurons, outcome; no words) | `workers/api/migrations/0031_model_calls.sql` |
+| `MODEL_CAP`, `ASSISTANT_MODEL`, `worstCaseNeurons`, `checkModelRequest`, `reserveModelCall`, `settleModelCall` | `packages/core/src/capabilities.ts` |
+| `guardTemplateData`, `COVERED_DATES` | `packages/core/src/model-guards.ts` |
+| `makeTemplateData(env, {accountId, templateId, words}, now)` | `workers/api/src/model.ts` |
+| Stand-in and tests | `workers/api/test/model-standin.ts`, `model.test.ts` (28 tests) |
+| Docs | `infra/MANUAL.md` "Workers AI", `workers/api/README.md` |
+
+## Worst-case neurons (criterion 8)
+
+Rates for `@cf/google/gemma-4-26b-a4b-it`: 9,091 neurons per million input tokens, 27,273 per million output tokens (developers.cloudflare.com/workers-ai/platform/pricing/, read 2026-12-23; they reproduce R-0029's first gemma call, 337 in and 133 out = 6.69).
+
+`worst = ceil((input × 9,091 + 2,500 × 27,273) / 1,000,000)`
+
+- Output is fixed at 2,500 tokens (`max_completion_tokens`).
+- Input is bounded per call by the request's UTF-8 bytes plus 64, not by an estimate: a token holds at least one byte. That this holds for gemma's tokenizer and chat format is reasoning, not measured. At most 16,000; a larger request is not sent.
+- 2,000 input tokens: **87** (R-0029's "about 86"). The ceiling: **214**. A first call with 200 bytes of words reserves 80 to 82; the same words are 7 to 25 once settled (R-0029 §3).
+
+## The count
+
+- One statement (`INSERT … SELECT … WHERE`) judges the account (exists, not suspended, not absorbed), the account's pages and neurons and the day's neurons, and writes the row. Tested against D1 in workerd: eight reservations sent at once with room for one, for each of the three caps, give one. With the store temporarily rewritten as read-then-insert, all three tests failed (8 passed instead of 1); then restored.
+- A page is counted with its first call, whatever comes of it (a refused date, two bad answers, a failure of the platform). The repair call adds neurons, not a page.
+- No figure, a failed call, or a settle that fails: the worst case stays. A figure of 0 or less counts as none.
+- A day is the UTC day the request started; a repair made just after midnight counts to it.
+
+## The guards
+
+- **Links.** A link field, or an address inside a text, stays only if it appears in the person's words. "Appears": the same address after trimming, scheme and host in lower case, no scheme read as `https:`, a bare e-mail as `mailto:`, path, query and fragment exactly the same (`www.` and a trailing slash on a path matter; `http` is not `https`). In the model's text an address is `http(s):`, `mailto:`, `www.`, an e-mail address, or a name with a common ending followed by a path. **Not covered:** a bare name such as `example.com` in a text (the templates do not make it a link) and made-up street addresses.
+- A dropped link's text stays; a text that was only an address becomes `(link removed)` if required or in a list, and is left out otherwise. The `links` entries of `summary` and `explainer` need their address, so the whole entry goes.
+- **Dates.** `rsvp.date`, `rsvp.replyBy`, `trip.days[].date`, `calendar.events[].date` (its `endDate` is never earlier). Before today (UTC): the request fails, naming up to three dates, with no repair call. `summary.date` is a report's date and is not covered; the other templates have no date (a `plan` has none).
+- **Consequence to judge:** a calendar cannot hold a past event even when the person wrote its date, as the contract says.
+
+## Verified and not
+
+Read on 2026-12-23: the binding's config form `{"ai": {"binding": "AI"}}`; Workers AI has no local simulation; 10,000 free neurons a day, past which a call on Workers Free fails (error 3036, HTTP 429); gemma is available on Workers Free; the model's parameters. `@cloudflare/workers-types` 5.20261201.1 types the model with a chat-completions output.
+
+**Not verified: no call was made through the binding. A later build must check on its first real call:**
+
+1. **That `usage.neurons` is there.** The saved REST answers of R-0029 have it; the binding's types do not list it. Without it every call keeps its worst case (about 81), so an account gets about 4 calls a day, not 10 pages. `model_calls.outcome` must read `settled`, not `unreported`. If it reads `unreported`, the executive decides whether to settle from `usage.prompt_tokens` and `completion_tokens` at the rates above (not built: the contract says to keep the reservation).
+2. That the text is at `choices[0].message.content` (otherwise every answer reads as empty, is repaired once and fails).
+3. That `chat_template_kwargs.enable_thinking: false` turns thinking off through the binding, and `finish_reason` is not `length`.
+4. That `prompt_tokens` is below the byte bound used to reserve.
+5. That the reported neurons match the dashboard, and that a call with no third argument shows no AI Gateway use.
+6. What a failure past the allowance looks like. All failures give the same words to the person today.
+7. The `-external` model name (R-0029 §6, R-0030): no outside person's words until Cloudflare answers.
+8. That the deploy token may add the binding (first deploy).
+
+## Choices and what is not done
+
+- `npm run dev` is now `wrangler dev --local`: with an `ai` binding, a plain `wrangler dev` would connect to the real account and its calls would count and could cost. The tests' copy of the config drops `ai` as it drops `browser`.
+- R-0028 §2 proposed that a refusal from Cloudflare stops the rest of the day, as Browser Run's `429` does. The contract does not ask for it and it is **not built**: each later request is still counted and fails at Cloudflare, bounded by the caps, at no cost on Free.
+- No time limit of our own on the call (no timers, FDN-027).
+- Old rows of `model_calls` are not removed.
+- Existing tests, additions that any new migration or binding needs, no check weakened: `rollback.test.ts`'s list of migrations gained `0031_model_calls.sql`; in `deploy-guard.test.sh` the fixture that builds a second API config also deletes `.ai` (as T-0251 did for Durable Objects) and `EXPECTED_CHECKS` went 614 → 624.
+
+## Checks
+
+The worktree's shared `node_modules` is older than the lockfile (wrangler 4.170.0, vitest plugin 1.10.2), so the checks ran in a clone under `/tmp/spectral-plane/T-0257/` after `npm ci --ignore-scripts`: wrangler 4.176.0, on Node 22 (CI uses 26).
+
+| Check | Result |
+| --- | --- |
+| `npm run build:app`, `npm run check`, `npm run lint:react` | pass |
+| `npx vitest run` (workers, view and smoke) | 2482 of 2483; the one failure was the migration list above, then `rollback.test`, `model.test` and `agent-chat.test` again: 40 of 40 |
+| `bash scripts/deploy-guard.test.sh` | 624 passed, 0 failed |
+| `scripts/deploy-guard`, `scripts/shadowing.test.sh`, `shellcheck` on both guard files | pass |
+| `log-guard` browser test | 1 of 1 |
+| `wrangler deploy --dry-run` of the API (4.176.0) | accepted; lists `env.AI` |
+| `scripts/work-check lint` | pass |

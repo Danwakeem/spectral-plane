@@ -1,7 +1,7 @@
 ---
 id: T-0257
 title: "In-app agent B3: the counted model call, its daily caps and the two guards"
-status: ready
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
