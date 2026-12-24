@@ -1,6 +1,6 @@
 // T-0257: the counted model call, its daily caps and the two guards. The model is the stand-in; the count is D1 in workerd. Each test
 // has its own UTC day, so that the overall cap of one is not touched by another.
-import { ASSISTANT_MODEL, guardTemplateData, MODEL_CAP, PAGE_TEMPLATES, reserveModelCall, worstCaseNeurons } from "@spectral/core";
+import { ASSISTANT_MODEL, guardTemplateData, MODEL_CAP, PAGE_TEMPLATES, personsDay, reserveModelCall, settleModelCall, worstCaseNeurons } from "@spectral/core";
 import { beforeAll, describe, expect, it } from "vitest";
 import { inputBound, makeTemplateData, shape } from "../src/model";
 import { artifactStore } from "../src/store";
@@ -73,6 +73,24 @@ describe("the model call (T-0257)", () => {
     const [id, model] = [await account(), modelStandIn(answer("```json\n" + JSON.stringify(LIST) + "\n```"))];
     expect(await ask(model, id, newDay())).toMatchObject({ ok: true, value: { data: LIST } });
     expect(model.calls).toHaveLength(1);
+  });
+
+  it("takes a fence off an answer with thousands of spaces in it, fenced whole or not", async () => {
+    const spaces = " ".repeat(20_000);
+    const [id, model] = [await account(), modelStandIn(answer("```json" + spaces + JSON.stringify(LIST) + spaces + "```"))];
+    expect(await ask(model, id, newDay())).toMatchObject({ ok: true, value: { data: LIST } });
+    const stuck = modelStandIn(answer("```" + spaces + "x"));
+    expect(await ask(stuck, await account(), newDay())).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+  });
+
+  it("never records more than was reserved, and marks a figure above it", async () => {
+    const [id, at, store] = [await account(), newDay(), artifactStore(env)];
+    for (const neurons of [500, 1e300, 69]) {
+      const reserved = await reserveModelCall({ accountId: id, inputTokens: 64, newPage: false }, { store, now: at });
+      expect(reserved).toMatchObject({ ok: true, value: { neurons: 69 } });
+      if (reserved.ok) await settleModelCall({ callId: reserved.value.callId, neurons }, { store });
+    }
+    expect((await rows(id)).map((r) => [r.neurons, r.outcome])).toEqual([[69, "over"], [69, "over"], [69, "settled"]]);
   });
 
   it("repairs an invalid answer with one more call, and counts both", async () => {
@@ -168,8 +186,8 @@ describe("the caps (FDN-119)", () => {
   });
 
   it("does not make the repair call when it would pass a cap", async () => {
-    const [id, at, model] = [await account(), newDay(), modelStandIn(answer("{}", 100), good())];
-    await used(id, at, 220);
+    const [id, at, model] = [await account(), newDay(), modelStandIn(answer("{}", 60), good())];
+    await used(id, at, 290);
     expect(await ask(model, id, at)).toMatchObject({ ok: false, error: { code: "limit_reached" } });
     expect(model.calls).toHaveLength(1);
   });
@@ -191,7 +209,7 @@ describe("the caps (FDN-119)", () => {
 
 describe("the guards (FDN-120)", () => {
   const now = new Date("2026-12-23T23:00:00Z");
-  const guard = (templateId: string, data: Record<string, unknown>, words: string) => guardTemplateData(templateId, data, words, now);
+  const guard = (templateId: string, data: Record<string, unknown>, words: string) => guardTemplateData(templateId, data, words, now.toISOString().slice(0, 10));
 
   it("drops a link the person did not write and keeps the rest", () => {
     const plan = {
@@ -227,6 +245,32 @@ describe("the guards (FDN-120)", () => {
     }
   });
 
+  const linked = (link: string) => ({ title: "L", items: [{ text: "x", link }] });
+  it.each([
+    ["example.com.au", "https://example.com.au/", "https://example.com/"],
+    ["shop.com.br/tickets", "https://shop.com.br/tickets", "https://shop.com/"],
+    ["example.co.nz.", "https://example.co.nz/", "https://example.co/"],
+    ["good.com:8080/x", "https://good.com:8080/x", "https://good.com/"],
+    ["see a.com_b and a.com.au", "https://a.com.au/", "https://a.com/"],
+    ["(konzert.de),", "https://konzert.de/", "https://konzert.d/"],
+    ["one.example.org,two.example.org", "https://two.example.org/", "https://example.org/"],
+    ["https://good.com/it's", "https://good.com/it's", "https://good.com/it"],
+    ["'good.com/it's'", "https://good.com/it's", "https://good.com/it"],
+    ["sam@example.com.au", "mailto:sam@example.com.au", "mailto:sam@example.com"],
+    ["x@a.com_b and x@b.de", "mailto:x@b.de", "mailto:x@a.com"],
+    ["foo-www.example.com", "https://foo-www.example.com/", "https://www.example.com/"],
+  ])("reads the whole address in the words and no part of it: %s", (words, written, other) => {
+    expect(guard("list", linked(written), words)).toMatchObject({ ok: true, droppedLinks: [] });
+    expect(guard("list", linked(other), words)).toMatchObject({ ok: true, droppedLinks: [other] });
+  });
+
+  it("cleans a text until nothing more comes out of it", () => {
+    const list = { title: "L", items: [{ text: "see https:<https://bad.com>//evil.com now" }] };
+    const result = guard("list", list, "a list");
+    expect(result).toMatchObject({ ok: true, droppedLinks: ["https://bad.com", "https://evil.com"] });
+    expect(JSON.stringify(result.ok && result.data)).not.toContain("evil.com");
+  });
+
   it("takes out an entry that is only a link, and keeps a required text that was only an address", () => {
     const summary = {
       title: "www.made-up.org",
@@ -255,6 +299,23 @@ describe("the guards (FDN-120)", () => {
     expect(guard("rsvp", { title: "P", date: "2026-12-23", replyBy: "2027-01-01" }, "w")).toMatchObject({ ok: true });
     expect(guard("trip", { title: "T", days: [{ title: "a", date: "2026-12-23" }] }, "w")).toMatchObject({ ok: true });
     expect(guard("summary", { title: "S", headline: "h", date: "2026-01-01", sections: [{ heading: "x", text: "y" }] }, "w")).toMatchObject({ ok: true });
+  });
+
+  it("takes the person's date, within a day of the UTC one, for the prompt and the guard", async () => {
+    const at = new Date("2026-12-24T02:00:00Z");
+    const party = () => modelStandIn(answer(JSON.stringify({ title: "Party", date: "2026-12-23" })));
+    const request = async (model: ModelStandIn, localDate?: string) =>
+      makeTemplateData({ ...env, AI: asAi(model) }, { accountId: await account(), templateId: "rsvp", words: "a party tonight", localDate }, at);
+    const local = party();
+    expect(await request(local, "2026-12-23")).toMatchObject({ ok: true });
+    expect(local.calls[0]!.inputs.messages[0]!.content).toContain("Today is Wednesday 2026-12-23.");
+    for (const ignored of [undefined, "2026-12-21", "yesterday"]) {
+      const model = party();
+      expect(await request(model, ignored), String(ignored)).toMatchObject({ ok: false, error: { message: expect.stringContaining("23 December 2026") } });
+      expect(model.calls[0]!.inputs.messages[0]!.content).toContain("Today is Thursday 2026-12-24.");
+    }
+    // A day ahead of UTC: the UTC date has passed for that person.
+    expect(personsDay("2026-12-25", at)).toBe("2026-12-25");
   });
 
   it("applies both guards to what the model answered, before it is returned", async () => {

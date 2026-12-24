@@ -780,7 +780,10 @@ export interface ArtifactStore extends AbuseStore {
    * absorbed, and no cap would be passed; otherwise nothing is written and the reason is returned. Never given back.
    */
   reserveModelCall(reservation: ModelReservation): Promise<number | ModelRefusal>;
-  /** How a reserved call ended. `neurons` replaces the worst case; null keeps it. Only a call still 'started' changes. */
+  /**
+   * How a reserved call ended. `neurons` replaces the worst case; null keeps it. A figure above the worst case is not written: the
+   * worst case stays and the outcome is 'over'. Only a call still 'started' changes.
+   */
   settleModelCall(settlement: { id: number; neurons: number | null; outcome: "settled" | "unreported" | "failed" }): Promise<void>;
   /**
    * The current versions of live, public pages whose `preview_slot` was never decided (NULL), newest first, at most `limit`,

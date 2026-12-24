@@ -137,6 +137,7 @@ export {
   MODEL_CAP,
   worstCaseNeurons,
   checkModelRequest,
+  personsDay,
   reserveModelCall,
   settleModelCall,
   SCREENSHOT_SIZE,

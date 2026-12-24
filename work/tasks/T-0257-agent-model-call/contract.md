@@ -28,6 +28,8 @@ Decisions this implements (do not reopen them): FDN-109 (free tier, Cloudflare W
 5. **A stand-in for tests**, as `workers/api/test/browser-standin.ts` is for Browser Run: tests, local runs and the smoke never call a model. The stand-in returns a scripted answer and a neuron count.
 6. `workers/api/README.md`: a short section. `AGENTS.md` is not edited (the executive proposes its line separately).
 
+Amended by the executive after review round 1: the date guard and the prompt take the person's own date (`makeTemplateData`'s optional `localDate`, `YYYY-MM-DD`, used only if it is the UTC date or one day either side of it, else the UTC date); dates before that day are refused. The caps stay per UTC day (FDN-119).
+
 Out of scope: any route, MCP tool, screen or Durable Object use; the `agents` and `ai` npm packages (this build calls the binding directly); publishing a page; streaming; choosing a template; reading pages; a person's own key.
 
 ## Acceptance criteria

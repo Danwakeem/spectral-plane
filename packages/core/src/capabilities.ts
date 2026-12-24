@@ -4662,6 +4662,15 @@ export const worstCaseNeurons = (inputTokens: number) =>
 
 const MODEL_RESET = "It resets at 00:00 UTC. You can still make pages with your own AI tool.";
 
+/**
+ * The person's own date, for the prompt and the date guard (the caps stay per UTC day): the date their caller gives, if it is the UTC
+ * date or one day either side of it, else the UTC date.
+ */
+export function personsDay(localDate: unknown, now: Date): string {
+  const [before, utc, after] = [-1, 0, 1].map((days) => new Date(now.getTime() + days * 86_400_000).toISOString().slice(0, 10)) as [string, string, string];
+  return localDate === before || localDate === after ? localDate : utc;
+}
+
 /** What a request for a page's data must be, judged before anything is counted or sent. */
 export function checkModelRequest(input: unknown): Result<{ accountId: string; template: PageTemplate; words: string }> {
   const accountId = field(input, "accountId");
@@ -4706,7 +4715,7 @@ export async function reserveModelCall(input: unknown, ctx: { store: ArtifactSto
 
 /**
  * After a call: the neurons the answer reported replace the worst case. With no usable figure, or when the call failed after being
- * sent, the worst case stays counted.
+ * sent, the worst case stays counted. A figure above the worst case is not recorded: the worst case stays, and the row says 'over'.
  */
 export async function settleModelCall(input: { callId: number; neurons?: unknown; failed?: boolean }, ctx: { store: ArtifactStore }): Promise<void> {
   const reported = !input.failed && typeof input.neurons === "number" && Number.isFinite(input.neurons) && input.neurons > 0 ? input.neurons : null;

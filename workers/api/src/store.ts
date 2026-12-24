@@ -2172,7 +2172,11 @@ export function artifactStore(env: Env): ArtifactStore {
     },
 
     async settleModelCall({ id, neurons, outcome }) {
-      await env.DB.prepare("UPDATE model_calls SET neurons = COALESCE(?2, neurons), outcome = ?3 WHERE id = ?1 AND outcome = 'started'")
+      // Never more than was reserved: one wrong figure must not use up everyone's day. The row then says so.
+      await env.DB.prepare(
+        `UPDATE model_calls SET neurons = MIN(COALESCE(?2, neurons), neurons), outcome = CASE WHEN ?2 > neurons THEN 'over' ELSE ?3 END
+          WHERE id = ?1 AND outcome = 'started'`,
+      )
         .bind(id, neurons, outcome)
         .run();
     },

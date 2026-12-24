@@ -1,19 +1,24 @@
 // The two guards on what a model made (FDN-120, T-0257): pure functions over data that already passed its template's schema.
 // 1. A link the person did not write is dropped; the words around it stay.
-// 2. An event, trip or plan dated before today is not accepted.
+// 2. An event, trip or plan dated before today (the person's date) is not accepted.
 // A model's answer is data: nothing in it is followed, and it never becomes HTML here.
 import { longDate } from "./page-templates/html";
 import { checkPageTemplateData, PAGE_TEMPLATES } from "./page-templates";
 import type { Schema } from "./page-templates/schema";
 
-// What is read as an address. In the model's text: http(s):, mailto:, "www.", an e-mail address, and a name ending in a common
-// domain ending that is followed by a path. In the person's words a name with such an ending counts also without a path.
-const SCHEMED = String.raw`(?:https?:\/\/|mailto:|www\.)[^\s<>"'${"`"}]+`;
-const EMAIL = String.raw`(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}`;
-const HOST = String.raw`(?<![\p{L}\p{N}@._-])(?:[a-z0-9-]+\.)+(?:com|org|net|io|app|dev|co|uk|edu|gov|info|page|me|ai)(?![a-z0-9-])`;
-const PATH = String.raw`\/[^\s<>"'${"`"}]*`;
-const IN_TEXT = `${SCHEMED}|${EMAIL}|${HOST}${PATH}`;
-const IN_WORDS = `${SCHEMED}|${EMAIL}|${HOST}(?:${PATH})?`;
+// What is read as an address. An apostrophe is part of an address wherever it stands, on purpose: cutting at one could keep another
+// page than the one written. Only the punctuation at the end of an address is taken off.
+const SCHEMED = String.raw`(?:https?:\/\/|mailto:)[^\s<>"${"`"}]+`;
+const WWW = String.raw`www\.[^\s<>"${"`"}]+`;
+const EMAIL = String.raw`(?<![\p{L}\p{M}\p{N}._%+-])[\p{L}\p{M}\p{N}._%+-]+@(?:[\p{L}\p{M}\p{N}-]+\.)+\p{L}{2,}`;
+/** A whole dotted name with any ending of two letters or more (or a punycode one), and its port. */
+const NAME = String.raw`(?:[\p{L}\p{M}\p{N}](?:[\p{L}\p{M}\p{N}-]*[\p{L}\p{M}\p{N}])?\.)+(?:xn--[a-z0-9-]+|\p{L}[\p{L}\p{M}]+)(?::\d+)?`;
+// In the model's text a bare name counts only with a path after it; on the page it is plain text, not a link.
+const IN_TEXT = String.raw`${SCHEMED}|${WWW}|${EMAIL}|(?<![\p{L}\p{M}\p{N}_@.-])${NAME}\/[^\s<>"${"`"}]*`;
+// In the person's words an address is never taken out of a longer name: "www." must begin one, and an e-mail address must end one.
+const IN_WORDS = String.raw`${SCHEMED}|(?<![\p{L}\p{M}\p{N}_@.-])${WWW}|${EMAIL}(?![\p{L}\p{M}\p{N}_-]|\.[\p{L}\p{N}])`;
+/** A bare name, a port and what follows them: the whole of a word of the person's, or nothing. */
+const BARE = new RegExp(String.raw`^${NAME}(?:[/?#].*)?$`, "u");
 
 /** The address without the punctuation of the sentence around it. A closing bracket stays if the address opened it. */
 function trimEnd(found: string): string {
@@ -21,7 +26,7 @@ function trimEnd(found: string): string {
   for (;;) {
     const last = address.at(-1) ?? "";
     const opener = { ")": "(", "]": "[", "}": "{" }[last];
-    if (opener ? address.split(opener).length >= address.split(last).length : !/[.,;:!?*…。、！？（）]/u.test(last)) return address;
+    if (opener ? address.split(opener).length >= address.split(last).length : !/[.,;:!?*'…。、！？（）’”»]/u.test(last)) return address;
     address = address.slice(0, -1);
   }
 }
@@ -44,15 +49,33 @@ function comparable(written: string): string | null {
 
 function addressesIn(words: string): Set<string> {
   const found = new Set<string>();
-  for (const match of words.matchAll(new RegExp(IN_WORDS, "giu"))) {
-    const address = comparable(trimEnd(match[0]));
+  const add = (written: string) => {
+    const address = comparable(written);
     if (address) found.add(address);
+  };
+  for (const match of words.matchAll(new RegExp(IN_WORDS, "giu"))) add(trimEnd(match[0]));
+  // Names with no scheme: judged a whole word at a time, so that no part of a longer run of characters is ever one.
+  for (const word of words.split(/[\s<>"`“”«»「」、。（）]+/u)) {
+    // A list written without spaces, unless the commas belong to a path or a query.
+    for (const part of /[/?#]/.test(word) ? [word] : word.split(/[,;|]/)) {
+      const bare = trimEnd(part.replace(/^[([{'‘*]+/u, ""));
+      if (BARE.test(bare)) add(bare);
+    }
   }
   return found;
 }
 
-/** The text with every address the person did not write taken out. A markdown link keeps its label. */
+/**
+ * The text with every address the person did not write taken out. Taking one out can put another together from what was around it, so
+ * it is done until nothing changes (each change makes the text shorter).
+ */
 function cleanText(value: string, written: Set<string>, dropped: string[]): string {
+  const next = cleanOnce(value, written, dropped);
+  return next === value ? value : cleanText(next, written, dropped);
+}
+
+/** One pass of it. A markdown link keeps its label. */
+function cleanOnce(value: string, written: Set<string>, dropped: string[]): string {
   const before = dropped.length;
   const keeps = (address: string) => {
     const same = comparable(address);
@@ -143,11 +166,10 @@ function pastDatesMessage(past: string[]): string {
 
 export type Guarded = { ok: true; data: Record<string, unknown>; droppedLinks: string[] } | { ok: false; message: string };
 
-/** `data` must have passed `checkPageTemplateData(templateId, …)`. `words` is what the person wrote. */
-export function guardTemplateData(templateId: string, data: Record<string, unknown>, words: string, now: Date): Guarded {
+/** `data` must have passed `checkPageTemplateData(templateId, …)`. `words` is what the person wrote, `today` their date (`personsDay`). */
+export function guardTemplateData(templateId: string, data: Record<string, unknown>, words: string, today: string): Guarded {
   const template = PAGE_TEMPLATES.find((t) => t.id === templateId);
   if (!template) return { ok: false, message: "no such template" };
-  const today = now.toISOString().slice(0, 10);
   const past = (COVERED_DATES[templateId] ?? []).flatMap((path) => valuesAt(data, path)).filter((day): day is string => typeof day === "string" && day < today);
   if (past.length) return { ok: false, message: pastDatesMessage(past) };
   const droppedLinks: string[] = [];

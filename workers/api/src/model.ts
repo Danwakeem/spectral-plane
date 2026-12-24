@@ -8,6 +8,7 @@ import {
   checkPageTemplateData,
   guardTemplateData,
   MODEL_CAP,
+  personsDay,
   reserveModelCall,
   settleModelCall,
   type ObjectSchema,
@@ -44,8 +45,8 @@ export function shape(schema: Schema): string {
   }
 }
 
-function systemPrompt(schema: ObjectSchema, now: Date): string {
-  return `You make a web page by filling a template with data. Today is ${WEEKDAYS[now.getUTCDay()]} ${now.toISOString().slice(0, 10)}.
+function systemPrompt(schema: ObjectSchema, today: string): string {
+  return `You make a web page by filling a template with data. Today is ${WEEKDAYS[new Date(`${today}T00:00:00Z`).getUTCDay()]} ${today}.
 Reply with one JSON object and nothing else: no code fence, no commentary.
 Use the facts in the request. Never make up names, addresses, dates, prices or links the person did not give. Write the other content (descriptions, ideas, questions) yourself, enough to make the page useful.
 A date without a year means the next such date after today. Fill a link field only with an address that is written in the request.
@@ -89,12 +90,21 @@ async function ask(env: Env, ai: Ai, accountId: string, messages: Message[], new
   return { ok: true, value: typeof content === "string" ? content : "" };
 }
 
-/** The answer's data if the template accepts it, else what to say to the model. A code fence around it is taken off. */
+/** The text without a code fence around it. Plain string steps: a model that repeats itself must not cost more than the text is long. */
+function unfenced(text: string): string {
+  const whole = text.trim();
+  if (whole.length < 6 || !whole.startsWith("```") || !whole.endsWith("```")) return whole;
+  // The language named after the opening fence, if any.
+  let start = 3;
+  while (start < whole.length - 3 && /[\w-]/.test(whole[start]!)) start++;
+  return whole.slice(start, -3);
+}
+
+/** The answer's data if the template accepts it, else what to say to the model. */
 function read(templateId: string, text: string) {
-  const bare = /^\s*```[\w-]*[ \t]*\n?([\s\S]*?)\n?[ \t]*```\s*$/.exec(text)?.[1] ?? text;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(bare);
+    parsed = JSON.parse(unfenced(text));
   } catch {
     return { ok: false as const, errors: ["the answer is not one complete JSON object"] };
   }
@@ -104,10 +114,11 @@ function read(templateId: string, text: string) {
 /**
  * "Make this template's data from these words", for this account: checked and guarded data, or a refusal to show the person.
  * At most two calls: the second only when the first answer is not the template's data. `droppedLinks` are the addresses taken out.
+ * `localDate` (YYYY-MM-DD) is the person's own date, if the caller knows it (`personsDay`).
  */
 export async function makeTemplateData(
   env: Env,
-  input: { accountId: string; templateId: string; words: string },
+  input: { accountId: string; templateId: string; words: string; localDate?: string },
   now: Date = new Date(),
 ): Promise<Result<{ templateId: string; data: Record<string, unknown>; droppedLinks: string[] }>> {
   const request = checkModelRequest(input);
@@ -116,9 +127,10 @@ export async function makeTemplateData(
   // No binding: nothing can be sent, so nothing is counted.
   const ai = env.AI;
   if (!ai) return unavailable();
+  const today = personsDay(input.localDate, now);
 
   const messages: Message[] = [
-    { role: "system", content: systemPrompt(template.schema, now) },
+    { role: "system", content: systemPrompt(template.schema, today) },
     { role: "user", content: words },
   ];
   const first = await ask(env, ai, accountId, messages, true, now);
@@ -137,7 +149,7 @@ export async function makeTemplateData(
     checked = read(template.id, second.value);
     if (!checked.ok) return unusable();
   }
-  const guarded = guardTemplateData(template.id, checked.data, words, now);
+  const guarded = guardTemplateData(template.id, checked.data, words, today);
   return guarded.ok
     ? { ok: true, value: { templateId: template.id, data: guarded.data, droppedLinks: guarded.droppedLinks } }
     : failure("invalid_request", guarded.message);

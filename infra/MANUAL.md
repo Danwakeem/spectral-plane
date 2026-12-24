@@ -108,7 +108,7 @@ Added to `spectral-api` as the Worker binding `BROWSER` (`"browser": {"binding":
 - **Turn it off:** remove the `ai` block from `workers/api/wrangler.jsonc` in a PR (without the binding the code makes no call).
 - **The deploy token** `spectral-prod-deploy`: whether it may add this binding is not tried. If the first deploy fails on a permission, the smoke's rollback restores the previous version; record the permission the error names under "Deploy token" below.
 - **Before anyone else's words are sent:** answers for the chosen model named it with a `-external` suffix (R-0029 §6, R-0030). The executive holds the line until Cloudflare has answered.
-- **Watch:** `model_calls` holds one row per call: day, account, whether it began a page, neurons and how it ended (`settled`, `unreported`, `failed`, or `started` if it never came back). No words are kept. After the first real call, check that it says `settled`: `unreported` means the binding gave no neuron figure and every call is counted at its worst case.
+- **Watch:** `model_calls` holds one row per call: day, account, whether it began a page, neurons and how it ended (`settled`, `over`, `unreported`, `failed`, or `started` if it never came back). No words are kept. After the first real call, check that it says `settled`: `over` means Cloudflare reported more than the worst case we reserve, so `MODEL_CAP`'s arithmetic is wrong; `unreported` means the binding gave no neuron figure and every call is counted at its worst case.
 
 ### Pictures by address (T-0088, R-0014 §5)
 
