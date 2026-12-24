@@ -94,8 +94,8 @@ The review failed on two points. Both are fixed; a sentence was added to the man
   New test in `app-react.test.mjs`: a drag move with its re-read held, then an archive answered 503; the refusal is what
   shows. It failed before the change (the refusal never stayed on screen) and passes after. The page view's guard has no
   test of its own.
-- A consequence: an older action's words are dropped, a refusal too, when the person has started something newer. What
-  they were about still shows (a refused card stays where it was, pages a bulk action refused stay ticked).
+- A consequence: an older action's late **success** is dropped when the person has started something newer. Its late
+  refusal or partial failure is still drawn (corrected in round 2; round 1 dropped those too, which was B3).
 - `infra/MANUAL.md` also says that Cloudflare Traces for `speck.page` can be exported from the dashboard alone, and not to
   without a founder decision. This is as the coordinator gave it; the documentation was not read again for it.
 
@@ -106,3 +106,24 @@ The review failed on two points. Both are fixed; a sentence was added to the man
 | `npx vitest run --project workers` | 0 | 79 files, 2006 passed |
 | `scripts/deploy-guard` | 0 | ok |
 | `bash scripts/deploy-guard.test.sh` | 0 | 723 passed, 0 failed |
+
+## Fix round 2
+
+- **B3, a late refusal was dropped.** `begin()` in `pages.tsx` dropped every late word after a newer action, so a bulk
+  archive that failed after Pin was pressed was never reported. It now drops only successes
+  (`if (ok && mine !== actions.current) return;`). That covers every refusal that arrives through it: pin, bulk (whole and
+  partial) and the drag move. The dialogs draw their own refusals and do not pass through it.
+- `page-comments.tsx` has the same guard without the condition. Its late calls (`sayLater`, move to a space and short name)
+  only ever say successes; its one refusal through `say`, Copy link's, takes its number as it is drawn, so it always
+  shows. Read in the code, not changed.
+- New test in `bulk-react.test.mjs`: a bulk archive held, Gamma pinned, then the bulk request answered 503; the refusal is
+  what shows. It failed on b1fc124 (exit 1, the words never appeared) and passes after. The B2 test still passes.
+- Not changed, and the same on `main`: the refusal of a one-page action sent through the screen's fetcher (archive,
+  restore, visibility) is not shown if the screen says something of its own after that action was sent, for example a pin.
+  Read in the code, not run.
+
+| Check | Exit | Result |
+| --- | --- | --- |
+| Browser, twice: `app-react folders-react bulk-react pins-react access-account-react app-comments-react` | 0, 0 | 72 passed each |
+| `npm run check`, `npm run lint:react` | 0, 0 | pass |
+| `scripts/work-check lint` | 0 | pass |

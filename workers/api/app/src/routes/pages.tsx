@@ -400,8 +400,9 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
     void navigate({ search: next.size === 0 ? "" : `?${next}` }, { replace: true, preventScrollReset: true });
   };
   const sharingPage = sharing === null ? undefined : data.pages.find((p) => p.id === sharing.pageId);
-  // Every action has a number, given as it starts. Words that come later (after an answer, or after the list is read) are drawn only
-  // if no newer action has started since: the newer one's own words, a refusal included, are never replaced (T-0261).
+  // Every action has a number, given as it starts. A success that comes later (after an answer, or after the list is read) is drawn
+  // only if no newer action has started since, so it never replaces the newer one's words. A refusal or a partial failure is always
+  // drawn, however late: the person must hear what was not done (T-0261).
   const actions = useRef(0);
   const send = (fields: Record<string, string>) => {
     actions.current += 1;
@@ -412,7 +413,7 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
   const begin = () => {
     const mine = ++actions.current;
     return (ok: boolean, text: string, to?: { address: string; label: string }) => {
-      if (mine !== actions.current) return;
+      if (ok && mine !== actions.current) return;
       startTransition(() => {
         setOwn({ ok, text, ...(to === undefined ? {} : { to })});
         setShowing("own");

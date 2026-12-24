@@ -38,4 +38,5 @@ Out of scope: the bulk pin follow-ups; any change to logging itself; a future-da
 
 Stop and report if fixing a screen needs an effect or a timer, or if the Wrangler documentation shows `otlp` export can be turned on somewhere the guard cannot see (for example a dashboard setting): say where, do not guess.
 
-Review rounds: 2
+Amended by the executive: a third round, for B3 found in round 2.
+Review rounds: 3
