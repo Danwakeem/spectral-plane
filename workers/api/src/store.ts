@@ -2247,8 +2247,10 @@ export function artifactStore(env: Env): ArtifactStore {
     },
 
     async listSitePages(owner, limit) {
+      // `hasPicture` is by the rule `readLinkedScreenshot` answers by, so a card names a picture only when there is one to give.
       const { results } = await env.DB.prepare(
-        `SELECT n.name, COALESCE(v.title, a.title) AS title, v.created_at AS date
+        `SELECT n.name, COALESCE(v.title, a.title) AS title, v.created_at AS date,
+                COALESCE(v.screenshot_key, ${earlierPictureSql("a", "v", "key")}) IS NOT NULL AS hasPicture
            FROM page_names n
            JOIN artifacts a ON a.id = n.artifact_id AND a.owner = n.owner
            JOIN links l ON l.link_hash = ${nameLink("a")}
@@ -2257,8 +2259,8 @@ export function artifactStore(env: Env): ArtifactStore {
           ORDER BY v.created_at DESC, n.name LIMIT ?2`,
       )
         .bind(owner, limit)
-        .all<{ name: string; title: string; date: string }>();
-      return results;
+        .all<{ name: string; title: string; date: string; hasPicture: number }>();
+      return results.map((row) => ({ ...row, hasPicture: row.hasPicture === 1 }));
     },
 
     async readImage(idHash, onSite) {

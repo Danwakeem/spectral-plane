@@ -1,21 +1,84 @@
-// The home page of a connected domain (R-0027 §8, "The home list"): HTML built here, with no script, served under the
-// same headers as every other answer. Titles are what an agent wrote: always text, never markup.
+// The home page of a connected domain (R-0027 §8, "The home list"): a card for each listed page, drawn as the app draws
+// its Pages screen (T-0269): the values are those of workers/api/app (app.css, routes/layout.tsx, routes/pages.tsx,
+// components/page-card.tsx) in the default theme, written as plain CSS. What a visitor cannot use is left out.
+// HTML built here, with no script, served under the same headers as every other answer. Titles and names are what the
+// owner or an agent wrote: always text, never markup.
+import { GEIST, OPEN_MONO, OPEN_MONO_BOLD } from "./site-fonts";
 
 export interface SitePage {
   name: string;
   title: string;
   /** When the version shown was made, ISO 8601. */
   date: string;
+  /** Whether `/i/<name>/preview.jpg` has a screenshot to answer with. */
+  hasPicture: boolean;
 }
 
 const ENTITIES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const escaped = (text: string) => text.replace(/[&<>"']/g, (c) => ENTITIES[c]!);
 
-export function siteHomePage(hostname: string, pages: SitePage[]): string {
-  const items = pages
-    .map((page) => `<li><a href="/${escaped(page.name)}">${escaped(page.title || page.name)}</a> <time datetime="${escaped(page.date)}">${escaped(page.date.slice(0, 10))}</time></li>\n`)
-    .join("");
-  const list = items ? `<ul>\n${items}</ul>` : "<p>No pages yet.</p>";
+const DAY = 86_400_000;
+
+/** The app's words for a date (app/src/lib/when.ts), with a date in UTC: the server knows nothing of the visitor's clock. */
+function when(iso: string, now: number): string {
+  const then = new Date(iso);
+  const age = now - then.getTime();
+  if (Number.isNaN(age)) return "";
+  if (age < 60_000) return "just now";
+  if (age < 3_600_000) return `${Math.floor(age / 60_000)} min ago`;
+  if (age < DAY) return `${Math.floor(age / 3_600_000)} hours ago`.replace(/^1 hours/, "1 hour");
+  if (age < 2 * DAY) return "yesterday";
+  if (age < 7 * DAY) return `${Math.floor(age / DAY)} days ago`;
+  const year = then.getUTCFullYear() !== new Date(now).getUTCFullYear() ? { year: "numeric" as const } : {};
+  return then.toLocaleDateString("en", { month: "short", day: "numeric", timeZone: "UTC", ...year });
+}
+
+// Under every picture, as in the app: it shows while there is none, or when the picture's answer is not one (its alt is empty).
+const PLACEHOLDER =
+  '<span class="none" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+  '<path d="m2 2 20 20M10.41 10.41a2 2 0 1 1-2.83-2.83M13.5 13.5 6 21M18 12l3 3M3.59 3.59A2 2 0 0 0 3 5v14a2 2 0 0 0 2 2h14c.55 0 1.05-.22 1.41-.59M21 15V5a2 2 0 0 0-2-2H9"/></svg>Preview not ready yet</span>';
+
+function card(page: SitePage, now: number): string {
+  const name = escaped(page.name);
+  const picture = page.hasPicture ? `<img src="/i/${name}/preview.jpg" alt="" width="1200" height="630" loading="lazy" decoding="async">` : "";
+  return (
+    `<li><a href="/${name}"><span class="shot">${PLACEHOLDER}${picture}</span>` +
+    `<span class="about"><h2>${escaped(page.title || page.name)}</h2>` +
+    `<time datetime="${escaped(page.date)}" title="${escaped(page.date)}">Published ${when(page.date, now)}</time></span></a></li>\n`
+  );
+}
+
+const STYLE = `@font-face{font-family:"Geist Variable";font-weight:100 900;font-display:swap;src:url(data:font/woff2;base64,${GEIST}) format("woff2")}
+@font-face{font-family:OpenMono;font-weight:400;font-display:swap;src:url(data:font/woff2;base64,${OPEN_MONO}) format("woff2")}
+@font-face{font-family:OpenMono;font-weight:700;font-display:swap;src:url(data:font/woff2;base64,${OPEN_MONO_BOLD}) format("woff2")}
+:root{color-scheme:light dark;--background:#faf7ff;--foreground:#1b1736;--card:#fff;--muted:#efe8fb;--muted-foreground:#5f4f8a;--border:#ddd0f5;--ring:#7854ae}
+@media (prefers-color-scheme:dark){:root{--background:#100f25;--foreground:#f4eefc;--card:#1b1736;--muted:#291d45;--muted-foreground:#b4a3d9;--border:#3a3160;--ring:#bd80ee}}
+*{box-sizing:border-box}
+html{background:var(--background)}
+body{margin:0;background:var(--background);color:var(--foreground);font:1rem/1.5 "Geist Variable",ui-sans-serif,system-ui,sans-serif}
+main{max-width:72rem;margin:0 auto;padding:2rem 1rem}
+h1,h2{font-family:OpenMono,ui-monospace,SFMono-Regular,Menlo,monospace}
+h1{margin:0 0 1.5rem;font-size:1.875rem;line-height:2.25rem;font-weight:700;letter-spacing:-.025em;overflow-wrap:anywhere}
+ul{display:grid;grid-template-columns:minmax(0,1fr);gap:1.25rem;list-style:none;margin:0;padding:0}
+@media (min-width:40rem){main{padding-inline:1.5rem}ul{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (min-width:64rem){ul{grid-template-columns:repeat(3,minmax(0,1fr))}}
+li{display:flex;min-width:0}
+a,.empty{border:1px solid var(--border);border-radius:calc(.625rem + 4px);background:var(--card);box-shadow:0 1px 3px 0 rgb(0 0 0/.1),0 1px 2px -1px rgb(0 0 0/.1)}
+a{display:flex;flex-direction:column;flex:1;min-width:0;overflow:hidden;color:inherit;text-decoration:none}
+a:hover{box-shadow:0 4px 6px -1px rgb(0 0 0/.1),0 2px 4px -2px rgb(0 0 0/.1)}
+a:focus-visible{outline:none;box-shadow:0 0 0 2px var(--ring)}
+.shot{display:block;position:relative;width:100%;aspect-ratio:1200/630;overflow:hidden;border-bottom:1px solid var(--border);background:var(--muted)}
+.none{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.5rem;height:100%;font-size:.75rem;line-height:1rem;color:var(--muted-foreground)}
+.none svg{width:1.5rem;height:1.5rem;opacity:.6}
+img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:top}
+.about{display:block;padding:1rem}
+h2{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;margin:0;font-size:.875rem;line-height:1.375;font-weight:500;overflow-wrap:anywhere}
+time{display:block;margin-top:.375rem;font-size:.75rem;line-height:1rem;color:var(--muted-foreground)}
+.empty{margin:0;padding:5.5rem 1.5rem;text-align:center;font-size:.875rem;color:var(--muted-foreground)}`;
+
+export function siteHomePage(hostname: string, pages: SitePage[], now = Date.now()): string {
+  const cards = pages.map((page) => card(page, now)).join("");
+  const list = cards ? `<ul>\n${cards}</ul>` : '<p class="empty">No pages here yet.</p>';
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -24,16 +87,14 @@ export function siteHomePage(hostname: string, pages: SitePage[]): string {
 <meta name="robots" content="noindex, nofollow">
 <title>${escaped(hostname)}</title>
 <style>
-:root{color-scheme:light dark}
-body{max-width:40rem;margin:3rem auto;padding:0 1rem;font:1rem/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
-ul{list-style:none;padding:0}
-li{display:flex;justify-content:space-between;gap:1rem;padding:.5rem 0;border-bottom:1px solid #8884}
-time{flex:none;opacity:.7}
+${STYLE}
 </style>
 </head>
 <body>
+<main>
 <h1>${escaped(hostname)}</h1>
 ${list}
+</main>
 </body>
 </html>
 `;

@@ -16,7 +16,7 @@ import { checkProfilePicture, MAX_PROFILE_PICTURE_BYTES, pictureHostAllowed, siz
 import { stripJpegMetadata } from "./jpeg";
 import { stripPngMetadata } from "./png";
 import type { ArtifactRecord, ArtifactState, ArtifactStore, CommentGuard, CommentOutcome, FolderRow, ImageFetcher, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, MyListedPage, PageGrantRole, PageSpace, SharedListedPage, SpaceRole, StoredComment, StoredDomain, StoredPicture, StoredWay, WriteGuard,
-  ChatRow } from "./store";
+  ChatRow, SiteListedPage } from "./store";
 
 export const MAX_HTML_BYTES = 1_048_576;
 export const MAX_TITLE_CODE_POINTS = 200;
@@ -2101,11 +2101,11 @@ export async function viewSiteHost(input: unknown, ctx: Pick<Context, "store">):
   return site ? { ok: true, value: { hostname: site.hostname } } : fail("not_found", "no such site");
 }
 
-/** A live domain's home list: the owner's named, public, live pages, newest first. */
+/** A live domain's home list: the owner's named, public, live pages, newest first. Each carries what its card needs and no more. */
 export async function viewSite(
   input: unknown,
   ctx: Pick<Context, "store">,
-): Promise<Result<{ hostname: string; owner: string; pages: { name: string; title: string; date: string }[] }>> {
+): Promise<Result<{ hostname: string; owner: string; pages: SiteListedPage[] }>> {
   const site = await liveSite(input, ctx);
   if (!site) return fail("not_found", "no such site");
   // A stored name that today's rules refuse is not listed, as it does not resolve.
@@ -2120,7 +2120,7 @@ export async function viewSitePage(input: unknown, ctx: Pick<Context, "store">):
   return page ? { ok: true, value: page } : fail("not_found", NO_SUCH_LINK);
 }
 
-/** `viewPreview` on a domain: `{ host, linkId }`. */
+/** `viewPreview` on a domain: `{ host, linkId }` or `{ host, name }`. */
 export async function viewSitePreview(input: unknown, ctx: Pick<Context, "store">): Promise<Result<{ bytes: Uint8Array }>> {
   const ref = await sitePageRef(input, ctx);
   const bytes = ref ? await ctx.store.readLinkedScreenshot(ref.linkHash, ref.owner) : null;

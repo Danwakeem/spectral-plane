@@ -43,7 +43,7 @@ export function ShortNameDialog({ page, csrf, space, start, onClose }: { page: P
     setSaid(refusedWords(answer, "Nothing was saved. Please try again."));
   }
   return (
-    <Frame title="Short name" description={<>A short address for “{page.title}” on your domain. Letters a to z, digits and “-”.</>} onClose={onClose}>
+    <Frame title="Short name" description={<>A short address for “{page.title}” on your domain. Letters a to z, digits and “-”. A page appears on the domain’s home once it is public and has a short name.</>} onClose={onClose}>
       <form
         className="grid min-w-0 gap-3"
         onSubmit={(event) => {

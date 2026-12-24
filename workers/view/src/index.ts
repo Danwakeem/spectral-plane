@@ -32,6 +32,7 @@ export interface Env {
     siteHome(host: string): Promise<{ hostname: string; pages: SitePage[] } | null>;
     sitePage(host: string, page: { linkId: string } | { name: string }): Promise<{ html: Uint8Array } | null>;
     sitePreview(host: string, linkId: string): Promise<Uint8Array | null>;
+    siteNamedPreview(host: string, name: string): Promise<Uint8Array | null>;
     siteImage(host: string, imageId: string): Promise<{ contentType: string; bytes: Uint8Array } | null>;
     /** `page` is a link id or a short name. */
     siteReadState(host: string, page: string): Promise<StateAnswer>;
@@ -227,7 +228,7 @@ async function route(request: Request, env: Env): Promise<Response> {
 }
 
 /**
- * A request on a live connected domain (R-0027 §7): the home list, the owner's public pages by short name or link id,
+ * A request on a live connected domain (R-0027 §7): the home's cards, the owner's public pages by short name or link id,
  * their pictures and state. Never the app, sign-in or a restricted page. `host` is the stored name. Another owner's
  * page, a page that is not public and an unknown one are answered alike.
  */
@@ -252,6 +253,12 @@ async function siteRoute(request: Request, env: Env, host: string): Promise<Resp
   if (icon) return icon;
   const imageId = /^\/i\/([^/]+)$/.exec(pathname)?.[1];
   if (imageId) return picture(await env.API.siteImage(host, imageId));
+  // A card's picture on the home list (T-0269). Under /i/ because the home's policy loads pictures from there and /_sdk/ only.
+  const cardOf = /^\/i\/([^/]+)\/preview\.jpg$/.exec(pathname)?.[1];
+  if (cardOf) {
+    const bytes = await env.API.siteNamedPreview(host, cardOf);
+    return bytes ? new Response(bytes, { headers: { "Content-Type": "image/jpeg" } }) : notFound();
+  }
   const previewOf = /^\/a\/([^/]+)\/preview\.jpg$/.exec(pathname)?.[1];
   if (previewOf) {
     const bytes = await env.API.sitePreview(host, previewOf);
