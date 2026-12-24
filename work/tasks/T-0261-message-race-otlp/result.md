@@ -1,0 +1,81 @@
+# T-0261 result: the outcome words wait for the list on three screens; the guard refuses `otlp` and `logfwdr`
+
+## The message race
+
+Each screen was shown to have it by holding the re-read in a browser test and finding the words drawn over the old list.
+Display only: in every case the server had already done the action. No server code or message text changed; no effect, no
+timer.
+
+| Screen | Raced? | Shown by | Change |
+| --- | --- | --- | --- |
+| Access (`access.tsx`) | yes | `access-account-react.test.mjs`, revoke: the key answers 401, its row says "In use", "The key was revoked." is shown | no words while the fetcher is `loading` |
+| Pages (`pages.tsx`), the fetcher's words | yes | `app-react.test.mjs`, archive: the public link answers 404, the card is still listed | the same |
+| Pages, words said by the screen's own `say` | yes | `folders-react.test.mjs`, drag move: "Moved the page Alpha to Work." with the card still there | `say` after `await revalidator.revalidate()` (move, move to a space, folder made, renamed, deleted, short name) |
+| Page view (`page-comments.tsx`), the fetcher's words | yes | `app-comments-react.test.mjs`, restore: "This page is archived" still shown | no words while the fetcher is `loading` |
+| Page view, "Moved to …" and short name | yes for the move | a throwaway probe (not committed): words shown while the page read was held, 1 before and 0 after | said after the re-read |
+
+All four committed assertions failed on the old code (`expected 1 to be +0`) and pass on the new. Every earlier assertion
+is unchanged.
+
+**A second, one-render gap.** React Router puts the list it has read on screen in a React transition. Words set right after
+`await revalidate()` were committed one render before it: a throwaway `MutationObserver` probe saw "Moved the page Alpha to
+Work." inserted with the Alpha card still in the document. So those words are now set in `startTransition` too, and the
+probe then saw no Alpha card. Measured on the drag move only; no committed test asserts it.
+
+Not changed, or not reproduced:
+
+- Pages, pin and unpin: the words come before the re-read, but the card already shows the new state (the screen's own
+  optimistic choice), so there is nothing stale to contradict.
+- Pages, bulk actions: already said after the re-read.
+- Pages, move to a space, folder made and deleted, short name, and the page view's short name: the same code shape as the
+  shown cases, changed with them, not reproduced one by one.
+- While one of the screen's own `say` paths re-reads, the words of an **earlier** action stay up until the new ones replace
+  them.
+- The page view's comment writes draw no success words. The Sharing dialog (`components/sharing.tsx`) draws only refusals.
+
+## The deploy guard
+
+- `scripts/deploy-guard` refuses a key named `otlp` or `logfwdr` at any depth of either Wrangler config, whatever its
+  value. As a type inside `unsafe.bindings` they were already refused with `unsafe`.
+- New cases: both keys, on both Workers, at the top level and under `env`; `previews.otlp` on both; and the two messages for
+  a changed `observability` block, which now end "the expected value is `API_OBSERVABILITY` (or `VIEW_OBSERVABILITY`) in
+  scripts/deploy-guard". The count goes from 710 to 722; with the old guard the 12 new ones fail.
+- `infra/MANUAL.md` names both, and says to select no export destination in agent tracing settings.
+
+## What was checked against documentation (2026-12-24)
+
+Verified:
+
+- `otlp` is a top-level object, `{"binding": "OTLP"}` (`[otlp]` in TOML), Wrangler 4.172.0 or later
+  (developers.cloudflare.com/agents/runtime/observability/tracing/). The config schema of the `wrangler@4.176.0` package
+  (the lockfile's version, downloaded and read, not run) has `otlp` (`binding`, `remote`) at the top level, under `env`
+  (not inherited) and in `previews`.
+- `logfwdr` is `{"bindings": [{"name", "destination"}]}` at the top level and under `env` in the same schema. The `cf` CLI's
+  page lists `bindings.logfwdr({destination})` as "A binding that forwards logs to logfwdr".
+
+Not verified:
+
+- The Wrangler configuration page names neither `otlp` nor `logfwdr`. Nothing was read about where `logfwdr` sends or who
+  may use it.
+- Neither key was tried: no deploy and no dry run with them.
+
+**A dashboard setting the guard cannot see.** Agent traces are turned on, and an external destination is chosen, in the
+account's Observability settings. The tracing page's setup also requires the `otlp` binding, and describes no way to send
+agent traces without it. So the dashboard alone turns no export on while the guard refuses the binding; this was judged not
+to meet the contract's stopping condition. That no export works without the binding is the reading of that page, which does
+not say it in so many words.
+
+## Checks
+
+| Check | Result |
+| --- | --- |
+| `npm run check`, `npm run lint:react` | pass |
+| `npx vitest run --project workers` | 77 files, 1928 passed |
+| Browser: 16 files of the three screens and their neighbours | 108 passed |
+| Browser: 10 more (account, sign-in, browse, sideways scroll, screenshots, state, keys, old addresses) | 69 passed |
+| `scripts/deploy-guard` | ok, 2 configs |
+| `bash scripts/deploy-guard.test.sh`, `shellcheck` on the two files | 722 passed, 0 failed; clean |
+| `scripts/work-check lint` | pass |
+
+The whole browser suite was not run here; CI runs it. The local `node_modules` holds Wrangler 4.170.0, older than the
+lockfile's 4.176.0, so the browser and workers runs used it.
