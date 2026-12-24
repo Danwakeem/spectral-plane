@@ -1,7 +1,7 @@
 ---
 id: T-0260
 title: "Custom domains D3: connect, check and remove a domain, with the cap and the screen"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
