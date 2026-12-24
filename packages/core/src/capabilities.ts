@@ -4,6 +4,7 @@ import { isPageName, normalHost, pageNameProblem } from "./site-names";
 import { newLinkId, sha256Hex, uuidv7 } from "./ids";
 import { previewSlotOf } from "./preview-slot";
 import { TEMPLATES, type TemplateCategory } from "./templates";
+import { PAGE_TEMPLATES, type PageTemplate } from "./page-templates";
 import { shareMetadataRefusal } from "./share-metadata";
 import { ownImageId } from "./own-image";
 import { LOOK_LINK } from "./look";
@@ -4628,6 +4629,97 @@ export async function setAllowedAgentDefaultSpace(input: unknown, ctx: Pick<Pers
   } catch {
     return fail("unavailable", "the default space could not be set just now");
   }
+}
+
+// The one call to a model (T-0257, R-0028 §2, R-0029 §5): Cloudflare Workers AI, on its free daily allowance (FDN-109). On Workers
+// Free a call past the allowance fails; these caps are our own stop and hold alone. A row is reserved in the store BEFORE each call at
+// the call's worst case, then settled with the neurons the answer reports. The adapter (workers/api/src/model.ts) only makes the call.
+
+/** The model (R-0029). The rates of MODEL_CAP are this model's: another model needs its own. */
+export const ASSISTANT_MODEL = "@cf/google/gemma-4-26b-a4b-it";
+
+/** Our caps, per UTC day (FDN-119), and what one call's worst case is made of. Cloudflare's free allowance is 10,000 neurons a day. */
+export const MODEL_CAP = {
+  pagesPerAccount: 10,
+  neuronsPerAccount: 400,
+  neuronsPerDay: 8_000,
+  /** The most input tokens of one call. A request is bounded by its UTF-8 bytes: a token holds at least one byte. */
+  maxInputTokens: 16_000,
+  /** Sent with every call as `max_completion_tokens`. */
+  maxOutputTokens: 2_500,
+  /** Added to a request's bytes for the tokens the model's chat format adds around the messages. */
+  overheadTokens: 64,
+  /** Cloudflare's pricing page, read 2026-12-23: neurons per million tokens. */
+  inputNeuronsPerMillion: 9_091,
+  outputNeuronsPerMillion: 27_273,
+  /** The most characters of the person's words. */
+  maxWords: 2_000,
+} as const;
+
+/** The most neurons a call with at most this many input tokens can cost, rounded up. */
+export const worstCaseNeurons = (inputTokens: number) =>
+  Math.ceil((inputTokens * MODEL_CAP.inputNeuronsPerMillion + MODEL_CAP.maxOutputTokens * MODEL_CAP.outputNeuronsPerMillion) / 1_000_000);
+
+const MODEL_RESET = "It resets at 00:00 UTC. You can still make pages with your own AI tool.";
+
+/**
+ * The person's own date, for the prompt and the date guard (the caps stay per UTC day): the date their caller gives, if it is the UTC
+ * date or one day either side of it, else the UTC date.
+ */
+export function personsDay(localDate: unknown, now: Date): string {
+  const [before, utc, after] = [-1, 0, 1].map((days) => new Date(now.getTime() + days * 86_400_000).toISOString().slice(0, 10)) as [string, string, string];
+  return localDate === before || localDate === after ? localDate : utc;
+}
+
+/** What a request for a page's data must be, judged before anything is counted or sent. */
+export function checkModelRequest(input: unknown): Result<{ accountId: string; template: PageTemplate; words: string }> {
+  const accountId = field(input, "accountId");
+  if (typeof accountId !== "string" || !ACCOUNT_ID.test(accountId)) return fail("unauthorized", "sign in to use the assistant");
+  const template = PAGE_TEMPLATES.find((t) => t.id === field(input, "templateId"));
+  if (!template) return fail("invalid_request", `no such template; the templates are ${PAGE_TEMPLATES.map((t) => t.id).join(", ")}`);
+  const given = field(input, "words");
+  const words = typeof given === "string" ? given.trim() : "";
+  if (words === "" || !words.isWellFormed()) return fail("invalid_request", "say in words what the page should hold");
+  if ([...words].length > MODEL_CAP.maxWords) return fail("too_large", `that is too long; say it in at most ${MODEL_CAP.maxWords} characters`);
+  return { ok: true, value: { accountId, template, words } };
+}
+
+/**
+ * Before a call: counts it at its worst case, or refuses it. A refused call must not be made. `newPage` is false only for the
+ * repair call of a request already counted.
+ */
+export async function reserveModelCall(input: unknown, ctx: { store: ArtifactStore; now: Date }): Promise<Result<{ callId: number; neurons: number }>> {
+  const accountId = field(input, "accountId");
+  const inputTokens = field(input, "inputTokens");
+  if (typeof accountId !== "string" || !ACCOUNT_ID.test(accountId)) return fail("unauthorized", "sign in to use the assistant");
+  if (typeof inputTokens !== "number" || !Number.isInteger(inputTokens) || inputTokens < 1 || inputTokens > MODEL_CAP.maxInputTokens) {
+    return fail("too_large", "that is too long for the assistant");
+  }
+  const neurons = worstCaseNeurons(inputTokens);
+  const reserved = await ctx.store.reserveModelCall({
+    day: ctx.now.toISOString().slice(0, 10),
+    account: accountId,
+    newPage: field(input, "newPage") !== false,
+    at: ctx.now.toISOString(),
+    neurons,
+    maxPages: MODEL_CAP.pagesPerAccount,
+    maxAccountNeurons: MODEL_CAP.neuronsPerAccount,
+    maxDayNeurons: MODEL_CAP.neuronsPerDay,
+  });
+  if (reserved === "no_account") return fail("unauthorized", "this account cannot use the assistant");
+  if (reserved === "pages") return fail("limit_reached", `you have used today's ${MODEL_CAP.pagesPerAccount} assistant pages. ${MODEL_RESET}`);
+  if (reserved === "account_neurons") return fail("limit_reached", `you have used today's share of the free assistant. ${MODEL_RESET}`);
+  if (reserved === "day_neurons") return fail("limit_reached", `today's free assistant use is used up. ${MODEL_RESET}`);
+  return { ok: true, value: { callId: reserved, neurons } };
+}
+
+/**
+ * After a call: the neurons the answer reported replace the worst case. With no usable figure, or when the call failed after being
+ * sent, the worst case stays counted. A figure above the worst case is not recorded: the worst case stays, and the row says 'over'.
+ */
+export async function settleModelCall(input: { callId: number; neurons?: unknown; failed?: boolean }, ctx: { store: ArtifactStore }): Promise<void> {
+  const reported = !input.failed && typeof input.neurons === "number" && Number.isFinite(input.neurons) && input.neurons > 0 ? input.neurons : null;
+  await ctx.store.settleModelCall({ id: input.callId, neurons: reported, outcome: input.failed ? "failed" : reported === null ? "unreported" : "settled" });
 }
 
 // The picture of a page (R-0018 §7.3 to §7.5, T-0110). The screenshot is of the page at its public address, as any visitor

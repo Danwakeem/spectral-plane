@@ -747,6 +747,20 @@ check_browser_setting() {
     "$1" >/dev/null 2>&1 || fail "$1" "browser must be exactly $BROWSER_CONFIG, and only on the API Worker (it is the one binding that can cost money)"
 }
 
+# --- Workers AI (T-0257, FDN-109) ---
+# Free only while the account is on Workers Free and no AI Gateway is named: a gateway set to unified billing spends prepaid
+# credits. So the binding has one shape, on the API Worker at the top level only, and no config names a gateway.
+AI_CONFIG='{"binding":"AI"}'
+
+# check_ai_setting CONFIG: an `ai` setting is the API Worker's own, exactly AI_CONFIG; nothing anywhere names a gateway.
+check_ai_setting() {
+  jq -e --argjson want "$AI_CONFIG" --arg api "$([ "$1" = "$API_CONFIG" ] && echo yes || echo no)" \
+    '[paths | select(.[-1] == "ai")] as $at | $at == [] or ($api == "yes" and $at == [["ai"]] and .ai == $want)' \
+    "$1" >/dev/null 2>&1 || fail "$1" "ai must be exactly $AI_CONFIG, only at the top level of the API Worker's config"
+  jq -e '[(.. | objects | keys[]), (.. | strings)] | any(test("gateway"; "i")) | not' "$1" >/dev/null 2>&1 ||
+    fail "$1" "names a gateway: an AI Gateway can spend prepaid credits (infra/MANUAL.md, \"Workers AI\")"
+}
+
 # --- the Durable Object (T-0251, R-0028 section 3) ---
 # One class, SQLite-backed (the key-value backend, `new_classes`, is billed), declared once and in one shape on the API
 # Worker and nowhere else. A deploy that changes a class's lifecycle cannot be rolled back across, so any further
@@ -925,6 +939,7 @@ add_config() {
   check_wrangler_config "$1"
   check_assets_setting "$1"
   check_browser_setting "$1"
+  check_ai_setting "$1"
   check_durable_objects "$1"
   check_compat_flags "$1"
   check_log_settings "$1"

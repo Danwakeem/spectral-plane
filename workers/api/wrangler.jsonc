@@ -29,6 +29,7 @@
   "r2_buckets": [{ "binding": "ARTIFACTS", "bucket_name": "spectral-artifacts-prod" }],
   "images": { "binding": "IMAGES" },
   "browser": { "binding": "BROWSER" },
+  "ai": { "binding": "AI" },
   "assets": { "directory": "app-dist", "binding": "ASSETS", "html_handling": "none", "run_worker_first": true },
   "durable_objects": { "bindings": [{ "name": "AGENT_CHAT", "class_name": "AgentChat" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AgentChat"] }],

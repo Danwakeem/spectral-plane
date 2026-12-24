@@ -2144,6 +2144,43 @@ export function artifactStore(env: Env): ArtifactStore {
       return null;
     },
 
+    async reserveModelCall(r) {
+      // The account and every cap are judged in the statement that writes the row, so calls made at once cannot all pass.
+      const allowed = "EXISTS (SELECT 1 FROM accounts WHERE id = ?2 AND suspended_at IS NULL AND absorbed_into IS NULL)";
+      const reserved = await env.DB.prepare(
+        `INSERT INTO model_calls (day, account, page, created_at, neurons, outcome)
+         SELECT ?1, ?2, ?3, ?4, ?5, 'started'
+          WHERE ${allowed}
+            AND (?3 = 0 OR (SELECT COALESCE(SUM(page), 0) FROM model_calls WHERE day = ?1 AND account = ?2) < ?6)
+            AND (SELECT COALESCE(SUM(neurons), 0) FROM model_calls WHERE day = ?1 AND account = ?2) + ?5 <= ?7
+            AND (SELECT COALESCE(SUM(neurons), 0) FROM model_calls WHERE day = ?1) + ?5 <= ?8`,
+      )
+        .bind(r.day, r.account, r.newPage ? 1 : 0, r.at, r.neurons, r.maxPages, r.maxAccountNeurons, r.maxDayNeurons)
+        .run();
+      if (reserved.meta.changes === 1) return reserved.meta.last_row_id;
+      // Not written. Asked after, only for the answer's words.
+      const why = await env.DB.prepare(
+        `SELECT ${allowed} AS allowed,
+                COALESCE(SUM(page), 0) AS pages, COALESCE(SUM(neurons), 0) AS neurons
+           FROM model_calls WHERE day = ?1 AND account = ?2`,
+      )
+        .bind(r.day, r.account)
+        .first<{ allowed: number; pages: number; neurons: number }>();
+      if (why?.allowed !== 1) return "no_account";
+      if (r.newPage && why.pages >= r.maxPages) return "pages";
+      return why.neurons + r.neurons > r.maxAccountNeurons ? "account_neurons" : "day_neurons";
+    },
+
+    async settleModelCall({ id, neurons, outcome }) {
+      // Never more than was reserved: one wrong figure must not use up everyone's day. The row then says so.
+      await env.DB.prepare(
+        `UPDATE model_calls SET neurons = MIN(COALESCE(?2, neurons), neurons), outcome = CASE WHEN ?2 > neurons THEN 'over' ELSE ?3 END
+          WHERE id = ?1 AND outcome = 'started'`,
+      )
+        .bind(id, neurons, outcome)
+        .run();
+    },
+
     async previewSlotCandidates(limit) {
       // Current versions of live, public pages whose slot was never decided (saved before T-0112), newest first.
       const { results } = await env.DB.prepare(

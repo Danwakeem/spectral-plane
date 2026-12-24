@@ -30,7 +30,7 @@ BS=$(printf '%b' '\0134') # one backslash, for the escape fixtures
 GATE="        if: steps.fresh.outputs.fresh == 'true'"
 ROLLBACK_IF="        if: failure() && steps.deploy_start.outputs.started == 'true'"
 # Raise or lower this with the cases: it fails a run that silently skips some.
-EXPECTED_CHECKS=700
+EXPECTED_CHECKS=710
 MAX_WORKERS=8
 
 passed=0
@@ -566,7 +566,7 @@ for form in "--config $other" "--config=$other" "-c $other" "-c$other" "-c=$othe
   done
 done
 fixture
-jq 'del(.assets, .durable_objects, .migrations)' "$CONFIG" >"$other"
+jq 'del(.assets, .durable_objects, .migrations, .ai)' "$CONFIG" >"$other"
 dev_script "--config $other"
 passes "a selected config that satisfies the rules"
 fixture
@@ -966,6 +966,27 @@ done
 fixture
 jq 'del(.browser)' "$ROOT/$CONFIG" >"$CONFIG"
 passes "API config without the browser binding"
+# Workers AI (T-0257): only exactly {"binding":"AI"}, only the API Worker's own, and no AI Gateway named in a config.
+for filter in '.ai = {"binding": "OTHER"}' '.ai = {"binding": "AI", "remote": true}' '.ai = {"binding": "AI", "staging": true}' \
+  '.env.x.ai = {"binding": "AI"}'; do
+  fixture
+  jq "$filter" "$ROOT/$CONFIG" >"$CONFIG"
+  rejects "API config: $filter" "$CONFIG: ai must be exactly"
+done
+for filter in '.ai = {"binding": "AI"}' '.env.x.ai = {"binding": "AI"}'; do
+  fixture
+  jq "$filter" "$ROOT/$VIEW_CONFIG" >"$VIEW_CONFIG"
+  rejects "viewer config: $filter" "$VIEW_CONFIG: ai must be exactly"
+done
+for filter in '.ai.gateway = {"id": "default"}' '.vars.AI_GATEWAY_ID = "x"' '.vars.MODEL_URL = "https://gateway.ai.cloudflare.com/v1"'; do
+  fixture
+  jq "$filter" "$ROOT/$CONFIG" >"$CONFIG"
+  rejects "API config: $filter" "$CONFIG: names a gateway"
+done
+fixture
+jq 'del(.ai)' "$ROOT/$CONFIG" >"$CONFIG"
+passes "API config without the ai binding"
+
 # The one Durable Object (T-0251): SQLite-backed, on the API Worker only. The unmodified copy passes (above).
 for filter in 'del(.durable_objects)' 'del(.migrations)' \
   '.migrations[0] |= {tag, new_classes: .new_sqlite_classes}' '.migrations += [{"tag": "v2", "new_classes": ["X"]}]' \
