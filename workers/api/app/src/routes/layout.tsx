@@ -7,8 +7,21 @@ export const loader = () => getSession();
 export function Component() {
   const session = useLoaderData() as SessionData;
   // A screen that carries its own toolbar and fills the window (the page view, T-0180) is drawn without the bar and the padded column.
-  const bare = useMatches().some((match) => (match.handle as { bare?: boolean } | undefined)?.bare === true);
-  if (bare) return <Outlet />;
+  const matches = useMatches();
+  const has = (key: "bare" | "fill") => matches.some((match) => (match.handle as Partial<Record<typeof key, boolean>> | undefined)?.[key] === true);
+  if (has("bare")) return <Outlet />;
+  // A screen that fits the window under the bar (the assistant, T-0267): the shell is the window's height and the page never scrolls,
+  // so what is longer than its place scrolls inside the screen. `dvh` follows a phone browser's bars as they come and go.
+  if (has("fill")) {
+    return (
+      <div className="relative flex h-dvh flex-col overflow-hidden bg-background text-foreground">
+        <TopBar session={session} />
+        <main className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 md:py-8">
+          <Outlet />
+        </main>
+      </div>
+    );
+  }
   return (
     <div className="min-h-screen bg-background text-foreground">
       <TopBar session={session} />

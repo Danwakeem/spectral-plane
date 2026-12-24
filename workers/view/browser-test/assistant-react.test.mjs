@@ -102,8 +102,8 @@ describe("the assistant's screen", () => {
     await box.fill("Add a torch");
     await page.getByRole("button", { name: "Send" }).click();
     await see(theirs.getByText("Add a torch"));
-    await see(theirs.getByText("I changed the page."));
-    await see(log.getByText("I changed the page."));
+    await see(theirs.getByText("I changed what the page says."));
+    await see(log.getByText("I changed what the page says."));
     await second.close();
 
     await log.getByRole("link", { name: "Open the page" }).first().click();
@@ -204,6 +204,38 @@ describe("the assistant's screen", () => {
     await page.getByRole("navigation", { name: "Chats" }).getByRole("button", { name: /^Delete the chat/ }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Delete chat" }).click();
     await see(second.getByText("This chat was deleted."));
+    expect(violations).toEqual([]);
+    await context.close();
+  });
+
+  it("on a phone, only the message list scrolls and the box stays on the screen (T-0267)", async () => {
+    const { context, page } = await signedIn({ id: HOUSE, login: "operator" }, { width: 390, height: 844 });
+    const id = await page.evaluate(async () => {
+      const { csrf } = await (await fetch("/_api/session")).json();
+      const post = async (path, body) => (await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ csrf, ...body }) })).json();
+      const { chat } = await post("/_api/agent/chats", {});
+      for (let n = 1; n <= 8; n++) await post(`/_api/agent/chats/${chat.id}/messages`, { words: `Add item ${n} to the list of things to bring` });
+      return chat.id;
+    });
+    await page.goto(`${stack.app}/assistant/${id}`);
+    const log = page.getByRole("log", { name: "Messages" });
+    await see(log.getByText("Add item 8 to the list of things to bring"));
+    expect(await log.getByRole("listitem").count()).toBe(16);
+    const sizes = () =>
+      page.evaluate(() => {
+        const list = document.querySelector('[role="log"]').closest(".overflow-y-auto");
+        const d = document.scrollingElement;
+        return { page: d.scrollHeight - d.clientHeight, list: list.scrollHeight - list.clientHeight, below: document.getElementById("assistant-words").getBoundingClientRect().bottom - d.clientHeight };
+      });
+    const tall = await sizes();
+    expect(tall.page).toBe(0);
+    expect(tall.list).toBeGreaterThan(0);
+    expect(tall.below).toBeLessThan(0);
+    // A short screen (a phone on its side, or large text): the same.
+    await page.setViewportSize({ width: 390, height: 400 });
+    const short = await sizes();
+    expect(short.page).toBe(0);
+    expect(short.below).toBeLessThan(0);
     expect(violations).toEqual([]);
     await context.close();
   });

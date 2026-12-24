@@ -64,7 +64,7 @@ export function Component() {
   // A phone shows one of the two: the list, or a chat (and the start screen where there is no chat to list).
   const listOnPhone = at === null && chats.length > 0;
   return (
-    <div className="flex h-[calc(100dvh-7.5rem)] min-h-96 flex-col max-md:-my-5 max-md:h-[calc(100dvh-5rem)]">
+    <div className="flex min-h-0 flex-1 flex-col">
       <div className={cn("sky relative mb-4 flex h-10 shrink-0 items-center justify-between gap-3", at !== null && "max-md:hidden")}>
         <h1 className="font-heading text-3xl font-bold tracking-tight">Assistant</h1>
         <Button asChild size="sm" className="relative max-md:h-10">
@@ -95,7 +95,7 @@ function ChatList({ chats, at, className }: { chats: ChatData[]; at: string | nu
   const [confirming, setConfirming] = useState<ChatData | null>(null);
   const refusal = fetcher.state === "idle" ? fetcher.data?.message : null;
   return (
-    <nav aria-label="Chats" className={cn("min-h-0 overflow-y-auto", className)}>
+    <nav aria-label="Chats" className={cn("min-h-0 overflow-y-auto overscroll-contain", className)}>
       {refusal && <p role="alert" className="mb-2 rounded-md border border-destructive px-3 py-2 text-sm text-destructive">{refusal}</p>}
       {chats.length === 0 ? (
         <p className="px-1 py-2 text-sm text-muted-foreground">No chats yet.</p>
@@ -189,7 +189,7 @@ function Chat({ chat, at, className }: { chat: ChatData | null; at: string | nul
         <h2 className="min-w-0 truncate text-sm font-semibold">{chat?.title ?? "New chat"}</h2>
       </div>
       {/* Laid out from the end (column-reverse), so the newest message stays in view as messages come, with no script. */}
-      <div ref={scroller} className={cn("flex min-h-0 flex-1 overflow-y-auto", empty ? "flex-col" : "flex-col-reverse")}>
+      <div ref={scroller} className={cn("flex min-h-0 flex-1 overflow-y-auto overscroll-contain", empty ? "flex-col" : "flex-col-reverse")}>
         <div className="flex shrink-0 grow flex-col justify-end p-4">
           {empty && <Start suggestions={session.assistant?.suggestions ?? []} onPick={(words) => { store.write(words); box.current?.focus(); }} />}
           <div role="log" aria-label="Messages" aria-live="polite">

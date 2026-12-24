@@ -35,7 +35,7 @@ const router = createBrowserRouter(
         { path: "browse", loader: browse.loader, action: browse.action, Component: browse.Component },
         { path: "pages/:artifactId", handle: { bare: true }, loader: pageComments.loader, action: pageComments.action, Component: pageComments.Component },
         // One route for both addresses, so that the screen stays mounted as a chat is opened.
-        { path: "assistant/:chatId?", loader: assistant.loader, action: assistant.action, Component: assistant.Component },
+        { path: "assistant/:chatId?", handle: { fill: true }, loader: assistant.loader, action: assistant.action, Component: assistant.Component },
         { path: "access", loader: access.loader, action: access.action, Component: access.Component },
         { path: "account", loader: account.loader, action: account.action, Component: account.Component },
         // No screen and no address of its own: the domain card on the Account page and in a space's settings sends its changes here (T-0260).

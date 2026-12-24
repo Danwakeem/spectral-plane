@@ -4,7 +4,7 @@ import { domainName, isPageName, normalHost, pageNameProblem } from "./site-name
 import { newLinkId, sha256Hex, uuidv7 } from "./ids";
 import { previewSlotOf } from "./preview-slot";
 import { TEMPLATES, type TemplateCategory } from "./templates";
-import { PAGE_TEMPLATES, renderPageTemplate, type PageTemplate } from "./page-templates";
+import { checkPageTemplateData, PAGE_TEMPLATES, renderPageTemplate, type PageTemplate } from "./page-templates";
 import { shareMetadataRefusal } from "./share-metadata";
 import { ownImageId } from "./own-image";
 import { LOOK_LINK } from "./look";
@@ -4927,6 +4927,7 @@ export interface ChatReply {
   url?: string;
 }
 
+const NOTHING_CHANGED = "I did not change anything. I can change what the page says (its words, items, dates), not how it works or looks.";
 const LEFT_SHARED = "I cannot change a page that others can see yet, so I left it as it is.";
 
 /** Why the assistant may not change this page now, or null. Read again just before the write, which also judges it (`onlyPrivate`). */
@@ -4993,19 +4994,26 @@ export async function runChatTurn(
     const { artifactId, version } = published.value;
     await ended("made", artifactId);
     return {
-      reply: { text: `I made a private page from the “${template.title}” template: ${published.value.viewUrl} Only you can open it. Send another message here to change it.${said}`, artifactId, url: published.value.viewUrl },
+      reply: { text: `I made a private page from the “${template.title}” template: ${published.value.viewUrl} Only you can open it. Later messages here change what the page says.${said}`, artifactId, url: published.value.viewUrl },
       made: { artifactId, templateId: template.id, data: rendered.data, version },
     };
   }
 
+  const url = appAddress(ctx.appBase, page.artifactId);
+  // A template cannot change how a page works, only what it holds: data that is as it was makes no version and claims no change.
+  // Both sides are what the template's check returns, so the order of fields and the spaces around a text do not count.
+  const held = checkPageTemplateData(page.templateId, page.data);
+  if (held.ok && JSON.stringify(held.data) === JSON.stringify(rendered.data)) {
+    await ended("made");
+    return { reply: { text: `${NOTHING_CHANGED}${said}`, artifactId: page.artifactId, url } };
+  }
   const why = await whyNotChange(page, accountId, ctx);
   if (why) return not(why);
   const revised = await reviseArtifact({ artifactId: page.artifactId, baseVersion: page.version, title: rendered.title, html: rendered.html }, { ...context, onlyPrivate: true });
   if (!revised.ok) return not(revised.error.code === "conflict" ? "That page changed while I was working, so I left it as it is." : "I could not change that page, so I left it as it is.");
   await ended("made");
-  const url = appAddress(ctx.appBase, page.artifactId);
   return {
-    reply: { text: `I changed the page: ${url}${said}`, artifactId: page.artifactId, url },
+    reply: { text: `I changed what the page says: ${url}${said}`, artifactId: page.artifactId, url },
     made: { ...page, data: rendered.data, version: revised.value.version },
   };
 }
