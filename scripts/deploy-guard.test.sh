@@ -30,7 +30,7 @@ BS=$(printf '%b' '\0134') # one backslash, for the escape fixtures
 GATE="        if: steps.fresh.outputs.fresh == 'true'"
 ROLLBACK_IF="        if: failure() && steps.deploy_start.outputs.started == 'true'"
 # Raise or lower this with the cases: it fails a run that silently skips some.
-EXPECTED_CHECKS=711
+EXPECTED_CHECKS=723
 MAX_WORKERS=8
 
 passed=0
@@ -1171,6 +1171,28 @@ for filter in '.observability.enabled = true' '.observability.logs = {"enabled":
   fixture
   jq "$filter" "$ROOT/$VIEW_CONFIG" >"$VIEW_CONFIG"
   rejects "viewer config: $filter" "$VIEW_LOGS"
+done
+
+# Nor an `otlp` binding or `logfwdr` (T-0261): at the top level, under env, and in the previews block.
+for config in "$CONFIG" "$VIEW_CONFIG"; do
+  for at in '' '.env.x'; do
+    for filter in 'otlp = {"binding": "OTLP"}' 'logfwdr = {"bindings": [{"name": "X", "destination": "x"}]}'; do
+      fixture
+      jq "$at.$filter" "$ROOT/$config" >"$config"
+      rejects "$config: $at.$filter" "$config: has a forbidden \"${filter%% *}\" setting"
+    done
+  done
+  fixture
+  jq '.previews.otlp = {"binding": "OTLP"}' "$ROOT/$config" >"$config"
+  rejects "$config: .previews.otlp" "$config: has a forbidden \"otlp\" setting"
+done
+
+# The refusal of a changed `observability` names the value to edit (T-0261).
+for pair in "$CONFIG API_OBSERVABILITY" "$VIEW_CONFIG VIEW_OBSERVABILITY"; do
+  config=${pair% *}
+  fixture
+  jq 'del(.observability)' "$ROOT/$config" >"$config"
+  rejects "$config: the refusal names ${pair#* }" "the expected value is ${pair#* } in scripts/deploy-guard"
 done
 
 # The compatibility date's floor (T-0256).

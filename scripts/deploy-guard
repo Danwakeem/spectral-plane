@@ -365,7 +365,8 @@ check_workflows() {
 # Config refusals and the spectral- name prefix (R-0003 §2, §3.4).
 # A Worker's logs leave it only by a reviewed change here (T-0256): no Tail Worker (`tail_consumers`,
 # `streaming_tail_consumers`), which would also get what `node:diagnostics_channel` publishes past the log guard, no
-# Logpush, and no `unsafe`, which hands wrangler's upload any binding or setting unchecked (T-0251's review).
+# Logpush, and no `unsafe`, which hands wrangler's upload any binding or setting unchecked (T-0251's review). Nor an
+# `otlp` binding, through which the Agents SDK can send traces holding messages and tool arguments, or `logfwdr` (T-0261).
 check_wrangler_config() {
   local f=$1 problems
   # -s: jq alone would read a second document that Wrangler rejects.
@@ -379,6 +380,7 @@ check_wrangler_config() {
     ([paths | .[-1] | select(. == "build" or . == "routes" or . == "route" or . == "custom_domain"
         or . == "tail_consumers" or . == "streaming_tail_consumers" or . == "unsafe")]
       | unique[] | "has a forbidden \"\(.)\" setting"),
+    ([paths | .[-1] | select(. == "otlp" or . == "logfwdr")] | unique[] | "has a forbidden \"\(.)\" setting"),
     ([.. | objects | select(has("logpush")) | .logpush] | select(any(. != false))
       | "has a forbidden \"logpush\" setting (only false is allowed)"),
     (.name | prefixed("name")),
@@ -880,15 +882,15 @@ MIN_COMPAT_DATE=2026-08-04
 
 # check_log_settings CONFIG: each Worker's `observability` is exactly the one above, at the top level and under `env`.
 check_log_settings() {
-  local want
+  local want name
   case $1 in
-    "$API_CONFIG") want=$API_OBSERVABILITY ;;
-    "$VIEW_CONFIG") want=$VIEW_OBSERVABILITY ;;
+    "$API_CONFIG") name=API_OBSERVABILITY want=$API_OBSERVABILITY ;;
+    "$VIEW_CONFIG") name=VIEW_OBSERVABILITY want=$VIEW_OBSERVABILITY ;;
     *) return 0 ;;
   esac
   jq -e --argjson want "$want" \
     '.observability == $want and ([.. | objects | select(has("observability")) | .observability] | all(. == $want))' \
-    "$1" >/dev/null 2>&1 || fail "$1" "observability must be exactly $want (no other log or trace setting, and no destination)"
+    "$1" >/dev/null 2>&1 || fail "$1" "observability must be exactly $want (no other log or trace setting, and no destination); the expected value is $name in scripts/deploy-guard"
 }
 
 # check_compat_date CONFIG: each Worker names a real date, not before MIN_COMPAT_DATE, and no other one under `env`.

@@ -53,7 +53,7 @@ The account also holds unrelated founder resources (other Workers, and the R2 bu
 
 ### Logs stay in Workers Logs (T-0256)
 
-A Worker's logs must not be exported (a Tail Worker, Logpush, an `observability` destination) without a decision: what is published on a `node:diagnostics_channel`, as the Agents SDK does with its events, reaches a Tail Worker without passing the log guard. `scripts/deploy-guard` refuses these in both Wrangler configs, so allowing one is a reviewed change to the guard. The guard reads only the repository: add no Tail Worker or Logpush job by hand in the dashboard either.
+A Worker's logs must not be exported (a Tail Worker, Logpush, an `observability` destination, an `otlp` or `logfwdr` binding) without a decision: what is published on a `node:diagnostics_channel`, as the Agents SDK does with its events, reaches a Tail Worker without passing the log guard. `scripts/deploy-guard` refuses these in both Wrangler configs, so allowing one is a reviewed change to the guard. The guard reads only the repository: add no Tail Worker or Logpush job by hand in the dashboard either, and select no export destination in the account's agent tracing settings (Observability settings), where the traces an `otlp` binding sends would be exported from.
 
 ### D1 database
 
