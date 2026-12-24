@@ -7,6 +7,8 @@ export interface SessionData {
   picture: string | null;
   /** The form token, for every change. */
   csrf: string;
+  /** Sent only where this session may use the assistant (T-0264): the server decides. The words are ours, one of each page template. */
+  assistant?: { suggestions: { templateId: string; words: string }[] };
 }
 export type PageState = "published" | "archived" | "removed";
 export interface PageData {
@@ -541,3 +543,36 @@ export async function stateAnswer(path: string, body: Record<string, unknown> | 
   const status = [400, 403, 404, 409, 413, 429].includes(response.status) ? response.status : 500;
   return { status, body: JSON.stringify({ error: { code, ...(message === undefined ? {} : { message }) } }) };
 }
+
+/** One chat with the assistant. The title is the person's own first words: draw it as text. */
+export interface ChatData {
+  id: string;
+  title: string;
+  status: "new" | "made" | "refused";
+  artifactId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+/** The person's messages are their words, the assistant's are words the service wrote; either way, text. */
+export interface MessageData {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  at: string;
+  /** The page a reply is about, and its address in the app. */
+  artifactId?: string;
+  url?: string;
+}
+export const getChats = async () => (await get<{ chats: ChatData[] }>("/_api/agent/chats")).chats;
+/** One chat with its messages, or null: there is none of the person's at this id. */
+export async function getChat(chatId: string): Promise<{ chat: ChatData; messages: MessageData[] } | null> {
+  const response = await fetch(`/_api/agent/chats/${encodeURIComponent(chatId)}`, { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+  if (response.status === 404) return null;
+  return await answerOf<{ chat: ChatData; messages: MessageData[] }>(response);
+}
+export const startChat = (csrf: string) => post("/_api/agent/chats", { csrf });
+/** Answered when the assistant's turn is over, with the messages it added. `localDate` is the person's own date (YYYY-MM-DD). */
+export const sendChatMessage = (csrf: string, chatId: string, words: string, localDate: string) => post(`/_api/agent/chats/${chatId}/messages`, { csrf, words, localDate });
+export const deleteChat = (csrf: string, chatId: string) => post(`/_api/agent/chats/${chatId}/delete`, { csrf });
+/** The chat's socket, on this origin: it only sends to us (the messages so far, then each new one). */
+export const openChatSocket = (chatId: string) => new WebSocket(`${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/_api/agent/chats/${chatId}/socket`);

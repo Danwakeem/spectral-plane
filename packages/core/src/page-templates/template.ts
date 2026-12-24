@@ -8,6 +8,8 @@ export interface PageTemplate<D = any> {
   title: string;
   /** One sentence, for a model choosing among the templates. */
   useWhen: string;
+  /** What a person might type to the in-app assistant to get this template (T-0264): its start screen offers it to tap. */
+  suggestion: string;
   /** What `data` must be. */
   schema: ObjectSchema;
   /** A filled-in `data` that passes. */

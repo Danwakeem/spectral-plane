@@ -16,6 +16,7 @@ export const SUMMARY: PageTemplate<Summary> = {
   id: "summary",
   title: "Summary",
   useWhen: "A short report or update: one headline, a few key numbers, and sections of text or bullet points.",
+  suggestion: "A short report on how our garden project went this month",
   schema: object(
     {
       title: text(100),

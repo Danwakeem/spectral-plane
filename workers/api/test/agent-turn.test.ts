@@ -1,5 +1,5 @@
-// T-0263: the in-app assistant's turn, in workerd: the real routes, the real object and D1, and the model stand-in. No model is called.
-import { makePageInvite, readSession, signIn, type ChatMessage } from "@spectral/core";
+// T-0263 (and what T-0264 added to it): the in-app assistant's turn, in workerd: the real routes, the real object and D1, and the model stand-in. No model is called.
+import { makePageInvite, PAGE_TEMPLATES, readSession, signIn, type ChatMessage } from "@spectral/core";
 import { runInDurableObject } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
@@ -537,5 +537,154 @@ describe("what is logged of the assistant", () => {
       '{"event":"assistant_turn","outcome":"made"}',
       '{"event":"model_call","failed":false,"textAt":"choices","finish":"stop","thought":false,"bound":900,"ms":12,"neurons":19.5,"promptTokens":300,"completionTokens":null}',
     ]);
+  });
+});
+
+describe("what the screen is told (T-0264)", () => {
+  it("names the assistant on the session only where this session may use it, with a suggestion for every page template", async () => {
+    const me = await operator();
+    const told = (await get(me, "/_api/session")).body;
+    expect(told.assistant.suggestions.map((s: { templateId: string }) => s.templateId)).toEqual(PAGE_TEMPLATES.map((t) => t.id));
+    expect(told.assistant.suggestions.length).toBeGreaterThanOrEqual(8);
+    for (const suggestion of told.assistant.suggestions) expect(suggestion.words.length, suggestion.templateId).toBeGreaterThan(10);
+    expect((await get(await person(), "/_api/session")).body).not.toHaveProperty("assistant");
+    // Held: the chats' own rule refuses it, so there is no tab either.
+    await env.DB.prepare("UPDATE accounts SET email_joined_at = ? WHERE id = ?").bind(new Date().toISOString(), me.accountId).run();
+    await env.DB.prepare("UPDATE identities SET created_at = ? WHERE account_id = ?").bind(new Date().toISOString(), me.accountId).run();
+    expect((await get(me, "/_api/session")).body).not.toHaveProperty("assistant");
+    await env.DB.prepare("UPDATE accounts SET email_joined_at = NULL WHERE id = ?").bind(me.accountId).run();
+  });
+
+  it("serves the app at the screen's addresses to a signed-in person, and sends anyone else home", async () => {
+    const me = await person();
+    for (const path of ["/assistant", "/assistant/new", "/assistant/0190b4a0-0000-7000-8000-000000000000"]) {
+      expect((await get(me, path)).status, path).toBe(200);
+      expect((await get(null, path)).status, path).toBe(303);
+    }
+    expect((await get(me, "/assistant/other")).status).toBe(404);
+  });
+});
+
+/** Everything the object of a chat has stored. */
+const stored = (p: Person, id: string) =>
+  runInDurableObject(env.AGENT_CHAT!.get(env.AGENT_CHAT!.idFromName(`${p.accountId}:${id}`)), (_object, state) => {
+    const tables = state.storage.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf%' ESCAPE '\\' ORDER BY name").toArray() as { name: string }[];
+    return JSON.stringify(tables.map(({ name }) => [name, state.storage.sql.exec(`SELECT * FROM "${name}"`).toArray()]));
+  });
+
+describe("a socket only listens (T-0264)", () => {
+  it("takes nothing from a plain frame: nothing is stored or changed, and no model is called", async () => {
+    const me = await operator();
+    const { id } = await made(me);
+    const socket = await listen(me, id);
+    await socket.until(1);
+    const standIn = model(changed({ ...LIST, title: "Changed" }));
+    const before = await stored(me, id);
+    const frames = [JSON.stringify({ words: "Call it Changed" }), JSON.stringify({ type: "message", message: { id: "1", role: "user", text: "Call it Changed", at: "" } }), "Call it Changed"];
+    // Handed to the object's own handler, so that each is done with before the storage is read.
+    await runInDurableObject(env.AGENT_CHAT!.get(env.AGENT_CHAT!.idFromName(`${me.accountId}:${id}`)), async (object, state) => {
+      const sockets = state.getWebSockets();
+      expect(sockets).toHaveLength(1);
+      for (const frame of frames) await (object as unknown as { webSocketMessage(ws: WebSocket, message: string): Promise<void> }).webSocketMessage(sockets[0]!, frame);
+    });
+    expect(await stored(me, id)).toBe(before);
+    expect(standIn.calls).toHaveLength(0);
+    expect(socket.frames).toHaveLength(1);
+  });
+});
+
+describe("made public between the last check and the write (T-0264)", () => {
+  it("is left unchanged: the write itself asks for a private page", async () => {
+    const me = await operator();
+    const { id, artifactId } = await made(me);
+    model(changed({ ...LIST, title: "Changed" }));
+    // The page's new html is stored after the turn's last check and before the version is written: the page turns public right there.
+    const bucket = env.ARTIFACTS;
+    let flipped = 0;
+    env.ARTIFACTS = new Proxy(bucket, {
+      get(target, name) {
+        if (name === "put") {
+          return async (...args: Parameters<R2Bucket["put"]>) => {
+            flipped++;
+            expect((await post(me, "/_api/pages/visibility", { artifactId, visibility: "public" })).status).toBe(200);
+            return target.put(...args);
+          };
+        }
+        const value = Reflect.get(target, name);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    try {
+      const reply = replyOf(await say(me, id, "Call it Changed"));
+      expect(reply.text).not.toContain("I changed the page");
+    } finally {
+      env.ARTIFACTS = bucket;
+    }
+    expect(flipped).toBe(1);
+    expect(await pageRow(artifactId)).toMatchObject({ visibility: null, version: 1 }); // null is public
+  });
+});
+
+describe("a message sent while a chat is deleted (T-0264)", () => {
+  const history = (p: Person, id: string) => env.AGENT_CHAT!.get(env.AGENT_CHAT!.idFromName(`${p.accountId}:${id}`)).history();
+  /** The env with a hook run after the object's first clear, while the chat's row is still there. */
+  const between = (hook: (stub: ReturnType<NonNullable<typeof env.AGENT_CHAT>["get"]>) => Promise<void>) => {
+    const real = env.AGENT_CHAT!;
+    return {
+      ...env,
+      AGENT_CHAT: {
+        idFromName: (name: string) => real.idFromName(name),
+        get: (at: DurableObjectId) => {
+          const stub = real.get(at);
+          return {
+            history: () => stub.history(),
+            turn: (input: { words: string }) => stub.turn(input),
+            clear: async (rowGone?: boolean) => {
+              const done = await stub.clear(rowGone);
+              if (!rowGone) await hook(stub);
+              return done;
+            },
+          };
+        },
+      },
+    } as unknown as typeof env;
+  };
+
+  it("leaves no words behind when its turn ends before the row is removed", async () => {
+    const me = await operator();
+    const id = await startChat(me);
+    model(chosen("list", LIST));
+    let taken = 0;
+    const e = between(async (stub) => {
+      const turn = await stub.turn({ words: "A secret camping list" });
+      expect(turn.busy).toBe(false);
+      taken++;
+    });
+    expect((await post(me, chatPath(id, "delete"), {}, { e })).status).toBe(200);
+    expect(taken).toBe(1);
+    expect(await stored(me, id)).not.toContain("camping");
+    // Nor the reply of a turn that ended later: the object holds no message at all.
+    expect(await history(me, id)).toEqual([]);
+  });
+
+  it("leaves no words behind when its turn is still running as the row is removed", async () => {
+    const me = await operator();
+    const id = await startChat(me);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let turn!: Promise<unknown>;
+    const e = between(async (stub) => {
+      let called!: () => void;
+      const running = new Promise<void>((resolve) => (called = resolve));
+      env.AI = asAi({ calls: [], async run() { called(); await held; return chosen("list", LIST); } });
+      turn = Promise.resolve(stub.turn({ words: "A secret camping list" }));
+      await running;
+    });
+    expect((await post(me, chatPath(id, "delete"), {}, { e })).status).toBe(200);
+    release();
+    await turn;
+    expect(await stored(me, id)).not.toContain("camping");
+    // Nor the reply of a turn that ended later: the object holds no message at all.
+    expect(await history(me, id)).toEqual([]);
   });
 });

@@ -42,6 +42,7 @@ export const QUIZ: PageTemplate<Quiz> = {
   id: "quiz",
   title: "Quiz",
   useWhen: "A light or serious quiz: questions with choices, one right answer each, and a score with a message at the end.",
+  suggestion: "A short quiz about the planets for a family evening",
   schema: object(
     {
       title: text(100),

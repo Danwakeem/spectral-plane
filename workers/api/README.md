@@ -24,7 +24,7 @@ The Worker answers only on its own hosts: the app's (`APP_ORIGIN`) and its `work
 
 ## The assistant's chats (T-0263)
 
-A signed-in person sends words; the assistant makes a private page from a [page template](#page-templates-for-the-in-app-agent-t-0240-r-0028-5) and answers, and a later message changes that page. There is no screen yet. **Only the operator's own account may use it** (`HOUSE_GITHUB_ID`); everyone else gets `403` `{"error":{"code":"refused","message":"The assistant is not available yet."}}` on every route, and nothing of theirs is stored or sent.
+A signed-in person sends words; the assistant makes a private page from a [page template](#page-templates-for-the-in-app-agent-t-0240-r-0028-5) and answers, and a later message changes that page. Its screen is the app's [**Assistant** tab](#the-assistants-screen-t-0264). **Only the operator's own account may use it** (`HOUSE_GITHUB_ID`); everyone else gets `403` `{"error":{"code":"refused","message":"The assistant is not available yet."}}` on every route, and nothing of theirs is stored or sent.
 
 Routes (`app-react.ts`, session only: no publish key, `/v1` route or MCP tool reaches a chat). Every `POST` needs the form token, the app's exact `Origin` and JSON, like the other `/_api/` writes.
 
@@ -33,8 +33,8 @@ Routes (`app-react.ts`, session only: no publish key, `/v1` route or MCP tool re
 | `GET /_api/agent/chats` | | `{chats: [{id, title, status, artifactId, createdAt, updatedAt}]}`, newest first. `status` is `new`, `made` or `refused` |
 | `POST /_api/agent/chats` | `{csrf}` | `{chat}`. At most 50 an account (`429`) |
 | `GET /_api/agent/chats/<id>` | | `{chat, messages}` |
-| `POST /_api/agent/chats/<id>/messages` | `{csrf, words, localDate?}` | `{messages}`: the chat's, ending with this message and the reply. `409` while the chat's previous turn runs |
-| `POST /_api/agent/chats/<id>/delete` | `{csrf}` | `{deleted: true}`. Removes the row and the messages; the page stays |
+| `POST /_api/agent/chats/<id>/messages` | `{csrf, words, localDate?}` | `{messages}`: this message and the reply. `409` while the chat's previous turn runs |
+| `POST /_api/agent/chats/<id>/delete` | `{csrf}` | `{deleted: true}`. Removes the messages, the row, and whatever a message sent in between left (T-0264); the page stays |
 | `GET /_api/agent/chats/<id>/socket` | | A WebSocket. Needs the app's exact `Origin` |
 
 A message is `{id, role: "user"|"assistant", text, at}`, and a reply that made or changed a page also has `artifactId` and `url`. **The socket only sends:** `{"type":"messages","messages":[…]}` on connect, then `{"type":"message","message":…}` for each new one. Whatever a client sends on it is ignored. It is closed with `1008` when its session can no longer use the assistant (signed out, expired, suspended, held) and `1000` when the chat is deleted.
@@ -44,6 +44,17 @@ A message is `{id, role: "user"|"assistant", text, at}`, and a reply that made o
 - **The turn** (`runChatTurn` in `capabilities.ts`). With no page yet, one call picks a template and fills it (the "choose" prompt), and `publishArtifact` publishes it as the assistant for the person: **always `restricted`, in Personal**. With a page, one call gets the stored data and the new words and returns new data, and the page is revised, **only while it is restricted, shared with nobody (invites included), in Personal, not archived and last written by the assistant**; otherwise the reply says why and no model is called. The write itself repeats the privacy condition. Replies are written by our code, never model text.
 - **Logs:** `{"event":"assistant_turn","outcome":"made|changed|refused|failed"}` and, per model call, `{"event":"model_call","failed","textAt","finish","thought","bound","ms","neurons","promptTokens","completionTokens"}`. Numbers and closed words only.
 - **Limits:** a restricted page has no state, so an `rsvp`'s answers and a `list`'s ticks work only once the person makes it public. A page made here gets its screenshot from the nightly catch-up.
+
+### The assistant's screen (T-0264)
+
+`/assistant`, `/assistant/new` and `/assistant/<chat>` in the React app (`app/src/routes/assistant.tsx`): the chats beside the open one on a wide screen; on a phone the list, then the chat.
+
+- **Who sees it.** `GET /_api/session` carries `assistant: {suggestions: [{templateId, words}]}` only for a session that may use the assistant, by the rule the chats' capabilities refuse with (`readMyAssistant`). Without it there is no tab, the addresses say "The assistant is not available yet.", and no request goes to `/_api/agent/…`. The suggestions are each page template's `suggestion`, so a new template needs one.
+- **A new chat** is made when its first message is sent, so opening the start screen leaves no empty chat.
+- **Messages** are drawn as text. A reply about a page links the app's page view.
+- **Live.** The open chat's socket is read with `useSyncExternalStore` (`app/src/lib/chat-store.ts`), under the shell's `connect-src 'self'`. A closed one is opened again when the tab is shown, the browser comes online or a message is sent; nothing polls. The screen works without it: a load and a send answer with the messages.
+- **Newest message:** the list is a `column-reverse` scroll box, with no script.
+- "The assistant is working…" and the disabled box are for a turn sent from this window. A second message while another window's turn runs gets the `409` words.
 
 ## The assistant's model call (T-0257)
 
