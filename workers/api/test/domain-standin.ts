@@ -30,6 +30,8 @@ export function domainStandIn() {
     failDelete: false,
     failQuota: false,
     failDns: false,
+    /** Cloudflare refusing one operation (T-0268): the status, and error codes and messages as given. */
+    refuse: {} as Partial<Record<"quota" | "create" | "find" | "get" | "recheck", { status: number; errors?: unknown[] }>>,
     /** Cloudflare's two statuses, for every hostname. */
     activate(status = "active", sslStatus = status === "active" ? "active" : "pending_validation") {
       for (const h of state.hostnames.values()) Object.assign(h, { status, sslStatus });
@@ -56,6 +58,9 @@ export function domainStandIn() {
       const refused = (status: number, code = status) => Response.json({ success: false, errors: [{ code }], result: null }, { status });
       const answer = (h: StandInHostname) => ({ id: h.id, hostname: h.hostname, status: h.status, ssl: { status: h.sslStatus, method: "http", type: "dv" } });
       const rest = url.slice(API.length);
+      const op = rest === "/quota" ? "quota" : method === "POST" ? "create" : rest.startsWith("?") ? "find" : method === "PATCH" ? "recheck" : method === "GET" ? "get" : undefined;
+      const no = op && state.refuse[op];
+      if (no) return Response.json({ success: false, errors: no.errors ?? [{ code: 9109 }], result: null }, { status: no.status });
       if (rest === "/quota") {
         if (state.failQuota) return refused(500);
         const used = state.used ?? state.hostnames.size;

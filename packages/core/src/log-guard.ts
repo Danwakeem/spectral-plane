@@ -34,6 +34,9 @@ export type LogEvent = "publish" | "revise" | "take_down" | "put_back" | "image"
 /** Where a failure was caught. Chosen by the call site, never read from the error. */
 export type ErrorClass = "api_request" | "view_request" | "view_resolve" | "domain_quota";
 
+/** A call to Cloudflare's custom hostnames (T-0268). */
+export type HostnameOp = "quota" | "create" | "get" | "find" | "recheck" | "remove";
+
 /** How a turn of the in-app assistant ended (T-0263). */
 export type TurnOutcome = "made" | "changed" | "refused" | "failed";
 
@@ -78,6 +81,34 @@ function writeAssistantRecord(record: Record<string, unknown>): void {
   original.log(line + "}");
 }
 
+const { isArray } = Array;
+/** An HTTP status, or null where no answer came at all. */
+const answerStatus = (value: unknown): string | null =>
+  value === null ? "null" : typeof value === "number" && isInteger(value) && value >= 100 && value <= 599 ? "" + value : null;
+
+/** The two records of a domain's outside calls that did not succeed (T-0268): a fixed word and numbers, never a name, a token or a message. */
+function writeDomainRecord(record: Record<string, unknown>): void {
+  const { event, op, status, codes } = record;
+  const keys = ownKeys(record);
+  const answered = answerStatus(status);
+  if (answered === null) return;
+  if (event === "domain_dns") {
+    for (let i = 0; i < keys.length; i++) if (keys[i] !== "event" && keys[i] !== "status") return;
+    original.error('{"event":"domain_dns","status":' + answered + "}");
+    return;
+  }
+  for (let i = 0; i < keys.length; i++) if (keys[i] !== "event" && keys[i] !== "op" && keys[i] !== "status" && keys[i] !== "codes") return;
+  if (op !== "quota" && op !== "create" && op !== "get" && op !== "find" && op !== "recheck" && op !== "remove") return;
+  if (!isArray(codes) || codes.length > 5) return;
+  let list = "";
+  for (let i = 0; i < codes.length; i++) {
+    const code: unknown = codes[i];
+    if (typeof code !== "number" || !isInteger(code) || code < 0 || code > 10_000_000) return;
+    list += (i === 0 ? "" : ",") + code;
+  }
+  original.error('{"event":"domain_cloudflare","op":"' + op + '","status":' + answered + ',"codes":[' + list + "]}");
+}
+
 /**
  * Prints `{event, status, errorClass?}` if
  * the record holds exactly that, with values from the closed sets; otherwise
@@ -90,6 +121,7 @@ export function writeRecord(record: unknown): void {
   // Each is read once: a getter cannot answer the check and the print differently.
   const { event, status, errorClass } = record as Record<string, unknown>;
   if (event === "model_call" || event === "assistant_turn") return writeAssistantRecord({ ...(record as Record<string, unknown>) });
+  if (event === "domain_cloudflare" || event === "domain_dns") return writeDomainRecord({ ...(record as Record<string, unknown>) });
   const keys = ownKeys(record);
   for (let i = 0; i < keys.length; i++) {
     if (keys[i] !== "event" && keys[i] !== "status" && keys[i] !== "errorClass") return;

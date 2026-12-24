@@ -14,7 +14,7 @@ import {
   tendDomains,
   viewSiteHost,
 } from "@spectral/core";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { domainClients } from "../src/domains";
 import type { Env } from "../src/env";
 import worker from "../src/index";
@@ -603,5 +603,100 @@ describe("spaces and limits", () => {
     const a = await person();
     for (let i = 0; i < DOMAIN_CLAIMS_PER_ACCOUNT; i++) await domainOf(connect(a, `s${i}.example.com`, { space: await spaceOf(a) }));
     expect(await connect(a)).toMatchObject({ ok: false, error: { code: "limit_reached" } });
+  });
+});
+
+describe("a call to Cloudflare or the resolver that does not succeed (T-0268)", () => {
+  const REFUSED = /not set up correctly on our side yet\. Nothing is wrong with your record/;
+  const SILENT = /did not answer just now/;
+  // The log guard keeps the console it finds when it loads, so the clients are loaded again behind a spy.
+  const lines: string[] = [];
+  let fresh: typeof domainClients;
+  beforeAll(async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation((line) => void lines.push(String(line)));
+    vi.resetModules();
+    ({ domainClients: fresh } = await import("../src/domains"));
+    return () => spy.mockRestore();
+  });
+  beforeEach(() => void (lines.length = 0));
+
+  const press = (p: Person, later = 0) => checkDomain(input(p), ctx(later, fresh(configured())));
+  /** A claim whose record is right. */
+  async function ready() {
+    const a = await person();
+    await domainOf(connect(a));
+    await pointAt(a);
+    return a;
+  }
+  /** What an answer says, holding a name and a token that must reach no log. */
+  const telling = [{ code: 10000, message: `no access to ${HOST} with Bearer v1.0-abcdef0123456789` }, { code: "secret-code" }, ...[1, 2, 3, 4, 5].map((code) => ({ code }))];
+
+  it.each([401, 403])("says on a %i from the quota that the service is not set up, logs the status and codes alone, and takes no place", async (status) => {
+    await fill(2);
+    const a = await ready();
+    cloud.refuse.quota = { status, errors: telling };
+    expect(await press(a)).toMatchObject({ ok: false, error: { code: "unavailable", message: expect.stringMatching(REFUSED) } });
+    expect(lines).toEqual([`{"event":"domain_cloudflare","op":"quota","status":${status},"codes":[10000,1,2,3,4]}`]);
+    expect([await held(), cloud.creates(), await stateOf(a)]).toEqual([2, 0, "waiting"]);
+  });
+
+  it("says the same of a refused create, keeps the one place reserved before it, and frees none", async () => {
+    await fill(2);
+    const a = await ready();
+    cloud.refuse.create = { status: 403, errors: telling };
+    expect(await press(a)).toMatchObject({ ok: false, error: { message: expect.stringMatching(REFUSED) } });
+    expect(lines).toEqual(['{"event":"domain_cloudflare","op":"create","status":403,"codes":[10000,1,2,3,4]}']);
+    expect(await held()).toBe(3);
+    expect(await domainOf(getDomain(input(a), ctx()))).toMatchObject({ state: "failed", reason: expect.stringMatching(/record was found/) });
+    // Set right again: the next press, once the create has had its time, sends it and takes no second place.
+    delete cloud.refuse.create;
+    expect((await domainOf(press(a, 10 * MINUTE)))!.state).toBe("issuing");
+    expect([await held(), cloud.creates()]).toEqual([3, 2]);
+  });
+
+  it("keeps today's words for a 500, and for a call that gets no answer logs a null status", async () => {
+    const a = await ready();
+    cloud.refuse.quota = { status: 500 };
+    expect(await press(a)).toMatchObject({ ok: false, error: { message: expect.stringMatching(SILENT) } });
+    cloud.refuse = {};
+    cloud.failCreate = "before";
+    expect((await domainOf(press(a)))!.state).toBe("issuing");
+    expect(lines).toEqual([
+      '{"event":"domain_cloudflare","op":"quota","status":500,"codes":[9109]}',
+      '{"event":"domain_cloudflare","op":"create","status":null,"codes":[]}',
+    ]);
+  });
+
+  it("logs a DNS read that fails by its status alone", async () => {
+    const a = await ready();
+    cloud.failDns = true;
+    await press(a);
+    expect(lines).toEqual(['{"event":"domain_dns","status":500}']);
+  });
+
+  it.each([[403, REFUSED], [500, SILENT]])("drops the record problem once the record is right, though the call then gets a %i", async (status, words) => {
+    const a = await person();
+    await domainOf(connect(a));
+    cloud.dns.set(HOST, { proxied: true });
+    expect((await domainOf(press(a)))!.reason).toMatch(/DNS only/);
+    await pointAt(a);
+    cloud.refuse.quota = { status };
+    expect(await press(a)).toMatchObject({ ok: false, error: { message: expect.stringMatching(words) } });
+    expect(await domainOf(getDomain(input(a), ctx()))).toMatchObject({ state: "failed", reason: expect.stringMatching(/record was found/) });
+    expect([await held(), cloud.creates()]).toEqual([0, 0]);
+  });
+
+  it.each([["recheck", 403], ["recheck", 500], ["get", 403], ["get", 500]] as const)("does so for a domain that holds its place, on %s answering %i", async (op, status) => {
+    const a = await ready();
+    await domainOf(press(a));
+    cloud.dns.set(HOST, { proxied: true });
+    await press(a);
+    await pointAt(a);
+    cloud.refuse[op] = { status };
+    const said = await press(a);
+    if (status === 403) expect(said).toMatchObject({ ok: false, error: { message: expect.stringMatching(REFUSED) } });
+    else if (op === "recheck") expect(said).toMatchObject({ ok: false, error: { message: expect.stringMatching(SILENT) } });
+    expect(await domainOf(getDomain(input(a), ctx()))).toMatchObject({ state: "failed", reason: expect.stringMatching(/record was found/) });
+    expect([await held(), cloud.creates()]).toEqual([1, 1]);
   });
 });
