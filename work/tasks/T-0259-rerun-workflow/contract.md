@@ -19,9 +19,11 @@ This is a CI change with a write permission on a **public** repository, so the f
 
 ## Scope
 
+Amended by the executive after review round 1: the command is the comment's first line, because the executive's comments carry a footer.
+
 1. `.github/workflows/rerun.yml`:
    - `on: issue_comment`, `types: [created]`. (This event runs the workflow file of the default branch, never a pull request's; say so in a comment in the file.)
-   - One job, which runs only when all hold, checked in the job's `if:` so nothing starts otherwise: the comment is on a pull request; `github.event.comment.author_association == 'OWNER'`; the comment's whole body, trimmed, is exactly `/rerun-failed`.
+   - One job, which runs only when all hold, checked in the job's `if:` so nothing starts otherwise: the comment is on a pull request; `github.event.comment.author_association == 'OWNER'`; the comment's first line is exactly `/rerun-failed` (the body is the command alone, or starts with the command followed by a line ending, `\n` or `\r\n`; anything before it, or other characters on that line, starts nothing).
    - `permissions:` exactly `actions: write` and `pull-requests: read` (plus `contents: read` only if a checkout is used). No environment, no secret other than the workflow's own token (`github.token`).
    - It finds the pull request's head commit, then the latest `work-check` workflow run for that commit whose event is `pull_request` and whose workflow file is `.github/workflows/work-check.yml`; it re-runs that run's failed jobs **only if** the run is completed, its conclusion is `failure`, and its `run_attempt` is 1. Otherwise it does nothing and says why in the job log (already re-run once; not failed; still running; none found). It never touches `deploy` or `infra` runs, or a run on `main`.
    - Nothing from the comment, the pull request's title, body or branch name is interpolated into a shell line: values reach the script through `env:` only, and the pull request's code is never checked out or executed. If the logic lives in a script under `scripts/`, the checkout is of the default branch at its own commit (the event's default), with no `ref:` from the event.

@@ -10,7 +10,7 @@ Usage: rerun-failed
 Takes no arguments. Reads from the environment:
   REPO          owner/name
   PR_NUMBER     the pull request commented on
-  COMMENT_BODY  the comment; only '/rerun-failed', trimmed, does anything
+  COMMENT_BODY  the comment; only a first line of exactly '/rerun-failed' does anything
   GH_TOKEN      read by gh
 Exit codes: 0 re-run asked for, or nothing to do (the log says why),
 1 GitHub could not be read or refused, 2 usage error
@@ -42,10 +42,10 @@ esac
 }
 
 # The comment is never printed: a log line can be a workflow command.
-body=${COMMENT_BODY-}
-body=${body#"${body%%[![:space:]]*}"}
-body=${body%"${body##*[![:space:]]}"}
-[ "$body" = /rerun-failed ] || nothing "the comment is not exactly /rerun-failed"
+line=${COMMENT_BODY-}
+line=${line%%$'\n'*}
+line=${line%$'\r'}
+[ "$line" = /rerun-failed ] || nothing "the comment's first line is not exactly /rerun-failed"
 
 pull=$(gh api "repos/$REPO/pulls/$PR_NUMBER") || broken "cannot read pull request $PR_NUMBER"
 sha=$(jq -r '.head.sha // empty' <<<"$pull") || broken "cannot parse pull request $PR_NUMBER"

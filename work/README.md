@@ -145,7 +145,7 @@ Before pushing, run only the tests for what you changed (`AGENTS.md`, "Code map"
 
 ### Re-running a failed check
 
-(T-0259.) To re-run the failed jobs of a pull request's `work-check` run, comment `/rerun-failed`, alone, on the pull request from the repository owner's account. A comment from anyone else, the agents' bot included, does nothing.
+(T-0259.) To re-run the failed jobs of a pull request's `work-check` run, comment on the pull request from the repository owner's account with `/rerun-failed` on a line of its own at the start of the comment. Text may follow on later lines. A comment from anyone else, the agents' bot included, does nothing.
 
 Use it only when you know the cause of the failure is not the pull request's (LES-047, LES-048), and say what the cause is. It is not a way to retry a failure you haven't understood.
 

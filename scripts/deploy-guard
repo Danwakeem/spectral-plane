@@ -294,7 +294,7 @@ permissions:
   pull-requests: read
 jobs:
   rerun-failed:
-    if: github.event.issue.pull_request && github.event.comment.author_association == 'OWNER' && (github.event.comment.body == '/rerun-failed' || github.event.comment.body == fromJSON('"/rerun-failed\n"') || github.event.comment.body == fromJSON('"/rerun-failed\r\n"'))
+    if: github.event.issue.pull_request && github.event.comment.author_association == 'OWNER' && (github.event.comment.body == '/rerun-failed' || startsWith(github.event.comment.body, fromJSON('"/rerun-failed\n"')) || startsWith(github.event.comment.body, fromJSON('"/rerun-failed\r\n"')))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
@@ -329,7 +329,7 @@ check_no_actions_write() {
   grep -q '^permissions:' <<<"$text" || fail "$f" "needs a top-level permissions block"
   if grep -q 'write-all' <<<"$text" ||
     sed -E 's/(^|[{,[:space:]])actions[[:space:]]*:[[:space:]]*(read|none)[[:space:]]*($|[,}#])/\1\3/g' <<<"$text" |
-    grep -qE '(^|[{,[:space:]])actions[[:space:]]*:([[:space:]]|$)|\?[[:space:]]+actions'; then
+    grep -qE '(^|[{,[:space:]])actions[[:space:]]*:|\?[[:space:]]+actions'; then
     fail "$f" "only $RERUN_WORKFLOW may hold actions: write"
   fi
 }

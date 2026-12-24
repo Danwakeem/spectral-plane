@@ -30,7 +30,7 @@ BS=$(printf '%b' '\0134') # one backslash, for the escape fixtures
 GATE="        if: steps.fresh.outputs.fresh == 'true'"
 ROLLBACK_IF="        if: failure() && steps.deploy_start.outputs.started == 'true'"
 # Raise or lower this with the cases: it fails a run that silently skips some.
-EXPECTED_CHECKS=698
+EXPECTED_CHECKS=700
 MAX_WORKERS=8
 
 passed=0
@@ -312,7 +312,8 @@ rerun_case "the comment in a shell line" 'run: scripts/rerun-failed' 'run: scrip
 CI_PERMISSIONS=$'permissions:\n  contents: read'
 for block in $'permissions:\n  contents: read\n  actions: write' $'permissions:\n  "actions": \'write\'' \
   'permissions: {contents: read, actions: write}' 'permissions: write-all' $'permissions:\n  actions:\n    write' \
-  $'permissions:\n  contents: read\n  actions: &w write'; do
+  $'permissions:\n  contents: read\n  actions: &w write' 'permissions: {"actions":write}' \
+  'permissions: {"contents":read,"actions":"write"}'; do
   fixture
   replace "$CI" "$CI_PERMISSIONS" "$block"
   rejects "work-check.yml with $block" "$CI: only $RERUN may hold actions: write"
