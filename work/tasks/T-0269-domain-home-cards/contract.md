@@ -1,7 +1,7 @@
 ---
 id: T-0269
 title: "Custom domains: the home page shows a card for each page"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
