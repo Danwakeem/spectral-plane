@@ -360,7 +360,7 @@ describe("removal and the cron", () => {
     cloud.failDelete = true;
     await domainOf(remove(a));
     cloud.failDelete = false;
-    const run = (cron: string, on: Env) => worker.scheduled!({ cron, scheduledTime: Date.now() } as never, on as never, {} as never);
+    const run = (cron: string, on: Env) => worker.scheduled!({ cron, scheduledTime: Date.now() } as never, on as never);
     const before = cloud.calls.length;
     for (const on of [{ ...configured(), CF_HOSTNAMES_TOKEN: undefined }, { ...configured(), CF_ZONE_ID: undefined }]) {
       await run("*/10 * * * *", on);

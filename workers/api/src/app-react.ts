@@ -9,6 +9,10 @@
 // Never reads `Authorization` for anything but to refuse a request that carries one. No CORS header, ever. Nothing is logged.
 import {
   addMyComment,
+  checkDomain,
+  connectDomain,
+  getDomain,
+  removeDomain,
   createMySpace,
   moveMyPagesToSpace,
   listMySpaces,
@@ -77,6 +81,7 @@ import manifest from "../app-dist/.vite/manifest.json";
 import { SKELETON_CSS } from "./app-style";
 import { skeletonFor } from "./skeleton";
 import { authorizeCookie, cookieOf, noSession, notFound, personContext, randomHex, redirect, SESSION, sessionOf } from "./app";
+import { domainClients } from "./domains";
 import type { Env } from "./env";
 import { FAVICON_ICO, FAVICON_SVG, ICON_LINKS } from "./favicon";
 import { agentGrants } from "./oauth";
@@ -303,6 +308,10 @@ const KNOWN = new Set([
   "POST /_api/account/matching",
   "POST /_api/account/new-pages",
   "POST /_api/account/notice/dismiss",
+  "GET /_api/domain",
+  "POST /_api/domain/connect",
+  "POST /_api/domain/check",
+  "POST /_api/domain/remove",
 ]);
 
 /** The stored default space of one key or agent, as the Access screen shows it: null for none (the person's own pages). `name` is null where the person no longer belongs to the space. */
@@ -536,6 +545,18 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
       if (value === undefined) return refusal("invalid_request", 400, "value is required: any JSON value, or null to remove the slot");
       const done = await writeMyPageState({ token, csrf, artifactId: body.artifactId, key: body.key, baseSeq: body.baseSeq, value }, context);
       return done.ok ? jsonAnswer(done.value) : stateError(done.error);
+    }
+    // A space's own domain (T-0260): an Admin's session (the person's own for Personal, with no `space`) and, to change anything, the form token.
+    case "GET /_api/domain": {
+      const found = await getDomain({ token, ...spaceIn(new URL(request.url).searchParams) }, { ...context, domains: domainClients(env) });
+      return found.ok ? jsonAnswer(found.value) : spaceError(found.error);
+    }
+    case "POST /_api/domain/connect":
+    case "POST /_api/domain/check":
+    case "POST /_api/domain/remove": {
+      const change = route === "POST /_api/domain/connect" ? connectDomain : route === "POST /_api/domain/check" ? checkDomain : removeDomain;
+      const done = await change({ token, csrf, space: spaceOf(body), hostname: body.hostname }, { ...context, domains: domainClients(env) });
+      return done.ok ? jsonAnswer(done.value) : spaceError(done.error);
     }
     // Spaces (T-0210): the shared spaces the person belongs to, and making one. The answers carry the space's id, name and the person's own role: never another member.
     // The signs of abuse (T-0239): the person's own credentials', and the service's for the house account's session only.
