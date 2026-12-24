@@ -116,7 +116,7 @@ it("connects a domain from the Account page: the record, a check, live, and remo
   const space = await page.evaluate(async () => {
     const { csrf } = await (await fetch("/_api/session")).json();
     const made = await fetch("/_api/spaces/make", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ csrf, name: "Team" }) });
-    return (await made.json()).id;
+    return (await made.json()).space.id;
   });
   await stack.query("INSERT INTO domains (id, owner, hostname, token, state, held, created_by, created_at) VALUES ('t', ?, ?, 't', 'live', 1, 'x', '2026-12-01T00:00:00.000Z')", space, TEAM);
   // The viewer's own answer, at the domain's address; only the app's configured origin is changed for the local one.

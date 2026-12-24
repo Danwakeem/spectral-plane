@@ -65,8 +65,8 @@ const PLANET =
 const STYLE = `@font-face{font-family:"Geist Variable";font-weight:100 900;font-display:swap;src:url(data:font/woff2;base64,${GEIST}) format("woff2")}
 @font-face{font-family:OpenMono;font-weight:400;font-display:swap;src:url(data:font/woff2;base64,${OPEN_MONO}) format("woff2")}
 @font-face{font-family:"Pixelify Sans";font-weight:600;font-display:swap;src:url(data:font/woff2;base64,${PIXELIFY}) format("woff2")}
-:root{color-scheme:light dark;--background:#faf7ff;--foreground:#1b1736;--card:#fff;--muted:#efe8fb;--muted-foreground:#5f4f8a;--border:#ddd0f5;--ring:#7854ae}
-@media (prefers-color-scheme:dark){:root{--background:#100f25;--foreground:#f4eefc;--card:#1b1736;--muted:#291d45;--muted-foreground:#b4a3d9;--border:#3a3160;--ring:#bd80ee}}
+:root{color-scheme:light dark;--background:#faf7ff;--foreground:#1b1736;--card:#fff;--muted:#efe8fb;--muted-foreground:#5f4f8a;--border:#ddd0f5;--ring:#7854ae;--button:#faf7ff;--button-border:#ddd0f5;--button-hover:#cdf6f4}
+@media (prefers-color-scheme:dark){:root{--background:#100f25;--foreground:#f4eefc;--card:#1b1736;--muted:#291d45;--muted-foreground:#b4a3d9;--border:#3a3160;--ring:#bd80ee;--button:rgb(122 106 168/.3);--button-border:#7a6aa8;--button-hover:rgb(122 106 168/.5)}}
 *{box-sizing:border-box}
 html{background:var(--background)}
 body{margin:0;background:var(--background);color:var(--foreground);font:1rem/1.5 "Geist Variable",ui-sans-serif,system-ui,sans-serif}
@@ -85,7 +85,7 @@ li a{display:flex;flex-direction:column;flex:1;min-width:0;overflow:hidden;color
 li a:hover{box-shadow:0 4px 6px -1px rgb(0 0 0/.1),0 2px 4px -2px rgb(0 0 0/.1)}
 li a:focus-visible{outline:none;box-shadow:0 0 0 2px var(--ring)}
 .signin{display:inline-flex;align-items:center;justify-content:center;height:2.5rem;margin-top:.75rem;padding:0 1rem;border:1px solid var(--button-border);border-radius:calc(.625rem - 2px);background:var(--button);box-shadow:0 1px 2px 0 rgb(0 0 0/.05);color:inherit;font-size:.875rem;line-height:1.25rem;font-weight:500;white-space:nowrap;text-decoration:none}
-.signin:hover{background:var(--muted)}
+.signin:hover{background:var(--button-hover)}
 .signin:focus-visible{outline:none;border-color:var(--ring);box-shadow:0 0 0 3px color-mix(in oklab,var(--ring) 50%,transparent)}
 @media (min-width:40rem){header{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:1rem}.signin{grid-column:2;grid-row:1;align-self:center;height:2.25rem;margin:0}}
 .shot{display:block;position:relative;width:100%;aspect-ratio:1200/630;overflow:hidden;border-bottom:1px solid var(--border);background:var(--muted)}
