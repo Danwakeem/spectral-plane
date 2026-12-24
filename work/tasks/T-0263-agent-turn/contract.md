@@ -1,7 +1,7 @@
 ---
 id: T-0263
 title: "In-app assistant B4: the turn — a chat that makes a private page from a template"
-status: ready
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer

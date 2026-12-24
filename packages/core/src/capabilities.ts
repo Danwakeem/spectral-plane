@@ -4784,12 +4784,12 @@ export interface AssistantContext extends PersonContext {
   chat: (accountId: string, chatId: string) => ChatObject;
 }
 
-/** The signed-in operator, or why not. Anything that changes something needs the form token, and is refused to a held session. */
+/** The signed-in operator, or why not. Anything that changes something needs the form token. A held session neither reads nor changes. */
 async function assistantPerson(input: unknown, ctx: PersonContext, changes: boolean): Promise<Result<{ accountId: string }>> {
   const person = await personOf(input, ctx, changes);
   if (!person.ok) return person;
   if (!person.value.session.house) return fail("refused", ASSISTANT_NOT_AVAILABLE);
-  if (changes && person.value.session.held) return fail("held", "this session cannot use the assistant yet");
+  if (person.value.session.held) return fail("held", "this session cannot use the assistant yet");
   return { ok: true, value: { accountId: person.value.session.accountId } };
 }
 
@@ -4859,9 +4859,6 @@ export async function deleteMyChat(input: unknown, ctx: AssistantContext): Promi
 export async function openMyChatSocket(input: unknown, ctx: PersonContext): Promise<Result<{ accountId: string; chatId: string; session: string }>> {
   const me = await assistantPerson(input, ctx, false);
   if (!me.ok) return me;
-  const session = await readSession({ token: field(input, "token") }, ctx);
-  if (!session.ok) return session;
-  if (session.value.held) return fail("held", "this session cannot use the assistant yet");
   const chat = await myChat(input, ctx, me.value.accountId);
   if (!chat.ok) return chat;
   return { ok: true, value: { accountId: me.value.accountId, chatId: chat.value.id, session: await sha256Hex(field(input, "token") as string) } };

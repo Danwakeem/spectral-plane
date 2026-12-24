@@ -372,6 +372,8 @@ describe("whose chat", () => {
     expect((await say(me, id, "A camping list")).status).toBe(403);
     expect(await socket.closed).toBe(1008);
     expect((await upgrade(me, id)).status).toBe(403);
+    expect((await get(me, CHATS)).status).toBe(403);
+    expect((await get(me, chatPath(id))).status).toBe(403);
     await env.DB.prepare("UPDATE accounts SET email_joined_at = NULL WHERE id = ?").bind(me.accountId).run();
 
     const stale = await listen(me, id);
