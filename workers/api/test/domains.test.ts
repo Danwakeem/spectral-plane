@@ -346,6 +346,16 @@ describe("removal and the cron", () => {
     expect((await rows())[0]).toMatchObject({ held: 0, state: "failed", cfId: null });
   });
 
+  it("stops serving at once a live domain Cloudflare no longer has", async () => {
+    const a = await person();
+    await live(a);
+    cloud.hostnames.clear();
+    await tend("nightly", MINUTE);
+    expect([await served(), (await rows())[0]]).toMatchObject([false, { state: "failed", held: 1, cfId: null, reason: expect.stringMatching(/dropped/) }]);
+    await tend("frequent", 20 * MINUTE);
+    expect(await held()).toBe(0);
+  });
+
   it("looks at only so many rows in one run", async () => {
     await fill(DOMAIN_CAP);
     await sql("UPDATE domains SET state = 'removing'");

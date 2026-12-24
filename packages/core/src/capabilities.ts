@@ -5331,7 +5331,12 @@ function stateFrom(row: StoredDomain, found: HostnameRecord): { state: "issuing"
 async function followCloudflare(row: StoredDomain, ctx: Pick<DomainContext, "store" | "now">, domains: DomainClients): Promise<void> {
   if (row.cfId === null) return;
   const found = await domains.hostnames.get(row.cfId);
-  if (!found) return ctx.store.clearDomainHostnameId(row.id, row.cfId);
+  if (!found) {
+    await ctx.store.clearDomainHostnameId(row.id, row.cfId);
+    // A live row whose hostname is gone is a deleted one: it stops being served now.
+    if (row.state === "live") await ctx.store.setDomainState({ id: row.id, state: "failed", reason: WHY.deleted, at: ctx.now.toISOString() });
+    return;
+  }
   await ctx.store.setDomainState({ id: row.id, ...stateFrom(row, found), at: ctx.now.toISOString() });
 }
 
