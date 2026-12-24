@@ -1,7 +1,7 @@
 ---
 id: T-0273
 title: "Custom domains: a Sign in link on the home page that opens the app on that space"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
