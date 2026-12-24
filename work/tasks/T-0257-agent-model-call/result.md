@@ -59,17 +59,19 @@ Read on 2026-12-23: the binding's config form `{"ai": {"binding": "AI"}}`; Worke
 - R-0028 §2 proposed that a refusal from Cloudflare stops the rest of the day, as Browser Run's `429` does. The contract does not ask for it and it is **not built**: each later request is still counted and fails at Cloudflare, bounded by the caps, at no cost on Free.
 - No time limit of our own on the call (no timers, FDN-027).
 - Old rows of `model_calls` are not removed.
-- Existing tests, additions that any new migration or binding needs, no check weakened: `rollback.test.ts`'s list of migrations gained `0031_model_calls.sql`; in `deploy-guard.test.sh` the fixture that builds a second API config also deletes `.ai` (as T-0251 did for Durable Objects) and `EXPECTED_CHECKS` went 614 → 624.
+- Existing tests, additions that any new migration or binding needs, no check weakened: `rollback.test.ts`'s list of migrations gained `0031_model_calls.sql`; in `deploy-guard.test.sh` the fixture that builds a second API config also deletes `.ai` (as T-0251 did for Durable Objects) and `EXPECTED_CHECKS` went up by the 10 new cases.
 
 ## Checks
 
-The worktree's shared `node_modules` is older than the lockfile (wrangler 4.170.0, vitest plugin 1.10.2), so the checks ran in a clone under `/tmp/spectral-plane/T-0257/` after `npm ci --ignore-scripts`: wrangler 4.176.0, on Node 22 (CI uses 26).
+Rebased on `466f8d9` (T-0256). One conflict, `EXPECTED_CHECKS` in `deploy-guard.test.sh`: 679 (T-0256) plus this task's 10 cases is 689, as a run of the suite counted. T-0256's new guard rules accept the config with the `ai` binding.
+
+The worktree's shared `node_modules` is older than the lockfile (wrangler 4.170.0, vitest plugin 1.10.2), so after the rebase the checks ran in a clone under `/tmp/spectral-plane/T-0257/` after `npm ci --ignore-scripts`: wrangler 4.176.0, on Node 22 (CI uses 26).
 
 | Check | Result |
 | --- | --- |
 | `npm run build:app`, `npm run check`, `npm run lint:react` | pass |
-| `npx vitest run` (workers, view and smoke) | 2482 of 2483; the one failure was the migration list above, then `rollback.test`, `model.test` and `agent-chat.test` again: 40 of 40 |
-| `bash scripts/deploy-guard.test.sh` | 624 passed, 0 failed |
+| `npx vitest run` (workers, view and smoke), the full run | 2484 of 2484 |
+| `bash scripts/deploy-guard.test.sh` | 689 passed, 0 failed |
 | `scripts/deploy-guard`, `scripts/shadowing.test.sh`, `shellcheck` on both guard files | pass |
 | `log-guard` browser test | 1 of 1 |
 | `wrangler deploy --dry-run` of the API (4.176.0) | accepted; lists `env.AI` |
