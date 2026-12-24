@@ -670,6 +670,23 @@ Only after D0, D1 and the deploy with T-0260 are on production. The founder's st
 5. After that deploy, check that both routes are still there (`wrangler deploy` is not expected to remove them; this has not been seen).
 6. Connect one real subdomain from the app and check, in this order: the record is shown; **Check again** goes to issuing, then live; the address serves only public named pages; **Remove** makes it answer 404 and the hostname is gone under Custom Hostnames.
 
+7. After deleting a hostname (the app's **Remove**, or by hand), check that it is gone from the Custom Hostnames list and that `used` dropped (the quota read, `GET /zones/<zone id>/custom_hostnames/quota`, or the count on the Custom Hostnames page).
+
+**Shapes D4 must check.** The client was written from Cloudflare's documentation and has not seen a live answer. Where a wrong guess leads:
+
+| Answer | If it differs from the documentation |
+| --- | --- |
+| Unknown id: `404` with error code `1436` | A removed or dropped hostname is never read as gone: places stay taken. Any other `404` is ignored on purpose. |
+| List by `?hostname=`, with `result_info.total_pages` or `total_count` | A name not on the list is never read as gone: a lost create or its removal keeps its place. |
+| `DELETE`: `200` with the id | If Cloudflare says `200` and keeps the hostname, it is charged against the 100 and our rows do not count it (step 7). |
+| Create, get, `PATCH` (documented as `202`) | The request fails, or a domain stays "issuing" or fails. |
+| `quota.used` | No number, no create. |
+| Duplicate create (`409`, code `1406`) | The place is kept and the id is looked up by name. |
+| Status words | Unknown ones show as issuing; a live domain fails. |
+| The resolver's JSON (`Status`, `Answer`) | Nothing is verified. |
+
+Also seen only live: that the token's permission is enough, how long each state lasts, and that a deploy leaves the dashboard routes in place.
+
 **To turn it off:** delete the secret. Nothing new can be connected and nothing is checked or removed, but **domains already live stay served**; delete their hostnames under Custom Hostnames, or remove the `*/*` route.
 
 ### Rollback (from D4, not now)

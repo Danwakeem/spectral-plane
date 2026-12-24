@@ -5224,7 +5224,8 @@ export interface HostnameProvider {
 
 /** The public DNS records of one name. Throws when they could not be read, which says nothing about them. */
 export interface DnsReader {
-  read(hostname: string): Promise<{ cname: string | null; addresses: boolean }>;
+  /** `noName`: the resolver says there is no such name at all; without it, an empty answer only says no record was seen. */
+  read(hostname: string): Promise<{ cname: string | null; addresses: boolean; noName: boolean }>;
 }
 
 export interface DomainClients {
@@ -5308,11 +5309,16 @@ async function domainOwner(input: unknown, ctx: DomainContext, write: boolean): 
   return { ok: true, value: { owner, by, domains: ctx.domains } };
 }
 
-/** What the public DNS says is wrong with the claim's record, or null: its CNAME is exactly this claim's target. Throws if DNS could not be read. */
+/**
+ * What the public DNS says is wrong with the claim's record, or null. Null means its CNAME is exactly this claim's target, or, for a live
+ * domain only, that the answer says nothing definite (the name exists and no record came back): one such answer takes nothing down.
+ * Throws if DNS could not be read.
+ */
 async function recordProblem(row: StoredDomain, domains: DomainClients): Promise<string | null> {
   const found = await domains.dns.read(row.hostname);
   if (found.cname !== null) return found.cname.toLowerCase().replace(/\.$/, "") === targetOf(row) ? null : WHY.wrongTarget;
-  return found.addresses ? WHY.proxied : WHY.noRecord;
+  if (found.addresses) return WHY.proxied;
+  return row.state === "live" && !found.noName ? null : WHY.noRecord;
 }
 
 /** Where Cloudflare's two statuses leave a row whose record is right. A live row stays live through a certificate renewal. */
@@ -5356,8 +5362,8 @@ async function releaseRemoved(row: StoredDomain, ctx: Pick<DomainContext, "store
   if (id === null) {
     const found = await domains.hostnames.find(row.hostname);
     if (!found) {
-      // A create still on its way may yet arrive: "not there" is believed only after a while.
-      if (settled(row, ctx.now)) await ctx.store.deleteRemovedDomain(row.id);
+      // A create still on its way may yet arrive: "not there" is believed only after a while, judged on the row as it is when deleted.
+      await ctx.store.deleteRemovedDomain(row.id, settledBefore(ctx.now));
       return;
     }
     id = found.id;

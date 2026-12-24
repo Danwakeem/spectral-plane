@@ -123,7 +123,7 @@ describe("connect, check, live", () => {
     for (const [record, words] of [
       [undefined, /no DNS record/],
       [{ cname: "elsewhere.example.net" }, /points somewhere else/],
-      [{ cname: `x${claim.record.target}` }, /points somewhere else/],
+      [{ cname: `x${claim.record.target}` }, /points somewhere else/], [{ cname: `${claim.record.target}.example.net` }, /points somewhere else/],
       [{ proxied: true }, /DNS only/],
     ] as const) {
       if (record) cloud.dns.set(HOST, record);
@@ -354,6 +354,106 @@ describe("removal and the cron", () => {
     expect([await served(), (await rows())[0]]).toMatchObject([false, { state: "failed", held: 1, cfId: null, reason: expect.stringMatching(/dropped/) }]);
     await tend("frequent", 20 * MINUTE);
     expect(await held()).toBe(0);
+  });
+
+  /** The stand-in, except for the requests `say` answers itself. */
+  const otherwise = (say: (url: string, init: RequestInit) => Response | Promise<Response | undefined> | undefined) => {
+    const real = cloud.fetch;
+    return domainClients({ ...configured(), DOMAIN_FETCH: async (url: string, init: RequestInit) => (await say(url, init)) ?? real(url, init) });
+  };
+  // A 404 that says nothing of the hostname: the zone's route or id is wrong, or something else answered.
+  const otherNotFound = [
+    () => Response.json({ success: false, errors: [{ code: 7003, message: "No route for the URI" }], result: null }, { status: 404 }),
+    () => Response.json({ success: false, errors: [{ code: 1431 }], result: null }, { status: 404 }),
+    () => new Response("<html>not found</html>", { status: 404 }),
+    () => Response.json({ success: false }, { status: 404 }),
+  ];
+
+  it.each(otherNotFound)("keeps the place when a delete is answered with another 404 (%#)", async (answer) => {
+    const a = await person();
+    await live(a);
+    await removeDomain(input(a), ctx(0, otherwise((_url, init) => (init.method === "DELETE" ? answer() : undefined))));
+    expect([await served(), await held(), cloud.hostnames.size]).toEqual([false, 1, 1]);
+    await tend("frequent", MINUTE);
+    expect([await held(), cloud.hostnames.size]).toEqual([0, 0]);
+  });
+
+  it.each(otherNotFound)("leaves a live domain live when reading its hostname is answered with another 404 (%#)", async (answer) => {
+    const a = await person();
+    await live(a);
+    await tendDomains("nightly", ctx(MINUTE, otherwise((url) => (url.includes("/custom_hostnames/standin-") ? answer() : undefined))));
+    expect([await served(), (await rows())[0]]).toMatchObject([true, { state: "live", cfId: "standin-1" }]);
+  });
+
+  it.each([
+    { page: 1, per_page: 20, count: 20, total_count: 45, total_pages: 3 },
+    { total_pages: 2 },
+    { total_count: 21 },
+    undefined,
+  ])("keeps the place when the list that lacks the name may not be all of it (%j)", async (result_info) => {
+    const a = await person();
+    await domainOf(connect(a));
+    await pointAt(a);
+    cloud.failCreate = "after";
+    await check(a);
+    cloud.failCreate = null;
+    const others = Array.from({ length: 20 }, (_, i) => ({ id: `z${i}`, hostname: `z${i}.example.org`, status: "active", ssl: { status: "active" } }));
+    const partial = otherwise((url) => (url.includes("custom_hostnames?") ? Response.json({ success: true, errors: [], result: others, result_info }) : undefined));
+    await tendDomains("frequent", ctx(10 * MINUTE, partial));
+    await removeDomain(input(a), ctx(20 * MINUTE, partial));
+    expect([await held(), cloud.hostnames.size]).toEqual([1, 1]);
+    await tend("frequent", 30 * MINUTE);
+    expect([await held(), cloud.hostnames.size]).toEqual([0, 0]);
+  });
+
+  it("counts the hostname of a create that a check sends while the domain is being removed", async () => {
+    const a = await person();
+    await domainOf(connect(a));
+    await pointAt(a);
+    cloud.failCreate = "before";
+    await check(a);
+    cloud.failCreate = null;
+    // Forced order: the removal reads the row; a check retries the create, which is held on its way; the removal then writes and looks.
+    let arrive!: () => void;
+    const gate = new Promise<void>((resolve) => (arrive = resolve));
+    let sent!: () => void;
+    const posted = new Promise<void>((resolve) => (sent = resolve));
+    const slow = otherwise(async (_url, init) => {
+      if (init.method === "POST") {
+        sent();
+        await gate;
+      }
+      return undefined;
+    });
+    let checking!: ReturnType<typeof checkDomain>;
+    const base = ctx(10 * MINUTE);
+    const hooked = {
+      ...base.store,
+      removeDomain: async (id: string) => {
+        checking = checkDomain(input(a), ctx(10 * MINUTE, slow));
+        await posted;
+        await base.store.removeDomain(id);
+      },
+    };
+    await removeDomain(input(a), { ...base, store: hooked });
+    arrive();
+    await checking;
+    expect([await held(), cloud.hostnames.size]).toEqual([1, 1]);
+    await tend("frequent", 20 * MINUTE);
+    expect([await held(), cloud.hostnames.size]).toEqual([0, 0]);
+  });
+
+  it("keeps a live domain live on an answer with no record, until Cloudflare says it has moved", async () => {
+    const a = await person();
+    await live(a);
+    // The name exists and neither question returns a record.
+    cloud.dns.set(HOST, {});
+    await tend("nightly", MINUTE);
+    expect((await domainOf(check(a)))!.state).toBe("live");
+    expect(await served()).toBe(true);
+    cloud.activate("moved");
+    await tend("nightly", 2 * MINUTE);
+    expect([await served(), (await rows())[0]!.reason]).toEqual([false, expect.stringMatching(/no longer points here/)]);
   });
 
   it("looks at only so many rows in one run", async () => {

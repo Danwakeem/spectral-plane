@@ -16,13 +16,18 @@ const TIMEOUT_MS = 8_000;
 
 export type Send = (url: string, init: RequestInit) => Promise<Response>;
 
-/** The custom hostnames of one zone. Any answer that is not a plain success throws; only "not found" is an answer of its own. */
+/** Cloudflare's code for "The custom hostname was not found". No other 404 says a hostname is not there. */
+const HOSTNAME_NOT_FOUND = 1436;
+
+interface Answered { result: unknown; info?: { total_pages?: unknown; total_count?: unknown } }
+
+/** The custom hostnames of one zone. Any answer that is not a plain success throws; only "that hostname is not there" is an answer of its own. */
 export function cloudflareHostnames(token: string, zoneId: string, send: Send): HostnameProvider {
   const base = `${CLOUDFLARE_API}/zones/${zoneId}/custom_hostnames`;
   const ssl = { method: "http", type: "dv" };
 
-  /** The `result` of a successful answer, or null for a 404. */
-  async function ask(method: string, url: string, body?: unknown): Promise<unknown> {
+  /** A successful answer, or null for a 404 that names the hostname as not found. */
+  async function ask(method: string, url: string, body?: unknown): Promise<Answered | null> {
     const response = await send(url, {
       method,
       redirect: "manual",
@@ -30,14 +35,11 @@ export function cloudflareHostnames(token: string, zoneId: string, send: Send): 
       headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-    if (response.status === 404) {
-      await response.body?.cancel();
-      return null;
-    }
-    const said = (await response.json()) as { success?: unknown; result?: unknown } | null;
+    const said = (await response.json()) as { success?: unknown; result?: unknown; result_info?: Answered["info"]; errors?: unknown } | null;
+    if (response.status === 404 && Array.isArray(said?.errors) && said.errors.some((e) => (e as { code?: unknown } | null)?.code === HOSTNAME_NOT_FOUND)) return null;
     // A delete is documented as answering with the id alone, so only it may leave `success` out.
     if (!response.ok || said?.success === false || (method !== "DELETE" && said?.success !== true)) throw new Error("cloudflare");
-    return said?.result ?? {};
+    return { result: said?.result ?? {}, info: said?.result_info };
   }
 
   /** An id is used in a path, so it must have the shape of one. */
@@ -54,28 +56,34 @@ export function cloudflareHostnames(token: string, zoneId: string, send: Send): 
 
   return {
     async create(hostname) {
-      return record(await ask("POST", base, { hostname, ssl }));
+      return record((await ask("POST", base, { hostname, ssl }))?.result);
     },
     async get(id) {
-      const result = await ask("GET", idPath(id));
-      return result === null ? null : record(result);
+      const said = await ask("GET", idPath(id));
+      return said === null ? null : record(said.result);
     },
     async find(hostname) {
-      const result = await ask("GET", `${base}?${new URLSearchParams({ hostname })}`);
+      const said = await ask("GET", `${base}?${new URLSearchParams({ hostname })}`);
+      const result = said?.result;
       if (!Array.isArray(result)) throw new Error("cloudflare answer");
       // The filter's exactness is not relied on.
       const found = result.find((r) => (r as { hostname?: unknown }).hostname === hostname);
-      return found === undefined ? null : record(found);
+      if (found !== undefined) return record(found);
+      // "Not there" only from the whole list: its paging must say this is all of it, so an ignored filter cannot hide the name on a later page.
+      const { total_pages: pages, total_count: count } = said?.info ?? {};
+      const known = typeof pages === "number" || typeof count === "number";
+      if (!known || (typeof pages === "number" && pages > 1) || (typeof count === "number" && count !== result.length)) throw new Error("cloudflare list");
+      return null;
     },
     async recheck(id) {
       if ((await ask("PATCH", idPath(id), { ssl })) === null) throw new Error("cloudflare");
     },
     async remove(id) {
-      // Null (404) and success both mean it is not there.
+      // Null (not found) and success both mean it is not there.
       await ask("DELETE", idPath(id));
     },
     async quotaUsed() {
-      const used = ((await ask("GET", `${base}/quota`)) as { used?: unknown } | null)?.used;
+      const used = ((await ask("GET", `${base}/quota`))?.result as { used?: unknown } | undefined)?.used;
       if (typeof used !== "number" || !Number.isInteger(used) || used < 0) throw new Error("cloudflare quota");
       return used;
     },
@@ -84,7 +92,7 @@ export function cloudflareHostnames(token: string, zoneId: string, send: Send): 
 
 /** DNS over HTTPS in its JSON form. Only "these are the records" and "there are none" are answers; anything else throws. */
 export function dnsOverHttps(send: Send): DnsReader {
-  async function query(name: string, type: "CNAME" | "A"): Promise<Array<{ name?: unknown; type?: unknown; data?: unknown }>> {
+  async function query(name: string, type: "CNAME" | "A"): Promise<{ noName: boolean; answer: Array<{ name?: unknown; type?: unknown; data?: unknown }> }> {
     const response = await send(`${RESOLVER}?${new URLSearchParams({ name, type })}`, {
       method: "GET",
       redirect: "manual",
@@ -95,16 +103,18 @@ export function dnsOverHttps(send: Send): DnsReader {
     const said = (await response.json()) as { Status?: unknown; Answer?: unknown } | null;
     // 0: answered. 3: no such name. A server failure says nothing about the record.
     if (said?.Status !== 0 && said?.Status !== 3) throw new Error("dns");
-    return Array.isArray(said.Answer) ? said.Answer : [];
+    return { noName: said.Status === 3, answer: Array.isArray(said.Answer) ? said.Answer : [] };
   }
   const sameName = (a: unknown, b: string) => typeof a === "string" && a.toLowerCase().replace(/\.$/, "") === b;
 
   return {
     async read(hostname) {
-      const cname = (await query(hostname, "CNAME")).find((r) => r.type === 5 && sameName(r.name, hostname))?.data;
-      if (typeof cname === "string") return { cname, addresses: false };
+      const first = await query(hostname, "CNAME");
+      const cname = first.answer.find((r) => r.type === 5 && sameName(r.name, hostname))?.data;
+      if (typeof cname === "string") return { cname, addresses: false, noName: false };
       // No CNAME: whether it has an address at all tells a proxied record from a missing one.
-      return { cname: null, addresses: (await query(hostname, "A")).some((r) => r.type === 1) };
+      const second = await query(hostname, "A");
+      return { cname: null, addresses: second.answer.some((r) => r.type === 1), noName: first.noName && second.noName };
     },
   };
 }

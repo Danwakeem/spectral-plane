@@ -21,7 +21,7 @@ export function domainStandIn() {
     /** Every request, as `METHOD address`. */
     calls: [] as string[],
     hostnames: new Map<string, StandInHostname>(),
-    /** What the public DNS says for a name: a CNAME, or addresses only (a proxied record), or nothing. */
+    /** What the public DNS says for a name: a CNAME, or addresses only (a proxied record), or the name with neither (`{}`); no entry: no such name. */
     dns: new Map<string, { cname?: string; proxied?: boolean }>(),
     /** What the quota says is used; null: however many hostnames there are. */
     used: null as number | null,
@@ -53,7 +53,7 @@ export function domainStandIn() {
       if (url !== API && !url.startsWith(`${API}/`) && !url.startsWith(`${API}?`)) throw new Error(`an address outside the stand-in: ${url}`);
       if (new Headers(init.headers).get("authorization") !== `Bearer ${STANDIN_TOKEN}`) throw new Error("no token");
       const ok = (result: unknown) => Response.json({ success: true, errors: [], result });
-      const refused = (status: number) => Response.json({ success: false, errors: [{ code: status }], result: null }, { status });
+      const refused = (status: number, code = status) => Response.json({ success: false, errors: [{ code }], result: null }, { status });
       const answer = (h: StandInHostname) => ({ id: h.id, hostname: h.hostname, status: h.status, ssl: { status: h.sslStatus, method: "http", type: "dv" } });
       const rest = url.slice(API.length);
       if (rest === "/quota") {
@@ -72,10 +72,12 @@ export function domainStandIn() {
       }
       if (method === "GET" && rest.startsWith("?")) {
         const wanted = new URLSearchParams(rest.slice(1)).get("hostname")!;
-        return ok([...state.hostnames.values()].filter((h) => h.hostname.includes(wanted)).map(answer));
+        const found = [...state.hostnames.values()].filter((h) => h.hostname.includes(wanted)).map(answer);
+        const paging = { page: 1, per_page: 20, count: found.length, total_count: found.length, total_pages: 1 };
+        return Response.json({ success: true, errors: [], result: found, result_info: paging });
       }
       const h = state.hostnames.get(rest.slice(1));
-      if (!h) return refused(404);
+      if (!h) return refused(404, 1436);
       if (method === "DELETE") {
         if (state.failDelete) return refused(500);
         state.hostnames.delete(h.id);

@@ -482,7 +482,7 @@ export function artifactStore(env: Env): ArtifactStore {
                 a.visibility AS visibility,
                 a.visitor_edits AS visitorEdits,
                 (SELECT pn.name FROM page_names pn WHERE pn.artifact_id = a.id AND pn.owner = a.owner) AS shortName,
-                (SELECT dm.hostname FROM domains dm WHERE dm.owner = a.owner AND dm.state <> 'removing') AS domain
+                (SELECT dm.hostname FROM domains dm WHERE dm.owner = a.owner AND dm.state = 'live') AS domain
            FROM artifacts a JOIN versions v ON v.artifact_id = a.id AND v.version = a.current_version
            LEFT JOIN page_folders pf ON pf.artifact_id = a.id AND pf.owner = ?1
            LEFT JOIN folders pff ON pff.id = pf.folder_id AND pff.owner = ?1
@@ -2151,8 +2151,12 @@ export function artifactStore(env: Env): ArtifactStore {
       ]);
     },
 
-    async deleteRemovedDomain(id) {
-      await env.DB.prepare("DELETE FROM domains WHERE id = ? AND state = 'removing'").bind(id).run();
+    async deleteRemovedDomain(id, unsentSince) {
+      await env.DB.prepare(
+        "DELETE FROM domains WHERE id = ?1 AND state = 'removing' AND (?2 IS NULL OR (cf_id IS NULL AND (held_at IS NULL OR held_at < ?2)))",
+      )
+        .bind(id, unsentSince ?? null)
+        .run();
     },
 
     async domainsDue({ kind, before, limit }) {

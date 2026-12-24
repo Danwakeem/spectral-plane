@@ -57,6 +57,20 @@ Checks, on the final code:
 - That `wrangler deploy` leaves the dashboard routes in place.
 - That a live domain serves through the `*/*` route, and that the delete stops Cloudflare routing it.
 
-## Seen, not changed
+## Fix round 1
 
-The short-name control (T-0246) appears for any domain that is not `removing`, so since this build it also shows for a claim that is not verified, with an address that is not served yet (or, after a takeover, serves the other claim's pages). Only the owner of the claim sees it, and agents resolve short addresses only for live domains. Showing the address only when live would be a small follow-up.
+The independent review found two answers that freed a place without a definite "gone". Both were mistakes of this build.
+
+- **B1.** "Not there" is now only a `404` whose `errors` hold code `1436`. Every other `404` (another code, `7003`, an HTML body, no `errors`) is a failure: the place is kept and a live domain stays live.
+- **B2.** A name missing from the list by hostname is believed only when `result_info` shows the whole list (`total_pages` at most 1 and, if given, `total_count` equal to the number returned). No paging at all is not believed.
+- **Remove racing a retried create.** For a row not found by name, `deleteRemovedDomain` now deletes only while the row has no id and no create has been sent in the last 5 minutes, in the statement itself.
+- **Wrong target.** `<target>.example.net` is among the refused records.
+- **A live domain and one empty answer.** A live domain is failed by DNS only on another CNAME, an address with no CNAME, or `NXDOMAIN` from both questions. An answer that has the name and no record leaves it live. So for a record that was simply deleted: if nothing else is at that name, DNS answers `NXDOMAIN` and it is failed at the next run; if other records remain there, DNS says nothing definite and it is Cloudflare's status (`moved`) that takes it down. Claims that are not live are unchanged.
+- **Short names.** Reads carry `domain` and `shortName` only when the owner's domain is `live`, so no card shows an address for an unverified claim. Setting a name by the route before that is still allowed. While a domain is not live the app shows no **Short name…**.
+- **`infra/MANUAL.md`.** Go-live step 7 (the hostname is gone and `used` dropped) and the shapes D4 must check.
+
+Checks after this round: `vitest` workers 78 files, 1955 passed; view 517 passed; smoke 55 passed; the domain and short-name browser tests 3 passed; `npm run check` and `npm run lint:react` pass; `scripts/deploy-guard` ok, its test 680 passed; `scripts/work-check lint` ok. The whole browser suite was not run again. The reviewer's 30 reproductions, run once against this code: 28 pass; the 2 that fail expect `domainName` to refuse two names it takes (`xn--a.example.com`, a trailing NUL), which the review counted as harmless. No existing assertion changed.
+
+## Known limits
+
+- A few accounts can fill the 50 places for free: a free account can hold 4 domains itself, and up to 10 as an Admin of other spaces. Nothing is charged (the cap holds); others then cannot connect.

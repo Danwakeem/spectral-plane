@@ -252,7 +252,7 @@ export interface MyListedPage {
   visitorsCanChange: boolean;
   /** The page's short name, if it was named under the owner it still has (T-0246). */
   shortName: string | null;
-  /** The host name of the owner's domain that is not being removed, or null (no domain, or no owner). */
+  /** The host name of the owner's live domain, or null (no live domain, or no owner). */
   domain: string | null;
 }
 
@@ -605,8 +605,11 @@ export interface ArtifactStore extends AbuseStore {
   freeDomainPlace(input: { id: string; before: string; reason: string; at: string }): Promise<void>;
   /** Removes: a row with no place is deleted; a row with one is marked 'removing', which in the same statement stops it being served. */
   removeDomain(id: string): Promise<void>;
-  /** Deletes a 'removing' row once Cloudflare no longer has its hostname: this frees the place. */
-  deleteRemovedDomain(id: string): Promise<void>;
+  /**
+   * Deletes a 'removing' row once Cloudflare no longer has its hostname: this frees the place. With `unsentSince`, for a row that was not
+   * found by name: only while it has no id and no create has been sent for it since then, in the statement that deletes.
+   */
+  deleteRemovedDomain(id: string, unsentSince?: string): Promise<void>;
   /**
    * Held rows for the cron, least lately looked at first: 'pending' (being removed, being issued, or with no id) or 'settled' (live or failed,
    * with an id, last looked at before `before`).
