@@ -96,6 +96,20 @@ Added to `spectral-api` as the Worker binding `BROWSER` (`"browser": {"binding":
 
 **If the smoke of the deploy that adds the class fails.** The founder sees a red `deploy` run whose `rollback` step says `FAIL: api: wrangler rollback failed` (Cloudflare refuses), while the viewer is rolled back to its previous version. Production is then the new API (the old behaviour plus an empty class) with the previous viewer. Nobody rolls back by hand: the executive is told, reads the `smoke` step for what failed, and fixes forward (a flaky failure: re-run the workflow while the commit is still the head of `main`; the applied migration is not applied again). If a future deploy that adds or changes a class is refused at the `deploy` step on the API (for example the token may not create a namespace), nothing changed and both Workers stay as they were; record the permission the error names under "Deploy token" below.
 
+### Workers AI (the assistant's model; T-0257, FDN-109, FDN-119)
+
+`spectral-api` has the Worker binding `AI` (`"ai": {"binding": "AI"}` in `workers/api/wrangler.jsonc`). One function calls it (`workers/api/src/model.ts`), and **nothing calls that function yet**. No resource is created by hand or by OpenTofu, and no API token is used. `scripts/deploy-guard` allows exactly this binding, on this Worker only, and refuses any config that names a gateway.
+
+- **Cost: $0 on Workers Free** (the founder's plan check of 2026-12-15, "Browser Run" above). Read on 2026-12-23 [developers.cloudflare.com/workers-ai/platform/pricing/]: 10,000 neurons a day free for the whole account, reset at 00:00 UTC; on Workers Free a call past it **fails** (error 3036, HTTP 429) and is not billed.
+- **What would charge:** (1) a move to **Workers Paid**: use past 10,000 neurons a day is then billed at $0.011 per 1,000; (2) an **AI Gateway with unified billing named in a call**: it spends prepaid credits. No gateway is named in the call or in any config.
+- **On any plan change (to Workers Paid, or any paid Workers AI use), judge the caps again before the change.** A new charge needs the founder's confirmation (FDN-006, AP-025).
+- **The caps** are our own stop: `MODEL_CAP` in `packages/core/src/capabilities.ts`, per UTC day 10 pages and 400 neurons an account, 8,000 neurons overall. Each call is counted in D1 (`model_calls`) at its worst case before it is made. They count only our calls: anything else on the account that uses Workers AI shares the 10,000.
+- **Local runs never reach it:** Workers AI has no local simulation, so `npm run dev` is `wrangler dev --local` and the tests' copy of the config has no `ai` binding. **Running `wrangler dev` without `--local` on the real config would call the real account.**
+- **Turn it off:** remove the `ai` block from `workers/api/wrangler.jsonc` in a PR (without the binding the code makes no call).
+- **The deploy token** `spectral-prod-deploy`: whether it may add this binding is not tried. If the first deploy fails on a permission, the smoke's rollback restores the previous version; record the permission the error names under "Deploy token" below.
+- **Before anyone else's words are sent:** answers for the chosen model named it with a `-external` suffix (R-0029 §6, R-0030). The executive holds the line until Cloudflare has answered.
+- **Watch:** `model_calls` holds one row per call: day, account, whether it began a page, neurons and how it ended (`settled`, `unreported`, `failed`, or `started` if it never came back). No words are kept. After the first real call, check that it says `settled`: `unreported` means the binding gave no neuron figure and every call is counted at its worst case.
+
 ### Pictures by address (T-0088, R-0014 §5)
 
 The API Worker fetches a picture from an address an agent gives (`add_image` with `imageUrl`). It creates no resource and needs no new binding or permission; the Worker already runs with `global_fetch_strictly_public` (kept by `scripts/deploy-guard`), and the one new table, `image_fetches`, comes with migration `0011` applied by `deploy.yml`.

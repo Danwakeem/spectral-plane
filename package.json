@@ -18,7 +18,7 @@
     "lint:react": "eslint --config workers/api/app/eslint.config.js --no-inline-config --max-warnings 0 workers/api/app/src workers/api/src/page-comments-lib.js",
     "test": "vitest run",
     "test:browser": "playwright install chromium --only-shell && vitest run --config vitest.browser.config.ts",
-    "dev": "wrangler dev --config workers/api/wrangler.jsonc",
+    "dev": "wrangler dev --local --config workers/api/wrangler.jsonc",
     "dev:view": "wrangler dev --config workers/view/wrangler.jsonc"
   },
   "devDependencies": {

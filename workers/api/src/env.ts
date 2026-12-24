@@ -46,6 +46,8 @@ export interface Env {
   IMAGES?: ImagesBinding;
   /** Browser Run (T-0110): takes the screenshot of a published page, after the answer. Absent in a test or local run without a stand-in: no screenshot is taken. */
   BROWSER?: BrowserRun;
+  /** Workers AI (T-0257): called only by src/model.ts, under MODEL_CAP. Tests set the stand-in; absent, no call is made. */
+  AI?: Ai;
   /** The in-app agent's chats (T-0251): the class is empty and nothing calls it. */
   AGENT_CHAT?: DurableObjectNamespace<import("./agent-chat").AgentChat>;
   /** The built React app (Static Assets, workers/api/app-dist). Reached only through app-react.ts; absent in a test that builds none. */

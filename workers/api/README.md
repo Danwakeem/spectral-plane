@@ -26,6 +26,17 @@ The Worker answers only on its own hosts: the app's (`APP_ORIGIN`) and its `work
 
 The Worker declares one SQLite-backed Durable Object class, `AgentChat` (binding `AGENT_CHAT`), where the in-app agent's chats will live (FDN-111, R-0028). It is empty: no route, tool or RPC names it, and `test/agent-chat.test.ts` reads the sources to hold that. It shipped alone (T-0251) because a deploy that adds a class cannot be rolled back across: see `infra/MANUAL.md`, "Durable Objects".
 
+## The assistant's model call (T-0257)
+
+`src/model.ts`, `makeTemplateData(env, {accountId, templateId, words})`: "make this [page template](#page-templates-for-the-in-app-agent-t-0240-r-0028-5)'s data from these words", answered with checked data or a refusal to show the person. No route, tool or screen calls it yet (`test/model.test.ts` reads the sources to hold that).
+
+- **Model and cost:** `@cf/google/gemma-4-26b-a4b-it` on Workers AI's free allowance, through the `AI` binding, with no AI Gateway (`infra/MANUAL.md`, "Workers AI").
+- **Caps per UTC day** (`MODEL_CAP`, FDN-119): 10 pages and 400 neurons an account, 8,000 neurons overall. Each call is reserved in D1 at its worst case before it is made, in one statement, then settled with the figure the answer reports; with no figure, or after a failure, the worst case stays. A page is counted when its first call is, whatever comes of it. A suspended or unknown account is refused.
+- **The words:** at most 2,000 characters. Nothing of the request, the answer or the words is logged or stored.
+- **The answer:** a code fence is taken off; if it is not the template's data, the errors are sent back once (a second counted call).
+- **Links** (`guardTemplateData`): a link field, or an address inside a text, stays only if the person wrote it. "Wrote it" means the same address after trimming, with the scheme and host in lower case, a missing scheme read as `https:` (a bare e-mail address as `mailto:`), and the path, query and fragment exactly the same. Read as an address in a text: `http:`, `https:`, `mailto:`, `www.`, an e-mail address, and a name with a common ending followed by a path (`example.com/x`; not `example.com` alone, which is no link on the page). A dropped link's text stays (a text that was only an address becomes `(link removed)`, or is left out if optional); a list entry that is only a link (the `links` of `summary` and `explainer`) goes with it.
+- **Dates:** `rsvp` `date` and `replyBy`, `trip` `days[].date` and `calendar` `events[].date` before today (UTC) fail the request with a message naming them. A `summary`'s date may be past.
+
 ## Publish API
 
 The `/v1` routes need `Authorization: Bearer <publish key>`. So do the MCP tools; MCP `initialize` and `tools/list` do not. A request that carries an `Origin` or a `Sec-Fetch-Site` header is answered as if it had no key (`401 unauthorized`, or the same `isError` result over MCP), whatever key it holds: browsers add those headers themselves and a page cannot remove them, and the network may add a key to a page's requests. `curl`, Node and MCP clients send neither. One check in `src/context.ts` covers both adapters. `/healthz` needs no key. Send a descriptive `User-Agent`: Cloudflare's Browser Integrity Check rejects some library defaults with error 1010 before the Worker runs.

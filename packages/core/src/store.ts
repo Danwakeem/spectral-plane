@@ -422,6 +422,23 @@ export interface ScreenshotTarget {
   ownImage: string | null;
 }
 
+/** One call to a model we ask to make (T-0257), checked against the day's caps in the statement that writes it. */
+export interface ModelReservation {
+  /** The UTC date, `YYYY-MM-DD`. */
+  day: string;
+  account: string;
+  /** The first call of one request for a page's data: it counts as one of the account's pages, and the page cap applies to it. */
+  newPage: boolean;
+  at: string;
+  /** The call's worst case, counted until the answer reports a figure. */
+  neurons: number;
+  maxPages: number;
+  maxAccountNeurons: number;
+  maxDayNeurons: number;
+}
+/** Why no row was written: the account is not one that may call, or the cap that would be passed, the account's own first. */
+export type ModelRefusal = "no_account" | "pages" | "account_neurons" | "day_neurons";
+
 /** One call to Browser Run we ask to make, checked against the day's cap in the statement that writes it. */
 export interface ScreenshotReservation {
   /** The UTC date, `YYYY-MM-DD`. */
@@ -758,6 +775,13 @@ export interface ArtifactStore extends AbuseStore {
    * last call was made at or after `notAfter`, whoever it was for. Never given back.
    */
   reserveScreenshot(reservation: ScreenshotReservation): Promise<number | "too_soon" | "page_recent" | null>;
+  /**
+   * Writes one model call's row and returns its id, only if in that one statement the account exists, is not suspended and was not
+   * absorbed, and no cap would be passed; otherwise nothing is written and the reason is returned. Never given back.
+   */
+  reserveModelCall(reservation: ModelReservation): Promise<number | ModelRefusal>;
+  /** How a reserved call ended. `neurons` replaces the worst case; null keeps it. Only a call still 'started' changes. */
+  settleModelCall(settlement: { id: number; neurons: number | null; outcome: "settled" | "unreported" | "failed" }): Promise<void>;
   /**
    * The current versions of live, public pages whose `preview_slot` was never decided (NULL), newest first, at most `limit`,
    * with where their bytes are (T-0126). No call to Browser Run is involved.
