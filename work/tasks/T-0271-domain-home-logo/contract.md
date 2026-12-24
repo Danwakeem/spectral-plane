@@ -1,7 +1,7 @@
 ---
 id: T-0271
 title: "Custom domains: the logo beside the home page's title"
-status: in-review
+status: done
 objective: INIT-003
 assignee: executive
 reviewer: reviewer
