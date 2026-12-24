@@ -20,6 +20,7 @@ import {
   PROVIDER_LABELS,
   JOIN_QUESTION_SECONDS,
   answerJoin,
+  normalHost,
   readSession,
   renewSession,
   same,
@@ -531,6 +532,9 @@ const resumeTarget = (request: Request): string | null => {
   // T-0221: a space's own screen, exactly `space=<uuid>`, to exactly `/spaces/<uuid>`.
   const space = /^space=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(query)?.[1];
   if (space !== undefined) return `/spaces/${space}`;
+  // T-0273: a connected domain's "Sign in", exactly `domain=<host name as it is stored>`, to exactly `/pages?domain=<it>`. The app asks which space that is.
+  const domain = /^domain=([a-z0-9.-]{1,253})$/.exec(query)?.[1];
+  if (domain !== undefined && normalHost(domain) === domain) return `/pages?domain=${domain}`;
   // T-0250: a link's way into the app, exactly `open=<linkId>`, to exactly `/open/<linkId>`, which judges the right to the page itself.
   const open = /^open=([0-9a-hjkmnp-tv-z]{26})$/.exec(query)?.[1];
   if (open !== undefined) return `/open/${open}`;

@@ -875,6 +875,14 @@ describe("signing in with the query kept hands back to /authorize, and only ther
     }
   });
 
+  it("brings the person back to a domain home's Sign in after sign-in (T-0273): exactly domain=<stored host name>, to exactly /pages?domain=<it>, and nothing else", async () => {
+    expect(refreshTarget(await (await callback([authorizeCookie(encode("domain=pages.example.com"))])).text())).toBe("/pages?domain=pages.example.com");
+    for (const value of ["domain=pages.example.com&x=1", "domain=Pages.Example.com", "domain=pages.example.com.", "domain=pages.example.com/x", "domain=//evil.example", "domain=https://evil.example", "domain=localhost", "domain=192.0.2.1", "xdomain=pages.example.com"]) {
+      const target = refreshTarget(await (await callback([authorizeCookie(encode(value))])).text())!;
+      expect(target.startsWith("/authorize?"), value).toBe(true);
+    }
+  });
+
   it("brings the person back to an invite after sign-in (T-0168, R-0020 S12): exactly invite=<64 hex>, to exactly /invite/<64 hex>, and nothing else", async () => {
     const secret = "ab".repeat(32);
     const done = await callback([authorizeCookie(encode(`invite=${secret}`))]);

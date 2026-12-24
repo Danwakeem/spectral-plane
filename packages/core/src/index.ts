@@ -173,6 +173,7 @@ export {
   viewPage,
   viewSite,
   viewSiteHost,
+  findMyDomainSpace,
   viewSiteImage,
   viewSitePage,
   viewSitePreview,

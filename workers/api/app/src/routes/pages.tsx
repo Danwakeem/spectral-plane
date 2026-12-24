@@ -16,7 +16,7 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core";
 import { ArchiveIcon, BotIcon, ChevronRightIcon, FolderPlusIcon, KeyRoundIcon, LayoutTemplateIcon, SearchIcon, SearchXIcon, XIcon } from "lucide-react";
-import { Form, Link, useFetcher, useLoaderData, useNavigate, useRevalidator, useRouteLoaderData, useSearchParams, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
+import { Form, Link, replace, useFetcher, useLoaderData, useNavigate, useRevalidator, useRouteLoaderData, useSearchParams, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { keepInWindow } from "@/lib/drag";
 import { DeleteFolderDialog, MoveDialog, NameDialog, refusedWords } from "@/components/folder-dialogs";
 import { BulkBar } from "@/components/bulk-bar";
@@ -59,6 +59,7 @@ import {
   getPages,
   getSharedPages,
   getSpaces,
+  getDomainSpace,
   makeFolder,
   moveItems,
   movePagesToSpace,
@@ -111,6 +112,9 @@ interface Listed {
 /** The search lives in the address (`?q=`), so it survives a reload and Back; the server filters by title. */
 export async function loader({ request }: LoaderFunctionArgs): Promise<Listed> {
   const search = new URL(request.url).searchParams;
+  // A connected domain's "Sign in" (T-0273): the name becomes the person's space, or their usual screen, and leaves the address. The history entry is replaced.
+  const domain = search.get("domain");
+  if (domain !== null) throw replace(pagesAddress(await getDomainSpace(domain).catch(() => null)));
   const q = search.get("q");
   // Shared with me belongs to the person, not to a space: it is read only for the personal space.
   const ask = (id: string | null) => Promise.all([getPages(q, id), getFolders(id), id === null ? getLanding(search) : null, id === null ? getSharedPages(q) : []]);

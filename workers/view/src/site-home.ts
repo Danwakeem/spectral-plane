@@ -1,6 +1,7 @@
 // The home page of a connected domain (R-0027 §8, "The home list"): a card for each listed page, drawn as the app draws
 // its Pages screen (T-0269): the values are those of workers/api/app (app.css, routes/layout.tsx, routes/pages.tsx,
 // components/page-card.tsx) in the default theme, written as plain CSS. What a visitor cannot use is left out.
+// One link leads to the app, to sign in there (T-0273, FDN-122): it names the domain and nothing else.
 // HTML built here, with no script, served under the same headers as every other answer. Titles and names are what the
 // owner or an agent wrote: always text, never markup.
 import { GEIST, OPEN_MONO, PIXELIFY } from "./site-fonts";
@@ -64,8 +65,8 @@ const PLANET =
 const STYLE = `@font-face{font-family:"Geist Variable";font-weight:100 900;font-display:swap;src:url(data:font/woff2;base64,${GEIST}) format("woff2")}
 @font-face{font-family:OpenMono;font-weight:400;font-display:swap;src:url(data:font/woff2;base64,${OPEN_MONO}) format("woff2")}
 @font-face{font-family:"Pixelify Sans";font-weight:600;font-display:swap;src:url(data:font/woff2;base64,${PIXELIFY}) format("woff2")}
-:root{color-scheme:light dark;--background:#faf7ff;--foreground:#1b1736;--card:#fff;--muted:#efe8fb;--muted-foreground:#5f4f8a;--border:#ddd0f5;--ring:#7854ae}
-@media (prefers-color-scheme:dark){:root{--background:#100f25;--foreground:#f4eefc;--card:#1b1736;--muted:#291d45;--muted-foreground:#b4a3d9;--border:#3a3160;--ring:#bd80ee}}
+:root{color-scheme:light dark;--background:#faf7ff;--foreground:#1b1736;--card:#fff;--muted:#efe8fb;--muted-foreground:#5f4f8a;--border:#ddd0f5;--ring:#7854ae;--button:#faf7ff;--button-border:#ddd0f5;--button-hover:#cdf6f4}
+@media (prefers-color-scheme:dark){:root{--background:#100f25;--foreground:#f4eefc;--card:#1b1736;--muted:#291d45;--muted-foreground:#b4a3d9;--border:#3a3160;--ring:#bd80ee;--button:rgb(122 106 168/.3);--button-border:#7a6aa8;--button-hover:rgb(122 106 168/.5)}}
 *{box-sizing:border-box}
 html{background:var(--background)}
 body{margin:0;background:var(--background);color:var(--foreground);font:1rem/1.5 "Geist Variable",ui-sans-serif,system-ui,sans-serif}
@@ -73,15 +74,20 @@ main{max-width:72rem;margin:0 auto;padding:2rem 1rem}
 h1,h2{font-family:OpenMono,ui-monospace,SFMono-Regular,Menlo,monospace}
 h1{display:flex;align-items:center;gap:.625rem;margin:0;font:600 1.875rem/2.25rem "Pixelify Sans","Geist Variable",sans-serif;letter-spacing:-.025em}
 h1 svg{height:2rem;width:auto;flex:none;image-rendering:pixelated}
-.host{margin:.25rem 0 1.5rem;font-size:.875rem;line-height:1.25rem;color:var(--muted-foreground);overflow-wrap:anywhere}
+header{margin-bottom:1.5rem}
+.host{margin:.25rem 0 0;font-size:.875rem;line-height:1.25rem;color:var(--muted-foreground);overflow-wrap:anywhere}
 ul{display:grid;grid-template-columns:minmax(0,1fr);gap:1.25rem;list-style:none;margin:0;padding:0}
 @media (min-width:40rem){main{padding-inline:1.5rem}ul{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (min-width:64rem){ul{grid-template-columns:repeat(3,minmax(0,1fr))}}
 li{display:flex;min-width:0}
-a,.empty{border:1px solid var(--border);border-radius:calc(.625rem + 4px);background:var(--card);box-shadow:0 1px 3px 0 rgb(0 0 0/.1),0 1px 2px -1px rgb(0 0 0/.1)}
-a{display:flex;flex-direction:column;flex:1;min-width:0;overflow:hidden;color:inherit;text-decoration:none}
-a:hover{box-shadow:0 4px 6px -1px rgb(0 0 0/.1),0 2px 4px -2px rgb(0 0 0/.1)}
-a:focus-visible{outline:none;box-shadow:0 0 0 2px var(--ring)}
+li a,.empty{border:1px solid var(--border);border-radius:calc(.625rem + 4px);background:var(--card);box-shadow:0 1px 3px 0 rgb(0 0 0/.1),0 1px 2px -1px rgb(0 0 0/.1)}
+li a{display:flex;flex-direction:column;flex:1;min-width:0;overflow:hidden;color:inherit;text-decoration:none}
+li a:hover{box-shadow:0 4px 6px -1px rgb(0 0 0/.1),0 2px 4px -2px rgb(0 0 0/.1)}
+li a:focus-visible{outline:none;box-shadow:0 0 0 2px var(--ring)}
+.signin{display:inline-flex;align-items:center;justify-content:center;height:2.5rem;margin-top:.75rem;padding:0 1rem;border:1px solid var(--button-border);border-radius:calc(.625rem - 2px);background:var(--button);box-shadow:0 1px 2px 0 rgb(0 0 0/.05);color:inherit;font-size:.875rem;line-height:1.25rem;font-weight:500;white-space:nowrap;text-decoration:none}
+.signin:hover{background:var(--button-hover)}
+.signin:focus-visible{outline:none;border-color:var(--ring);box-shadow:0 0 0 3px color-mix(in oklab,var(--ring) 50%,transparent)}
+@media (min-width:40rem){header{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:1rem}.signin{grid-column:2;grid-row:1;align-self:center;height:2.25rem;margin:0}}
 .shot{display:block;position:relative;width:100%;aspect-ratio:1200/630;overflow:hidden;border-bottom:1px solid var(--border);background:var(--muted)}
 .none{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.5rem;height:100%;font-size:.75rem;line-height:1rem;color:var(--muted-foreground)}
 .none svg{width:1.5rem;height:1.5rem;opacity:.6}
@@ -91,7 +97,10 @@ h2{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-cla
 time{display:block;margin-top:.375rem;font-size:.75rem;line-height:1rem;color:var(--muted-foreground)}
 .empty{margin:0;padding:5.5rem 1.5rem;text-align:center;font-size:.875rem;color:var(--muted-foreground)}`;
 
-export function siteHomePage(hostname: string, pages: SitePage[], now = Date.now()): string {
+/** `appOrigin` is the app's address as the viewer is configured with it; `hostname` is the stored name of the live domain. */
+export function siteHomePage(hostname: string, pages: SitePage[], appOrigin: string, now = Date.now()): string {
+  const signIn = new URL("/pages", appOrigin);
+  signIn.searchParams.set("domain", hostname);
   const cards = pages.map((page) => card(page, now)).join("");
   const list = cards ? `<ul>\n${cards}</ul>` : '<p class="empty">No pages here yet.</p>';
   return `<!doctype html>
@@ -107,8 +116,11 @@ ${STYLE}
 </head>
 <body>
 <main>
+<header>
 <h1>${PLANET}Spectral Plane</h1>
 <p class="host">${escaped(hostname)}</p>
+<a class="signin" href="${escaped(signIn.href)}" rel="noopener">Sign in</a>
+</header>
 ${list}
 </main>
 </body>

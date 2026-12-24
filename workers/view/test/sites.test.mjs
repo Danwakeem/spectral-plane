@@ -155,6 +155,12 @@ describe("a live domain", () => {
     ]);
     // The stylesheet and `aria-hidden` are fixed text of the viewer's own, which say "hidden".
     expect(home.text.replace(/<style>[\s\S]*<\/style>| aria-hidden="true"/g, "")).not.toMatch(/<script|<b>|Hidden|Shared by hand|Roadmap B/i);
+    // "Sign in" (T-0273) leads to the configured app and names the domain alone, as stored: the page holds the one card's link and this one, and no id.
+    expect([...home.text.matchAll(/<a\s[^>]*>/g)].map(([tag]) => tag)).toEqual([
+      `<a class="signin" href="https://app.speck.page/pages?domain=${HOST}" rel="noopener">`,
+      '<a href="/roadmap">',
+    ]);
+    for (const secret of ["owner-a", pages.a.id, pages.a.linkId]) expect(home.text).not.toContain(secret);
   });
 
   it.each(["/roadmap", "/a/{link}"])("serves the page at %s as stored, with no preview tags, under both origins", async (path) => {

@@ -64,6 +64,8 @@ A space's own domain shows **public pages of its owner only** (the account or sp
 
 A card for each listed page, drawn as the app draws its Pages screen (T-0269): the same grid (one column, two from 40rem, three from 64rem), card, picture area, colours (light and dark by `prefers-color-scheme`) and date words. A card is one link to `/<name>`: the screenshot (or a placeholder), the title (escaped, at most two lines) and the date of the version shown (in UTC). With nothing listed: "No pages here yet."
 
+At the right of the heading (under it on a narrow screen) is one plain link, **Sign in** (T-0273, FDN-122), styled as the app's outline button: `<APP_ORIGIN>/pages?domain=<hostname>`, `rel="noopener"`, same tab. `APP_ORIGIN` is the viewer's configured address of the app and `hostname` the stored name of the live domain, which the visitor typed anyway: no id of a page, space, owner or account is in it. The domain itself gets no session, cookie or private page; which of the person's spaces the name is, is [the app's to say](../api/README.md#sign-in-from-a-domain-t-0273), after they are signed in there.
+
 - The values are copied from `workers/api/app` by hand, as plain CSS in the page: a change to the app's look does not reach the home by itself.
 - The app's typefaces, the brand's for the heading included, are inline as `data:` fonts (`src/site-fonts.ts`, generated; about 90 KB of each home answer), which the policy already allows.
 - A card's picture is under `/i/` because the policy loads pictures only from `/i/` and `/_sdk/`. It names no link id. A missing one is not counted as a guess, like `/<name>`.
