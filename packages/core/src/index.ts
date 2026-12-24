@@ -140,6 +140,23 @@ export {
   personsDay,
   reserveModelCall,
   settleModelCall,
+  DOMAIN_CAP,
+  DOMAIN_CLAIMS_PER_ACCOUNT,
+  DOMAIN_JOB_ROWS,
+  DOMAIN_SETTLE_MS,
+  DOMAIN_TARGET_SUFFIX,
+  getDomain,
+  connectDomain,
+  checkDomain,
+  removeDomain,
+  tendDomains,
+  type DnsReader,
+  type DomainAnswer,
+  type DomainClients,
+  type DomainContext,
+  type DomainView,
+  type HostnameProvider,
+  type HostnameRecord,
   SCREENSHOT_SIZE,
   MAX_SCREENSHOT_BYTES,
   keepProviderPicture,
@@ -194,7 +211,7 @@ export { COMMENT_ASK_WORDS, ID_WORDS, LOOK_LINK, LOOK_PATH, LOOK_VERSIONS, LOOK_
 export { SHARE_METADATA_EXAMPLE } from "./share-metadata";
 export { STATE_PAGE_EXAMPLE } from "./state-example";
 export { sha256Hex, newLinkId, uuidv7 } from "./ids";
-export { isPageName, normalHost, RESERVED_PAGE_NAMES } from "./site-names";
+export { domainName, isPageName, normalHost, RESERVED_PAGE_NAMES } from "./site-names";
 export type * from "./store";
 
 export { TEMPLATES, type Template, type TemplateCategory } from "./templates";

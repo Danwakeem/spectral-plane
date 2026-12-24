@@ -52,6 +52,12 @@ export interface Env {
   AGENT_CHAT?: DurableObjectNamespace<import("./agent-chat").AgentChat>;
   /** The built React app (Static Assets, workers/api/app-dist). Reached only through app-react.ts; absent in a test that builds none. */
   ASSETS?: Fetcher;
+  /** A space's own domain (T-0260). Worker secret: an API token for the zone's custom hostnames only. Unset: domains are not available. */
+  CF_HOSTNAMES_TOKEN?: string;
+  /** The `speck.page` zone's id (public). Unset: domains are not available. */
+  CF_ZONE_ID?: string;
+  /** For tests only: a stand-in for the two outside hosts. A function, so no variable or secret can set it. */
+  DOMAIN_FETCH?: (url: string, init: RequestInit) => Promise<Response>;
   /** Which deployed version is running; /healthz reports its id. */
   CF_VERSION_METADATA?: WorkerVersionMetadata;
 }

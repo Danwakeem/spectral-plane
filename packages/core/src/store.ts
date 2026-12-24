@@ -574,6 +574,46 @@ export interface ArtifactStore extends AbuseStore {
    * "none": the page is not `owner`'s. "taken": another page of the owner has the name. The caller has checked who may, and the name's shape.
    */
   setPageName(input: { artifactId: string; owner: string; name: string | null; at: string }): Promise<"set" | "none" | "no_domain" | "taken">;
+
+  // ---- A space's own domain (T-0260). Every write is one statement or one batch with its conditions inside it.
+  /** The owner's domain that is not being removed, or null. */
+  domainOf(owner: string): Promise<StoredDomain | null>;
+  /**
+   * Writes a claim: state 'waiting', holding no place. Only while the owner has no domain, `by` is the owner or a live Admin of the owning
+   * space, and `by` has fewer than `maxPerAccount` claims.
+   */
+  claimDomain(input: { id: string; owner: string; hostname: string; token: string; by: string; at: string; maxPerAccount: number }): Promise<"claimed" | "exists" | "too_many" | "refused">;
+  /** How many rows hold a place (Cloudflare may have them), and whether one of them is for `hostname`. */
+  domainPlaces(hostname: string): Promise<{ held: number; hostnameHeld: boolean }>;
+  /** Keeps Cloudflare's own count of custom hostnames, as last read. */
+  setDomainQuota(used: number, at: string): Promise<void>;
+  /**
+   * Gives the claim `id` (which holds no place, and has passed the DNS check) a place, in one batch. If another row holds its hostname, the
+   * place and Cloudflare's id move to this one ('taken_over'): the other stops being served, with `replaced` as its reason, or, if it was being removed, is gone. Else a new
+   * place is taken only while fewer than `max` rows hold one and Cloudflare's stored count is below `max` ('reserved'). Else 'refused'.
+   */
+  reserveDomain(input: { id: string; max: number; at: string; replaced: string }): Promise<"reserved" | "taken_over" | "refused">;
+  /** Records Cloudflare's id on the row, whatever its state: a row removed meanwhile needs it to delete. */
+  setDomainHostnameId(id: string, cfId: string): Promise<void>;
+  /** Forgets an id Cloudflare says it does not have. The place stays held. */
+  clearDomainHostnameId(id: string, cfId: string): Promise<void>;
+  /** Moves a row that is not being removed. 'live' and 'issuing' only for a row that holds a place. */
+  setDomainState(input: { id: string; state: "issuing" | "live" | "failed"; reason: string | null; at: string }): Promise<void>;
+  /** Claims the right to create again for a held row with no id whose last create is older than `before`: one caller gets true. */
+  retryDomainCreate(input: { id: string; before: string; at: string }): Promise<boolean>;
+  /** Frees the place of a row that is not being removed, has no id and whose last create is older than `before`. The row is left 'failed'. */
+  freeDomainPlace(input: { id: string; before: string; reason: string; at: string }): Promise<void>;
+  /** Removes: a row with no place is deleted; a row with one is marked 'removing', which in the same statement stops it being served. */
+  removeDomain(id: string): Promise<void>;
+  /** Deletes a 'removing' row once Cloudflare no longer has its hostname: this frees the place. */
+  deleteRemovedDomain(id: string): Promise<void>;
+  /**
+   * Held rows for the cron, least lately looked at first: 'pending' (being removed, being issued, or with no id) or 'settled' (live or failed,
+   * with an id, last looked at before `before`).
+   */
+  domainsDue(input: { kind: "pending" | "settled"; before: string; limit: number }): Promise<StoredDomain[]>;
+  /** Puts the row at the back of the cron's queue. */
+  touchDomain(id: string, at: string): Promise<void>;
   /**
    * Which page of `owner` a short name means, whoever may see it, or null. For a link an agent gives (`getArtifact`), which then judges the caller's right: never
    * for serving anything, which is `readNamedLink`.
@@ -1199,4 +1239,17 @@ export interface AccountFacts {
   /** Has no page in any state and no key (revoked or not). Allowed agents are not here: they live in another store. */
   empty: boolean;
   providers: string[];
+}
+
+/** A row of `domains` (T-0260). `held` is true while Cloudflare may have the hostname; `heldAt` is when the last create may have been sent. */
+export interface StoredDomain {
+  id: string;
+  owner: string;
+  hostname: string;
+  token: string;
+  state: "waiting" | "issuing" | "live" | "failed" | "removing";
+  held: boolean;
+  cfId: string | null;
+  heldAt: string | null;
+  reason: string | null;
 }
