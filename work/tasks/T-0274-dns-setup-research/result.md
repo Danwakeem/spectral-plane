@@ -34,4 +34,19 @@
 3. Ask GoDaddy for its terms?
 4. For the app at a customer's domain: (a) two hostnames or (c) one hostname for the app?
 
+## Round 2 (note revision 2)
+
+Each point of `verification.md` was checked against its source again before changing the note.
+
+- **Blocking 1 (the main risk of C):** right, and missing in revision 1. §4 has a new part, "The main risk: the domain is not ours": whoever controls the domain's DNS can put their own server behind the app's hostname, receive that host's session cookies, and begin the hand-over and exchange the code themselves; if the session is the person's ordinary one, the whole account is exposed; (a), (b) and (c) alike. Candidate limits, marked as candidates: a session that reaches only that domain's space, a short life, ended when the domain stops being live, a confirmation on `app.speck.page` naming the domain, and keys, connectors and account settings only on our host. It is summary point 8, a row of the designs table, the first thing step 5 must settle and a new open choice put before "(a) or (c)".
+- **Blocking 2 (S15):** right. The page was fetched again for its exact words: "according to the lawsuit, GoDaddy is now asking companies that use Domain Connect to make changes on domains registered at GoDaddy to pay a fee." The invented quotation is gone; the note quotes the page and the summary says "asks for a fee", as one party's allegation. Added, as a search summary not opened (S37): the case is reported dismissed with prejudice by a joint filing on 2025-02-24.
+- **GitHub's rule:** fetched again and quoted exactly (host "excluding subdomains", so subdomains of the callback host match). The conclusion stands.
+- **SameSite and sandboxed pages:** the "Worth knowing" paragraph is rewritten. It reports the reviewer's Chromium 158 measurement as theirs (I did not repeat it; other browsers not tried). Design (c) is now "kept", and its cross-site advantage is described as a second line for a missing sandbox header.
+- **The hand-over:** `no-referrer`, `no-store`, a clean address at once, the code out of logs, the exchange tied to the browser's state cookie, and the refresh page that `SameSite=Strict` needs.
+- **Cloudflare ignores `state`** in the apply address: said in §1, with a value inside the signed `redirect_uri` as a candidate.
+- **Order of steps:** the trial by hand is now step 1 and detection step 2; "a day's work" is removed and no estimate is given.
+- **Summary wording:** point 2 says "the websites W3Techs surveys" and "IONOS's parent group"; the sign-in point no longer says "cannot" for Google.
+- **Quota:** §4 now says non-Enterprise plans have an API enforcement threshold (`hard_cap`), fetched again from S32.
+- Not done by me and taken from the review: the Chromium measurement.
+
 `scripts/work-check lint` passes.
