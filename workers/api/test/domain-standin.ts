@@ -71,10 +71,13 @@ export function domainStandIn() {
         return ok(answer(h));
       }
       if (method === "GET" && rest.startsWith("?")) {
-        const wanted = new URLSearchParams(rest.slice(1)).get("hostname")!;
+        const query = new URLSearchParams(rest.slice(1));
+        const wanted = query.get("hostname")!;
+        const perPage = Number(query.get("per_page") ?? 20);
         const found = [...state.hostnames.values()].filter((h) => h.hostname.includes(wanted)).map(answer);
-        const paging = { page: 1, per_page: 20, count: found.length, total_count: found.length, total_pages: 1 };
-        return Response.json({ success: true, errors: [], result: found, result_info: paging });
+        // `total_count` counts the zone, without the search parameters, as Cloudflare documents it.
+        const paging = { page: 1, per_page: perPage, count: Math.min(found.length, perPage), total_count: state.hostnames.size, total_pages: Math.ceil(found.length / perPage) };
+        return Response.json({ success: true, errors: [], result: found.slice(0, perPage), result_info: paging });
       }
       const h = state.hostnames.get(rest.slice(1));
       if (!h) return refused(404, 1436);

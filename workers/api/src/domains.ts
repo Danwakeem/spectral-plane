@@ -19,7 +19,10 @@ export type Send = (url: string, init: RequestInit) => Promise<Response>;
 /** Cloudflare's code for "The custom hostname was not found". No other 404 says a hostname is not there. */
 const HOSTNAME_NOT_FOUND = 1436;
 
-interface Answered { result: unknown; info?: { total_pages?: unknown; total_count?: unknown } }
+/** The most hostnames one page of the list may hold, as documented (read 2026-12-24). */
+const LIST_PAGE = 1000;
+
+interface Answered { result: unknown; info?: { total_pages?: unknown } }
 
 /** The custom hostnames of one zone. Any answer that is not a plain success throws; only "that hostname is not there" is an answer of its own. */
 export function cloudflareHostnames(token: string, zoneId: string, send: Send): HostnameProvider {
@@ -63,16 +66,16 @@ export function cloudflareHostnames(token: string, zoneId: string, send: Send): 
       return said === null ? null : record(said.result);
     },
     async find(hostname) {
-      const said = await ask("GET", `${base}?${new URLSearchParams({ hostname })}`);
+      const said = await ask("GET", `${base}?${new URLSearchParams({ hostname, per_page: String(LIST_PAGE) })}`);
       const result = said?.result;
       if (!Array.isArray(result)) throw new Error("cloudflare answer");
       // The filter's exactness is not relied on.
       const found = result.find((r) => (r as { hostname?: unknown }).hostname === hostname);
       if (found !== undefined) return record(found);
-      // "Not there" only from the whole list: its paging must say this is all of it, so an ignored filter cannot hide the name on a later page.
-      const { total_pages: pages, total_count: count } = said?.info ?? {};
-      const known = typeof pages === "number" || typeof count === "number";
-      if (!known || (typeof pages === "number" && pages > 1) || (typeof count === "number" && count !== result.length)) throw new Error("cloudflare list");
+      // "Not there" only when the paging says there is no other page and this one is not full, so an ignored filter cannot hide the name.
+      // `total_count` is not read: it is documented as the total without the search parameters.
+      const pages = said?.info?.total_pages;
+      if (typeof pages !== "number" || pages > 1 || result.length >= LIST_PAGE) throw new Error("cloudflare list");
       return null;
     },
     async recheck(id) {

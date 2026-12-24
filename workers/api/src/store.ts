@@ -2151,11 +2151,11 @@ export function artifactStore(env: Env): ArtifactStore {
       ]);
     },
 
-    async deleteRemovedDomain(id, unsentSince) {
+    async deleteRemovedDomain(id, unsentSince, cfId) {
       await env.DB.prepare(
-        "DELETE FROM domains WHERE id = ?1 AND state = 'removing' AND (?2 IS NULL OR (cf_id IS NULL AND (held_at IS NULL OR held_at < ?2)))",
+        "DELETE FROM domains WHERE id = ?1 AND state = 'removing' AND (?2 IS NULL OR (cf_id IS NULL AND (held_at IS NULL OR held_at < ?2))) AND (?3 IS NULL OR cf_id = ?3)",
       )
-        .bind(id, unsentSince ?? null)
+        .bind(id, unsentSince ?? null, cfId ?? null)
         .run();
     },
 
