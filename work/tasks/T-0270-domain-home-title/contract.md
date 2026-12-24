@@ -1,7 +1,7 @@
 ---
 id: T-0270
 title: "Custom domains: the home page is titled Spectral Plane, with the domain under it"
-status: in-review
+status: done
 objective: INIT-003
 assignee: executive
 reviewer: reviewer
