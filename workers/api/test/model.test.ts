@@ -330,7 +330,8 @@ describe("the guards (FDN-120)", () => {
 });
 
 // As test/agent-chat.test.ts does for the Durable Object: it reads the sources. It does not prove that no name is put together at run time.
-describe("nothing calls the model (T-0257)", () => {
+// Since T-0263 one file calls it: the chat's object, for the turn.
+describe("who may call the model (T-0257, T-0263)", () => {
   const sources = import.meta.glob(["../src/**/*.{ts,tsx,js}", "../app/src/**/*.{ts,tsx}", "../../view/src/**/*.ts", "../../../packages/*/src/**/*.ts"], {
     query: "?raw",
     import: "default",
@@ -340,7 +341,7 @@ describe("nothing calls the model (T-0257)", () => {
 
   it("names the function and the binding in the one file that makes the call", () => {
     expect(Object.keys(sources).length).toBeGreaterThan(20);
-    expect(filesWith(/makeTemplateData|from "\.{1,2}\/(?:src\/)?model"/)).toEqual(["../src/model.ts"]);
+    expect(filesWith(/makeTemplateData|from "\.{1,2}\/(?:src\/)?model"/)).toEqual(["../src/agent-chat.ts", "../src/model.ts"]);
     expect(filesWith(/\.AI\b|\[["']AI["']\]|\{[^}\n]*\bAI\b[^}\n]*\} *= *env/)).toEqual(["../src/model.ts"]);
   });
 });

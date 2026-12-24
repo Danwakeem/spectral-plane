@@ -34,6 +34,50 @@ export type LogEvent = "publish" | "revise" | "take_down" | "put_back" | "image"
 /** Where a failure was caught. Chosen by the call site, never read from the error. */
 export type ErrorClass = "api_request" | "view_request" | "view_resolve" | "domain_quota";
 
+/** How a turn of the in-app assistant ended (T-0263). */
+export type TurnOutcome = "made" | "changed" | "refused" | "failed";
+
+/**
+ * What a call to the assistant's model is measured by (T-0263): how it went, where its text was found, and counts. `bound` is the
+ * byte bound its worst case was reserved for; `neurons` and the token counts are what the answer reported, left out if it gave none.
+ */
+export interface ModelCallFigures {
+  failed: boolean;
+  textAt: "choices" | "response" | "none";
+  finish: "stop" | "length" | "other" | "none";
+  thought: boolean;
+  bound: number;
+  ms: number;
+  neurons?: unknown;
+  promptTokens?: unknown;
+  completionTokens?: unknown;
+}
+
+const { isFinite } = Number;
+/** A count as it may be printed: a finite number from 0 to ten million, else nothing. */
+const count = (value: unknown): string | null => (typeof value === "number" && isFinite(value) && value >= 0 && value <= 10_000_000 ? "" + value : null);
+
+/** The assistant's two records, built from checked values as the one below is. Anything else prints nothing. */
+function writeAssistantRecord(record: Record<string, unknown>): void {
+  const { event, outcome, failed, textAt, finish, thought } = record;
+  const keys = ownKeys(record);
+  if (event === "assistant_turn") {
+    for (let i = 0; i < keys.length; i++) if (keys[i] !== "event" && keys[i] !== "outcome") return;
+    if (outcome !== "made" && outcome !== "changed" && outcome !== "refused" && outcome !== "failed") return;
+    original.log('{"event":"assistant_turn","outcome":"' + outcome + '"}');
+    return;
+  }
+  const names = ["event", "failed", "textAt", "finish", "thought", "bound", "ms", "neurons", "promptTokens", "completionTokens"];
+  for (let i = 0; i < keys.length; i++) if (typeof keys[i] !== "string" || !names.includes(keys[i] as string)) return;
+  if (typeof failed !== "boolean" || typeof thought !== "boolean") return;
+  if (textAt !== "choices" && textAt !== "response" && textAt !== "none") return;
+  if (finish !== "stop" && finish !== "length" && finish !== "other" && finish !== "none") return;
+  let line = '{"event":"model_call","failed":' + failed + ',"textAt":"' + textAt + '","finish":"' + finish + '","thought":' + thought;
+  // A figure the answer did not give, or gave as anything but a count, is printed as null.
+  for (let i = 5; i < names.length; i++) line += ',"' + names[i] + '":' + (count(record[names[i]!]) ?? "null");
+  original.log(line + "}");
+}
+
 /**
  * Prints `{event, status, errorClass?}` if
  * the record holds exactly that, with values from the closed sets; otherwise
@@ -45,6 +89,7 @@ export function writeRecord(record: unknown): void {
   if (typeof record !== "object" || record === null) return;
   // Each is read once: a getter cannot answer the check and the print differently.
   const { event, status, errorClass } = record as Record<string, unknown>;
+  if (event === "model_call" || event === "assistant_turn") return writeAssistantRecord({ ...(record as Record<string, unknown>) });
   const keys = ownKeys(record);
   for (let i = 0; i < keys.length; i++) {
     if (keys[i] !== "event" && keys[i] !== "status" && keys[i] !== "errorClass") return;

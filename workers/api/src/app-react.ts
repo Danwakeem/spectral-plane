@@ -5,6 +5,7 @@
 //   GET /_app/assets/…      the built files, from Static Assets (the binding ASSETS), under their own path only
 //   GET /favicon.svg, /favicon.ico  the planet, on the app's own origin (favicon.ts)
 //   /_api/…                 session-only JSON routes for the screens (R-0018 §5.3)
+//   /_api/agent/…           the in-app assistant's chats (T-0263), and the one WebSocket upgrade: `GET /_api/agent/chats/<id>/socket`
 // An adapter like http.ts and mcp.ts (AP-009): it parses, calls the same capabilities as the forms did, and shapes the answer.
 // Never reads `Authorization` for anything but to refuse a request that carries one. No CORS header, ever. Nothing is logged.
 import {
@@ -18,6 +19,12 @@ import {
   listMySpaces,
   checkOffer,
   copyTemplate,
+  deleteMyChat,
+  listMyChats,
+  openMyChatSocket,
+  readMyChat,
+  sendToMyChat,
+  startMyChat,
   listTemplates,
   deleteMyFolder,
   dismissWayNotice,
@@ -80,6 +87,7 @@ import {
 import manifest from "../app-dist/.vite/manifest.json";
 import { SKELETON_CSS } from "./app-style";
 import { skeletonFor } from "./skeleton";
+import { assistantContext, chatSocket, recheckChats } from "./agent";
 import { authorizeCookie, cookieOf, noSession, notFound, personContext, randomHex, redirect, SESSION, sessionOf } from "./app";
 import { domainClients } from "./domains";
 import type { Env } from "./env";
@@ -98,6 +106,8 @@ const MAX_MOVE_BYTES = 8192;
 const MAX_COMMENT_BYTES = 20_480;
 /** A page's data write (T-0157): a key, a change number and the value written out as JSON text (at most 2,048 bytes, which may double when escaped), plus the form token. */
 const MAX_STATE_WRITE_BYTES = 8192;
+/** A message to the assistant is at most 2,000 characters (MODEL_CAP.maxWords), each up to 12 bytes written as escapes, plus the form token (T-0263). */
+const MAX_CHAT_BYTES = 28_672;
 
 /**
  * The policy of the shell, and only of the shell. `nonce` is fresh for every answer and admits `<style>` elements, never script.
@@ -385,7 +395,70 @@ async function frameRoute(request: Request, env: Env, artifactId: string, search
   return new Response(composed(found.value.html, found.value.policy, origin + "/"), { headers: frameHeaders(origin) });
 }
 
+/** The assistant's routes (T-0263): its chats are the signed-in operator's alone, and each route is one capability. */
+const CHAT_ROUTE = /^(GET|POST) \/_api\/agent\/chats(?:\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/(socket|messages|delete))?)?$/;
+
+/** The core's own words, also where it refuses ("The assistant is not available yet."). */
+const chatError = (error: { code: string; message?: string }): Response =>
+  error.code === "refused" ? refusal("refused", 403, error.message) : error.code === "held" ? refusal("held", 403) : errorAnswer(error, true);
+
+async function chatRoute(request: Request, env: Env, [, method, chatId, action]: RegExpExecArray, session: Session | null): Promise<Response | null> {
+  const call = `${method} ${chatId === undefined ? "chats" : (action ?? "chat")}`;
+  if (!["GET chats", "POST chats", "GET chat", "GET socket", "POST messages", "POST delete"].includes(call)) return null;
+  if (request.headers.has("authorization")) return refusal("refused", 403);
+  const socket = call === "GET socket";
+  if (socket) {
+    // A browser sends `Origin` with every WebSocket upgrade, and lets another site's script open one with the person's cookie:
+    // the upgrade is a GET, so it gets its own exact check, before anything is looked up.
+    if (request.headers.get("origin") !== new URL(env.APP_ORIGIN!).origin) return refusal("refused", 403);
+    const site = request.headers.get("sec-fetch-site");
+    if (site !== null && site !== "same-origin") return refusal("refused", 403);
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return refusal("invalid_request", 426);
+  }
+  let body: Record<string, unknown> = {};
+  if (method === "POST") {
+    const parsed = await jsonBody(request, env, call === "POST messages" ? MAX_CHAT_BYTES : MAX_JSON_BYTES);
+    if (parsed === null) return refusal("refused", 403);
+    body = parsed;
+  }
+  const token = cookieOf(request, SESSION);
+  if (token === null || session === null) return refusal("unauthorized", 401);
+  const context = assistantContext(env);
+  const input = { token, chatId };
+  const csrf = body.csrf;
+  switch (call) {
+    case "GET chats": {
+      const listed = await listMyChats({ token }, context);
+      return listed.ok ? jsonAnswer(listed.value) : chatError(listed.error);
+    }
+    case "POST chats": {
+      const made = await startMyChat({ token, csrf }, context);
+      return made.ok ? jsonAnswer(made.value) : chatError(made.error);
+    }
+    case "GET chat": {
+      const read = await readMyChat(input, context);
+      return read.ok ? jsonAnswer(read.value) : chatError(read.error);
+    }
+    case "GET socket": {
+      const open = await openMyChatSocket(input, context);
+      return open.ok ? await chatSocket(env, open.value) : chatError(open.error);
+    }
+    case "POST messages": {
+      const sent = await sendToMyChat({ ...input, csrf, words: body.words, localDate: body.localDate }, context);
+      // A held session may not be sent this account's chats either: any socket it holds closes now.
+      if (!sent.ok && sent.error.code === "held") await recheckChats(env, session.accountId);
+      return sent.ok ? jsonAnswer(sent.value) : chatError(sent.error);
+    }
+    default: {
+      const gone = await deleteMyChat({ ...input, csrf }, context);
+      return gone.ok ? jsonAnswer(gone.value) : chatError(gone.error);
+    }
+  }
+}
+
 async function apiRoute(request: Request, env: Env, route: string, session: Session | null): Promise<Response | null> {
+  const chat = CHAT_ROUTE.exec(route);
+  if (chat) return await chatRoute(request, env, chat, session);
   const picture = PICTURE_ROUTE.exec(route);
   if (picture) return await pictureRoute(request, env, picture[1]!, session);
   const read = PAGE_READ.exec(route);
@@ -712,6 +785,8 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
     }
     case "POST /_api/account/ways/remove": {
       const done = await removeWay({ token, csrf, provider: body.provider }, context);
+      // The sessions that came in by that way have ended: their chat sockets close (T-0263).
+      if (done.ok) await recheckChats(env, session.accountId);
       if (!done.ok) return errorAnswer(done.error);
       // The session came in by the way it removed, so it ended: the cookie goes too, and the screen goes home.
       return jsonAnswer({ outcome: done.value.outcome, signedOut: done.value.signedOut === true, holdUntil: done.value.holdUntil ?? null }, 200, done.value.signedOut === true ? [noSession()] : []);

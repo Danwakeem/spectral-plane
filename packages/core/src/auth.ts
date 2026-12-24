@@ -2,9 +2,10 @@ import { sha256Hex } from "./ids";
 
 /**
  * How a caller was found: a publish key in the old PUBLISH_KEY_HASHES list, in a KEY_… secret (R-0009 §3.1) or in the
- * database, or an OAuth access token a person allowed (R-0011).
+ * database, or an OAuth access token a person allowed (R-0011). "assistant" is none of these: the in-app assistant acting for a
+ * signed-in person (T-0263), a principal only the chat turn makes and never `authenticate`.
  */
-export type KeyPath = "legacy-list" | "key-secret" | "account-key" | "oauth";
+export type KeyPath = "legacy-list" | "key-secret" | "account-key" | "oauth" | "assistant";
 
 export interface AgentPrincipal {
   /** The publish-key label, e.g. "agent:claude" or "e2e". Never the key. */

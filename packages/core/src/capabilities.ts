@@ -4,7 +4,7 @@ import { domainName, isPageName, normalHost, pageNameProblem } from "./site-name
 import { newLinkId, sha256Hex, uuidv7 } from "./ids";
 import { previewSlotOf } from "./preview-slot";
 import { TEMPLATES, type TemplateCategory } from "./templates";
-import { PAGE_TEMPLATES, type PageTemplate } from "./page-templates";
+import { PAGE_TEMPLATES, renderPageTemplate, type PageTemplate } from "./page-templates";
 import { shareMetadataRefusal } from "./share-metadata";
 import { ownImageId } from "./own-image";
 import { LOOK_LINK } from "./look";
@@ -15,7 +15,8 @@ import { anchorOf, MAX_ANCHOR_BYTES, MAX_COMMENT_BYTES, MAX_COMMENT_CHARS, noteO
 import { checkProfilePicture, MAX_PROFILE_PICTURE_BYTES, pictureHostAllowed, sizedPictureAddress, type PictureProvider } from "./profile-picture";
 import { stripJpegMetadata } from "./jpeg";
 import { stripPngMetadata } from "./png";
-import type { ArtifactRecord, ArtifactState, ArtifactStore, CommentGuard, CommentOutcome, FolderRow, ImageFetcher, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, MyListedPage, PageGrantRole, PageSpace, SharedListedPage, SpaceRole, StoredComment, StoredDomain, StoredPicture, StoredWay, WriteGuard } from "./store";
+import type { ArtifactRecord, ArtifactState, ArtifactStore, CommentGuard, CommentOutcome, FolderRow, ImageFetcher, ImageShrinker, ImageType, LimitName, ListCursor, ListedArtifact, MyListedPage, PageGrantRole, PageSpace, SharedListedPage, SpaceRole, StoredComment, StoredDomain, StoredPicture, StoredWay, WriteGuard,
+  ChatRow } from "./store";
 
 export const MAX_HTML_BYTES = 1_048_576;
 export const MAX_TITLE_CODE_POINTS = 200;
@@ -82,6 +83,11 @@ export interface Context {
 }
 export interface ReviseContext extends Context {
   now: Date;
+  /**
+   * Set only by the in-app assistant's turn (T-0263), never from input: the revision is written only while the page is still a person's
+   * private page (restricted, in Personal, shared with nobody), judged in the statement that writes. Else it answers `conflict`.
+   */
+  onlyPrivate?: boolean;
 }
 /**
  * What `addComment` is given. `typed` is set only by an adapter that knows, from the tool's own name, that the call came from
@@ -1163,6 +1169,7 @@ export async function reviseArtifact(input: unknown, ctx: ReviseContext): Promis
         createdAt: ctx.now.toISOString(),
         createdBy: ctx.principal.label,
         previewSlot,
+        ...(ctx.onlyPrivate ? { onlyPrivate: true } : {}),
       },
       guard ?? undefined,
     );
@@ -4672,21 +4679,29 @@ export function personsDay(localDate: unknown, now: Date): string {
 }
 
 /** What a request for a page's data must be, judged before anything is counted or sent. */
-export function checkModelRequest(input: unknown): Result<{ accountId: string; template: PageTemplate; words: string }> {
+export function checkModelRequest(input: unknown): Result<{ accountId: string; template: PageTemplate | null; words: string }> {
   const accountId = field(input, "accountId");
   if (typeof accountId !== "string" || !ACCOUNT_ID.test(accountId)) return fail("unauthorized", "sign in to use the assistant");
-  const template = PAGE_TEMPLATES.find((t) => t.id === field(input, "templateId"));
-  if (!template) return fail("invalid_request", `no such template; the templates are ${PAGE_TEMPLATES.map((t) => t.id).join(", ")}`);
-  const given = field(input, "words");
+  // Left out, the model picks the template (T-0263). A name that is no template is refused.
+  const named = field(input, "templateId");
+  const template = named === undefined ? null : PAGE_TEMPLATES.find((t) => t.id === named);
+  if (template === undefined) return fail("invalid_request", `no such template; the templates are ${PAGE_TEMPLATES.map((t) => t.id).join(", ")}`);
+  const words = wordsOf(field(input, "words"));
+  if (!words.ok) return words;
+  return { ok: true, value: { accountId, template, words: words.value } };
+}
+
+/** The person's words, trimmed, if they can be sent to the model. */
+function wordsOf(given: unknown): Result<string> {
   const words = typeof given === "string" ? given.trim() : "";
   if (words === "" || !words.isWellFormed()) return fail("invalid_request", "say in words what the page should hold");
   if ([...words].length > MODEL_CAP.maxWords) return fail("too_large", `that is too long; say it in at most ${MODEL_CAP.maxWords} characters`);
-  return { ok: true, value: { accountId, template, words } };
+  return { ok: true, value: words };
 }
 
 /**
- * Before a call: counts it at its worst case, or refuses it. A refused call must not be made. `newPage` is false only for the
- * repair call of a request already counted.
+ * Before a call: counts it at its worst case, or refuses it. A refused call must not be made. `newPage` is false for the
+ * repair call of a request already counted, and for a change to a page a chat already made (T-0263): neither is a new page.
  */
 export async function reserveModelCall(input: unknown, ctx: { store: ArtifactStore; now: Date }): Promise<Result<{ callId: number; neurons: number }>> {
   const accountId = field(input, "accountId");
@@ -4720,6 +4735,255 @@ export async function reserveModelCall(input: unknown, ctx: { store: ArtifactSto
 export async function settleModelCall(input: { callId: number; neurons?: unknown; failed?: boolean }, ctx: { store: ArtifactStore }): Promise<void> {
   const reported = !input.failed && typeof input.neurons === "number" && Number.isFinite(input.neurons) && input.neurons > 0 ? input.neurons : null;
   await ctx.store.settleModelCall({ id: input.callId, neurons: reported, outcome: input.failed ? "failed" : reported === null ? "unreported" : "settled" });
+}
+
+// The in-app assistant's chats and its turn (T-0263, R-0028 §3 and §5). Every rule of who may use them is here; the object of a chat
+// (one Durable Object each, in the API Worker) keeps its messages and sends them to its sockets, and is reached only through `ChatObject` below,
+// with an account and a chat id that a capability here has checked. The object never holds a session token or a form token.
+
+/**
+ * Who may use the assistant (contract T-0263 scope 5): only the operator's own account, the house account (HOUSE_GITHUB_ID), until
+ * Cloudflare says what its model's "-external" name means for what is sent (R-0030). Everyone else gets these words and nothing is
+ * sent or stored.
+ */
+export const ASSISTANT_NOT_AVAILABLE = "The assistant is not available yet.";
+/** The name of the principal that makes and changes the assistant's pages. */
+export const ASSISTANT_NAME = "Spectral Plane assistant";
+export const CHAT_CAP = { chats: 50, titleCharacters: 60 } as const;
+const NEW_CHAT_TITLE = "New chat";
+
+/** One message of a chat. The person's are their words; the assistant's are words our code wrote, never a model's. */
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  at: string;
+  /** The page a reply is about, and its address in the app. */
+  artifactId?: string;
+  url?: string;
+}
+
+/** What a chat keeps of the page it made, to change it later. */
+export interface ChatMade {
+  artifactId: string;
+  templateId: string;
+  data: Record<string, unknown>;
+  /** The page's version as the assistant last wrote it: a page changed by anyone since is left alone. */
+  version: number;
+}
+
+/** A chat's object, as a capability uses it. The adapter gives the one of exactly this account and chat. */
+export interface ChatObject {
+  history(): Promise<ChatMessage[]>;
+  /** One turn. `busy`: another is still running and nothing was taken. */
+  turn(input: { words: string; localDate?: string }): Promise<{ busy: true } | { busy: false; messages: ChatMessage[] }>;
+  /** Removes the messages and closes the sockets. "busy": a turn is running and nothing was removed. */
+  clear(): Promise<"cleared" | "busy">;
+}
+export interface AssistantContext extends PersonContext {
+  chat: (accountId: string, chatId: string) => ChatObject;
+}
+
+/** The signed-in operator, or why not. Anything that changes something needs the form token. A held session neither reads nor changes. */
+async function assistantPerson(input: unknown, ctx: PersonContext, changes: boolean): Promise<Result<{ accountId: string }>> {
+  const person = await personOf(input, ctx, changes);
+  if (!person.ok) return person;
+  if (!person.value.session.house) return fail("refused", ASSISTANT_NOT_AVAILABLE);
+  if (person.value.session.held) return fail("held", "this session cannot use the assistant yet");
+  return { ok: true, value: { accountId: person.value.session.accountId } };
+}
+
+const noSuchChat = () => fail("not_found", "no such chat");
+const chatBusy = () => fail("conflict", "The assistant is still working on your last message. Try again in a moment.");
+
+/** The person's own chat by its id, or the one unknown answer. */
+async function myChat(input: unknown, ctx: PersonContext, accountId: string): Promise<Result<ChatRow>> {
+  const id = field(input, "chatId");
+  const chat = typeof id === "string" && ARTIFACT_ID.test(id) ? await ctx.store.chatOf(accountId, id) : null;
+  return chat ? { ok: true, value: chat } : noSuchChat();
+}
+
+export async function listMyChats(input: unknown, ctx: PersonContext): Promise<Result<{ chats: ChatRow[] }>> {
+  const me = await assistantPerson(input, ctx, false);
+  if (!me.ok) return me;
+  return { ok: true, value: { chats: await ctx.store.listChats(me.value.accountId) } };
+}
+
+export async function startMyChat(input: unknown, ctx: PersonContext): Promise<Result<{ chat: ChatRow }>> {
+  const me = await assistantPerson(input, ctx, true);
+  if (!me.ok) return me;
+  const id = uuidv7(ctx.now);
+  const at = ctx.now.toISOString();
+  const made = await ctx.store.createChat({ id, account: me.value.accountId, title: NEW_CHAT_TITLE, at, max: CHAT_CAP.chats });
+  if (!made) return fail("limit_reached", `you have ${CHAT_CAP.chats} chats, the most there can be. Delete one to start another.`);
+  return { ok: true, value: { chat: { id, title: NEW_CHAT_TITLE, status: "new", artifactId: null, createdAt: at, updatedAt: at } } };
+}
+
+export async function readMyChat(input: unknown, ctx: AssistantContext): Promise<Result<{ chat: ChatRow; messages: ChatMessage[] }>> {
+  const me = await assistantPerson(input, ctx, false);
+  if (!me.ok) return me;
+  const chat = await myChat(input, ctx, me.value.accountId);
+  if (!chat.ok) return chat;
+  return { ok: true, value: { chat: chat.value, messages: await ctx.chat(me.value.accountId, chat.value.id).history() } };
+}
+
+/** The turn: the person's words to one of their chats. `localDate` (YYYY-MM-DD) is their own date, for the prompt and the date guard. */
+export async function sendToMyChat(input: unknown, ctx: AssistantContext): Promise<Result<{ messages: ChatMessage[] }>> {
+  const me = await assistantPerson(input, ctx, true);
+  if (!me.ok) return me;
+  const chat = await myChat(input, ctx, me.value.accountId);
+  if (!chat.ok) return chat;
+  const words = wordsOf(field(input, "words"));
+  if (!words.ok) return words;
+  const localDate = field(input, "localDate");
+  const done = await ctx.chat(me.value.accountId, chat.value.id).turn({ words: words.value, ...(typeof localDate === "string" ? { localDate } : {}) });
+  return done.busy ? chatBusy() : { ok: true, value: { messages: done.messages } };
+}
+
+/** Removes a chat and its messages. The page it made is the person's and stays. */
+export async function deleteMyChat(input: unknown, ctx: AssistantContext): Promise<Result<{ deleted: true }>> {
+  const me = await assistantPerson(input, ctx, true);
+  if (!me.ok) return me;
+  const chat = await myChat(input, ctx, me.value.accountId);
+  if (!chat.ok) return chat;
+  // The messages first: if this fails the chat is still listed and can be deleted again.
+  if ((await ctx.chat(me.value.accountId, chat.value.id).clear()) === "busy") return chatBusy();
+  await ctx.store.deleteChat(me.value.accountId, chat.value.id);
+  return { ok: true, value: { deleted: true } };
+}
+
+/**
+ * Who a chat's socket is for: the account and chat that name its object, and the fingerprint of the session (the SHA-256 the store
+ * keeps, never the token), by which the object asks later whether that session may still hear it (`maySeeChats`).
+ */
+export async function openMyChatSocket(input: unknown, ctx: PersonContext): Promise<Result<{ accountId: string; chatId: string; session: string }>> {
+  const me = await assistantPerson(input, ctx, false);
+  if (!me.ok) return me;
+  const chat = await myChat(input, ctx, me.value.accountId);
+  if (!chat.ok) return chat;
+  return { ok: true, value: { accountId: me.value.accountId, chatId: chat.value.id, session: await sha256Hex(field(input, "token") as string) } };
+}
+
+/**
+ * Whether a socket opened by this session may still be sent its account's chats: the session is live (not ended or expired, the account
+ * not suspended), is the operator's and is not held. Asked by the object before every send and when a session may have ended.
+ */
+export async function maySeeChats(input: { accountId: string; session: string }, ctx: Pick<PersonContext, "store" | "now" | "houseGithubId">): Promise<boolean> {
+  const found = await ctx.store.findSession(input.session, ctx.now.toISOString(), houseOf(ctx.houseGithubId));
+  if (!found || found.accountId !== input.accountId || !found.house) return false;
+  const inWindow = found.joinedAt !== null && ctx.now.getTime() < Date.parse(found.joinedAt) + HOLD_MS;
+  return !inWindow || establishedBefore(found);
+}
+
+/** The ids of an account's chats, for the adapter to have their sockets looked at again after a session ended. Ids only. */
+export async function chatIdsOf(accountId: string, ctx: { store: ArtifactStore }): Promise<string[]> {
+  return (await ctx.store.listChats(accountId)).map((chat) => chat.id);
+}
+
+/** Whether a turn may still be taken in this chat: the account is live and the chat is still its own. */
+export async function chatIsOpen(input: { accountId: string; chatId: string }, ctx: { store: ArtifactStore }): Promise<boolean> {
+  return (await ctx.store.accountIsActive(input.accountId)) && (await ctx.store.chatOf(input.accountId, input.chatId)) !== null;
+}
+
+/** "Fill a template from these words", or change the data already there: the model call with its caps and guards (workers/api/src/model.ts). */
+export type AssistantModel = (input: {
+  accountId: string;
+  words: string;
+  localDate?: string;
+  templateId?: string;
+  current?: Record<string, unknown>;
+}) => Promise<Result<{ templateId: string; data: Record<string, unknown>; droppedLinks: string[] }>>;
+
+export interface ChatTurnContext extends Pick<PublishContext, "store" | "now" | "viewBase" | "appBase" | "authorKeySecret"> {
+  model: AssistantModel;
+}
+export interface ChatReply {
+  text: string;
+  artifactId?: string;
+  url?: string;
+}
+
+const LEFT_SHARED = "I cannot change a page that others can see yet, so I left it as it is.";
+
+/** Why the assistant may not change this page now, or null. Read again just before the write, which also judges it (`onlyPrivate`). */
+async function whyNotChange(made: ChatMade, accountId: string, ctx: ChatTurnContext): Promise<string | null> {
+  const state = await ctx.store.stateOf(made.artifactId, accountId);
+  if (!state) return "That page is gone, so there is nothing to change. Start a new chat for a new page.";
+  if (state.owner !== accountId || state.visibility !== "restricted") return LEFT_SHARED;
+  if ((await ctx.store.pageGrants(made.artifactId)).length > 0 || (await ctx.store.liveInvites(made.artifactId, ctx.now.toISOString())).length > 0) return LEFT_SHARED;
+  if (!state.live) return "That page is archived, so I left it as it is.";
+  if (state.currentVersion !== made.version) return "That page was changed by someone else since I wrote it, so I left it as it is.";
+  return null;
+}
+
+/**
+ * One turn of a chat, run by its object: the page is made (restricted, in Personal) or, if the chat made one, changed, as an agent
+ * for the person with exactly their reach: no house flag, no session, and the name of the assistant. The reply is our words.
+ * The caller has already checked who is asking (`sendToMyChat`); the account and the chat are checked again here.
+ */
+export async function runChatTurn(
+  input: { accountId: string; chatId: string; words: string; localDate?: string; made: ChatMade | null },
+  ctx: ChatTurnContext,
+): Promise<{ reply: ChatReply; made?: ChatMade }> {
+  const { accountId, chatId, words, made } = input;
+  const chat = await ctx.store.chatOf(accountId, chatId);
+  if (!chat || !(await ctx.store.accountIsActive(accountId))) return { reply: { text: ASSISTANT_NOT_AVAILABLE } };
+  const title = chat.title === NEW_CHAT_TITLE ? [...words.replace(/\s+/g, " ")].slice(0, CHAT_CAP.titleCharacters).join("") : undefined;
+  const ended = (status: "made" | "refused", artifactId?: string) =>
+    ctx.store.updateChat({ id: chatId, account: accountId, status, at: ctx.now.toISOString(), ...(title === undefined ? {} : { title }), ...(artifactId === undefined ? {} : { artifactId }) });
+  const not = async (text: string): Promise<{ reply: ChatReply }> => {
+    await ended("refused");
+    return { reply: { text, ...(chat.artifactId && ctx.appBase ? { artifactId: chat.artifactId, url: appAddress(ctx.appBase, chat.artifactId) } : {}) } };
+  };
+  if (!ctx.appBase) return not("This service has no app address for a private page, so I made nothing.");
+  // A chat that has a page but no longer its data cannot change it, and never makes a second one in its place.
+  if (chat.artifactId !== null && (made === null || made.artifactId !== chat.artifactId)) return not("I no longer have what I need to change that page. Start a new chat for a new page.");
+  const page = chat.artifactId === null ? null : made!;
+  if (page) {
+    const why = await whyNotChange(page, accountId, ctx);
+    if (why) return not(why);
+  }
+
+  const filled = await ctx.model({
+    accountId,
+    words,
+    ...(input.localDate === undefined ? {} : { localDate: input.localDate }),
+    ...(page ? { templateId: page.templateId, current: page.data } : {}),
+  });
+  // The core's and the adapter's own words: never the model's, never a stored or thrown message.
+  if (!filled.ok) return not(filled.error.message);
+  const rendered = renderPageTemplate(filled.value.templateId, filled.value.data);
+  const template = PAGE_TEMPLATES.find((t) => t.id === filled.value.templateId);
+  if (!rendered.ok || !template) return not("I could not make that page from your words. Try saying it another way.");
+  const dropped = filled.value.droppedLinks.length;
+  const said = dropped === 0 ? "" : ` I left out ${dropped === 1 ? "a link" : `${dropped} links`} that you did not write.`;
+  // The chat may have been deleted, or the account suspended, while the model worked.
+  if (!(await chatIsOpen({ accountId, chatId }, ctx))) return { reply: { text: ASSISTANT_NOT_AVAILABLE } };
+  const principal: AgentPrincipal = { label: "assistant", account: accountId, name: ASSISTANT_NAME, via: "assistant" };
+  const context: PublishContext = { principal, store: ctx.store, now: ctx.now, viewBase: ctx.viewBase, appBase: ctx.appBase, authorKeySecret: ctx.authorKeySecret };
+
+  if (!page) {
+    // Always restricted, whatever the person's "new pages" setting is (FDN-113), and in Personal.
+    const published = await publishArtifact({ title: rendered.title, html: rendered.html, visibility: "restricted", space: "personal" }, context);
+    if (!published.ok) return not(published.error.message);
+    const { artifactId, version } = published.value;
+    await ended("made", artifactId);
+    return {
+      reply: { text: `I made a private page from the “${template.title}” template: ${published.value.viewUrl} Only you can open it. Send another message here to change it.${said}`, artifactId, url: published.value.viewUrl },
+      made: { artifactId, templateId: template.id, data: rendered.data, version },
+    };
+  }
+
+  const why = await whyNotChange(page, accountId, ctx);
+  if (why) return not(why);
+  const revised = await reviseArtifact({ artifactId: page.artifactId, baseVersion: page.version, title: rendered.title, html: rendered.html }, { ...context, onlyPrivate: true });
+  if (!revised.ok) return not(revised.error.code === "conflict" ? "That page changed while I was working, so I left it as it is." : "I could not change that page, so I left it as it is.");
+  await ended("made");
+  const url = appAddress(ctx.appBase, page.artifactId);
+  return {
+    reply: { text: `I changed the page: ${url}${said}`, artifactId: page.artifactId, url },
+    made: { ...page, data: rendered.data, version: revised.value.version },
+  };
 }
 
 // The picture of a page (R-0018 §7.3 to §7.5, T-0110). The screenshot is of the page at its public address, as any visitor

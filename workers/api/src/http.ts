@@ -20,6 +20,7 @@ import {
 } from "@spectral/core";
 import { logEvent } from "@spectral/core/log";
 import { context, readBody } from "./context";
+import { recheckChats } from "./agent";
 import type { Env } from "./env";
 import { AMBIGUOUS_RECEIPT, isUnambiguousJson } from "./strict-json";
 import { addImage } from "./images";
@@ -120,7 +121,12 @@ export async function handleHttp(request: Request, env: Env, execution?: Executi
     const fields = typeof body.input === "object" && body.input !== null ? body.input : {};
     // The address names the account and key; nothing in the body can name another.
     if (accountOf === undefined) return respondCreated(await createAccount(fields, ctx));
-    if (standing === "suspend") return respond(await suspendAccount({ accountId: accountOf }, ctx));
+    if (standing === "suspend") {
+      const done = await suspendAccount({ accountId: accountOf }, ctx);
+      // Its open chat sockets close (T-0263).
+      if (done.ok) await recheckChats(env, done.value.accountId);
+      return respond(done);
+    }
     if (standing === "restore") return respond(await restoreAccount({ accountId: accountOf }, ctx));
     if (revokedKey !== undefined) return respond(await revokeAccountKey({ accountId: accountOf, keyId: revokedKey }, ctx));
     return respondCreated(await createAccountKey({ ...fields, accountId: accountOf }, ctx));

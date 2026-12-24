@@ -22,7 +22,7 @@ import type {
   StoredVersion,
   Takedown,
   VersionSummary,
-  WriteGuard,
+  WriteGuard, ChatRow
 } from "@spectral/core";
 import type { Env } from "./env";
 
@@ -300,8 +300,20 @@ async function writeComment(env: Env, w: CommentWrite): Promise<CommentOutcome> 
   return { kind: "gone" };
 }
 
+const CHAT_COLUMNS = "id, title, status, artifact_id AS artifactId, created_at AS createdAt, updated_at AS updatedAt";
+
+/**
+ * True of the `artifacts` row being written to while it is a person's private page (T-0263): restricted, owned by an account (so not a
+ * shared space's), shared with nobody and with no invite that could still be used. ?6 is the time of the write.
+ */
+const ONLY_PRIVATE = ` AND visibility = 'restricted'
+  AND EXISTS (SELECT 1 FROM accounts po WHERE po.id = artifacts.owner)
+  AND NOT EXISTS (SELECT 1 FROM page_grants pg WHERE pg.artifact_id = artifacts.id)
+  AND NOT EXISTS (SELECT 1 FROM invites pi WHERE pi.kind = 'page' AND pi.target_id = artifacts.id AND pi.used_at IS NULL AND pi.revoked_at IS NULL AND pi.expires_at > ?6)`;
+
 // These tables are never read through withSession: a lagging copy could show what
 // was since revoked, or refuse an agent its own update (R-0005 §3.3).
+
 /**
  * SQL for the hold of T-0094, true when the session `fp` may change the account `acct`'s ways now. The hold reads the account's
  * durable record of a join (`email_joined_at`), never the ways it has now: for `JOINED_WAY_HOLD_DAYS` after that time (`cut` is
@@ -1993,7 +2005,7 @@ export function artifactStore(env: Env): ArtifactStore {
         env.DB.prepare(
           `INSERT INTO versions (artifact_id, version, r2_key, sha256, bytes, created_at, created_by, title, preview_slot)
            SELECT id, ?2 + 1, ?3, ?4, ?5, ?6, ?7, COALESCE(?8, title), ?9
-             FROM artifacts WHERE id = ?1 AND current_version = ?2 AND ${guard ? guardSql(9).all : "1"}`,
+             FROM artifacts WHERE id = ?1 AND current_version = ?2 AND ${guard ? guardSql(9).all : "1"}${v.onlyPrivate ? ONLY_PRIVATE : ""}`,
         ).bind(v.artifactId, v.baseVersion, v.key, v.sha256, v.bytes, v.createdAt, v.createdBy, v.title, v.previewSlot, ...(guard ? guardBinds(guard) : [])),
         env.DB.prepare(
           `UPDATE artifacts SET current_version = ?2 + 1, title = COALESCE(?3, title)
@@ -2004,6 +2016,40 @@ export function artifactStore(env: Env): ArtifactStore {
       if (results[2]!.meta.changes === 1) return true;
       // Not written. Which of the two it was is read now, only for the answer.
       return (guard && (await breach(guard))) || false;
+    },
+
+    async listChats(account) {
+      const { results } = await env.DB.prepare(`SELECT ${CHAT_COLUMNS} FROM agent_chats WHERE account = ? ORDER BY updated_at DESC, id DESC`).bind(account).all<ChatRow>();
+      return results;
+    },
+
+    async chatOf(account, id) {
+      return await env.DB.prepare(`SELECT ${CHAT_COLUMNS} FROM agent_chats WHERE id = ? AND account = ?`).bind(id, account).first<ChatRow>();
+    },
+
+    async createChat({ id, account, title, at, max }) {
+      const made = await env.DB.prepare(
+        `INSERT INTO agent_chats (id, account, title, status, created_at, updated_at)
+         SELECT ?1, ?2, ?3, 'new', ?4, ?4
+          WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ?2 AND suspended_at IS NULL AND absorbed_into IS NULL)
+            AND (SELECT COUNT(*) FROM agent_chats WHERE account = ?2) < ?5`,
+      )
+        .bind(id, account, title, at, max)
+        .run();
+      return made.meta.changes === 1;
+    },
+
+    async updateChat({ id, account, status, title, artifactId, at }) {
+      await env.DB.prepare(
+        "UPDATE agent_chats SET status = ?3, title = COALESCE(?4, title), artifact_id = COALESCE(?5, artifact_id), updated_at = ?6 WHERE id = ?1 AND account = ?2",
+      )
+        .bind(id, account, status, title ?? null, artifactId ?? null, at)
+        .run();
+    },
+
+    async deleteChat(account, id) {
+      const done = await env.DB.prepare("DELETE FROM agent_chats WHERE id = ? AND account = ?").bind(id, account).run();
+      return done.meta.changes === 1;
     },
 
     async addImage(image, guard) {
