@@ -256,8 +256,9 @@ describe("folders on the Pages screen", () => {
     await see(card("Alpha"));
     expect(await page.getByText("Moved the page Alpha to Work.").count()).toBe(0);
     read.release();
-    await page.unroute("**/_api/folders");
     await count(card("Alpha"), 0);
+    // Only now: unrouting while the held read is still going on would answer it twice.
+    await page.unroute("**/_api/folders");
     await see(page.getByRole("status").filter({ hasText: "Moved the page Alpha to Work." }));
     await text(folderCard("Work"), "1 page");
     expect(opened.map((p) => p.url())).toEqual([]);

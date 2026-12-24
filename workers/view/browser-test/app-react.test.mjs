@@ -317,6 +317,42 @@ describe("the Pages screen", () => {
     expect(await status(plain.viewUrl)).toBe(200);
   });
 
+  it("keeps a newer action's refusal when an earlier move's list is read late (T-0261)", async () => {
+    await page.goto(`${stack.app}/pages`);
+    await page.getByRole("button", { name: "New folder" }).click();
+    await page.getByRole("alertdialog").getByLabel("Folder name").fill("Plans");
+    await page.getByRole("alertdialog").getByRole("button", { name: "Create folder" }).click();
+    await count(page.getByRole("alertdialog"), 0);
+    const folder = page.locator("[data-folder-card]").filter({ hasText: "Plans" });
+    const from = await card("Back garden plan").boundingBox();
+    const to = await folder.boundingBox();
+    const read = await holdRead("**/_api/folders");
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from.x + from.width / 2 + 14, from.y + from.height / 2 + 14, { steps: 4 });
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+    await see(page.locator("[data-folder-card].ring-primary"));
+    await page.mouse.up();
+    await read.asked;
+    // While the list is still being read, an archive is refused.
+    await page.route("**/_api/pages/take-down", (route) => route.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
+    await card("Lisbon").getByRole("button", { name: /Actions for/ }).click();
+    await page.getByRole("menuitem", { name: "Archive" }).click();
+    await Promise.all([page.waitForResponse("**/_api/pages/take-down"), page.getByRole("alertdialog").getByRole("button", { name: "Archive" }).click()]);
+    read.release();
+    await count(card("Back garden plan"), 0);
+    await see(page.getByRole("alert").filter({ hasText: "Nothing was changed. Please try again." }));
+    expect(await page.getByText(/^Moved the page/).count()).toBe(0);
+    await page.unroute("**/_api/folders");
+    await page.unroute("**/_api/pages/take-down");
+    // Back as it was: deleting the folder moves the page up.
+    await folder.getByRole("button", { name: /^Actions for/ }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete folder" }).click();
+    await count(page.getByRole("alertdialog"), 0);
+    await count(card("Back garden plan"), 1);
+  });
+
   it("holds no publish key in anything the app sent", async () => {
     expect(bodies.length).toBeGreaterThan(5);
     for (const body of bodies) expect(body).not.toContain(key);

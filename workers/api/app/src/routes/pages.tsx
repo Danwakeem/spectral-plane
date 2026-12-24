@@ -1,4 +1,4 @@
-import { startTransition, useState, type Dispatch, type SetStateAction } from "react";
+import { startTransition, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -400,16 +400,27 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
     void navigate({ search: next.size === 0 ? "" : `?${next}` }, { replace: true, preventScrollReset: true });
   };
   const sharingPage = sharing === null ? undefined : data.pages.find((p) => p.id === sharing.pageId);
+  // Every action has a number, given as it starts. Words that come later (after an answer, or after the list is read) are drawn only
+  // if no newer action has started since: the newer one's own words, a refusal included, are never replaced (T-0261).
+  const actions = useRef(0);
   const send = (fields: Record<string, string>) => {
+    actions.current += 1;
     setShowing("fetcher");
     void fetcher.submit({ csrf: session.csrf, ...fields, ...(spaceId === null ? {} : { space: spaceId }) }, { method: "post" });
   };
   // In a transition, as the router draws a list it has read: words said right after a read are then drawn with that list, not one frame before it (T-0261).
-  const say = (ok: boolean, text: string, to?: { address: string; label: string }) =>
-    startTransition(() => {
-      setOwn({ ok, text, ...(to === undefined ? {} : { to })});
-      setShowing("own");
-    });
+  const begin = () => {
+    const mine = ++actions.current;
+    return (ok: boolean, text: string, to?: { address: string; label: string }) => {
+      if (mine !== actions.current) return;
+      startTransition(() => {
+        setOwn({ ok, text, ...(to === undefined ? {} : { to })});
+        setShowing("own");
+      });
+    };
+  };
+  /** An action whose words are known at once (Copy link). */
+  const say = (ok: boolean, text: string) => begin()(ok, text);
 
   const pages = data.pages.map((p) => (chosen.has(p.id) ? { ...p, pinnedAt: chosen.get(p.id)?.at ?? null } : p));
   const searching = q !== null && q !== "";
@@ -443,6 +454,7 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
   };
 
   async function pin(page: PageData, pinning: boolean) {
+    const sayLater = begin();
     // A pin shows at once, on top of whatever the list says, and stays until the list agrees (also across a folder or a search).
     const mine: Choice = { at: pinning ? new Date().toISOString() : null, saved: false };
     setChosen((now) => new Map(now).set(page.id, mine));
@@ -450,7 +462,7 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
     const done = await inClickOrder(() => setPinned(session.csrf, page.id, pinning, spaceId)).catch(() => ({ ok: false as const, code: "failed" }));
     if (done.ok) {
       setChosen((now) => (now.get(page.id) === mine ? new Map(now).set(page.id, { ...mine, saved: true }) : now));
-      say(true, pinning ? `Pinned “${page.title}”.` : `Unpinned “${page.title}”.`);
+      sayLater(true, pinning ? `Pinned “${page.title}”.` : `Unpinned “${page.title}”.`);
       await revalidator.revalidate();
       return;
     }
@@ -461,7 +473,7 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
       next.delete(page.id);
       return next;
     });
-    say(false, FAILED[done.code] ?? "Nothing was changed. Please try again.");
+    sayLater(false, FAILED[done.code] ?? "Nothing was changed. Please try again.");
   }
 
   // The bulk actions are for the ticked pages of the open tab (ticked folders and the other tab's pages are left out of them), and each is offered only where it would change something.
@@ -475,6 +487,7 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
 
   /** The selection goes in requests of at most BULK_MAX pages, one after the other (a selection of 50 or fewer is one request); the server does each page by the one-page action's own rules and answers for each, and the answers are read as one. */
   async function runBulk(kind: BulkAction, list: PageData[]) {
+    const sayLater = begin();
     setWorking(true);
     const failed = new Map<string, string>();
     const done = new Set<string>();
@@ -498,10 +511,10 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
     const n = (count: number) => (count === 1 ? "1 page" : `${count} pages`);
     const past = { public: "made public", private: "made private", archive: "archived", restore: "restored", pin: "pinned", unpin: "unpinned" }[kind];
     if (failed.size === 0) {
-      say(true, `${n(done.size)} ${past}.${kind === "archive" ? " Their links now answer as unknown links." : kind === "restore" ? " Their links work again." : ""}`);
+      sayLater(true, `${n(done.size)} ${past}.${kind === "archive" ? " Their links now answer as unknown links." : kind === "restore" ? " Their links work again." : ""}`);
     } else {
       const reasons = [...new Set(failed.values())].join("; ");
-      say(false, `${done.size} of ${list.length} pages ${past}. ${failed.size === 1 ? "1 page was" : `${failed.size} pages were`} not changed because ${reasons}. ${failed.size === 1 ? "It stays" : "They stay"} ticked.`);
+      sayLater(false, `${done.size} of ${list.length} pages ${past}. ${failed.size === 1 ? "1 page was" : `${failed.size} pages were`} not changed because ${reasons}. ${failed.size === 1 ? "It stays" : "They stay"} ticked.`);
     }
   }
 
@@ -510,6 +523,7 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
    * what moved leaves the list (the router reads it again) and the notice names where it went, with a link to it.
    */
   async function moveToSpace(list: PageData[], to: string | null): Promise<NotMoved[]> {
+    const sayLater = begin();
     const left: NotMoved[] = [];
     const done = new Set<string>();
     for (let from = 0; from < list.length; from += BULK_MAX) {
@@ -526,12 +540,12 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
       const what = done.size === 1 ? `“${list.find((p) => done.has(p.id))?.title ?? ""}”` : `${done.size} pages`;
       setSelected((now) => new Set([...now].filter((key) => !(key.startsWith("page:") && done.has(key.slice(5))))));
       await revalidator.revalidate();
-      say(true, `Moved ${what} to ${name}.`, { address: pagesAddress(to), label: `Open ${name}` });
+      sayLater(true, `Moved ${what} to ${name}.`, { address: pagesAddress(to), label: `Open ${name}` });
     }
     return left;
   }
 
-  async function move(keys: string[], to: string | null): Promise<Change> {
+  async function move(keys: string[], to: string | null, sayLater = begin()): Promise<Change> {
     if (keys.length > MOVE_MAX) return { ok: false, code: "invalid_request", message: `Move at most ${MOVE_MAX} items at once.` };
     const done = await moveItems(session.csrf, to, idsOf(keys, "page"), idsOf(keys, "folder"), spaceId);
     if (done.ok) {
@@ -539,7 +553,7 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
       // The words are built from the list as it was (a moved item's name), and said once the list is read again.
       const words = `Moved ${labelOf(keys)} to ${pathLabel(folders, to)}.`;
       await revalidator.revalidate();
-      say(true, words);
+      sayLater(true, words);
     }
     return done;
   }
@@ -562,9 +576,10 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
     setDragging(null);
     const over = event.over === null ? null : String(event.over.id);
     if (moving === null || over === null || !over.startsWith("into:")) return;
-    const done = await move(moving, over === "into:top" ? null : over.slice("into:".length));
+    const sayLater = begin();
+    const done = await move(moving, over === "into:top" ? null : over.slice("into:".length), sayLater);
     // The card was never moved on the screen, so a refused drop leaves it where it was: the words say why.
-    if (!done.ok) say(false, refusedWords(done, MOVE_REFUSED));
+    if (!done.ok) sayLater(false, refusedWords(done, MOVE_REFUSED));
   }
 
   // Nothing may be dropped on a folder that is being moved, or on one inside it.
@@ -807,10 +822,11 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
             initial=""
             action="Create folder"
             run={async (name) => {
+              const sayLater = begin();
               const done = await makeFolder(session.csrf, name, place, spaceId);
               if (done.ok) {
                 await revalidator.revalidate();
-                say(true, "The folder is made.");
+                sayLater(true, "The folder is made.");
               }
               return done;
             }}
@@ -824,10 +840,11 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
             initial={dialog.folder.name}
             action="Save name"
             run={async (name) => {
+              const sayLater = begin();
               const done = await renameFolder(session.csrf, dialog.folder.id, name, spaceId);
               if (done.ok) {
                 await revalidator.revalidate();
-                say(true, "The folder is renamed.");
+                sayLater(true, "The folder is renamed.");
               }
               return done;
             }}
@@ -839,10 +856,11 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
             folder={dialog.folder}
             folders={folders}
             run={async () => {
+              const sayLater = begin();
               const done = await deleteFolder(session.csrf, dialog.folder.id, spaceId);
               if (done.ok) {
                 await revalidator.revalidate();
-                say(true, `The folder is deleted. What was in it is now in ${pathLabel(folders, dialog.folder.parentId)}.`);
+                sayLater(true, `The folder is deleted. What was in it is now in ${pathLabel(folders, dialog.folder.parentId)}.`);
               }
               return done;
             }}
@@ -855,9 +873,12 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
             page={dialog.page}
             csrf={session.csrf}
             space={spaceId}
-            done={async (name) => {
-              await revalidator.revalidate();
-              say(true, name === null ? "The short name is removed." : "The short name is saved.");
+            start={() => {
+              const sayLater = begin();
+              return async (name) => {
+                await revalidator.revalidate();
+                sayLater(true, name === null ? "The short name is removed." : "The short name is saved.");
+              };
             }}
             onClose={() => setDialog(null)}
           />
