@@ -225,6 +225,33 @@ describe("only the domain owner's public pages", () => {
   });
 });
 
+describe("what the home's cards are given", () => {
+  const shot = (artifactId: string, version: number, key: string | null) =>
+    sql("UPDATE versions SET screenshot_key = ? WHERE artifact_id = ? AND version = ?", key, artifactId, version);
+
+  it("is the name, title, date and whether there is a screenshot, by the rule the preview answers by", async () => {
+    const { a, mine } = await two();
+    const card = async () => {
+      const site = await viewSite({ host: HOST }, ctx);
+      return site.ok ? site.value.pages : null;
+    };
+    const preview = async () => (await viewSitePreview({ host: HOST, name: "roadmap" }, ctx)).ok;
+    expect(await card()).toEqual([{ name: "roadmap", title: "A roadmap", date: expect.any(String), hasPicture: false }]);
+    expect(await preview()).toBe(false);
+
+    await env.ARTIFACTS.put("shots/one", new Uint8Array([1]));
+    await shot(mine.artifactId, 1, "shots/one");
+    expect([(await card())![0]!.hasPicture, await preview()]).toEqual([true, true]);
+
+    // A new version without its own screenshot yet: the earlier one stands in, on the card as at the address.
+    expect((await post(`/v1/artifacts/${mine.artifactId}/versions`, { title: "A second", html: html("A second"), baseVersion: 1 }, a.key)).status).toBe(201);
+    expect([(await card())![0]!.hasPicture, await preview()]).toEqual([true, true]);
+
+    await sql("UPDATE artifacts SET visibility = 'restricted' WHERE id = ?", mine.artifactId);
+    expect([await card(), await preview()]).toEqual([[], false]);
+  });
+});
+
 describe("pictures", () => {
   async function picture(artifactId: string, id: string) {
     await env.ARTIFACTS.put(`images/${id}`, new Uint8Array([1, 2, 3]));

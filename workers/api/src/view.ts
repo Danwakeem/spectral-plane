@@ -16,6 +16,7 @@ import {
   writeSiteState,
   writeState,
   type CapabilityError,
+  type SiteListedPage,
   type ViewedPage,
 } from "@spectral/core";
 import { logEvent } from "@spectral/core/log";
@@ -114,7 +115,7 @@ export class ViewResolver extends WorkerEntrypoint<Env> {
   }
 
   /** A live domain's home list, or null. */
-  async siteHome(host: string): Promise<{ hostname: string; pages: { name: string; title: string; date: string }[] } | null> {
+  async siteHome(host: string): Promise<{ hostname: string; pages: SiteListedPage[] } | null> {
     const site = await siteRead((store) => viewSite({ host }, { store }), this.env);
     // The owner's id stays here: the viewer has no use for it.
     return site && { hostname: site.hostname, pages: site.pages };
@@ -128,6 +129,12 @@ export class ViewResolver extends WorkerEntrypoint<Env> {
   /** The screenshot of a page of a live domain, or null. */
   async sitePreview(host: string, linkId: string): Promise<Uint8Array | null> {
     const preview = await siteRead((store) => viewSitePreview({ host, linkId }, { store }), this.env);
+    return preview && preview.bytes;
+  }
+
+  /** `sitePreview` by short name, for the home's cards: they name no link id (T-0269). */
+  async siteNamedPreview(host: string, name: string): Promise<Uint8Array | null> {
+    const preview = await siteRead((store) => viewSitePreview({ host, name }, { store }), this.env);
     return preview && preview.bytes;
   }
 

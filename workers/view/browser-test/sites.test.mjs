@@ -45,6 +45,9 @@ beforeAll(async () => {
   await sql("INSERT INTO state_slots (artifact_id, key, value, seq, updated_at, updated_by) VALUES (?, 'pick', '\"free\"', 1, ?, 'e2e')", id, AT);
   await workers.bucket.put("images/browser", PNG);
   await sql("INSERT INTO images (id_hash, artifact_id, r2_key, content_type, sha256, bytes, created_at, created_by) VALUES (?, ?, 'images/browser', 'image/png', 's', ?, ?, 'e2e')", createHash("sha256").update(IMAGE).digest("hex"), id, PNG.length, AT);
+  // The page's screenshot, for its card on the home.
+  await workers.bucket.put("shots/browser", PNG);
+  await sql("UPDATE versions SET screenshot_key = 'shots/browser' WHERE artifact_id = ?", id);
   browser = await chromium.launch();
 }, 120_000);
 
@@ -72,6 +75,10 @@ it("opens a named page from the home list, with its styles, a picture and its st
   page.on("console", (message) => /Content Security Policy/i.test(message.text()) && blocked.push(message.text()));
 
   await page.goto(`${SITE}/`);
+  // The card's picture loads under the home's own policy (T-0269).
+  const picture = page.locator(`img[src="/i/roadmap/preview.jpg"]`);
+  await picture.evaluate((image) => image.decode());
+  expect(await picture.evaluate((image) => image.naturalWidth)).toBe(1);
   await page.getByRole("link", { name: "view test" }).click();
   await page.waitForFunction(() => document.title === "shown 1");
   expect(page.url()).toBe(`${SITE}/roadmap`);

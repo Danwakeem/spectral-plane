@@ -44,7 +44,8 @@ A space's own domain shows **public pages of its owner only** (the account or sp
 
 | Request | Answer |
 | --- | --- |
-| `GET`/`HEAD /` | `200`, the home list (`src/site-home.ts`): the owner's **named** public pages, title (escaped) and date of the version shown, newest first, at most 100, under the domain's name. Server-built, no script |
+| `GET`/`HEAD /` | `200`, the home ([cards](#the-home-of-a-domain), `src/site-home.ts`): the owner's **named** public pages, newest first, at most 100, under the domain's name. Server-built, no script |
+| `GET`/`HEAD /i/<name>/preview.jpg` | a card's picture: the screenshot of the listed page with that short name, by the rule of `/a/<linkId>/preview.jpg`. Unknown, restricted, unnamed, another owner's and no screenshot are one `404` |
 | `GET`/`HEAD /<name>` | `200`, the page with that short name, as stored |
 | `GET`/`HEAD /a/<linkId>` | `200`, the page, as stored |
 | `GET`/`HEAD /a/<linkId>/preview.jpg` | the screenshot, as on the viewer's own host |
@@ -58,6 +59,15 @@ A space's own domain shows **public pages of its owner only** (the account or sp
 - **Headers:** the same set on every answer, `sandbox` included. The CSP names **both** origins, the artifact origin's and the domain's, the latter built from the **stored** host name (`withSiteSecurityHeaders`, `withSitePageSecurityHeaders`). The live-page policy covers `/<name>` as well as `/a/<linkId>`.
 - **Short names:** 1 to 63 of `a-z`, `0-9` and `-`, no `-` at either end, not `a`, `i`, `s`, `sdk`, `cdn-cgi`, `favicon`, `robots` or `sitemap`, and not shaped like a link id (`packages/core/src/site-names.ts`).
 - Cookies the visitor's browser holds for the domain's parent are never read or logged.
+
+### The home of a domain
+
+A card for each listed page, drawn as the app draws its Pages screen (T-0269): the same grid (one column, two from 40rem, three from 64rem), card, picture area, colours (light and dark by `prefers-color-scheme`) and date words. A card is one link to `/<name>`: the screenshot (or a placeholder), the title (escaped, at most two lines) and the date of the version shown (in UTC). With nothing listed: "No pages here yet."
+
+- The values are copied from `workers/api/app` by hand, as plain CSS in the page: a change to the app's look does not reach the home by itself.
+- The app's typefaces are inline as `data:` fonts (`src/site-fonts.ts`, generated; about 118 KB of each home answer), which the policy already allows.
+- A card's picture is under `/i/` because the policy loads pictures only from `/i/` and `/_sdk/`. It names no link id. A missing one is not counted as a guess, like `/<name>`.
+- The home and the pictures say `Cache-Control: no-store, no-transform`, as every answer does, so a take-down removes the card and its picture at the next request.
 
 ## Security headers
 

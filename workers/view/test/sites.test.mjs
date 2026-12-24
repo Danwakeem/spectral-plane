@@ -51,7 +51,7 @@ async function made(owner, text, name) {
   const linkId = await workers.publish(html(text));
   const { artifact_id: id } = await workers.db.prepare("SELECT artifact_id FROM links WHERE link_hash = ?").bind(sha256(linkId)).first();
   await sql("UPDATE artifacts SET owner = ?, title = ? WHERE id = ?", owner, text, id);
-  await sql("UPDATE versions SET title = ? WHERE artifact_id = ?", text, id);
+  await sql("UPDATE versions SET title = ?, created_at = ? WHERE artifact_id = ?", text, AT, id);
   if (name) await sql("INSERT INTO page_names (artifact_id, owner, name, set_at) VALUES (?, ?, ?, ?)", id, owner, name, AT);
   // A slot visitors may change, a picture, and a screenshot that a link preview on speck.page names.
   await sql("UPDATE artifacts SET visitor_edits = 'on' WHERE id = ?", id);
@@ -65,9 +65,18 @@ async function made(owner, text, name) {
   return { id, linkId, imageId, html: html(text) };
 }
 
+/** The home's cards: where each leads, its picture's address or null, its title as written in the HTML, and its date. */
+const cards = (home) =>
+  [...home.matchAll(/<li>(.*?)<\/li>/g)].map(([, card]) => ({
+    href: /<a href="([^"]*)"/.exec(card)[1],
+    picture: /<img src="([^"]*)" alt="" width="1200" height="630" loading="lazy"/.exec(card)?.[1] ?? null,
+    title: /<h2>(.*)<\/h2>/.exec(card)[1],
+    date: /<time datetime="([^"]*)"[^>]*>Published Dec 1(?:, 2026)?<\/time>/.exec(card)[1],
+  }));
+
 /** Every path a request could try, for one of the pages. */
 const paths = (page) => [
-  "/", "/roadmap", `/a/${page.linkId}`, `/a/${page.linkId}/preview.jpg`, `/s/${page.linkId}`, "/s/roadmap", `/i/${page.imageId}`,
+  "/", "/roadmap", "/i/roadmap/preview.jpg", `/a/${page.linkId}`, `/a/${page.linkId}/preview.jpg`, `/s/${page.linkId}`, "/s/roadmap", `/i/${page.imageId}`,
   "/robots.txt", "/favicon.svg", "/favicon.ico", "/_sdk/@speck/look@0.2.0/look.css", "/v1/whoami", "/mcp", "/_api/pages", "/authorize",
 ];
 
@@ -140,10 +149,11 @@ describe("a live domain", () => {
     expect(home.status).toBe(200);
     expect(home.headers).toEqual({ ...SECURITY, "content-security-policy": policy(SITE), "content-type": "text/html; charset=utf-8" });
     expect(home.text).toContain(`<h1>${HOST}</h1>`);
-    expect(home.text.match(/<li>.*<\/li>/g)).toEqual([
-      expect.stringContaining('<li><a href="/roadmap">Roadmap &lt;b&gt;&quot;A&quot; &amp; co&lt;/b&gt;</a> <time datetime="'),
+    expect(cards(home.text)).toEqual([
+      { href: "/roadmap", picture: "/i/roadmap/preview.jpg", title: "Roadmap &lt;b&gt;&quot;A&quot; &amp; co&lt;/b&gt;", date: AT },
     ]);
-    expect(home.text).not.toMatch(/<script|<b>|Hidden|Shared by hand|Roadmap B/i);
+    // The stylesheet and `aria-hidden` are fixed text of the viewer's own, which say "hidden".
+    expect(home.text.replace(/<style>[\s\S]*<\/style>| aria-hidden="true"/g, "")).not.toMatch(/<script|<b>|Hidden|Shared by hand|Roadmap B/i);
   });
 
   it.each(["/roadmap", "/a/{link}"])("serves the page at %s as stored, with no preview tags, under both origins", async (path) => {
@@ -224,6 +234,77 @@ describe("a live domain", () => {
       for (const path of paths(pages.a)) expect((await ask(SITE + path)).status, path).toBe(404);
     } finally {
       await sql("UPDATE accounts SET suspended_at = NULL WHERE id = 'owner-a'");
+    }
+  });
+});
+
+// T-0269: the cards, and their pictures at `/i/<name>/preview.jpg`. What the home and that address say of anything not listed is the boundary.
+describe("a domain's cards", () => {
+  const home = () => ask(`${SITE}/`);
+  const shot = (name) => ask(`${SITE}/i/${name}/preview.jpg`);
+
+  beforeAll(async () => {
+    pages.plan = await made("owner-a", "Plan without a picture", "plan");
+    pages.notes = await made("owner-a", "Notes without a picture", "notes");
+    pages.archived = await made("owner-a", "Archived draft", "old-draft");
+    pages.moved = await made("owner-a", "Handed over", "handover");
+    pages.unnamed = await made("owner-a", "Public yet unnamed");
+    await sql("UPDATE versions SET screenshot_key = NULL WHERE artifact_id IN (?, ?)", pages.plan.id, pages.notes.id);
+    // Archived and taken down are both a revoked link.
+    await sql("UPDATE links SET revoked_at = ? WHERE artifact_id = ?", AT, pages.archived.id);
+    await sql("UPDATE artifacts SET owner = 'owner-b' WHERE id = ?", pages.moved.id);
+  });
+
+  it("shows a card for each listed page, with a picture only where there is a screenshot", async () => {
+    expect(cards((await home()).text).map(({ href, picture, title }) => [href, picture, title])).toEqual([
+      ["/notes", null, "Notes without a picture"],
+      ["/plan", null, "Plan without a picture"],
+      ["/roadmap", "/i/roadmap/preview.jpg", "Roadmap &lt;b&gt;&quot;A&quot; &amp; co&lt;/b&gt;"],
+    ]);
+    const picture = await shot("roadmap");
+    expect([picture.status, picture.bytes]).toEqual([200, JPEG]);
+    expect(picture.headers).toEqual({ ...SECURITY, "content-security-policy": policy(SITE), "content-type": "image/jpeg" });
+  });
+
+  it("says nothing of a page that is not listed: not in the home, and no picture by its name", async () => {
+    const { text } = await home();
+    for (const page of [pages.b, pages.hidden, pages.archived, pages.moved, pages.unnamed]) {
+      for (const marker of [page.linkId, page.imageId, page.id]) expect(text).not.toContain(marker);
+    }
+    for (const marker of ["owner-a", "owner-b", "Roadmap B", "Hidden", "/hidden", "Archived draft", "old-draft", "Handed over", "handover", "Public yet unnamed"]) {
+      expect(text).not.toContain(marker);
+    }
+    const unknown = await shot("nothing-here");
+    expect(unknown.status).toBe(404);
+    // Restricted, archived, another owner's, a listed page with no screenshot, and a link id in the name's place.
+    for (const name of ["hidden", "old-draft", "handover", "plan", pages.a.linkId, pages.unnamed.linkId, "Roadmap"]) {
+      expect(await shot(name), name).toEqual(unknown);
+    }
+    expect((await ask(`${OWN}/i/roadmap/preview.jpg`)).status).toBe(404);
+  });
+
+  it("drops the card and its picture at the next request after a take-down", async () => {
+    expect((await shot("roadmap")).status).toBe(200);
+    await sql("UPDATE links SET revoked_at = ? WHERE artifact_id = ?", AT, pages.a.id);
+    try {
+      const after = await home();
+      expect(cards(after.text).map((card) => card.href)).toEqual(["/notes", "/plan"]);
+      expect(after.text).not.toMatch(/roadmap/i);
+      expect((await shot("roadmap")).status).toBe(404);
+    } finally {
+      await sql("UPDATE links SET revoked_at = NULL WHERE artifact_id = ?", pages.a.id);
+    }
+  });
+
+  it("says so when nothing is listed", async () => {
+    await sql("UPDATE accounts SET suspended_at = NULL WHERE id = 'owner-a'");
+    await sql("UPDATE page_names SET owner = 'nobody' WHERE owner = 'owner-a'");
+    try {
+      const empty = await home();
+      expect([empty.status, cards(empty.text)]).toEqual([200, []]);
+      expect(empty.text).toContain("No pages here yet.");
+    } finally {
+      await sql("UPDATE page_names SET owner = 'owner-a' WHERE owner = 'nobody'");
     }
   });
 });

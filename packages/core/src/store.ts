@@ -825,8 +825,8 @@ export interface ArtifactStore extends AbuseStore {
   readLiveDomain(hostname: string): Promise<{ hostname: string; owner: string } | null>;
   /** The link hash of the page this owner gave this short name, if the viewer may show it and it is still this owner's, or null. */
   readNamedLink(owner: string, name: string): Promise<string | null>;
-  /** The owner's named pages the viewer may show, newest first, at most `limit`. `date` is when the version shown was made. */
-  listSitePages(owner: string, limit: number): Promise<{ name: string; title: string; date: string }[]>;
+  /** The owner's named pages the viewer may show, newest first, at most `limit`. */
+  listSitePages(owner: string, limit: number): Promise<SiteListedPage[]>;
   /** The screenshot facts of a page's current version, or null for no such page. */
   screenshotTargetOf(artifactId: string, account?: string | null): Promise<ScreenshotTarget | null>;
   /**
@@ -1164,6 +1164,16 @@ export interface PendingJoin {
 }
 
 /** One comment as stored (R-0016 §3). `label`, `via` and `viaName` are the credential's, never the person's. */
+/** One page of a domain's home list: what its card shows, and nothing more (T-0269). No id of any kind. */
+export interface SiteListedPage {
+  name: string;
+  title: string;
+  /** When the version shown was made, ISO 8601. */
+  date: string;
+  /** Whether there is a screenshot to show for it, by the rule the preview address answers by. */
+  hasPicture: boolean;
+}
+
 export interface StoredComment {
   commentId: string;
   body: string;
