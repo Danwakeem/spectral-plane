@@ -1,7 +1,7 @@
 ---
 id: T-0264
 title: "In-app assistant B5: the chat screen"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
