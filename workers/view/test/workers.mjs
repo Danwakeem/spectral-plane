@@ -27,7 +27,8 @@ const options = {
   format: "esm",
   write: false,
   conditions: ["workerd", "worker", "browser"],
-  external: ["cloudflare:*", "node:*", "async_hooks"],
+  // "path": mimetext, inside the Agents SDK, imports the built-in by its bare name; workerd resolves it, as in Wrangler's bundle.
+  external: ["cloudflare:*", "node:*", "async_hooks", "path"],
   // As Wrangler loads them (default rules, and "rules" in the API's config): the page preview's interface is an .html file read as text, and the look stylesheets it carries are .css files read as text.
   loader: { ".html": "text", ".css": "text" },
 };

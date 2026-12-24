@@ -1857,6 +1857,16 @@ want "app react: a key is no space session" 403
 json_headers_are "app react: a key is no space session"
 echo "smoke: ok: app react: the space routes refuse a person with no session, a stranger's Origin and a key, in fixed JSON"
 
+# The in-app assistant (T-0263): its routes are a signed-in person's alone. With no session they refuse before anything is read or sent, so the smoke calls no model.
+app_request "app react: the assistant's chats without a session" /_api/agent/chats
+want "app react: the assistant's chats without a session" 401
+json_headers_are "app react: the assistant's chats without a session"
+check "app react: the assistant's chats without a session: one fixed error and nothing else" '. == {"error": {"code": "unauthorized"}}'
+app_request "app react: a chat start from elsewhere" /_api/agent/chats -X POST -H 'Origin: https://elsewhere.invalid' -H 'Content-Type: application/json' --data '{}'
+want "app react: a chat start from elsewhere" 403
+json_headers_are "app react: a chat start from elsewhere"
+echo "smoke: ok: app react: the assistant's routes refuse a person with no session and a stranger's Origin"
+
 # Browse (T-0152): the list and the copy of a template are the app's own. With no session both refuse in fixed JSON, a stranger's Origin is refused, and a key is no
 # session, so no key makes a page from a template. (Nothing is created: the smoke has no session.)
 app_request "app react: /_api/templates without a session" /_api/templates
