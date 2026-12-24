@@ -1,7 +1,7 @@
 ---
 id: T-0262
 title: "Custom domains: three follow-ups from the D3 review, before going live"
-status: ready
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
