@@ -2,7 +2,7 @@
 // (`/_frame/pages/<id>?v=<n>`): the frame's own header makes it a sandbox, and the app's policy lets it frame nothing else. Everything
 // that comes from the page or from a note (titles, snapshots, quotes, notes, names) is drawn here as text, and no node of the stored
 // page is ever put into this document.
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { startTransition, useCallback, useState, useSyncExternalStore } from "react";
 import { ArchiveRestoreIcon, ArrowLeftIcon, ArrowRightLeftIcon, BotIcon, ClipboardCopyIcon, ExternalLinkIcon, GlobeIcon, LinkIcon, LockIcon, MessageSquareIcon, MessageSquarePlusIcon, MoreHorizontalIcon, RefreshCwIcon, TagIcon, UsersIcon, XIcon } from "lucide-react";
 import { Link, useFetcher, useLoaderData, useRevalidator, useRouteLoaderData, useSearchParams, type ActionFunctionArgs, type LoaderFunctionArgs } from "react-router";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -433,8 +433,9 @@ export function Component() {
     const result = answer.ok ? answer.results.get(page.id) : undefined;
     if (result?.ok === true) {
       const name = to === null ? "Personal" : (spaces.find((x) => x.id === to)?.name ?? "the space");
-      setLinkSaid((was) => ({ ok: true, text: `Moved to ${name}.`, n: (was?.n ?? 0) + 1 }));
       await revalidator.revalidate();
+      // In a transition, so the words are drawn with the page that was read, not one frame before it (T-0261).
+      startTransition(() => setLinkSaid((was) => ({ ok: true, text: `Moved to ${name}.`, n: (was?.n ?? 0) + 1 })));
       return [];
     }
     return [{ title: page.title, message: (answer.ok ? (result?.ok === false ? result.message : null) : answer.message) ?? "Nothing was moved. Please try again." }];
@@ -501,7 +502,8 @@ export function Component() {
   );
 
   const say = (ok: boolean, text: string) => setLinkSaid((was) => ({ ok, text, n: (was?.n ?? 0) + 1 }));
-  const status = fetcher.data;
+  // Not while the page is read again after a change: the words and the view they speak of are drawn together (T-0261).
+  const status = fetcher.state === "loading" ? undefined : fetcher.data;
   const notice = view.copied !== null && view.copied !== closedNotice ? view.copied : null;
 
   return (
@@ -867,8 +869,8 @@ export function Component() {
           csrf={session.csrf}
           space={spaceId}
           done={async (name) => {
-            say(true, name === null ? "The short name is removed." : "The short name is saved.");
             await revalidator.revalidate();
+            startTransition(() => say(true, name === null ? "The short name is removed." : "The short name is saved."));
           }}
           onClose={() => setNaming(false)}
         />

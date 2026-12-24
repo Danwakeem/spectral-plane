@@ -1,4 +1,4 @@
-import { useState, type Dispatch, type SetStateAction } from "react";
+import { startTransition, useState, type Dispatch, type SetStateAction } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -404,10 +404,12 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
     setShowing("fetcher");
     void fetcher.submit({ csrf: session.csrf, ...fields, ...(spaceId === null ? {} : { space: spaceId }) }, { method: "post" });
   };
-  const say = (ok: boolean, text: string, to?: { address: string; label: string }) => {
-    setOwn({ ok, text, ...(to === undefined ? {} : { to })});
-    setShowing("own");
-  };
+  // In a transition, as the router draws a list it has read: words said right after a read are then drawn with that list, not one frame before it (T-0261).
+  const say = (ok: boolean, text: string, to?: { address: string; label: string }) =>
+    startTransition(() => {
+      setOwn({ ok, text, ...(to === undefined ? {} : { to })});
+      setShowing("own");
+    });
 
   const pages = data.pages.map((p) => (chosen.has(p.id) ? { ...p, pinnedAt: chosen.get(p.id)?.at ?? null } : p));
   const searching = q !== null && q !== "";
@@ -523,8 +525,8 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
       const name = to === null ? "Personal" : (spaces.find((s) => s.id === to)?.name ?? "the space");
       const what = done.size === 1 ? `“${list.find((p) => done.has(p.id))?.title ?? ""}”` : `${done.size} pages`;
       setSelected((now) => new Set([...now].filter((key) => !(key.startsWith("page:") && done.has(key.slice(5))))));
-      say(true, `Moved ${what} to ${name}.`, { address: pagesAddress(to), label: `Open ${name}` });
       await revalidator.revalidate();
+      say(true, `Moved ${what} to ${name}.`, { address: pagesAddress(to), label: `Open ${name}` });
     }
     return left;
   }
@@ -534,8 +536,10 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
     const done = await moveItems(session.csrf, to, idsOf(keys, "page"), idsOf(keys, "folder"), spaceId);
     if (done.ok) {
       setSelected(new Set());
-      say(true, `Moved ${labelOf(keys)} to ${pathLabel(folders, to)}.`);
+      // The words are built from the list as it was (a moved item's name), and said once the list is read again.
+      const words = `Moved ${labelOf(keys)} to ${pathLabel(folders, to)}.`;
       await revalidator.revalidate();
+      say(true, words);
     }
     return done;
   }
@@ -597,7 +601,8 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
       </div>
     );
 
-  const shownWords: { ok: boolean; text: string; to?: { address: string; label: string } } | null = showing === "own" ? own : fetcher.data ? { ok: fetcher.data.ok, text: fetcher.data.message } : null;
+  // The fetcher's words wait while the list is read again after its change, so that they and the cards are drawn together (T-0261). Words said by `say` after a change are said after the list is read; a pin's card shows its new state at once, so its words need not wait.
+  const shownWords: { ok: boolean; text: string; to?: { address: string; label: string } } | null = showing === "own" ? own : fetcher.data && fetcher.state !== "loading" ? { ok: fetcher.data.ok, text: fetcher.data.message } : null;
 
   return (
     <DndContext
@@ -804,8 +809,8 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
             run={async (name) => {
               const done = await makeFolder(session.csrf, name, place, spaceId);
               if (done.ok) {
-                say(true, "The folder is made.");
                 await revalidator.revalidate();
+                say(true, "The folder is made.");
               }
               return done;
             }}
@@ -821,8 +826,8 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
             run={async (name) => {
               const done = await renameFolder(session.csrf, dialog.folder.id, name, spaceId);
               if (done.ok) {
-                say(true, "The folder is renamed.");
                 await revalidator.revalidate();
+                say(true, "The folder is renamed.");
               }
               return done;
             }}
@@ -836,8 +841,8 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
             run={async () => {
               const done = await deleteFolder(session.csrf, dialog.folder.id, spaceId);
               if (done.ok) {
-                say(true, `The folder is deleted. What was in it is now in ${pathLabel(folders, dialog.folder.parentId)}.`);
                 await revalidator.revalidate();
+                say(true, `The folder is deleted. What was in it is now in ${pathLabel(folders, dialog.folder.parentId)}.`);
               }
               return done;
             }}
@@ -851,8 +856,8 @@ function Screen({ data, chosen, setChosen }: { data: Listed; chosen: ReadonlyMap
             csrf={session.csrf}
             space={spaceId}
             done={async (name) => {
-              say(true, name === null ? "The short name is removed." : "The short name is saved.");
               await revalidator.revalidate();
+              say(true, name === null ? "The short name is removed." : "The short name is saved.");
             }}
             onClose={() => setDialog(null)}
           />

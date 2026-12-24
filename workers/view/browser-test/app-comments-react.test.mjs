@@ -114,6 +114,18 @@ const PLAN = (extra = "") => `<!doctype html><html><head><meta charset="utf-8">$
 const anchor = (id, tag, snapshot, at = { fx: 0.5, fy: 0.5 }) => ({ tag, id, snapshot, at });
 
 let key, accountId, plan, planThreads;
+/** Holds the reads of `pattern`: `asked` resolves when the first one is made, and none is answered before `release()`. */
+async function holdRead(pattern) {
+  let release, held;
+  const gate = new Promise((resolve) => (release = resolve));
+  const asked = new Promise((resolve) => (held = resolve));
+  await page.route(pattern, async (route) => {
+    held();
+    await gate;
+    await route.continue();
+  });
+  return { asked, release };
+}
 const gone = "00000000-0000-7000-8000-000000000000";
 
 describe("the commenting view", () => {
@@ -442,7 +454,15 @@ describe("an archived page", () => {
     // Nothing of it is served: the frame address and the preview answer as an unknown route and an unknown page.
     const asked = await page.evaluate(async (id) => [(await fetch(`/_api/pages/${id}/preview`)).status, (await fetch(`/_frame/pages/${id}?v=1`)).status], kept.artifactId);
     expect(asked).toEqual([404, 404]);
+    // Hold the page's next read (T-0261): the page is restored already, the view still says it is archived, so it must not say it was restored yet.
+    const read = await holdRead(`**/_api/pages/${kept.artifactId}`);
     await page.getByRole("button", { name: "Restore" }).click();
+    await read.asked;
+    await see(page.getByText("This page is archived. Restore it to see it and to comment."));
+    expect(await page.getByText("The page is restored.").count()).toBe(0);
+    read.release();
+    await see(page.getByRole("status").filter({ hasText: "The page is restored. Its link works again." }));
+    await page.unroute(`**/_api/pages/${kept.artifactId}`);
     await see(frameOf().locator("h1", { hasText: "Quarterly plan" }));
     await poll(() => bubbleNumbers(frameOf()), [1]);
     await count(page.getByText("This page is archived."), 0);

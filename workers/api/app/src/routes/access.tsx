@@ -75,7 +75,8 @@ export function Component() {
         <p className="mt-1 text-sm text-muted-foreground">Let agents and scripts publish pages as you.</p>
       </div>
 
-      <Said outcome={fetcher.data} />
+      {/* Not while the lists are read again after a change: the words and the rows they speak of are drawn together (T-0261). */}
+      <Said outcome={fetcher.state === "loading" ? undefined : fetcher.data} />
 
       <Notices landing={landing} csrf={session.csrf} busy={busy} onDismiss={(provider) => send({ intent: "dismiss", provider })} />
 

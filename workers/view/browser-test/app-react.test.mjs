@@ -121,6 +121,18 @@ const shot = async (name) => {
 
 const MARKUP = `<img src=x onerror="window.pwned=1"> "Q3" & <b>plan</b>`;
 let key, accountId, plain, marked, third;
+/** Holds the reads of `pattern`: `asked` resolves when the first one is made, and none is answered before `release()`. */
+async function holdRead(pattern) {
+  let release, held;
+  const gate = new Promise((resolve) => (release = resolve));
+  const asked = new Promise((resolve) => (held = resolve));
+  await page.route(pattern, async (route) => {
+    held();
+    await gate;
+    await route.continue();
+  });
+  return { asked, release };
+}
 
 describe("the Pages screen", () => {
   it("shows an empty state to a new person, and sends a visitor with no session home", async () => {
@@ -235,8 +247,17 @@ describe("the Pages screen", () => {
     // Confirmed.
     await card("Lisbon").getByRole("button", { name: /Actions for/ }).click();
     await page.getByRole("menuitem", { name: "Archive" }).click();
+    // Hold the list's next read (T-0261): the page is archived already, its card is still listed, so the screen must not say so yet.
+    const list = /\/_api\/pages(\?[^/]*)?$/;
+    const read = await holdRead(list);
     await page.getByRole("alertdialog").getByRole("button", { name: "Archive" }).click();
+    await read.asked;
+    expect(await status(third.viewUrl)).toBe(404);
+    await see(page.getByRole("tab", { name: /Published 3/ }));
+    expect(await page.getByText("The page is archived.").count()).toBe(0);
+    read.release();
     await text(page.getByRole("status"), "The page is archived. Its link now answers as an unknown link.");
+    await page.unroute(list);
     await see(page.getByRole("tab", { name: /Published 2/ }));
     await see(page.getByRole("tab", { name: /Archived 1/ }));
     expect(await status(third.viewUrl)).toBe(404);
