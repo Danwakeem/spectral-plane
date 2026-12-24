@@ -150,6 +150,7 @@ describe("a first message makes a private page", () => {
     expect(await pageRow(artifact.id)).toEqual({ owner: me.accountId, visibility: "restricted", version: 1, createdBy: "assistant" });
     expect(reply).toMatchObject({ role: "assistant", artifactId: artifact.id, url: `${APP}/pages/${artifact.id}` });
     expect(reply.text).toContain(`${APP}/pages/${artifact.id}`);
+    expect(reply.text).toContain("Later messages here change what the page says.");
     for (const socket of [laptop, phone]) {
       const [, asked, answered] = await socket.until(3);
       expect([asked.message.role, asked.message.text]).toEqual(["user", "A camping list with a tent"]);
@@ -191,7 +192,7 @@ describe("a later message changes that page", () => {
     const changedTrip = { ...trip, packing: ["Boots"] };
     const standIn = model(changed(changedTrip));
     const reply = replyOf(await say(me, id, "Add boots to the packing"));
-    expect(reply.text).toBe(`I changed the page: ${APP}/pages/${artifactId}`);
+    expect(reply.text).toBe(`I changed what the page says: ${APP}/pages/${artifactId}`);
     expect(standIn.calls[0]!.inputs.messages[1]!.content).toContain(JSON.stringify(trip));
     expect(await pageRow(artifactId)).toMatchObject({ version: 2, visibility: "restricted" });
     const html = await htmlOf(artifactId);
@@ -213,9 +214,30 @@ describe("a later message changes that page", () => {
     });
     const kept = { title: "Coast", days: [{ title: "Drive", date: "2020-01-02" }], packing: ["Boots"] };
     model(changed(kept));
-    expect(replyOf(await say(me, id, "Add boots")).text).toContain("I changed the page");
+    expect(replyOf(await say(me, id, "Add boots")).text).toContain("I changed what the page says");
     model(changed({ ...kept, days: [...kept.days, { title: "Back", date: "2020-01-03" }] }));
     expect(replyOf(await say(me, id, "Add the way back")).text).toContain("passed");
+  });
+
+  it("makes no version and says so when the data comes back as it was, the call still counted", async () => {
+    const me = await operator();
+    const { id, artifactId } = await made(me);
+    // The same data as another model would write it: fields in another order, spaces around a text, an empty optional field.
+    const standIn = model(changed({ items: [{ text: " Tent " }], title: "Camping", intro: "" }));
+
+    const reply = replyOf(await say(me, id, "Only show one item at a time"));
+
+    expect(reply.text).toBe("I did not change anything. I can change what the page says (its words, items, dates), not how it works or looks.");
+    expect(reply).toMatchObject({ artifactId, url: `${APP}/pages/${artifactId}` });
+    expect(standIn.calls).toHaveLength(1);
+    expect(standIn.calls[0]!.inputs.messages[0]!.content).toContain("reply with the data unchanged");
+    expect((await pageRow(artifactId)).version).toBe(1);
+    expect(await rows("versions")).toHaveLength(1);
+    expect((await rows("model_calls")).at(-1)).toMatchObject({ page: 0, neurons: 12, outcome: "settled" });
+    // The chat can still change the page afterwards.
+    model(changed({ ...LIST, title: "Coast" }));
+    expect(replyOf(await say(me, id, "Call it Coast")).text).toContain("I changed what the page says");
+    expect((await pageRow(artifactId)).version).toBe(2);
   });
 
   const LEFT = "I cannot change a page that others can see yet, so I left it as it is.";
@@ -616,7 +638,7 @@ describe("made public between the last check and the write (T-0264)", () => {
     });
     try {
       const reply = replyOf(await say(me, id, "Call it Changed"));
-      expect(reply.text).not.toContain("I changed the page");
+      expect(reply.text).not.toContain("I changed what the page says");
     } finally {
       env.ARTIFACTS = bucket;
     }
