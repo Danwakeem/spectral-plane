@@ -11,6 +11,7 @@
 import {
   addMyComment,
   checkDomain,
+  findMyDomainSpace,
   connectDomain,
   getDomain,
   removeDomain,
@@ -79,6 +80,7 @@ import {
   setMatching,
   setPictureFromProvider,
   takeDownMyPage,
+  normalHost,
   openMyPage, readMyPageState,
   writeMyPageState,
   type MyPage,
@@ -320,6 +322,7 @@ const KNOWN = new Set([
   "POST /_api/account/new-pages",
   "POST /_api/account/notice/dismiss",
   "GET /_api/domain",
+  "GET /_api/domain/space",
   "POST /_api/domain/connect",
   "POST /_api/domain/check",
   "POST /_api/domain/remove",
@@ -629,6 +632,11 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
       const found = await getDomain({ token, ...spaceIn(new URL(request.url).searchParams) }, { ...context, domains: domainClients(env) });
       return found.ok ? jsonAnswer(found.value) : spaceError(found.error);
     }
+    // A domain home's "Sign in" (T-0273): which of the person's spaces the name is, or null. The session only.
+    case "GET /_api/domain/space": {
+      const found = await findMyDomainSpace({ token, domain: new URL(request.url).searchParams.get("domain") }, context);
+      return found.ok ? jsonAnswer(found.value) : errorAnswer(found.error);
+    }
     case "POST /_api/domain/connect":
     case "POST /_api/domain/check":
     case "POST /_api/domain/remove": {
@@ -852,6 +860,9 @@ export async function handleReact(request: Request, env: Env): Promise<Response 
   if (api) return await apiRoute(request, env, `${request.method} ${pathname}`, session);
   // A visitor with no session is sent home from every one of these addresses, as `/pages` always did.
   // A page's own address is kept while the person signs in, and they come back to it (R-0020 S12): exactly `/pages/<uuid>`, which `resumeTarget` checks again.
+  // A domain home's "Sign in" (T-0273): of its address only a host name is kept, `/pages?domain=<name>`, and nothing is looked up before there is a session.
+  const domain = session === null && pathname === "/pages" ? normalHost(new URLSearchParams(search).get("domain")) : null;
+  if (domain !== null) return redirect("/", [authorizeCookie(`domain=${domain}`)]);
   if (session === null) return COMMENT_VIEW.test(pathname) ? redirect("/", [authorizeCookie(`page=${pathname.slice("/pages/".length)}`)]) : SPACE_VIEW.test(pathname) ? redirect("/", [authorizeCookie(`space=${pathname.slice("/spaces/".length)}`)]) : redirect("/");
   if (SCREENS.has(pathname) || COMMENT_VIEW.test(pathname) || SPACE_VIEW.test(pathname) || ASSISTANT_VIEW.test(pathname)) return shell(env, pathname);
   // An old address goes to the screen's main address with the query it came with (`?q=`, `?done=`); the target is never taken from the request.

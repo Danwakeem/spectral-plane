@@ -2101,6 +2101,20 @@ export async function viewSiteHost(input: unknown, ctx: Pick<Context, "store">):
   return site ? { ok: true, value: { hostname: site.hostname } } : fail("not_found", "no such site");
 }
 
+/**
+ * For the "Sign in" link of a connected domain (T-0273, FDN-122): which of the signed-in person's shared spaces owns the live domain `{ domain }`.
+ * `space` is null in every other case alike, so nobody learns from it that a name is connected, live, or whose: a name that is not a host name, no
+ * live domain there, a space they are not in, another person's domain and their own (their own space is never named). Session only; it only reads.
+ */
+export async function findMyDomainSpace(input: unknown, ctx: PersonContext): Promise<Result<{ space: string | null }>> {
+  const person = await personOf(input, ctx, false);
+  if (!person.ok) return person;
+  // The person's spaces are read first, whatever the name is: a domain of a space they are not in takes the same reads as an unknown one.
+  const spaces = await ctx.store.listSpaces(person.value.principal.account!);
+  const site = await liveSite({ host: field(input, "domain") }, ctx);
+  return { ok: true, value: { space: spaces.find((space) => space.id === site?.owner)?.id ?? null } };
+}
+
 /** A live domain's home list: the owner's named, public, live pages, newest first. Each carries what its card needs and no more. */
 export async function viewSite(
   input: unknown,

@@ -31,17 +31,19 @@ async function standIn() {
   return server;
 }
 
-/** The status the local viewer gives the domain's home: `fetch` does not let a Host be set, so node:http sends it. */
-const homeStatus = () =>
+/** The local viewer's answer for a domain's home: `fetch` does not let a Host be set, so node:http sends it. */
+const home = (host = HOST) =>
   new Promise((resolve, reject) => {
     const to = new URL(stack.view);
-    httpRequest({ host: to.hostname, port: to.port, path: "/", headers: { Host: HOST } }, (response) => {
-      response.resume();
-      resolve(response.statusCode);
+    httpRequest({ host: to.hostname, port: to.port, path: "/", headers: { Host: host } }, async (response) => {
+      let body = "";
+      for await (const chunk of response.setEncoding("utf8")) body += chunk;
+      resolve({ status: response.statusCode, headers: response.headers, body });
     })
       .on("error", reject)
       .end();
   });
+const homeStatus = async () => (await home()).status;
 /** The test's hand on the stand-in in the API's Worker. */
 const hand = async (body) => (await fetch(`${stack.api}/__standin`, { method: "POST", body: JSON.stringify(body) })).json();
 
@@ -108,4 +110,25 @@ it("connects a domain from the Account page: the record, a check, live, and remo
   expect(await homeStatus()).toBe(404);
   const { calls } = await hand({});
   expect(calls.filter((call) => call.startsWith("DELETE "))).toHaveLength(1);
+
+  // "Sign in" on a space's domain (T-0273), from another site, so without the Strict session cookie: the person lands on that space's Pages.
+  const TEAM = "team.example.test";
+  const space = await page.evaluate(async () => {
+    const { csrf } = await (await fetch("/_api/session")).json();
+    const made = await fetch("/_api/spaces/make", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ csrf, name: "Team" }) });
+    return (await made.json()).id;
+  });
+  await stack.query("INSERT INTO domains (id, owner, hostname, token, state, held, created_by, created_at) VALUES ('t', ?, ?, 't', 'live', 1, 'x', '2026-12-01T00:00:00.000Z')", space, TEAM);
+  // The viewer's own answer, at the domain's address; only the app's configured origin is changed for the local one.
+  await page.route(`https://${TEAM}/`, async (route) => {
+    const { status, headers, body } = await home(TEAM);
+    await route.fulfill({ status, headers, body: body.replace("https://app.speck.page/", `${stack.app}/`) });
+  });
+  await page.goto(`https://${TEAM}/`);
+  await page.getByRole("link", { name: "Sign in" }).click();
+  await page.waitForURL(`${stack.app}/pages?space=${space}`);
+  await page.getByRole("button", { name: "Space: Team" }).waitFor();
+  // The address with `domain` was replaced, not kept: Back goes to the domain's home.
+  await page.goBack();
+  await page.waitForURL(`https://${TEAM}/`);
 });

@@ -904,6 +904,14 @@ scripts/agent-artifact comments ID                         # a page's comment th
 
 Its tests (`scripts/agent-artifact.test.sh`) stub `curl`: no network, no call to production.
 
+#### Sign in from a domain (T-0273)
+
+The home of a connected domain has a **Sign in** link to `https://app.speck.page/pages?domain=<hostname>` ([the viewer](../view/README.md#the-home-of-a-domain)). The app and sign-in stay on the app's own host; the domain never gets a session.
+
+- **Signed in.** The Pages screen's loader asks `GET /_api/domain/space?domain=<name>` and replaces the history entry with `/pages?space=<id>`, or with `/pages` when the answer is `null`, so `domain` leaves the address. No message either way. The capability is `findMyDomainSpace`: the session only (no key, `/v1` route or MCP tool; signed out is `401`), and it answers `{space}` with an id only of a **shared space the person belongs to**, in any role, that owns that **live** domain. A malformed name, an unknown one, one not live, a space they are not in, another person's domain and their own (their own space is `/pages` anyway) are all the same `{"space":null}`, so it does not tell whether a name is connected or to whom.
+- **Arriving from the domain.** It is another site, so the `SameSite=Strict` session cookie is not sent: the request gets the usual [hop](#the-app-sign-in-with-github) to the same address (T-0123).
+- **Signed out.** Of the address only a host name (`normalHost`) is kept, as `domain=<name>` in the `__Host-authorize` cookie, whether or not it is connected: nothing is looked up. After sign-in `resumeTarget` accepts exactly that text, with the name in its stored form, and goes to `/pages?domain=<name>` on the app. Anything else in the parameter is dropped.
+
 #### Connecting a domain (T-0260)
 
 The Admin of a space (the person, for their Personal space) connects one **subdomain** of a domain they own (R-0027 §2 to §5, FDN-101, FDN-107): in the space's settings, or on the Account page. It changes nothing about what is public.

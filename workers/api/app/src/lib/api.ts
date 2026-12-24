@@ -266,6 +266,8 @@ export const getTemplates = async () => (await get<{ templates: TemplateData[] }
 export const getFolders = async (space: string | null = null) => (await get<{ folders: FolderData[] }>(space === null ? "/_api/folders" : `/_api/folders?${new URLSearchParams({ space })}`)).folders;
 /** The shared spaces the person belongs to, by name, each with their own role. The personal space is implicit and is not listed. */
 export const getSpaces = async () => (await get<{ spaces: SpaceData[] }>("/_api/spaces")).spaces;
+/** Which of the person's spaces a connected domain is (T-0273), or null: every other case is that one answer. */
+export const getDomainSpace = async (domain: string) => (await get<{ space: string | null }>(`/_api/domain/space?${new URLSearchParams({ domain })}`)).space;
 export const getComments = (artifactId: string) => get<CommentsData>(`/_api/pages/${artifactId}/comments`);
 /** The page's html, or null: it is not live (archived, removed) and there is nothing to draw. */
 export async function getPreview(artifactId: string): Promise<PreviewData | null> {

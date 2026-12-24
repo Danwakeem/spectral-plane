@@ -44,7 +44,7 @@ export interface Env {
   VIEW_ORIGIN?: string;
   /** Local runs and tests only: further host names that are the viewer's own, comma-separated. Never set in production. */
   DEV_HOSTS?: string;
-  /** The management app's origin, where the bare root sends a visitor (T-0143). Configured; never taken from the request. */
+  /** The management app's origin, where the bare root sends a visitor (T-0143) and where a domain home's "Sign in" leads (T-0273). Configured; never taken from the request. */
   APP_ORIGIN: string;
   /** The vendored UI SDK and its _headers (assets/). Reached only through sdkFile. */
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -246,7 +246,7 @@ async function siteRoute(request: Request, env: Env, host: string): Promise<Resp
   }
   if (pathname === "/") {
     const home = await env.API.siteHome(host);
-    return home ? new Response(siteHomePage(home.hostname, home.pages), { headers: { "Content-Type": "text/html; charset=utf-8" } }) : notFound();
+    return home ? new Response(siteHomePage(home.hostname, home.pages, env.APP_ORIGIN), { headers: { "Content-Type": "text/html; charset=utf-8" } }) : notFound();
   }
   if (pathname === "/robots.txt") return text(SITE_ROBOTS_TXT, 200);
   const icon = favicon(pathname);
