@@ -280,6 +280,8 @@ let artifactId = null;
 // The page in the frame now, a new object for each drawing: what its data asks are answered for. Not artifactId, which is already the
 // next page's while that loads.
 let framed = null;
+// The id of the page last drawn in the frame's window. An error does not clear it: the page it drew may still be running there.
+let drawnId = null;
 // The newest load wins: an answer to an older call is dropped.
 let loads = 0;
 
@@ -442,10 +444,11 @@ async function load() {
   const note = $("note").value;
   endPick();
   if (note.trim() !== "") { $("note").value = note; say("Your note is kept. Press Add comment to pin it again."); }
-  // Another page than the one in the frame is drawn in a window of its own (the frame is taken out and put back). The page before runs on
-  // until the next one has loaded: in the same window, what it says in that time would be taken for the new page, a change to its data
-  // included (T-0280). A redraw of the same page keeps its window.
-  const another = framed !== null && framed.artifactId !== artifactId;
+  // Another page than the one last drawn, with an error between them or not, is drawn in a window of its own (the frame is taken out and
+  // put back). The page before can run on until the next one has loaded: in the same window, what it says in that time would be taken for
+  // the new page, a change to its data included (T-0280). A redraw of the same page keeps its window.
+  const another = drawnId !== null && drawnId !== artifactId;
+  drawnId = artifactId;
   const home = frame.parentNode, after = frame.nextSibling;
   if (another) frame.remove();
   framed = { artifactId };

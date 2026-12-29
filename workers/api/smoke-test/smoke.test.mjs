@@ -972,6 +972,8 @@ describe("scripts/smoke: a page shown in the chat", () => {
       "smoke: ok: chat preview: route: the same answer as the tool",
       "smoke: ok: chat preview: route: never carries people, so a key's holder is never given a picture (T-0102)",
       "smoke: ok: chat preview: html and policy are the same over HTTP and MCP",
+      "smoke: ok: chat preview: write: one change, answered with its key and seq and no html",
+      "smoke: ok: chat preview: write: read_state: the change is there",
       "smoke: ok: chat preview: a page that never was: no such artifact",
       expect.stringMatching(/^smoke: ok: chat preview: size: 1 MiB over MCP in [0-9.]+ s \(not judged\)$/),
       expect.stringMatching(/^smoke: ok: chat preview: size: 1 MiB over HTTP in [0-9.]+ s \(not judged\)$/),

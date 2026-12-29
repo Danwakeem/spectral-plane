@@ -1070,6 +1070,43 @@ document.getElementById("go").addEventListener("click", async () => {
     await shown.page.close();
   });
 
+  const showResult = async (shown, artifactId) =>
+    shown.page.evaluate((r) => window.showAgain(r), await mcp(on, "tools/call", { name: "show_page", arguments: { artifactId } }));
+
+  it("gives the next page a window of its own after an error too", async () => {
+    const first = await publish(on, "before an error", `<!DOCTYPE html>${META}<p id="first">first</p>`);
+    const next = await publish(on, "after an error", `<!DOCTYPE html>${META}<p id="next">next</p>`);
+    const shown = await draw("direct", on, first.artifactId);
+    await shown.pageFrame.locator("#first").waitFor();
+    await shown.view.locator("#frame").evaluate((frame) => (window.firstWindow = frame.contentWindow));
+    await shown.page.evaluate(() => window.showAgain({ isError: true, content: [], structuredContent: { error: { code: "not_found", message: "no such artifact" } } }));
+    await shown.view.locator("#status").filter({ hasText: "not available" }).waitFor();
+    await showResult(shown, next.artifactId);
+    await shown.pageFrame.locator("#next").waitFor();
+    expect(await shown.view.locator("#frame").evaluate((frame) => frame.contentWindow === window.firstWindow)).toBe(false);
+    await shown.page.close();
+  });
+
+  it("writes to the page in the frame, not the next one, while the next one loads", async () => {
+    const first = await publish(on, "still shown", SAVES(JSON.stringify({ key: "x", value: "from first", baseSeq: 0 })));
+    const next = await publish(on, "still loading", `<!DOCTYPE html>${META}<p id="next">next</p>`);
+    const shown = await draw("direct", on, first.artifactId);
+    await shown.view.locator("#comment:not([disabled])").waitFor();
+    await shown.page.evaluate((id) => {
+      window.holdPage = id;
+      window.holdLoad = new Promise((release) => (window.releaseLoad = release));
+    }, next.artifactId);
+    await showResult(shown, next.artifactId);
+    await shown.page.waitForFunction(() => window.hostLog.loadHeld);
+    await shown.pageFrame.locator("#go").click();
+    await shown.pageFrame.locator("#v").filter({ hasText: "200 x 1" }).waitFor();
+    expect((await shown.log()).writes).toEqual([first.artifactId]);
+    expect(await slots(next.artifactId)).toEqual({});
+    await shown.page.evaluate(() => window.releaseLoad());
+    await shown.pageFrame.locator("#next").waitFor();
+    await shown.page.close();
+  });
+
   it("drops an answer for a page that has been drawn again since it asked", async () => {
     const { artifactId } = await publish(on, "data redrawn", `<!DOCTYPE html>${META}<p id="v">none</p><button id="get" type="button">get</button><button id="post" type="button">post</button>
 <script>

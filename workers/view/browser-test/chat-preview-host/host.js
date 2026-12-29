@@ -37,6 +37,12 @@ window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, app
       throw new Error(`tool ${params.name} is not visible to apps`);
     }
     window.hostLog.toolCalls.push(params.name);
+    // T-0280: which page each write names, and a test that holds the load of one page until it releases it.
+    if (params.arguments?.write) (window.hostLog.writes ||= []).push(params.arguments.artifactId);
+    if (params.name === "preview_page" && params.arguments.artifactId === window.holdPage && !params.arguments.write && !params.arguments.stateOnly) {
+      window.hostLog.loadHeld = true;
+      await window.holdLoad;
+    }
     // A host that forwarded the call and then failed itself (timeout, dropped connection): the server wrote, the interface gets an error.
     if ((hostLoses || []).includes(params.name)) {
       await window.mcp("tools/call", params);
