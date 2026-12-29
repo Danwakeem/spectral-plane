@@ -11,3 +11,12 @@ export const STATE_SHIM =
   "return(m==='POST'?req.text():Promise.resolve(null)).then(function(body){return new Promise(function(resolve){var id=++next;wait.set(id,resolve);" +
   "window.parent.postMessage({speckState:{id:id,method:m,body:body}},'*')})}).then(function(a){" +
   "return new Response(m==='HEAD'||typeof a.body!=='string'?null:a.body,{status:a.status,headers:{'Content-Type':'application/json'}})})}})()</script>";
+
+// For the chat view's frame only (T-0279), before STATE_SHIM. That frame is `about:srcdoc`, so `new URL("/s/…", location.href)`, which our own
+// example and templates use, throws before `fetch` is reached; so does `location.origin` ("null") as the base. Such a state address, and nothing
+// else, is then resolved against the viewer's own base. Every other call to URL is the browser's own, its refusals included.
+export const srcdocStateUrl = (viewBase: string): string =>
+  "<script>(function(){window.URL=new Proxy(window.URL,{construct:function(real,a,as){try{return Reflect.construct(real,a,as)}catch(e){" +
+  "if(!/^\\/s\\/[^\\/]+$/.test(a[0])||!/^(about:|null$)/.test(a[1]))throw e;return Reflect.construct(real,[a[0]," +
+  JSON.stringify(viewBase) +
+  "],as)}}})})()</script>";

@@ -537,7 +537,7 @@ function acceptStateAsk(raw) {
   if (typeof raw !== "object" || raw === null) return null;
   const { id, method, body } = raw;
   if (!Number.isSafeInteger(id) || id < 1) return null;
-  if (method === "POST") return typeof body === "string" && new TextEncoder().encode(body).byteLength <= 4096 ? { id, method } : null;
+  if (method === "POST") return typeof body === "string" ? { id, method, tooLarge: new TextEncoder().encode(body).byteLength > 4096 } : null;
   return (method === "GET" || method === "HEAD") && body === null ? { id, method } : null;
 }
 async function onFrameState(raw) {
@@ -548,6 +548,8 @@ async function onFrameState(raw) {
   const answer = (status, body) => { if (page === framed) frame.contentWindow.postMessage({ speckState: { id: ask.id, status, body } }, "*"); };
   const refuse = (status, code, message) => answer(status, JSON.stringify({ error: { code, message } }));
   if (!stateAsks.allow(performance.now())) return refuse(429, "rate_limited", "this page asked for its data too often; wait a moment and try again");
+  // The viewer's own bound on a write's body, and its answer.
+  if (ask.tooLarge) return refuse(413, "too_large", "the body must be at most 4096 bytes");
   if (ask.method === "POST") return refuse(403, "refused", "this page is view only here: its data cannot be changed from a chat");
   let data = null;
   try {

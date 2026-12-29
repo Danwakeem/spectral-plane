@@ -38,7 +38,7 @@ import { registerWait } from "./wait";
 import { whoamiAnswer } from "./profile";
 import { MODEL_ONLY, PAGE_PREVIEW_URI, previewPage, previewPageState, showPage } from "./preview";
 import { STATE_ASK_LIMIT, STATE_ASK_WINDOW_MS, stateAskCounter } from "../app/src/lib/state-limit";
-import { STATE_SHIM } from "./state-shim";
+import { srcdocStateUrl, STATE_SHIM } from "./state-shim";
 import {
   ADD_COMMENT_DESCRIPTION,
   leaveComment,
@@ -637,8 +637,8 @@ function registerPagePreview(mcp: McpServer, request: Request, env: Env): void {
           uri: PAGE_PREVIEW_URI,
           mimeType: "text/html;profile=mcp-app",
           text: PAGE_PREVIEW_HTML.replaceAll("__PAGE_COMMENTS_LIB__", () => `(${pageCommentsLib.toString()})()`).replaceAll("__VIEW_BASE__", origin)
-            // The app frame's own script for the page's saved data (state-shim.ts), and the app's limit on asks (T-0279).
-            .replaceAll("__STATE_SHIM__", () => JSON.stringify(STATE_SHIM).replaceAll("</", "<\\/"))
+            // The app frame's own script for the page's saved data (state-shim.ts), after what an srcdoc frame needs for it, and the app's limit on asks (T-0279).
+            .replaceAll("__STATE_SHIM__", () => JSON.stringify(srcdocStateUrl(`${origin}/`) + STATE_SHIM).replaceAll("</", "<\\/"))
             .replaceAll("__STATE_ASK_COUNTER__", () => `(${stateAskCounter.toString()})(${STATE_ASK_LIMIT}, ${STATE_ASK_WINDOW_MS})`)
             .replaceAll("__LOOK_STYLES__", lookStylesLiteral(origin)),
           // The look and the pictures come from the viewer's origin, and nothing else: no network of its own,
