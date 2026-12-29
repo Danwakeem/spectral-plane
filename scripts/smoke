@@ -876,7 +876,9 @@ want "chat preview: tools" 200
 check "chat preview: tools: show_page names the interface, preview_page is for the interface only, every other tool for the model alone" \
   ".result.tools | (map(select(.name == \"show_page\")) | length == 1 and .[0]._meta.ui == {resourceUri: \"$chat_uri\", visibility: [\"model\", \"app\"]}) and
    (map(select(.name == \"preview_page\")) | length == 1 and .[0]._meta.ui == {visibility: [\"app\"]}) and
-   (map(select(.name != \"show_page\" and .name != \"preview_page\" and (.name | IN(\"list_comments\", \"add_comment\", \"set_comment_resolved\", \"save_comment\") | not))) | length > 1 and all(._meta.ui == {visibility: [\"model\"]}))" "$tmp/mcp"
+   (map(select(.name != \"show_page\" and .name != \"preview_page\" and .name != \"read_page\" and (.name | IN(\"list_comments\", \"add_comment\", \"set_comment_resolved\", \"save_comment\") | not))) | length > 1 and all(._meta.ui == {visibility: [\"model\"]}))" "$tmp/mcp"
+check "chat preview: tools: read_page is for the interface only and marked read-only" \
+  '.result.tools | map(select(.name == "read_page")) | length == 1 and .[0]._meta.ui == {visibility: ["app"]} and .[0].annotations == {readOnlyHint: true}' "$tmp/mcp"
 request "chat preview: interface" yes /mcp "${mcp[@]}" --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/read\",\"params\":{\"uri\":\"$chat_uri\"}}"
 mcp_body
 want "chat preview: interface" 200
@@ -907,6 +909,13 @@ check "chat preview: preview_page: the page's html, its version, the viewer's po
 jq -j "$mcp_result | .html" "$tmp/mcp" | cmp -s - "$tmp/want-mcp" || die "chat preview: preview_page: html differs from the published bytes"
 jq -j "$mcp_result | .policy" "$tmp/mcp" | cmp -s - "$tmp/want-policy" || die "chat preview: preview_page: the policy is not the viewer's, less sandbox and frame-ancestors"
 check "chat preview: preview_page: the text of the answer does not hold the html" '.result.content | length == 1 and (.[0].text | length < 100)' "$tmp/mcp"
+# The chat view reads through read_page first (T-0282): the same answer as preview_page's.
+jq -S "$mcp_result" "$tmp/mcp" >"$tmp/want-read" || die "chat preview: read_page: no JSON"
+request "chat preview: read_page" yes /mcp "${mcp[@]}" --data "$(mcp_call read_page "{\"artifactId\":\"$mcp_id\"}")"
+want "chat preview: read_page" 200
+mcp_body
+jq -S "$mcp_result" "$tmp/mcp" | cmp -s - "$tmp/want-read" || die "chat preview: read_page: not the answer of preview_page"
+echo "smoke: ok: chat preview: read_page: the same answer as preview_page"
 request "chat preview: route" yes "/v1/artifacts/$mcp_id/preview"
 want "chat preview: route" 200
 check "chat preview: route: the same answer as the tool" ".artifactId == \"$mcp_id\" and .version == 1 and (.html | contains(\"$nonce\"))"

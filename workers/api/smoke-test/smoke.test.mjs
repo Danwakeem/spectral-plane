@@ -384,6 +384,7 @@ describe("scripts/smoke", () => {
       "smoke: ok: app sign-in: GitHub with our client id, callback and the user:email scope, a state in a __Host- cookie, no session",
       "smoke: ok: app sign-in with Google: Google with our client id, our callback, the three scopes, a state in a __Host- cookie, no session",
       "smoke: ok: chat preview: tools: show_page names the interface, preview_page is for the interface only, every other tool for the model alone",
+      "smoke: ok: chat preview: tools: read_page is for the interface only and marked read-only",
       "smoke: ok: chat preview: interface: text/html;profile=mcp-app, asking for the viewer's origin and nothing else, framing with allow-scripts only",
       "smoke: ok: comments: tools: list_comments, add_comment and set_comment_resolved are for the model and the interface",
       "smoke: ok: oauth: /mcp with no credential or a value that is no key: 401 with the metadata address",
@@ -965,10 +966,12 @@ describe("scripts/smoke: a page shown in the chat", () => {
     const { code, output } = await smokeAgainst({});
     expect(chat(output)).toEqual([
       "smoke: ok: chat preview: tools: show_page names the interface, preview_page is for the interface only, every other tool for the model alone",
+      "smoke: ok: chat preview: tools: read_page is for the interface only and marked read-only",
       "smoke: ok: chat preview: interface: text/html;profile=mcp-app, asking for the viewer's origin and nothing else, framing with allow-scripts only",
       "smoke: ok: chat preview: show_page: the page's id, title, version and that it is live, and no html and no link",
       "smoke: ok: chat preview: preview_page: the page's html, its version, the viewer's policy, and a short text",
       "smoke: ok: chat preview: preview_page: the text of the answer does not hold the html",
+      "smoke: ok: chat preview: read_page: the same answer as preview_page",
       "smoke: ok: chat preview: route: the same answer as the tool",
       "smoke: ok: chat preview: route: never carries people, so a key's holder is never given a picture (T-0102)",
       "smoke: ok: chat preview: html and policy are the same over HTTP and MCP",

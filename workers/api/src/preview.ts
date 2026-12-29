@@ -6,7 +6,7 @@ import type { Env } from "./env";
 
 /** The interface of show_page. It has stayed at this address through changes: a chat app that kept the tool list would ask for the old one. */
 export const PAGE_PREVIEW_URI = "ui://speck/page-preview-1";
-/** For every tool but the two that show a page: a host refuses an interface's call to it. */
+/** For every tool but those an interface may call: a host refuses an interface's call to it. */
 export const MODEL_ONLY = { ui: { visibility: ["model"] } };
 
 export async function showPage(input: unknown, request: Request, env: Env): Promise<Result<Shown>> {
@@ -18,7 +18,7 @@ export async function showPage(input: unknown, request: Request, env: Env): Prom
 export type PreviewAnswer = Preview & { saveComment?: true };
 
 /**
- * `people` is true only for the chat view's own tool (`preview_page`, visibility app): the answer then carries the
+ * `people` is true only for the chat view's own tools (`preview_page` and `read_page`, visibility app): the answer then carries the
  * names and pictures of the page's comment authors (R-0017 §3.5). The HTTP route never asks for them: a key's holder, an agent,
  * is never given a picture. Like `saveComment`, it is asked of a caller with an account only: a house key (such as e2e, which the
  * post-deploy smoke checks against an exact list of fields) has no person to show, and its answer stays as it was.
@@ -31,7 +31,7 @@ export async function previewPage(input: unknown, request: Request, env: Env, pe
   return result.ok ? { ok: true, value: { ...result.value, saveComment: true } } : result;
 }
 
-/** The shown page's saved data, for the chat view's page (T-0279). The interface's tool only: the HTTP preview route has no such option, as agents and keys read data with the state route. */
+/** The shown page's saved data, for the chat view's page (T-0279). The interface's tools only: the HTTP preview route has no such option, as agents and keys read data with the state route. */
 export async function previewPageState(input: unknown, request: Request, env: Env): Promise<Result<GuestState>> {
   return previewState(input, await context(request, env));
 }

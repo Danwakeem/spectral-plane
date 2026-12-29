@@ -4,7 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { call, env, headers, httpPublish, E2E_KEY, KEY, META, migrate, rpc, tool } from "./helpers";
 
 const FOUNDER = "founder-test-key";
-const APP_VISIBLE = ["add_comment", "list_comments", "preview_page", "save_comment", "set_comment_resolved", "show_page"];
+const APP_VISIBLE = ["add_comment", "list_comments", "preview_page", "read_page", "save_comment", "set_comment_resolved", "show_page"];
 
 beforeAll(migrate);
 beforeEach(async () => {

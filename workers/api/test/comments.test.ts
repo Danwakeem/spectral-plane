@@ -230,7 +230,7 @@ describe("the tools are listed to the model and the interface, and every other t
       expect(byName.get(name)._meta, name).toEqual({ ui: { visibility: ["model", "app"] } });
     }
     const app = result.tools.filter((t: any) => (t._meta?.ui?.visibility ?? ["model", "app"]).includes("app")).map((t: any) => t.name);
-    expect(app.sort()).toEqual(["add_comment", "list_comments", "preview_page", "save_comment", "set_comment_resolved", "show_page"]);
+    expect(app.sort()).toEqual(["add_comment", "list_comments", "preview_page", "read_page", "save_comment", "set_comment_resolved", "show_page"]);
     // A text-only client sends no interface extension, which is every request of this suite: it is offered the same three, in full.
     for (const name of ["list_comments", "add_comment", "set_comment_resolved"]) {
       expect(byName.get(name).description.length).toBeGreaterThan(100);

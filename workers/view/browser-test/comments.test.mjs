@@ -293,7 +293,7 @@ for (const mode of ["proxy", "direct"]) {
       expect(thread.anchor.at.fx).toBeGreaterThanOrEqual(0);
       const log = await shown.log();
       expect(log.messages).toEqual([]);
-      expect(log.toolCalls).toEqual(["preview_page", "list_comments", "add_comment", "list_comments"]);
+      expect(log.toolCalls).toEqual(["read_page", "list_comments", "add_comment", "list_comments"]);
       expect(log.refused).toEqual([]);
       // The list shows it, as recorded.
       await shown.view.locator(".thread .note").filter({ hasText: "Please make this shorter" }).waitFor({ state: "attached" });
@@ -719,7 +719,7 @@ for (const mode of ["proxy", "direct"]) {
       await frame.waitForFunction(() => [...document.documentElement.children].some((e) => e.shadowRoot && e.shadowRoot.querySelector('[data-n="2"].current')));
       let log = await shown.log();
       expect(log.messages).toEqual([]);
-      expect(log.toolCalls.filter((name) => !["preview_page", "list_comments"].includes(name))).toEqual([]);
+      expect(log.toolCalls.filter((name) => !["read_page", "list_comments"].includes(name))).toEqual([]);
       // Choosing thread 1 in the list scrolls the page back up to its part; "Show on page" in the thread does too, and a light comes over it.
       await openThread(shown, 1);
       await frame.waitForFunction(() => window.scrollY < 100);
@@ -745,7 +745,7 @@ for (const mode of ["proxy", "direct"]) {
       await frame.waitForFunction(() => window.scrollY > 800);
       log = await shown.log();
       expect(log.messages).toEqual([]);
-      expect(log.toolCalls.filter((name) => !["preview_page", "list_comments"].includes(name))).toEqual([]);
+      expect(log.toolCalls.filter((name) => !["read_page", "list_comments"].includes(name))).toEqual([]);
       await shown.page.close();
     });
 
@@ -854,7 +854,7 @@ for (const mode of ["proxy", "direct"]) {
       await forge(1);
       await shown.view.locator('.thread[data-thread="1"].current').waitFor();
       const log = await shown.log();
-      expect(log.toolCalls.filter((n) => !["preview_page", "list_comments"].includes(n))).toEqual([]);
+      expect(log.toolCalls.filter((n) => !["read_page", "list_comments"].includes(n))).toEqual([]);
       expect(log.messages).toEqual([]);
       expect({ refused: log.refused, other: log.other }).toEqual({ refused: [], other: [] });
       expect((await stored(artifactId)).map((t) => [t.resolved, t.comments.length])).toEqual([[false, 1]]);

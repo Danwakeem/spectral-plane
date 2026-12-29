@@ -71,6 +71,7 @@ describe("one capability core behind HTTP and MCP", () => {
       "add_preview_image",
       "show_page",
       "preview_page",
+      "read_page",
       "list_comments",
       "add_comment",
       "save_comment",

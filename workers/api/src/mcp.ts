@@ -25,6 +25,7 @@ import {
   setMyDefaultSpace,
   takeDownArtifact,
   type Result,
+  refuseWrite,
 } from "@spectral/core";
 import { logEvent } from "@spectral/core/log";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
@@ -500,6 +501,8 @@ function registerComments(mcp: McpServer, request: Request, env: Env): void {
     "list_comments",
     {
       _meta: BOTH,
+      // It only reads, and says so for the same trial as read_page (T-0282).
+      annotations: { readOnlyHint: true },
       description: LIST_COMMENTS_DESCRIPTION,
       inputSchema: advertised(
         {
@@ -567,9 +570,9 @@ function registerComments(mcp: McpServer, request: Request, env: Env): void {
   );
 }
 
-/** The page shown in the chat (R-0015, T-0092): two tools and the interface they point at. */
+/** The page shown in the chat (R-0015, T-0092): three tools and the interface they point at. */
 function registerPagePreview(mcp: McpServer, request: Request, env: Env): void {
-  // Only the interface of the page preview calls preview_page; the model is never offered it, so the page's html
+  // Only the interface of the page preview calls preview_page and read_page; the model is never offered them, so the page's html
   // stays out of the conversation. show_page answers the model with nothing of the page: no html and no link.
   mcp.registerTool(
     "show_page",
@@ -591,6 +594,32 @@ function registerPagePreview(mcp: McpServer, request: Request, env: Env): void {
     },
     async (input) => toolResult(await showPage(input, request, env)),
   );
+  // A read of the shown page for the interface, as preview_page and read_page answer it: the page, or with stateOnly its saved data alone
+  // (T-0279). Neither answer for data ever holds the html. Anything but left out (or false) goes to the capability that checks it.
+  const read = async (input: unknown) => {
+    const { stateOnly } = input as { stateOnly?: unknown };
+    if (stateOnly !== undefined && stateOnly !== false) {
+      const data = await previewPageState(input, request, env);
+      if (!data.ok) return toolResult(data);
+      return {
+        content: [{ type: "text" as const, text: "The page's saved data, for the interface." }],
+        structuredContent: data.value as unknown as Record<string, unknown>,
+        isError: false,
+      };
+    }
+    const result = await previewPage(input, request, env, true);
+    if (!result.ok) return toolResult(result);
+    // The html is in structuredContent only, so that it is written out once.
+    return {
+      content: [{ type: "text" as const, text: `Version ${result.value.version} of the page, for the interface.` }],
+      structuredContent: result.value as unknown as Record<string, unknown>,
+      isError: false,
+    };
+  };
+  const readInputs = {
+    artifactId: "The id show_page returned",
+    stateOnly: { type: "boolean" as const, description: "Optional: true answers the page's saved data alone, without the html" },
+  };
   mcp.registerTool(
     "preview_page",
     {
@@ -599,8 +628,7 @@ function registerPagePreview(mcp: McpServer, request: Request, env: Env): void {
         "With write, the interface may save one change to this page's own saved data, for a person who can edit the page.",
       inputSchema: advertised(
         {
-          artifactId: "The id show_page returned",
-          stateOnly: { type: "boolean", description: "Optional: true answers the page's saved data alone, without the html" },
+          ...readInputs,
           write: {
             type: "object",
             properties: { key: { type: "string" }, baseSeq: { type: "integer" }, valueJson: { type: "string" } },
@@ -612,35 +640,33 @@ function registerPagePreview(mcp: McpServer, request: Request, env: Env): void {
       _meta: { ui: { visibility: ["app"] } },
     },
     async (input) => {
-      // A change to the data (T-0280), or the data alone (T-0279). Neither answer ever holds the html. Anything but left out (or, for
-      // stateOnly, false) goes to the capability that checks it.
-      const { stateOnly, write } = input as { stateOnly?: unknown; write?: unknown };
-      if (write !== undefined) {
-        const done = await previewPageWrite(input, request, env);
-        if (!done.ok) return toolResult(done);
-        return {
-          content: [{ type: "text" as const, text: "Saved, for the interface." }],
-          structuredContent: done.value as unknown as Record<string, unknown>,
-          isError: false,
-        };
-      }
-      if (stateOnly !== undefined && stateOnly !== false) {
-        const data = await previewPageState(input, request, env);
-        if (!data.ok) return toolResult(data);
-        return {
-          content: [{ type: "text" as const, text: "The page's saved data, for the interface." }],
-          structuredContent: data.value as unknown as Record<string, unknown>,
-          isError: false,
-        };
-      }
-      const result = await previewPage(input, request, env, true);
-      if (!result.ok) return toolResult(result);
-      // The html is in structuredContent only, so that it is written out once.
+      // A change to the data (T-0280), else a read.
+      const { write } = input as { write?: unknown };
+      if (write === undefined) return read(input);
+      const done = await previewPageWrite(input, request, env);
+      if (!done.ok) return toolResult(done);
       return {
-        content: [{ type: "text" as const, text: `Version ${result.value.version} of the page, for the interface.` }],
-        structuredContent: result.value as unknown as Record<string, unknown>,
+        content: [{ type: "text" as const, text: "Saved, for the interface." }],
+        structuredContent: done.value as unknown as Record<string, unknown>,
         isError: false,
       };
+    },
+  );
+  // A trial (T-0282, FDN-125): the same reads, on a tool that can write nothing and says so, for a chat app that may let an
+  // interface call such a tool without a press first. See the README, "A read-only tool for the chat view's reads", to take it out.
+  mcp.registerTool(
+    "read_page",
+    {
+      title: "Read the shown page",
+      description: "For the interface of show_page only: the page's current html and its policy, or, with stateOnly, its saved data. It changes nothing.",
+      // Loose, so that a `write` reaches the refusal rather than being dropped unseen.
+      inputSchema: advertised(readInputs, ["artifactId"], true),
+      annotations: { readOnlyHint: true },
+      _meta: { ui: { visibility: ["app"] } },
+    },
+    async (input) => {
+      const only = refuseWrite(input);
+      return only.ok ? read(input) : toolResult(only);
     },
   );
   const origin = new URL(env.VIEW_BASE).origin;

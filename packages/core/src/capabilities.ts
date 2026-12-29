@@ -957,6 +957,14 @@ export async function previewWriteState(input: unknown, ctx: ReviseContext): Pro
   return done.ok ? { ok: true, value: { key: done.value.key, seq: done.value.seq } } : done;
 }
 
+/**
+ * The chat view's read-only tool, `read_page` (T-0282), answers as the two reads above do and can never write: an input that asks for a
+ * change is refused, never ignored.
+ */
+export function refuseWrite(input: unknown): Result<null> {
+  return field(input, "write") === undefined ? { ok: true, value: null } : fail("invalid_request", "read_page only reads and takes no write");
+}
+
 /** The rule of the chat view, for the page's html and its saved data, read or written, alike: the caller may see the page, and it is shown now. */
 async function previewablePage(input: unknown, ctx: Context) {
   if (!ctx.principal) return unauthorized();

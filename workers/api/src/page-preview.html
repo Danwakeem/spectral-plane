@@ -268,7 +268,7 @@
 // The page it shows is untrusted HTML written by an agent. It goes into a frame that is sandboxed with
 // allow-scripts only, so its origin is opaque: it cannot read this document or the host, has no storage and
 // opens no windows. Only this window's parent (the host) is believed. A message from any other window,
-// the page's frame included, is dropped, and this interface calls nothing but preview_page and the three comment tools.
+// the page's frame included, is dropped, and this interface calls nothing but read_page, preview_page and the comment tools.
 const BASE = "__VIEW_BASE__/";
 // The text of each look stylesheet the viewer serves, by its path there (T-0096): our own files, put in when the interface is
 // read. A chat app may block the frame's <base> or the request to the viewer, and the page then keeps its look from here.
@@ -298,8 +298,30 @@ function rpc(method, params) {
   return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
 }
 const notify = (method, params) => send({ jsonrpc: "2.0", method, params });
-// The page shown, or with stateOnly its saved data, or with write one change to that data.
+// The page shown, or with stateOnly its saved data: read_page (T-0282, a trial), which is marked read-only and can write nothing, or
+// preview_page, which also takes the write (one change to that data).
+const readOnlyPage = (args) => rpc("tools/call", { name: "read_page", arguments: args });
 const previewPage = (args) => rpc("tools/call", { name: "preview_page", arguments: args });
+let reader = readOnlyPage; // the one of the two that answered a read last
+// One read: the reader, and if the chat app refuses it (an old tool list has no read_page), the other one, once. When both are
+// refused, the error is preview_page's. A tool result that says no is an answer, and is not asked for again.
+async function readPage(args) {
+  const first = reader;
+  const other = first === readOnlyPage ? previewPage : readOnlyPage;
+  try {
+    const result = await first(args);
+    reader = first;
+    return result;
+  } catch (refusal) {
+    try {
+      const result = await other(args);
+      reader = other;
+      return result;
+    } catch (second) {
+      throw other === previewPage ? second : refusal;
+    }
+  }
+}
 
 window.addEventListener("message", (event) => {
   if (event.source !== window.parent) return;
@@ -424,7 +446,7 @@ async function load() {
   $("menu-reload").disabled = true;
   let result;
   try {
-    result = await previewPage({ artifactId });
+    result = await readPage({ artifactId });
   } catch (error) {
     if (mine === loads) {
       showError(null);
@@ -557,7 +579,7 @@ function onFramePress(number, at) {
   if (pressed !== null) openThread(pressed, false, at);
 }
 // ---- The page's saved data (T-0279, T-0280): the app's bridge (T-0157). The page's own fetch of /s/ reaches us as a message; we ask
-// preview_page for the data of the page we show, or for one change to it (never a page the message names), and post back a status and the
+// for the data of the page we show (readPage), or ask preview_page for one change to it (never a page the message names), and post back a status and the
 // JSON /s/ would give. Who may change what is the server's to decide. Nothing is tried twice. The wait is the tool call's own promise.
 function acceptStateAsk(raw) {
   if (typeof raw !== "object" || raw === null) return null;
@@ -597,7 +619,7 @@ async function onFrameState(raw) {
   }
   let data = null;
   try {
-    const result = await previewPage(args);
+    const result = await (writes ? previewPage(args) : readPage(args));
     if (result && !result.isError) data = result.structuredContent;
     else {
       const said = result && result.structuredContent && result.structuredContent.error;
@@ -1233,7 +1255,8 @@ $("menu-list").addEventListener("click", () => {
   $("sheet-close").focus({ preventScroll: true });
 });
 $("menu-reload").addEventListener("click", () => { closeMenu(true); say(""); if (artifactId !== null) load(); });
-$("load").addEventListener("click", () => { if (artifactId !== null) load(); });
+// The press tries read_page first again (T-0282): neither of the two answered before it.
+$("load").addEventListener("click", () => { reader = readOnlyPage; if (artifactId !== null) load(); });
 $("menu-bubbles").addEventListener("click", () => { closeMenu(true); say(""); showBubbles = !showBubbles; sendBubbles(); });
 $("menu-resolved").addEventListener("click", () => {
   closeMenu(true);
