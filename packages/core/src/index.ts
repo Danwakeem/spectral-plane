@@ -120,6 +120,7 @@ export {
   previewWriteState,
   putBackArtifact,
   readArtifact,
+  refuseWrite,
   readProfile,
   readState,
   reviseArtifact,

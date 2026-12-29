@@ -28,9 +28,9 @@ window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, app
   );
   bridge.oncalltool = async (params) => {
     // A host that lists a tool as app-only but refuses the interface's call anyway (ChatGPT, T-0116): an error answer, not a tool result.
-    // A host that lets the interface call a tool only after a press inside it (Grok, T-0281): it refuses the first call.
-    if (hostWantsPress && !window.hostLog.pressAsked) {
-      window.hostLog.pressAsked = true;
+    // A host that lets the interface call a tool only after a press inside it (Grok, T-0281): it refuses every call until the test says
+    // the press happened.
+    if (hostWantsPress && !window.hostLog.pressed) {
       window.hostLog.refused.push(params.name);
       throw new Error(`"${params.name}" needs a click in the app.`);
     }
@@ -45,7 +45,7 @@ window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, app
     window.hostLog.toolCalls.push(params.name);
     // T-0280: which page each write names, and a test that holds the load of one page until it releases it.
     if (params.arguments?.write) (window.hostLog.writes ||= []).push(params.arguments.artifactId);
-    if (params.name === "preview_page" && params.arguments.artifactId === window.holdPage && !params.arguments.write && !params.arguments.stateOnly) {
+    if (["read_page", "preview_page"].includes(params.name) && params.arguments.artifactId === window.holdPage && !params.arguments.write && !params.arguments.stateOnly) {
       window.hostLog.loadHeld = true;
       await window.holdLoad;
     }

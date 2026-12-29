@@ -4,7 +4,7 @@
 //
 // What is proved here: the page draws in its frame in our look; a hostile page is held by the policy put at byte 0 (whatever
 // it does with <head>, <base> and scripts), by its opaque origin and by the host; an interface that is breached can call
-// preview_page and nothing else; and Reload after a take-down shows the refusal. Every wait is on a locator, an event or a
+// read_page, preview_page and the comment tools and nothing else; and Reload after a take-down shows the refusal. Every wait is on a locator, an event or a
 // promise: nothing is read straight after a click (T-0087 verification, correction 6).
 import { build } from "esbuild";
 import { createServer } from "node:http";
@@ -253,7 +253,7 @@ for (const mode of ["proxy", "direct"]) {
       expect(shown.sent().some((url) => url === `${viewOrigin}/_sdk/@speck/look@0.2.0/look.css`)).toBe(true);
       const log = await shown.log();
       // T-0095: the interface also asks list_comments once a page is drawn .
-      expect(log.toolCalls).toEqual(["preview_page", "list_comments"]);
+      expect(log.toolCalls).toEqual(["read_page", "list_comments"]);
       expect({ refused: log.refused, messages: log.messages, other: log.other }).toEqual({ refused: [], messages: [], other: [] });
       expect(log.sizes).toBeGreaterThan(0);
       // The tool result the model got holds none of it.
@@ -333,7 +333,7 @@ for (const mode of ["proxy", "direct"]) {
         // The host: it saw the interface's own call, and nothing a page sent, to the interface, its parent or the top.
         const log = await shown.log();
         expect({ calls: log.toolCalls, refused: log.refused, messages: log.messages, other: log.other }).toEqual({
-          calls: ["preview_page", "list_comments"],
+          calls: ["read_page", "list_comments"],
           refused: [],
           messages: [],
           other: [],
@@ -386,7 +386,7 @@ for (const mode of ["proxy", "direct"]) {
       const log = await shown.log();
       expect(log.refused).toEqual(["revise_artifact", "take_down_artifact", "create_account_key", "publish_artifact"]);
       // The first call is the interface's own; the last is the one this test made as the breached interface; nothing else got through.
-      expect(log.toolCalls).toEqual(["preview_page", "list_comments", "preview_page"]);
+      expect(log.toolCalls).toEqual(["read_page", "list_comments", "preview_page"]);
       const after = await (await api(on, `/v1/artifacts/${artifactId}`, undefined, "GET")).json();
       expect({ version: after.version, live: after.link.revokedAt === null }).toEqual({ version: 1, live: true });
       await shown.page.close();
@@ -727,10 +727,10 @@ describe("where the chat app offers fullscreen", () => {
       await view.locator("#more").click();
       expect(await view.locator("#menu-resolved").getAttribute("aria-checked")).toBe("true");
       await page.keyboard.press("Escape");
-      const before = await calls("preview_page");
+      const before = await calls("read_page");
       await reload(shown);
       await bubble(1).waitFor();
-      expect(await calls("preview_page")).toBe(before + 1);
+      expect(await calls("read_page")).toBe(before + 1);
 
       // Add a comment: the chip, a strip under the bar to pick with (the chip pressed), then the form in the sheet, Save in sight.
       await view.locator("#comment:not([disabled])").click();
@@ -880,10 +880,10 @@ describe("where the chat app offers fullscreen", () => {
   // T-0278: a chat app that refuses the call that loads the page (seen in Grok, 2026-12-29): the view says what it answered.
   it("says what the chat app answered when it refuses to load the page", async () => {
     const { artifactId } = await publish(on, "unloaded", `<!doctype html>${META}<h1 id="head">Small</h1>`);
-    const shown = await draw("proxy", on, artifactId, { host: { hostRefuses: ["preview_page"] } });
+    const shown = await draw("proxy", on, artifactId, { host: { hostRefuses: ["read_page", "preview_page"] } });
     await shown.view.locator("#status").filter({ hasText: "The page could not be loaded." }).waitFor();
     expect(await shown.view.locator("#status").textContent()).toMatch(/^The page could not be loaded\. The chat app answered: .*MCP Resource not found.*\.$/);
-    expect((await shown.log()).refused).toEqual(["preview_page"]);
+    expect((await shown.log()).refused).toEqual(["read_page", "preview_page"]);
     expect(await shown.view.locator("#load").isVisible()).toBe(true);
     await shown.page.close();
   });
@@ -894,12 +894,17 @@ describe("where the chat app offers fullscreen", () => {
     const shown = await draw("proxy", on, artifactId, { host: { hostWantsPress: true } });
     await shown.view.locator("#load").waitFor();
     expect(await shown.view.locator("#status").textContent()).toBe("This chat app shows a page after one press.");
+    expect((await shown.log()).refused).toEqual(["read_page", "preview_page"]);
+    await shown.page.evaluate(() => { window.hostLog.pressed = true; });
     await shown.view.locator("#load").click();
     await shown.view.locator("#comment:not([disabled])").waitFor();
     expect(await shown.view.locator("#load").isVisible()).toBe(false);
     expect(await shown.view.locator("#status").textContent()).toBe("");
     expect(await shown.view.locator("#title").textContent()).toBe("pressed");
-    expect((await shown.log()).refused).toEqual(["preview_page"]);
+    // The press tries read_page first again, and it answers.
+    const log = await shown.log();
+    expect(log.refused).toEqual(["read_page", "preview_page"]);
+    expect(log.toolCalls.filter((name) => name !== "list_comments")).toEqual(["read_page"]);
     await shown.page.close();
   });
 
@@ -934,7 +939,7 @@ read();
 </script>`;
   const set = async (artifactId, value, baseSeq) => (await mcp(on, "tools/call", { name: "set_state", arguments: { artifactId, key: "count", value, baseSeq } })).structuredContent.seq;
   const slots = async (artifactId, key) => Object.fromEntries((await mcp(on, "tools/call", { name: "read_state", arguments: { artifactId } }, key)).structuredContent.slots.map((s) => [s.key, s.value]));
-  const previews = async (shown) => (await shown.log()).toolCalls.filter((name) => name === "preview_page").length;
+  const previews = async (shown) => (await shown.log()).toolCalls.filter((name) => name === "read_page" || name === "preview_page").length;
 
   // `blockBase` is the Claude app (T-0142): the frame's <base> is refused, and the page's relative address is still answered.
   for (const [mode, options] of [["proxy", { blockBase: true }], ["direct", {}]]) {
@@ -965,9 +970,32 @@ read();
       await shown.pageFrame.locator("#take").click();
       await shown.pageFrame.locator("#out").filter({ hasText: "taken" }).waitFor();
       expect((await slots(artifactId)).wish).toEqual({ text: "taken" });
+      // T-0282: the page and its data were read through read_page; preview_page was called for the write, once, and for nothing else.
+      const log = await shown.log();
+      expect(log.toolCalls.filter((name) => name === "preview_page")).toHaveLength(1);
+      expect(log.writes).toEqual([artifactId]);
+      expect(log.toolCalls.filter((name) => name === "read_page").length).toBeGreaterThan(1);
       await shown.page.close();
     });
   }
+
+  // T-0282: a chat app with an old tool list refuses read_page: the view reads through preview_page, says nothing, and asks no more.
+  it("reads through preview_page, with one refused call and nothing said, when the chat app does not know read_page", async () => {
+    const { artifactId } = await publish(on, "old list", SHOWS_DATA);
+    const seq = await set(artifactId, "first", 0);
+    const shown = await draw("proxy", on, artifactId, { blockBase: true, host: { hostRefuses: ["read_page"] } });
+    const value = shown.pageFrame.locator("#v");
+    await value.filter({ hasText: "200 first true" }).waitFor();
+    await set(artifactId, "second", seq);
+    await shown.pageFrame.locator("#again").click();
+    await value.filter({ hasText: "200 second true" }).waitFor();
+    await reload(shown);
+    await value.filter({ hasText: "200 second true" }).waitFor();
+    expect((await shown.log()).refused).toEqual(["read_page"]);
+    expect(await shown.view.locator("#status").textContent()).toBe("");
+    expect(await shown.view.locator("#load").isVisible()).toBe(false);
+    await shown.page.close();
+  });
 
   // The templates that read their data, each as a copy starts, with one change of its own so that the data shows.
   const TEMPLATE_DATA = [
@@ -1139,7 +1167,7 @@ document.getElementById("post").addEventListener("click", () => fetch("/s/x", { 
     await shown.view.locator("#comment:not([disabled])").waitFor();
     await shown.page.evaluate(() => { window.holdState = new Promise((release) => (window.release = release)); });
     await shown.pageFrame.locator("#get").click();
-    await shown.page.waitForFunction(() => window.hostLog.toolCalls.filter((name) => name === "preview_page").length === 2);
+    await shown.page.waitForFunction(() => window.hostLog.toolCalls.filter((name) => name === "read_page").length === 2);
     await reload(shown);
     await shown.pageFrame.locator("#v").filter({ hasText: "none" }).waitFor();
     await shown.page.evaluate(() => window.release());

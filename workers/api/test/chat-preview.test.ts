@@ -50,7 +50,9 @@ describe("the tools and the interface (criterion 1)", () => {
     for (const name of comments) expect(byName.get(name)._meta, name).toEqual({ ui: { visibility: ["model", "app"] } });
     // save_comment (T-0101) is for the interface alone, like preview_page.
     expect(byName.get("save_comment")._meta).toEqual({ ui: { visibility: ["app"] } });
-    const others = result.tools.filter((t: any) => t.name !== "show_page" && t.name !== "preview_page" && t.name !== "save_comment" && !comments.includes(t.name));
+    // read_page (T-0282) is for the interface alone too.
+    expect(byName.get("read_page")._meta).toEqual({ ui: { visibility: ["app"] } });
+    const others = result.tools.filter((t: any) => t.name !== "show_page" && t.name !== "preview_page" && t.name !== "read_page" && t.name !== "save_comment" && !comments.includes(t.name));
     expect(others).toHaveLength(19);
     for (const t of others) expect(t._meta, t.name).toEqual({ ui: { visibility: ["model"] } });
   });
@@ -75,14 +77,14 @@ describe("the tools and the interface (criterion 1)", () => {
     expect(content.text).not.toContain("__VIEW_BASE__");
   });
 
-  it("is an interface that frames the page with allow-scripts only, calls only preview_page, save_comment and the three comment tools, builds nothing from html and sets no timer", async () => {
+  it("is an interface that frames the page with allow-scripts only, calls only read_page, preview_page, save_comment and the three comment tools, builds nothing from html and sets no timer", async () => {
     const { text } = (await rpc("resources/read", { uri: URI })).result.contents[0];
     expect(text).toContain('sandbox="allow-scripts"');
     expect(text).not.toContain("allow-same-origin");
     expect(text).not.toMatch(/setTimeout|setInterval|requestAnimationFrame/);
     // The tools it calls (T-0095 added the three comment tools; it was preview_page alone), and the one source of messages it
     // believes for calls (a pick from the page's frame is only a hint, and is checked against the stored html).
-    expect([...text.matchAll(/name: "([a-z_]+)"/g)].map((m) => m[1])).toEqual(["preview_page", "save_comment", "add_comment", "list_comments", "set_comment_resolved"]);
+    expect([...text.matchAll(/name: "([a-z_]+)"/g)].map((m) => m[1])).toEqual(["read_page", "preview_page", "save_comment", "add_comment", "list_comments", "set_comment_resolved"]);
     expect(text).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|querySelector/);
     expect(text).toContain("event.source !== window.parent");
     expect(text).toContain("<!DOCTYPE html><base href=");
@@ -335,5 +337,61 @@ describe("preview_page with stateOnly: the shown page's saved data (T-0279)", ()
     expect((await data(page.artifactId, KEY, "yes")).structuredContent.error.code).toBe("invalid_request");
     const route = await call(`/v1/artifacts/${page.artifactId}/preview?stateOnly=true`, { headers: headers(KEY) });
     expect((await route.json<{ html: string }>()).html).toBe(html("flag"));
+  });
+});
+
+describe("read_page: the chat view's read-only tool (T-0282)", () => {
+  const read = (artifactId: unknown, rest: object = {}, key: string | null = KEY) => tool("read_page", { artifactId, ...rest }, key);
+
+  it("is listed as read-only, for the interface only, with a title; no other tool has annotations", async () => {
+    const { result } = await rpc("tools/list", {});
+    const listed = result.tools.find((t: any) => t.name === "read_page");
+    expect(listed.annotations).toEqual({ readOnlyHint: true });
+    expect(listed._meta).toEqual({ ui: { visibility: ["app"] } });
+    expect(listed.title).toBe("Read the shown page");
+    expect(Object.keys(listed.inputSchema.properties)).toEqual(["artifactId", "stateOnly"]);
+    expect(result.tools.filter((t: any) => t.annotations !== undefined).map((t: any) => t.name)).toEqual(["read_page"]);
+  });
+
+  it("answers exactly as preview_page reads: the page, and with stateOnly its saved data", async () => {
+    const owner = await makeAccount();
+    const published = await (await httpPublish({ title: "read me", html: html("read me") }, owner.key)).json<{ artifactId: string }>();
+    expect((await tool("set_state", { artifactId: published.artifactId, key: "count", value: 3, baseSeq: 0 }, owner.key)).isError).toBe(false);
+    for (const args of [{}, { stateOnly: false }, { stateOnly: true }, { stateOnly: "yes" }]) {
+      const [was, only] = [await tool("preview_page", { artifactId: published.artifactId, ...args }, owner.key), await read(published.artifactId, args, owner.key)];
+      expect(only).toEqual(was);
+    }
+    expect((await read(published.artifactId, {}, owner.key)).structuredContent.saveComment).toBe(true);
+  });
+
+  it("refuses a write as invalid, whatever it holds, and writes nothing", async () => {
+    const page = await publish("never written");
+    for (const write of [{ key: "count", baseSeq: 0, valueJson: "1" }, null, false, ""]) {
+      for (const rest of [{ write }, { write, stateOnly: true }]) {
+        const refused = await read(page.artifactId, rest);
+        expect(refused.isError).toBe(true);
+        expect(refused.structuredContent.error.code).toBe("invalid_request");
+      }
+    }
+    expect((await read(page.artifactId, { stateOnly: true })).structuredContent).toEqual({ seq: 0, visitorsCanChange: true, slots: {} });
+  });
+
+  it("refuses as preview_page does: unknown, another caller's, taken down, and no key", async () => {
+    const page = await publish("not for all");
+    const stranger = (await makeAccount()).key;
+    const same = async (id: unknown, key: string | null = KEY) => {
+      for (const rest of [{}, { stateOnly: true }]) {
+        const [was, only] = [await tool("preview_page", { artifactId: id, ...rest }, key), await read(id, rest, key)];
+        expect(only.isError).toBe(true);
+        expect(only).toEqual(was);
+      }
+      return (await read(id, {}, key)).structuredContent;
+    };
+    expect(await same(page.artifactId, stranger)).toEqual(GONE);
+    expect(await same(NEVER)).toEqual(GONE);
+    expect(await same("not-an-id")).toEqual(GONE);
+    expect((await same(page.artifactId, null)).error.code).toBe("unauthorized");
+    expect((await post(`/v1/artifacts/${page.artifactId}/take-down`, {}, KEY)).status).toBe(201);
+    expect(await same(page.artifactId)).toEqual(GONE);
   });
 });
