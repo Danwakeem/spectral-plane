@@ -898,3 +898,95 @@ describe("where the chat app offers fullscreen", () => {
     await shown.page.close();
   });
 });
+
+// T-0279: a page that fills itself in from its saved data does so in the chat view too, through the app frame's own script.
+describe("a page's saved data in the chat view (T-0279)", () => {
+  const SHOWS_DATA = `<!DOCTYPE html>${META}<p id="v">Loading…</p><button id="again" type="button">again</button>
+<script>
+const read = async () => {
+  const response = await fetch("/s/whatever");
+  const data = await response.json();
+  document.getElementById("v").textContent = data.error ? response.status + " " + data.error.code : response.status + " " + data.slots.count.value + " " + data.visitorsCanChange;
+};
+document.getElementById("again").addEventListener("click", read);
+read();
+</script>`;
+  const set = async (artifactId, value, baseSeq) => (await mcp(on, "tools/call", { name: "set_state", arguments: { artifactId, key: "count", value, baseSeq } })).structuredContent.seq;
+  const previews = async (shown) => (await shown.log()).toolCalls.filter((name) => name === "preview_page").length;
+
+  // `blockBase` is the Claude app (T-0142): the frame's <base> is refused, and the page's relative address is still answered.
+  for (const [mode, options] of [["proxy", { blockBase: true }], ["direct", {}]]) {
+    it(`(${mode}) shows a slot's value inline, then the new value when the page asks again, and 503 once the page is taken down`, async () => {
+      const { artifactId } = await publish(on, `data ${mode}`, SHOWS_DATA);
+      const seq = await set(artifactId, "first", 0);
+      const shown = await draw(mode, on, artifactId, options);
+      const value = shown.pageFrame.locator("#v");
+      await value.filter({ hasText: "200 first false" }).waitFor();
+      await set(artifactId, "second", seq);
+      await shown.pageFrame.locator("#again").click();
+      await value.filter({ hasText: "200 second false" }).waitFor();
+      expect((await api(on, `/v1/artifacts/${artifactId}/take-down`, {})).status).toBe(201);
+      await shown.pageFrame.locator("#again").click();
+      await value.filter({ hasText: "503 unavailable" }).waitFor();
+      await shown.page.close();
+    });
+  }
+
+  it("answers a POST 403 and the 121st ask in a minute 429, with no tool call for either", async () => {
+    const { artifactId } = await publish(on, "data limit", `<!DOCTYPE html>${META}<p id="v">Loading…</p><button id="go" type="button">go</button>
+<script>
+document.getElementById("go").addEventListener("click", async () => {
+  const ask = async (init) => { const r = await fetch("/s/x", init); const body = await r.json(); return r.status + " " + (body.error ? body.error.code : "data"); };
+  const seen = [await ask()];
+  for (let i = 0; i < 119; i++) seen.push(await ask({ method: "POST", body: "{}" }));
+  seen.push(await ask(), await ask({ method: "POST", body: "{}" }));
+  document.getElementById("v").textContent = [...new Set(seen)].join(", ") + " | " + seen[0] + " | " + seen[119] + " | " + seen[120] + " | " + seen[121];
+});
+</script>`);
+    const shown = await draw("direct", on, artifactId);
+    await shown.view.locator("#comment:not([disabled])").waitFor();
+    const before = await previews(shown);
+    await shown.pageFrame.locator("#go").click();
+    await shown.pageFrame.locator("#v").filter({ hasText: "200 data, 403 refused, 429 rate_limited | 200 data | 403 refused | 429 rate_limited | 429 rate_limited" }).waitFor();
+    expect(await previews(shown)).toBe(before + 1);
+    await shown.page.close();
+  });
+
+  it("ignores an ask from any window but the page's frame, and a malformed or oversized one", async () => {
+    // Every ask here is a POST, which is answered at once when it is taken: the answers are then in order, with no call to wait for.
+    const { artifactId } = await publish(on, "data forged", `<!DOCTYPE html>${META}<p id="v"></p><p id="child"></p>
+<button id="nested" type="button">nested</button><button id="send" type="button">send</button>
+<script>
+const answered = [];
+const post = (to, speckState) => to.postMessage({ speckState }, "*");
+addEventListener("message", (event) => {
+  if (event.data === "child sent") document.getElementById("child").textContent = "sent";
+  if (event.source !== parent || !event.data.speckState) return;
+  answered.push(event.data.speckState.id);
+  document.getElementById("v").textContent = answered.join(",");
+});
+document.getElementById("nested").addEventListener("click", () => {
+  const frame = document.createElement("iframe");
+  frame.srcdoc = "<script>parent.parent.postMessage({speckState:{id:2,method:'POST',body:'{}'}},'*');parent.postMessage('child sent','*')<\\/script>";
+  document.body.append(frame);
+});
+document.getElementById("send").addEventListener("click", () => {
+  for (const bad of [null, "GET", { method: "POST", body: "{}" }, { id: 0, method: "POST", body: "{}" }, { id: 1.5, method: "POST", body: "{}" },
+    { id: "3", method: "POST", body: "{}" }, { id: 4, method: "PUT", body: "{}" }, { id: 5, method: "POST", body: null },
+    { id: 6, method: "GET", body: "x" }, { id: 7, method: "POST", body: "x".repeat(4097) }]) post(parent, bad);
+  post(parent, { id: 8, method: "POST", body: "x".repeat(4096) });
+});
+</script>`);
+    const shown = await draw("direct", on, artifactId);
+    await shown.view.locator("#comment:not([disabled])").waitFor();
+    const before = await previews(shown);
+    // From the view's own window, and from a frame inside the page.
+    await shown.view.locator("body").evaluate(() => window.postMessage({ speckState: { id: 1, method: "POST", body: "{}" } }, "*"));
+    await shown.pageFrame.locator("#nested").click();
+    await shown.pageFrame.locator("#child").filter({ hasText: "sent" }).waitFor();
+    await shown.pageFrame.locator("#send").click();
+    await shown.pageFrame.locator("#v").filter({ hasText: /^8$/ }).waitFor();
+    expect(await previews(shown)).toBe(before);
+    await shown.page.close();
+  });
+});

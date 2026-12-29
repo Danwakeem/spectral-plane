@@ -116,6 +116,7 @@ export {
   listComments,
   publishArtifact,
   previewArtifact,
+  previewState,
   putBackArtifact,
   readArtifact,
   readProfile,

@@ -36,7 +36,9 @@ import type { Env } from "./env";
 import { addImage } from "./images";
 import { registerWait } from "./wait";
 import { whoamiAnswer } from "./profile";
-import { MODEL_ONLY, PAGE_PREVIEW_URI, previewPage, showPage } from "./preview";
+import { MODEL_ONLY, PAGE_PREVIEW_URI, previewPage, previewPageState, showPage } from "./preview";
+import { STATE_ASK_LIMIT, STATE_ASK_WINDOW_MS, stateAskCounter } from "../app/src/lib/state-limit";
+import { STATE_SHIM } from "./state-shim";
 import {
   ADD_COMMENT_DESCRIPTION,
   leaveComment,
@@ -56,7 +58,7 @@ import { lookStylesLiteral } from "./look-css";
 // the core does all validation, so both adapters answer bad input the same way.
 // A field is a string unless its description comes with another type.
 const advertised = (
-  fields: Record<string, string | { type?: "integer" | "array"; items?: object; description: string }>,
+  fields: Record<string, string | { type?: "integer" | "array" | "boolean"; items?: object; description: string }>,
   required: string[] = Object.keys(fields),
   /** Keys that are not named still reach the capability, which then answers them in its own words. */
   loose = false,
@@ -592,11 +594,28 @@ function registerPagePreview(mcp: McpServer, request: Request, env: Env): void {
   mcp.registerTool(
     "preview_page",
     {
-      description: "For the interface of show_page only: the page's current html and its policy.",
-      inputSchema: advertised({ artifactId: "The id show_page returned" }),
+      description: "For the interface of show_page only: the page's current html and its policy, or, with stateOnly, its saved data.",
+      inputSchema: advertised(
+        {
+          artifactId: "The id show_page returned",
+          stateOnly: { type: "boolean", description: "Optional: true answers the page's saved data alone, without the html" },
+        },
+        ["artifactId"],
+      ),
       _meta: { ui: { visibility: ["app"] } },
     },
     async (input) => {
+      // The data alone (T-0279). Anything but left out or false goes to the capability that checks it.
+      const { stateOnly } = input as { stateOnly?: unknown };
+      if (stateOnly !== undefined && stateOnly !== false) {
+        const data = await previewPageState(input, request, env);
+        if (!data.ok) return toolResult(data);
+        return {
+          content: [{ type: "text" as const, text: "The page's saved data, for the interface." }],
+          structuredContent: data.value as unknown as Record<string, unknown>,
+          isError: false,
+        };
+      }
       const result = await previewPage(input, request, env, true);
       if (!result.ok) return toolResult(result);
       // The html is in structuredContent only, so that it is written out once.
@@ -617,7 +636,11 @@ function registerPagePreview(mcp: McpServer, request: Request, env: Env): void {
         {
           uri: PAGE_PREVIEW_URI,
           mimeType: "text/html;profile=mcp-app",
-          text: PAGE_PREVIEW_HTML.replaceAll("__PAGE_COMMENTS_LIB__", () => `(${pageCommentsLib.toString()})()`).replaceAll("__VIEW_BASE__", origin).replaceAll("__LOOK_STYLES__", lookStylesLiteral(origin)),
+          text: PAGE_PREVIEW_HTML.replaceAll("__PAGE_COMMENTS_LIB__", () => `(${pageCommentsLib.toString()})()`).replaceAll("__VIEW_BASE__", origin)
+            // The app frame's own script for the page's saved data (state-shim.ts), and the app's limit on asks (T-0279).
+            .replaceAll("__STATE_SHIM__", () => JSON.stringify(STATE_SHIM).replaceAll("<", "\\u003c"))
+            .replaceAll("__STATE_ASK_COUNTER__", () => `(${stateAskCounter.toString()})(${STATE_ASK_LIMIT}, ${STATE_ASK_WINDOW_MS})`)
+            .replaceAll("__LOOK_STYLES__", lookStylesLiteral(origin)),
           // The look and the pictures come from the viewer's origin, and nothing else: no network of its own,
           // no frames, no fixed origin, no permissions (R-0015 §4).
           // preferredDisplayMode (T-0275) is Claude's own extension, not in the MCP Apps spec: on web and desktop it opens the view in

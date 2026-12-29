@@ -901,12 +901,9 @@ export const MAX_PREVIEW_PEOPLE = 20;
  * account included, is the answer for a page that does not exist.
  */
 export async function previewArtifact(input: unknown, ctx: PublishContext): Promise<Result<Preview>> {
-  if (!ctx.principal) return unauthorized();
-  const artifactId = field(input, "artifactId");
-  if (typeof artifactId !== "string") return fail("invalid_request", "artifactId must be a string");
-  const state = ARTIFACT_ID.test(artifactId) ? await ctx.store.previewOf(artifactId, ctx.principal.account ?? null) : null;
-  if (!state || !state.shown) return noSuchArtifact();
-  if (roleOf(ctx.principal, state) === null && !mayReach(ctx.principal, state.createdBy, state.owner)) return noSuchArtifact();
+  const page = await previewablePage(input, ctx);
+  if (!page.ok) return page;
+  const { artifactId, state } = page.value;
   const bytes = await ctx.store.readFile(state.fileKey);
   if (!bytes) return noSuchArtifact();
   // ignoreBOM keeps a leading byte order mark; the default would drop it.
@@ -920,6 +917,29 @@ export async function previewArtifact(input: unknown, ctx: PublishContext): Prom
     if (people.length > 0) preview.people = people;
   }
   return { ok: true, value: preview };
+}
+
+/**
+ * The saved data of the page shown in the chat (T-0279), for the chat view's page to read: `preview_page` with `stateOnly: true`, in the
+ * shape of the viewer's /s/, to exactly who `previewArtifact` gives the html to, with its refusals. Never the html. `visitorsCanChange`
+ * is always false: nothing is written from a chat.
+ */
+export async function previewState(input: unknown, ctx: Context): Promise<Result<GuestState>> {
+  const page = await previewablePage(input, ctx);
+  if (!page.ok) return page;
+  if (field(input, "stateOnly") !== true) return fail("invalid_request", "stateOnly must be true or false, or left out");
+  return { ok: true, value: guestState(await ctx.store.readSlots(page.value.artifactId, null), false) };
+}
+
+/** The rule of the chat view, for the page's html and its saved data alike: the caller may see the page, and it is shown now. */
+async function previewablePage(input: unknown, ctx: Context) {
+  if (!ctx.principal) return unauthorized();
+  const artifactId = field(input, "artifactId");
+  if (typeof artifactId !== "string") return fail("invalid_request", "artifactId must be a string");
+  const state = ARTIFACT_ID.test(artifactId) ? await ctx.store.previewOf(artifactId, ctx.principal.account ?? null) : null;
+  if (!state || !state.shown) return noSuchArtifact();
+  if (roleOf(ctx.principal, state) === null && !mayReach(ctx.principal, state.createdBy, state.owner)) return noSuchArtifact();
+  return { ok: true as const, value: { artifactId, state } };
 }
 
 /** The most picture bytes put into one preview of a restricted page (R-0020 §9.2). Pictures past it keep their address. */
@@ -1382,18 +1402,17 @@ export async function viewState(input: unknown, ctx: Pick<Context, "store">): Pr
 async function linkedState(linkHash: string, onSite: string | undefined, ctx: Pick<Context, "store">): Promise<Result<GuestState>> {
   const read = await ctx.store.readLinkedSlots(linkHash, onSite);
   if (!read) return fail("not_found", NO_SUCH_LINK);
+  return { ok: true, value: guestState(read, read.visitorsCanChange) };
+}
+
+/** Stored slots in the shape of /s/: values by slot name, and who wrote each as "guest" or "agent", never a key's label. */
+function guestState(read: { seq: number; slots: { key: string; value: string; seq: number; at: string; by: string }[] }, visitorsCanChange: boolean): GuestState {
   return {
-    ok: true,
-    value: {
-      seq: read.seq,
-      visitorsCanChange: read.visitorsCanChange,
-      slots: Object.fromEntries(
-        read.slots.map((s) => [
-          s.key,
-          { value: JSON.parse(s.value) as unknown, seq: s.seq, at: s.at, by: s.by === "guest" ? "guest" : "agent" },
-        ]),
-      ),
-    },
+    seq: read.seq,
+    visitorsCanChange,
+    slots: Object.fromEntries(
+      read.slots.map((s) => [s.key, { value: JSON.parse(s.value) as unknown, seq: s.seq, at: s.at, by: s.by === "guest" ? ("guest" as const) : ("agent" as const) }]),
+    ),
   };
 }
 
