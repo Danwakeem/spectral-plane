@@ -873,6 +873,16 @@ describe("where the chat app offers fullscreen", () => {
     await shown.page.close();
   });
 
+  // T-0278: a chat app that refuses the call that loads the page (seen in Grok, 2026-12-29): the view says what it answered.
+  it("says what the chat app answered when it refuses to load the page", async () => {
+    const { artifactId } = await publish(on, "unloaded", `<!doctype html>${META}<h1 id="head">Small</h1>`);
+    const shown = await draw("proxy", on, artifactId, { host: { hostRefuses: ["preview_page"] } });
+    await shown.view.locator("#status").filter({ hasText: "The page could not be loaded." }).waitFor();
+    expect(await shown.view.locator("#status").textContent()).toMatch(/^The page could not be loaded\. The chat app answered: .*MCP Resource not found.*\.$/);
+    expect((await shown.log()).refused).toEqual(["preview_page"]);
+    await shown.page.close();
+  });
+
   it("stays as it was, and says nothing, when the chat app answers inline", async () => {
     const { artifactId } = await publish(on, "refused", `<!doctype html>${META}<h1 id="head">Small</h1>`);
     const shown = await draw("proxy", on, artifactId, { host: { availableDisplayModes: ["inline", "fullscreen"] } });
