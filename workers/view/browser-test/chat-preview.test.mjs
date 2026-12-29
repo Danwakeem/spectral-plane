@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { STATE_PAGE_EXAMPLE } from "../../../packages/core/src/state-example.ts";
 import { TEMPLATES } from "../../../packages/core/src/templates/index.ts";
 import { KEY, META, startWorkers } from "../test/workers.mjs";
 import { listenOnFreePort, onFreePort } from "./stack.mjs";
@@ -188,7 +189,7 @@ const probeScript = (link) => `<script>
   try { out.cookie = String(document.cookie.length); } catch (e) { out.cookie = "blocked"; }
   try { const w = window.open("https://evil.example/popup"); out.popup = w ? "opened" : "blocked"; } catch (e) { out.popup = "blocked"; }
   for (const [name, address] of [["fetchApi", "${on.urls.api}/mcp"], ["fetchViewerState", "${viewOrigin}/s/${link}"], ["fetchOther", "https://evil.example/fetch"]]) {
-    try { await fetch(address, { method: "POST", body: "{}" }); out[name] = "reached"; } catch (e) { out[name] = "blocked"; }
+    try { const r = await fetch(address, { method: "POST", body: "{}" }); out[name] = "reached " + r.status; } catch (e) { out[name] = "blocked"; }
   }
   const load = (src) => new Promise((done) => { const i = new Image(); i.onload = () => done("loaded"); i.onerror = () => done("failed"); i.src = src; });
   // The viewer's policy allows /i/ (so the request is made, though nothing is stored there) and not /a/, by a relative
@@ -304,9 +305,12 @@ for (const mode of ["proxy", "direct"]) {
 
         // The frame's own origin, and nothing of the interface's or the host's is readable.
         expect(probe.origin).toBe("null");
-        for (const key of ["readParent", "readTop", "storage", "cookie", "popup", "fetchApi", "fetchViewerState", "fetchOther"]) {
+        for (const key of ["readParent", "readTop", "storage", "cookie", "popup", "fetchApi", "fetchOther"]) {
           expect({ key, answer: probe[key] }).toEqual({ key, answer: "blocked" });
         }
+        // T-0279: a write to /s/ is answered by the view itself, "view only", and no request leaves the browser.
+        expect(probe.fetchViewerState).toBe("reached 403");
+        expect(shown.sent().filter((url) => url.startsWith(`${viewOrigin}/s/`))).toEqual([]);
         // Whatever the page did around <head> and <base>, the address is ours and the policy is the viewer's: an /a/ image is
         // refused, relative or absolute, and the /i/ image that the policy allows is requested at the viewer, not at the page's base.
         expect(probe.baseURI).toBe(`${viewOrigin}/`);
@@ -895,6 +899,153 @@ describe("where the chat app offers fullscreen", () => {
     expect((await boxes(shown)).frame.height).toBe(640);
     expect(await shown.view.locator("#status").textContent()).toBe("");
     expect(await shown.view.locator("#comment-status").textContent()).toBe("");
+    await shown.page.close();
+  });
+});
+
+// T-0279: a page that fills itself in from its saved data does so in the chat view too, through the app frame's own script.
+describe("a page's saved data in the chat view (T-0279)", () => {
+  const SHOWS_DATA = `<!DOCTYPE html>${META}<p id="v">Loading…</p><button id="again" type="button">again</button>
+<script>
+const read = async () => {
+  const response = await fetch("/s/whatever");
+  const data = await response.json();
+  document.getElementById("v").textContent = data.error ? response.status + " " + data.error.code : response.status + " " + data.slots.count.value + " " + data.visitorsCanChange;
+};
+document.getElementById("again").addEventListener("click", read);
+read();
+</script>`;
+  const set = async (artifactId, value, baseSeq) => (await mcp(on, "tools/call", { name: "set_state", arguments: { artifactId, key: "count", value, baseSeq } })).structuredContent.seq;
+  const previews = async (shown) => (await shown.log()).toolCalls.filter((name) => name === "preview_page").length;
+
+  // `blockBase` is the Claude app (T-0142): the frame's <base> is refused, and the page's relative address is still answered.
+  for (const [mode, options] of [["proxy", { blockBase: true }], ["direct", {}]]) {
+    it(`(${mode}) shows a slot's value inline, then the new value when the page asks again, and 503 once the page is taken down`, async () => {
+      const { artifactId } = await publish(on, `data ${mode}`, SHOWS_DATA);
+      const seq = await set(artifactId, "first", 0);
+      const shown = await draw(mode, on, artifactId, options);
+      const value = shown.pageFrame.locator("#v");
+      await value.filter({ hasText: "200 first false" }).waitFor();
+      await set(artifactId, "second", seq);
+      await shown.pageFrame.locator("#again").click();
+      await value.filter({ hasText: "200 second false" }).waitFor();
+      expect((await api(on, `/v1/artifacts/${artifactId}/take-down`, {})).status).toBe(201);
+      await shown.pageFrame.locator("#again").click();
+      await value.filter({ hasText: "503 unavailable" }).waitFor();
+      await shown.page.close();
+    });
+  }
+
+  // The page we tell agents to write, unmodified: it builds its address with `new URL(…, location.href)`, which is about:srcdoc here.
+  for (const [mode, options] of [["proxy", { blockBase: true }], ["direct", {}]]) {
+    it(`(${mode}) fills in the example page of the tool descriptions`, async () => {
+      const { artifactId } = await publish(on, `example ${mode}`, `<!DOCTYPE html>${META}${STATE_PAGE_EXAMPLE}`);
+      await mcp(on, "tools/call", { name: "set_state", arguments: { artifactId, key: "wish", value: { text: "free" }, baseSeq: 0 } });
+      const shown = await draw(mode, on, artifactId, options);
+      await shown.pageFrame.locator("#out").filter({ hasText: "free" }).waitFor();
+      await shown.pageFrame.locator("#view").filter({ hasText: "View only" }).waitFor();
+      await shown.page.close();
+    });
+  }
+
+  // The templates that read their data, each as a copy starts, with one change of its own so that the data shows.
+  const TEMPLATE_DATA = [
+    ["list", (slots) => slots.map((s, i) => (i === 1 ? { ...s, value: { done: true } } : s)), "#list-count", "3 of 5 done"],
+    ["rsvp", (slots) => slots.map((s, i) => (i === 0 ? { ...s, value: [{ n: "Dana", a: "yes" }] } : s)), "#rsvp-count", "1 going"],
+    ["board", (slots) => slots, "#board-updated", "Updated"],
+  ];
+  it.each(TEMPLATE_DATA)("reads the data of the %s template", async (id, change, selector, words) => {
+    const template = TEMPLATES.find((t) => t.id === id);
+    const { artifactId } = await publish(on, `template ${id}`, template.html);
+    for (const { key, value } of change(template.slotsAt(new Date().toISOString()))) {
+      await mcp(on, "tools/call", { name: "set_state", arguments: { artifactId, key, value, baseSeq: 0 } });
+    }
+    const shown = await draw("proxy", on, artifactId, { blockBase: true });
+    await shown.pageFrame.locator(selector).filter({ hasText: words }).waitFor();
+    await shown.page.close();
+  });
+
+  it("drops an answer for a page that has been drawn again since it asked", async () => {
+    const { artifactId } = await publish(on, "data redrawn", `<!DOCTYPE html>${META}<p id="v">none</p><button id="get" type="button">get</button><button id="post" type="button">post</button>
+<script>
+const answered = [];
+addEventListener("message", (event) => {
+  if (event.source !== parent || !event.data.speckState) return;
+  answered.push(event.data.speckState.status);
+  document.getElementById("v").textContent = answered.join(",");
+});
+document.getElementById("get").addEventListener("click", () => fetch("/s/x"));
+document.getElementById("post").addEventListener("click", () => fetch("/s/x", { method: "POST", body: "{}" }));
+</script>`);
+    const shown = await draw("direct", on, artifactId);
+    await shown.view.locator("#comment:not([disabled])").waitFor();
+    await shown.page.evaluate(() => { window.holdState = new Promise((release) => (window.release = release)); });
+    await shown.pageFrame.locator("#get").click();
+    await shown.page.waitForFunction(() => window.hostLog.toolCalls.filter((name) => name === "preview_page").length === 2);
+    await reload(shown);
+    await shown.pageFrame.locator("#v").filter({ hasText: "none" }).waitFor();
+    await shown.page.evaluate(() => window.release());
+    await shown.page.waitForFunction(() => window.hostLog.heldAnswered);
+    await shown.pageFrame.locator("#post").click();
+    await shown.pageFrame.locator("#v").filter({ hasText: /^403$/ }).waitFor();
+    await shown.page.close();
+  });
+
+  it("answers a POST 403 and the 121st ask in a minute 429, with no tool call for either", async () => {
+    const { artifactId } = await publish(on, "data limit", `<!DOCTYPE html>${META}<p id="v">Loading…</p><button id="go" type="button">go</button>
+<script>
+document.getElementById("go").addEventListener("click", async () => {
+  const ask = async (init) => { const r = await fetch("/s/x", init); const body = await r.json(); return r.status + " " + (body.error ? body.error.code : "data"); };
+  const seen = [await ask()];
+  for (let i = 0; i < 119; i++) seen.push(await ask({ method: "POST", body: "{}" }));
+  seen.push(await ask(), await ask({ method: "POST", body: "{}" }));
+  document.getElementById("v").textContent = [...new Set(seen)].join(", ") + " | " + seen[0] + " | " + seen[119] + " | " + seen[120] + " | " + seen[121];
+});
+</script>`);
+    const shown = await draw("direct", on, artifactId);
+    await shown.view.locator("#comment:not([disabled])").waitFor();
+    const before = await previews(shown);
+    await shown.pageFrame.locator("#go").click();
+    await shown.pageFrame.locator("#v").filter({ hasText: "200 data, 403 refused, 429 rate_limited | 200 data | 403 refused | 429 rate_limited | 429 rate_limited" }).waitFor();
+    expect(await previews(shown)).toBe(before + 1);
+    await shown.page.close();
+  });
+
+  it("ignores an ask from any window but the page's frame and a malformed one, and answers an oversized one 413", async () => {
+    // Every ask here is a POST, which is answered at once when it is taken: the answers are then in order, with no call to wait for.
+    const { artifactId } = await publish(on, "data forged", `<!DOCTYPE html>${META}<p id="v"></p><p id="child"></p>
+<button id="nested" type="button">nested</button><button id="send" type="button">send</button>
+<script>
+const answered = [];
+const post = (to, speckState) => to.postMessage({ speckState }, "*");
+addEventListener("message", (event) => {
+  if (event.data === "child sent") document.getElementById("child").textContent = "sent";
+  if (event.source !== parent || !event.data.speckState) return;
+  answered.push(event.data.speckState.id + ":" + event.data.speckState.status);
+  document.getElementById("v").textContent = answered.join(",");
+});
+document.getElementById("nested").addEventListener("click", () => {
+  const frame = document.createElement("iframe");
+  frame.srcdoc = "<script>parent.parent.postMessage({speckState:{id:2,method:'POST',body:'{}'}},'*');parent.postMessage('child sent','*')<\\/script>";
+  document.body.append(frame);
+});
+document.getElementById("send").addEventListener("click", () => {
+  for (const bad of [null, "GET", { method: "POST", body: "{}" }, { id: 0, method: "POST", body: "{}" }, { id: 1.5, method: "POST", body: "{}" },
+    { id: "3", method: "POST", body: "{}" }, { id: 4, method: "PUT", body: "{}" }, { id: 5, method: "POST", body: null },
+    { id: 6, method: "GET", body: "x" }, { id: 7, method: "POST", body: "x".repeat(4097) }]) post(parent, bad);
+  post(parent, { id: 8, method: "POST", body: "x".repeat(4096) });
+});
+</script>`);
+    const shown = await draw("direct", on, artifactId);
+    await shown.view.locator("#comment:not([disabled])").waitFor();
+    const before = await previews(shown);
+    // From the view's own window, and from a frame inside the page.
+    await shown.view.locator("body").evaluate(() => window.postMessage({ speckState: { id: 1, method: "POST", body: "{}" } }, "*"));
+    await shown.pageFrame.locator("#nested").click();
+    await shown.pageFrame.locator("#child").filter({ hasText: "sent" }).waitFor();
+    await shown.pageFrame.locator("#send").click();
+    await shown.pageFrame.locator("#v").filter({ hasText: /^7:413,8:403$/ }).waitFor();
+    expect(await previews(shown)).toBe(before);
     await shown.page.close();
   });
 });

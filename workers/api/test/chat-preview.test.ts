@@ -1,6 +1,6 @@
 // Showing a page in the chat (T-0092, R-0015 task 1): show_page, preview_page, the interface resource and
 // GET /v1/artifacts/{id}/preview. One test per line of the task's threat model and acceptance criteria 1 and 2.
-import { sha256Hex } from "@spectral/core";
+import { sha256Hex, viewState } from "@spectral/core";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { artifactStore } from "../src/store";
 import { call, E2E_KEY, env, headers, httpPublish, KEY, linkIdOf, META, migrate, OTHER_KEY, rpc, tool } from "./helpers";
@@ -283,5 +283,56 @@ describe("preview_page and GET /v1/artifacts/{id}/preview (criterion 2)", () => 
     expect(mcp.body.html).toBe(big);
     // Serialised once: the text of the answer does not hold it.
     expect(mcp.text.length).toBeLessThan(100);
+  });
+});
+
+describe("preview_page with stateOnly: the shown page's saved data (T-0279)", () => {
+  const data = (id: unknown, key: string | null = KEY, stateOnly: unknown = true) => tool("preview_page", { artifactId: id, stateOnly }, key);
+  const set = async (artifactId: string, key: string, value: unknown) => expect((await tool("set_state", { artifactId, key, value, baseSeq: 0 }, KEY)).isError).toBe(false);
+
+  it("answers {seq, visitorsCanChange: false, slots} in the /s/ shape, without the html or a key's label", async () => {
+    const page = await publish("with data");
+    expect((await data(page.artifactId)).structuredContent).toEqual({ seq: 0, visitorsCanChange: false, slots: {} });
+    await set(page.artifactId, "count", 7);
+    await set(page.artifactId, "names", { a: "Ann" });
+    const answered = await data(page.artifactId);
+    expect(answered.isError).toBe(false);
+    expect(answered.structuredContent).toEqual({
+      seq: 2,
+      visitorsCanChange: false,
+      slots: { count: { value: 7, seq: 1, at: expect.any(String), by: "agent" }, names: { value: { a: "Ann" }, seq: 2, at: expect.any(String), by: "agent" } },
+    });
+    expect(JSON.stringify(answered)).not.toMatch(/<p>|doctype|"html"/);
+    expect(answered.content[0]!.text).toBe("The page's saved data, for the interface.");
+    // The viewer's /s/ gives the same seq and slots for this page.
+    const viewed = await viewState({ linkId: page.link }, { store: artifactStore(env) });
+    expect(viewed.ok && { ...viewed.value, visitorsCanChange: false }).toEqual(answered.structuredContent);
+  });
+
+  it("is refused exactly as the full answer is: another caller, a taken-down page, an unknown or bad id, no key", async () => {
+    const page = await publish("not yours");
+    await set(page.artifactId, "count", 1);
+    const stranger = (await makeAccount()).key;
+    const same = async (id: unknown, key: string | null = KEY) => {
+      const [full, only] = [await tool("preview_page", { artifactId: id }, key), await data(id, key)];
+      expect(only.isError).toBe(true);
+      expect(only.structuredContent).toEqual(full.structuredContent);
+      return only.structuredContent;
+    };
+    expect(await same(page.artifactId, stranger)).toEqual(GONE);
+    expect(await same(page.artifactId, E2E_KEY)).toEqual(GONE);
+    expect(await same(NEVER)).toEqual(GONE);
+    expect(await same("not-an-id")).toEqual(GONE);
+    expect((await same(page.artifactId, null)).error.code).toBe("unauthorized");
+    expect((await post(`/v1/artifacts/${page.artifactId}/take-down`, {}, KEY)).status).toBe(201);
+    expect(await same(page.artifactId)).toEqual(GONE);
+  });
+
+  it("takes only true or false: false is the full answer, anything else is refused, and the HTTP route has no such option", async () => {
+    const page = await publish("flag");
+    expect((await data(page.artifactId, KEY, false)).structuredContent.html).toBe(html("flag"));
+    expect((await data(page.artifactId, KEY, "yes")).structuredContent.error.code).toBe("invalid_request");
+    const route = await call(`/v1/artifacts/${page.artifactId}/preview?stateOnly=true`, { headers: headers(KEY) });
+    expect((await route.json<{ html: string }>()).html).toBe(html("flag"));
   });
 });

@@ -48,6 +48,13 @@ window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, app
       window.hostLog.listFailed = (window.hostLog.listFailed || 0) + 1;
       throw new Error("Request timed out");
     }
+    // T-0279: a test holds the answer to an ask for a page's data until it releases it.
+    if (params.arguments?.stateOnly && window.holdState) {
+      await window.holdState;
+      const answer = await window.mcp("tools/call", params);
+      window.hostLog.heldAnswered = true;
+      return answer;
+    }
     return window.mcp("tools/call", params);
   };
   bridge.onmessage = async (params) => {

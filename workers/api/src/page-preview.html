@@ -267,12 +267,19 @@ const BASE = "__VIEW_BASE__/";
 // The text of each look stylesheet the viewer serves, by its path there (T-0096): our own files, put in when the interface is
 // read. A chat app may block the frame's <base> or the request to the viewer, and the page then keeps its look from here.
 const LOOKS = __LOOK_STYLES__;
+// The script put in the page's frame that turns its own fetch of /s/ into a message to us (state-shim.ts, the app frame's own), and the
+// count of those asks (app/src/lib/state-limit.ts, the app's own limit), one for this view's life. Both are put in as LOOKS is.
+const STATE_SHIM = __STATE_SHIM__;
+const stateAsks = __STATE_ASK_COUNTER__;
 const $ = (id) => document.getElementById(id);
 const frame = $("frame");
 let nextId = 1;
 let saveComment = false; // whether Save and Reply call save_comment: what preview_page said, never a guess (R-0017 §4)
 const pending = new Map();
 let artifactId = null;
+// The page in the frame now, a new object for each drawing: what its data asks are answered for. Not artifactId, which is already the
+// next page's while that loads.
+let framed = null;
 // The newest load wins: an answer to an older call is dropped.
 let loads = 0;
 
@@ -283,6 +290,8 @@ function rpc(method, params) {
   return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
 }
 const notify = (method, params) => send({ jsonrpc: "2.0", method, params });
+// The page shown, or with stateOnly its saved data.
+const previewPage = (args) => rpc("tools/call", { name: "preview_page", arguments: args });
 
 window.addEventListener("message", (event) => {
   if (event.source !== window.parent) return;
@@ -376,6 +385,7 @@ function showError(error) {
   const message = error && typeof error.message === "string" ? error.message : "";
   frame.hidden = true;
   frame.removeAttribute("srcdoc");
+  framed = null;
   stored = null;
   picking = false;
   picked = null;
@@ -404,7 +414,7 @@ async function load() {
   $("menu-reload").disabled = true;
   let result;
   try {
-    result = await rpc("tools/call", { name: "preview_page", arguments: { artifactId } });
+    result = await previewPage({ artifactId });
   } catch (error) {
     if (mine === loads) { showError(null); $("status").textContent = "The page could not be loaded." + hostSaid(error); }
     return;
@@ -432,7 +442,8 @@ async function load() {
   const note = $("note").value;
   endPick();
   if (note.trim() !== "") { $("note").value = note; say("Your note is kept. Press Add comment to pin it again."); }
-  frame.srcdoc = compose(body.html, body.policy, stored.doc, BASE, LOOKS);
+  framed = { artifactId };
+  frame.srcdoc = compose(body.html, body.policy, stored.doc, BASE, LOOKS, STATE_SHIM);
   loadComments();
 }
 
@@ -441,7 +452,8 @@ async function load() {
 // untrusted: what it says about where a click landed is only a hint. The anchor is computed here, from the html this
 // interface fetched (parsed with DOMParser, which runs nothing), by getElementById and a step-by-step walk of children:
 // never a selector, and never html or text of the frame. The frame is sent where to mark and never any note text, and
-// nothing it says can save, resolve or reach the host: only the buttons below call a tool.
+// nothing it says can save, resolve or reach the host: only the buttons below call a tool. (Its one ask that calls a tool reads the
+// shown page's own saved data: "The page's saved data", below.)
 
 // One text function for the picker and for the stored anchor: the text a part shows, with script, style, template and
 
@@ -518,6 +530,37 @@ function onFramePress(number, at) {
   const pressed = acceptPress(number, drawn);
   if (pressed !== null) openThread(pressed, false, at);
 }
+// ---- The page's saved data (T-0279): the read half of the app's bridge (T-0157). The page's own fetch of /s/ reaches us as a message; we
+// ask preview_page for the data of the page we show (never one the page names) and post back a status and the JSON /s/ would give.
+// Nothing is written from a chat: a POST is refused here. The wait is the tool call's own promise.
+function acceptStateAsk(raw) {
+  if (typeof raw !== "object" || raw === null) return null;
+  const { id, method, body } = raw;
+  if (!Number.isSafeInteger(id) || id < 1) return null;
+  if (method === "POST") return typeof body === "string" ? { id, method, tooLarge: new TextEncoder().encode(body).byteLength > 4096 } : null;
+  return (method === "GET" || method === "HEAD") && body === null ? { id, method } : null;
+}
+async function onFrameState(raw) {
+  const page = framed;
+  const ask = acceptStateAsk(raw);
+  if (!page || !ask) return;
+  // An answer for a page that has since been replaced in the frame is dropped.
+  const answer = (status, body) => { if (page === framed) frame.contentWindow.postMessage({ speckState: { id: ask.id, status, body } }, "*"); };
+  const refuse = (status, code, message) => answer(status, JSON.stringify({ error: { code, message } }));
+  if (!stateAsks.allow(performance.now())) return refuse(429, "rate_limited", "this page asked for its data too often; wait a moment and try again");
+  // The viewer's own bound on a write's body, and its answer.
+  if (ask.tooLarge) return refuse(413, "too_large", "the body must be at most 4096 bytes");
+  if (ask.method === "POST") return refuse(403, "refused", "this page is view only here: its data cannot be changed from a chat");
+  let data = null;
+  try {
+    const result = await previewPage({ artifactId: page.artifactId, stateOnly: true });
+    if (result && !result.isError) data = result.structuredContent;
+  } catch (error) {
+    // Answered below, as a tool result that holds no data is.
+  }
+  if (!data || typeof data.seq !== "number" || typeof data.slots !== "object" || data.slots === null) return refuse(503, "unavailable", "the page's data could not be read");
+  answer(200, ask.method === "HEAD" ? null : JSON.stringify({ seq: data.seq, visitorsCanChange: false, slots: data.slots }));
+}
 window.addEventListener("message", (event) => {
   if (event.source !== frame.contentWindow || event.source === null) return;
   const data = event.data;
@@ -525,6 +568,7 @@ window.addEventListener("message", (event) => {
   if (data.speckPick === "cancel") cancelPick();
   else if (data.speckPick !== undefined) onFramePick(data.speckPick);
   else if (data.speckBubble !== undefined) onFramePress(data.speckBubble, data.at);
+  else if (data.speckState !== undefined) onFrameState(data.speckState);
   // Each only moves or closes our own sheet: a press on the page, the page's scroll, where bubble N is now.
   else if (data.speckAway !== undefined) { closeMenu(); closeSheet(); }
   else if (data.speckScroll !== undefined) askWhere();
