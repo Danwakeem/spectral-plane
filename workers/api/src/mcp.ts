@@ -620,7 +620,9 @@ function registerPagePreview(mcp: McpServer, request: Request, env: Env): void {
           text: PAGE_PREVIEW_HTML.replaceAll("__PAGE_COMMENTS_LIB__", () => `(${pageCommentsLib.toString()})()`).replaceAll("__VIEW_BASE__", origin).replaceAll("__LOOK_STYLES__", lookStylesLiteral(origin)),
           // The look and the pictures come from the viewer's origin, and nothing else: no network of its own,
           // no frames, no fixed origin, no permissions (R-0015 §4).
-          _meta: { ui: { csp: { resourceDomains: [origin], baseUriDomains: [origin] }, prefersBorder: true } },
+          // preferredDisplayMode (T-0275) is Claude's own extension, not in the MCP Apps spec: on web and desktop it opens the view in
+          // the side panel without a click, where it can. Other hosts ignore it.
+          _meta: { ui: { csp: { resourceDomains: [origin], baseUriDomains: [origin] }, prefersBorder: true, preferredDisplayMode: "fullscreen" } },
         },
       ],
     }),

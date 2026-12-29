@@ -882,7 +882,7 @@ mcp_body
 want "chat preview: interface" 200
 check "chat preview: interface: text/html;profile=mcp-app, asking for the viewer's origin and nothing else, framing with allow-scripts only" \
   ".result.contents | length == 1 and .[0].uri == \"$chat_uri\" and .[0].mimeType == \"text/html;profile=mcp-app\" and
-   .[0]._meta == {ui: {csp: {resourceDomains: [\"$view_origin\"], baseUriDomains: [\"$view_origin\"]}, prefersBorder: true}} and
+   .[0]._meta == {ui: {csp: {resourceDomains: [\"$view_origin\"], baseUriDomains: [\"$view_origin\"]}, prefersBorder: true, preferredDisplayMode: \"fullscreen\"}} and
    (.[0].text | contains(\"sandbox=\\\"allow-scripts\\\"\") and contains(\"const BASE = \\\"$view_origin/\\\";\") and (contains(\"allow-same-origin\") | not))" "$tmp/mcp"
 
 # chat_show: show_page over MCP for this run's page.

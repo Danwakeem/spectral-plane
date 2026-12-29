@@ -106,6 +106,19 @@
   .badge:empty { display: none; }
   #frame { display: block; width: 100%; height: 640px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: #fff; }
   #frame[hidden] { display: none; }
+  #bar-actions { display: flex; gap: 0.5rem; }
+
+  /* Fullscreen (T-0275): the chat app's side panel, or the whole screen; it says "fullscreen" for both. The body is one screen: as tall
+     as the container the chat app states (else our window), inside its safe-area insets. The frame takes what the bar and the comment
+     bar (with the form, while a comment is written) leave. The threads have no height of their own, so they take nothing from the frame:
+     they run on below the screen and are scrolled to, with room after them for the bottom inset. Inline, none of this applies. */
+  :root[data-display-mode="fullscreen"] body { display: flex; flex-direction: column; height: var(--container-height, 100vh); padding: calc(0.5rem + var(--inset-top, 0px)) calc(0.5rem + var(--inset-right, 0px)) calc(0.5rem + var(--inset-bottom, 0px)) calc(0.5rem + var(--inset-left, 0px)); }
+  :root[data-display-mode="fullscreen"] body > *, :root[data-display-mode="fullscreen"] #comments > * { flex: none; }
+  :root[data-display-mode="fullscreen"] #frame { flex: 1 1 0; height: auto; min-height: 12rem; }
+  :root[data-display-mode="fullscreen"] #comments { display: contents; }
+  :root[data-display-mode="fullscreen"] #comment-bar { margin-top: 0.75rem; }
+  :root[data-display-mode="fullscreen"] #threads { height: 0; }
+  :root[data-display-mode="fullscreen"] #threads::after { content: ""; display: block; height: calc(0.5rem + var(--inset-bottom, 0px)); }
 
   /* Messages: an alert, with its icon, for what the interface says about what just happened. */
   .alert { position: relative; margin: 0.5rem 0; padding: 0.75rem 1rem; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); color: var(--card-foreground); font-size: 0.875rem; line-height: 1.25rem; }
@@ -151,7 +164,10 @@
 <body>
 <header id="bar">
   <div id="heading"><span id="title">Loading…</span><span id="version" class="badge secondary"></span></div>
-  <button id="reload" class="outline sm" type="button" disabled>Reload</button>
+  <div id="bar-actions">
+    <button id="expand" class="outline sm" type="button" hidden>Expand</button>
+    <button id="reload" class="outline sm" type="button" disabled>Reload</button>
+  </div>
 </header>
 <iframe id="frame" title="The page" sandbox="allow-scripts" allow="" referrerpolicy="no-referrer"></iframe>
 <p id="status" class="alert" role="status"></p>
@@ -226,11 +242,28 @@ window.addEventListener("message", (event) => {
   }
 });
 
-// The chat app's theme, from the host context it gives at ui/initialize and in host-context-changed: only "light" or "dark" is
-// believed, and it only picks which of our own tokens show (data-theme on the root). Nothing else of the host context is used.
+// What the chat app says in the host context, at ui/initialize and in host-context-changed, which carries only the fields that changed:
+// so each one is applied only when it is there. It only picks our own layout and tokens: the theme (data-theme on the root), the
+// display mode (data-display-mode), the container's height and the safe-area insets (CSS variables), and whether Expand is offered.
+let canFullscreen = false;
 function applyHost(context) {
-  const theme = context && typeof context === "object" ? context.theme : undefined;
-  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+  if (!context || typeof context !== "object") return;
+  const root = document.documentElement;
+  const { theme, displayMode, availableDisplayModes, containerDimensions, safeAreaInsets } = context;
+  if (theme === "light" || theme === "dark") root.dataset.theme = theme;
+  if (displayMode === "inline" || displayMode === "fullscreen" || displayMode === "pip") root.dataset.displayMode = displayMode;
+  if (Array.isArray(availableDisplayModes)) canFullscreen = availableDisplayModes.includes("fullscreen");
+  if (containerDimensions && typeof containerDimensions === "object") setPixels("--container-height", containerDimensions.height);
+  if (safeAreaInsets && typeof safeAreaInsets === "object") {
+    for (const side of ["top", "right", "bottom", "left"]) setPixels("--inset-" + side, safeAreaInsets[side]);
+  }
+  $("expand").hidden = !canFullscreen || root.dataset.displayMode === "fullscreen";
+}
+// A length of the host context: a number of pixels, or nothing (the style sheet's own fallback then holds).
+function setPixels(name, value) {
+  const style = document.documentElement.style;
+  if (Number.isFinite(value) && value >= 0) style.setProperty(name, value + "px");
+  else style.removeProperty(name);
 }
 
 // The few interface icons we draw: Lucide's, the shapes copied unchanged from workers/api/src/icons.ts (a test checks it). They are
@@ -791,6 +824,15 @@ $("save").addEventListener("click", async () => {
 
 $("reload").addEventListener("click", () => { if (artifactId !== null) load(); });
 
+// Asks the chat app to move the view out of the conversation (T-0275). Sent straight from the click: Claude refuses the request without
+// a recent one. A refusal answers with the mode as it was (or an error), and then nothing changes and nothing is said.
+$("expand").addEventListener("click", async () => {
+  try {
+    const answer = await rpc("ui/request-display-mode", { mode: "fullscreen" });
+    if (answer && answer.mode === "fullscreen") applyHost({ displayMode: answer.mode });
+  } catch (error) { /* stay as we are */ }
+});
+
 // T-0103: the height of the interface's own content (the body's border box and its margins), not the document's scroll height, which
 // is never less than the window the chat app gave us and so never shrinks. Sent when it changes, in either direction.
 function contentHeight() {
@@ -807,7 +849,7 @@ new ResizeObserver(() => {
 }).observe(document.body, { box: "border-box" });
 
 (async () => {
-  const started = await rpc("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "speck-page-preview", version: "1.0.0" }, appCapabilities: {} });
+  const started = await rpc("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "speck-page-preview", version: "1.0.0" }, appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] } });
   applyHost(started && started.hostContext);
   notify("ui/notifications/initialized", {});
 })();
