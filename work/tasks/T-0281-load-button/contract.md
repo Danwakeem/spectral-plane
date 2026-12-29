@@ -1,7 +1,7 @@
 ---
 id: T-0281
 title: "A Load the page button when the chat app wants a press first"
-status: in-review
+status: done
 objective: INIT-003
 assignee: executive
 reviewer: reviewer
