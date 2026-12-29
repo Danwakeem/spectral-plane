@@ -290,23 +290,24 @@ describe("preview_page with stateOnly: the shown page's saved data (T-0279)", ()
   const data = (id: unknown, key: string | null = KEY, stateOnly: unknown = true) => tool("preview_page", { artifactId: id, stateOnly }, key);
   const set = async (artifactId: string, key: string, value: unknown) => expect((await tool("set_state", { artifactId, key, value, baseSeq: 0 }, KEY)).isError).toBe(false);
 
-  it("answers {seq, visitorsCanChange: false, slots} in the /s/ shape, without the html or a key's label", async () => {
+  it("answers {seq, visitorsCanChange, slots} in the /s/ shape, without the html or a key's label", async () => {
     const page = await publish("with data");
-    expect((await data(page.artifactId)).structuredContent).toEqual({ seq: 0, visitorsCanChange: false, slots: {} });
+    expect((await data(page.artifactId)).structuredContent).toEqual({ seq: 0, visitorsCanChange: true, slots: {} });
     await set(page.artifactId, "count", 7);
     await set(page.artifactId, "names", { a: "Ann" });
     const answered = await data(page.artifactId);
     expect(answered.isError).toBe(false);
     expect(answered.structuredContent).toEqual({
       seq: 2,
-      visitorsCanChange: false,
+      // The caller owns the page, so their change would be allowed (T-0280).
+      visitorsCanChange: true,
       slots: { count: { value: 7, seq: 1, at: expect.any(String), by: "agent" }, names: { value: { a: "Ann" }, seq: 2, at: expect.any(String), by: "agent" } },
     });
     expect(JSON.stringify(answered)).not.toMatch(/<p>|doctype|"html"/);
     expect(answered.content[0]!.text).toBe("The page's saved data, for the interface.");
     // The viewer's /s/ gives the same seq and slots for this page.
     const viewed = await viewState({ linkId: page.link }, { store: artifactStore(env) });
-    expect(viewed.ok && { ...viewed.value, visitorsCanChange: false }).toEqual(answered.structuredContent);
+    expect(viewed.ok && { ...viewed.value, visitorsCanChange: true }).toEqual(answered.structuredContent);
   });
 
   it("is refused exactly as the full answer is: another caller, a taken-down page, an unknown or bad id, no key", async () => {

@@ -975,6 +975,8 @@ describe("scripts/smoke: a page shown in the chat", () => {
       "smoke: ok: chat preview: a page that never was: no such artifact",
       expect.stringMatching(/^smoke: ok: chat preview: size: 1 MiB over MCP in [0-9.]+ s \(not judged\)$/),
       expect.stringMatching(/^smoke: ok: chat preview: size: 1 MiB over HTTP in [0-9.]+ s \(not judged\)$/),
+      "smoke: ok: chat preview: write: one change, answered with its key and seq and no html",
+      "smoke: ok: chat preview: write: read_state: the change is there",
       "smoke: ok: take-down: chat preview over MCP: no such artifact",
       "smoke: ok: take-down: chat preview: show_page says the page is not live, still without html",
       "smoke: ok: take-down: chat preview: not shown, as a page that never was, over HTTP and MCP",

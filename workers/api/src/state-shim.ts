@@ -1,7 +1,7 @@
 // The page's saved data, inside the app's frame (T-0157) and the chat view's (T-0279): a script that answers the page's own `fetch` of a state address (path /s/<anything>, GET, HEAD or POST,
 // whatever host it names) with a message to the app, and waits for the answer as a Promise the `message` event resolves: no timer. Any other fetch is the page's own
 // `fetch` as before, which the frame's policy blocks. Only the window that framed the page (`window.parent`: the app, or the chat view) is believed; the message carries the method and the body text
-// the page wrote, and nothing is ever put into the frame but the status and the text /s/ would answer. Added to the frame document only; in the chat view a POST is refused.
+// the page wrote, and nothing is ever put into the frame but the status and the text /s/ would answer. Added to the frame document only.
 export const STATE_SHIM =
   "<script>(function(){var real=window.fetch,wait=new Map(),next=0;" +
   "window.addEventListener('message',function(e){if(e.source!==window.parent)return;var d=e.data;if(!d||typeof d!=='object'||!d.speckState)return;" +

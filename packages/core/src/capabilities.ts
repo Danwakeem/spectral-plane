@@ -922,16 +922,42 @@ export async function previewArtifact(input: unknown, ctx: PublishContext): Prom
 /**
  * The saved data of the page shown in the chat (T-0279), for the chat view's page to read: `preview_page` with `stateOnly: true`, in the
  * shape of the viewer's /s/, to exactly who `previewArtifact` gives the html to, with its refusals. Never the html. `visitorsCanChange`
- * is always false: nothing is written from a chat.
+ * is about this caller, as in the app (T-0250, T-0280): true exactly when their role lets `previewWriteState` save.
  */
 export async function previewState(input: unknown, ctx: Context): Promise<Result<GuestState>> {
   const page = await previewablePage(input, ctx);
   if (!page.ok) return page;
   if (field(input, "stateOnly") !== true) return fail("invalid_request", "stateOnly must be true or false, or left out");
-  return { ok: true, value: guestState(await ctx.store.readSlots(page.value.artifactId, null), false) };
+  const canChange = atLeast(roleOf(page.value.principal, page.value.state), "edit");
+  return { ok: true, value: guestState(await ctx.store.readSlots(page.value.artifactId, null), canChange) };
 }
 
-/** The rule of the chat view, for the page's html and its saved data alike: the caller may see the page, and it is shown now. */
+/**
+ * One change to the saved data of the page shown in the chat (T-0280): `preview_page` with `write: {key, baseSeq, valueJson}`, answered as the
+ * viewer's /s/ answers a write. The page must be one `previewArtifact` would show, and then it is `setState` as this caller, with its rule (an
+ * edit role), its slot rules and sizes, and the same label on the change. Someone who is shown the page and may not edit it is told it is view
+ * only; to everyone else there is no such page. Nothing else in the input says which page or what.
+ */
+export async function previewWriteState(input: unknown, ctx: ReviseContext): Promise<Result<GuestStateSet>> {
+  const page = await previewablePage(input, ctx);
+  if (!page.ok) return page;
+  const { artifactId, state, principal } = page.value;
+  if (!atLeast(roleOf(principal, state), "edit")) return fail("refused", "you can view this page but not edit it, so its data cannot be changed");
+  const change = field(input, "write");
+  if (typeof change !== "object" || change === null || Array.isArray(change)) return fail("invalid_request", "write must be an object: {key, baseSeq, valueJson}");
+  const valueJson = field(change, "valueJson");
+  let value: unknown;
+  try {
+    value = typeof valueJson === "string" ? JSON.parse(valueJson) : undefined;
+  } catch {
+    value = undefined;
+  }
+  if (value === undefined) return fail("invalid_request", "valueJson must be a JSON value written out as text, or null to remove the slot");
+  const done = await setState({ artifactId, key: field(change, "key"), baseSeq: field(change, "baseSeq"), value }, ctx);
+  return done.ok ? { ok: true, value: { key: done.value.key, seq: done.value.seq } } : done;
+}
+
+/** The rule of the chat view, for the page's html and its saved data, read or written, alike: the caller may see the page, and it is shown now. */
 async function previewablePage(input: unknown, ctx: Context) {
   if (!ctx.principal) return unauthorized();
   const artifactId = field(input, "artifactId");
@@ -939,7 +965,7 @@ async function previewablePage(input: unknown, ctx: Context) {
   const state = ARTIFACT_ID.test(artifactId) ? await ctx.store.previewOf(artifactId, ctx.principal.account ?? null) : null;
   if (!state || !state.shown) return noSuchArtifact();
   if (roleOf(ctx.principal, state) === null && !mayReach(ctx.principal, state.createdBy, state.owner)) return noSuchArtifact();
-  return { ok: true as const, value: { artifactId, state } };
+  return { ok: true as const, value: { artifactId, state, principal: ctx.principal } };
 }
 
 /** The most picture bytes put into one preview of a restricted page (R-0020 §9.2). Pictures past it keep their address. */

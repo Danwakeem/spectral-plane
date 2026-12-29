@@ -14,7 +14,7 @@ import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { STATE_PAGE_EXAMPLE } from "../../../packages/core/src/state-example.ts";
 import { TEMPLATES } from "../../../packages/core/src/templates/index.ts";
-import { KEY, META, startWorkers } from "../test/workers.mjs";
+import { FOUNDER_KEY, KEY, META, startWorkers } from "../test/workers.mjs";
 import { listenOnFreePort, onFreePort } from "./stack.mjs";
 import { menu, openCount, openThread, reload, toggleBubbles, toggleResolved } from "./chat-view.mjs";
 
@@ -92,10 +92,10 @@ const api = (workers, path, body, method = "POST") =>
   });
 
 /** A JSON-RPC call to the real API Worker, as a chat app's server side makes it. */
-async function mcp(workers, method, params) {
+async function mcp(workers, method, params, key = KEY) {
   const response = await fetch(`${workers.urls.api}/mcp`, {
     method: "POST",
-    headers: { authorization: `Bearer ${KEY}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+    headers: { authorization: `Bearer ${key}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
   const text = await response.text();
@@ -117,10 +117,10 @@ async function publish(workers, title, html) {
  * shape) and hands it the tool's result. Returns the locators of what is on screen, what the host saw, and every request
  * the browser made.
  */
-async function draw(mode, workers, artifactId, { blockViewer = false, blockBase = false, host = {}, viewport } = {}) {
+async function draw(mode, workers, artifactId, { blockViewer = false, blockBase = false, host = {}, viewport, key = KEY } = {}) {
   const { tools } = await mcp(workers, "tools/list", {});
   const appTools = tools.filter((t) => (t._meta?.ui?.visibility ?? ["model", "app"]).includes("app")).map((t) => t.name);
-  const toolResult = await mcp(workers, "tools/call", { name: "show_page", arguments: { artifactId } });
+  const toolResult = await mcp(workers, "tools/call", { name: "show_page", arguments: { artifactId } }, key);
   const { contents } = await mcp(workers, "resources/read", { uri: tools.find((t) => t.name === "show_page")._meta.ui.resourceUri });
   // A chat app that honours none of what the interface asked for (T-0096): it declares no domain to the sandbox, so its policy stops
   // the frame's <base> and every request to the viewer's origin, and the browser is also told to refuse any that is made.
@@ -136,7 +136,7 @@ async function draw(mode, workers, artifactId, { blockViewer = false, blockBase 
   page.on("response", (response) => requests.push({ url: response.url(), outcome: "answered" }));
   page.on("requestfailed", (request) => requests.push({ url: request.url(), outcome: request.failure()?.errorText ?? "failed" }));
   await page.route("https://evil.example/**", (route) => route.fulfill({ status: 200, body: "evil" }));
-  await page.exposeFunction("mcp", (method, params) => mcp(workers, method, params));
+  await page.exposeFunction("mcp", (method, params) => mcp(workers, method, params, key));
   await page.goto(`http://localhost:${hostPort}/`);
   await page.waitForFunction(() => typeof window.startHost === "function");
   await page.evaluate((args) => window.startHost(args), {
@@ -308,8 +308,8 @@ for (const mode of ["proxy", "direct"]) {
         for (const key of ["readParent", "readTop", "storage", "cookie", "popup", "fetchApi", "fetchOther"]) {
           expect({ key, answer: probe[key] }).toEqual({ key, answer: "blocked" });
         }
-        // T-0279: a write to /s/ is answered by the view itself, "view only", and no request leaves the browser.
-        expect(probe.fetchViewerState).toBe("reached 403");
+        // T-0280: its write to /s/ (a body that is no change) is answered by the view itself, and no request leaves the browser.
+        expect(probe.fetchViewerState).toBe("reached 400");
         expect(shown.sent().filter((url) => url.startsWith(`${viewOrigin}/s/`))).toEqual([]);
         // Whatever the page did around <head> and <base>, the address is ours and the policy is the viewer's: an /a/ image is
         // refused, relative or absolute, and the /i/ image that the policy allows is requested at the viewer, not at the page's base.
@@ -904,7 +904,8 @@ describe("where the chat app offers fullscreen", () => {
 });
 
 // T-0279: a page that fills itself in from its saved data does so in the chat view too, through the app frame's own script.
-describe("a page's saved data in the chat view (T-0279)", () => {
+// T-0280: and it saves changes to that data, for a person who can edit the page.
+describe("a page's saved data in the chat view (T-0279, T-0280)", () => {
   const SHOWS_DATA = `<!DOCTYPE html>${META}<p id="v">Loading…</p><button id="again" type="button">again</button>
 <script>
 const read = async () => {
@@ -916,6 +917,7 @@ document.getElementById("again").addEventListener("click", read);
 read();
 </script>`;
   const set = async (artifactId, value, baseSeq) => (await mcp(on, "tools/call", { name: "set_state", arguments: { artifactId, key: "count", value, baseSeq } })).structuredContent.seq;
+  const slots = async (artifactId, key) => Object.fromEntries((await mcp(on, "tools/call", { name: "read_state", arguments: { artifactId } }, key)).structuredContent.slots.map((s) => [s.key, s.value]));
   const previews = async (shown) => (await shown.log()).toolCalls.filter((name) => name === "preview_page").length;
 
   // `blockBase` is the Claude app (T-0142): the frame's <base> is refused, and the page's relative address is still answered.
@@ -925,10 +927,10 @@ read();
       const seq = await set(artifactId, "first", 0);
       const shown = await draw(mode, on, artifactId, options);
       const value = shown.pageFrame.locator("#v");
-      await value.filter({ hasText: "200 first false" }).waitFor();
+      await value.filter({ hasText: "200 first true" }).waitFor();
       await set(artifactId, "second", seq);
       await shown.pageFrame.locator("#again").click();
-      await value.filter({ hasText: "200 second false" }).waitFor();
+      await value.filter({ hasText: "200 second true" }).waitFor();
       expect((await api(on, `/v1/artifacts/${artifactId}/take-down`, {})).status).toBe(201);
       await shown.pageFrame.locator("#again").click();
       await value.filter({ hasText: "503 unavailable" }).waitFor();
@@ -943,7 +945,10 @@ read();
       await mcp(on, "tools/call", { name: "set_state", arguments: { artifactId, key: "wish", value: { text: "free" }, baseSeq: 0 } });
       const shown = await draw(mode, on, artifactId, options);
       await shown.pageFrame.locator("#out").filter({ hasText: "free" }).waitFor();
-      await shown.pageFrame.locator("#view").filter({ hasText: "View only" }).waitFor();
+      // The caller can edit the page, so its button is there, and what it saves is read back here and with a key.
+      await shown.pageFrame.locator("#take").click();
+      await shown.pageFrame.locator("#out").filter({ hasText: "taken" }).waitFor();
+      expect((await slots(artifactId)).wish).toEqual({ text: "taken" });
       await shown.page.close();
     });
   }
@@ -962,6 +967,143 @@ read();
     }
     const shown = await draw("proxy", on, artifactId, { blockBase: true });
     await shown.pageFrame.locator(selector).filter({ hasText: words }).waitFor();
+    await shown.page.close();
+  });
+
+  it("saves a tick of the list template", async () => {
+    const template = TEMPLATES.find((t) => t.id === "list");
+    const { artifactId } = await publish(on, "template tick", template.html);
+    for (const { key, value } of template.slotsAt(new Date().toISOString())) await mcp(on, "tools/call", { name: "set_state", arguments: { artifactId, key, value, baseSeq: 0 } });
+    const shown = await draw("proxy", on, artifactId, { blockBase: true });
+    const count = shown.pageFrame.locator("#list-count");
+    await count.filter({ hasText: "2 of 5 done" }).waitFor();
+    await shown.pageFrame.getByRole("checkbox", { name: "Sleeping bags" }).check();
+    await count.filter({ hasText: "3 of 5 done" }).waitFor();
+    await reload(shown);
+    await count.filter({ hasText: "3 of 5 done" }).waitFor();
+    expect((await slots(artifactId))["item-sleeping-bags"]).toEqual({ done: true });
+    await shown.page.close();
+  });
+
+  // A page that saves what its button names, and says each answer.
+  const SAVES = (body) => `<!DOCTYPE html>${META}<p id="v">none</p><button id="go" type="button">go</button>
+<script>
+document.getElementById("go").addEventListener("click", async () => {
+  const response = await fetch(${JSON.stringify("/s/x")}, { method: "POST", body: ${JSON.stringify(body)} });
+  const data = await response.json();
+  document.getElementById("v").textContent = response.status + " " + (data.error ? data.error.code : data.key + " " + data.seq);
+});
+</script>`;
+
+  it("answers a write as /s/ does: saved, conflict, too large, invalid", async () => {
+    const change = (value, baseSeq = 0) => JSON.stringify({ key: "x", value, baseSeq });
+    for (const [body, said] of [
+      [change("one"), "200 x 1"],
+      [change("two"), "409 conflict"],
+      [change("y".repeat(2100), 1), "413 too_large"],
+      [JSON.stringify({ key: "Not A Key", value: 1, baseSeq: 0 }), "400 invalid_request"],
+    ]) {
+      const { artifactId } = await publish(on, "data statuses", SAVES(body));
+      if (said.startsWith("409")) await mcp(on, "tools/call", { name: "set_state", arguments: { artifactId, key: "x", value: "there", baseSeq: 0 } });
+      const shown = await draw("direct", on, artifactId);
+      await shown.pageFrame.locator("#go").click();
+      await shown.pageFrame.locator("#v").filter({ hasText: said }).waitFor();
+      await shown.page.close();
+    }
+  });
+
+  it("answers 503, once, when the host fails after the server wrote", async () => {
+    const { artifactId } = await publish(on, "data lost", SAVES(JSON.stringify({ key: "x", value: "kept", baseSeq: 0 })));
+    const shown = await draw("direct", on, artifactId);
+    await shown.view.locator("#comment:not([disabled])").waitFor();
+    await shown.page.evaluate(() => { window.loseWrites = true; });
+    await shown.pageFrame.locator("#go").click();
+    await shown.pageFrame.locator("#v").filter({ hasText: "503 unavailable" }).waitFor();
+    expect((await shown.log()).lost).toBe(1);
+    expect(await slots(artifactId)).toEqual({ x: "kept" });
+    await shown.page.close();
+  });
+
+  it("gives a person who may only view the page a 403, with nothing written, and visitorsCanChange false", async () => {
+    const account = async () => (await fetch(`${on.urls.api}/v1/accounts`, { method: "POST", headers: { authorization: `Bearer ${FOUNDER_KEY}`, "content-type": "application/json" }, body: "{}" })).json();
+    const [owner, viewer] = [await account(), await account()];
+    const published = await fetch(`${on.urls.api}/v1/artifacts`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${owner.key}`, "content-type": "application/json" },
+      body: JSON.stringify({ title: "shared", html: `${SAVES(JSON.stringify({ key: "x", value: 1, baseSeq: 0 }))}<p id="may"></p><script>fetch("/s/x").then((r) => r.json()).then((d) => { document.getElementById("may").textContent = "may " + d.visitorsCanChange; });</script>` }),
+    });
+    const { artifactId } = await published.json();
+    await on.db.prepare("INSERT INTO page_grants (artifact_id, grantee_kind, grantee_id, role, granted_by, created_at) VALUES (?, 'account', ?, 'view', ?, ?)").bind(artifactId, viewer.accountId, owner.accountId, new Date().toISOString()).run();
+    const shown = await draw("direct", on, artifactId, { key: viewer.key });
+    await shown.pageFrame.locator("#may").filter({ hasText: "may false" }).waitFor();
+    await shown.pageFrame.locator("#go").click();
+    await shown.pageFrame.locator("#v").filter({ hasText: "403 refused" }).waitFor();
+    expect(await slots(artifactId, owner.key)).toEqual({});
+    await shown.page.close();
+  });
+
+  it("writes only the page it shows, whatever the ask names, and draws the next page in a window of its own", async () => {
+    const other = await publish(on, "not shown", `<!DOCTYPE html>${META}<p>other</p>`);
+    // It names the other page in its address and its body.
+    const forged = (key) => JSON.stringify({ key, value: 1, baseSeq: 0, artifactId: other.artifactId, stateOnly: false, write: { key: "forged" } });
+    const first = await publish(on, "forging", `<!DOCTYPE html>${META}<p id="v">none</p><button id="go" type="button">go</button>
+<script>
+document.getElementById("go").addEventListener("click", async () => {
+  const r = await fetch("/s/${other.link}?artifactId=${other.artifactId}", { method: "POST", body: ${JSON.stringify(forged("mine"))} });
+  document.getElementById("v").textContent = String(r.status);
+});
+</script>`);
+    const next = await publish(on, "next", `<!DOCTYPE html>${META}<p id="next">next</p>`);
+    const shown = await draw("direct", on, first.artifactId);
+    await shown.pageFrame.locator("#go").click();
+    await shown.pageFrame.locator("#v").filter({ hasText: "200" }).waitFor();
+    expect(await slots(first.artifactId)).toEqual({ mine: 1 });
+    // A page goes on running until the next one has loaded, and the view believes its frame's window: so the next page needs another
+    // window, or a write posted by the first one in that time would be saved to the next one.
+    await shown.view.locator("#frame").evaluate((frame) => (window.firstWindow = frame.contentWindow));
+    const result = await mcp(on, "tools/call", { name: "show_page", arguments: { artifactId: next.artifactId } });
+    await shown.page.evaluate((r) => window.showAgain(r), result);
+    await shown.pageFrame.locator("#next").waitFor();
+    expect(await shown.view.locator("#frame").evaluate((frame) => frame.contentWindow === window.firstWindow)).toBe(false);
+    expect(await slots(next.artifactId)).toEqual({});
+    expect(await slots(other.artifactId)).toEqual({});
+    await shown.page.close();
+  });
+
+  const showResult = async (shown, artifactId) =>
+    shown.page.evaluate((r) => window.showAgain(r), await mcp(on, "tools/call", { name: "show_page", arguments: { artifactId } }));
+
+  it("gives the next page a window of its own after an error too", async () => {
+    const first = await publish(on, "before an error", `<!DOCTYPE html>${META}<p id="first">first</p>`);
+    const next = await publish(on, "after an error", `<!DOCTYPE html>${META}<p id="next">next</p>`);
+    const shown = await draw("direct", on, first.artifactId);
+    await shown.pageFrame.locator("#first").waitFor();
+    await shown.view.locator("#frame").evaluate((frame) => (window.firstWindow = frame.contentWindow));
+    await shown.page.evaluate(() => window.showAgain({ isError: true, content: [], structuredContent: { error: { code: "not_found", message: "no such artifact" } } }));
+    await shown.view.locator("#status").filter({ hasText: "not available" }).waitFor();
+    await showResult(shown, next.artifactId);
+    await shown.pageFrame.locator("#next").waitFor();
+    expect(await shown.view.locator("#frame").evaluate((frame) => frame.contentWindow === window.firstWindow)).toBe(false);
+    await shown.page.close();
+  });
+
+  it("writes to the page in the frame, not the next one, while the next one loads", async () => {
+    const first = await publish(on, "still shown", SAVES(JSON.stringify({ key: "x", value: "from first", baseSeq: 0 })));
+    const next = await publish(on, "still loading", `<!DOCTYPE html>${META}<p id="next">next</p>`);
+    const shown = await draw("direct", on, first.artifactId);
+    await shown.view.locator("#comment:not([disabled])").waitFor();
+    await shown.page.evaluate((id) => {
+      window.holdPage = id;
+      window.holdLoad = new Promise((release) => (window.releaseLoad = release));
+    }, next.artifactId);
+    await showResult(shown, next.artifactId);
+    await shown.page.waitForFunction(() => window.hostLog.loadHeld);
+    await shown.pageFrame.locator("#go").click();
+    await shown.pageFrame.locator("#v").filter({ hasText: "200 x 1" }).waitFor();
+    expect((await shown.log()).writes).toEqual([first.artifactId]);
+    expect(await slots(next.artifactId)).toEqual({});
+    await shown.page.evaluate(() => window.releaseLoad());
+    await shown.pageFrame.locator("#next").waitFor();
     await shown.page.close();
   });
 
@@ -987,18 +1129,19 @@ document.getElementById("post").addEventListener("click", () => fetch("/s/x", { 
     await shown.page.evaluate(() => window.release());
     await shown.page.waitForFunction(() => window.hostLog.heldAnswered);
     await shown.pageFrame.locator("#post").click();
-    await shown.pageFrame.locator("#v").filter({ hasText: /^403$/ }).waitFor();
+    await shown.pageFrame.locator("#v").filter({ hasText: /^400$/ }).waitFor();
     await shown.page.close();
   });
 
-  it("answers a POST 403 and the 121st ask in a minute 429, with no tool call for either", async () => {
+  it("counts reads and writes together, and answers the 121st ask in a minute 429 with no tool call", async () => {
     const { artifactId } = await publish(on, "data limit", `<!DOCTYPE html>${META}<p id="v">Loading…</p><button id="go" type="button">go</button>
 <script>
 document.getElementById("go").addEventListener("click", async () => {
   const ask = async (init) => { const r = await fetch("/s/x", init); const body = await r.json(); return r.status + " " + (body.error ? body.error.code : "data"); };
+  const stale = { method: "POST", body: JSON.stringify({ key: "x", value: 1, baseSeq: 9 }) };
   const seen = [await ask()];
-  for (let i = 0; i < 119; i++) seen.push(await ask({ method: "POST", body: "{}" }));
-  seen.push(await ask(), await ask({ method: "POST", body: "{}" }));
+  for (let i = 0; i < 119; i++) seen.push(await ask(stale));
+  seen.push(await ask(), await ask(stale));
   document.getElementById("v").textContent = [...new Set(seen)].join(", ") + " | " + seen[0] + " | " + seen[119] + " | " + seen[120] + " | " + seen[121];
 });
 </script>`);
@@ -1006,8 +1149,8 @@ document.getElementById("go").addEventListener("click", async () => {
     await shown.view.locator("#comment:not([disabled])").waitFor();
     const before = await previews(shown);
     await shown.pageFrame.locator("#go").click();
-    await shown.pageFrame.locator("#v").filter({ hasText: "200 data, 403 refused, 429 rate_limited | 200 data | 403 refused | 429 rate_limited | 429 rate_limited" }).waitFor();
-    expect(await previews(shown)).toBe(before + 1);
+    await shown.pageFrame.locator("#v").filter({ hasText: "200 data, 409 conflict, 429 rate_limited | 200 data | 409 conflict | 429 rate_limited | 429 rate_limited" }).waitFor();
+    expect(await previews(shown)).toBe(before + 120);
     await shown.page.close();
   });
 
@@ -1044,7 +1187,7 @@ document.getElementById("send").addEventListener("click", () => {
     await shown.pageFrame.locator("#nested").click();
     await shown.pageFrame.locator("#child").filter({ hasText: "sent" }).waitFor();
     await shown.pageFrame.locator("#send").click();
-    await shown.pageFrame.locator("#v").filter({ hasText: /^7:413,8:403$/ }).waitFor();
+    await shown.pageFrame.locator("#v").filter({ hasText: /^7:413,8:400$/ }).waitFor();
     expect(await previews(shown)).toBe(before);
     await shown.page.close();
   });

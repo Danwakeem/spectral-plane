@@ -1,6 +1,6 @@
 // Showing a page in the chat (R-0015, T-0092): the capabilities behind the HTTP route and the MCP tools. Adapter code
 // only: the core validates, authorizes and builds the answer (AP-009), and both adapters come here, so that they answer alike.
-import { previewArtifact, previewState, showArtifact, type GuestState, type Preview, type Result, type Shown } from "@spectral/core";
+import { previewArtifact, previewState, previewWriteState, showArtifact, type GuestState, type GuestStateSet, type Preview, type Result, type Shown } from "@spectral/core";
 import { context } from "./context";
 import type { Env } from "./env";
 
@@ -34,4 +34,9 @@ export async function previewPage(input: unknown, request: Request, env: Env, pe
 /** The shown page's saved data, for the chat view's page (T-0279). The interface's tool only: the HTTP preview route has no such option, as agents and keys read data with the state route. */
 export async function previewPageState(input: unknown, request: Request, env: Env): Promise<Result<GuestState>> {
   return previewState(input, await context(request, env));
+}
+
+/** One change to the shown page's saved data, from the chat view's page (T-0280). The interface's tool only, like the read above. */
+export async function previewPageWrite(input: unknown, request: Request, env: Env): Promise<Result<GuestStateSet>> {
+  return previewWriteState(input, await context(request, env));
 }

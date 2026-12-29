@@ -280,6 +280,8 @@ let artifactId = null;
 // The page in the frame now, a new object for each drawing: what its data asks are answered for. Not artifactId, which is already the
 // next page's while that loads.
 let framed = null;
+// The id of the page last drawn in the frame's window. An error does not clear it: the page it drew may still be running there.
+let drawnId = null;
 // The newest load wins: an answer to an older call is dropped.
 let loads = 0;
 
@@ -290,7 +292,7 @@ function rpc(method, params) {
   return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
 }
 const notify = (method, params) => send({ jsonrpc: "2.0", method, params });
-// The page shown, or with stateOnly its saved data.
+// The page shown, or with stateOnly its saved data, or with write one change to that data.
 const previewPage = (args) => rpc("tools/call", { name: "preview_page", arguments: args });
 
 window.addEventListener("message", (event) => {
@@ -442,8 +444,16 @@ async function load() {
   const note = $("note").value;
   endPick();
   if (note.trim() !== "") { $("note").value = note; say("Your note is kept. Press Add comment to pin it again."); }
+  // Another page than the one last drawn, with an error between them or not, is drawn in a window of its own (the frame is taken out and
+  // put back). The page before can run on until the next one has loaded: in the same window, what it says in that time would be taken for
+  // the new page, a change to its data included (T-0280). A redraw of the same page keeps its window.
+  const another = drawnId !== null && drawnId !== artifactId;
+  drawnId = artifactId;
+  const home = frame.parentNode, after = frame.nextSibling;
+  if (another) frame.remove();
   framed = { artifactId };
   frame.srcdoc = compose(body.html, body.policy, stored.doc, BASE, LOOKS, STATE_SHIM);
+  if (another) home.insertBefore(frame, after);
   loadComments();
 }
 
@@ -452,8 +462,8 @@ async function load() {
 // untrusted: what it says about where a click landed is only a hint. The anchor is computed here, from the html this
 // interface fetched (parsed with DOMParser, which runs nothing), by getElementById and a step-by-step walk of children:
 // never a selector, and never html or text of the frame. The frame is sent where to mark and never any note text, and
-// nothing it says can save, resolve or reach the host: only the buttons below call a tool. (Its one ask that calls a tool reads the
-// shown page's own saved data: "The page's saved data", below.)
+// nothing it says can save a comment, resolve or reach the host: only the buttons below do that. (Its one ask that calls a tool reads or
+// changes the shown page's own saved data: "The page's saved data", below.)
 
 // One text function for the picker and for the stored anchor: the text a part shows, with script, style, template and
 
@@ -530,16 +540,28 @@ function onFramePress(number, at) {
   const pressed = acceptPress(number, drawn);
   if (pressed !== null) openThread(pressed, false, at);
 }
-// ---- The page's saved data (T-0279): the read half of the app's bridge (T-0157). The page's own fetch of /s/ reaches us as a message; we
-// ask preview_page for the data of the page we show (never one the page names) and post back a status and the JSON /s/ would give.
-// Nothing is written from a chat: a POST is refused here. The wait is the tool call's own promise.
+// ---- The page's saved data (T-0279, T-0280): the app's bridge (T-0157). The page's own fetch of /s/ reaches us as a message; we ask
+// preview_page for the data of the page we show, or for one change to it (never a page the message names), and post back a status and the
+// JSON /s/ would give. Who may change what is the server's to decide. Nothing is tried twice. The wait is the tool call's own promise.
 function acceptStateAsk(raw) {
   if (typeof raw !== "object" || raw === null) return null;
   const { id, method, body } = raw;
   if (!Number.isSafeInteger(id) || id < 1) return null;
-  if (method === "POST") return typeof body === "string" ? { id, method, tooLarge: new TextEncoder().encode(body).byteLength > 4096 } : null;
+  if (method === "POST") return typeof body === "string" ? { id, method, body } : null;
   return (method === "GET" || method === "HEAD") && body === null ? { id, method } : null;
 }
+// A write's body is {key, value, baseSeq}: the three things preview_page takes, and nothing else of the body. Null if it is not such a body.
+function changeOf(body) {
+  try {
+    const parsed = JSON.parse(body);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed) || !Object.hasOwn(parsed, "value")) return null;
+    return { key: parsed.key, baseSeq: parsed.baseSeq, valueJson: JSON.stringify(parsed.value) };
+  } catch (error) {
+    return null;
+  }
+}
+// The statuses /s/ gives the core's refusals. Anything else is 503.
+const STATE_STATUS = new Map([["invalid_request", 400], ["refused", 403], ["not_found", 404], ["conflict", 409], ["too_large", 413]]);
 async function onFrameState(raw) {
   const page = framed;
   const ask = acceptStateAsk(raw);
@@ -548,18 +570,32 @@ async function onFrameState(raw) {
   const answer = (status, body) => { if (page === framed) frame.contentWindow.postMessage({ speckState: { id: ask.id, status, body } }, "*"); };
   const refuse = (status, code, message) => answer(status, JSON.stringify({ error: { code, message } }));
   if (!stateAsks.allow(performance.now())) return refuse(429, "rate_limited", "this page asked for its data too often; wait a moment and try again");
-  // The viewer's own bound on a write's body, and its answer.
-  if (ask.tooLarge) return refuse(413, "too_large", "the body must be at most 4096 bytes");
-  if (ask.method === "POST") return refuse(403, "refused", "this page is view only here: its data cannot be changed from a chat");
+  const writes = ask.method === "POST";
+  let args = { artifactId: page.artifactId, stateOnly: true };
+  if (writes) {
+    // The viewer's own bound on a write's body, and its answer.
+    if (new TextEncoder().encode(ask.body).byteLength > 4096) return refuse(413, "too_large", "the body must be at most 4096 bytes");
+    const write = changeOf(ask.body);
+    if (!write) return refuse(400, "invalid_request", "the body must be JSON text: {key, value, baseSeq}");
+    args = { artifactId: page.artifactId, write };
+  }
   let data = null;
   try {
-    const result = await previewPage({ artifactId: page.artifactId, stateOnly: true });
+    const result = await previewPage(args);
     if (result && !result.isError) data = result.structuredContent;
+    else {
+      const said = result && result.structuredContent && result.structuredContent.error;
+      if (writes && said && STATE_STATUS.has(said.code)) return refuse(STATE_STATUS.get(said.code), said.code, String(said.message));
+    }
   } catch (error) {
     // Answered below, as a tool result that holds no data is.
   }
+  if (writes) {
+    if (!data || typeof data.key !== "string" || typeof data.seq !== "number") return refuse(503, "unavailable", "the change could not be confirmed");
+    return answer(200, JSON.stringify({ key: data.key, seq: data.seq }));
+  }
   if (!data || typeof data.seq !== "number" || typeof data.slots !== "object" || data.slots === null) return refuse(503, "unavailable", "the page's data could not be read");
-  answer(200, ask.method === "HEAD" ? null : JSON.stringify({ seq: data.seq, visitorsCanChange: false, slots: data.slots }));
+  answer(200, ask.method === "HEAD" ? null : JSON.stringify({ seq: data.seq, visitorsCanChange: data.visitorsCanChange === true, slots: data.slots }));
 }
 window.addEventListener("message", (event) => {
   if (event.source !== frame.contentWindow || event.source === null) return;
