@@ -108,17 +108,71 @@
   #frame[hidden] { display: none; }
   #bar-actions { display: flex; gap: 0.5rem; }
 
-  /* Fullscreen (T-0275): the chat app's side panel, or the whole screen; it says "fullscreen" for both. The body is one screen: as tall
-     as the container the chat app states (else our window), inside its safe-area insets. The frame takes what the bar and the comment
-     bar (with the form, while a comment is written) leave. The threads have no height of their own, so they take nothing from the frame:
-     they run on below the screen and are scrolled to, with room after them for the bottom inset. Inline, none of this applies. */
-  :root[data-display-mode="fullscreen"] body { display: flex; flex-direction: column; height: var(--container-height, 100vh); padding: calc(0.5rem + var(--inset-top, 0px)) calc(0.5rem + var(--inset-right, 0px)) calc(0.5rem + var(--inset-bottom, 0px)) calc(0.5rem + var(--inset-left, 0px)); }
+  /* Full screen (T-0275, T-0276): the chat app's side panel, or the whole screen; it says "fullscreen" for both. The body is one screen:
+     as tall as the container the chat app states (else our window), inside its safe-area insets. One slim bar like the app's page bar, and
+     the page fills the rest. The threads, the comment form, the hint and the notices are the same elements as inline, shown over the page
+     in one sheet (from the bottom; a popover by the bubble where there is room), only while data-sheet says so. Inline, none of this applies. */
+  #comments-tag, #more, #menu, #sheet-head, #thread-list { display: none; }
+  :root[data-display-mode="fullscreen"] body { position: relative; display: flex; flex-direction: column; height: var(--container-height, 100vh); overflow: hidden; padding: var(--inset-top, 0px) var(--inset-right, 0px) var(--inset-bottom, 0px) var(--inset-left, 0px); }
   :root[data-display-mode="fullscreen"] body > *, :root[data-display-mode="fullscreen"] #comments > * { flex: none; }
-  :root[data-display-mode="fullscreen"] #frame { flex: 1 1 0; height: auto; min-height: 12rem; }
-  :root[data-display-mode="fullscreen"] #comments { display: contents; }
-  :root[data-display-mode="fullscreen"] #comment-bar { margin-top: 0.75rem; }
-  :root[data-display-mode="fullscreen"] #threads { height: 0; }
-  :root[data-display-mode="fullscreen"] #threads::after { content: ""; display: block; height: calc(0.5rem + var(--inset-bottom, 0px)); }
+  :root[data-display-mode="fullscreen"] #bar { position: relative; z-index: 4; flex-wrap: nowrap; gap: 0.5rem; margin: 0; padding: 0.25rem 0.5rem; border-bottom: 1px solid var(--border); background: var(--background); }
+  :root[data-display-mode="fullscreen"] #heading { flex: 1 1 0; flex-wrap: nowrap; }
+  :root[data-display-mode="fullscreen"] #title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  :root[data-display-mode="fullscreen"] #version { flex: none; font-weight: 500; }
+  :root[data-display-mode="fullscreen"] #bar-actions { flex: none; align-items: center; gap: 0.25rem; }
+  :root[data-display-mode="fullscreen"] #reload, :root[data-display-mode="fullscreen"] #expand { display: none; }
+  :root[data-display-mode="fullscreen"] #comments-tag { display: inline-flex; padding: 0; background: transparent; color: var(--foreground); }
+  :root[data-display-mode="fullscreen"] #comments-tag .badge { gap: 0.25rem; font-weight: 500; }
+  :root[data-display-mode="fullscreen"] #comments-tag .icon { width: 0.75rem; height: 0.75rem; }
+  :root[data-display-mode="fullscreen"] #comments-tag[aria-expanded="true"] .badge { background: var(--primary); color: var(--primary-foreground); }
+  :root[data-display-mode="fullscreen"] #more { display: inline-flex; width: 2.5rem; padding: 0; }
+  :root[data-display-mode="fullscreen"] #menu { display: flex; flex-direction: column; position: absolute; top: 100%; right: 0.5rem; width: 14rem; padding: 0.25rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); box-shadow: 0 8px 24px rgb(0 0 0 / 0.18); }
+  #menu button { justify-content: flex-start; width: 100%; padding: 0.5rem 0.5rem 0.5rem 2rem; background: transparent; color: var(--card-foreground); font-weight: 400; }
+  #menu button:hover:not(:disabled), #menu button:focus-visible { background: var(--muted); }
+  #menu button:focus-visible { outline-offset: -2px; }
+  #menu [role="menuitemcheckbox"][aria-checked="true"]::before { content: "\2713"; width: 1rem; margin-left: -1.5rem; }
+  .menu-label { padding: 0.375rem 0.5rem 0.25rem 2rem; font-size: 0.875rem; font-weight: 600; }
+  .menu-rule { height: 1px; margin: 0.25rem -0.25rem; background: var(--border); }
+  :root[data-display-mode="fullscreen"] #frame { order: 2; flex: 1 1 0; height: auto; min-height: 0; border: 0; border-radius: 0; }
+  :root[data-display-mode="fullscreen"] #status { order: 3; position: absolute; z-index: 2; left: calc(0.5rem + var(--inset-left, 0px)); right: calc(0.5rem + var(--inset-right, 0px)); bottom: calc(0.5rem + var(--inset-bottom, 0px)); margin: 0; }
+  :root[data-display-mode="fullscreen"] #frame[hidden] ~ #status { position: static; margin: 0.5rem; }
+
+  /* On a phone the tags draw closer, so that the title keeps what it can. */
+  @media (max-width: 30rem) { :root[data-display-mode="fullscreen"] .badge { padding-inline: 0.4375rem; } :root[data-display-mode="fullscreen"] #bar { gap: 0.25rem; padding-inline: 0.5rem 0.25rem; } }
+  @media (max-width: 22rem) { :root[data-display-mode="fullscreen"] #comments-tag .icon { display: none; } }
+
+  /* The sheet. Its bottom border is the bottom inset, so nothing scrolls into it. */
+  :root[data-display-mode="fullscreen"] #comments { display: none; }
+  :root[data-display-mode="fullscreen"][data-sheet] #comments { display: flex; flex-direction: column; position: absolute; z-index: 3; left: var(--inset-left, 0px); right: var(--inset-right, 0px); bottom: 0; max-height: calc(48% + var(--inset-bottom, 0px)); margin: 0; padding: 0 1rem; overflow-y: auto; overscroll-behavior: contain; background: var(--card); color: var(--card-foreground); border-top: 1px solid var(--border); border-bottom: var(--inset-bottom, 0px) solid var(--card); border-radius: var(--radius-xl) var(--radius-xl) 0 0; box-shadow: 0 -8px 24px rgb(0 0 0 / 0.18); }
+  :root[data-display-mode="fullscreen"][data-sheet="compose"] #comments { max-height: 80%; }
+  :root[data-display-mode="fullscreen"] #sheet-head { order: -2; position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; min-height: 2.75rem; margin: 0 -1rem; padding: 0.25rem 0.5rem 0 1rem; background: var(--card); font-size: 0.875rem; font-weight: 600; }
+  #sheet-close { width: 2.5rem; margin-left: auto; padding: 0; }
+  :root[data-display-mode="fullscreen"] #comment-bar { display: none; }
+  :root[data-display-mode="fullscreen"] #comment-status { order: -1; margin: 0 0 0.5rem; padding-top: 0.5rem; padding-bottom: 0.5rem; }
+  :root[data-display-mode="fullscreen"] #comment-status > .icon { top: 0.625rem; }
+  :root[data-display-mode="fullscreen"] #threads { display: none; }
+  :root[data-display-mode="fullscreen"][data-sheet="thread"] #threads { display: block; }
+  :root[data-display-mode="fullscreen"] .thread { margin: 0 0 0.75rem; padding: 0; border: 0; background: transparent; box-shadow: none; }
+  :root[data-display-mode="fullscreen"] .thread:not(.current) { display: none; }
+  :root[data-display-mode="fullscreen"] #compose { gap: 0.5rem; margin: 0; padding: 0; border: 0; box-shadow: none; }
+  :root[data-display-mode="fullscreen"] #snapshot { max-height: 3.5rem; overflow-y: auto; }
+  :root[data-display-mode="fullscreen"] #compose textarea { min-height: 4rem; }
+  :root[data-display-mode="fullscreen"] #compose > .actions:last-child { position: sticky; bottom: 0; padding: 0.25rem 0 0.75rem; background: var(--card); }
+  :root[data-display-mode="fullscreen"][data-sheet="list"] #thread-list { display: block; padding-bottom: 0.5rem; }
+  #thread-list button { flex-wrap: wrap; justify-content: flex-start; width: 100%; min-height: 2.75rem; padding: 0.5rem 0; border-radius: 0; border-bottom-color: var(--border); background: transparent; color: var(--card-foreground); text-align: left; font-weight: 400; }
+  #thread-list .excerpt { flex: 1; min-width: 8rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; unicode-bidi: isolate; }
+  /* The hint while a part is being picked: a strip under the bar, as in the app, so that no part of the page is under it. */
+  :root[data-display-mode="fullscreen"][data-sheet="pick"] #comments { position: static; order: 1; flex-direction: row; align-items: center; max-height: none; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; box-shadow: none; }
+  :root[data-display-mode="fullscreen"][data-sheet="pick"] #hint { flex: 1; }
+  :root[data-display-mode="fullscreen"][data-sheet="pick"] #sheet-head { order: 1; position: static; margin: 0 -0.5rem 0 0; padding: 0; }
+  :root[data-sheet="pick"] #sheet-title, :root[data-sheet="notice"] #sheet-title { display: none; }
+  /* With room beside it (a wide side panel, a tablet), the sheet is a popover: by the bubble it came from, else under the bar. */
+  @media (min-width: 40rem) {
+    :root[data-display-mode="fullscreen"][data-sheet]:not([data-sheet="pick"]) #comments { left: auto; right: calc(0.5rem + var(--inset-right, 0px)); top: calc(3.5rem + var(--inset-top, 0px)); bottom: auto; width: 22.5rem; max-height: calc(100% - 4rem - var(--inset-top, 0px) - var(--inset-bottom, 0px)); border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: 0 8px 24px rgb(0 0 0 / 0.18); }
+    :root[data-display-mode="fullscreen"][data-sheet="thread"][data-anchor] #comments { right: auto; left: clamp(0.5rem, calc(var(--at-x) - 11.25rem), calc(100% - 23rem)); }
+    :root[data-display-mode="fullscreen"][data-sheet="thread"][data-anchor="below"] #comments { top: calc(var(--at-y) + 0.375rem); max-height: calc(100% - var(--at-y) - 0.875rem - var(--inset-bottom, 0px)); }
+    :root[data-display-mode="fullscreen"][data-sheet="thread"][data-anchor="above"] #comments { top: auto; bottom: calc(100% - var(--at-y) + 0.375rem); max-height: calc(var(--at-y) - 0.875rem - var(--inset-top, 0px)); }
+  }
 
   /* Messages: an alert, with its icon, for what the interface says about what just happened. */
   .alert { position: relative; margin: 0.5rem 0; padding: 0.75rem 1rem; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); color: var(--card-foreground); font-size: 0.875rem; line-height: 1.25rem; }
@@ -167,11 +221,24 @@
   <div id="bar-actions">
     <button id="expand" class="outline sm" type="button" hidden>Expand</button>
     <button id="reload" class="outline sm" type="button" disabled>Reload</button>
+    <button id="comments-tag" type="button" aria-expanded="false" hidden><span class="badge secondary"><span id="tag-count">Comments (0)</span></span></button>
+    <button id="more" class="ghost" type="button" aria-label="More" aria-haspopup="menu" aria-expanded="false"></button>
+  </div>
+  <div id="menu" role="menu" aria-label="More" hidden>
+    <button id="menu-reload" type="button" role="menuitem" tabindex="-1">Reload</button>
+    <div class="menu-rule" role="separator"></div>
+    <div role="group" aria-label="Comments">
+      <div class="menu-label" aria-hidden="true">Comments</div>
+      <button id="menu-add" type="button" role="menuitem" tabindex="-1">Add a comment</button>
+      <button id="menu-bubbles" type="button" role="menuitem" tabindex="-1">Hide bubbles</button>
+      <button id="menu-resolved" type="button" role="menuitemcheckbox" aria-checked="false" tabindex="-1">Show resolved</button>
+    </div>
   </div>
 </header>
 <iframe id="frame" title="The page" sandbox="allow-scripts" allow="" referrerpolicy="no-referrer"></iframe>
 <p id="status" class="alert" role="status"></p>
 <section id="comments" hidden aria-label="Comments">
+  <div id="sheet-head"><span id="sheet-title"></span><button id="sheet-close" class="ghost" type="button" aria-label="Close"></button></div>
   <div id="comment-bar">
     <button id="comment" type="button" disabled>Comment</button>
     <span id="open-count" class="badge secondary"></span>
@@ -190,6 +257,7 @@
   </div>
   <p id="comment-status" class="alert" role="status"></p>
   <div id="threads"></div>
+  <div id="thread-list"></div>
 </section>
 <script>
 // The page preview of Spectral Plane (R-0015, T-0092): plain script, no framework, no build step, no timer.
@@ -251,13 +319,15 @@ function applyHost(context) {
   const root = document.documentElement;
   const { theme, displayMode, availableDisplayModes, containerDimensions, safeAreaInsets } = context;
   if (theme === "light" || theme === "dark") root.dataset.theme = theme;
+  const was = isFull();
   if (displayMode === "inline" || displayMode === "fullscreen" || displayMode === "pip") root.dataset.displayMode = displayMode;
   if (Array.isArray(availableDisplayModes)) canFullscreen = availableDisplayModes.includes("fullscreen");
   if (containerDimensions && typeof containerDimensions === "object") setPixels("--container-height", containerDimensions.height);
   if (safeAreaInsets && typeof safeAreaInsets === "object") {
     for (const side of ["top", "right", "bottom", "left"]) setPixels("--inset-" + side, safeAreaInsets[side]);
   }
-  $("expand").hidden = !canFullscreen || root.dataset.displayMode === "fullscreen";
+  $("expand").hidden = !canFullscreen || isFull();
+  if (isFull() !== was) changeScreen();
 }
 // A length of the host context: a number of pixels, or nothing (the style sheet's own fallback then holds).
 function setPixels(name, value) {
@@ -274,6 +344,9 @@ const ICONS = {
   "circle-check": '<circle cx="12" cy="12" r="10" /><path d="m16 9-5.5 5.5L8 12" />',
   "circle-alert": '<circle cx="12" cy="12" r="10" /><line x1="12" x2="12" y1="8" y2="12" /><line x1="12" x2="12.01" y1="16" y2="16" />',
   "undo-2": '<path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11" />',
+  "message-square": '<path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z" />',
+  ellipsis: '<circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /><circle cx="5" cy="12" r="1" />',
+  x: '<path d="M18 6 6 18" /><path d="m6 6 12 12" />',
 };
 function icon(name) {
   const doc = new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + ICONS[name] + "</svg>", "image/svg+xml");
@@ -306,6 +379,7 @@ function showError(error) {
   picked = null;
   current = null;
   $("comments").hidden = true;
+  drawSheet();
   $("title").textContent = "Page preview";
   $("version").textContent = "";
   // The one refusal that explains itself; every other is the answer for a page that is not there.
@@ -342,6 +416,7 @@ async function load() {
   setPeople(body.people);
   if (threads.length > 0) renderThreads();
   current = null;
+  sheet = null;
   endPick();
   frame.srcdoc = compose(body.html, body.policy, stored.doc, BASE, LOOKS);
   loadComments();
@@ -372,16 +447,18 @@ let live = false;       // whether the frame in view was last told to draw bubbl
 const say = (text, failed) => {
   const box = $("comment-status");
   box.className = failed ? "alert error with-icon" : "alert with-icon";
-  if (text === "") { box.replaceChildren(); return; }
+  if (text === "") { box.replaceChildren(); drawSheet(); return; }
   const words = document.createElement("span");
   words.textContent = text;
   box.replaceChildren(icon(failed ? "circle-alert" : "circle-check"), words);
+  drawSheet();
 };
 const tellAgent = (text) => rpc("ui/message", { role: "user", content: [{ type: "text", text }] });
 
 // ---- Finding a part again (R-0016 §4.4, T-0098; the layers of work/tasks/T-0093-comments-design/anchor-layers-sketch.mjs)
 
 function showPick() {
+  const first = $("compose").hidden;
   const where = describe(picked.el, picked.at);
   picked.anchor = where.anchor;
   $("snapshot").textContent = where.text;
@@ -390,6 +467,9 @@ function showPick() {
   $("hint").hidden = true;
   const mark = picked.el ? pathOf(stored.doc, picked.el) : null;
   frame.contentWindow.postMessage({ speckMark: mark }, "*");
+  drawSheet();
+  // In the sheet the note is where typing starts; the focus also brings Escape back from the page's frame.
+  if (first && isFull()) $("note").focus({ preventScroll: true });
 }
 
 function endPick() {
@@ -399,6 +479,7 @@ function endPick() {
   $("hint").hidden = true;
   $("note").value = "";
   if (frame.contentWindow) frame.contentWindow.postMessage({ speckPick: "off" }, "*");
+  drawSheet();
 }
 
 // A pick from the frame is a hint: it is believed only while a person is picking, only if it is shaped as a pick, and
@@ -414,9 +495,11 @@ function onFramePick(raw) {
 }
 // The frame may say two things, both inert: a pick (above) and "bubble N was pressed". A press is believed only for a number we drew,
 // and only chooses that thread in the list; it saves, resolves and sends nothing.
-function onFramePress(number) {
+function onFramePress(number, at) {
   const pressed = acceptPress(number, drawn);
-  if (pressed !== null) choose(pressed, false);
+  if (pressed === null) return;
+  if (isFull()) openThread(pressed, false, at);
+  else choose(pressed, false);
 }
 window.addEventListener("message", (event) => {
   if (event.source !== frame.contentWindow || event.source === null) return;
@@ -424,7 +507,12 @@ window.addEventListener("message", (event) => {
   if (!data || typeof data !== "object") return;
   if (data.speckPick === "cancel") cancelPick();
   else if (data.speckPick !== undefined) onFramePick(data.speckPick);
-  else if (data.speckBubble !== undefined) onFramePress(data.speckBubble);
+  else if (data.speckBubble !== undefined) onFramePress(data.speckBubble, data.at);
+  // In full screen only, and each only moves or closes our own sheet: a press on the page, the page's scroll, where bubble N is now.
+  else if (!isFull()) return;
+  else if (data.speckAway !== undefined) { closeMenu(); closeSheet(); }
+  else if (data.speckScroll !== undefined) askWhere();
+  else if (data.speckAt && sheet === "thread" && data.speckAt.n === current) anchorAt(data.speckAt.at);
 });
 
 // Escape cancels picking, as in the app's page view: from this page, or from the framed page (whose own script says "cancel").
@@ -432,15 +520,21 @@ window.addEventListener("message", (event) => {
 function cancelPick() {
   if (!picking) return;
   endPick();
-  $("comment").focus();
+  (isFull() ? $("more") : $("comment")).focus();
 }
-document.addEventListener("keydown", (event) => { if (event.key === "Escape") cancelPick(); });
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  if (!$("menu").hidden) closeMenu(true);
+  else if (isFull() && ["thread", "list", "notice"].includes(document.documentElement.dataset.sheet)) closeSheet();
+  else cancelPick();
+});
 
 function startPick() {
   picking = true;
   picked = null;
   $("compose").hidden = true;
   $("hint").hidden = false;
+  sheet = null;
   say("");
   frame.contentWindow.postMessage({ speckPick: "on" }, "*");
 }
@@ -587,8 +681,11 @@ function initialsMark(name) {
 }
 
 function renderThreads() {
-  const shown = threads.filter((t) => $("show-resolved").checked || !t.resolved);
-  $("open-count").textContent = threads.filter((t) => !t.resolved).length + " open";
+  // In the sheet the thread in hand stays when it is resolved, so that its notice and its Reopen are there.
+  const shown = threads.filter((t) => $("show-resolved").checked || !t.resolved || (isFull() && sheet === "thread" && t.number === current));
+  const open = threads.filter((t) => !t.resolved).length;
+  $("open-count").textContent = open + " open";
+  $("tag-count").textContent = "Comments (" + open + ")";
   const list = $("threads");
   list.replaceChildren();
   for (const thread of shown) {
@@ -652,7 +749,8 @@ function renderThreads() {
     actions.className = "actions";
     if (places.get(thread.number)) {
       const show = button("Show on page", "outline sm");
-      show.addEventListener("click", () => choose(thread.number, true));
+      // In full screen the sheet makes way for the part.
+      show.addEventListener("click", () => { if (isFull()) closeSheet(); choose(thread.number, true); });
       actions.append(show);
     }
     const reply = button("Reply", "outline sm");
@@ -671,6 +769,7 @@ function renderThreads() {
     list.append(box);
   }
   sendBubbles();
+  drawSheet();
 }
 
 // ---- Bubbles on the page (T-0098). Where each pinned thread's part is on the version shown is found here, in the stored html, by the
@@ -681,7 +780,7 @@ function placeThreads() {
 function sendBubbles() {
   let items = [];
   drawn = new Set();
-  if (stored && $("show-bubbles").checked && !$("comments").hidden) ({ items, drawn } = bubbleItems(stored.doc, threads, places, changed, $("show-resolved").checked));
+  if (stored && bubblesWanted() && !$("comments").hidden) ({ items, drawn } = bubbleItems(stored.doc, threads, places, changed, $("show-resolved").checked));
   // Nothing is said to the frame until there is something to draw, and what was drawn is taken away once: a page with no bubbles
   // switched on is sent nothing at all.
   if (items.length === 0 && !live) return;
@@ -695,9 +794,10 @@ function choose(number, goToPart) {
   for (const box of $("threads").children) {
     const mine = box.dataset.thread === String(number);
     box.classList.toggle("current", mine);
-    if (mine) box.scrollIntoView({ block: "nearest" });
+    if (mine && !isFull()) box.scrollIntoView({ block: "nearest" });
   }
   sendBubbles();
+  drawSheet();
   const el = places.get(number);
   const path = goToPart && el ? pathOf(stored.doc, el) : null;
   if (path && frame.contentWindow) frame.contentWindow.postMessage({ speckGo: { from: path.from, steps: path.steps } }, "*");
@@ -753,6 +853,7 @@ function openReply(box, thread, opener) {
   row.append(send, cancel);
   form.append(field, row);
   box.append(form);
+  if (isFull()) field.focus();
 }
 
 async function resolveThread(thread, resolved) {
@@ -772,7 +873,7 @@ async function loadComments() {
   try {
     body = await readComments({ artifactId, include: "all" });
   } catch (error) {
-    if (mine === loads) { $("comments").hidden = true; }
+    if (mine === loads) { $("comments").hidden = true; drawSheet(); }
     return;
   }
   if (mine !== loads) return;
@@ -815,6 +916,12 @@ $("save").addEventListener("click", async () => {
       try { await tellAgent(askText(stored.title, artifactId, added.number, added.threadId, stored.version, stored.version, part, args.text)); } catch (error) { say("Saved as comment #" + added.number + ". The chat did not take the message.", true); }
     }
     await loadComments();
+    // In full screen the sheet goes on to what was saved, with the notice, unless the person has opened something else meanwhile.
+    if (isFull() && sheet === null && !picking && threads.some((t) => t.number === added.number)) {
+      sheet = "thread";
+      choose(added.number, false);
+      askWhere();
+    }
   } catch (error) {
     say(notSaved(error), true);
   } finally {
@@ -831,6 +938,180 @@ $("expand").addEventListener("click", async () => {
     const answer = await rpc("ui/request-display-mode", { mode: "fullscreen" });
     if (answer && answer.mode === "fullscreen") applyHost({ displayMode: answer.mode });
   } catch (error) { /* stay as we are */ }
+});
+
+// ---- Full screen (T-0276): the bar's Comments tag and menu, and the one sheet over the page. `sheet` is what a person opened; the
+// form, the hint and a notice show themselves. data-sheet on the root says which of these the style sheet draws; nothing is open inline.
+let sheet = null;        // "thread" (the one in `current`), "list" or null
+let fullBubbles = true;  // bubbles are on in full screen until hidden there; the inline checkbox is its own
+function isFull() { return document.documentElement.dataset.displayMode === "fullscreen"; }
+function bubblesWanted() { return isFull() ? fullBubbles : $("show-bubbles").checked; }
+
+function drawSheet() {
+  const root = document.documentElement;
+  let shows = "";
+  if (isFull() && !$("comments").hidden) {
+    if (!$("compose").hidden) shows = "compose";
+    else if (picking) shows = "pick";
+    else if (sheet === "thread" && [...$("threads").children].some((box) => box.classList.contains("current"))) shows = "thread";
+    else if (sheet === "list") shows = "list";
+    else if ($("comment-status").textContent !== "") shows = "notice";
+  }
+  if (shows) root.dataset.sheet = shows; else delete root.dataset.sheet;
+  if (shows !== "thread") delete root.dataset.anchor;
+  if (shows === "list") renderList();
+  $("sheet-title").textContent = shows === "thread" ? "Comment #" + current : shows === "list" ? $("tag-count").textContent : shows === "compose" ? "New comment" : "";
+  $("comments-tag").hidden = $("comments").hidden;
+  $("comments-tag").setAttribute("aria-expanded", String(shows === "list"));
+}
+function markCurrent() {
+  for (const box of $("threads").children) box.classList.toggle("current", box.dataset.thread === String(current));
+  sendBubbles();
+}
+// A thread opened in the sheet, by its bubble or from the list; from the list the page also scrolls to its part, as "Show on page" does.
+function openThread(number, goToPart, at) {
+  closeMenu();
+  sheet = "thread";
+  current = null;
+  delete document.documentElement.dataset.anchor;
+  say("");
+  choose(number, goToPart);
+  $("comments").scrollTop = 0;
+  if (at) anchorAt(at); else askWhere();
+  $("sheet-close").focus({ preventScroll: true });
+}
+function closeSheet() {
+  if (sheet === null && document.documentElement.dataset.sheet !== "notice") return;
+  const held = $("comments").contains(document.activeElement);
+  sheet = null;
+  current = null;
+  markCurrent();
+  say("");
+  if (held) $("comments-tag").focus({ preventScroll: true });
+}
+// Where the popover goes (with room for one): the frame says where the bubble is in its own window, four numbers. They only place our
+// own box, and are kept inside the frame's.
+function askWhere() {
+  if (sheet === "thread" && current !== null && frame.contentWindow) frame.contentWindow.postMessage({ speckWhere: current }, "*");
+}
+function anchorAt(at) {
+  if (!at || !["x", "y", "w", "h"].every((side) => Number.isFinite(at[side]))) return;
+  const root = document.documentElement;
+  const box = frame.getBoundingClientRect();
+  const clamp = (value, most) => Math.min(most, Math.max(0, value));
+  const above = at.y > box.height / 2;
+  root.style.setProperty("--at-x", box.left + clamp(at.x + at.w / 2, box.width) + "px");
+  root.style.setProperty("--at-y", box.top + clamp(above ? at.y : at.y + at.h, box.height) + "px");
+  root.dataset.anchor = above ? "above" : "below";
+}
+// The threads by name, for those with no bubble in view and for going to any of them.
+function renderList() {
+  const list = $("thread-list");
+  list.replaceChildren();
+  const shown = threads.filter((t) => $("show-resolved").checked || !t.resolved);
+  if (shown.length === 0) {
+    const none = document.createElement("p");
+    none.className = "muted";
+    none.textContent = threads.length === 0 ? "No comments on this page yet." : "Every comment is resolved. Show resolved is in the menu.";
+    list.append(none);
+  }
+  for (const thread of shown) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.dataset.row = String(thread.number);
+    const tag = (text) => {
+      const badge = document.createElement("span");
+      badge.className = "badge outline";
+      badge.textContent = text;
+      row.append(badge);
+    };
+    tag("#" + thread.number);
+    const excerpt = document.createElement("span");
+    excerpt.className = "excerpt";
+    excerpt.textContent = thread.comments.length > 0 ? thread.comments[0].body : "";
+    row.append(excerpt);
+    if (thread.resolved) tag("Resolved");
+    if (!thread.anchor) tag("Whole page");
+    else if (places.get(thread.number) === null) tag("Not on this version");
+    row.addEventListener("click", () => openThread(thread.number, Boolean(places.get(thread.number))));
+    list.append(row);
+  }
+}
+// Into or out of full screen: nothing stays open. A comment being written is kept, in the form where it now is.
+function changeScreen() {
+  closeMenu();
+  sheet = null;
+  current = null;
+  if (isFull()) say("");
+  else if (!$("show-resolved").checked) for (const box of [...$("threads").children]) if (box.classList.contains("resolved")) box.remove();
+  markCurrent();
+  drawSheet();
+}
+
+$("comments-tag").firstElementChild.prepend(icon("message-square"));
+$("more").append(icon("ellipsis"));
+$("sheet-close").append(icon("x"));
+$("comments-tag").addEventListener("click", () => {
+  closeMenu();
+  if (sheet === "list") return closeSheet();
+  // A note half written is not thrown away for the list.
+  if (picking && $("note").value.trim() !== "") return;
+  if (picking) endPick();
+  sheet = "list";
+  current = null;
+  markCurrent();
+  say("");
+  $("sheet-close").focus({ preventScroll: true });
+});
+$("sheet-close").addEventListener("click", () => {
+  if (picking) { say(""); cancelPick(); }
+  else closeSheet();
+});
+// A press outside closes what is open (a press on the page itself is told by the frame). The form stays: it has Cancel and its own close.
+document.addEventListener("pointerdown", (event) => {
+  if (!isFull()) return;
+  if (!$("menu").contains(event.target) && !$("more").contains(event.target)) closeMenu();
+  if (!$("comments").contains(event.target) && !$("comments-tag").contains(event.target)) closeSheet();
+});
+
+// The ⋯ menu.
+const menuItems = () => ["menu-reload", "menu-add", "menu-bubbles", "menu-resolved"].map($).filter((item) => !item.disabled);
+function openMenu() {
+  const off = $("comments").hidden;
+  $("menu-reload").disabled = $("reload").disabled;
+  $("menu-add").disabled = off || $("comment").disabled;
+  $("menu-bubbles").disabled = off;
+  $("menu-bubbles").textContent = fullBubbles ? "Hide bubbles" : "Show bubbles";
+  $("menu-resolved").disabled = off;
+  $("menu-resolved").setAttribute("aria-checked", String($("show-resolved").checked));
+  $("menu").hidden = false;
+  $("more").setAttribute("aria-expanded", "true");
+  menuItems()[0]?.focus({ preventScroll: true });
+}
+function closeMenu(back) {
+  if ($("menu").hidden) return;
+  $("menu").hidden = true;
+  $("more").setAttribute("aria-expanded", "false");
+  if (back) $("more").focus({ preventScroll: true });
+}
+$("more").addEventListener("click", () => { if ($("menu").hidden) openMenu(); else closeMenu(true); });
+$("menu").addEventListener("keydown", (event) => {
+  if (event.key === "Tab") return closeMenu(true);
+  const items = menuItems();
+  const at = items.indexOf(document.activeElement);
+  const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[event.key];
+  if (to === undefined) return;
+  event.preventDefault();
+  items[(to + items.length) % items.length]?.focus();
+});
+$("menu-reload").addEventListener("click", () => { closeMenu(true); say(""); if (artifactId !== null) load(); });
+$("menu-add").addEventListener("click", () => { closeMenu(true); if (stored) { current = null; startPick(); markCurrent(); } });
+$("menu-bubbles").addEventListener("click", () => { closeMenu(true); say(""); fullBubbles = !fullBubbles; sendBubbles(); });
+$("menu-resolved").addEventListener("click", () => {
+  closeMenu(true);
+  say("");
+  $("show-resolved").checked = !$("show-resolved").checked;
+  renderThreads();
 });
 
 // T-0103: the height of the interface's own content (the body's border box and its margins), not the document's scroll height, which
