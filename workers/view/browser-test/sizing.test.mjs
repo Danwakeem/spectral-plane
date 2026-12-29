@@ -9,6 +9,7 @@ import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { KEY, META, startWorkers } from "../test/workers.mjs";
 import { listenOnFreePort, onFreePort } from "./stack.mjs";
+import { openCount, openThread, reload } from "./chat-view.mjs";
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const LOOK = '<link rel="stylesheet" href="/_sdk/@speck/look@0.2.0/look.css">';
@@ -159,11 +160,10 @@ for (const mode of ["proxy"]) {
       await comment(artifactId, 1);
       const shown = await draw(mode, on, artifactId, { viewport: { width: 390, height: 900 }, echo: "height" });
       await ready(shown);
-      await shown.view.locator(".thread").waitFor();
+      await shown.view.locator(".thread").waitFor({ state: "attached" });
       await settled(shown);
       // Nudge the loop once more with a change of content, so that the host echoes at least twice after the load.
-      await shown.view.locator("#reload").click();
-      await shown.view.locator("#reload:not([disabled])").waitFor();
+      await reload(shown);
       await settled(shown);
       const reported = await sizes(shown);
       const count = reported.length;
@@ -183,24 +183,26 @@ for (const mode of ["proxy"]) {
       for (const n of [1, 2]) await comment(artifactId, n);
       const shown = await draw(mode, on, artifactId, { viewport: { width: 390, height: 900 } });
       await ready(shown);
-      await shown.view.locator(".thread").nth(1).waitFor();
+      await shown.view.locator(".thread").nth(1).waitFor({ state: "attached" });
       await settled(shown);
       // The load, with its comments, took a handful.
       expect((await sizes(shown)).length).toBeLessThanOrEqual(12);
-      // One change in the list: a few notifications at most, the last one the content's.
+      // The menu, the list, a thread and its reply form lie over the view: none of them changes the height reported, nor does a change of thread.
       let count = (await sizes(shown)).length;
-      await shown.view.locator('.thread button:text-is("Resolve")').first().click();
-      await shown.view.locator("#open-count").filter({ hasText: "1 open" }).waitFor();
+      await openThread(shown, 1);
+      await shown.view.locator('.thread.current button:text-is("Reply")').click();
+      await shown.view.locator('.thread.current button:text-is("Resolve")').click();
+      await openCount(shown, 1);
       await settled(shown);
-      expect((await sizes(shown)).length - count).toBeLessThanOrEqual(3);
+      expect(await frameHeight(shown)).toBe(640);
+      expect((await sizes(shown)).length).toBe(count);
       // The host states a small room: the frame ignores it and the view reports nothing new.
       count = (await sizes(shown)).length;
       await shown.page.evaluate(() => window.bridge.sendHostContextChange({ containerDimensions: { maxHeight: 400 } }));
       await settled(shown);
       expect(await frameHeight(shown)).toBe(640);
       // A request that round-trips through the host and back: whatever the page was going to say has been said.
-      await shown.view.locator("#reload").click();
-      await shown.view.locator("#reload:not([disabled])").waitFor();
+      await reload(shown);
       await settled(shown);
       expect((await sizes(shown)).length - count).toBeLessThanOrEqual(4);
       await shown.page.close();

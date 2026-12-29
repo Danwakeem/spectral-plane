@@ -172,7 +172,7 @@ for (const mode of ["proxy", "direct"]) {
       };
       const shown = await draw(mode, on, artifactId, { rewrite: (comment) => { comment.author = authors[comment.body]; } });
       await ready(shown);
-      await shown.view.locator(".thread .note").filter({ hasText: "by a hostile agent" }).waitFor();
+      await shown.view.locator(".thread .note").filter({ hasText: "by a hostile agent" }).waitFor({ state: "attached" });
       const got = await heads(shown);
       expect(got).toHaveLength(6);
       // A person: the initials mark (first letter of the first and last word), then the name, then the kind's badge.
@@ -199,7 +199,7 @@ for (const mode of ["proxy", "direct"]) {
       await mcp(on, "tools/call", { name: "add_comment", arguments: { artifactId, text: "from the e2e key", version: 1 } });
       const shown = await draw(mode, on, artifactId);
       await ready(shown);
-      await shown.view.locator(".thread .note").filter({ hasText: "from the e2e key" }).waitFor();
+      await shown.view.locator(".thread .note").filter({ hasText: "from the e2e key" }).waitFor({ state: "attached" });
       const [head] = await heads(shown);
       expect(head).toMatchObject({ bot: 1, mark: null });
       expect(head.text).toMatch(/^e2e/);

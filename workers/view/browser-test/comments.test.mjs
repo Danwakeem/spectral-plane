@@ -15,6 +15,7 @@ import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { KEY, META, startWorkers } from "../test/workers.mjs";
 import { listenOnFreePort, onFreePort } from "./stack.mjs";
+import { openCount, openThread, reload, toggleBubbles, toggleResolved } from "./chat-view.mjs";
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const LOOK = '<link rel="stylesheet" href="/_sdk/@speck/look@0.2.0/look.css">';
@@ -190,9 +191,8 @@ const bubblesIn = (shown) =>
 const boxOf = (shown, selector) =>
   shown.pageFrame.locator("html").evaluate((_h, sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; }, selector);
 const inside = (b, r) => b.x >= r.left - 0.5 && b.x <= r.right + 0.5 && b.y >= r.top - 0.5 && b.y <= r.bottom + 0.5;
-/** Switch bubbles on, and wait until the frame shows as many as the interface sent it. */
+/** Bubbles are on unless hidden from the menu: wait until the frame shows as many as the interface sent it. */
 async function bubblesOn(shown) {
-  await shown.view.locator("#show-bubbles").check();
   const sent = await shown.view.locator("body").evaluate(() => drawn.size);
   const frame = await frameOf(shown);
   await frame.waitForFunction((count) => {
@@ -296,8 +296,8 @@ for (const mode of ["proxy", "direct"]) {
       expect(log.toolCalls).toEqual(["preview_page", "list_comments", "add_comment", "list_comments"]);
       expect(log.refused).toEqual([]);
       // The list shows it, as recorded.
-      await shown.view.locator(".thread .note").filter({ hasText: "Please make this shorter" }).waitFor();
-      expect(await shown.view.locator("#open-count").textContent()).toBe("1 open");
+      await shown.view.locator(".thread .note").filter({ hasText: "Please make this shorter" }).waitFor({ state: "attached" });
+      expect(await shown.view.locator("#menu-list").textContent()).toBe("Comments (1)");
       await shown.page.close();
     });
 
@@ -366,8 +366,11 @@ for (const mode of ["proxy", "direct"]) {
       await ready(shown);
       await pick(shown, "#styled");
       expect(await shown.view.locator("#snapshot").textContent()).toBe("Before after");
+      expect(await shown.view.locator("#comment").isDisabled()).toBe(true);
+      await shown.view.locator("#cancel").click();
       await pick(shown, "#rtl");
       expect(await shown.view.locator("#snapshot").textContent()).toBe("שלום עולם");
+      await shown.view.locator("#cancel").click();
       await pick(shown, "#emoji");
       const snapshot = await shown.view.locator("#snapshot").textContent();
       // 320 emoji are 1,280 bytes: the quote, the snapshot and the context are cut, on whole code points, to fit the anchor's 2 KB.
@@ -414,7 +417,7 @@ for (const mode of ["proxy", "direct"]) {
       await shown.view.locator("#note").fill("SECRET-NOTE-4821");
       await shown.view.locator("#save").click();
       await shown.view.locator("#comment-status").filter({ hasText: "Saved as comment #2." }).waitFor();
-      await shown.view.locator(".thread").filter({ hasText: "SECRET-NOTE-4821" }).waitFor();
+      await shown.view.locator(".thread").filter({ hasText: "SECRET-NOTE-4821" }).waitFor({ state: "attached" });
       const got = await shown.pageFrame.locator("html").getAttribute("data-got");
       expect(got).toContain("speckMark");
       expect(got).not.toContain("SECRET-NOTE-4821");
@@ -438,9 +441,8 @@ for (const mode of ["proxy", "direct"]) {
         messages.push({ speckAsk: { number: 1, threadId: "x" }, ask: "Ask the agent", method: "click", params: { threadId: "x" } });
         for (const target of [() => parent, () => parent.parent, () => top]) for (const m of messages) { try { target().postMessage(m, "*"); } catch (e) {} }
       }, calls);
-      await shown.view.locator("#reload").click();
-      await shown.view.locator("#reload:not([disabled])").waitFor();
-      await shown.view.locator(".thread").first().waitFor();
+      await reload(shown);
+      await shown.view.locator(".thread").first().waitFor({ state: "attached" });
       const threads = await stored(artifactId);
       expect(threads.map((t) => t.comments.map((c) => c.body))).toEqual([["seeded thread"], ["SECRET-NOTE-4821"]]);
       expect(threads.every((t) => !t.resolved)).toBe(true);
@@ -459,7 +461,7 @@ for (const mode of ["proxy", "direct"]) {
       await mcp(on, "tools/call", { name: "add_comment", arguments: { artifactId, text: note, version: 1 } });
       const shown = await draw(mode, on, artifactId);
       await ready(shown);
-      await shown.view.locator(".thread .note").filter({ hasText: "onerror" }).waitFor();
+      await shown.view.locator(".thread .note").filter({ hasText: "onerror" }).waitFor({ state: "attached" });
       expect(await shown.view.locator(".thread .note").textContent()).toBe(note);
       expect(await shown.view.locator(".thread img").count()).toBe(0);
       expect(await shown.view.locator("body").evaluate(() => window.__xss)).toBeUndefined();
@@ -467,17 +469,24 @@ for (const mode of ["proxy", "direct"]) {
       const label = await shown.view.locator(".thread .who").first().textContent();
       expect(label).toMatch(/(Key|Connected app)$/);
       expect(label).not.toMatch(/[()]|oauth|key-secret|account-key|legacy-list/);
+      await openThread(shown, 1);
       await shown.view.locator('.thread button:text-is("Reply")').click();
       await shown.view.locator(".reply textarea").fill("A reply from the person");
       await shown.view.locator('.reply button:text-is("Send reply")').click();
       await shown.view.locator(".thread .note").filter({ hasText: "A reply from the person" }).waitFor();
       await shown.view.locator('.thread button:text-is("Resolve")').click();
-      await shown.view.locator("#open-count").filter({ hasText: "0 open" }).waitFor();
-      expect(await shown.view.locator(".thread").count()).toBe(0);
-      await shown.view.locator("#show-resolved").check();
+      await openCount(shown, 0);
+      // Resolved, it stays in the sheet it was resolved in; the list has it only with Show resolved.
+      await shown.view.locator("#sheet-close").click();
+      await shown.view.locator("#more").click();
+      await shown.view.locator("#menu-list").click();
+      await shown.view.locator("#thread-list").filter({ hasText: "Every comment is resolved." }).waitFor();
+      expect(await shown.view.locator("[data-row]").count()).toBe(0);
+      await toggleResolved(shown);
+      await openThread(shown, 1);
       await shown.view.locator(".thread.resolved").waitFor();
       await shown.view.locator('.thread button:text-is("Reopen")').click();
-      await shown.view.locator("#open-count").filter({ hasText: "1 open" }).waitFor();
+      await openCount(shown, 1);
       const [thread] = await stored(artifactId);
       expect({ resolved: thread.resolved, notes: thread.comments.length }).toEqual({ resolved: false, notes: 2 });
       await shown.page.close();
@@ -500,6 +509,7 @@ for (const mode of ["proxy", "direct"]) {
       const theirs = other.structuredContent;
       // One press on the other client's thread: one message, as the person's own, naming that thread.
       const ask = shown.view.locator('.thread[data-thread="1"] button:text-is("Ask the agent")');
+      await openThread(shown, 1);
       await ask.click();
       await shown.view.locator("#comment-status").filter({ hasText: "Asked the agent to act on comment #1." }).waitFor();
       let log = await shown.log();
@@ -509,6 +519,7 @@ for (const mode of ["proxy", "direct"]) {
         { type: "text", text: askMessage({ number: 1, threadId: theirs.threadId, title: "ask me", artifactId, version: 1, part: "The whole page", note: 'line one "quoted" two' }) },
       ]);
       // Two presses in the same moment are still one message (the button is off until the chat has answered).
+      await openThread(shown, 2);
       await shown.view.locator('.thread[data-thread="2"] button:text-is("Ask the agent")').evaluate((b) => { b.click(); b.click(); });
       await shown.view.locator("#comment-status").filter({ hasText: "Asked the agent to act on comment #2." }).waitFor();
       log = await shown.log();
@@ -521,12 +532,14 @@ for (const mode of ["proxy", "direct"]) {
       expect({ refused: log.refused, other: log.other }).toEqual({ refused: [], other: [] });
       expect(log.toolCalls.filter((n) => n === "add_comment")).toHaveLength(1);
       // A resolved thread has no such button; reopened, it has it again.
+      await openThread(shown, 1);
       await shown.view.locator('.thread[data-thread="1"] button:text-is("Resolve")').click();
-      await shown.view.locator("#open-count").filter({ hasText: "1 open" }).waitFor();
-      await shown.view.locator("#show-resolved").check();
-      await shown.view.locator(".thread.resolved").waitFor();
+      await openCount(shown, 1);
+      await toggleResolved(shown);
+      await shown.view.locator(".thread.resolved").waitFor({ state: "attached" });
       expect(await shown.view.locator('.thread[data-thread="1"] button:text-is("Ask the agent")').count()).toBe(0);
       expect(await shown.view.locator('.thread[data-thread="2"] button:text-is("Ask the agent")').count()).toBe(1);
+      await openThread(shown, 1);
       await shown.view.locator('.thread[data-thread="1"] button:text-is("Reopen")').click();
       await shown.view.locator('.thread[data-thread="1"] button:text-is("Ask the agent")').waitFor();
       expect((await shown.log()).messages).toHaveLength(2);
@@ -580,10 +593,8 @@ for (const mode of ["proxy", "direct"]) {
       for (const colorScheme of ["light"]) { // T-0154 (R-0023 C7): one scheme
         const shown = await draw(mode, on, artifactId, { viewport: { width: 390, height: 900 }, colorScheme });
         await ready(shown);
-        await shown.view.locator(".thread").first().waitFor();
-        await pick(shown, "#costs p");
-        await shown.view.locator('.thread button:text-is("Reply")').first().click();
-        const measured = await shown.view.locator("body").evaluate(() => {
+        await shown.view.locator(".thread").first().waitFor({ state: "attached" });
+        const measure = () => shown.view.locator("body").evaluate(() => {
           const visible = (el) => el.getClientRects().length > 0;
           return {
             short: [...document.querySelectorAll("button, .check, textarea")].filter(visible).filter((el) => el.getBoundingClientRect().height < 40 - 0.5 && el.tagName !== "TEXTAREA").map((el) => el.textContent.trim()),
@@ -592,13 +603,23 @@ for (const mode of ["proxy", "direct"]) {
             buttons: document.querySelectorAll("button").length,
           };
         });
-        expect(measured.buttons).toBeGreaterThan(8);
-        expect(measured, colorScheme).toMatchObject({ short: [], sideways: 0, wide: [] });
+        const fits = async (state) => {
+          const measured = await measure();
+          expect(measured.buttons, state).toBeGreaterThan(8);
+          expect(measured, `${state}, ${colorScheme}`).toMatchObject({ short: [], sideways: 0, wide: [] });
+        };
+        await pick(shown, "#costs p");
+        await fits("the form");
+        await openThread(shown, 1);
+        await shown.view.locator('.thread.current button:text-is("Reply")').click();
+        await fits("a reply");
+        await shown.view.locator("#more").click();
+        await fits("the menu");
         await shown.page.close();
       }
     });
 
-    it("draws no bubble until they are switched on; a bubble sits on its part at the stored place; off removes them; resolved ones follow Show resolved; a whole-page comment has none", async () => {
+    it("draws bubbles unless hidden from the menu; a bubble sits on its part at the stored place; off removes them; resolved ones follow Show resolved; a whole-page comment has none", async () => {
       const artifactId = await publish(on, "bubbles", PAGE);
       const shown = await draw(mode, on, artifactId);
       await ready(shown);
@@ -607,11 +628,9 @@ for (const mode of ["proxy", "direct"]) {
       const third = await addPinned(on, artifactId, "on the lines", await anchorOf(shown, "#lines"));
       await addPinned(on, artifactId, "on the whole page", null);
       await mcp(on, "tools/call", { name: "set_comment_resolved", arguments: { artifactId, threadId: third.threadId, resolved: true } });
-      await shown.view.locator("#reload").click();
-      await shown.view.locator(".thread").nth(2).waitFor();
-      // Hidden until switched on.
-      expect(await shown.view.locator("#show-bubbles").isChecked()).toBe(false);
-      expect(await bubblesIn(shown)).toEqual([]);
+      await reload(shown);
+      await shown.view.locator(".thread").nth(2).waitFor({ state: "attached" });
+      // Shown without being asked for.
       expect(await bubblesOn(shown)).toBe(2);
       const bubbles = await bubblesIn(shown);
       expect(bubbles.map((b) => b.n)).toEqual([1, 2]);
@@ -623,20 +642,21 @@ for (const mode of ["proxy", "direct"]) {
       expect(Math.abs((bubbles[0].x - costs.left) / (costs.right - costs.left) - 0.25)).toBeLessThan(0.15);
       expect(Math.abs((bubbles[1].x - heading.left) / (heading.right - heading.left) - 0.9)).toBeLessThan(0.15);
       // The resolved thread (#3) comes with Show resolved, drawn differently; the whole-page thread (#4) never has one.
-      await shown.view.locator("#show-resolved").check();
+      await toggleResolved(shown);
       const frame = await frameOf(shown);
       await frame.waitForFunction(() => document.documentElement.innerText !== null && [...document.documentElement.children].some((e) => e.shadowRoot && e.shadowRoot.querySelector('[data-n="3"].resolved')));
       expect((await bubblesIn(shown)).map((b) => [b.n, b.resolved])).toEqual([[1, false], [2, false], [3, true]]);
-      await shown.view.locator("#show-resolved").uncheck();
+      await toggleResolved(shown);
       await frame.waitForFunction(() => ![...document.documentElement.children].some((e) => e.shadowRoot && e.shadowRoot.querySelector('[data-n="3"]')));
-      // Off removes them all; the list is as before.
-      await shown.view.locator("#show-bubbles").uncheck();
+      // Off removes them all; the threads are as before.
+      await toggleBubbles(shown);
       await frame.waitForFunction(() => ![...document.documentElement.children].some((e) => e.shadowRoot && e.shadowRoot.querySelector("[data-n]")));
       expect(await shown.view.locator(".thread").count()).toBe(3);
-      // The choice lasts while the view does: a Reload keeps it.
-      await shown.view.locator("#show-bubbles").check();
-      await shown.view.locator("#reload").click();
-      await shown.view.locator("#reload:not([disabled])").waitFor();
+      // The choice lasts while the view does: a Reload keeps it, hidden or shown.
+      await reload(shown);
+      expect(await bubblesIn(shown)).toEqual([]);
+      await toggleBubbles(shown);
+      await reload(shown);
       await frame.waitForFunction(() => [...document.documentElement.children].some((e) => e.shadowRoot && e.shadowRoot.querySelectorAll("[data-n]").length === 2));
       await shown.page.close();
     });
@@ -647,8 +667,8 @@ for (const mode of ["proxy", "direct"]) {
       const shown = await draw(mode, on, artifactId, { viewport: { width: 700, height: 600 } });
       await ready(shown);
       await addPinned(on, artifactId, "far down", await anchorOf(shown, "#target", { fx: 0.5, fy: 0.5 }));
-      await shown.view.locator("#reload").click();
-      await shown.view.locator(".thread").first().waitFor();
+      await reload(shown);
+      await shown.view.locator(".thread").first().waitFor({ state: "attached" });
       await bubblesOn(shown);
       const frame = await frameOf(shown);
       const onPart = () => frame.evaluate(() => {
@@ -686,8 +706,8 @@ for (const mode of ["proxy", "direct"]) {
       await ready(shown);
       await addPinned(on, artifactId, "about the first", await anchorOf(shown, "#a"));
       await addPinned(on, artifactId, "about the second", await anchorOf(shown, "#b"));
-      await shown.view.locator("#reload").click();
-      await shown.view.locator(".thread").nth(1).waitFor();
+      await reload(shown);
+      await shown.view.locator(".thread").nth(1).waitFor({ state: "attached" });
       expect(await shown.view.locator(".thread.current").count()).toBe(0);
       await bubblesOn(shown);
       // Pressing bubble 2 chooses thread 2 in the list: highlighted, and bubble 2 is drawn as the chosen one; nothing is sent anywhere.
@@ -700,9 +720,13 @@ for (const mode of ["proxy", "direct"]) {
       let log = await shown.log();
       expect(log.messages).toEqual([]);
       expect(log.toolCalls.filter((name) => !["preview_page", "list_comments"].includes(name))).toEqual([]);
-      // Choosing thread 1 in the list scrolls the page back up to its part, and a light comes over the part.
+      // Choosing thread 1 in the list scrolls the page back up to its part; "Show on page" in the thread does too, and a light comes over it.
+      await openThread(shown, 1);
+      await frame.waitForFunction(() => window.scrollY < 100);
+      await frame.evaluate(() => window.scrollTo(0, 2000));
       await shown.view.locator('.thread[data-thread="1"] button:text-is("Show on page")').click();
-      await shown.view.locator('.thread[data-thread="1"].current').waitFor();
+      await shown.view.locator('.thread[data-thread="1"].current').waitFor({ state: "attached" });
+      expect(await shown.view.locator("#comments").isHidden()).toBe(true);
       await frame.waitForFunction(() => window.scrollY < 100);
       const light = shown.pageFrame.locator("[data-flash]");
       await light.waitFor({ state: "attached" });
@@ -714,6 +738,9 @@ for (const mode of ["proxy", "direct"]) {
       });
       expect(lit).toEqual({ animation: "speck-flash", near: true });
       // Thread 2 from the list scrolls down to the second part.
+      await openThread(shown, 2);
+      await frame.waitForFunction(() => window.scrollY > 800);
+      await frame.evaluate(() => window.scrollTo(0, 0));
       await shown.view.locator('.thread[data-thread="2"] button:text-is("Show on page")').click();
       await frame.waitForFunction(() => window.scrollY > 800);
       log = await shown.log();
@@ -745,7 +772,7 @@ for (const mode of ["proxy", "direct"]) {
           await ready(shown);
           await bubblesOn(shown);
           expect(await verdictOf(shown, 1, "row"), name).toBe(expected);
-          if (expected === "O") await shown.view.locator('.thread[data-thread="1"] [data-lost]').waitFor();
+          if (expected === "O") await shown.view.locator('.thread[data-thread="1"] [data-lost]').waitFor({ state: "attached" });
           else expect(await shown.view.locator("[data-lost]").count()).toBe(0);
           await shown.page.close();
         }
@@ -802,14 +829,16 @@ for (const mode of ["proxy", "direct"]) {
       await ready(shown);
       const note = "PRIVATE-NOTE-7731";
       const pinned = await addPinned(on, artifactId, note, await anchorOf(shown, "#costs p"));
-      await shown.view.locator("#reload").click();
-      await shown.view.locator(".thread").first().waitFor();
+      await reload(shown);
+      await shown.view.locator(".thread").first().waitFor({ state: "attached" });
       const forge = (value) => shown.pageFrame.locator("html").evaluate((_h, v) => window.forge(v), value);
-      const roundTrip = async () => { await shown.view.locator("#reload").click(); await shown.view.locator("#reload:not([disabled])").waitFor(); await shown.view.locator(".thread").first().waitFor(); };
-      // Bubbles hidden: nothing was drawn, so no press is believed, whatever its number.
+      const roundTrip = async () => { await reload(shown); await shown.view.locator(".thread").first().waitFor({ state: "attached" }); };
+      // Bubbles hidden: nothing is drawn, so no press is believed, whatever its number.
+      await toggleBubbles(shown);
       await forge(1);
       await roundTrip();
       expect(await shown.view.locator(".thread.current").count()).toBe(0);
+      await toggleBubbles(shown);
       await bubblesOn(shown);
       // Numbers that are not a bubble we drew, and shapes that are not numbers: ignored.
       for (const value of [2, 0, -1, 1.5, "1", null, [1], { n: 1 }, 1e300]) await forge(value);
@@ -854,6 +883,7 @@ for (const mode of ["proxy", "direct"]) {
       expect((await api(on, `/v1/artifacts/${artifactId}/versions`, { html: `${PAGE}<p>v2</p>`, baseVersion: 1 })).status).toBe(201);
       const shown = await draw(mode, on, artifactId);
       await ready(shown);
+      await openThread(shown, 2);
       await shown.view.locator('.thread[data-thread="2"] button:text-is("Ask the agent")').click();
       await shown.view.locator("#comment-status").filter({ hasText: "Asked the agent to act on comment #2." }).waitFor();
       const { messages } = await shown.log();
@@ -885,7 +915,7 @@ for (const mode of ["proxy", "direct"]) {
       await ready(again);
       await bubblesOn(again);
       expect((await bubblesIn(again)).map((b) => b.n)).toEqual([2]);
-      await again.view.locator('.thread[data-thread="1"] [data-lost]').waitFor();
+      await again.view.locator('.thread[data-thread="1"] [data-lost]').waitFor({ state: "attached" });
       expect(await again.view.locator('.thread[data-thread="1"] [data-lost]').textContent()).toBe("Not on this version");
       expect(await again.view.locator('.thread[data-thread="1"] button:text-is("Show on page")').count()).toBe(0);
       expect(await again.view.locator('.thread[data-thread="2"] button:text-is("Show on page")').count()).toBe(1);
@@ -1028,10 +1058,12 @@ for (const mode of ["proxy", "direct"]) {
       });
       expect(look.changed).not.toEqual(look.exact);
       // "Show on page" works on it.
+      await openThread(shown, 1);
       await shown.view.locator('.thread[data-thread="1"] button:text-is("Show on page")').click();
-      await shown.view.locator('.thread[data-thread="1"].current').waitFor();
+      await shown.view.locator('.thread[data-thread="1"].current').waitFor({ state: "attached" });
       await shown.pageFrame.locator("[data-flash]").waitFor({ state: "attached" });
       // So does "Ask the agent", which still quotes the recorded text and names this one thread.
+      await openThread(shown, 1);
       await shown.view.locator('.thread[data-thread="1"] button:text-is("Ask the agent")').click();
       await shown.view.locator("#comment-status").filter({ hasText: /./ }).waitFor();
       const log = await shown.log();
@@ -1057,7 +1089,7 @@ for (const mode of ["proxy", "direct"]) {
       expect((await api(on, `/v1/artifacts/${artifactId}/versions`, { html: page("<h1>Plan</h1>", same.intro, mark("<p>Rent is up.</p>"), same.tail), baseVersion: 1 })).status).toBe(201);
       const shown = await draw(mode, on, artifactId);
       await ready(shown);
-      await shown.view.locator("#show-resolved").check();
+      await toggleResolved(shown);
       await bubblesOn(shown);
       const styles = await shown.pageFrame.locator("html").evaluate(() => {
         const host = [...document.documentElement.children].find((e) => e.shadowRoot && e.shadowRoot.querySelector("style"));
@@ -1090,7 +1122,7 @@ describe.runIf(process.env.T0105_SHOTS)("screenshots of a changed part", () => {
     for (const colorScheme of ["light", "dark"]) {
       const shown = await draw("proxy", on, artifactId, { viewport: { width: 390, height: 1100 }, colorScheme });
       await ready(shown);
-      await shown.view.locator(".thread").first().waitFor();
+      await shown.view.locator(".thread").first().waitFor({ state: "attached" });
       await shown.page.evaluate(() => { document.querySelector("#proxy").style.height = "1050px"; });
       await shown.page.frameLocator("#proxy").locator("#view").evaluate((el) => { el.style.height = "1030px"; }).catch(() => {});
       await bubblesOn(shown);
@@ -1114,13 +1146,15 @@ describe.runIf(process.env.T0097_SHOTS)("screenshots of the comments view", () =
       for (const width of [390, 1100]) {
         const shown = await draw("proxy", on, artifactId, { viewport: { width, height: 1400 }, colorScheme });
         await ready(shown);
-        await shown.view.locator(".thread").first().waitFor();
+        await shown.view.locator(".thread").first().waitFor({ state: "attached" });
         await shown.page.evaluate(() => { document.querySelector("#proxy").style.height = "1300px"; });
         await shown.page.frameLocator("#proxy").locator("#view").evaluate((el) => { el.style.height = "1280px"; }).catch(() => {});
         const shot = (name) => shown.page.locator("#proxy").screenshot({ path: `${dir}/${name}-${colorScheme}-${width}.png` });
-        await shown.view.locator("#show-resolved").check();
-        await shown.view.locator(".thread.resolved").waitFor();
+        await toggleResolved(shown);
+        await shown.view.locator("#more").click();
+        await shown.view.locator("#menu-list").click();
         await shot("list");
+        await shown.view.locator("#sheet-close").click();
         await pick(shown, "#costs p");
         await shown.view.locator("#note").fill("Please make this shorter");
         await shot("form");
@@ -1159,12 +1193,12 @@ describe.runIf(process.env.T0098_SHOTS)("screenshots of the bubbles", () => {
       for (const width of [390, 1100]) {
         const shown = await draw("proxy", on, artifactId, { viewport: { width, height: 1500 }, colorScheme });
         await ready(shown);
-        await shown.view.locator(".thread").first().waitFor();
+        await shown.view.locator(".thread").first().waitFor({ state: "attached" });
         await shown.page.evaluate(() => { document.querySelector("#proxy").style.height = "1450px"; });
         await shown.page.frameLocator("#proxy").locator("#view").evaluate((el) => { el.style.height = "1430px"; }).catch(() => {});
-        await shown.view.locator("#show-resolved").check();
+        await toggleResolved(shown);
         await bubblesOn(shown);
-        await shown.view.locator('.thread[data-thread="2"] button:text-is("Show on page")').click();
+        await openThread(shown, 2);
         await shown.page.locator("#proxy").screenshot({ path: `${dir}/bubbles-${colorScheme}-${width}.png` });
         await shown.page.close();
       }

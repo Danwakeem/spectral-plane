@@ -13,6 +13,7 @@ import { pageCommentsLib } from "../../api/src/page-comments-lib.js";
 import { META } from "../test/workers.mjs";
 import { openComments, openMenu, pressMenu, setSwitch } from "./page-view.mjs";
 import { FOUNDER_KEY, listenOnFreePort, startStack } from "./stack.mjs";
+import { openThread } from "./chat-view.mjs";
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const SHOTS = process.env.T0121_SHOTS;
@@ -350,6 +351,8 @@ await frame.locator("#focus-me").focus();
     await chat.evaluate((args) => window.startHost(args), { mode: "direct", policy, sandboxUrl: "about:blank", html: contents[0].text, csp, toolResult, appTools });
     const view = chat.frameLocator("#proxy");
     const mine = view.locator(".thread").filter({ hasText: "Say what each line costs per month." });
+    await mine.waitFor({ state: "attached" });
+    await openThread({ view }, Number(await mine.getAttribute("data-thread")));
     await see(mine);
     const head = await mine.locator(".who").first().evaluate((who) => ({ text: who.textContent, badges: [...who.querySelectorAll(".badge")].map((b) => b.textContent) }));
     expect(head.badges).toEqual(["Signed in"]);

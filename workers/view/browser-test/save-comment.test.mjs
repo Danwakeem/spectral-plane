@@ -14,6 +14,7 @@ import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FOUNDER_KEY, META, startWorkers } from "../test/workers.mjs";
 import { listenOnFreePort, onFreePort } from "./stack.mjs";
+import { reload } from "./chat-view.mjs";
 
 const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const LOOK = '<link rel="stylesheet" href="/_sdk/@speck/look@0.2.0/look.css">';
@@ -228,9 +229,8 @@ for (const mode of ["proxy", "direct"]) {
         for (const target of [() => parent, () => parent.parent, () => top]) for (const m of messages) { try { target().postMessage(m, "*"); } catch (e) {} }
       }, calls);
       // A round trip through the host, so that everything above has been delivered first.
-      await shown.view.locator("#reload").click();
-      await shown.view.locator("#reload:not([disabled])").waitFor();
-      await shown.view.locator(".thread").first().waitFor();
+      await reload(shown);
+      await shown.view.locator(".thread").first().waitFor({ state: "attached" });
       expect(await stored(on, artifactId)).toEqual([{ body: "seeded", typed: null }]);
       const log = await shown.log();
       expect(log.toolCalls).not.toContain("save_comment");
