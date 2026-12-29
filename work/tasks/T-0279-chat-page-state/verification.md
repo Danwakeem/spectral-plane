@@ -2,11 +2,53 @@
 task: T-0279
 reviewer: independent-review
 model: claude-opus-5-6
-reviewed_head: 7be91d250416bab97855aba44a6b8d4d121b0546
-verdict: fail
+reviewed_head: 0e4759e056589403d43bf0e9870ec9d87182579c
+verdict: pass-with-notes
 ---
 
 # Verification of T-0279
+
+Round 2 passes: B1 is fixed and nothing blocks. Round 1 (`fail`) is kept below as it was written.
+
+## Round 2
+
+Reviewed `7be91d2..0e4759e`. **No blocking findings.** All six acceptance criteria pass, with one recorded departure: an oversized `POST` (criterion 3, "ignored") is answered `413` with no call. The coordinator asked for that, and `result.md` says so.
+
+### Round 1 findings
+
+- **B1: fixed.** My own reproduction, the unmodified `STATE_PAGE_EXAMPLE`, now shows `free` in all three host shapes: plain proxy, proxy with the `<base>` refused, and direct. `list`, `rsvp` and `board` each make their data call in the plain proxy shape; the worker's tests show their data with the `<base>` refused.
+- **S1: done** (`413`). **S2: done**; removing the redrawn-page check now fails a test. **S3** and **S4** stand as notes.
+
+### The `URL` wrap
+
+- **Only in the chat frame.** `srcdocStateUrl` is used in one place, the interface's text in `mcp.ts`. The shared `STATE_SHIM` code is unchanged since round 1, and neither the app, `app-react.ts` nor the viewer changed. On a page served by the viewer, `fetch` and `URL` are the browser's own.
+- **Normal calls behave the same.** 42 checks run in the frame and in an ordinary page, in both modes: relative and absolute addresses with real bases, invalid ones with their error name and message, non-`/s/` paths on `about:srcdoc`, `/s/` paths on bad bases, no arguments, a `URL` as argument, `instanceof`, a subclass, calling without `new`, a symbol, `canParse`, `parse`, `createObjectURL`, `name` and `length`. One differed: `url.constructor === URL` is `false` (N1).
+- **No new reach.** Every wrapped address, including `/s/\evil.example`, `/s/@evil.example` and `/s/..`, stayed on the viewer's origin. The wrap only builds an address a page could write out itself; the policy and the view's own checks still decide.
+- **Hostile page rerun** (proxy and direct): 118 data answers, one 403, one 413, the rest 429; no other tool called, no message to the host, no other page's data, no request from navigating away.
+- **Unchanged from `main`:** the frame's sandbox, the policy, the resource `_meta` and the host messages. No timer added.
+
+### Notes (none needs another round)
+
+- **N1.** `url.constructor === URL` is `false` in the chat frame. I know of no page that relies on it.
+- **N2.** `URL.canParse` and `URL.parse` still refuse a `/s/` address on `about:srcdoc`, so a page that checks first gets no data. Our example and templates do not.
+- **N3.** Dropping the wrap's `/s/`-only path test fails no test. By hand, that limit holds.
+- **N4.** Still not tried in a real chat app or with the founder's page.
+
+### Runs
+
+Scratch clone at `0e4759e056589403d43bf0e9870ec9d87182579c`, after `npm ci` and `npm run build:app`. All exit 0.
+
+| Command | Result |
+| --- | --- |
+| `npm run check`, `npm run lint:react`, `scripts/deploy-guard` | exit 0 |
+| `npx vitest run --project workers` | 2064 passed |
+| `npx vitest run --project view` | 521 passed |
+| `npx vitest run --project smoke` | 55 passed |
+| browser: `chat-preview`, `save-comment`, `comments`, `page-state-react` | 116 passed, 3 skipped |
+
+Mutations. A test failed for: the wrap removed, its base test never matching, its path test never matching, the `413`, the redrawn-page check. Survived: the path test dropped (N3).
+
+## Round 1 (reviewed `7be91d250416bab97855aba44a6b8d4d121b0546`, verdict `fail`)
 
 The bridge is sound and safe, but a page written the way we tell agents to write it still stays on "loading" in the chat view. That is the founder's symptom, so the objective is not met.
 
