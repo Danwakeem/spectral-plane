@@ -1,7 +1,7 @@
 ---
 id: T-0277
 title: "The page view in a chat: one design for inline and full screen, with the same controls and one shared state"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
