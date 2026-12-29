@@ -1,7 +1,7 @@
 ---
 id: T-0282
 title: "The chat view loads through a tool marked read-only (a trial for Grok)"
-status: in-review
+status: in-progress
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
@@ -23,6 +23,8 @@ Grok lets the chat view call a tool only after a press inside the view, so a pag
 - Sandbox, policy, resource `_meta`, host messages unchanged. The model-only tools stay model-only. The 120-a-minute limit counts an ask once, whichever tool answered it.
 - `scripts/smoke`, if it lists or counts tools exactly, is updated with its test (a mismatch rolls the deploy back).
 - Docs: `workers/api/README.md` (say that this is a trial, what the founder will try in Grok, and how to remove it).
+
+- **Amendment (executive, 2026-12-29, after the worker's report):** `list_comments` also declares `annotations: { readOnlyHint: true }` (it only reads; its visibility and everything else unchanged). Without it, if Grok exempts read-only tools, a page would load with no press while its comments stayed refused until a press: worse than today.
 
 Out of scope: annotations on any other tool; removing the button.
 
