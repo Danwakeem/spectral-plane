@@ -290,6 +290,8 @@ function rpc(method, params) {
   return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
 }
 const notify = (method, params) => send({ jsonrpc: "2.0", method, params });
+// The page shown, or with stateOnly its saved data.
+const previewPage = (args) => rpc("tools/call", { name: "preview_page", arguments: args });
 
 window.addEventListener("message", (event) => {
   if (event.source !== window.parent) return;
@@ -412,7 +414,7 @@ async function load() {
   $("menu-reload").disabled = true;
   let result;
   try {
-    result = await rpc("tools/call", { name: "preview_page", arguments: { artifactId } });
+    result = await previewPage({ artifactId });
   } catch (error) {
     if (mine === loads) { showError(null); $("status").textContent = "The page could not be loaded." + hostSaid(error); }
     return;
@@ -549,7 +551,7 @@ async function onFrameState(raw) {
   if (ask.method === "POST") return refuse(403, "refused", "this page is view only here: its data cannot be changed from a chat");
   let data = null;
   try {
-    const result = await rpc("tools/call", { name: "preview_page", arguments: { artifactId: page.artifactId, stateOnly: true } });
+    const result = await previewPage({ artifactId: page.artifactId, stateOnly: true });
     if (result && !result.isError) data = result.structuredContent;
   } catch (error) {
     // Answered below, as a tool result that holds no data is.

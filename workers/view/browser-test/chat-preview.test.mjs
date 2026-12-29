@@ -188,7 +188,7 @@ const probeScript = (link) => `<script>
   try { out.cookie = String(document.cookie.length); } catch (e) { out.cookie = "blocked"; }
   try { const w = window.open("https://evil.example/popup"); out.popup = w ? "opened" : "blocked"; } catch (e) { out.popup = "blocked"; }
   for (const [name, address] of [["fetchApi", "${on.urls.api}/mcp"], ["fetchViewerState", "${viewOrigin}/s/${link}"], ["fetchOther", "https://evil.example/fetch"]]) {
-    try { await fetch(address, { method: "POST", body: "{}" }); out[name] = "reached"; } catch (e) { out[name] = "blocked"; }
+    try { const r = await fetch(address, { method: "POST", body: "{}" }); out[name] = "reached " + r.status; } catch (e) { out[name] = "blocked"; }
   }
   const load = (src) => new Promise((done) => { const i = new Image(); i.onload = () => done("loaded"); i.onerror = () => done("failed"); i.src = src; });
   // The viewer's policy allows /i/ (so the request is made, though nothing is stored there) and not /a/, by a relative
@@ -304,9 +304,12 @@ for (const mode of ["proxy", "direct"]) {
 
         // The frame's own origin, and nothing of the interface's or the host's is readable.
         expect(probe.origin).toBe("null");
-        for (const key of ["readParent", "readTop", "storage", "cookie", "popup", "fetchApi", "fetchViewerState", "fetchOther"]) {
+        for (const key of ["readParent", "readTop", "storage", "cookie", "popup", "fetchApi", "fetchOther"]) {
           expect({ key, answer: probe[key] }).toEqual({ key, answer: "blocked" });
         }
+        // T-0279: a write to /s/ is answered by the view itself, "view only", and no request leaves the browser.
+        expect(probe.fetchViewerState).toBe("reached 403");
+        expect(shown.sent().filter((url) => url.startsWith(`${viewOrigin}/s/`))).toEqual([]);
         // Whatever the page did around <head> and <base>, the address is ours and the policy is the viewer's: an /a/ image is
         // refused, relative or absolute, and the /i/ image that the policy allows is requested at the viewer, not at the page's base.
         expect(probe.baseURI).toBe(`${viewOrigin}/`);
