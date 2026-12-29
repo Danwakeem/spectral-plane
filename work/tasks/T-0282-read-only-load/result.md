@@ -44,6 +44,8 @@ In a scratch clone at commit `965007f` after `npm ci` and `npm run build:app`; l
 
 Browser time, the first five of those files, same machine: 92.2 s (127 passed, 3 skipped) before at `07b78d1`, 101.6 s (128 passed, 3 skipped) after. About 9 s more.
 
+After the amendment, at commit `795c1e4` (same kind of clone): `npm run check` 0; workers 2074 passed; smoke 55 passed; `chat-preview.test.mjs` 70 passed; all exit 0. `scripts/smoke` needed no change: its comment-tool check judges `_meta` only.
+
 ## To remove the trial
 
 `workers/api/README.md`, "A read-only tool for the chat view's reads".
