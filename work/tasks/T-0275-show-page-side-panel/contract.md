@@ -1,7 +1,7 @@
 ---
 id: T-0275
 title: "show_page opens in Claude's side panel (full screen on a phone); inline stays the fallback"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
