@@ -36,3 +36,28 @@
 - A `POST` with a body over 4,096 bytes is ignored, as the contract says, so that page's `fetch` never settles (the app answers `413`).
 - Each read is a tool call through the chat app; a polling page may make up to 120 a minute, and some chat apps may show these calls.
 - No smoke step was added for the data-only answer (not in the contract's scope).
+
+## Round 2
+
+Answers review round 1. Where this differs from the sections above (the oversized `POST`, `location.href`), this is current.
+
+### What changed
+
+- **B1.** The chat view's frame is `about:srcdoc`, so `new URL("/s/…", location.href)` threw before `fetch`. A few lines for that frame alone (`srcdocStateUrl` in `state-shim.ts`, put before the shared script) wrap `URL`: when the browser refuses an address that is a `/s/` path, on a base that starts `about:` or is `null`, it is resolved against the viewer's base. Nothing else about `URL` changes. It works for pages already published. The app's frame, the viewer, the sandbox, the policy and `_meta` are unchanged.
+- **Templates.** `list`, `rsvp` and `board` build their address the same way and read their data in the chat view now; their code is unchanged.
+- **S1.** A `POST` over 4,096 bytes is answered `413 too_large`, with no call. The contract says an oversized message is ignored; the coordinator asked for this answer instead.
+- **S2.** A test holds an answer, reloads the view and releases it.
+- **README.** The section now says which addresses work.
+
+### Evidence
+
+- Browser: `STATE_PAGE_EXAMPLE`, imported and unmodified, fills in (proxy with the `<base>` refused, and direct); each of the three templates shows its data (proxy with the `<base>` refused); the redrawn-page test.
+- Mutations: without `srcdocStateUrl` the five example and template tests fail; without `page === framed` the redraw test fails.
+- Scratch clone at `860d4834c02f8de614da44956961b388a5759367`, all exit 0: `build:app`, `check`, `lint:react`, `deploy-guard`; workers 2064, view 521, smoke 55; browser `app-comment-write-react`, `chat-preview`, `comment-library`, `comments`, `profiles`, `save-comment`, `sizing`, `page-state-react`, `state`, `visitors-react`: 147 passed, 3 skipped.
+- Browser time: `chat-preview.test.mjs` 46.6 s and 45.0 s with 61 tests, against 42.9 s and 42.6 s with 51 before the task.
+
+### Risks
+
+- An `rsvp` page in a chat shows its "Answers are not being collected here…" words even when the public page does collect them, because the view says `visitorsCanChange: false`. The words are in pages already published.
+- Still not answered: `XMLHttpRequest`, and an address built some other way from `location` (for example `location.protocol + "//" + location.host`).
+- Still not tried in a real chat app.
