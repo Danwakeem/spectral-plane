@@ -1,7 +1,7 @@
 ---
 id: T-0276
 title: "The page view in a chat, full screen: a slim top bar like the app's, the page fills the rest, comments as bubbles"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
