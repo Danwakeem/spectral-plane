@@ -18,7 +18,7 @@
 //   WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
 //   TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 //
-// The comments interface (page-preview.html) copies plus, bot, undo-2, message-square, ellipsis, x and the two circles from here, so those stay (test/comments-look.test.ts).
+// The comments interface (page-preview.html) copies plus, bot, undo-2, maximize-2, message-square, ellipsis, x and the two circles from here, so those stay (test/comments-look.test.ts).
 // log-out derives from the Feather project, under the MIT licence: Copyright (c) 2013-present Cole
 // Bemis. Permission is hereby granted, free of charge, to any person obtaining a copy of the Software and associated
 // documentation files, to deal in the Software without restriction, including without limitation the rights to use,
@@ -35,6 +35,7 @@ const LUCIDE = {
   "log-out": '<path d="m16 17 5-5-5-5" /><path d="M21 12H9" /><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />',
   "circle-check": '<circle cx="12" cy="12" r="10" /><path d="m16 9-5.5 5.5L8 12" />',
   "circle-alert": '<circle cx="12" cy="12" r="10" /><line x1="12" x2="12" y1="8" y2="12" /><line x1="12" x2="12.01" y1="16" y2="16" />',
+  "maximize-2": '<path d="M15 3h6v6" /><path d="m21 3-7 7" /><path d="m3 21 7-7" /><path d="M9 21H3v-6" />',
   "message-square": '<path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z" />',
   ellipsis: '<circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /><circle cx="5" cy="12" r="1" />',
   x: '<path d="M18 6 6 18" /><path d="m6 6 12 12" />',

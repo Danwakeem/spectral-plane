@@ -1,7 +1,7 @@
 ---
 id: T-0277
 title: "The page view in a chat: one design for inline and full screen, with the same controls and one shared state"
-status: ready
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
@@ -51,5 +51,14 @@ Run browser files as `npx vitest run --config vitest.browser.config.ts <files>` 
 ## Budget / stopping condition
 
 Stop and report if keeping the frame at 640px inline cannot be reconciled with the sheet, if any item needs a timer, or if a host message would have to change. If the work is too large for one pass, finish scope 1–4 and 6 with their tests first and report which parts of 5 remain.
+
+## Amendment (2026-12-29, executive, on the founder's request)
+
+The founder tried the live full-screen bar and asked: "I think we should replace the comments chip with an add comment chip. That way it's obvious how to interact with the page immediately, and then you open the menu to view additional information."
+
+1. The bar, inline and full screen, is: title (ellipsis), version tag, an **Add comment** chip (the comment icon and the words "Add comment"; under about 22rem the words may shorten to "Comment", or the icon alone with an accessible name), then ⋯. Pressing the chip starts the existing pick-a-part flow, what the menu's "Add a comment" did. While a comment is being picked or written the chip is in a pressed or disabled state.
+2. The ⋯ menu is: **Comments (N)** first (opens the list of threads that the chip used to open; N is the number of open threads), then Hide/Show bubbles, Show resolved (checked item), Reload; plus Expand first when it lives in the menu. "Add a comment" is no longer in the menu.
+3. Scope item 5d applies to the menu item: choosing Comments (N) while a note is being written works and keeps the draft, or the item is disabled with a reason.
+4. Tests, README and screenshots match; one screenshot of the bar at 390 wide and one of the open menu.
 
 Review rounds: 2

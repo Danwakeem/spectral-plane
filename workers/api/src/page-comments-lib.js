@@ -374,9 +374,26 @@ function frameScript(sources) {
     };
     // "Show on page": bring the part into view and light it up with a CSS animation (a rule, no timer); the light stays in the
     // layer, faded out, until the next one.
-    const goTo = (el) => {
+    // `under` is how many pixels at the bottom of the frame the chat view's sheet lies over (T-0277): the part is brought into what is
+    // left above it. The scroll margin does that for one call, and the part's style is then put back exactly; a part near the end of
+    // the page needs room to scroll to, which an unseen element of our own layer gives until the next one.
+    let room = null;
+    const goTo = (el, under) => {
       if (!el || el === document.documentElement) return;
-      el.scrollIntoView({ block: "center", inline: "nearest" });
+      if (room) { room.remove(); room = null; }
+      const covered = Number.isFinite(under) ? Math.min(Math.max(0, under), Math.max(0, window.innerHeight - 40)) : 0;
+      let style;
+      if (covered > 0) {
+        const holder = ensureLayer();
+        room = document.createElement("div");
+        room.style.cssText = "position:absolute;left:0;width:1px;height:1px;visibility:hidden";
+        room.style.top = ((document.scrollingElement || document.documentElement).scrollHeight + covered - 1 - holder.host.getBoundingClientRect().top - window.scrollY) + "px";
+        holder.box.append(room);
+        style = el.getAttribute("style");
+        el.style.scrollMarginBottom = covered + "px";
+      }
+      el.scrollIntoView({ block: covered > 0 && el.getBoundingClientRect().height > window.innerHeight - covered ? "start" : "center", inline: "nearest" });
+      if (covered > 0) { if (style === null) el.removeAttribute("style"); else el.setAttribute("style", style); }
       if (flash) flash.node.remove();
       const node = document.createElement("div");
       node.className = "flash";
@@ -386,7 +403,7 @@ function frameScript(sources) {
       watch();
       place();
     };
-    const go = (m) => goTo(where(m));
+    const go = (m) => goTo(where(m), m && m.under);
 
     // "speckPlace" (T-0174): the app sends the anchors of this page's own comments and which bubbles to show; the frame finds each part
     // in its own document, draws the bubbles, and says back only numbers: which threads were found, which were found only by their place,
