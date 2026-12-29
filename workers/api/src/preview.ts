@@ -6,7 +6,7 @@ import type { Env } from "./env";
 
 /** The interface of show_page. It has stayed at this address through changes: a chat app that kept the tool list would ask for the old one. */
 export const PAGE_PREVIEW_URI = "ui://speck/page-preview-1";
-/** For every tool but the two that show a page: a host refuses an interface's call to it. */
+/** For every tool but those an interface may call: a host refuses an interface's call to it. */
 export const MODEL_ONLY = { ui: { visibility: ["model"] } };
 
 export async function showPage(input: unknown, request: Request, env: Env): Promise<Result<Shown>> {

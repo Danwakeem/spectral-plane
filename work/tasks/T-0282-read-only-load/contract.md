@@ -1,7 +1,7 @@
 ---
 id: T-0282
 title: "The chat view loads through a tool marked read-only (a trial for Grok)"
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
