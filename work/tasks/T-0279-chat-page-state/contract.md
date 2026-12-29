@@ -1,7 +1,7 @@
 ---
 id: T-0279
 title: "A page shown in a chat can read its saved data"
-status: in-review
+status: in-progress
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
@@ -40,4 +40,4 @@ Out of scope: writing data from a chat; live push; any change to the viewer or t
 
 Stop and report, without building, if the app's shim cannot run in the chat frame as it is (for example the frame's policy forbids it), or if the read cannot be done without a new tool or a change to the view's policy, sandbox or `_meta`.
 
-Review rounds: 0
+Review rounds: 1
