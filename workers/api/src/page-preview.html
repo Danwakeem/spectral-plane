@@ -442,8 +442,8 @@ async function load() {
   const note = $("note").value;
   endPick();
   if (note.trim() !== "") { $("note").value = note; say("Your note is kept. Press Add comment to pin it again."); }
-  // The frame is taken out and put back, so that each drawing has a window of its own: nothing the page before still says (as it goes) is
-  // taken for the new page, least of all a change to its data (T-0280).
+  // The frame is taken out and put back, so that each drawing has a window of its own. The page before runs on until the next one has
+  // loaded: in the same window, what it says in that time would be taken for the new page, a change to its data included (T-0280).
   const home = frame.parentNode, after = frame.nextSibling;
   frame.remove();
   framed = { artifactId };

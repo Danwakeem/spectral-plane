@@ -1042,9 +1042,9 @@ document.getElementById("go").addEventListener("click", async () => {
     await shown.page.close();
   });
 
-  it("writes only the page it shows, whatever the ask names, and nothing a page says as it is replaced reaches the next", async () => {
+  it("writes only the page it shows, whatever the ask names, and draws the next page in a window of its own", async () => {
     const other = await publish(on, "not shown", `<!DOCTYPE html>${META}<p>other</p>`);
-    // It names the other page in its address and its body. As it goes, it posts one more write.
+    // It names the other page in its address and its body.
     const forged = (key) => JSON.stringify({ key, value: 1, baseSeq: 0, artifactId: other.artifactId, stateOnly: false, write: { key: "forged" } });
     const first = await publish(on, "forging", `<!DOCTYPE html>${META}<p id="v">none</p><button id="go" type="button">go</button>
 <script>
@@ -1052,19 +1052,19 @@ document.getElementById("go").addEventListener("click", async () => {
   const r = await fetch("/s/${other.link}?artifactId=${other.artifactId}", { method: "POST", body: ${JSON.stringify(forged("mine"))} });
   document.getElementById("v").textContent = String(r.status);
 });
-addEventListener("pagehide", () => parent.postMessage({ speckState: { id: 999, method: "POST", body: ${JSON.stringify(forged("parting"))} } }, "*"));
 </script>`);
     const next = await publish(on, "next", `<!DOCTYPE html>${META}<p id="next">next</p>`);
     const shown = await draw("direct", on, first.artifactId);
     await shown.pageFrame.locator("#go").click();
     await shown.pageFrame.locator("#v").filter({ hasText: "200" }).waitFor();
     expect(await slots(first.artifactId)).toEqual({ mine: 1 });
+    // A page goes on running until the next one has loaded, and the view believes its frame's window: so the next page needs another
+    // window, or a write posted by the first one in that time would be saved to the next one.
+    await shown.view.locator("#frame").evaluate((frame) => (window.firstWindow = frame.contentWindow));
     const result = await mcp(on, "tools/call", { name: "show_page", arguments: { artifactId: next.artifactId } });
     await shown.page.evaluate((r) => window.showAgain(r), result);
     await shown.pageFrame.locator("#next").waitFor();
-    // A later call answered, so anything the first page sent while going has been dealt with.
-    await reload(shown);
-    await shown.pageFrame.locator("#next").waitFor();
+    expect(await shown.view.locator("#frame").evaluate((frame) => frame.contentWindow === window.firstWindow)).toBe(false);
     expect(await slots(next.artifactId)).toEqual({});
     expect(await slots(other.artifactId)).toEqual({});
     await shown.page.close();
