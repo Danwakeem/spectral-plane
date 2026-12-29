@@ -884,6 +884,22 @@ describe("where the chat app offers fullscreen", () => {
     await shown.view.locator("#status").filter({ hasText: "The page could not be loaded." }).waitFor();
     expect(await shown.view.locator("#status").textContent()).toMatch(/^The page could not be loaded\. The chat app answered: .*MCP Resource not found.*\.$/);
     expect((await shown.log()).refused).toEqual(["preview_page"]);
+    expect(await shown.view.locator("#load").isVisible()).toBe(true);
+    await shown.page.close();
+  });
+
+  // T-0281: a chat app that wants a press inside the view before it lets the view call a tool (Grok): one press loads the page.
+  it("offers Load the page when the chat app wants a press first, and loads on that press", async () => {
+    const { artifactId } = await publish(on, "pressed", `<!doctype html>${META}<h1 id="head">Small</h1>`);
+    const shown = await draw("proxy", on, artifactId, { host: { hostWantsPress: true } });
+    await shown.view.locator("#load").waitFor();
+    expect(await shown.view.locator("#status").textContent()).toBe("This chat app shows a page after one press.");
+    await shown.view.locator("#load").click();
+    await shown.view.locator("#comment:not([disabled])").waitFor();
+    expect(await shown.view.locator("#load").isVisible()).toBe(false);
+    expect(await shown.view.locator("#status").textContent()).toBe("");
+    expect(await shown.view.locator("#title").textContent()).toBe("pressed");
+    expect((await shown.log()).refused).toEqual(["preview_page"]);
     await shown.page.close();
   });
 
