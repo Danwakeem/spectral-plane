@@ -1,7 +1,7 @@
 ---
 id: T-0278
 title: "The chat view says what the chat app answered when it cannot load the page"
-status: in-review
+status: done
 objective: INIT-003
 assignee: executive
 reviewer: reviewer
