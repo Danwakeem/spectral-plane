@@ -10,7 +10,7 @@ window.hostLog = { toolCalls: [], refused: [], messages: [], other: [], sizes: 0
 // mode "proxy": a web host as the spec describes it (Claude's shape): a sandbox proxy on another origin, and the
 //   interface inside it. mode "direct": OpenCode desktop's shape: the interface in a srcdoc frame with
 //   sandbox="allow-scripts allow-forms" (an opaque origin) and the host's policy as a <meta> put before it.
-window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, appTools, hostRefuses, hostLoses, listFailsAfterLoss, theme, containerDimensions, echo, windowHeight, availableDisplayModes, grantsDisplayMode }) => {
+window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, appTools, hostRefuses, hostWantsPress, hostLoses, listFailsAfterLoss, theme, containerDimensions, echo, windowHeight, availableDisplayModes, grantsDisplayMode }) => {
   const proxy = document.createElement("iframe");
   proxy.id = "proxy";
   proxy.style.cssText = `width:100%;height:${windowHeight || 760}px`;
@@ -28,6 +28,12 @@ window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, app
   );
   bridge.oncalltool = async (params) => {
     // A host that lists a tool as app-only but refuses the interface's call anyway (ChatGPT, T-0116): an error answer, not a tool result.
+    // A host that lets the interface call a tool only after a press inside it (Grok, T-0281): it refuses the first call.
+    if (hostWantsPress && !window.hostLog.pressAsked) {
+      window.hostLog.pressAsked = true;
+      window.hostLog.refused.push(params.name);
+      throw new Error(`"${params.name}" needs a click in the app.`);
+    }
     if ((hostRefuses || []).includes(params.name)) {
       window.hostLog.refused.push(params.name);
       throw new Error("MCP Resource not found");
