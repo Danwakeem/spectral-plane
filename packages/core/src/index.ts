@@ -117,6 +117,7 @@ export {
   publishArtifact,
   previewArtifact,
   previewState,
+  previewWriteState,
   putBackArtifact,
   readArtifact,
   readProfile,

@@ -36,7 +36,7 @@ import type { Env } from "./env";
 import { addImage } from "./images";
 import { registerWait } from "./wait";
 import { whoamiAnswer } from "./profile";
-import { MODEL_ONLY, PAGE_PREVIEW_URI, previewPage, previewPageState, showPage } from "./preview";
+import { MODEL_ONLY, PAGE_PREVIEW_URI, previewPage, previewPageState, previewPageWrite, showPage } from "./preview";
 import { STATE_ASK_LIMIT, STATE_ASK_WINDOW_MS, stateAskCounter } from "../app/src/lib/state-limit";
 import { srcdocStateUrl, STATE_SHIM } from "./state-shim";
 import {
@@ -58,7 +58,7 @@ import { lookStylesLiteral } from "./look-css";
 // the core does all validation, so both adapters answer bad input the same way.
 // A field is a string unless its description comes with another type.
 const advertised = (
-  fields: Record<string, string | { type?: "integer" | "array" | "boolean"; items?: object; description: string }>,
+  fields: Record<string, string | { type?: "integer" | "array" | "boolean" | "object"; items?: object; properties?: object; description: string }>,
   required: string[] = Object.keys(fields),
   /** Keys that are not named still reach the capability, which then answers them in its own words. */
   loose = false,
@@ -594,19 +594,36 @@ function registerPagePreview(mcp: McpServer, request: Request, env: Env): void {
   mcp.registerTool(
     "preview_page",
     {
-      description: "For the interface of show_page only: the page's current html and its policy, or, with stateOnly, its saved data.",
+      description:
+        "For the interface of show_page only: the page's current html and its policy, or, with stateOnly, its saved data. " +
+        "With write, the interface may save one change to this page's own saved data, for a person who can edit the page.",
       inputSchema: advertised(
         {
           artifactId: "The id show_page returned",
           stateOnly: { type: "boolean", description: "Optional: true answers the page's saved data alone, without the html" },
+          write: {
+            type: "object",
+            properties: { key: { type: "string" }, baseSeq: { type: "integer" }, valueJson: { type: "string" } },
+            description: "Optional: one change to the page's saved data, as set_state takes it, with the value written out as JSON text",
+          },
         },
         ["artifactId"],
       ),
       _meta: { ui: { visibility: ["app"] } },
     },
     async (input) => {
-      // The data alone (T-0279). Anything but left out or false goes to the capability that checks it.
-      const { stateOnly } = input as { stateOnly?: unknown };
+      // A change to the data (T-0280), or the data alone (T-0279). Neither answer ever holds the html. Anything but left out (or, for
+      // stateOnly, false) goes to the capability that checks it.
+      const { stateOnly, write } = input as { stateOnly?: unknown; write?: unknown };
+      if (write !== undefined) {
+        const done = await previewPageWrite(input, request, env);
+        if (!done.ok) return toolResult(done);
+        return {
+          content: [{ type: "text" as const, text: "Saved, for the interface." }],
+          structuredContent: done.value as unknown as Record<string, unknown>,
+          isError: false,
+        };
+      }
       if (stateOnly !== undefined && stateOnly !== false) {
         const data = await previewPageState(input, request, env);
         if (!data.ok) return toolResult(data);
