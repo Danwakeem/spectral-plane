@@ -48,6 +48,12 @@ window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, app
       window.hostLog.listFailed = (window.hostLog.listFailed || 0) + 1;
       throw new Error("Request timed out");
     }
+    // T-0280: from when a test says so, a write is forwarded and then the host fails: the server wrote, the interface gets an error.
+    if (params.arguments?.write && window.loseWrites) {
+      await window.mcp("tools/call", params);
+      window.hostLog.lost = (window.hostLog.lost || 0) + 1;
+      throw new Error("Request timed out");
+    }
     // T-0279: a test holds the answer to an ask for a page's data until it releases it.
     if (params.arguments?.stateOnly && window.holdState) {
       await window.holdState;

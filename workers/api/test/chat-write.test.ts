@@ -52,7 +52,7 @@ describe("preview_page with write (T-0280)", () => {
     expect((await tool("set_state", { artifactId: id, key: "by-tool", baseSeq: 0, value: 1 }, owner.key)).isError).toBe(false);
     expect((await rows(id)).map((r) => r.by)).toEqual([`user:${owner.accountId}`, `user:${owner.accountId}`]);
     const read = await tool("read_state", { artifactId: id }, owner.key);
-    expect(read.structuredContent.slots[0]).toMatchObject({ key: "tick", value: { done: true }, seq: 1 });
+    expect(read.structuredContent.slots.find((s: { key: string }) => s.key === "tick")).toMatchObject({ value: { done: true }, seq: 1 });
     expect((await write(id, change("tick", null, 1), owner.key)).structuredContent).toEqual({ key: "tick", seq: 3 });
     expect((await tool("read_state", { artifactId: id }, owner.key)).structuredContent.slots.map((s: { key: string }) => s.key)).toEqual(["by-tool"]);
   });
