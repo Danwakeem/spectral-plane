@@ -501,6 +501,8 @@ function registerComments(mcp: McpServer, request: Request, env: Env): void {
     "list_comments",
     {
       _meta: BOTH,
+      // It only reads, and says so for the same trial as read_page (T-0282).
+      annotations: { readOnlyHint: true },
       description: LIST_COMMENTS_DESCRIPTION,
       inputSchema: advertised(
         {

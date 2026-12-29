@@ -343,14 +343,17 @@ describe("preview_page with stateOnly: the shown page's saved data (T-0279)", ()
 describe("read_page: the chat view's read-only tool (T-0282)", () => {
   const read = (artifactId: unknown, rest: object = {}, key: string | null = KEY) => tool("read_page", { artifactId, ...rest }, key);
 
-  it("is listed as read-only, for the interface only, with a title; no other tool has annotations", async () => {
+  it("is listed as read-only, for the interface only, with a title; only it and list_comments have annotations", async () => {
     const { result } = await rpc("tools/list", {});
     const listed = result.tools.find((t: any) => t.name === "read_page");
     expect(listed.annotations).toEqual({ readOnlyHint: true });
     expect(listed._meta).toEqual({ ui: { visibility: ["app"] } });
     expect(listed.title).toBe("Read the shown page");
     expect(Object.keys(listed.inputSchema.properties)).toEqual(["artifactId", "stateOnly"]);
-    expect(result.tools.filter((t: any) => t.annotations !== undefined).map((t: any) => t.name)).toEqual(["read_page"]);
+    expect(result.tools.filter((t: any) => t.annotations !== undefined).map((t: any) => [t.name, t.annotations]).sort()).toEqual([
+      ["list_comments", { readOnlyHint: true }],
+      ["read_page", { readOnlyHint: true }],
+    ]);
   });
 
   it("answers exactly as preview_page reads: the page, and with stateOnly its saved data", async () => {
