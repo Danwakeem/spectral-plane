@@ -914,13 +914,6 @@ jq -j .html "$tmp/body" | cmp -s - "$tmp/want-mcp" || die "chat preview: route: 
 jq -j .policy "$tmp/body" | cmp -s - "$tmp/want-policy" || die "chat preview: route: the policy differs"
 check "chat preview: route: never carries people, so a key's holder is never given a picture (T-0102)" 'has("people") | not'
 echo "smoke: ok: chat preview: html and policy are the same over HTTP and MCP"
-# The chat view's write (T-0280): one slot on the page this run published, which the take-down below hides with its data.
-request "chat preview: write" yes /mcp "${mcp[@]}" --data "$(mcp_call preview_page "{\"artifactId\":\"$mcp_id\",\"write\":{\"key\":\"smoke\",\"baseSeq\":0,\"valueJson\":\"1\"}}")"
-want "chat preview: write" 200
-check "chat preview: write: one change, answered with its key and seq and no html" "$mcp_result | . == {key: \"smoke\", seq: 1}" "$tmp/mcp"
-request "chat preview: write: read_state" yes /mcp "${mcp[@]}" --data "$(mcp_call read_state "{\"artifactId\":\"$mcp_id\"}")"
-want "chat preview: write: read_state" 200
-check "chat preview: write: read_state: the change is there" "$mcp_result | [.slots[] | [.key, .value]] == [[\"smoke\", 1]]" "$tmp/mcp"
 request "chat preview: a page that never was" yes "/v1/artifacts/0194f1a2-0000-7000-8000-000000000000/preview"
 want "chat preview: a page that never was" 404
 check "chat preview: a page that never was: no such artifact" ". == $chat_gone"
@@ -944,6 +937,13 @@ request "chat preview: size: route" yes "/v1/artifacts/$big_id/preview"
 want "chat preview: size: route" 200
 jq -j .html "$tmp/body" | cmp -s - "$tmp/big-html" || die "chat preview: size: route: html differs from the published bytes"
 echo "smoke: ok: chat preview: size: 1 MiB over HTTP in $elapsed s (not judged)"
+# The chat view's write (T-0280): one slot on this step's own page, which no later step reads and the take-down below hides with its data.
+request "chat preview: write" yes /mcp "${mcp[@]}" --data "$(mcp_call preview_page "{\"artifactId\":\"$big_id\",\"write\":{\"key\":\"smoke\",\"baseSeq\":0,\"valueJson\":\"1\"}}")"
+want "chat preview: write" 200
+check "chat preview: write: one change, answered with its key and seq and no html" "$mcp_result | . == {key: \"smoke\", seq: 1}" "$tmp/mcp"
+request "chat preview: write: read_state" yes /mcp "${mcp[@]}" --data "$(mcp_call read_state "{\"artifactId\":\"$big_id\"}")"
+want "chat preview: write: read_state" 200
+check "chat preview: write: read_state: the change is there" "$mcp_result | [.slots[] | [.key, .value]] == [[\"smoke\", 1]]" "$tmp/mcp"
 # Not left published.
 request "chat preview: size: take-down" yes "/v1/artifacts/$big_id/take-down" "${json[@]}" -X POST --data '{}'
 want "chat preview: size: take-down" 201
