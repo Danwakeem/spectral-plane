@@ -70,7 +70,7 @@ describe("the tools and the interface (criterion 1)", () => {
     expect(content.uri).toBe(URI);
     expect(content.mimeType).toBe("text/html;profile=mcp-app");
     // No connectDomains, frameDomains, domain or permissions: the interface has no network, no frames and no fixed origin.
-    expect(content._meta).toEqual({ ui: { csp: { resourceDomains: ["https://speck.page"], baseUriDomains: ["https://speck.page"] }, prefersBorder: true } });
+    expect(content._meta).toEqual({ ui: { csp: { resourceDomains: ["https://speck.page"], baseUriDomains: ["https://speck.page"] }, prefersBorder: true, preferredDisplayMode: "fullscreen" } });
     expect(content.text).toContain('const BASE = "https://speck.page/";');
     expect(content.text).not.toContain("__VIEW_BASE__");
   });

@@ -115,7 +115,7 @@ async function publish(workers, title, html) {
  * shape) and hands it the tool's result. Returns the locators of what is on screen, what the host saw, and every request
  * the browser made.
  */
-async function draw(mode, workers, artifactId, { blockViewer = false, blockBase = false } = {}) {
+async function draw(mode, workers, artifactId, { blockViewer = false, blockBase = false, host = {}, viewport } = {}) {
   const { tools } = await mcp(workers, "tools/list", {});
   const appTools = tools.filter((t) => (t._meta?.ui?.visibility ?? ["model", "app"]).includes("app")).map((t) => t.name);
   const toolResult = await mcp(workers, "tools/call", { name: "show_page", arguments: { artifactId } });
@@ -125,7 +125,7 @@ async function draw(mode, workers, artifactId, { blockViewer = false, blockBase 
   // `blockBase` (T-0142) is a chat app that allows the viewer's origin for pictures but refuses the frame's <base>: the case of the Claude app.
   const csp = blockViewer ? {} : blockBase ? { resourceDomains: contents[0]._meta.ui.csp.resourceDomains } : contents[0]._meta.ui.csp;
 
-  const page = await browser.newPage();
+  const page = await browser.newPage(viewport ? { viewport } : {});
   if (blockViewer) await page.route(`${viewOrigin}/**`, (route) => route.abort());
   // Every request the browser made, and how it ended. One that a policy stopped (Playwright says "csp") never left the browser;
   // one that the browser itself dropped after sending it (an image that is no image, "ORB") did. `sent` is what left. Anything
@@ -145,6 +145,7 @@ async function draw(mode, workers, artifactId, { blockViewer = false, blockBase 
     csp,
     toolResult,
     appTools,
+    ...host,
   });
   const view = mode === "direct" ? page.frameLocator("#proxy") : page.frameLocator("#proxy").frameLocator("#view");
   return {
@@ -242,6 +243,7 @@ for (const mode of ["proxy", "direct"]) {
       expect(await shown.pageFrame.locator("#head").textContent()).toBe("A plain page");
       await shown.view.locator("#version").filter({ hasText: "version 1" }).waitFor();
       expect(await shown.view.locator("#title").textContent()).toBe("plain page");
+      expect(await shown.view.locator("#expand").isHidden()).toBe(true);
       // The look came from the viewer through <base>: its font is the page's, not the browser's default.
       const font = await shown.pageFrame.locator("#head").evaluate((el) => getComputedStyle(el).fontFamily);
       expect(font).not.toMatch(/^(Times|serif)/i);
@@ -559,5 +561,63 @@ describe("the interface itself", () => {
     const { contents } = await mcp(on, "resources/read", { uri: URI });
     expect(contents[0]._meta.ui.csp).toEqual({ resourceDomains: [viewOrigin], baseUriDomains: [viewOrigin] });
     expect(contents[0].text).not.toMatch(/setTimeout|setInterval/);
+  });
+});
+
+// T-0275: the view leaves the conversation where the chat app offers it: Claude's side panel, or full screen on a phone.
+describe("where the chat app offers fullscreen", () => {
+  const INSETS = { top: 47, right: 0, bottom: 83, left: 0 };
+  const boxes = (shown) =>
+    shown.view.locator("body").evaluate(() => {
+      const box = (id) => document.getElementById(id).getBoundingClientRect();
+      return { body: document.body.getBoundingClientRect().height, bar: box("bar"), frame: box("frame"), comments: box("comment-bar") };
+    });
+  const hostContext = (shown, change) => shown.page.evaluate((c) => window.bridge.sendHostContextChange(c), change);
+
+  it("offers Expand, which asks for it once; in fullscreen the frame fills the container less the insets and the bars", async () => {
+    const { artifactId } = await publish(on, "to expand", `<!doctype html>${META}${LOOK}<h1 id="head">Big</h1>`);
+    const shown = await draw("proxy", on, artifactId, { host: { availableDisplayModes: ["inline", "fullscreen"], grantsDisplayMode: true, windowHeight: 700 }, viewport: { width: 390, height: 844 } });
+    await shown.pageFrame.locator("#head").waitFor();
+    await shown.view.locator("#comment:not([disabled])").waitFor();
+    expect(await shown.page.evaluate(() => window.bridge.getAppCapabilities())).toEqual({ availableDisplayModes: ["inline", "fullscreen"] });
+    expect((await boxes(shown)).frame.height).toBe(640);
+    await shown.view.locator("#expand").click();
+    await shown.view.locator("#expand").waitFor({ state: "hidden" });
+    expect((await shown.log()).other).toEqual([["ui/request-display-mode", { mode: "fullscreen" }]]);
+
+    await hostContext(shown, { displayMode: "fullscreen", containerDimensions: { width: 390, height: 700 }, safeAreaInsets: INSETS });
+    await shown.view.locator('html[data-display-mode="fullscreen"][style*="--inset-bottom: 83px"]').waitFor();
+    const full = await boxes(shown);
+    expect(full.body).toBe(700);
+    // 8px of our own padding outside each inset: the title bar starts under the top one, the comment bar ends above the bottom one.
+    expect(full.bar.top).toBe(INSETS.top + 8);
+    expect(full.comments.bottom).toBe(700 - INSETS.bottom - 8);
+    // The frame has the rest: all but the two bars and the gaps between them.
+    const rest = 700 - INSETS.top - INSETS.bottom - 16 - full.bar.height - full.comments.height;
+    expect(full.frame.height).toBeLessThanOrEqual(rest);
+    expect(full.frame.height).toBeGreaterThan(rest - 24);
+    expect(await shown.view.locator("#expand").isHidden()).toBe(true);
+
+    // A change that says only that it is inline again: the frame is 640px, and Expand is back.
+    await hostContext(shown, { displayMode: "inline" });
+    await shown.view.locator("#expand").waitFor();
+    expect((await boxes(shown)).frame.height).toBe(640);
+    await shown.page.close();
+  });
+
+  it("stays as it was, and says nothing, when the chat app answers inline", async () => {
+    const { artifactId } = await publish(on, "refused", `<!doctype html>${META}<h1 id="head">Small</h1>`);
+    const shown = await draw("proxy", on, artifactId, { host: { availableDisplayModes: ["inline", "fullscreen"] } });
+    await shown.view.locator("#comment:not([disabled])").waitFor();
+    await shown.view.locator("#expand").click();
+    // Reload goes to the host and back after the request was answered.
+    await shown.view.locator("#reload").click();
+    await shown.view.locator("#reload:not([disabled])").waitFor();
+    expect((await shown.log()).other).toEqual([["ui/request-display-mode", { mode: "fullscreen" }]]);
+    expect(await shown.view.locator("#expand").isVisible()).toBe(true);
+    expect((await boxes(shown)).frame.height).toBe(640);
+    expect(await shown.view.locator("#status").textContent()).toBe("");
+    expect(await shown.view.locator("#comment-status").textContent()).toBe("");
+    await shown.page.close();
   });
 });

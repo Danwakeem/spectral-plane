@@ -10,7 +10,7 @@ window.hostLog = { toolCalls: [], refused: [], messages: [], other: [], sizes: 0
 // mode "proxy": a web host as the spec describes it (Claude's shape): a sandbox proxy on another origin, and the
 //   interface inside it. mode "direct": OpenCode desktop's shape: the interface in a srcdoc frame with
 //   sandbox="allow-scripts allow-forms" (an opaque origin) and the host's policy as a <meta> put before it.
-window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, appTools, hostRefuses, hostLoses, listFailsAfterLoss, theme, containerDimensions, echo, windowHeight }) => {
+window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, appTools, hostRefuses, hostLoses, listFailsAfterLoss, theme, containerDimensions, echo, windowHeight, availableDisplayModes, grantsDisplayMode }) => {
   const proxy = document.createElement("iframe");
   proxy.id = "proxy";
   proxy.style.cssText = `width:100%;height:${windowHeight || 760}px`;
@@ -21,7 +21,10 @@ window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, app
     { name: "t-0092-test-host", version: "0.0.0" },
     { serverTools: {}, message: { text: {} }, openLinks: {}, sandbox: { csp } },
     // T-0097: a chat app says its theme in the host context; with none given the interface follows the system's.
-    theme || containerDimensions ? { hostContext: { ...(theme ? { theme } : {}), ...(containerDimensions ? { containerDimensions } : {}) } } : undefined,
+    // T-0275: a chat app that can move the view out of the conversation says which modes it offers, and that it is inline now.
+    theme || containerDimensions || availableDisplayModes
+      ? { hostContext: { ...(theme ? { theme } : {}), ...(containerDimensions ? { containerDimensions } : {}), ...(availableDisplayModes ? { availableDisplayModes, displayMode: "inline" } : {}) } }
+      : undefined,
   );
   bridge.oncalltool = async (params) => {
     // A host that lists a tool as app-only but refuses the interface's call anyway (ChatGPT, T-0116): an error answer, not a tool result.
@@ -54,7 +57,7 @@ window.startHost = async ({ mode, sandboxUrl, policy, html, csp, toolResult, app
   // Anything else an interface may ask of a host is recorded: a hostile page must cause none of it.
   bridge.onopenlink = async (params) => { window.hostLog.other.push(["ui/open-link", params]); return {}; };
   bridge.onupdatemodelcontext = async (params) => { window.hostLog.other.push(["ui/update-model-context", params]); return {}; };
-  bridge.onrequestdisplaymode = async (params) => { window.hostLog.other.push(["ui/request-display-mode", params]); return { mode: "inline" }; };
+  bridge.onrequestdisplaymode = async (params) => { window.hostLog.other.push(["ui/request-display-mode", params]); return { mode: grantsDisplayMode ? params.mode : "inline" }; };
   bridge.onreadresource = async (params) => { window.hostLog.other.push(["resources/read", params]); throw new Error("not offered"); };
   bridge.onsizechange = (params) => {
     window.hostLog.sizes += 1;
