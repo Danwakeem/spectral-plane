@@ -570,13 +570,13 @@ describe("where the chat app offers fullscreen", () => {
   const boxes = (shown) =>
     shown.view.locator("body").evaluate(() => {
       const box = (id) => document.getElementById(id).getBoundingClientRect();
-      return { body: document.body.getBoundingClientRect().height, bar: box("bar"), frame: box("frame"), comments: box("comment-bar") };
+      return { body: document.body.getBoundingClientRect().height, bar: box("bar"), frame: box("frame"), title: box("title") };
     });
   const hostContext = (shown, change) => shown.page.evaluate((c) => window.bridge.sendHostContextChange(c), change);
 
-  it("offers Expand, which asks for it once; in fullscreen the frame fills the container less the insets and the bars", async () => {
+  it("offers Expand, which asks for it once; in fullscreen one bar, and the frame fills the rest of the container less the insets", async () => {
     const { artifactId } = await publish(on, "to expand", `<!doctype html>${META}${LOOK}<h1 id="head">Big</h1>`);
-    // A thread: it is listed under the comment bar, and in fullscreen it must take nothing from the frame.
+    // A thread: inline it is listed under the comment bar, and in fullscreen nothing is under the page.
     expect((await api(on, `/v1/artifacts/${artifactId}/comments`, { text: "A note", version: 1 })).status).toBe(201);
     const shown = await draw("proxy", on, artifactId, { host: { availableDisplayModes: ["inline", "fullscreen"], grantsDisplayMode: true, windowHeight: 700 }, viewport: { width: 390, height: 844 } });
     await shown.pageFrame.locator("#head").waitFor();
@@ -591,20 +591,152 @@ describe("where the chat app offers fullscreen", () => {
     await shown.view.locator('html[data-display-mode="fullscreen"][style*="--inset-bottom: 83px"]').waitFor();
     const full = await boxes(shown);
     expect(full.body).toBe(700);
-    // 8px of our own padding outside each inset: the title bar starts under the top one, the comment bar ends above the bottom one.
-    expect(full.bar.top).toBe(INSETS.top + 8);
-    expect(full.comments.bottom).toBe(700 - INSETS.bottom - 8);
-    // The frame has the rest: all but the two bars and the gaps between them.
-    const rest = 700 - INSETS.top - INSETS.bottom - 16 - full.bar.height - full.comments.height;
-    expect(full.frame.height).toBeLessThanOrEqual(rest);
-    expect(full.frame.height).toBeGreaterThan(rest - 24);
+    // The bar starts under the top inset; the frame starts where the bar ends and ends at the bottom inset.
+    expect(full.bar.top).toBe(INSETS.top);
+    expect(full.frame.top).toBe(full.bar.bottom);
+    expect(full.frame.bottom).toBe(700 - INSETS.bottom);
     expect(await shown.view.locator("#expand").isHidden()).toBe(true);
+    for (const gone of ["#comment-bar", ".thread", "#show-resolved", "#reload"]) expect(await shown.view.locator(gone).isHidden(), gone).toBe(true);
+
+    // A change that says nothing of the mode (the theme, the panel's size) leaves it full screen.
+    await hostContext(shown, { theme: "dark" });
+    await hostContext(shown, { containerDimensions: { width: 390, height: 650 } });
+    await shown.view.locator('html[data-display-mode="fullscreen"][data-theme="dark"][style*="--container-height: 650px"]').waitFor();
+    expect((await boxes(shown)).frame.bottom).toBe(650 - INSETS.bottom);
 
     // A change that says only that it is inline again: the frame is 640px, and Expand is back.
     await hostContext(shown, { displayMode: "inline" });
     await shown.view.locator("#expand").waitFor();
     expect((await boxes(shown)).frame.height).toBe(640);
     await shown.page.close();
+  });
+
+  // T-0276: everything a person does with comments inline, done in full screen on a phone.
+  it("has the comments as bubbles and in one sheet, and the menu; back inline it is as before", async () => {
+    const title = "A title long enough that it cannot possibly fit on one line of a phone beside the tags";
+    const { artifactId } = await publish(on, title, `<!doctype html>${META}${LOOK}<h1 id="head">Plan</h1><p id="costs">Costs are high.</p><p id="risks">The risks.</p>`);
+    const shown = await draw("proxy", on, artifactId, { host: { availableDisplayModes: ["inline", "fullscreen"], windowHeight: 844 }, viewport: { width: 390, height: 844 } });
+    const { view, pageFrame, page } = shown;
+    // The view's window is the whole container, as on a phone (the test host's is otherwise smaller, with a margin and a border).
+    await page.evaluate(() => { document.body.style.margin = "0"; document.getElementById("proxy").style.border = "0"; });
+    await page.frameLocator("#proxy").locator("#view").evaluate((el) => { el.style.height = "844px"; });
+    await view.locator("#comment:not([disabled])").waitFor();
+    for (const selector of ["#costs", "#risks"]) {
+      const anchor = await view.locator("body").evaluate((_b, s) => globalThis.describe(stored.doc.querySelector(s), { fx: 0.5, fy: 0.5 }).anchor, selector);
+      await mcp(on, "tools/call", { name: "add_comment", arguments: { artifactId, text: `about ${selector}`, version: 1, anchor } });
+    }
+    await view.locator("#reload").click();
+    await view.locator(".thread").nth(1).waitFor();
+    const stored = async () => (await (await api(on, `/v1/artifacts/${artifactId}/comments?include=all`, undefined, "GET")).json()).threads;
+    const calls = async (name) => (await shown.log()).toolCalls.filter((n) => n === name).length;
+    const bubble = (n) => pageFrame.locator(`[data-n="${n}"]`);
+    const sheet = view.locator("#comments");
+
+    await hostContext(shown, { displayMode: "fullscreen", containerDimensions: { width: 390, height: 844 }, safeAreaInsets: INSETS });
+    // Bubbles are on without being asked for; the bar is one row, the title cut; nothing is under the page.
+    await bubble(2).waitFor();
+    const full = await boxes(shown);
+    expect(full.bar.height).toBeLessThan(56);
+    expect(full.title.height).toBeLessThan(30);
+    expect(full.frame.top).toBe(full.bar.bottom);
+    expect(full.frame.bottom).toBe(844 - INSETS.bottom);
+    expect(await view.locator("#tag-count").textContent()).toBe("Comments (2)");
+    expect(await sheet.isHidden()).toBe(true);
+
+    // A bubble opens its thread, alone; a reply is sent with the same call as inline.
+    await bubble(1).click();
+    await view.locator('html[data-sheet="thread"] .thread[data-thread="1"]').waitFor();
+    expect(await view.locator(".thread:visible").count()).toBe(1);
+    expect((await boxes(shown)).frame.height).toBe(full.frame.height);
+    await view.locator('.thread.current button:text-is("Reply")').click();
+    await view.locator(".thread.current .reply textarea").fill("Agreed");
+    await view.locator('.thread.current button:text-is("Send reply")').click();
+    await view.locator("#comment-status").filter({ hasText: "Reply saved." }).waitFor();
+    expect((await stored())[0].comments.map((c) => c.body)).toEqual(["about #costs", "Agreed"]);
+    await view.locator('.thread.current button:text-is("Ask the agent")').click();
+    await view.locator("#comment-status").filter({ hasText: "Asked the agent to act on comment #1." }).waitFor();
+    expect((await shown.log()).messages.map((m) => m.content[0].text.slice(0, 45))).toEqual(["I am asking you to act on comment #1 (threadI"]);
+    // Resolved, it stays in the sheet with its notice and Reopen, though resolved ones are not shown.
+    await view.locator('.thread.current button:text-is("Resolve")').click();
+    await view.locator('.thread.current button:text-is("Reopen")').waitFor();
+    await view.locator("#comment-status").filter({ hasText: "Resolved." }).waitFor();
+    await view.locator('.thread.current button:text-is("Reopen")').click();
+    await view.locator('.thread.current button:text-is("Resolve")').waitFor();
+    // Closed by its button, by Escape, and by a press on the page.
+    await view.locator("#sheet-close").click();
+    await sheet.waitFor({ state: "hidden" });
+    await bubble(2).click();
+    await view.locator('.thread[data-thread="2"].current').waitFor();
+    await page.keyboard.press("Escape");
+    await sheet.waitFor({ state: "hidden" });
+    await bubble(2).click();
+    await sheet.waitFor();
+    await pageFrame.locator("#head").click();
+    await sheet.waitFor({ state: "hidden" });
+
+    // The tag lists the threads by name.
+    await view.locator("#comments-tag").click();
+    await view.locator('[data-row="2"]').click();
+    await view.locator('.thread[data-thread="2"].current').waitFor();
+    await view.locator("#sheet-close").click();
+
+    // The menu: its four items; Escape; bubbles off and on; resolved ones; Reload.
+    await view.locator("#more").click();
+    expect(await view.locator("#menu button").allTextContents()).toEqual(["Reload", "Add a comment", "Hide bubbles", "Show resolved"]);
+    await page.keyboard.press("Escape");
+    await view.locator("#menu").waitFor({ state: "hidden" });
+    expect(await view.locator("#more").evaluate((el) => el === document.activeElement)).toBe(true);
+    await view.locator("#more").click();
+    await view.locator("#menu-bubbles").click();
+    await bubble(1).waitFor({ state: "detached" });
+    await view.locator("#more").click();
+    await view.locator("#menu-bubbles").filter({ hasText: "Show bubbles" }).click();
+    await bubble(1).waitFor();
+    await view.locator("#more").click();
+    await view.locator("#menu-resolved").click();
+    await view.locator("#more").click();
+    expect(await view.locator("#menu-resolved").getAttribute("aria-checked")).toBe("true");
+    const before = await calls("preview_page");
+    await view.locator("#menu-reload").click();
+    await bubble(1).waitFor();
+    await view.locator("#comment:not([disabled])").waitFor({ state: "attached" });
+    expect(await calls("preview_page")).toBe(before + 1);
+
+    // Add a comment: the strip to pick with, then the form in the sheet, Save in view above the bottom inset.
+    await view.locator("#more").click();
+    await view.locator("#menu-add").click();
+    await view.locator('html[data-sheet="pick"] #hint').waitFor();
+    await pageFrame.locator("#head").click();
+    await view.locator('html[data-sheet="compose"] #note').fill("Make this bigger");
+    const save = await view.locator("#save").evaluate((el) => ({ bottom: el.getBoundingClientRect().bottom, seen: el.contains(document.elementFromPoint(el.getBoundingClientRect().x + 5, el.getBoundingClientRect().y + 5)) }));
+    expect(save.bottom).toBeLessThanOrEqual(844 - INSETS.bottom);
+    expect(save.seen).toBe(true);
+    await view.locator("#save").click();
+    await view.locator("#comment-status").filter({ hasText: "Saved as comment #3." }).waitFor();
+    await view.locator('html[data-sheet="thread"] .thread[data-thread="3"].current').waitFor();
+    expect((await stored())[2].comments[0].body).toBe("Make this bigger");
+    expect((await shown.log()).messages).toHaveLength(2);
+
+    // At 320px the bar is still one row.
+    await page.setViewportSize({ width: 320, height: 844 });
+    await view.locator("#sheet-close").click();
+    const narrow = await boxes(shown);
+    expect(narrow.bar.height).toBe(full.bar.height);
+    expect(await view.locator("#more").evaluate((el) => el.getBoundingClientRect().right <= document.documentElement.clientWidth)).toBe(true);
+
+    // Inline again, with a thread open: nothing stays open, and the layout is the inline one.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await view.locator("#comments-tag").click();
+    await view.locator('[data-row="1"]').click();
+    await hostContext(shown, { displayMode: "inline" });
+    await view.locator("#comment-bar").waitFor();
+    expect((await boxes(shown)).frame.height).toBe(640);
+    expect(await view.locator("html").getAttribute("data-sheet")).toBeNull();
+    expect(await view.locator(".thread:visible").count()).toBe(3);
+    expect(await view.locator(".thread.current").count()).toBe(0);
+    expect(await view.locator("#show-bubbles").isChecked()).toBe(false);
+    await bubble(1).waitFor({ state: "detached" });
+    await page.close();
   });
 
   it("stays as it was, and says nothing, when the chat app answers inline", async () => {
