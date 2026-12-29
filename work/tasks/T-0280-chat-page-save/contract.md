@@ -1,7 +1,7 @@
 ---
 id: T-0280
 title: "A page shown in a chat can save changes to its data"
-status: in-review
+status: in-progress
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
@@ -41,4 +41,4 @@ Out of scope: guests; live push; the viewer; the app.
 
 Stop and report, without building, if the write cannot be done without a new tool, a change to the view's policy, sandbox or `_meta`, or without letting the view name a page other than the one it shows.
 
-Review rounds: 0
+Review rounds: 1
