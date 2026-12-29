@@ -576,9 +576,11 @@ describe("where the chat app offers fullscreen", () => {
 
   it("offers Expand, which asks for it once; in fullscreen the frame fills the container less the insets and the bars", async () => {
     const { artifactId } = await publish(on, "to expand", `<!doctype html>${META}${LOOK}<h1 id="head">Big</h1>`);
+    // A thread: it is listed under the comment bar, and in fullscreen it must take nothing from the frame.
+    expect((await api(on, `/v1/artifacts/${artifactId}/comments`, { text: "A note", version: 1 })).status).toBe(201);
     const shown = await draw("proxy", on, artifactId, { host: { availableDisplayModes: ["inline", "fullscreen"], grantsDisplayMode: true, windowHeight: 700 }, viewport: { width: 390, height: 844 } });
     await shown.pageFrame.locator("#head").waitFor();
-    await shown.view.locator("#comment:not([disabled])").waitFor();
+    await shown.view.locator(".thread").waitFor();
     expect(await shown.page.evaluate(() => window.bridge.getAppCapabilities())).toEqual({ availableDisplayModes: ["inline", "fullscreen"] });
     expect((await boxes(shown)).frame.height).toBe(640);
     await shown.view.locator("#expand").click();

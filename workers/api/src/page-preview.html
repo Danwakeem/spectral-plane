@@ -108,15 +108,17 @@
   #frame[hidden] { display: none; }
   #bar-actions { display: flex; gap: 0.5rem; }
 
-  /* Fullscreen (T-0275): the chat app's side panel, or the whole screen; it says "fullscreen" for both. The body is as tall as the
-     container the chat app states (else our window) and keeps inside its safe-area insets. The frame takes what the bar and the comment
-     bar leave, so both stay in reach; what is under the comment bar (picking, writing, the threads) scrolls in a box of its own.
-     Inline, none of this applies. */
+  /* Fullscreen (T-0275): the chat app's side panel, or the whole screen; it says "fullscreen" for both. The body is one screen: as tall
+     as the container the chat app states (else our window), inside its safe-area insets. The frame takes what the bar and the comment
+     bar (with the form, while a comment is written) leave. The threads have no height of their own, so they take nothing from the frame:
+     they run on below the screen and are scrolled to, with room after them for the bottom inset. Inline, none of this applies. */
   :root[data-display-mode="fullscreen"] body { display: flex; flex-direction: column; height: var(--container-height, 100vh); padding: calc(0.5rem + var(--inset-top, 0px)) calc(0.5rem + var(--inset-right, 0px)) calc(0.5rem + var(--inset-bottom, 0px)) calc(0.5rem + var(--inset-left, 0px)); }
-  :root[data-display-mode="fullscreen"] body > * { flex: none; }
+  :root[data-display-mode="fullscreen"] body > *, :root[data-display-mode="fullscreen"] #comments > * { flex: none; }
   :root[data-display-mode="fullscreen"] #frame { flex: 1 1 0; height: auto; min-height: 12rem; }
-  :root[data-display-mode="fullscreen"] #comment-body { max-height: calc(var(--container-height, 100vh) * 0.35); overflow-y: auto; margin: 0 -2px; padding: 0 2px; }
-  :root[data-display-mode="fullscreen"] #comment-body:has(#compose:not([hidden])) { max-height: calc(var(--container-height, 100vh) * 0.55); }
+  :root[data-display-mode="fullscreen"] #comments { display: contents; }
+  :root[data-display-mode="fullscreen"] #comment-bar { margin-top: 0.75rem; }
+  :root[data-display-mode="fullscreen"] #threads { height: 0; }
+  :root[data-display-mode="fullscreen"] #threads::after { content: ""; display: block; height: calc(0.5rem + var(--inset-bottom, 0px)); }
 
   /* Messages: an alert, with its icon, for what the interface says about what just happened. */
   .alert { position: relative; margin: 0.5rem 0; padding: 0.75rem 1rem; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); color: var(--card-foreground); font-size: 0.875rem; line-height: 1.25rem; }
@@ -176,7 +178,6 @@
     <label class="check"><input id="show-bubbles" type="checkbox"><span>Show bubbles</span></label>
     <label class="check"><input id="show-resolved" type="checkbox"><span>Show resolved</span></label>
   </div>
-  <div id="comment-body">
   <p id="hint" class="note" hidden>Click the part of the page you mean. <a id="whole" href="#">Comment on the whole page</a></p>
   <div id="compose" hidden>
     <div class="as-recorded">Pinned to, <span>as recorded</span> on this version:</div>
@@ -189,7 +190,6 @@
   </div>
   <p id="comment-status" class="alert" role="status"></p>
   <div id="threads"></div>
-  </div>
 </section>
 <script>
 // The page preview of Spectral Plane (R-0015, T-0092): plain script, no framework, no build step, no timer.
