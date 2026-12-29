@@ -291,7 +291,7 @@ window.addEventListener("message", (event) => {
   if (msg.id !== undefined && !msg.method && pending.has(msg.id)) {
     const { resolve, reject } = pending.get(msg.id);
     pending.delete(msg.id);
-    if (msg.error) { const refusal = new Error(msg.error.message); refusal.fromHost = true; reject(refusal); } else resolve(msg.result);
+    if (msg.error) { const refusal = new Error(msg.error.message); refusal.fromHost = true; refusal.code = msg.error.code; reject(refusal); } else resolve(msg.result);
   } else if (msg.method === "ui/notifications/tool-result") {
     const result = msg.params || {};
     const body = result.structuredContent;
@@ -389,6 +389,15 @@ function showError(error) {
   $("menu-reload").disabled = artifactId === null;
 }
 
+// What the chat app answered when it refused or failed the call that loads the page (T-0278): its own words, as text, cut
+// short, so that a person can tell us why a chat app we have not tried shows nothing. It names no page, key or person.
+function hostSaid(error) {
+  if (!error || error.fromHost !== true) return "";
+  const words = typeof error.message === "string" ? error.message.replace(/\s+/g, " ").trim().slice(0, 200) : "";
+  const code = Number.isInteger(error.code) ? " (code " + error.code + ")" : "";
+  return words || code ? " The chat app answered: " + (words || "no message") + code + "." : "";
+}
+
 async function load() {
   const mine = ++loads;
   $("status").textContent = "Loading the page…";
@@ -397,7 +406,7 @@ async function load() {
   try {
     result = await rpc("tools/call", { name: "preview_page", arguments: { artifactId } });
   } catch (error) {
-    if (mine === loads) { showError(null); $("status").textContent = "The page could not be loaded."; }
+    if (mine === loads) { showError(null); $("status").textContent = "The page could not be loaded." + hostSaid(error); }
     return;
   }
   if (mine !== loads) return;
