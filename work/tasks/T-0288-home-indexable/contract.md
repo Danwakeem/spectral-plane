@@ -1,7 +1,7 @@
 ---
 id: T-0288
 title: "The home address and the two icon files of speck.page no longer say 'do not index'"
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
