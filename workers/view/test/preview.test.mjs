@@ -372,8 +372,11 @@ describe("the planet favicon", () => {
     }
     const page = await get(`/a/${newLinkId()}`);
     for (const icon of [svg, ico]) {
-      // The viewer's fixed set, with a cache header that lets a browser keep an icon that never changes and holds nothing of anyone's.
-      expect(icon.headers).toEqual({ ...page.headers, "content-security-policy": plainPolicy(page.headers["content-security-policy"]), "content-type": icon.headers["content-type"], "cache-control": "public, max-age=86400, no-transform" });
+      // The viewer's fixed set, with a cache header that lets a browser keep an icon that never changes and holds nothing of anyone's,
+      // and without x-robots-tag (T-0288).
+      const { "x-robots-tag": robotsTag, ...rest } = page.headers;
+      expect(robotsTag).toBe("noindex, nofollow");
+      expect(icon.headers).toEqual({ ...rest, "content-security-policy": plainPolicy(page.headers["content-security-policy"]), "content-type": icon.headers["content-type"], "cache-control": "public, max-age=86400, no-transform" });
       expect(Object.keys(icon.headers).filter((h) => h.startsWith("access-control-") || h === "set-cookie")).toEqual([]);
     }
     for (const path of ["/favicon.svg", "/favicon.ico"]) {

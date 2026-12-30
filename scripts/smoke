@@ -631,22 +631,39 @@ echo "smoke: ok: default space: setting an unknown space is refused as unknown, 
 favicon() {
   view_request "$1" "$2"
   want "$1" 200
-  view_headers_but_cache "$1"
+  view_headers_indexable "$1" cache-control
   header_is "$1" "content-type: $3"
   header_is "$1" "cache-control: public, max-age=86400, no-transform"
 }
-view_headers_but_cache() {
+# view_headers_indexable LABEL [NAME]: the set without "x-robots-tag", which must not be there at all: the home
+# address and the two icon files are the only answers a search engine may index (T-0288, FDN-128). NAME: a header left to the caller.
+view_headers_indexable() {
   local line
   for line in "${security_headers[@]}"; do
-    [[ $line == cache-control:* ]] && continue
+    [[ $line == x-robots-tag:* || $line == "${2-}":* ]] && continue
     header_is "$1" "$line"
   done
+  ! grep -qiE '^x-robots-tag[[:space:]]*:' "$tmp/headers" || die "$1: header x-robots-tag is sent"
 }
+# The previous viewer sends "x-robots-tag" with the icons, and a deploy takes a moment to reach every request (T-0026),
+# so wait for 3 answers in a row without the previous one's.
+ready=0
+gate_start "favicon: no 3 responses in a row without x-robots-tag"
+while :; do
+  gate_limit
+  view_request "favicon: svg" /favicon.svg "${limit[@]}"
+  gate_left
+  want "favicon: svg" 200
+  if header_matches "x-robots-tag: noindex, nofollow"; then ready=0; else ready=$((ready + 1)); fi
+  [ "$ready" -lt 3 ] || break
+  gate_pause
+done
+gate_done
 favicon "favicon: svg" /favicon.svg "image/svg+xml"
 head -c 5 "$tmp/body" | grep -q '^<svg ' || die "favicon: svg: the body is not an SVG"
 favicon "favicon: ico" /favicon.ico "image/x-icon"
 [ "$(head -c 6 "$tmp/body" | od -An -tx1 | tr -d ' \n')" = 000001000200 ] || die "favicon: ico: the body is not an icon of two images"
-echo "smoke: ok: favicon: /favicon.svg and /favicon.ico: 200, the planet, header set, cacheable"
+echo "smoke: ok: favicon: /favicon.svg and /favicon.ico: 200, the planet, header set without x-robots-tag, cacheable"
 
 # Link-preview bots may fetch artifacts and their preview images, Google's crawlers the home address and the two
 # icon files (FDN-127), and nobody anything else; written out here so that smoke does not trust the Worker's own text (FDN-028).
@@ -686,6 +703,7 @@ echo "smoke: ok: robots.txt: preview bots may fetch /a/ and /i/, Google the home
 
 # The bare root sends a visitor to the app (T-0143). The previous viewer answers it with the plain 404, and a deploy takes a moment
 # to reach every request (T-0026), so wait for 3 redirects in a row; any answer other than the 404 or the exact redirect fails.
+# The redirect is one without "x-robots-tag" (T-0288); the previous viewer's, with the whole set, is waited out too.
 # The target is written out here, not read from the Worker; a query is never carried over.
 gate_start "viewer root: no 3 redirects in a row from the deployed version"
 ready=0
@@ -697,9 +715,14 @@ while :; do
     ready=0
   else
     want "viewer root" 302
-    view_headers "viewer root"
     header_is "viewer root" "location: $app_origin/"
-    ready=$((ready + 1))
+    if header_matches "x-robots-tag: noindex, nofollow"; then
+      view_headers "viewer root"
+      ready=0
+    else
+      view_headers_indexable "viewer root"
+      ready=$((ready + 1))
+    fi
   fi
   [ "$ready" -lt 3 ] || break
   gate_pause
@@ -710,8 +733,9 @@ want "viewer root with a query" 302
 header_is "viewer root with a query" "location: $app_origin/"
 view_request "viewer root HEAD" / --head
 want "viewer root HEAD" 302
+view_headers_indexable "viewer root HEAD"
 header_is "viewer root HEAD" "location: $app_origin/"
-echo "smoke: ok: viewer root: 302 to the app, no query carried, header set"
+echo "smoke: ok: viewer root: 302 to the app, no query carried, header set without x-robots-tag"
 
 # --- the self-hosted UI SDK (R-0003 §4, Task C) ---
 sdk_file=/_sdk/@ui-sdk/web@0.1.0-beta.23/browser/web.js

@@ -126,11 +126,13 @@ describe("criterion 1: every response carries the exact header set", () => {
   });
 
   // T-0143: exactly "/" sends a visitor to the app's configured origin; nothing of the request is in the target.
-  it.each(["GET", "HEAD"])("%s on the bare root: 302 to the app, no query, no cookie, the header set", async (method) => {
+  // T-0288: the home address is the one redirect a search engine may index, so it has the set without x-robots-tag.
+  it.each(["GET", "HEAD"])("%s on the bare root: 302 to the app, no query, no cookie, the header set without x-robots-tag", async (method) => {
     for (const path of ["/", "/?x=1", "/?next=https://evil.example"]) {
       const response = await view(method, path, { "X-Forwarded-Host": "evil.example" });
       expect(response.status, path).toBe(302);
-      exactly(response.headers, undefined, { location: "https://app.speck.page/" });
+      expect(response.headers, path).not.toHaveProperty("x-robots-tag");
+      exactly({ ...response.headers, "x-robots-tag": "noindex, nofollow" }, undefined, { location: "https://app.speck.page/" });
       expect(response.body).toBe("");
     }
   });

@@ -84,8 +84,8 @@ function text(body: string, status: number, headers: Record<string, string> = {}
 // when someone shares a link may fetch artifacts and their preview images, and nothing else (FDN-028;
 // sources and what is unverified in R-0003 §1.4). Google's crawlers may fetch exactly the home address
 // and the two icon files, so that Google's icon service can see the planet (FDN-127): "$" ends a path,
-// so no longer one matches. Every response but the SDK files still says
-// "X-Robots-Tag: noindex, nofollow". "Allow" comes first for parsers that stop at the first rule that matches.
+// so no longer one matches. Every response but the SDK files says "X-Robots-Tag: noindex, nofollow", except the
+// three in INDEXABLE below. "Allow" comes first for parsers that stop at the first rule that matches.
 const PREVIEW_BOTS = [
   "Slackbot-LinkExpanding",
   "Twitterbot",
@@ -119,6 +119,11 @@ Disallow: /
 `;
 
 const FAVICON_PATHS = new Set(["/favicon.svg", "/favicon.ico"]);
+
+// The only answers sent without "X-Robots-Tag" (T-0288, FDN-128): on the viewer's own host, never on a connected domain
+// (FDN-106), the home address's redirect and the two icon files, each by its exact path and only with this status.
+// A not-found, a 405 or an error there keeps the header, as does every other path.
+const INDEXABLE = new Map([["/", 302], ["/favicon.ico", 200], ["/favicon.svg", 200]]);
 
 const notFound = () => text("Not found\n", 404);
 
@@ -341,6 +346,8 @@ export default {
     if (response.status === 200 && FAVICON_PATHS.has(pathname)) {
       for (const [name, value] of FAVICON_HEADERS) secured.headers.set(name, value);
     }
+    // Every answer got the header above; only these lose it.
+    if (!site && INDEXABLE.get(pathname) === response.status) secured.headers.delete("X-Robots-Tag");
     return secured;
   },
 } satisfies ExportedHandler<Env>;
