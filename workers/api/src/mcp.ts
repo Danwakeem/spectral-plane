@@ -285,8 +285,9 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
       description:
         "Take a page down: its link then answers exactly like a link that never existed, for everyone. The page " +
         "can still be read and updated with a key, and put back later at the same link. Returns takedownId, the " +
-        "number of this take-down: keep it, put_back_artifact needs it. If you get no answer, call this again " +
-        "and use the number of the new answer: every call is a new take-down. Use it when a page should not be public.",
+        "number of this take-down: keep it, put_back_artifact needs it. If you get no answer, run get_artifact: when " +
+        "the page is down, its takedown.id is that number. Calling this again on a page that is already down " +
+        "changes nothing and is refused. Use it when a page should not be public.",
       inputSchema: advertised({ artifactId: "The id returned by get_artifact" }),
     },
     async (input) => {
