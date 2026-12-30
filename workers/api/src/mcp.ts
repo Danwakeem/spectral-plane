@@ -51,6 +51,7 @@ import {
   SET_COMMENT_RESOLVED_DESCRIPTION,
 } from "./comments";
 import { screenshotAfterWrite } from "./screenshot";
+import { SERVER_ICON } from "./favicon";
 import PAGE_PREVIEW_HTML from "./page-preview.html";
 import { pageCommentsLib } from "./page-comments-lib.js";
 import { lookStylesLiteral } from "./look-css";
@@ -88,7 +89,14 @@ function toolResult<T extends object>(result: Result<T>) {
 function server(request: Request, env: Env, raw: Request, execution?: ExecutionContext): McpServer {
   // Listed so that a client which offers tasks only to servers that name the extension will offer them here.
   const mcp = new McpServer(
-    { name: "spectral-api", version: "0.1.0" },
+    // What a chat app shows of the server (T-0284). In revision 2026-07-28 the SDK puts all of it in every result's `_meta`.
+    {
+      name: "spectral-api",
+      version: "0.1.0",
+      title: "Spectral Plane",
+      ...(env.APP_ORIGIN ? { websiteUrl: new URL(env.APP_ORIGIN).origin } : {}),
+      icons: [{ src: SERVER_ICON, mimeType: "image/png", sizes: ["128x128"] }],
+    },
     // The instructions reach the agent when it connects, before it writes a page (R-0013 section 3).
     { capabilities: { extensions: { "io.modelcontextprotocol/tasks": {} } }, instructions: LOOK_WORDS + LOOK_WORDS_FETCH + VIEW_URL_WORDS + SPACE_POINTER_WORDS },
   );

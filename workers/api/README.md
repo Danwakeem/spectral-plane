@@ -789,6 +789,12 @@ The same screen, signed in as the owner, lets the person pick a part of their pa
 - **Escape** cancels picking, the compose card and a reply box. Everything from the page or a note is still drawn as text.
 - **Tests:** `test/app-comment-write.test.ts` (workerd: every write rule for both routes, the bound at 20,480 and 20,481, `via: session` and no `typed` whatever the body says, another account's, archived, removed, unknown and suspended, the limits); `workers/view/browser-test/app-comment-write-react.test.mjs` (Chromium against the real Workers: pick, save, "You", whole page, reply, resolve and reopen, refusals in the core's words, the chat view reading the same comment with the person's name and "Signed in", Copy request on the clipboard, forged messages, the focus thief, a 390 px phone); `scripts/smoke` (a write from another site 403 and with no session 401, in fixed JSON). Firefox and Safari are untried.
 
+### What the server says it is (T-0284)
+
+`serverInfo` is `name` "spectral-api", `version`, `title` "Spectral Plane", `websiteUrl` (the origin of `APP_ORIGIN`; left out where that is unset) and one icon: the planet alone, a 128x128 PNG on a transparent background, inline as a `data:` URI (`SERVER_ICON` in `src/favicon.ts`, which says how it was made). A legacy `initialize` answers it once. In revision 2026-07-28 it is in the `_meta` of **every** result (`io.modelcontextprotocol/serverInfo`; the SDK adds it), so the icon adds about 2.2 KB to each of those answers: keep it small. `test/server-info.test.ts` holds it under 12,000 characters as JSON.
+
+Claude documents these rules for the icon it shows on an MCP App's surfaces (side panel, full-screen title bar). It may **not** change the letter on Claude's connector settings tile: users report that the tile comes from a favicon lookup on the domain, not from `serverInfo`.
+
 ### What each MCP tool says it does (T-0283)
 
 Every tool carries MCP `annotations`: a `title` and all four hints, stated outright. Chat apps use them to decide what a tool may do without asking. Each is judged from what the capability does, not from the tool's name, and `test/tool-annotations.test.ts` pins the table. They are hints to a client: the core authorizes every call whatever they say.
