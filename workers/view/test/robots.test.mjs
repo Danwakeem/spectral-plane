@@ -1,6 +1,7 @@
-// robots.txt as served, read with the matching rules of RFC 9309: link-preview
-// bots may fetch artifacts and their preview images and nothing else, everyone else
-// nothing (FDN-028, R-0005 §7.3).
+// robots.txt as served, read with Google's matching rules (RFC 9309 with "*" and "$"):
+// link-preview bots may fetch artifacts and their preview images and nothing else
+// (FDN-028, R-0005 §7.3), Google's crawlers the home address and the two icon files
+// (FDN-127), everyone else nothing.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { startWorkers } from "./workers.mjs";
 
@@ -31,18 +32,28 @@ function groups(text) {
   return all;
 }
 
+/** Whether a rule's path matches: a prefix, where "*" is any run of characters and a final "$" is the end. */
+function matches(rule, path) {
+  const anchored = rule.endsWith("$");
+  const parts = (anchored ? rule.slice(0, -1) : rule).split("*").map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return new RegExp(`^${parts.join(".*")}${anchored ? "$" : ""}`).test(path);
+}
+
 /**
- * §2.2: the groups naming the crawler's product token, else the "*" groups; of
- * the rules matching the path, the longest wins, and allow wins a tie. With no
+ * The most specific group naming the crawler (Googlebot-News takes Googlebot's when none names it), else the "*"
+ * groups; of the rules matching the path (query included), the longest wins, and allow wins a tie. With no
  * matching rule the path is allowed. /robots.txt itself is always allowed.
  */
 function allowed(text, token, path) {
   if (path === "/robots.txt") return true;
   const all = groups(text);
-  let mine = all.filter((g) => g.agents.includes(token.toLowerCase()));
-  if (!mine.length) mine = all.filter((g) => g.agents.includes("*"));
-  // No "*" or "$" patterns are served, so a rule matches by prefix.
-  const matching = mine.flatMap((g) => g.rules).filter((r) => r.path && path.startsWith(r.path));
+  const name = token.toLowerCase();
+  const [best] = all
+    .flatMap((g) => g.agents)
+    .filter((agent) => name === agent || name.startsWith(`${agent}-`))
+    .sort((a, b) => b.length - a.length);
+  const mine = all.filter((g) => g.agents.includes(best ?? "*"));
+  const matching = mine.flatMap((g) => g.rules).filter((r) => r.path && matches(r.path, path));
   matching.sort((a, b) => b.path.length - a.path.length || Number(b.allow) - Number(a.allow));
   return matching[0]?.allow ?? true;
 }
@@ -61,7 +72,45 @@ const ARTIFACT = "/a/0123456789abcdefghjkmnpqrs";
 const IMAGE = "/i/0123456789abcdefghjkmnpqrs";
 const ELSEWHERE = ["/", "/a", "/i", "/ab", "/A/x", "/I/x", "/b/a/x", "/b/i/x", "/_sdk/@ui-sdk/web@0.1.0-beta.23/browser/web.js", "/favicon.ico"];
 
+const GOOGLE = ["Googlebot", "Googlebot-Image", "Google-Favicon"];
+const ICON_PATHS = ["/", "/favicon.ico", "/favicon.svg"];
+// Every path family the viewer serves, and near misses of the three allowed ones.
+const NOT_FOR_GOOGLE = [
+  ARTIFACT, IMAGE, `${ARTIFACT}/preview.jpg`, `${IMAGE}/preview.jpg`, "/a/x", "/i/x", "/a/x/preview.jpg",
+  "/s/x", "/_sdk/x", "/anything", "/a", "/i", "//", "//a/x", "/?x=1", "/?", "/index.html",
+  "/favicon.ico/", "/favicon.icon", "/favicon.ico?x=1", "/favicon.svg/a/x", "/favicon.svgz", "/favicon.svg?x=1",
+  "/favicon", "/favicon.png", "/faviconXico", "/Favicon.ico", "/a/x/favicon.ico", "/a/favicon.svg",
+];
+
+// What Google's crawlers are to be told, and the other two groups as they were before it (T-0285).
+const EXPECTED = `${PREVIEW_BOTS.map((bot) => `User-agent: ${bot}\n`).join("")}Allow: /a/
+Allow: /i/
+Disallow: /
+
+User-agent: Googlebot
+User-agent: Googlebot-Image
+User-agent: Google-Favicon
+Allow: /$
+Allow: /favicon.ico$
+Allow: /favicon.svg$
+Disallow: /
+
+User-agent: *
+Disallow: /
+`;
+
 describe("robots.txt", () => {
+  it("is exactly this text", () => {
+    expect(robots).toBe(EXPECTED);
+  });
+
+  it.each(GOOGLE)("lets %s fetch the home address and the two icon files and nothing else", (bot) => {
+    for (const token of [bot, bot.toLowerCase()]) {
+      for (const path of ICON_PATHS) expect(allowed(robots, token, path), path).toBe(true);
+      for (const path of NOT_FOR_GOOGLE) expect(allowed(robots, token, path), path).toBe(false);
+    }
+  });
+
   it.each(PREVIEW_BOTS)("lets %s fetch artifacts, their images and nothing else", (bot) => {
     for (const token of [bot, bot.toLowerCase()]) {
       expect(allowed(robots, token, ARTIFACT)).toBe(true);
@@ -70,7 +119,7 @@ describe("robots.txt", () => {
     }
   });
 
-  it.each(["Googlebot", "bingbot", "GPTBot", "ClaudeBot", "Slackbot", "meta-externalagent", "facebot", "Applebot", "*"])(
+  it.each(["bingbot", "GPTBot", "ClaudeBot", "Slackbot", "meta-externalagent", "facebot", "Applebot", "*"])(
     "lets %s fetch nothing",
     (bot) => {
       for (const path of [ARTIFACT, IMAGE, ...ELSEWHERE]) expect(allowed(robots, bot, path), path).toBe(false);
@@ -78,7 +127,7 @@ describe("robots.txt", () => {
   );
 
   it("names no one else", () => {
-    expect(groups(robots).flatMap((g) => g.agents).sort()).toEqual([...PREVIEW_BOTS.map((b) => b.toLowerCase()), "*"].sort());
+    expect(groups(robots).flatMap((g) => g.agents).sort()).toEqual([...[...PREVIEW_BOTS, ...GOOGLE].map((b) => b.toLowerCase()), "*"].sort());
   });
 
   it("puts Allow before Disallow, for a parser that stops at the first match", () => {
@@ -86,7 +135,7 @@ describe("robots.txt", () => {
       expect(rules.at(-1)).toEqual({ allow: false, path: "/" });
       const allows = rules.slice(0, -1);
       expect(allows.every((r) => r.allow)).toBe(true);
-      expect(["", "/a/,/i/"]).toContain(allows.map((r) => r.path).join(","));
+      expect(["", "/a/,/i/", "/$,/favicon.ico$,/favicon.svg$"]).toContain(allows.map((r) => r.path).join(","));
     }
   });
 });

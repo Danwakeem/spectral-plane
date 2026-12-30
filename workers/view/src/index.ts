@@ -80,11 +80,12 @@ function text(body: string, status: number, headers: Record<string, string> = {}
   return new Response(body, { status, headers: { "Content-Type": "text/plain; charset=utf-8", ...headers } });
 }
 
-// Search engines and other crawlers get nothing. The bots that build a preview
+// Search engines and other crawlers get no page and no picture. The bots that build a preview
 // when someone shares a link may fetch artifacts and their preview images, and nothing else (FDN-028;
-// sources and what is unverified in R-0003 §1.4). Every response but the SDK
-// files still says "X-Robots-Tag: noindex, nofollow". "Allow" comes first for
-// parsers that stop at the first rule that matches.
+// sources and what is unverified in R-0003 §1.4). Google's crawlers may fetch exactly the home address
+// and the two icon files, so that Google's icon service can see the planet (FDN-127): "$" ends a path,
+// so no longer one matches. Every response but the SDK files still says
+// "X-Robots-Tag: noindex, nofollow". "Allow" comes first for parsers that stop at the first rule that matches.
 const PREVIEW_BOTS = [
   "Slackbot-LinkExpanding",
   "Twitterbot",
@@ -96,6 +97,14 @@ const PREVIEW_BOTS = [
 ];
 const ROBOTS_TXT = `${PREVIEW_BOTS.map((bot) => `User-agent: ${bot}\n`).join("")}Allow: /a/
 Allow: /i/
+Disallow: /
+
+User-agent: Googlebot
+User-agent: Googlebot-Image
+User-agent: Google-Favicon
+Allow: /$
+Allow: /favicon.ico$
+Allow: /favicon.svg$
 Disallow: /
 
 User-agent: *

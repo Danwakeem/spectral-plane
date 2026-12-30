@@ -648,19 +648,20 @@ favicon "favicon: ico" /favicon.ico "image/x-icon"
 [ "$(head -c 6 "$tmp/body" | od -An -tx1 | tr -d ' \n')" = 000001000200 ] || die "favicon: ico: the body is not an icon of two images"
 echo "smoke: ok: favicon: /favicon.svg and /favicon.ico: 200, the planet, header set, cacheable"
 
-# Link-preview bots may fetch artifacts, their preview images and nothing else;
-# written out here so that smoke does not trust the Worker's own text (FDN-028).
-# robots_txt PATH...: the file that allows those paths.
+# Link-preview bots may fetch artifacts and their preview images, Google's crawlers the home address and the two
+# icon files (FDN-127), and nobody anything else; written out here so that smoke does not trust the Worker's own text (FDN-028).
+# robots_txt [LINE...]: the file, with those lines as a group between the preview bots' and everyone's.
 robots_txt() {
   printf 'User-agent: %s\n' Slackbot-LinkExpanding Twitterbot facebookexternalhit WhatsApp LinkedInBot \
     Discordbot TelegramBot
-  printf 'Allow: %s\n' "$@"
-  printf 'Disallow: /\n\nUser-agent: *\nDisallow: /\n'
+  printf 'Allow: /a/\nAllow: /i/\nDisallow: /\n\n'
+  if [ "$#" -gt 0 ]; then printf '%s\n' "$@" ''; fi
+  printf 'User-agent: *\nDisallow: /\n'
 }
-robots_txt /a/ /i/ >"$tmp/want-robots"
-robots_txt /a/ >"$tmp/previous-robots"
-# The viewer that serves /i/ is the one that allows it (R-0005 §10 Task E). Before
-# any image is checked, wait for 3 answers in a row with the new rules. The one
+robots_txt 'User-agent: Googlebot' 'User-agent: Googlebot-Image' 'User-agent: Google-Favicon' \
+  'Allow: /$' 'Allow: /favicon.ico$' 'Allow: /favicon.svg$' 'Disallow: /' >"$tmp/want-robots"
+robots_txt >"$tmp/previous-robots"
+# Before the checks that follow, wait for 3 answers in a row with the new rules. The one
 # answer waited for is the previous version's exact text; anything else fails.
 ready=0
 gate_start "robots.txt: no 3 responses in a row with the new rules"
@@ -681,7 +682,7 @@ while :; do
   gate_pause
 done
 gate_done
-echo "smoke: ok: robots.txt: preview bots may fetch /a/ and /i/, others nothing"
+echo "smoke: ok: robots.txt: preview bots may fetch /a/ and /i/, Google the home address and the icons, others nothing"
 
 # The bare root sends a visitor to the app (T-0143). The previous viewer answers it with the plain 404, and a deploy takes a moment
 # to reach every request (T-0026), so wait for 3 redirects in a row; any answer other than the 404 or the exact redirect fails.
