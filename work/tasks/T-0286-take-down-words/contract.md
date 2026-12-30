@@ -1,7 +1,7 @@
 ---
 id: T-0286
 title: "The take-down tool's description says what a repeat call really does"
-status: in-review
+status: done
 objective: INIT-003
 assignee: executive
 reviewer: reviewer
