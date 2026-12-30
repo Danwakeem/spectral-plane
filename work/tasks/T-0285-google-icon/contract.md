@@ -1,7 +1,7 @@
 ---
 id: T-0285
 title: "Google's crawlers may fetch the home address and the two icon files of speck.page"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
