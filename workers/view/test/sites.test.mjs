@@ -225,8 +225,9 @@ describe("a live domain", () => {
 
   it("lets the preview bots in and no search engine", async () => {
     const robots = await ask(`${SITE}/robots.txt`);
-    expect(robots.text).toMatch(/^User-agent: Slackbot-LinkExpanding\n/);
-    expect(robots.text).toContain("User-agent: Discordbot\nUser-agent: TelegramBot\nAllow: /\n\nUser-agent: *\nDisallow: /\n");
+    // The whole text: speck.page's group for Google's crawlers (T-0285) is not for a connected domain (FDN-106).
+    const bots = ["Slackbot-LinkExpanding", "Twitterbot", "facebookexternalhit", "WhatsApp", "LinkedInBot", "Discordbot", "TelegramBot"];
+    expect(robots.text).toBe(`${bots.map((bot) => `User-agent: ${bot}\n`).join("")}Allow: /\n\nUser-agent: *\nDisallow: /\n`);
   });
 
   it("neither reads nor logs a visitor's cookies", async () => {

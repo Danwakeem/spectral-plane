@@ -318,7 +318,7 @@ describe("scripts/smoke", () => {
       "smoke: ok: preview: the address of a page's screenshot answers as an unknown link when there is none, header set",
       "smoke: ok: favicon: /favicon.svg and /favicon.ico: 200, the planet, header set, cacheable",
       "smoke: ok: take-down: the screenshot address: 404 as an unknown link, header set",
-      "smoke: ok: robots.txt: preview bots may fetch /a/ and /i/, others nothing",
+      "smoke: ok: robots.txt: preview bots may fetch /a/ and /i/, Google the home address and the icons, others nothing",
       "smoke: ok: viewer root: 302 to the app, no query carried, header set",
       "smoke: ok: sdk file: 200, vendored bytes, _headers set",
       "smoke: ok: look: 7 files: 200, the repository's bytes, _sdk headers, media types",
