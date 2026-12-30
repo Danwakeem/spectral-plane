@@ -316,10 +316,10 @@ describe("scripts/smoke", () => {
       "smoke: ok: view HEAD: 200, header set",
       "smoke: ok: view unknown link: 404, header set",
       "smoke: ok: preview: the address of a page's screenshot answers as an unknown link when there is none, header set",
-      "smoke: ok: favicon: /favicon.svg and /favicon.ico: 200, the planet, header set, cacheable",
+      "smoke: ok: favicon: /favicon.svg and /favicon.ico: 200, the planet, header set without x-robots-tag, cacheable",
       "smoke: ok: take-down: the screenshot address: 404 as an unknown link, header set",
       "smoke: ok: robots.txt: preview bots may fetch /a/ and /i/, Google the home address and the icons, others nothing",
-      "smoke: ok: viewer root: 302 to the app, no query carried, header set",
+      "smoke: ok: viewer root: 302 to the app, no query carried, header set without x-robots-tag",
       "smoke: ok: sdk file: 200, vendored bytes, _headers set",
       "smoke: ok: look: 7 files: 200, the repository's bytes, _sdk headers, media types",
       "smoke: ok: look page: 200, published bytes, header set",
@@ -587,6 +587,8 @@ describe("scripts/smoke", () => {
     ["a favicon with a cookie", (r, q) => q.url === "/favicon.ico" && (r.headers["set-cookie"] = "a=1"), "favicon: ico: response carries a forbidden header"],
     ["a favicon.ico that is not an icon", (r, q) => q.url === "/favicon.ico" && (r.body = "<svg "), "favicon: ico: the body is not an icon of two images"],
     ["a favicon that is not the planet's file type", (r, q) => q.url === "/favicon.svg" && (r.body = "<html>"), "favicon: svg: the body is not an SVG"],
+    ["an icon that says noindex", (r, q) => q.url === "/favicon.ico" && (r.headers["x-robots-tag"] = "noindex, nofollow"), "favicon: ico: header x-robots-tag is sent"],
+    ["a home address HEAD that says noindex", (r, q) => q.url === "/" && q.method === "HEAD" && (r.headers["x-robots-tag"] = "noindex, nofollow"), "viewer root HEAD: header x-robots-tag is sent"],
     ["everyone allowed in robots.txt", (r, q) => q.url === "/robots.txt" && (r.body = r.body.replace("User-agent: *\nDisallow: /", "User-agent: *\nDisallow:")), "robots.txt: body differs from the expected rules", { alone: true }],
     ["a root that redirects elsewhere", (r, q) => q.url === "/" && (r.headers.location = "https://evil.example/"), "viewer root: header location is missing or differs", { alone: true }],
     ["a root that carries the query", (r, q) => q.url === "/?x=1" && (r.headers.location = "https://app.speck.page/?x=1"), "viewer root with a query: header location is missing or differs"],
@@ -657,6 +659,17 @@ describe("scripts/smoke waits for the versions it deployed", { timeout: 30_000 }
         api: (r, q) => healthz(q) && seen.api++ < 2 && (r.body = r.body.replace(VERSION, OTHER_VERSION)),
         view: (r, q) => page(q) && seen.view++ < 2 && (r.headers["content-security-policy"] = PLAIN_POLICY(r)),
       },
+      { SMOKE_LOCAL_STALE_SECONDS: "30" },
+    );
+    expect(output).toContain("smoke: PASS");
+    expect(code).toBe(0);
+  });
+
+  // T-0288: the previous viewer says "noindex" on the home address and the icons.
+  it.concurrent("waits out two answers from the previous viewer at the icon and at the home address", { timeout: 90_000 }, async () => {
+    const seen = { "/favicon.svg": 0, "/": 0 };
+    const { code, output } = await smokeAgainst(
+      { view: (r, q) => q.url in seen && seen[q.url]++ < 2 && (r.headers["x-robots-tag"] = "noindex, nofollow") },
       { SMOKE_LOCAL_STALE_SECONDS: "30" },
     );
     expect(output).toContain("smoke: PASS");

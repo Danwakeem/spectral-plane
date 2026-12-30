@@ -127,6 +127,41 @@ describe("a host that is neither the viewer's own nor a live domain", () => {
   });
 });
 
+// T-0288 (FDN-128): three answers of the viewer's own hosts may be indexed, and nothing else it serves but the SDK
+// files (which never had the header). Every path family, and near misses of the three, on every kind of host.
+describe("X-Robots-Tag", () => {
+  const INDEXABLE = ["/", "/favicon.ico", "/favicon.svg"];
+  const NEAR = [
+    "//", "//favicon.ico", "/favicon.ico/", "/favicon.svg/", "/favicon.icon", "/favicon.svgz", "/favicon", "/favicon.png",
+    "/Favicon.ico", "/favicon%2Eico", "/a/favicon.ico", "/i/favicon.svg", "/index.html", "/anything", "/a/x", "/i/x", "/s/x", "/_sdk/x",
+  ];
+  const walk = () => [...new Set([...paths(pages.a), ...NEAR, `/a/${pages.hidden.linkId}`, `/a/${"0".repeat(26)}`])];
+  const tagOf = async (url, method) => (await ask(url, { method, ...(method === "POST" && { body: "{}" }) })).headers["x-robots-tag"];
+
+  it.each([OWN, "https://speck.page.", WORKERS_DEV])("is left out on %s only for GET and HEAD of the home address and the two icons", async (own) => {
+    for (const path of walk()) {
+      for (const method of ["GET", "HEAD", "POST", "OPTIONS"]) {
+        const open = ["GET", "HEAD"].includes(method) && INDEXABLE.includes(path);
+        // The SDK files are passed through with the headers of assets/_headers, which name none.
+        const sdk = ["GET", "HEAD"].includes(method) && path.startsWith("/_sdk/@");
+        expect(await tagOf(own + path, method), `${method} ${path}`).toBe(open || sdk ? undefined : "noindex, nofollow");
+      }
+    }
+    // A query is not part of the path: "/?x=1" is answered as "/" is, as before this task.
+    for (const path of INDEXABLE) expect(await tagOf(`${own}${path}?x=1`, "GET"), path).toBeUndefined();
+  });
+
+  it.each([SITE, `${SITE}.`, "https://unknown.example.com", "https://speck.page:8443"])("stays on every answer of %s, the home address and the icons included", async (host) => {
+    for (const path of [...walk(), "/?x=1", "/favicon.ico?x=1"]) {
+      for (const method of ["GET", "HEAD", "POST", "OPTIONS"]) {
+        // The SDK files of a live domain are the same pass-through.
+        const sdk = host.startsWith(SITE) && ["GET", "HEAD"].includes(method) && path.startsWith("/_sdk/@");
+        expect(await tagOf(host + path, method), `${method} ${path}`).toBe(sdk ? undefined : "noindex, nofollow");
+      }
+    }
+  });
+});
+
 describe("the viewer's own hosts", () => {
   it.each([OWN, "https://speck.page.", WORKERS_DEV])("answer on %s as they did: no names, no list, one origin, preview tags", async (own) => {
     const page = await ask(`${own}/a/${pages.a.linkId}`);
