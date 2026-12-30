@@ -1,7 +1,7 @@
 ---
 id: T-0284
 title: "The connector says its name and carries the planet as its icon"
-status: in-review
+status: done
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
