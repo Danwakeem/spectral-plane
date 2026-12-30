@@ -789,6 +789,41 @@ The same screen, signed in as the owner, lets the person pick a part of their pa
 - **Escape** cancels picking, the compose card and a reply box. Everything from the page or a note is still drawn as text.
 - **Tests:** `test/app-comment-write.test.ts` (workerd: every write rule for both routes, the bound at 20,480 and 20,481, `via: session` and no `typed` whatever the body says, another account's, archived, removed, unknown and suspended, the limits); `workers/view/browser-test/app-comment-write-react.test.mjs` (Chromium against the real Workers: pick, save, "You", whole page, reply, resolve and reopen, refusals in the core's words, the chat view reading the same comment with the person's name and "Signed in", Copy request on the clipboard, forged messages, the focus thief, a 390 px phone); `scripts/smoke` (a write from another site 403 and with no session 401, in fixed JSON). Firefox and Safari are untried.
 
+### What each MCP tool says it does (T-0283)
+
+Every tool carries MCP `annotations`: a `title` and all four hints, stated outright. Chat apps use them to decide what a tool may do without asking. Each is judged from what the capability does, not from the tool's name, and `test/tool-annotations.test.ts` pins the table. They are hints to a client: the core authorizes every call whatever they say.
+
+`R` = `readOnlyHint` (a call changes nothing anyone could later see; counting requests for the limits does not count), `D` = `destructiveHint` (it can remove, overwrite or cut off something), `I` = `idempotentHint` (the same call again leaves the same result), `O` = `openWorldHint` (it reaches outside Spectral Plane).
+
+| Tool | Title | R | D | I | O | Why |
+| --- | --- | --- | --- | --- | --- | --- |
+| `publish_artifact` | Publish a page | no | no | no | no | Makes a new page; twice makes two. The screenshot is our own service. |
+| `get_artifact` | Look up a page | yes | no | yes | no | Reads only. |
+| `read_artifact` | Read a page's HTML | yes | no | yes | no | Reads only. |
+| `revise_artifact` | Revise a page | no | yes | yes | no | Replaces what the link shows. A repeat of a saved call is answered as saved and writes no version. |
+| `add_image` | Add a picture | no | no | no | yes | Every call adds a picture; `imageUrl` is fetched from the web. |
+| `take_down_artifact` | Take a page down | no | yes | yes | no | Cuts off the link. A page that is already down is refused and nothing is written. |
+| `put_back_artifact` | Put a page back | no | no | yes | no | Shows the page again and removes nothing; a repeat of the latest number changes nothing. |
+| `set_state` | Change a page's saved data | no | yes | yes | no | Overwrites or removes a slot. The same change again is recorded once. |
+| `read_state` | Read a page's saved data | yes | no | yes | no | Reads only. |
+| `wait_for_state` | Wait for saved data to change | yes | no | yes | no | Reads only; its task is in its id, not stored. |
+| `list_artifacts` | List pages | yes | no | yes | no | Reads only. |
+| `create_account` | Create an account | no | no | no | no | Makes a new account and key each time. |
+| `create_account_key` | Create a publish key | no | no | no | no | Makes a new key each time. |
+| `revoke_account_key` | Revoke a publish key | no | yes | yes | no | Cuts off the key and drops its default space; revoking again changes nothing. |
+| `suspend_account` | Suspend an account | no | yes | yes | no | Refuses the account's keys and links and ends its sessions; again, the first time of suspension is kept. |
+| `restore_account` | Restore an account | no | no | yes | no | Lifts a suspension and removes nothing. |
+| `set_default_space` | Set the default space | no | yes | yes | no | Overwrites or removes the stored default. |
+| `whoami` | Show who is connected | yes | no | yes | no | Reads only. |
+| `add_preview_image` | Add a picture (old name) | no | no | no | yes | The same code as `add_image`. |
+| `show_page` | Show a page in the chat | yes | no | yes | no | Reads which page is meant; the view then loads it. |
+| `preview_page` | Load or save for the shown page | no | yes | yes | no | With `write` it overwrites or removes a slot, as `set_state`. |
+| `read_page` | Read the shown page | yes | no | yes | no | Refuses a `write`; reads only. |
+| `list_comments` | List comments | yes | no | yes | no | Reads only. |
+| `add_comment` | Add a comment | no | no | no | no | Adds a comment each time. |
+| `save_comment` | Save a person's comment | no | no | no | no | Adds a comment each time. |
+| `set_comment_resolved` | Resolve or reopen a comment | no | no | yes | no | Hides or shows a thread and keeps it; the same state again writes nothing. |
+
 ### Showing a page in the chat (R-0015, T-0092)
 
 A chat app that draws MCP Apps interfaces (Claude, ChatGPT, OpenCode's desktop app) shows the page itself under the tool call. What the model sees of this is one short answer, and nothing of the page.
@@ -829,10 +864,10 @@ A page shown in a chat reads its saved data, and since T-0280 saves changes to i
 
 Grok lets the view call a tool only after a press inside it, hence the **Load the page** button (T-0281). Its own guess was that a tool declaring `annotations: {readOnlyHint: true}` may be exempt, and the founder decided to try it (FDN-125, 2026-12-29). `preview_page` cannot honestly say that, as it also writes.
 
-- **`read_page`** (MCP only; `_meta.ui.visibility: ["app"]`; `title` "Read the shown page"; `annotations: {readOnlyHint: true}`; only it and `list_comments`, which also only reads, have annotations): `{artifactId, stateOnly?}`, answered exactly as `preview_page`'s two reads, with the same rule and refusals. An input with `write`, whatever it holds, is `invalid_request` (`refuseWrite` in the core) and writes nothing.
+- **`read_page`** (MCP only; `_meta.ui.visibility: ["app"]`; `title` "Read the shown page"; `annotations` as in [the table](#what-each-mcp-tool-says-it-does-t-0283)): `{artifactId, stateOnly?}`, answered exactly as `preview_page`'s two reads, with the same rule and refusals. An input with `write`, whatever it holds, is `invalid_request` (`refuseWrite` in the core) and writes nothing.
 - **The view** reads (the page, and the page's data) through `read_page` first. If the chat app answers with an error (one with an old tool list does not know the tool), it makes that read through `preview_page` once, nothing is shown, and from then on uses whichever answered last. The **Load the page** button shows only when both were refused, and its press tries `read_page` first again. Writes go to `preview_page`. An ask for data counts once against the 120 a minute, whichever tool answers.
-- **What to try in Grok:** reconnect or refresh the connector so that its tool list has `read_page`, then show a page in a new chat. Exempt: the page shows with no button. Not exempt: the button shows as before. If the page shows without a press, its comments should show too (`list_comments` is marked). Also try saving a comment and saving in a page that keeps data: `save_comment`, `add_comment`, `set_comment_resolved` and `preview_page`'s write are not marked, so Grok may want a press in the view for them. Pressing **Add comment** or **Save** is probably that press. If a comment is refused, the form keeps the words under "The comment was not saved. You can try again, or ask the agent in the chat to add it." and Grok's message (and the view uses `add_comment` for the rest of its life, so later comments are not labelled as typed by the person). If a page's save is refused, the page is answered `503` `unavailable`, "the change could not be confirmed", and shows what its own script makes of that.
-- **To remove the trial:** in `src/mcp.ts` delete the `read_page` registration (the shared `read` function may stay); delete the `annotations` line of `list_comments`; delete `refuseWrite` from the core; in `src/page-preview.html` delete `readOnlyPage`, `reader` and `readPage`, call `previewPage` where `readPage` is called, and drop `reader = readOnlyPage;` from the button's handler; drop its two checks from `scripts/smoke` and their lines in `smoke-test/`; and put the test expectations and these notes back. No data or migration is involved. A chat app that kept the old interface still works: its call to a tool that is gone is refused and it falls back to `preview_page`.
+- **What to try in Grok:** reconnect or refresh the connector so that its tool list has `read_page`, then show a page in a new chat. Exempt: the page shows with no button. Not exempt: the button shows as before. If the page shows without a press, its comments should show too (`list_comments` is marked read-only). Also try saving a comment and saving in a page that keeps data: `save_comment`, `add_comment`, `set_comment_resolved` and `preview_page`'s write are not marked read-only, so Grok may want a press in the view for them. Pressing **Add comment** or **Save** is probably that press. If a comment is refused, the form keeps the words under "The comment was not saved. You can try again, or ask the agent in the chat to add it." and Grok's message (and the view uses `add_comment` for the rest of its life, so later comments are not labelled as typed by the person). If a page's save is refused, the page is answered `503` `unavailable`, "the change could not be confirmed", and shows what its own script makes of that.
+- **To remove the trial:** in `src/mcp.ts` delete the `read_page` registration (the shared `read` function may stay); delete its row in the annotations table and in `test/tool-annotations.test.ts` (keep the annotations of the other tools); delete `refuseWrite` from the core; in `src/page-preview.html` delete `readOnlyPage`, `reader` and `readPage`, call `previewPage` where `readPage` is called, and drop `reader = readOnlyPage;` from the button's handler; drop its two checks from `scripts/smoke` and their lines in `smoke-test/`; and put the test expectations and these notes back. No data or migration is involved. A chat app that kept the old interface still works: its call to a tool that is gone is refused and it falls back to `preview_page`.
 
 ### Comments (R-0016, T-0095)
 
