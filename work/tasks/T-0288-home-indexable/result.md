@@ -33,7 +33,7 @@ if (!site && INDEXABLE.get(pathname) === response.status) secured.headers.delete
 ## Acceptance criteria
 
 1. **Met.** `view.test.mjs` (bare root: exact header set once the absent header is put back), `preview.test.mjs` (icons: the page's set without the header), `sites.test.mjs` "X-Robots-Tag" (`speck.page`, `speck.page.`, `workers.dev`; `GET` and `HEAD`).
-2. **Met.** `sites.test.mjs` "X-Robots-Tag" walks every path family and the near misses with `GET`, `HEAD`, `POST`, `OPTIONS` on the three own hosts, a live domain (with and without trailing dot), an unknown host and `speck.page:8443`. The one exception it names is the SDK files, which never carried the header (`assets/_headers`, unchanged). Errors (`500`) and `429` are covered by the existing exact-set tests, which still require the header.
+2. **Met.** `sites.test.mjs` "X-Robots-Tag" walks every path family and the near misses with `GET`, `HEAD`, `POST`, `OPTIONS` on the three own hosts, a live domain (with and without trailing dot), an unknown host and `speck.page:8443`. The one exception it names is the SDK files, which never carried the header (`assets/_headers`, unchanged). `500` is covered by the existing exact-set tests in `view.test.mjs`, which still require the header. `429` is only answered on link paths, none of which is in the map.
 3. **Met.** See the commands below.
 
 ## Threat model
