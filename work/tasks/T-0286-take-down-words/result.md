@@ -21,7 +21,7 @@ Nothing else changed. The README does not repeat the old sentence (searched the 
 
 ## Checks
 
-In a scratch clone at the code commit: see the commands and exit codes appended by the run below.
+In a scratch clone at the code commit, all exit 0: `npm ci`, `npm run build:app`, `npm run check`, `npx vitest run --project workers`, `npx vitest run --project smoke`.
 
 ## Not done
 
