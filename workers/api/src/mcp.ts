@@ -82,6 +82,9 @@ function toolResult<T extends object>(result: Result<T>) {
   };
 }
 
+// Every tool states its annotations outright (T-0283): chat apps decide from them what to run without asking. Each follows what the
+// capability does, not the tool's name; the table with the reasons is in the README, "What each MCP tool says it does", and a test pins it.
+
 function server(request: Request, env: Env, raw: Request, execution?: ExecutionContext): McpServer {
   // Listed so that a client which offers tasks only to servers that name the extension will offer them here.
   const mcp = new McpServer(
@@ -94,6 +97,7 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
   mcp.registerTool(
     "publish_artifact",
     {
+      annotations: { title: "Publish a page", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       // For the model alone (see MODEL_ONLY).
       _meta: MODEL_ONLY,
       description:
@@ -146,6 +150,7 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
   mcp.registerTool(
     "get_artifact",
     {
+      annotations: { title: "Look up a page", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       // For the model alone (see MODEL_ONLY).
       _meta: MODEL_ONLY,
       description:
@@ -166,6 +171,7 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
   mcp.registerTool(
     "read_artifact",
     {
+      annotations: { title: "Read a page's HTML", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       // For the model alone (see MODEL_ONLY).
       _meta: MODEL_ONLY,
       description:
@@ -181,6 +187,7 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
   mcp.registerTool(
     "revise_artifact",
     {
+      annotations: { title: "Revise a page", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       // For the model alone (see MODEL_ONLY).
       _meta: MODEL_ONLY,
       description:
@@ -227,6 +234,7 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
     },
   );
   const imageTool = {
+    annotations: { title: "Add a picture", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     _meta: MODEL_ONLY,
     description:
       "Add a picture to a page. Send a PNG or JPEG of up to 3 MB as base64: it is made smaller for the web " +
@@ -263,6 +271,7 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
   mcp.registerTool(
     "take_down_artifact",
     {
+      annotations: { title: "Take a page down", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       // For the model alone (see MODEL_ONLY).
       _meta: MODEL_ONLY,
       description:
@@ -281,6 +290,7 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
   mcp.registerTool(
     "put_back_artifact",
     {
+      annotations: { title: "Put a page back", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       // For the model alone (see MODEL_ONLY).
       _meta: MODEL_ONLY,
       description:
@@ -310,6 +320,7 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
   mcp.registerTool(
     "set_state",
     {
+      annotations: { title: "Change a page's saved data", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       // For the model alone (see MODEL_ONLY).
       _meta: MODEL_ONLY,
       description:
@@ -342,6 +353,7 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
   mcp.registerTool(
     "read_state",
     {
+      annotations: { title: "Read a page's saved data", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       // For the model alone (see MODEL_ONLY).
       _meta: MODEL_ONLY,
       description:
@@ -364,6 +376,7 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
   mcp.registerTool(
     "list_artifacts",
     {
+      annotations: { title: "List pages", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       // For the model alone (see MODEL_ONLY).
       _meta: MODEL_ONLY,
       description:
@@ -394,6 +407,7 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
   mcp.registerTool(
     "create_account",
     {
+      annotations: { title: "Create an account", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       // For the model alone (see MODEL_ONLY).
       _meta: MODEL_ONLY,
       description:
@@ -407,6 +421,7 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
   mcp.registerTool(
     "create_account_key",
     {
+      annotations: { title: "Create a publish key", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       // For the model alone (see MODEL_ONLY).
       _meta: MODEL_ONLY,
       description:
@@ -422,6 +437,7 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
   mcp.registerTool(
     "revoke_account_key",
     {
+      annotations: { title: "Revoke a publish key", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       // For the model alone (see MODEL_ONLY).
       _meta: MODEL_ONLY,
       description: "Founder key only. Revoke one key of an account: its next request is refused.",
@@ -432,6 +448,7 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
   mcp.registerTool(
     "suspend_account",
     {
+      annotations: { title: "Suspend an account", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       // For the model alone (see MODEL_ONLY).
       _meta: MODEL_ONLY,
       description:
@@ -450,6 +467,7 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
   mcp.registerTool(
     "restore_account",
     {
+      annotations: { title: "Restore an account", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       // For the model alone (see MODEL_ONLY).
       _meta: MODEL_ONLY,
       description: "Founder key only. Restore a suspended account: its keys and its links work again as they were.",
@@ -460,6 +478,7 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
   mcp.registerTool(
     "set_default_space",
     {
+      annotations: { title: "Set the default space", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       _meta: MODEL_ONLY,
       description:
         "Keep a space as this key's or connection's default: from now on a publish_artifact that names no space goes there, in every conversation. Only when the person asks " +
@@ -472,6 +491,7 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
   mcp.registerTool(
     "whoami",
     {
+      annotations: { title: "Show who is connected", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       // For the model alone (see MODEL_ONLY).
       _meta: MODEL_ONLY,
       description:
@@ -484,7 +504,7 @@ function server(request: Request, env: Env, raw: Request, execution?: ExecutionC
     async () => toolResult(await whoamiAnswer(request, env)),
   );
   // The first name of add_image, for a client that learned it. Listed last; the same description and the same code.
-  mcp.registerTool("add_preview_image", { ...imageTool, description: `The first name of add_image; the same. ${imageTool.description}` }, addPicture);
+  mcp.registerTool("add_preview_image", { ...imageTool, annotations: { title: "Add a picture (old name)", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }, description: `The first name of add_image; the same. ${imageTool.description}` }, addPicture);
   registerPagePreview(mcp, request, env);
   registerComments(mcp, request, env);
   return mcp;
@@ -501,8 +521,7 @@ function registerComments(mcp: McpServer, request: Request, env: Env): void {
     "list_comments",
     {
       _meta: BOTH,
-      // It only reads, and says so for the same trial as read_page (T-0282).
-      annotations: { readOnlyHint: true },
+      annotations: { title: "List comments", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: LIST_COMMENTS_DESCRIPTION,
       inputSchema: advertised(
         {
@@ -518,6 +537,7 @@ function registerComments(mcp: McpServer, request: Request, env: Env): void {
   mcp.registerTool(
     "add_comment",
     {
+      annotations: { title: "Add a comment", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       _meta: BOTH,
       description: ADD_COMMENT_DESCRIPTION,
       inputSchema: advertised(
@@ -538,6 +558,7 @@ function registerComments(mcp: McpServer, request: Request, env: Env): void {
   mcp.registerTool(
     "save_comment",
     {
+      annotations: { title: "Save a person's comment", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       _meta: { ui: { visibility: ["app"] } },
       description: SAVE_COMMENT_DESCRIPTION,
       inputSchema: advertised(
@@ -556,6 +577,7 @@ function registerComments(mcp: McpServer, request: Request, env: Env): void {
   mcp.registerTool(
     "set_comment_resolved",
     {
+      annotations: { title: "Resolve or reopen a comment", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       _meta: BOTH,
       description: SET_COMMENT_RESOLVED_DESCRIPTION,
       inputSchema: advertised(
@@ -577,6 +599,7 @@ function registerPagePreview(mcp: McpServer, request: Request, env: Env): void {
   mcp.registerTool(
     "show_page",
     {
+      annotations: { title: "Show a page in the chat", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description:
         "Show a page to the person in the chat, where they can look at it. After publishing or revising a page, " +
         "show it to a person who is in a chat app that draws interfaces; call it again to show a new version. " +
@@ -623,6 +646,7 @@ function registerPagePreview(mcp: McpServer, request: Request, env: Env): void {
   mcp.registerTool(
     "preview_page",
     {
+      annotations: { title: "Load or save for the shown page", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       description:
         "For the interface of show_page only: the page's current html and its policy, or, with stateOnly, its saved data. " +
         "With write, the interface may save one change to this page's own saved data, for a person who can edit the page.",
@@ -661,7 +685,7 @@ function registerPagePreview(mcp: McpServer, request: Request, env: Env): void {
       description: "For the interface of show_page only: the page's current html and its policy, or, with stateOnly, its saved data. It changes nothing.",
       // Loose, so that a `write` reaches the refusal rather than being dropped unseen.
       inputSchema: advertised(readInputs, ["artifactId"], true),
-      annotations: { readOnlyHint: true },
+      annotations: { title: "Read the shown page", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       _meta: { ui: { visibility: ["app"] } },
     },
     async (input) => {

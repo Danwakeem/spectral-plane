@@ -878,7 +878,7 @@ check "chat preview: tools: show_page names the interface, preview_page is for t
    (map(select(.name == \"preview_page\")) | length == 1 and .[0]._meta.ui == {visibility: [\"app\"]}) and
    (map(select(.name != \"show_page\" and .name != \"preview_page\" and .name != \"read_page\" and (.name | IN(\"list_comments\", \"add_comment\", \"set_comment_resolved\", \"save_comment\") | not))) | length > 1 and all(._meta.ui == {visibility: [\"model\"]}))" "$tmp/mcp"
 check "chat preview: tools: read_page is for the interface only and marked read-only" \
-  '.result.tools | map(select(.name == "read_page")) | length == 1 and .[0]._meta.ui == {visibility: ["app"]} and .[0].annotations == {readOnlyHint: true}' "$tmp/mcp"
+  '.result.tools | map(select(.name == "read_page")) | length == 1 and .[0]._meta.ui == {visibility: ["app"]} and .[0].annotations == {title: "Read the shown page", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false}' "$tmp/mcp"
 request "chat preview: interface" yes /mcp "${mcp[@]}" --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/read\",\"params\":{\"uri\":\"$chat_uri\"}}"
 mcp_body
 want "chat preview: interface" 200

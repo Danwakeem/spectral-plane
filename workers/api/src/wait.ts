@@ -106,6 +106,7 @@ export function registerWait(mcp: McpServer, request: Request, env: Env, adverti
   mcp.registerTool(
     "wait_for_state",
     {
+      annotations: { title: "Wait for saved data to change", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description: WAIT_DESCRIPTION,
       _meta: MODEL_ONLY,
       inputSchema: advertised(
