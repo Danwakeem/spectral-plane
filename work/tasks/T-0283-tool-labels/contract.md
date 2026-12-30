@@ -1,7 +1,7 @@
 ---
 id: T-0283
 title: "Every MCP tool says what kind of tool it is"
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
