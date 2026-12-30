@@ -791,7 +791,7 @@ The same screen, signed in as the owner, lets the person pick a part of their pa
 
 ### What the server says it is (T-0284)
 
-`serverInfo` is `name` "spectral-api", `version`, `title` "Spectral Plane", `websiteUrl` (the origin of `APP_ORIGIN`; left out where that is unset) and one icon: the planet alone, a 128x128 PNG on a transparent background, inline as a `data:` URI (`SERVER_ICON` in `src/favicon.ts`, which says how it was made). A legacy `initialize` answers it once. In revision 2026-07-28 it is in the `_meta` of **every** result (`io.modelcontextprotocol/serverInfo`; the SDK adds it), so the icon adds about 2.2 KB to each of those answers: keep it small. `test/server-info.test.ts` holds it under 12,000 characters as JSON.
+`serverInfo` is `name` "spectral-api", `version`, `title` "Spectral Plane", `websiteUrl` (the origin of `APP_ORIGIN`; left out where that is unset) and one icon: the planet alone, a 128x128 PNG on a transparent background, inline as a `data:` URI (`SERVER_ICON` in `src/favicon.ts`, which says how it was made). A legacy `initialize` answers it once. In revision 2026-07-28 it is in the `_meta` of **every** result (`io.modelcontextprotocol/serverInfo`; the SDK adds it), so the title, website and icon add about 2.3 KB (2,281 bytes) to each of those answers: keep the icon small. `test/server-info.test.ts` holds it under 12,000 characters as JSON.
 
 Claude documents these rules for the icon it shows on an MCP App's surfaces (side panel, full-screen title bar). It may **not** change the letter on Claude's connector settings tile: users report that the tile comes from a favicon lookup on the domain, not from `serverInfo`.
 
