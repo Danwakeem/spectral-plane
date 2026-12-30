@@ -155,7 +155,7 @@ describe("X-Robots-Tag", () => {
     for (const path of [...walk(), "/?x=1", "/favicon.ico?x=1"]) {
       for (const method of ["GET", "HEAD", "POST", "OPTIONS"]) {
         // The SDK files of a live domain are the same pass-through.
-        const sdk = host === SITE && ["GET", "HEAD"].includes(method) && path.startsWith("/_sdk/@");
+        const sdk = host.startsWith(SITE) && ["GET", "HEAD"].includes(method) && path.startsWith("/_sdk/@");
         expect(await tagOf(host + path, method), `${method} ${path}`).toBe(sdk ? undefined : "noindex, nofollow");
       }
     }

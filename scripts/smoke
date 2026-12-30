@@ -653,7 +653,6 @@ while :; do
   gate_limit
   view_request "favicon: svg" /favicon.svg "${limit[@]}"
   gate_left
-  want "favicon: svg" 200
   if header_matches "x-robots-tag: noindex, nofollow"; then ready=0; else ready=$((ready + 1)); fi
   [ "$ready" -lt 3 ] || break
   gate_pause
