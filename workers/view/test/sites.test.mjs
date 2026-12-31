@@ -88,7 +88,7 @@ beforeAll(async () => {
   pages.b = await made("owner-b", "Roadmap B", "roadmap");
   pages.hidden = await made("owner-a", "Hidden", "hidden");
   await sql("UPDATE artifacts SET visibility = 'restricted' WHERE id = ?", pages.hidden.id);
-  await made("owner-a", "Shared by hand only");
+  pages.byHand = await made("owner-a", "Shared by hand only");
   for (const [owner, host, state] of [["owner-a", HOST, "live"], ["owner-b", "waiting.example.com", "waiting"]]) {
     await sql("INSERT INTO domains (id, owner, hostname, token, state, held, created_by, created_at) VALUES (?, ?, ?, 'tok', ?, 1, 'x', ?)", host, owner, host, state, AT);
   }
@@ -337,6 +337,31 @@ describe("a domain's cards", () => {
     } finally {
       await sql("UPDATE links SET revoked_at = NULL WHERE artifact_id = ?", pages.a.id);
     }
+  });
+
+  it("with the list-every-page setting on, adds the public pages with no name, linked by link id on the domain (T-0289)", async () => {
+    const off = (await home()).text;
+    await sql("UPDATE domains SET list_all = 1 WHERE hostname = ?", HOST);
+    try {
+      const on = await home();
+      const unnamed = `/a/${pages.unnamed.linkId}`;
+      const byLink = [pages.unnamed, pages.byHand].map(({ linkId }) => [`/a/${linkId}`, `/i/${linkId}/preview.jpg`]);
+      expect(cards(on.text).map(({ href, picture }) => [href, picture]).sort()).toEqual(
+        [["/notes", null], ["/plan", null], ["/roadmap", "/i/roadmap/preview.jpg"], ...byLink].sort(),
+      );
+      for (const page of [pages.b, pages.hidden, pages.archived, pages.moved]) {
+        for (const marker of [page.linkId, page.imageId, page.id]) expect(on.text).not.toContain(marker);
+      }
+      for (const secret of ["owner-a", "Roadmap B", "Hidden", "Archived draft", "Handed over", pages.unnamed.id]) expect(on.text).not.toContain(secret);
+      expect((await ask(SITE + unnamed)).status).toBe(200);
+      const picture = await shot(pages.unnamed.linkId);
+      expect([picture.status, picture.bytes]).toEqual([200, JPEG]);
+      for (const page of [pages.b, pages.hidden, pages.archived]) expect((await shot(page.linkId)).status).toBe(404);
+    } finally {
+      await sql("UPDATE domains SET list_all = 0 WHERE hostname = ?", HOST);
+    }
+    expect((await home()).text).toBe(off);
+    expect((await shot(pages.unnamed.linkId)).status).toBe(404);
   });
 
   it("says so when nothing is listed", async () => {

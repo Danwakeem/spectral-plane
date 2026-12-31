@@ -7,6 +7,7 @@ import {
   viewPage,
   viewPreview,
   viewSite,
+  viewSiteCardPreview,
   viewSiteHost,
   viewSiteImage,
   viewSitePage,
@@ -132,9 +133,9 @@ export class ViewResolver extends WorkerEntrypoint<Env> {
     return preview && preview.bytes;
   }
 
-  /** `sitePreview` by short name, for the home's cards: they name no link id (T-0269). */
-  async siteNamedPreview(host: string, name: string): Promise<Uint8Array | null> {
-    const preview = await siteRead((store) => viewSitePreview({ host, name }, { store }), this.env);
+  /** `sitePreview` for the home's cards (T-0269): by short name, or by link id where the domain lists every page (T-0289). */
+  async siteNamedPreview(host: string, page: string): Promise<Uint8Array | null> {
+    const preview = await siteRead((store) => viewSiteCardPreview({ host, page }, { store }), this.env);
     return preview && preview.bytes;
   }
 

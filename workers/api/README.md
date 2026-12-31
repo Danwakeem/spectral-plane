@@ -525,7 +525,7 @@ Migration `0029_domains.sql` adds `domains` (one row per claim: owner, normalise
 
 #### A page's short name (T-0246)
 
-A page whose owner (a space, or a person for Personal) has a `domains` row that is not `removing` can be given a short name. On that domain the page is then at `https://<domain>/<name>` and, while public, on its home list. `viewSite` gives each listed page its short name, title, date and whether it has a screenshot, and nothing else (T-0269); the [home's cards](../view/README.md#the-home-of-a-domain) are drawn from that.
+A page whose owner (a space, or a person for Personal) has a `domains` row that is not `removing` can be given a short name. On that domain the page is then at `https://<domain>/<name>` and, while public, on its home list. `viewSite` gives each listed page its short name, title, date and whether it has a screenshot, and nothing else (T-0269; a page with no name, listed only by [the setting](#list-every-public-page-t-0289), has its link id instead); the [home's cards](../view/README.md#the-home-of-a-domain) are drawn from that.
 
 - **Route.** `POST /_api/pages/name` `{csrf, artifactId, name, space?}`, under every `/_api/` rule; `name` is text, or `null` to remove the name. It answers `{artifactId, name}`. The capability is `setPageName`. **Session only:** no key, agent, `/v1` route or MCP tool names a page.
 - **Who.** Whoever may change the page's visibility, by the same check (`spacePageOf`): the person for their own page, a Contributor (while the page is shown) or Admin for a space's page. Everyone else gets the unknown-page answer. Without a domain: `409 conflict`.
@@ -977,6 +977,14 @@ scripts/agent-artifact comments ID                         # a page's comment th
 - Like `agent-publish`, it follows no redirect, ignores `.curlrc` and proxy variables, and prints no response body.
 
 Its tests (`scripts/agent-artifact.test.sh`) stub `curl`: no network, no call to production.
+
+#### List every public page (T-0289)
+
+A domain's home lists only public pages that have a short name (FDN-102, FDN-104), so connecting a domain does not list every public link by itself. The setting **List every public page on the home page** (FDN-129), off by default, lists every public, live page of the domain's owner: not restricted, not taken down or archived, owner and space creator not suspended, newest first, at most 100 (`SITE_LIST_LIMIT`). A page with a short name leads to `/<name>`, one without to `/a/<linkId>` on the domain. It changes only the list: what a page's own address serves, `robots.txt`, headers and `noindex` are the same.
+
+- **Stored** as `domains.list_all` (migration `0034_domain_list_all.sql`, `0` by default), on the domain's row, because a person's own space has no `spaces` row. So removing and reconnecting a domain starts off again, and a domain that moves when two accounts are joined is set off.
+- **Route.** `POST /_api/domain/list-all` `{csrf, listAll, space?}`, answering `{domain}`, which now has `listAll`. The capability is `setDomainListAll`: the same callers as connect and remove (**session only**; the person, or an Admin of the space; no key, `/v1` route or MCP tool; `403 held` inside the hold of a join by address). Without a domain: `404`. The app shows the switch on the domain card while the domain is live.
+- A page published before link ids were stored (migration `0009`) has no address that can be written, so it is listed only if it has a short name.
 
 #### Sign in from a domain (T-0273)
 

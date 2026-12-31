@@ -44,8 +44,9 @@ A space's own domain shows **public pages of its owner only** (the account or sp
 
 | Request | Answer |
 | --- | --- |
-| `GET`/`HEAD /` | `200`, the home ([cards](#the-home-of-a-domain), `src/site-home.ts`): the owner's **named** public pages, newest first, at most 100, under the brand (the planet and "Spectral Plane") as its heading, with the domain's name as its subtitle. Server-built, no script |
+| `GET`/`HEAD /` | `200`, the home ([cards](#the-home-of-a-domain), `src/site-home.ts`): the owner's **named** public pages (or, with the domain's [list-every-page setting](../api/README.md#list-every-public-page-t-0289) on, every public page), newest first, at most 100, under the brand (the planet and "Spectral Plane") as its heading, with the domain's name as its subtitle. Server-built, no script |
 | `GET`/`HEAD /i/<name>/preview.jpg` | a card's picture: the screenshot of the listed page with that short name, by the rule of `/a/<linkId>/preview.jpg`. Unknown, restricted, unnamed, another owner's and no screenshot are one `404` |
+| `GET`/`HEAD /i/<linkId>/preview.jpg` | only with the list-every-page setting on: the card's picture of a page with no short name. With the setting off it is a `404`. Unknown ones count as guesses (T-0238) |
 | `GET`/`HEAD /<name>` | `200`, the page with that short name, as stored |
 | `GET`/`HEAD /a/<linkId>` | `200`, the page, as stored |
 | `GET`/`HEAD /a/<linkId>/preview.jpg` | the screenshot, as on the viewer's own host |
@@ -62,13 +63,13 @@ A space's own domain shows **public pages of its owner only** (the account or sp
 
 ### The home of a domain
 
-A card for each listed page, drawn as the app draws its Pages screen (T-0269): the same grid (one column, two from 40rem, three from 64rem), card, picture area, colours (light and dark by `prefers-color-scheme`) and date words. A card is one link to `/<name>`: the screenshot (or a placeholder), the title (escaped, at most two lines) and the date of the version shown (in UTC). With nothing listed: "No pages here yet."
+A card for each listed page, drawn as the app draws its Pages screen (T-0269): the same grid (one column, two from 40rem, three from 64rem), card, picture area, colours (light and dark by `prefers-color-scheme`) and date words. A card is one link to `/<name>`, or, for a page with no short name (listed only with [the setting](../api/README.md#list-every-public-page-t-0289) on), to `/a/<linkId>` on the same domain: the screenshot (or a placeholder), the title (escaped, at most two lines) and the date of the version shown (in UTC). With nothing listed: "No pages here yet."
 
 At the right of the heading (under it on a narrow screen) is one plain link, **Sign in** (T-0273, FDN-122), styled as the app's outline button: `<APP_ORIGIN>/pages?domain=<hostname>`, `rel="noopener"`, same tab. `APP_ORIGIN` is the viewer's configured address of the app and `hostname` the stored name of the live domain, which the visitor typed anyway: no id of a page, space, owner or account is in it. The domain itself gets no session, cookie or private page; which of the person's spaces the name is, is [the app's to say](../api/README.md#sign-in-from-a-domain-t-0273), after they are signed in there.
 
 - The values are copied from `workers/api/app` by hand, as plain CSS in the page: a change to the app's look does not reach the home by itself.
 - The app's typefaces, the brand's for the heading included, are inline as `data:` fonts (`src/site-fonts.ts`, generated; about 90 KB of each home answer), which the policy already allows.
-- A card's picture is under `/i/` because the policy loads pictures only from `/i/` and `/_sdk/`. It names no link id. A missing one is not counted as a guess, like `/<name>`.
+- A card's picture is under `/i/` because the policy loads pictures only from `/i/` and `/_sdk/`. By short name it names no link id, and a missing one is not counted as a guess, like `/<name>`; a page with no name has its link id there, the same id its card leads to.
 - The home and the pictures say `Cache-Control: no-store, no-transform`, as every answer does, so a take-down removes the card and its picture at the next request.
 
 ## Security headers

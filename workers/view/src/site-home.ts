@@ -7,7 +7,9 @@
 import { GEIST, OPEN_MONO, PIXELIFY } from "./site-fonts";
 
 export interface SitePage {
-  name: string;
+  /** The page's short name, or null where the domain lists every page and this one has none: then `linkId` is set (T-0289). */
+  name: string | null;
+  linkId?: string;
   title: string;
   /** When the version shown was made, ISO 8601. */
   date: string;
@@ -40,11 +42,13 @@ const PLACEHOLDER =
   '<path d="m2 2 20 20M10.41 10.41a2 2 0 1 1-2.83-2.83M13.5 13.5 6 21M18 12l3 3M3.59 3.59A2 2 0 0 0 3 5v14a2 2 0 0 0 2 2h14c.55 0 1.05-.22 1.41-.59M21 15V5a2 2 0 0 0-2-2H9"/></svg>Preview not ready yet</span>';
 
 function card(page: SitePage, now: number): string {
-  const name = escaped(page.name);
+  // The picture is under /i/ either way: the home's policy loads pictures from there and /_sdk/ only.
+  const name = escaped(page.name ?? page.linkId ?? "");
+  const href = page.name === null ? `/a/${name}` : `/${name}`;
   const picture = page.hasPicture ? `<img src="/i/${name}/preview.jpg" alt="" width="1200" height="630" loading="lazy" decoding="async">` : "";
   return (
-    `<li><a href="/${name}"><span class="shot">${PLACEHOLDER}${picture}</span>` +
-    `<span class="about"><h2>${escaped(page.title || page.name)}</h2>` +
+    `<li><a href="${href}"><span class="shot">${PLACEHOLDER}${picture}</span>` +
+    `<span class="about"><h2>${escaped(page.title || page.name || "Untitled")}</h2>` +
     `<time datetime="${escaped(page.date)}" title="${escaped(page.date)}">Published ${when(page.date, now)}</time></span></a></li>\n`
   );
 }

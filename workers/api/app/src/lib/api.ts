@@ -310,6 +310,8 @@ export interface DomainData {
   state: "waiting" | "issuing" | "live" | "failed";
   reason: string | null;
   record: { type: "CNAME"; name: string; target: string };
+  /** Whether the home page lists every public page (T-0289). */
+  listAll: boolean;
 }
 /** 'unavailable': this service has not turned domains on. 'failed': it could not be read just now. */
 export type DomainLoad = { kind: "ok"; domain: DomainData | null } | { kind: "unavailable" } | { kind: "failed" };
@@ -323,6 +325,8 @@ export async function getDomain(space: string | null): Promise<DomainLoad> {
 export const connectDomain = (csrf: string, hostname: string, space: string | null) => post("/_api/domain/connect", { csrf, hostname, ...inSpace(space) });
 export const checkDomain = (csrf: string, space: string | null) => post("/_api/domain/check", { csrf, ...inSpace(space) });
 export const removeDomain = (csrf: string, space: string | null) => post("/_api/domain/remove", { csrf, ...inSpace(space) });
+/** Whether the domain's home page lists every public page, not only those with a short name (T-0289). */
+export const setDomainListAll = (csrf: string, listAll: boolean, space: string | null) => post("/_api/domain/list-all", { csrf, listAll, ...inSpace(space) });
 
 export type Change = { ok: true; body: Record<string, unknown> } | { ok: false; code: string; message: string | null };
 

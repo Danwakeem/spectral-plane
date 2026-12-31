@@ -287,7 +287,8 @@ async function siteRoute(request: Request, env: Env, host: string): Promise<Resp
 }
 
 // The addresses that name a link: a page, its picture, its data and a preview image.
-const LINK_PATH = /^\/(?:a\/[^/]+(?:\/preview\.jpg)?|i\/[^/]+|s\/[^/]+)$/;
+// A card's picture by link id (T-0289) is one too; a card's picture by short name is not.
+const LINK_PATH = /^\/(?:a\/[^/]+(?:\/preview\.jpg)?|i\/[^/]+|i\/[0-9a-hjkmnp-tv-z]{26}\/preview\.jpg|s\/[^/]+)$/;
 
 /**
  * A route, with guessing slowed (T-0238): the viewer's own, or a connected domain's. A reader of pages that exist is not counted at all: only an unknown link is, by the address

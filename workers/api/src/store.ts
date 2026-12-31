@@ -73,9 +73,9 @@ const otherLiveAdminSql = (space: string, account: string) =>
             WHERE oa.space_id = ${space} AND oa.role = 'admin' AND oa.account_id <> ${account} AND oac.suspended_at IS NULL AND oac.absorbed_into IS NULL)`;
 /** True (as SQL) when the creator of shared space `space` is suspended: the space is not served, so nothing joins it. */
 const creatorSuspendedSql = (space: string) => `EXISTS (SELECT 1 FROM spaces cs JOIN accounts cc ON cc.id = cs.created_by WHERE cs.id = ${space} AND cc.suspended_at IS NOT NULL)`;
-const DOMAIN_COLUMNS = "id, owner, hostname, token, state, held, cf_id AS cfId, held_at AS heldAt, reason";
-type DomainRow = Omit<StoredDomain, "held"> & { held: number };
-const domainRow = (row: DomainRow): StoredDomain => ({ ...row, held: row.held === 1 });
+const DOMAIN_COLUMNS = "id, owner, hostname, token, state, held, cf_id AS cfId, held_at AS heldAt, reason, list_all AS listAll";
+type DomainRow = Omit<StoredDomain, "held" | "listAll"> & { held: number; listAll: number };
+const domainRow = (row: DomainRow): StoredDomain => ({ ...row, held: row.held === 1, listAll: row.listAll === 1 });
 /** A space role's rank as SQL (`role` is an SQL expression): admin 3, contributor 2, viewer 1, anything else 0. */
 const roleRank = (role: string) => `(CASE ${role} WHEN 'admin' THEN 3 WHEN 'contributor' THEN 2 WHEN 'viewer' THEN 1 ELSE 0 END)`;
 const spaceRole = (value: unknown): SpaceRole | null => (value === "viewer" || value === "contributor" || value === "admin" ? value : null);
@@ -94,6 +94,9 @@ const isPublic = (artifactId: string) => `(SELECT pv.visibility FROM artifacts p
 const servable = (l: string, a: string) => `${l}.revoked_at IS NULL AND ${a}.visibility IS NULL AND NOT ${suspended(`${a}.id`)}`;
 /** The one live link of a page a short name shows (`a` is the artifacts alias): the oldest, if it has several. */
 const nameLink = (a: string) => `(SELECT nl.link_hash FROM links nl WHERE nl.artifact_id = ${a}.id AND nl.revoked_at IS NULL ORDER BY nl.created_at, nl.link_hash LIMIT 1)`;
+/** The oldest live link of a page whose id is stored (0009), so that the page's address can be written (T-0289). Links made before that keep only their hash. */
+const addressableLink = (a: string) =>
+  `(SELECT al.link_hash FROM links al WHERE al.artifact_id = ${a}.id AND al.revoked_at IS NULL AND al.link_id IS NOT NULL ORDER BY al.created_at, al.link_hash LIMIT 1)`;
 /**
  * On a connected domain (T-0236), `owner` (an SQL parameter) holds the domain's owner and the page must be a public page of theirs; on the viewer's own
  * host it is NULL and this adds nothing. `artifactId` is an SQL expression.
@@ -1764,7 +1767,7 @@ export function artifactStore(env: Env): ArtifactStore {
           env.DB.prepare(`UPDATE spaces SET created_by = ?1 WHERE created_by = ?2 AND ${marked}`).bind(survivor, absorbed),
           // 18 to 21. (T-0260, R-0027 §8) The absorbed account's own domain moves to the survivor if that has none; else it is removed.
           env.DB.prepare(
-            `UPDATE domains SET owner = ?1 WHERE owner = ?2 AND state <> 'removing' AND ${marked}
+            `UPDATE domains SET owner = ?1, list_all = 0 WHERE owner = ?2 AND state <> 'removing' AND ${marked}
                AND NOT EXISTS (SELECT 1 FROM domains s WHERE s.owner = ?1 AND s.state <> 'removing')`,
           ).bind(survivor, absorbed),
           env.DB.prepare(`DELETE FROM domains WHERE owner = ?2 AND held = 0 AND ${marked}`).bind(survivor, absorbed),
@@ -2222,15 +2225,26 @@ export function artifactStore(env: Env): ArtifactStore {
       await env.DB.prepare("UPDATE domains SET checked_at = ?2 WHERE id = ?1").bind(id, at).run();
     },
 
+    async setDomainListAll({ owner, by, listAll }) {
+      // ?1 owner, ?2 who, ?3 the value. Who may is read in the statement that writes, as for a claim.
+      const done = await env.DB.prepare(
+        `UPDATE domains SET list_all = ?3 WHERE owner = ?1 AND state <> 'removing' AND (?1 = ?2 OR ${spaceAdminSql("?1", "?2")})`,
+      )
+        .bind(owner, by, listAll ? 1 : 0)
+        .run();
+      return done.meta.changes === 1;
+    },
+
     async readLiveDomain(hostname) {
-      return env.DB.prepare(
-        `SELECT d.hostname, d.owner FROM domains d
+      const row = await env.DB.prepare(
+        `SELECT d.hostname, d.owner, d.list_all AS listAll FROM domains d
           WHERE d.hostname = ?1 AND d.state = 'live'
             AND NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = d.owner AND ac.suspended_at IS NOT NULL)
             AND NOT (NOT EXISTS (SELECT 1 FROM accounts ac WHERE ac.id = d.owner) AND ${creatorSuspendedSql("d.owner")})`,
       )
         .bind(hostname)
-        .first<{ hostname: string; owner: string }>();
+        .first<{ hostname: string; owner: string; listAll: number }>();
+      return row && { ...row, listAll: row.listAll === 1 };
     },
 
     async readNamedLink(owner, name) {
@@ -2246,21 +2260,33 @@ export function artifactStore(env: Env): ArtifactStore {
       return row?.linkHash ?? null;
     },
 
-    async listSitePages(owner, limit) {
+    async listSitePages(owner, limit, all) {
       // `hasPicture` is by the rule `readLinkedScreenshot` answers by, so a card names a picture only when there is one to give.
+      const card = `COALESCE(v.title, a.title) AS title, v.created_at AS date,
+                COALESCE(v.screenshot_key, ${earlierPictureSql("a", "v", "key")}) IS NOT NULL AS hasPicture`;
+      const version = "JOIN versions v ON v.artifact_id = a.id AND v.version = COALESCE(l.pinned_version, a.current_version)";
+      // With `all` (T-0289) the rows start at the owner's pages, a name or none. Both are limited by `servable`, the rule the page's address is served by, and to
+      // the pages `owner` holds now.
       const { results } = await env.DB.prepare(
-        `SELECT n.name, COALESCE(v.title, a.title) AS title, v.created_at AS date,
-                COALESCE(v.screenshot_key, ${earlierPictureSql("a", "v", "key")}) IS NOT NULL AS hasPicture
-           FROM page_names n
-           JOIN artifacts a ON a.id = n.artifact_id AND a.owner = n.owner
-           JOIN links l ON l.link_hash = ${nameLink("a")}
-           JOIN versions v ON v.artifact_id = a.id AND v.version = COALESCE(l.pinned_version, a.current_version)
-          WHERE n.owner = ?1 AND ${servable("l", "a")}
-          ORDER BY v.created_at DESC, n.name LIMIT ?2`,
+        all
+          ? `SELECT n.name, l.link_id AS linkId, ${card}
+               FROM artifacts a
+               LEFT JOIN page_names n ON n.artifact_id = a.id AND n.owner = a.owner
+               JOIN links l ON l.link_hash = CASE WHEN n.name IS NULL THEN ${addressableLink("a")} ELSE ${nameLink("a")} END
+               ${version}
+              WHERE a.owner = ?1 AND ${servable("l", "a")}
+              ORDER BY v.created_at DESC, n.name, a.id LIMIT ?2`
+          : `SELECT n.name, ${card}
+               FROM page_names n
+               JOIN artifacts a ON a.id = n.artifact_id AND a.owner = n.owner
+               JOIN links l ON l.link_hash = ${nameLink("a")}
+               ${version}
+              WHERE n.owner = ?1 AND ${servable("l", "a")}
+              ORDER BY v.created_at DESC, n.name LIMIT ?2`,
       )
         .bind(owner, limit)
-        .all<{ name: string; title: string; date: string; hasPicture: number }>();
-      return results.map((row) => ({ ...row, hasPicture: row.hasPicture === 1 }));
+        .all<{ name: string | null; linkId?: string | null; title: string; date: string; hasPicture: number }>();
+      return results.map(({ linkId, ...row }) => ({ ...row, ...(linkId ? { linkId } : {}), hasPicture: row.hasPicture === 1 }));
     },
 
     async readImage(idHash, onSite) {

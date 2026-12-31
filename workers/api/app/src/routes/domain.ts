@@ -2,7 +2,7 @@
 // on again. The outcome is words only when something is to be said beyond what the card itself then shows.
 import type { ActionFunctionArgs } from "react-router";
 import type { Outcome } from "@/components/list-row";
-import { checkDomain, connectDomain, heldWords, removeDomain, type Change } from "@/lib/api";
+import { checkDomain, connectDomain, heldWords, removeDomain, setDomainListAll, type Change } from "@/lib/api";
 
 const NOT_DONE = "Nothing was changed. Please try again.";
 
@@ -18,7 +18,9 @@ export async function action({ request }: ActionFunctionArgs): Promise<Outcome |
         ? await connectDomain(csrf, String(form.get("hostname") ?? ""), space)
         : intent === "remove"
           ? await removeDomain(csrf, space)
-          : await checkDomain(csrf, space);
+          : intent === "list-all"
+            ? await setDomainListAll(csrf, form.get("listAll") === "true", space)
+            : await checkDomain(csrf, space);
   } catch {
     return { ok: false, message: NOT_DONE };
   }

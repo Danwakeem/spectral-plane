@@ -9,6 +9,7 @@ import {
   sha256Hex,
   viewImage,
   viewSite,
+  viewSiteCardPreview,
   viewSiteHost,
   viewSiteImage,
   viewSitePage,
@@ -222,6 +223,102 @@ describe("only the domain owner's public pages", () => {
     const names = (await listed())!;
     expect(names).toHaveLength(SITE_LIST_LIMIT);
     expect([names[0], names.at(-1)]).toEqual(["p100", "p001"]);
+  });
+});
+
+describe("a domain that lists every public page (T-0289)", () => {
+  const listAll = (hostname = HOST) => sql("UPDATE domains SET list_all = 1 WHERE hostname = ?", hostname);
+  const entries = async () => {
+    const result = await viewSite({ host: HOST }, ctx);
+    return result.ok ? result.value.pages.map((p) => p.name ?? p.linkId) : null;
+  };
+
+  it("adds the public pages with no short name, by link id, only while on", async () => {
+    const { a, mine } = await two();
+    const unnamed = await page(a, "no name");
+    expect(await entries()).toEqual(["roadmap"]);
+    await listAll();
+    expect((await entries())!.sort()).toEqual(["roadmap", unnamed.linkId].sort());
+    // Each entry opens on the domain.
+    expect(await open({ linkId: unnamed.linkId })).toContain("no name");
+    const result = await viewSite({ host: HOST }, ctx);
+    if (!result.ok) throw new Error("no site");
+    expect(Object.keys(result.value.pages.find((p) => p.name === null)!).sort()).toEqual(["date", "hasPicture", "linkId", "name", "title"]);
+    expect(result.value.pages.find((p) => p.name === "roadmap")).not.toHaveProperty("linkId");
+    expect(mine.linkId).not.toBe(unnamed.linkId);
+  });
+
+  it("never lists a restricted, taken-down or moved page, another owner's, or a page whose name it may not use", async () => {
+    const { a, b } = await two();
+    const restricted = await page(a, "restricted", { visibility: "restricted" });
+    const down = await page(a, "down");
+    await sql("UPDATE links SET revoked_at = ? WHERE artifact_id = ?", AT, down.artifactId);
+    const moved = await page(a, "moved");
+    await sql("UPDATE artifacts SET owner = ? WHERE id = ?", b.accountId, moved.artifactId);
+    const theirs = await page(b, "theirs, unnamed");
+    const house = await page(a, "house");
+    await sql("UPDATE artifacts SET owner = NULL WHERE id = ?", house.artifactId);
+    // A link made before ids were stored has no address to give.
+    const old = await page(a, "old");
+    await sql("UPDATE links SET link_id = NULL WHERE artifact_id = ?", old.artifactId);
+    // A stored name today's rules refuse does not resolve, so the page is listed by its link.
+    const badName = await page(a, "bad name", { name: "Not A Name" });
+    await listAll();
+    expect((await entries())!.sort()).toEqual(["roadmap", badName.linkId].sort());
+    const text = JSON.stringify(await viewSite({ host: HOST }, ctx));
+    for (const gone of [restricted, down, moved, theirs, house, old]) {
+      expect(text).not.toContain(gone.linkId);
+      expect(text).not.toContain(gone.artifactId);
+    }
+  });
+
+  it("lists a space's pages and no member's own, and nothing once the space's public pages are off", async () => {
+    const admin = await person();
+    const space = crypto.randomUUID();
+    await sql("INSERT INTO spaces (id, name, created_by, created_at, public_pages) VALUES (?, 'Team', ?, ?, 1)", space, admin.accountId, AT);
+    await domain(space, HOST);
+    const shared = await page(admin, "shared");
+    await sql("UPDATE artifacts SET owner = ? WHERE id = ?", space, shared.artifactId);
+    await page(admin, "the admin's own");
+    await listAll();
+    expect(await entries()).toEqual([shared.linkId]);
+    // What turning public pages off does to the pages (`setSpacePublicPages`).
+    await sql("UPDATE spaces SET public_pages = 0 WHERE id = ?", space);
+    await sql("UPDATE artifacts SET visibility = 'restricted' WHERE owner = ?", space);
+    expect(await entries()).toEqual([]);
+  });
+
+  it(`stays at most ${SITE_LIST_LIMIT}, newest first`, async () => {
+    const a = await person();
+    await domain(a.accountId, HOST);
+    const first = await page(a, "first");
+    const rest = Array.from({ length: SITE_LIST_LIMIT }, () => crypto.randomUUID());
+    await env.DB.batch(
+      rest.flatMap((id, i) => [
+        env.DB.prepare("INSERT INTO artifacts (id, title, current_version, created_at, created_by, owner) VALUES (?, 't', 1, ?, 'x', ?)").bind(id, AT, a.accountId),
+        env.DB.prepare("INSERT INTO versions (artifact_id, version, r2_key, sha256, bytes, created_at, created_by, title) VALUES (?, 1, 'k', 's', 1, ?, 'x', 't')").bind(id, "2999-01-01T00:00:00.000Z"),
+        env.DB.prepare("INSERT INTO links (link_hash, artifact_id, created_at, link_id) VALUES (?, ?, ?, ?)").bind(`h${i}`, id, AT, String(i).padStart(26, "0")),
+      ]),
+    );
+    await listAll();
+    const listedNow = await entries();
+    expect(listedNow).toHaveLength(SITE_LIST_LIMIT);
+    expect(listedNow).not.toContain(first.linkId);
+  });
+
+  it("answers a card's picture by link id only while on, and only for a page it would open", async () => {
+    const { a, b } = await two();
+    const unnamed = await page(a, "shot");
+    const theirs = await page(b, "their shot");
+    for (const made of [unnamed, theirs]) {
+      await env.ARTIFACTS.put(`shots/${made.artifactId}`, new Uint8Array([1]));
+      await sql("UPDATE versions SET screenshot_key = ? WHERE artifact_id = ?", `shots/${made.artifactId}`, made.artifactId);
+    }
+    const shot = async (input: string) => (await viewSiteCardPreview({ host: HOST, page: input }, ctx)).ok;
+    expect(await shot(unnamed.linkId)).toBe(false);
+    await listAll();
+    expect(await shot(unnamed.linkId)).toBe(true);
+    expect(await shot(theirs.linkId)).toBe(false);
   });
 });
 
