@@ -646,6 +646,11 @@ export interface ArtifactStore extends AbuseStore {
   /** Puts the row at the back of the cron's queue. */
   touchDomain(id: string, at: string): Promise<void>;
   /**
+   * Sets the home list setting (T-0289) of the owner's domain that is not being removed, only while `by` is the owner or a live Admin of the owning space, all
+   * in the statement that writes. False: nothing was written.
+   */
+  setDomainListAll(input: { owner: string; by: string; listAll: boolean }): Promise<boolean>;
+  /**
    * Which page of `owner` a short name means, whoever may see it, or null. For a link an agent gives (`getArtifact`), which then judges the caller's right: never
    * for serving anything, which is `readNamedLink`.
    */
@@ -822,11 +827,14 @@ export interface ArtifactStore extends AbuseStore {
   /** The image's bytes and type, only while its artifact has a link that is not revoked. */
   readImage(idHash: string, onSite?: string): Promise<{ contentType: string; bytes: Uint8Array } | null>;
   /** The live domain of this normalised host name whose owner (or space creator) is not suspended, or null. */
-  readLiveDomain(hostname: string): Promise<{ hostname: string; owner: string } | null>;
+  readLiveDomain(hostname: string): Promise<{ hostname: string; owner: string; listAll: boolean } | null>;
   /** The link hash of the page this owner gave this short name, if the viewer may show it and it is still this owner's, or null. */
   readNamedLink(owner: string, name: string): Promise<string | null>;
-  /** The owner's named pages the viewer may show, newest first, at most `limit`. */
-  listSitePages(owner: string, limit: number): Promise<SiteListedPage[]>;
+  /**
+   * The owner's pages the viewer may show, newest first, at most `limit`: those with a short name, or with `all` (T-0289) every one, where `name` is null
+   * for a page with none and `linkId` is then its link's id.
+   */
+  listSitePages(owner: string, limit: number, all: boolean): Promise<SiteListedRow[]>;
   /** The screenshot facts of a page's current version, or null for no such page. */
   screenshotTargetOf(artifactId: string, account?: string | null): Promise<ScreenshotTarget | null>;
   /**
@@ -1164,9 +1172,16 @@ export interface PendingJoin {
 }
 
 /** One comment as stored (R-0016 §3). `label`, `via` and `viaName` are the credential's, never the person's. */
-/** One page of a domain's home list: what its card shows, and nothing more (T-0269). No id of any kind. */
-export interface SiteListedPage {
-  name: string;
+/**
+ * One page of a domain's home list: what its card shows, and where it leads (T-0269). No id of any kind but the link id of a page with no short name, listed
+ * only where the domain lists every page (T-0289): that id is the page's public address already.
+ */
+export type SiteListedPage = SiteCard & ({ name: string; linkId?: never } | { name: null; linkId: string });
+
+/** A row of `listSitePages`: the core decides how the page is addressed. */
+export type SiteListedRow = SiteCard & { name: string | null; linkId?: string };
+
+export interface SiteCard {
   title: string;
   /** When the version shown was made, ISO 8601. */
   date: string;
@@ -1284,6 +1299,8 @@ export interface AccountFacts {
 
 /** A row of `domains` (T-0260). `held` is true while Cloudflare may have the hostname; `heldAt` is when the last create may have been sent. */
 export interface StoredDomain {
+  /** Whether its home page lists every public page (T-0289). */
+  listAll: boolean;
   id: string;
   owner: string;
   hostname: string;

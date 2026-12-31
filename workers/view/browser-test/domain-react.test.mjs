@@ -5,7 +5,8 @@ import { mkdir } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import { chromium } from "playwright";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { startStack } from "./stack.mjs";
+import { META } from "../test/workers.mjs";
+import { KEY, startStack } from "./stack.mjs";
 
 const HOST = "pages.example.test";
 const SHOTS = process.env.T0260_SHOTS;
@@ -102,6 +103,29 @@ it("connects a domain from the Account page: the record, a check, live, and remo
   await card.getByRole("link", { name: `https://${HOST}` }).waitFor();
   expect(await homeStatus()).toBe(200);
   await shot("live");
+
+  // Every public page on the home (T-0289): a page with no short name is there only while the switch is on.
+  const published = await fetch(`${stack.api}/v1/artifacts`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ title: "Quarterly plan", html: `<!doctype html><html><head>${META}</head><body><p>plan</p></body></html>` }),
+  });
+  const { viewUrl } = await published.json();
+  const linkId = viewUrl.split("/").pop();
+  await stack.query("UPDATE artifacts SET owner = (SELECT id FROM accounts WHERE github_id = ?) WHERE id = (SELECT artifact_id FROM links WHERE link_id = ?)", person.id, linkId);
+  const toggle = card.getByRole("switch", { name: "List every public page on the home page" });
+  expect(await toggle.getAttribute("aria-checked")).toBe("false");
+  expect((await home()).body).not.toContain("Quarterly plan");
+  await toggle.click();
+  await card.locator('[role="switch"][aria-checked="true"]').waitFor();
+  expect((await home()).body).toContain(`href="/a/${linkId}"`);
+  await shot("list-on");
+  // Saved, not only drawn.
+  await page.reload();
+  await card.locator('[role="switch"][aria-checked="true"]').waitFor();
+  await toggle.click();
+  await card.locator('[role="switch"][aria-checked="false"]').waitFor();
+  expect((await home()).body).not.toContain("Quarterly plan");
 
   await card.getByRole("button", { name: "Remove" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();

@@ -81,6 +81,7 @@ const routes = (p: Person, space: string | null, over: Over = {}) => {
     () => app("/_api/domain/connect", p, { hostname: "taken.example.com", ...named }, over),
     () => app("/_api/domain/check", p, named, over),
     () => app("/_api/domain/remove", p, named, over),
+    () => app("/_api/domain/list-all", p, { listAll: true, ...named }, over),
   ];
 };
 const answers = async (made: ReturnType<typeof routes>) => {
@@ -113,6 +114,34 @@ describe("the domain routes", () => {
     expect([bad.status, bad.body.error.message]).toEqual([400, expect.stringMatching(/subdomain/)]);
   });
 
+  it("turns the list of every public page on and off, for the person and for an Admin, and only with a domain", async () => {
+    const a = await person();
+    const space = await spaceOf(a);
+    const flags = async () => (await env.DB.prepare("SELECT owner, list_all FROM domains ORDER BY list_all").all<{ owner: string; list_all: number }>()).results;
+    for (const named of [{}, { space }] as const) {
+      const none = await app("/_api/domain/list-all", a, { listAll: true, ...named });
+      expect([none.status, none.body.error.code], none.text).toEqual([404, "not_found"]);
+    }
+    await app("/_api/domain/connect", a, { hostname: HOST });
+    await app("/_api/domain/connect", a, { hostname: "team.example.com", space });
+    const query = `?space=${space}`;
+    expect((await app(`/_api/domain${query}`, a)).body.domain.listAll).toBe(false);
+    expect((await app("/_api/domain/list-all", a, { listAll: true, space })).body.domain.listAll).toBe(true);
+    // Only the named space's domain.
+    expect(await flags()).toEqual([{ owner: a.accountId, list_all: 0 }, { owner: space, list_all: 1 }]);
+    expect((await app(`/_api/domain${query}`, a)).body.domain.listAll).toBe(true);
+    for (const listAll of ["true", 1, null, undefined]) {
+      const bad = await app("/_api/domain/list-all", a, { listAll, space });
+      expect([bad.status, bad.body.error.code], bad.text).toEqual([400, "invalid_request"]);
+    }
+    expect((await app("/_api/domain/list-all", a, { listAll: false, space })).body.domain.listAll).toBe(false);
+    expect((await app("/_api/domain/list-all", a, { listAll: true })).body.domain.listAll).toBe(true);
+    expect(await flags()).toEqual([{ owner: space, list_all: 0 }, { owner: a.accountId, list_all: 1 }]);
+    // A domain connected again starts off.
+    await app("/_api/domain/remove", a, {});
+    expect((await app("/_api/domain/connect", a, { hostname: HOST })).body.domain.listAll).toBe(false);
+  });
+
   it("refuses a Contributor, a Viewer and a stranger on every route, and changes nothing", async () => {
     const [admin, contributor, viewer, stranger] = [await person(), await person(), await person(), await person()];
     const space = await spaceOf(admin);
@@ -125,6 +154,7 @@ describe("the domain routes", () => {
     }
     for (const said of await answers(routes(stranger, space))) expect([said.status, said.body.error.code], said.text).toEqual([404, "not_found"]);
     expect(await rows()).toEqual([{ owner: space, hostname: HOST, state: "waiting" }]);
+    expect(await env.DB.prepare("SELECT list_all FROM domains").first("list_all")).toBe(0);
     expect(cloud.calls.length).toBe(before);
     // A person's own routes never reach another's claim: there is no name for one.
     expect((await app("/_api/domain", stranger)).body).toEqual({ domain: null });

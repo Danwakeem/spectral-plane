@@ -15,6 +15,7 @@ import {
   connectDomain,
   getDomain,
   removeDomain,
+  setDomainListAll,
   createMySpace,
   moveMyPagesToSpace,
   listMySpaces,
@@ -326,6 +327,7 @@ const KNOWN = new Set([
   "POST /_api/domain/connect",
   "POST /_api/domain/check",
   "POST /_api/domain/remove",
+  "POST /_api/domain/list-all",
 ]);
 
 /** The stored default space of one key or agent, as the Access screen shows it: null for none (the person's own pages). `name` is null where the person no longer belongs to the space. */
@@ -642,6 +644,11 @@ async function apiRoute(request: Request, env: Env, route: string, session: Sess
     case "POST /_api/domain/remove": {
       const change = route === "POST /_api/domain/connect" ? connectDomain : route === "POST /_api/domain/check" ? checkDomain : removeDomain;
       const done = await change({ token, csrf, space: spaceOf(body), hostname: body.hostname }, { ...context, domains: domainClients(env) });
+      return done.ok ? jsonAnswer(done.value) : spaceError(done.error);
+    }
+    // The home list setting (T-0289): the same callers as the changes above. `listAll` must be a boolean, which the core checks.
+    case "POST /_api/domain/list-all": {
+      const done = await setDomainListAll({ token, csrf, space: spaceOf(body), listAll: body.listAll }, { ...context, domains: domainClients(env) });
       return done.ok ? jsonAnswer(done.value) : spaceError(done.error);
     }
     // Spaces (T-0210): the shared spaces the person belongs to, and making one. The answers carry the space's id, name and the person's own role: never another member.

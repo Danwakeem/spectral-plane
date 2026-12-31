@@ -2126,7 +2126,7 @@ export async function viewPreview(input: unknown, ctx: Pick<Context, "store">): 
 export const SITE_LIST_LIMIT = 100;
 
 /** The live domain of a host name (`{ host }`), or null. Its `hostname` is the stored one, which is normalised. */
-async function liveSite(input: unknown, ctx: Pick<Context, "store">): Promise<{ hostname: string; owner: string } | null> {
+async function liveSite(input: unknown, ctx: Pick<Context, "store">): Promise<{ hostname: string; owner: string; listAll: boolean } | null> {
   const host = normalHost(field(input, "host"));
   return host ? ctx.store.readLiveDomain(host) : null;
 }
@@ -2168,16 +2168,34 @@ export async function findMyDomainSpace(input: unknown, ctx: PersonContext): Pro
   return { ok: true, value: { space: spaces.find((space) => space.id === site?.owner)?.id ?? null } };
 }
 
-/** A live domain's home list: the owner's named, public, live pages, newest first. Each carries what its card needs and no more. */
+/**
+ * A live domain's home list: the owner's named, public, live pages, newest first; with the domain's `listAll` setting (T-0289), every public, live page of the
+ * owner, where a page with no short name is given by its link id. Each carries what its card needs and no more.
+ */
 export async function viewSite(
   input: unknown,
   ctx: Pick<Context, "store">,
 ): Promise<Result<{ hostname: string; owner: string; pages: SiteListedPage[] }>> {
   const site = await liveSite(input, ctx);
   if (!site) return fail("not_found", "no such site");
-  // A stored name that today's rules refuse is not listed, as it does not resolve.
-  const pages = (await ctx.store.listSitePages(site.owner, SITE_LIST_LIMIT)).filter((page) => isPageName(page.name));
-  return { ok: true, value: { ...site, pages } };
+  const pages = (await ctx.store.listSitePages(site.owner, SITE_LIST_LIMIT, site.listAll)).flatMap((row): SiteListedPage[] => {
+    const { name, linkId, ...card } = row;
+    if (isPageName(name)) return [{ ...card, name }];
+    // A stored name that today's rules refuse does not resolve: listed by its link id where everything is, else not at all.
+    return linkId !== undefined && LINK_ID.test(linkId) ? [{ ...card, name: null, linkId }] : [];
+  });
+  return { ok: true, value: { hostname: site.hostname, owner: site.owner, pages } };
+}
+
+/**
+ * The picture of a card of the home list: `{ host, page }`, a short name, or, only while the domain lists every page (T-0289), a link id. With the setting off a
+ * link id here is an unknown one, as it was.
+ */
+export async function viewSiteCardPreview(input: unknown, ctx: Pick<Context, "store">): Promise<Result<{ bytes: Uint8Array }>> {
+  const page = field(input, "page");
+  const byLink = typeof page === "string" && LINK_ID.test(page);
+  if (byLink && !(await liveSite(input, ctx))?.listAll) return fail("not_found", NO_SUCH_LINK);
+  return viewSitePreview({ host: field(input, "host"), ...(byLink ? { linkId: page } : { name: page }) }, ctx);
 }
 
 /** `viewPage` on a domain: `{ host, linkId }` or `{ host, name }`. */
@@ -5615,6 +5633,8 @@ export interface DomainView {
   reason: string | null;
   /** The one record to add at the domain's DNS host. */
   record: { type: "CNAME"; name: string; target: string };
+  /** Whether the home page lists every public page, not only those with a short name (T-0289). */
+  listAll: boolean;
 }
 
 export interface DomainAnswer {
@@ -5660,6 +5680,7 @@ async function domainAnswer(owner: string, ctx: DomainContext): Promise<Result<D
         state: row.state,
         reason: row.state === "failed" ? row.reason : null,
         record: { type: "CNAME", name: row.hostname, target: targetOf(row) },
+        listAll: row.listAll,
       },
     },
   };
@@ -5853,6 +5874,21 @@ export async function checkDomain(input: unknown, ctx: DomainContext): Promise<R
       // Else the cron, or the next check, reads it.
     }
   }
+  return domainAnswer(owner, ctx);
+}
+
+/**
+ * Sets whether the domain's home page lists every public page of its owner, not only those with a short name (`{ listAll }`, T-0289, FDN-129). Who may: whoever
+ * may connect and remove the domain (`domainOwner`), with a session's form token; no key and no tool. It changes no page and nothing a page's own address serves.
+ */
+export async function setDomainListAll(input: unknown, ctx: DomainContext): Promise<Result<DomainAnswer>> {
+  const who = await domainOwner(input, ctx, true);
+  if (!who.ok) return who;
+  const { owner, by } = who.value;
+  const listAll = field(input, "listAll");
+  if (typeof listAll !== "boolean") return fail("invalid_request", "listAll must be true or false");
+  if (!(await ctx.store.domainOf(owner))) return fail("not_found", NO_DOMAIN);
+  if (!(await ctx.store.setDomainListAll({ owner, by, listAll }))) return fail("conflict", "nothing was saved. Reload and try again.");
   return domainAnswer(owner, ctx);
 }
 

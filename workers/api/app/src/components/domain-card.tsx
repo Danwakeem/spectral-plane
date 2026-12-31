@@ -11,6 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { DomainData, DomainLoad } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 const STATES: Record<DomainData["state"], { label: string; line: string }> = {
   waiting: { label: "Waiting for DNS", line: "Add this record where your domain’s DNS is managed, then press Check again." },
@@ -42,7 +43,8 @@ export function DomainCard({ load, space, csrf }: { load: DomainLoad; space: str
       <CardHeader>
         <CardTitle>Domain</CardTitle>
         <CardDescription>
-          Show {space === null ? "your" : "this space’s"} public pages at a subdomain of a domain you own, such as pages.yourdomain.com. Only pages that are public and have a short name appear there.
+          Show {space === null ? "your" : "this space’s"} public pages at a subdomain of a domain you own, such as pages.yourdomain.com.{" "}
+          {domain?.listAll ? "Every public page appears on its home page." : "Only pages that are public and have a short name appear there."}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -85,8 +87,33 @@ export function DomainCard({ load, space, csrf }: { load: DomainLoad; space: str
                 <a href={`https://${domain.hostname}/`} target="_blank" rel="noreferrer" className="font-mono underline underline-offset-4 [overflow-wrap:anywhere]">
                   https://{domain.hostname}
                 </a>
-                . Only public pages with a short name appear there.
+                {domain.listAll ? "." : ". Only public pages with a short name appear there."}
               </p>
+            )}
+            {domain.state === "live" && (
+              <div className="space-y-1">
+                <div className="flex items-center gap-3">
+                  {/* It shows what the server last said, and saves as it is pressed (T-0289). */}
+                  <button
+                    type="button"
+                    role="switch"
+                    id="domain-list-all"
+                    aria-checked={domain.listAll}
+                    aria-describedby="domain-list-all-about"
+                    disabled={busy}
+                    onClick={() => send({ intent: "list-all", listAll: String(!domain.listAll) })}
+                    className={cn("relative h-6 w-11 shrink-0 rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50 max-md:h-7 max-md:w-12", domain.listAll ? "bg-primary" : "bg-muted")}
+                  >
+                    <span aria-hidden="true" className={cn("absolute top-0.5 left-0 size-4.5 rounded-full bg-background shadow transition-transform max-md:size-5.5", domain.listAll ? "translate-x-5.5" : "translate-x-0.5")} />
+                  </button>
+                  <label htmlFor="domain-list-all" className="text-sm font-medium">
+                    List every public page on the home page
+                  </label>
+                </div>
+                <p id="domain-list-all-about" className="text-sm text-muted-foreground">
+                  Off: only pages you gave a short name. On: every public page in this space.
+                </p>
+              </div>
             )}
             <p className="text-sm text-muted-foreground">{domain.state === "failed" ? domain.reason : STATES[domain.state].line}</p>
             <dl className="space-y-2 rounded-lg border p-3 text-sm">
