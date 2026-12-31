@@ -1,7 +1,7 @@
 ---
 id: T-0289
 title: "A space can list every public page on its connected domain"
-status: in-progress
+status: in-review
 objective: INIT-003
 assignee: worker
 reviewer: reviewer
