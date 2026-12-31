@@ -88,7 +88,7 @@ beforeAll(async () => {
   pages.b = await made("owner-b", "Roadmap B", "roadmap");
   pages.hidden = await made("owner-a", "Hidden", "hidden");
   await sql("UPDATE artifacts SET visibility = 'restricted' WHERE id = ?", pages.hidden.id);
-  await made("owner-a", "Shared by hand only");
+  pages.byHand = await made("owner-a", "Shared by hand only");
   for (const [owner, host, state] of [["owner-a", HOST, "live"], ["owner-b", "waiting.example.com", "waiting"]]) {
     await sql("INSERT INTO domains (id, owner, hostname, token, state, held, created_by, created_at) VALUES (?, ?, ?, 'tok', ?, 1, 'x', ?)", host, owner, host, state, AT);
   }
@@ -345,8 +345,9 @@ describe("a domain's cards", () => {
     try {
       const on = await home();
       const unnamed = `/a/${pages.unnamed.linkId}`;
+      const byLink = [pages.unnamed, pages.byHand].map(({ linkId }) => [`/a/${linkId}`, `/i/${linkId}/preview.jpg`]);
       expect(cards(on.text).map(({ href, picture }) => [href, picture]).sort()).toEqual(
-        [["/notes", null], ["/plan", null], ["/roadmap", "/i/roadmap/preview.jpg"], [unnamed, `/i/${pages.unnamed.linkId}/preview.jpg`]].sort(),
+        [["/notes", null], ["/plan", null], ["/roadmap", "/i/roadmap/preview.jpg"], ...byLink].sort(),
       );
       for (const page of [pages.b, pages.hidden, pages.archived, pages.moved]) {
         for (const marker of [page.linkId, page.imageId, page.id]) expect(on.text).not.toContain(marker);
